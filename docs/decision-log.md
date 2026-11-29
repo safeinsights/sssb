@@ -9579,3 +9579,14 @@ A fresh review of the redesign above ("Due-hint writes append; the tick alone se
   `schemaOf`; not one line, since `has_table_privilege(…, 'MAINTAIN')` raises before Postgres 17 and SssbApp deploys
   16), #314 (N4: the RLS proofs pin one of the six triggers), #315 (the sweeps' and the unhinted drains' tenant lists
   are not paged and exceed the Data API's 1 MB at about 20,000 tenants; predates this branch).
+## The due hints are withdrawn from 0.11.0 and ship separately (2026-11-28, `revert/due-hints`)
+
+The tick listing's due hints (#263: migration 0022, `due_hints`, the scheduled tick listing due tenants first) and
+its review fix (#311) are reverted on `int-followups`, both merges, newest first, so 0.11.0 does not carry them. The
+work is kept, not dropped: it ships in a release of its own, and the history of both PRs stays in this log and in git.
+The revert restores the drain at 0.10.0's `LISTING_SHARE` passes, the migrations index at 0021, `SECURITY.md` and
+the changesets as they were before #263; nothing of the hints is left in `packages/` or `apps/`.
+
+- **Restored on `int-due-hints`** (2026-11-28, `restore/due-hints`): cut from 0.10.1 (9a9bef4), the hints come back
+  as #263 and #311 left them (a revert of #317's merge, 3896595), to ship in a release of their own after that branch's
+  own review.
