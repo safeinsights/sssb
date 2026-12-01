@@ -9613,7 +9613,7 @@ Calls made in building it, several of them changed by three review rounds:
   tick's drain does. Rejected: running it before the drain, which gives its listing and its read of a tenant's values,
   neither of which the deadline can cut short, the erasures' window.
 - **Every tick lists every tenant's log**, so a restore is found with no marker a restore could roll back. Its cost grows
-  with the erasures ever made; filed as a follow-up. The read of a tenant's values is paged, under the Data API's 1 MB
+  with the erasures ever made; safeinsights/sssb#383. The read of a tenant's values is paged, under the Data API's 1 MB
   response.
 - **`requested_by` of a reopened request is `system:erasure-replay`**, a machine actor's id, so its events name the
   replay. Rejected: the pseudonym, which would make it look self-started.
@@ -9627,4 +9627,4 @@ Calls made in building it, several of them changed by three review rounds:
   screens.
 - **`sssb doctor` does not report storage `none` yet.** Doctor reads no app's `config/params.ts` today (it is
   TypeScript, and doctor is plain JavaScript that loads none), so the report needs a reader of its own; the server says
-  it at boot instead (the registry's `erasureLog`). Filed as a follow-up. Rejected: a text match on `params.ts`.
+  it at boot instead (the registry's `erasureLog`). safeinsights/sssb#384. Rejected: a text match on `params.ts`.
