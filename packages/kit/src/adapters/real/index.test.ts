@@ -366,7 +366,7 @@ describe('the auth settings (AUTH_TENANCY, AUTH_ORG_SOURCE)', () => {
         })
         expect(() => assertRealEnv()).not.toThrow()
         expect(realEnvNotices()).toEqual([
-            expect.stringMatching(/unset.*production build \(NODE_ENV=production\) refuses to start/s),
+            expect.stringMatching(/unset.*production build \(NODE_ENV=production\) requires it/s),
         ])
         // And in a test run or a job program, with no NODE_ENV of a build.
         stubEnv({ NODE_ENV: 'test', NEXT_PUBLIC_CLERK_KEYLESS_DISABLED: undefined })

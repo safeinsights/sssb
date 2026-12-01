@@ -9357,8 +9357,11 @@ another origin is signed out. Until now the setting was optional, with only a no
   signal SSSB already uses to tell a build from `next dev` (`packages/kit/src/adapters/dev-server.ts`): every
   `next build` serves under it, the deployed server and a local `next start` alike, and Next inlines it into the server's
   bundle. `assertRealEnv` lists the variable as missing, under the `auth-dev` row, so `sssb check-real-env` run with the
-  server's environment and `NODE_ENV=production` says so before a deploy and the registry refuses at boot; `withClerk` refuses to load with it
-  unset, for a server whose preflight was skipped. Under `next dev` and in the `dev:real` preflight (no `NODE_ENV` of a
+  server's environment and `NODE_ENV=production` says so, and `withClerk` refuses to load with it unset. What that
+  does, measured by the review in a probe app: a real-mode `next build` fails while it collects page data (the layouts load the adapter registry, which runs `assertRealEnv`), and a server built without it starts but answers every page and `/api` request with a 500 that names it in its log (`withAuthProxy` loads `withClerk` on the first request and
+  retries a failed load; Next's start-up preload swallows the registry's throw). Fail closed, and loud at the build,
+  but not a refusal to start: a boot-time check would need an `instrumentation.ts` in every app, which the starter does
+  not have, and is left for later. Under `next dev` and in the `dev:real` preflight (no `NODE_ENV` of a
   build) it stays optional, and the notice now says a production build would refuse. A simulated build never reaches
   either.
     - Rejected: SssbApp's `production` prop as the signal. It is a property of the stack, not of the server, and a

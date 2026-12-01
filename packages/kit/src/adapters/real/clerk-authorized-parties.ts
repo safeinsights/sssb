@@ -37,8 +37,8 @@ export function clerkAuthorizedParties(value: string | undefined): string[] | un
 }
 
 /**
- * Whether a server running under `nodeEnv` must have `CLERK_AUTHORIZED_PARTIES` set: under `production`, which every
- * `next build` serves (the deployed server and a local `next start`), and never under `next dev` (`development`) or a
+ * Whether a server running under `nodeEnv` must have `CLERK_AUTHORIZED_PARTIES` set: under `production`, which `next build`
+ * inlines into what it builds (the deployed server and a local `next start`), and never under `next dev` (`development`) or a
  * test run. Unset there, Clerk accepts a session token minted for any origin its instance serves. The cross-site guard
  * (@sssb/kit/server-lib/cross-site) refuses what a browser sends from another origin, and passes a request with no
  * `Sec-Fetch-Site`, which is what a machine sends; so a page on a sibling origin that can get the person's session token

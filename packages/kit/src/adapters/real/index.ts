@@ -158,7 +158,7 @@ export function realEnvNotices(env: Readonly<Record<string, string | undefined>>
     if (env[NAME] === undefined) {
         notices.push(
             `${NAME} is unset: this server accepts a Clerk session token minted for any origin, not only its own, ` +
-                'and a production build (NODE_ENV=production) refuses to start without it (cutover row auth-dev). Set ' +
+                'and a production build (NODE_ENV=production) requires it: its next build fails without it (cutover row auth-dev). Set ' +
                 'it on the server to the origins it is served from.',
         )
     }

@@ -42,9 +42,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   tests and in the app-root tool configs (Playwright, Vite). Every other module imports the resolved value: deployment
   parameters from `config/params.ts`, the run mode from `isSimulated`.
 - Deployment and service parameters exist only in `config/params.ts`. Secret values never enter the repository.
-- A real-mode server built for production refuses to start without `CLERK_AUTHORIZED_PARTIES`, the origins the app is
-  served from (cutover row `auth-dev`): unset, Clerk would accept a session token minted for any origin its instance
-  serves. Set it on every deployment before you upgrade; `next dev` runs without it, with a notice.
+- A real-mode production build needs `CLERK_AUTHORIZED_PARTIES`, the origins the app is served from (cutover row
+  `auth-dev`): unset, Clerk would accept a session token minted for any origin its instance serves. Without it the
+  real-mode `next build` fails, and a server built without it answers every request with a 500. Set it wherever the
+  real-mode build runs and on every deployment's server before you upgrade; `next dev` runs without it, with a notice.
 - Build an absolute URL a visitor follows (a link in an email, a URL you store) on `publicOrigin(request)` from
   `@sssb/kit/adapters/edge-headers`, never on `request.url` or `nextUrl`: behind `SssbApp` their origin is the server's
   own bind address and port, never the visitor's host. Outside a request, in a job, it needs the server's `PUBLIC_ORIGIN`. Key what depends on
