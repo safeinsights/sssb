@@ -1,9 +1,11 @@
 import type { Credential } from '../core/abilities'
 import {
     type InboundReceivedDetail,
+    isSenderAuthenticated,
     normalizeEmailAddress,
     normalizeInboundBody,
     parseInboundRecipient,
+    type SenderVerdict,
 } from '../core/inbound-email'
 import { recordAuditEvent } from '../db/audit'
 import { orgIdentityForSlug } from '../db/org-lookup'
@@ -38,6 +40,13 @@ import { inboundHandlers } from './handlers'
  * resolves the tenant from the domain and CAN file such a row with org_id NULL (why the column is
  * NULLable). Recorded honestly in the decision log.
  *
+ * SENDER AUTHENTICATION. The provider's webhook signature proves only that the provider posted the message. Who wrote
+ * it rests on the provider's DKIM verdict (`IntakeInput.senderVerdict`): the handler's `ctx.fromEmail`, the one address
+ * it may match a person by, is the `From` address only when the header names one plain address and a passing DKIM
+ * signature's domain is exactly its domain (`isSenderAuthenticated`, @sssb/kit/core/inbound-email), and null otherwise.
+ * `ctx.claimedFrom` is what the message says, for a record or a reply, never for identity. The row keeps the claimed
+ * address.
+ *
  * AUDIT. Every STORED row records an `inbound-email.received` event (subject 'InboundEmail'); an app's
  * handler additionally records its own domain verb, so what it produced appears in the audit trail exactly as
  * a UI-created one would. The event's `detail` says why the email was filed as it was
@@ -50,7 +59,17 @@ const SYSTEM_ACTOR = 'system:inbound-email'
 
 export interface IntakeInput {
     to: string
+    /**
+     * The message's `From` header, the address a DKIM signature covers. Never the envelope sender (Mailgun's
+     * `sender`), which no signature covers, and never one in place of the other.
+     */
     from: string
+    /**
+     * What the mail provider verified about the author (`SenderVerdict`, @sssb/kit/core/inbound-email): for Mailgun,
+     * `mailgunSenderVerdict(form)` (@sssb/kit/service-auth/mailgun). Required, so that every entry point decides; null
+     * is no verdict, and the sender is then unauthenticated: the handler gets no `fromEmail` to match a person by.
+     */
+    senderVerdict: SenderVerdict | null
     subject: string
     bodyText: string
     bodyHtml?: string | null
@@ -91,7 +110,11 @@ async function auditReceived(
 }
 
 export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: IntakeInput): Promise<IntakeOutcome> {
-    const fromEmail = normalizeEmailAddress(input.from) || input.from.trim().toLowerCase()
+    const claimedFrom = normalizeEmailAddress(input.from) || input.from.trim().toLowerCase()
+    // Only a plain address can be authenticated (`plainFromAddress`): not two addresses, a malformed one, a display
+    // name that is not plain, or one that normalizing reads otherwise than by lowercasing it. Authenticated, it is the
+    // address normalized, which is `claimedFrom`.
+    const senderAuthenticated = isSenderAuthenticated(input.from, input.senderVerdict)
     const toEmail = normalizeEmailAddress(input.to) || input.to.trim().toLowerCase()
     const subject = input.subject ?? ''
     const bodyText = normalizeInboundBody(input.bodyText ?? '')
@@ -118,7 +141,7 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
     const { id } = await insertInboundEmail(db, {
         tenantId: org.tenantId,
         orgId: org.orgId,
-        fromEmail,
+        fromEmail: claimedFrom,
         toEmail,
         subject,
         bodyText,
@@ -149,7 +172,9 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
             orgId: org.orgId,
             orgSlug: org.orgSlug,
             org: identity,
-            fromEmail,
+            fromEmail: senderAuthenticated ? claimedFrom : null,
+            claimedFrom,
+            senderAuthenticated,
             subject,
             bodyText,
             emailId: id,

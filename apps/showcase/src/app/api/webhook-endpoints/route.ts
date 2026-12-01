@@ -13,8 +13,8 @@ import { readJsonObject, withPortErrors } from '../respond'
  * an administrative act). The list never returns the shared secret; POST returns it ONCE (the caller
  * shows it once and it is not retrievable again — house-simple, plaintext at rest; see decision log).
  */
-export async function GET(): Promise<Response> {
-    return withPortErrors(async () => {
+export async function GET(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const resolved = await resolveOrgContext(user)
         if (resolved instanceof Response) return resolved
@@ -28,7 +28,7 @@ export async function GET(): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const { url, eventKinds } = await readJsonObject(request)
 

@@ -2,7 +2,7 @@ import { organizations, people } from '@sssb/app-config/seed'
 import { auth, db } from '../adapters/index'
 import { KNOWN_FLAGS, setFlag } from '../adapters/fake/analytics'
 import { setActorHold } from '../adapters/fake/simulator'
-import { DEMO_INBOUND_DOMAIN, formatInboundRecipient } from '../core/inbound-email'
+import { DEMO_INBOUND_DOMAIN, formatInboundRecipient, simulatedSenderVerdict } from '../core/inbound-email'
 import type { ActorHoldArgs, FlagArgs, FrameworkPresetOperation, InboundArgs, InviteArgs } from '../core/presets'
 import { orgIdForSlug } from '../db/org-lookup'
 import { tenantIdForSlug } from '../db/tenant-lookup'
@@ -92,6 +92,7 @@ const inbound: ServerPresetOperationHandler<InboundArgs> = async (args) => {
     const outcome = await intakeInboundEmail(db, auth, {
         to: formatInboundRecipient(args.org, args.handler, DEMO_INBOUND_DOMAIN),
         from: args.from,
+        senderVerdict: simulatedSenderVerdict(args.from),
         subject: args.subject,
         bodyText: args.body,
     })

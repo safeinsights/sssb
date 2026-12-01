@@ -2,6 +2,12 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import { DEMO_INBOUND_DOMAIN, formatInboundRecipient } from '../core/inbound-email'
 
+/**
+ * A verdict signed by `example.test`, not this message's domain: the synthetic handler reads no sender, so it changes
+ * nothing here.
+ */
+const SIGNED = { dkimPass: ['example.test'] }
+
 // The intake records on its `inbound-email.received` row exactly the credential the HANDLER reports, and
 // nothing it would have to infer. A handler that attributes a message to a synthetic actor (an open desk's
 // public-intake actor) reports none, so the row records none. Before, the intake inferred the email
@@ -31,6 +37,7 @@ describe('intakeInboundEmail: the received row records the credential the handle
         const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
             to: formatInboundRecipient('depot', 'synthetic', DEMO_INBOUND_DOMAIN),
             from: 'anyone@nowhere.test',
+            senderVerdict: SIGNED,
             subject: 'hello',
             bodyText: 'body',
         })

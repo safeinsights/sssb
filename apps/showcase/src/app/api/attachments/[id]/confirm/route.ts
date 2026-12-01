@@ -18,8 +18,8 @@ import { requireUuidParam, withPortErrors } from '../../../respond'
  * upload target holds the ceiling only as far as the store honours the signed length
  * (`StoragePort.createUploadTarget`): an object over it is deleted and refused, never marked ready.
  */
-export async function POST(_request: Request, context: { params: Promise<{ id: string }> }): Promise<Response> {
-    return withPortErrors(async () => {
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }): Promise<Response> {
+    return withPortErrors(request, async () => {
         const { id } = await context.params
         const user = await auth.requireUser()
         requireUuidParam(id)

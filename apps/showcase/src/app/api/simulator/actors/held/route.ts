@@ -15,7 +15,7 @@ import { withPortErrors } from '../../../respond'
  */
 export async function GET(request: Request): Promise<Response> {
     if (!isSimulated) return new Response(null, { status: 404 })
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const actor = new URL(request.url).searchParams.get('actor')
         if (actor === null || !isActorId(actor)) return Response.json({ error: 'unknown actor' }, { status: 400 })
         const held = (readFlags()[actorsHeldFlag] ?? false) || (readActorHolds()[actor] ?? false)

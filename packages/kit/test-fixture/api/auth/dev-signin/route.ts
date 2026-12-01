@@ -1,4 +1,4 @@
-import { isSimulated } from '../../stand-ins'
+import { isSimulated, withPortErrors } from '../../stand-ins'
 
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../../dockets/route.ts for what this tree is.
@@ -8,7 +8,9 @@ import { isSimulated } from '../../stand-ins'
  * and the scan checks the handler really opens with it. `isSimulated` is imported from
  * ../../stand-ins.ts, for the reason given there.
  */
-export async function POST(): Promise<Response> {
+export async function POST(request: Request): Promise<Response> {
     if (!isSimulated) return new Response(null, { status: 404 })
-    return Response.json({ ok: true })
+    return withPortErrors(request, async () => {
+        return Response.json({ ok: true })
+    })
 }

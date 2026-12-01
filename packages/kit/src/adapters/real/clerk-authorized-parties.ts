@@ -36,6 +36,25 @@ export function clerkAuthorizedParties(value: string | undefined): string[] | un
     return entries
 }
 
+/**
+ * Whether a server running under `nodeEnv` must have `CLERK_AUTHORIZED_PARTIES` set: under `production`, which `next build`
+ * inlines into what it builds (the deployed server and a local `next start`), and never under `next dev` (`development`) or a
+ * test run. Unset there, Clerk accepts a session token minted for any origin its instance serves. The cross-site guard
+ * (@sssb/kit/server-lib/cross-site) refuses what a browser sends from another origin, and passes a request with no
+ * `Sec-Fetch-Site`, which is what a machine sends; so a page on a sibling origin that can get the person's session token
+ * from Clerk's Frontend API could replay it from a machine of its own. Only the `azp` check this setting turns on
+ * refuses a token minted for another origin. `assertRealEnv` (./index.ts) and `withClerk` (./clerk-proxy.ts) both
+ * apply it: the first names the cutover row, the second stops a server whose preflight was skipped.
+ */
+export function authorizedPartiesRequired(nodeEnv: string | undefined): boolean {
+    return nodeEnv === 'production'
+}
+
+/** What `withClerk` refuses to load with, and `assertRealEnv` with the `auth-dev` row. */
+export const AUTHORIZED_PARTIES_UNSET =
+    'CLERK_AUTHORIZED_PARTIES is unset under NODE_ENV=production: the server would accept a Clerk session token ' +
+    'minted for any origin. Set it to every origin the app is served from (https://host[:port], comma-separated)'
+
 function originProblem(entry: string): string | null {
     if (entry === '') return 'is empty (an empty list would turn the check off)'
     if (entry.includes('*')) return 'is a wildcard, which Clerk does not expand: list each origin'

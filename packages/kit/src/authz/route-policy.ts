@@ -1,4 +1,4 @@
-import type { Exemption, Gate, ScanPolicy } from './route-scan'
+import type { Exemption, Gate, MutationGuard, ScanPolicy } from './route-scan'
 
 /**
  * THE FRAMEWORK'S AUTHORIZATION POLICY: the exemptions and gates the authorization scan applies to every route
@@ -42,6 +42,11 @@ import type { Exemption, Gate, ScanPolicy } from './route-scan'
  * wrapper, a self-only port call) and weakest where it is about intent. See ADR-0012 for the trade-off in full.
  */
 const SIMULATED_404: Gate = { kind: 'opens-with-simulated-404' }
+const WEBHOOK_WRAPPERS: Gate = {
+    kind: 'wrapped-by',
+    callees: ['withWebhookSecret', 'withMailgunSignature', 'withStandardWebhookSignature'],
+}
+const SERVICE_CALLER: Gate = { kind: 'wrapped-by', callees: ['withServiceCaller'] }
 
 // No `service/` entry, deliberately. A service caller used to be exempt here as "org-scoped by
 // construction"; it is now a MACHINE actor (@sssb/kit/core/abilities `MachineActor`) and its mutations call
@@ -54,10 +59,7 @@ export const EXEMPT_PREFIXES: Readonly<Record<string, Exemption>> = {
             'authenticated by a machine caller, not a user session — a shared webhook secret ' +
             '(withWebhookSecret), the Mailgun inbound signature (withMailgunSignature) or a Standard Webhooks ' +
             'signature (withStandardWebhookSignature) — so no per-actor ability applies',
-        mustMatch: {
-            kind: 'wrapped-by',
-            callees: ['withWebhookSecret', 'withMailgunSignature', 'withStandardWebhookSignature'],
-        },
+        mustMatch: WEBHOOK_WRAPPERS,
     },
     'simulator/': {
         reason: 'simulated-world surface, simulated-mode-gated (404 in real) — never a product mutation path',
@@ -129,7 +131,7 @@ export const REQUIRED_ALONGSIDE: Readonly<Record<string, Exemption>> = {
             'a service route verifies its caller with withServiceCaller, which builds the machine actor ' +
             '(ctx.actor) the route should authorize. The gate proves the wrapper is the handler, not that the ' +
             'actor authorized is the one it built (ADR-0012: a gate proves the KIND of route)',
-        mustMatch: { kind: 'wrapped-by', callees: ['withServiceCaller'] },
+        mustMatch: SERVICE_CALLER,
     },
 }
 
@@ -144,12 +146,63 @@ const NON_SESSION_HINT =
     'ctx.actor), a machine the app verifies via machineActor, or a person holding a non-session credential (a ' +
     'personal API token) via abilityActorFromCredential. The `service/` exemption was retired (ADR-0012 addendum, 2026-11-16).'
 
+/**
+ * THE CROSS-SITE GUARD every mutating route handler (POST, PUT, PATCH, DELETE) opens with
+ * (`@sssb/kit/server-lib/cross-site`'s `refuseCrossSite`, which the app's `withPortErrors(request, …)` calls first;
+ * the shape is `HandlerFacts.reachesCrossSiteGuard`'s, ./route-scan.ts), checked before and apart from authorization: a
+ * route exempt from `authorize(...)` because it acts on the session's own person (`auth/org/route.ts`,
+ * `profile/route.ts`, `auth/signout/route.ts`) is exactly what a page on a sibling subdomain would make a browser send.
+ * Not a page or a Server Action: Next aborts a Server Action whose `Origin` names a host other than the request's
+ * (`x-forwarded-host` or `Host`) unless `serverActions.allowedOrigins` lists it, and lets one with no `Origin` through
+ * with a warning (next/dist/server/app-render/action-handler.js); a browser sends `Origin` on a cross-origin POST.
+ *
+ * A route whose caller is a machine, which sends no session cookie, does not take it, and is exempt only while it
+ * passes the gate that makes it a machine's: the `webhooks/` wrappers verify a signature or a shared secret (and
+ * Mailgun posts a form, which the guard would refuse), `service/`'s wrapper verifies a service caller's token. The
+ * simulated-mode files open with the 404 that makes them nothing in a real build: the Simulator's catch-all, whose
+ * handler (`@sssb/kit/server-lib/simulator-api`, loaded by `import()` after that line, where the scan cannot follow it)
+ * runs the guard itself, and the simulated upload endpoint takes a multipart form or a file's bytes, authenticated by the
+ * HMAC fields of the target an authorized route minted. Every entry is backed by a fixture route that passes its gate
+ * without the guard, as the exemptions above are.
+ */
+export const MUTATION_GUARD: MutationGuard = {
+    reason:
+        "A person's session is a cookie the browser attaches by itself: a page on another origin of the same site (a " +
+        'sibling subdomain) can make it send a text/plain or form POST, with no CORS preflight, that runs as the person. ' +
+        'The guard refuses a cross-site Sec-Fetch-Site (403) and a POST, PUT or PATCH that is not application/json (415).',
+    exemptPrefixes: {
+        'webhooks/': {
+            reason: 'a webhook sender, verified by its signature or the shared secret, which sends no session cookie',
+            mustMatch: WEBHOOK_WRAPPERS,
+        },
+        'service/': {
+            reason: 'a service caller, verified by its token in its own header, which sends no session cookie',
+            mustMatch: SERVICE_CALLER,
+        },
+    },
+    exemptFiles: {
+        'simulator/[...path]/route.ts': {
+            reason:
+                "the Simulator's own handler, simulated mode only, which runs the guard where the scan cannot see it " +
+                '(the route loads it with import() after its 404)',
+            mustMatch: SIMULATED_404,
+        },
+        'storage-upload/route.ts': {
+            reason:
+                "the simulated upload endpoint, simulated mode only, which takes a form or a file's bytes and is " +
+                'authenticated by the HMAC fields of a target an authorized route minted',
+            mustMatch: SIMULATED_404,
+        },
+    },
+}
+
 /** The framework's policy, as the scan takes it. An app's own exemptions are added by `policyWithApp` (./app-exemptions.ts). */
 export const FRAMEWORK_POLICY: ScanPolicy = {
     exemptPrefixes: EXEMPT_PREFIXES,
     exemptFiles: EXEMPT_FILES,
     requiredAlongside: REQUIRED_ALONGSIDE,
     hint: NON_SESSION_HINT,
+    mutationGuard: MUTATION_GUARD,
 }
 
 /** A runtime check of the `Gate` shape: an exemption map is data, and a type is not present when a scan runs. */

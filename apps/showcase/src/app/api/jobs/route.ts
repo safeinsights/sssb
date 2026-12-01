@@ -12,8 +12,8 @@ import { readJsonObject, withPortErrors } from '../respond'
  * status timeline, plus a signed download URL for any completed job that produced a result. POST
  * submits a new job via the execution seam (fake: in-process; real: CodeBuild).
  */
-export async function GET(): Promise<Response> {
-    return withPortErrors(async () => {
+export async function GET(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const resolved = await resolveOrgContext(user)
         if (resolved instanceof Response) return resolved
@@ -37,7 +37,7 @@ export async function GET(): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const { kind, payload } = await readJsonObject(request)
         if (typeof kind !== 'string' || !isJobKind(kind))

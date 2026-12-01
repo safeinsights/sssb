@@ -123,7 +123,10 @@ export function DashboardGlue({
             const uploaded = await sendToUploadTarget(upload, file)
             if (!uploaded.ok) throw new Error('upload failed')
 
-            const confirmed = await fetch(`/api/attachments/${attachmentId}/confirm`, { method: 'POST' })
+            const confirmed = await fetch(`/api/attachments/${attachmentId}/confirm`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+            })
             if (!confirmed.ok) throw new Error('confirm failed')
             await refreshAttachments()
         },
@@ -224,7 +227,10 @@ export function DashboardGlue({
                     if (response.ok || response.status === 409) await refreshEscalations()
                 }}
                 onCancel={async (id) => {
-                    const response = await fetch(`/api/escalations/${id}/cancel`, { method: 'POST' })
+                    const response = await fetch(`/api/escalations/${id}/cancel`, {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json' },
+                    })
                     if (response.ok || response.status === 409) await refreshEscalations()
                 }}
             />

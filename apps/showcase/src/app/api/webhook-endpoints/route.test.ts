@@ -41,7 +41,7 @@ describe('GET /api/webhook-endpoints (list)', () => {
     test('returns the active org endpoints', async () => {
         h.listEndpointsForOrg.mockResolvedValue([{ id: 'endpoint-1', url: 'https://hooks.example.test/a' }])
 
-        const response = await GET()
+        const response = await GET(new Request('http://localhost/api/x'))
 
         expect(response.status).toBe(200)
         expect(await response.json()).toEqual({
@@ -55,7 +55,7 @@ describe('GET /api/webhook-endpoints (list)', () => {
     test('a restricted member may still READ (WebhookEndpoint read = sameOrg; only writes are admin-only)', async () => {
         h.requireUser.mockResolvedValue(user({ role: 'restricted', restricted: true }))
 
-        const response = await GET()
+        const response = await GET(new Request('http://localhost/api/x'))
 
         expect(response.status).toBe(200)
         expect(await response.json()).toEqual({ endpoints: [] })
@@ -64,7 +64,7 @@ describe('GET /api/webhook-endpoints (list)', () => {
     test('403 for a person with the role none: no standing in the org, so no org-scoped read', async () => {
         h.requireUser.mockResolvedValue(user({ role: 'none', restricted: true }))
 
-        expect((await GET()).status).toBe(403)
+        expect((await GET(new Request('http://localhost/api/x'))).status).toBe(403)
         expect(h.listEndpointsForOrg).not.toHaveBeenCalled()
     })
 })

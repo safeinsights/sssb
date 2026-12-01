@@ -10,9 +10,9 @@ import { withPortErrors } from '../../../respond'
  * build gets its JOB_COMPLETION_TOKEN (safeinsights/sssb#329). Mode-only, no
  * auth: the actor frame runs signed-out, exactly like the rest of /api/simulator/*.
  */
-export async function GET(): Promise<Response> {
+export async function GET(request: Request): Promise<Response> {
     if (!isSimulated) return new Response(null, { status: 404 })
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const builds = await listPendingBuilds()
         return Response.json({ builds })
     })

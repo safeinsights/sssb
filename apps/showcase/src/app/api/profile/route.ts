@@ -15,7 +15,7 @@ const MAX_NAME_LENGTH = 256
  * the auth provider as is. An absent name leaves it unchanged; an unknown locale is ignored.
  */
 export async function POST(request: Request): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         // Signed in first: a signed-out caller hears 401, never a 400 about a body it had no right to send.
         await auth.requireUser()
         const body = await readJsonObject(request)

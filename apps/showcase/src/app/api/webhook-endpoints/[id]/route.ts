@@ -31,7 +31,7 @@ async function requireEndpoint(tenantId: string, orgId: string, endpointId: stri
 }
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const { id } = await context.params
         requireUuidParam(id)
@@ -54,8 +54,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     })
 }
 
-export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }): Promise<Response> {
-    return withPortErrors(async () => {
+export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }): Promise<Response> {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const { id } = await context.params
         requireUuidParam(id)
