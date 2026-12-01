@@ -159,9 +159,9 @@ const NON_SESSION_HINT =
  * A route whose caller is a machine, which sends no session cookie, does not take it, and is exempt only while it
  * passes the gate that makes it a machine's: the `webhooks/` wrappers verify a signature or a shared secret (and
  * Mailgun posts a form, which the guard would refuse), `service/`'s wrapper verifies a service caller's token. The
- * simulated-mode surfaces open with the 404 that makes them nothing in a real build: the Simulator's own handler
- * (`@sssb/kit/server-lib/simulator-api`, loaded by `import()` after that line, where the scan cannot follow it) runs
- * the guard itself, and the simulated upload endpoint takes a multipart form or a file's bytes, authenticated by the
+ * simulated-mode files open with the 404 that makes them nothing in a real build: the Simulator's catch-all, whose
+ * handler (`@sssb/kit/server-lib/simulator-api`, loaded by `import()` after that line, where the scan cannot follow it)
+ * runs the guard itself, and the simulated upload endpoint takes a multipart form or a file's bytes, authenticated by the
  * HMAC fields of the target an authorized route minted. Every entry is backed by a fixture route that passes its gate
  * without the guard, as the exemptions above are.
  */
@@ -179,12 +179,14 @@ export const MUTATION_GUARD: MutationGuard = {
             reason: 'a service caller, verified by its token in its own header, which sends no session cookie',
             mustMatch: SERVICE_CALLER,
         },
-        'simulator/': {
-            reason: "the Simulator's surface, simulated mode only, whose own handler runs the guard",
-            mustMatch: SIMULATED_404,
-        },
     },
     exemptFiles: {
+        'simulator/[...path]/route.ts': {
+            reason:
+                "the Simulator's own handler, simulated mode only, which runs the guard where the scan cannot see it " +
+                '(the route loads it with import() after its 404)',
+            mustMatch: SIMULATED_404,
+        },
         'storage-upload/route.ts': {
             reason:
                 "the simulated upload endpoint, simulated mode only, which takes a form or a file's bytes and is " +

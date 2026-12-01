@@ -1,4 +1,4 @@
-import { isSimulated } from '../../stand-ins'
+import { isSimulated, withPortErrors } from '../../stand-ins'
 
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../../dockets/route.ts for what this tree is.
@@ -12,7 +12,9 @@ import { isSimulated } from '../../stand-ins'
  *
  * `isSimulated` is imported from ../../stand-ins.ts, for the reason given there.
  */
-export async function POST(): Promise<Response> {
+export async function POST(request: Request): Promise<Response> {
     if (!isSimulated) return new Response(null, { status: 404 })
-    return Response.json({ ok: true })
+    // A Simulator route of the app's own takes the cross-site guard like any mutation: only the catch-all
+    // (../[...path]/route.ts) is spared it.
+    return withPortErrors(request, async () => Response.json({ ok: true }))
 }

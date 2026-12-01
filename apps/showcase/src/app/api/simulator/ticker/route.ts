@@ -23,8 +23,8 @@ export async function GET(request: Request): Promise<Response> {
 
 export async function POST(request: Request): Promise<Response> {
     if (!isSimulated) return new Response(null, { status: 404 })
-    if (!isSimulatedDevServer) return new Response(null, { status: 404 })
     return withPortErrors(request, async () => {
+        if (!isSimulatedDevServer) return new Response(null, { status: 404 })
         const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
         if (typeof body !== 'object' || body === null) {
             return Response.json({ error: 'invalid-payload' }, { status: 400 })

@@ -4621,6 +4621,26 @@ describe('the cross-site guard', () => {
             'function refuseCrossSite(r: Request) { return null }\nexport async function withPortErrors(request: Request, fn: () => Promise<Response>) { const r = refuseCrossSite(request); if (r) return r; return fn() }\n',
         ],
         [
+            'logs the refusal instead of returning it',
+            `${KIT_GUARD}export async function withPortErrors(request: Request, fn: () => Promise<Response>) { const r = refuseCrossSite(request); if (r) console.warn(r.status); return fn() }\n`,
+        ],
+        [
+            'throws the refusal into a catch that swallows it',
+            `${KIT_GUARD}export async function withPortErrors(request: Request, fn: () => Promise<Response>) { try { const r = refuseCrossSite(request); if (r) throw r } catch {} return fn() }\n`,
+        ],
+        [
+            'runs fn before the guard',
+            `${KIT_GUARD}export async function withPortErrors(request: Request, fn: () => Promise<Response>) { const res = await fn(); const r = refuseCrossSite(request); if (r) return r; return res }\n`,
+        ],
+        [
+            'guards another parameter than its first',
+            `${KIT_GUARD}export async function withPortErrors(request: Request, fn: () => Promise<Response>, other: Request = request) { const r = refuseCrossSite(other); if (r) return r; return fn() }\n`,
+        ],
+        [
+            'guards only on one branch',
+            `${KIT_GUARD}export async function withPortErrors(request: Request, fn: () => Promise<Response>) { if (request.method === 'GET') { const r = refuseCrossSite(request); if (r) return r } return fn() }\n`,
+        ],
+        [
             "is a factory's result the scan cannot read",
             `${KIT_GUARD}declare function make(): (r: Request, f: () => Promise<Response>) => Promise<Response>\nexport const withPortErrors = make()\n`,
         ],
@@ -4649,20 +4669,78 @@ describe('the cross-site guard', () => {
         ).toBe(true)
     })
 
-    it('passes the direct form only when the answer is used, in the handler or in a helper of its own file', () => {
-        const direct = (body: string) =>
+    it("passes the direct idiom on the handler's own request, first, and nothing looser", () => {
+        const direct = (body: string, params = 'request: Request') =>
             guarded({
-                'route.ts': `${KIT_GUARD}export async function POST(request: Request) { ${body} return Response.json({}) }\n`,
+                'route.ts': `${KIT_GUARD}declare const db: { insert(x: unknown): Promise<void> }\nexport async function POST(${params}) { ${body} return Response.json({}) }\n`,
             })
         expect(direct('const refused = refuseCrossSite(request); if (refused) return refused;')).toBe(true)
-        expect(direct('refuseCrossSite(request);')).toBe(false)
+        expect(direct('const refused = refuseCrossSite(request); if (refused) { return refused }')).toBe(true)
+        for (const loose of [
+            'refuseCrossSite(request);',
+            'const refused = refuseCrossSite(request);',
+            'await refuseCrossSite(request);',
+            'refuseCrossSite(request) ?? 0;',
+            'const refused = refuseCrossSite(request); if (refused) console.warn(refused.status);',
+            'const refused = refuseCrossSite(request); if (refused) return refused; else return Response.json({});',
+            'let refused = refuseCrossSite(request); if (refused) return refused;',
+            "const refused = refuseCrossSite(new Request('http://x')); if (refused) return refused;",
+            'await db.insert(1); const refused = refuseCrossSite(request); if (refused) return refused;',
+        ]) {
+            expect(direct(loose), loose).toBe(false)
+        }
+        expect(
+            direct(
+                'const refused = refuseCrossSite(request); if (refused) return refused;',
+                "request: Request = new Request('http://x')",
+            ),
+        ).toBe(false)
+    })
+
+    it("fails a wrapper call that is not the first statement, not returned, or not on the handler's own request", () => {
+        const handler = (body: string) =>
+            guarded({
+                'respond.ts': GUARDING_RESPOND,
+                'route.ts':
+                    "import { withPortErrors } from './respond'\ndeclare const db: { insert(x: unknown): Promise<void> }\n" +
+                    `export async function POST(request: Request) { ${body} }\n`,
+            })
+        expect(handler('return withPortErrors(request, async () => Response.json({}))')).toBe(true)
+        expect(handler('return await withPortErrors(request, async () => Response.json({}))')).toBe(true)
+        for (const loose of [
+            'await db.insert(await request.json()); return withPortErrors(request, async () => Response.json({}))',
+            "if (request.url.endsWith('/fast')) { await db.insert(1); return Response.json({}) } return withPortErrors(request, async () => Response.json({}))",
+            'void withPortErrors(request, async () => Response.json({})); await db.insert(1); return Response.json({})',
+            'await withPortErrors(request, async () => Response.json({})); await db.insert(1); return Response.json({})',
+            'return withPortErrors(new Request(request.url), async () => Response.json({}))',
+        ]) {
+            expect(handler(loose), loose).toBe(false)
+        }
+        expect(
+            guarded({
+                'respond.ts': GUARDING_RESPOND,
+                'route.ts':
+                    "import { withPortErrors } from './respond'\n" +
+                    'export const POST = async (request: Request) => withPortErrors(request, async () => Response.json({}))\n',
+            }),
+        ).toBe(true)
+    })
+
+    it("fails a local look-alike wrapper and a wrapper that is a higher-order function's result", () => {
         expect(
             guarded({
                 'route.ts':
                     `${KIT_GUARD}async function withPortErrors(request: Request, fn: () => Promise<Response>) { const r = refuseCrossSite(request); if (r) return r; return fn() }\n` +
                     'export async function POST(request: Request) { return withPortErrors(request, async () => Response.json({})) }\n',
             }),
-        ).toBe(true)
+        ).toBe(false)
+        expect(
+            guarded({
+                'respond.ts': `${KIT_GUARD}export function withPortErrors(h: (r: Request) => Promise<Response>) { return async (request: Request) => { const r = refuseCrossSite(request); if (r) return r; return h(request) } }\n`,
+                'route.ts':
+                    "import { withPortErrors } from './respond'\nexport const POST = withPortErrors(async () => Response.json({}))\n",
+            }),
+        ).toBe(false)
     })
 
     it('stops on a wrapper that calls itself', () => {
@@ -4695,7 +4773,7 @@ describe('the cross-site guard', () => {
             )
             expect(verdicts['GET']).toBeUndefined()
             for (const verb of ['POST', 'PUT', 'PATCH', 'DELETE']) {
-                expect(verdicts[verb], verb).toMatch(/is a mutation that does not reach the cross-site guard/)
+                expect(verdicts[verb], verb).toMatch(/is a mutation that does not open with the cross-site guard/)
             }
         })
 
@@ -4707,7 +4785,7 @@ describe('the cross-site guard', () => {
                 },
                 'auth/org/route.ts',
             )
-            expect(verdicts['POST']).toMatch(/does not reach the cross-site guard/)
+            expect(verdicts['POST']).toMatch(/does not open with the cross-site guard/)
         })
 
         it("passes a machine caller's route only while it passes that path's gate", () => {
@@ -4727,7 +4805,7 @@ describe('the cross-site guard', () => {
                 )['PUT'],
             ).toBeUndefined()
             expect(upload('export async function PUT() { return new Response(null) }\n')['PUT']).toMatch(
-                /does not reach the cross-site guard/,
+                /does not open with the cross-site guard/,
             )
         })
     })

@@ -13,10 +13,12 @@ subdomain, could make a signed-in person's browser send a `text/plain` POST, wit
 The new `refuseCrossSite(request)` (`@sssb/kit/server-lib/cross-site`) answers 403 `{ error: 'cross-site' }` to a POST,
 PUT, PATCH or DELETE whose `Sec-Fetch-Site` is present and is neither `same-origin` nor `none`. It answers 415
 `{ error: 'json-only' }` to a POST, PUT or PATCH that is not `application/json`, a body-less one included. The
-conformance suite's `authz-mutations` check now fails a mutating route handler that reaches neither the guard nor a
-`withPortErrors` whose own body calls it and returns its refusal, whatever its authorization exemption. Routes under
-`webhooks/` that are a signature wrapper's result and routes under `service/` wrapped in `withServiceCaller` are spared,
-as are the simulated `simulator/` and `storage-upload` routes that open with the simulated-mode 404. The Simulator's
+conformance suite's `authz-mutations` check now fails a mutating route handler that does not open with the guard,
+whatever its authorization exemption. Its first statement, after the simulated-mode 404 if it has one, must be
+`return withPortErrors(request, …)` on its own request, with a `withPortErrors` whose first two statements are the guard
+(below), or those two statements themselves. Routes under `webhooks/` that are a signature wrapper's result, routes
+under `service/` wrapped in `withServiceCaller`, and the simulated `simulator/[...path]` and `storage-upload` routes
+that open with the simulated-mode 404 are spared. The Simulator's
 own handler (`@sssb/kit/server-lib/simulator-api`) now runs the guard.
 
 **To adopt.** In `src/app/api/respond.ts`, give `withPortErrors` the request and run the guard first:
@@ -35,7 +37,9 @@ export async function withPortErrors(request: Request, fn: () => Promise<Respons
 }
 ```
 
-Then pass each route's request: `return withPortErrors(request, async () => …)`, in GET handlers too (add a
+Keep those two guard lines first: the check reads them there. Then make each route's first statement
+`return withPortErrors(request, async () => …)` (after its simulated-mode 404, if it has one), moving anything that ran
+before it inside, in GET handlers too (add a
 `request: Request` parameter where a handler has none). A webhook or service wrapper of your own that called
 `withPortErrors` keeps a copy of the mapping without the guard, since its callers send no cookie and may post a form.
 Send `content-type: application/json` on every mutating `fetch` your pages make, body-less POSTs included. Run your

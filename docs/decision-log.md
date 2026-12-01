@@ -9304,17 +9304,24 @@ identity-provider instance) could send a `text/plain` POST, with no preflight an
       of its JSON check.
 - **Machine routes are spared, by gate.** `webhooks/` (a signature or shared-secret wrapper) and `service/`
   (`withServiceCaller`) send no cookie, and Mailgun's inbound route posts a form, so the showcase's machine wrappers call
-  `mapPortErrors`, the mapping without the guard. The simulated surfaces (`simulator/`, `storage-upload/route.ts`) are
-  spared while they open with the simulated-mode 404: the Simulator's handler guards itself where the scan cannot see it
-  (it is loaded with `import()`), and the upload endpoint takes a form or a file's bytes, authenticated by HMAC fields.
+  `mapPortErrors`, the mapping without the guard. Two simulated files (`simulator/[...path]/route.ts`,
+  `storage-upload/route.ts`) are spared while they open with the simulated-mode 404: the Simulator's handler guards
+  itself where the scan cannot see it, and the upload endpoint takes a form or a file's bytes, authenticated by HMAC
+  fields.
 - **Checked, not trusted.** The authorization scan's policy gains `mutationGuard` (`MUTATION_GUARD` in
   `packages/kit/src/authz/route-policy.ts`), judged before any authorization exemption, since the routes it most
-  concerns are exempt ones (`auth/org`, `profile`, `auth/signout`). A mutating handler passes when it calls the guard
-  and uses its answer, or calls a `withPortErrors` that the scan follows through the imports (barrels, namespace
-  imports) to a function whose own body does. The case that decided this: an adopter who upgrades the kit and keeps a
-  `withPortErrors` written before the guard. Their routes all call `withPortErrors`, so a name check alone would pass
-  them; following the wrapper fails every one of them with a message that says to copy the guard in. As elsewhere in
-  the scan, names are matched and not modules, and reach is may-reach: it does not prove the guard runs first.
+  concerns are exempt ones (`auth/org`, `profile`, `auth/signout`). The rule is positional, unlike the rest of the scan's
+  may-reach facts: a mutating handler's first statement, after an opening simulated-mode 404, is the guard's idiom on
+  its own first parameter (`const refused = refuseCrossSite(request)`, `if (refused) return refused`), or
+  `return withPortErrors(request, …)` on that parameter, where the scan follows the imported `withPortErrors` (barrels,
+  namespace imports) to a function that itself opens with the idiom on its first parameter. The case that decided the
+  following: an adopter who upgrades the kit and keeps a `withPortErrors` written before the guard, whose routes all
+  call it, so a name check alone would pass them. The first version accepted any call whose result was used anywhere
+  on the path; round 1 of review showed that a write before the wrapper, an early-return branch, a refusal that is
+  logged or swallowed, or a Request built anew all passed it, so the rule became one shape at one position. Names are
+  matched and not modules, as elsewhere in the scan. The `simulator/` prefix entry became the single file
+  `simulator/[...path]/route.ts`, the one route whose guard (inside `simulatorApi`, loaded with `import()`) the scan
+  cannot see; a Simulator route of the app's own takes the guard like any mutation.
 - **Not covered.** Server Actions, where Next compares `Origin` with the host. An app route that must take a cross-site
   form post by design (an OAuth `form_post` callback) has no entry to claim; it would need a signature wrapper under
   `webhooks/`. A request with no `Sec-Fetch-Site` and a JSON body is let through, which is what a machine caller sends

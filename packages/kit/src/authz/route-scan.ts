@@ -288,11 +288,10 @@ export interface HandlerFacts {
     /** The handler opens with the inert `if (!isSimulated)` gate and no parameter runs code (`opensWithSimulated404`). */
     opensWithSimulated404: boolean
     /**
-     * The handler reaches the cross-site guard (`ScanOptions.crossSiteGuard`) on its own path: it calls the guard and uses
-     * what it returns (a call whose result is dropped guards nothing), or calls an imported guard wrapper whose own body,
-     * followed to its declaration, does. A wrapper that cannot be followed (a factory's result, a module the scan cannot
-     * read) does not count. Like a gate, the names are matched, not the module (`gateName`); and like every fact here, it
-     * is may-reach: it does not prove the guard runs before the mutation, nor on every path.
+     * The handler opens with the cross-site guard (`ScanOptions.crossSiteGuard`, `RootScanner.opensWithGuard`): its first
+     * statement, after an opening simulated-mode 404, is the guard's idiom on its own request (`const refused =
+     * refuseCrossSite(request)` then `if (refused) return refused`), or `return withPortErrors(request, …)` where that
+     * imported wrapper opens with the idiom on its first parameter. Names are matched, not modules (`gateName`).
      */
     reachesCrossSiteGuard: boolean
     /**
@@ -345,9 +344,9 @@ export interface ScanOptions {
 }
 
 /**
- * What `HandlerFacts.reachesCrossSiteGuard` looks for: a call to `guard` (`refuseCrossSite`, `@sssb/kit/server-lib/cross-site`)
- * whose result the code uses, in the handler or in the body of a `wrappers` function it calls (`withPortErrors`, the app's
- * own, in its `src/app/api/respond.ts`), which the scan follows to its declaration through the imports.
+ * The names `HandlerFacts.reachesCrossSiteGuard` reads: the guard (`refuseCrossSite`, `@sssb/kit/server-lib/cross-site`)
+ * and the wrappers that may carry it (`withPortErrors`, the app's own, in its `src/app/api/respond.ts`), which the scan
+ * follows to their declaration through the imports.
  */
 export interface CrossSiteGuardNames {
     guard: string
@@ -988,13 +987,14 @@ function judgeCrossSite(
             : ` Its path is a machine caller's (${exemption.reason}), but the handler does not pass that entry's gate: ` +
               `${describeGate(exemption.mustMatch)}.`
     return (
-        `${where} is a mutation that does not reach the cross-site guard on its own path: it neither runs inside ` +
-        `\`withPortErrors(request, …)\` (the app's own, in src/app/api/respond.ts, whose body calls refuseCrossSite) nor ` +
-        `calls \`refuseCrossSite(request)\` from @sssb/kit/server-lib/cross-site and returns its refusal. ${guard.reason}` +
-        `${notMachine} Wrap the handler's body in \`withPortErrors(request, async () => …)\`, and if your ` +
-        `withPortErrors does not call refuseCrossSite(request) first and return what it refuses, copy the guard into ` +
-        `it from SSSB's starter (\`src/app/api/respond.ts\`). A call to a look-alike, a wrapper the scan cannot follow ` +
-        `to its declaration, or a refuseCrossSite(request) whose result is dropped does not count.`
+        `${where} is a mutation that does not open with the cross-site guard. Its first statement (after an opening ` +
+        `simulated-mode 404) must be \`return withPortErrors(request, async () => …)\`, passing the handler's own first ` +
+        `parameter, where withPortErrors is imported from the app's src/app/api/respond.ts and itself opens with the ` +
+        `guard on its first parameter, or the guard itself: \`const refused = refuseCrossSite(request)\` then ` +
+        `\`if (refused) return refused\` (refuseCrossSite from @sssb/kit/server-lib/cross-site). ${guard.reason}` +
+        `${notMachine} If your withPortErrors was written before the guard, copy the guard's two lines in as its first ` +
+        `statements, as SSSB's starter has them. Nothing may run before the guard: a body read, a write, a branch that ` +
+        `returns early, a Request built anew, or a refusal that is logged or dropped does not count.`
     )
 }
 
@@ -1613,7 +1613,7 @@ class RootScanner {
                 wrappedBy: null,
                 calls: reach.calls,
                 opensWithSimulated404: opensWithSimulated404(node.src, node.fn),
-                reachesCrossSiteGuard: this.reachesGuard(node.src, reach.callSites),
+                reachesCrossSiteGuard: this.opensWithGuard(node.src, node.fn),
                 outsideNames,
                 outsideSources,
                 outsideRefusal,
@@ -1626,12 +1626,9 @@ class RootScanner {
             wrappedBy: gateName(node.src, node.call.expression) ?? null,
             calls: reach.calls,
             opensWithSimulated404: false,
-            // The wrapper Next calls is a guard wrapper's result (`export const POST = withPortErrors(…)`), or a call
-            // inside a function it is handed reaches the guard.
-            reachesCrossSiteGuard:
-                this.reachesGuard(node.src, reach.callSites) ||
-                (this.crossSite.wrappers.includes(gateName(node.src, node.call.expression) ?? '') &&
-                    this.wrapperGuards(node.src, node.call.expression)),
+            // A wrapper's result (`export const POST = withX(…)`) is not a shape the guard rule reads: the request the
+            // function it returns receives is out of sight, so such a mutation passes only as a machine route's.
+            reachesCrossSiteGuard: false,
             // A wrapper is code the scan does not read, run on every request: what it reads is out of sight.
             outsideNames: null,
             outsideSources: null,
@@ -1640,22 +1637,49 @@ class RootScanner {
         }
     }
 
-    /** Whether `sites` (calls on a handler's path, by gate name) reach the cross-site guard (`reachesCrossSiteGuard`). */
-    private reachesGuard(
-        src: Source,
-        sites: ReadonlyMap<string, ReadonlyArray<ts.CallExpression | ts.NewExpression>>,
-    ): boolean {
-        if (usesResult(sites.get(this.crossSite.guard))) return true
-        return this.crossSite.wrappers.some((wrapper) =>
-            (sites.get(wrapper) ?? []).some((site) => this.wrapperGuards(src, site.expression)),
+    /**
+     * Whether a handler opens with the cross-site guard (`HandlerFacts.reachesCrossSiteGuard`). After a directive
+     * prologue and an opening simulated-mode 404 (`opensWithSimulated404`), its FIRST statement is either the guard's
+     * idiom on the handler's own first parameter (`guardIdiomAt`), or `return withPortErrors(request, …)` (optionally
+     * `return await …`) whose first argument is that parameter and whose callee is an imported guard wrapper that itself
+     * opens with the idiom on its first parameter (`wrapperGuards`). An arrow function whose body is the wrapper's call
+     * counts as returning it. Anything before it (a mutation, a body read, a branch that returns early), a request built
+     * anew, a dropped or merely logged refusal, fails: what passes is the one shape that refuses before anything runs.
+     */
+    private opensWithGuard(src: Source, fn: ts.FunctionLikeDeclaration): boolean {
+        const request = firstParameter(fn)
+        if (!request || !fn.body) return false
+        if (!ts.isBlock(fn.body)) return this.isGuardedReturn(src, fn.body, request)
+        const statements = withoutPrologue(fn.body.statements)
+        const at = opensWithSimulated404(src, fn) ? 1 : 0
+        const first = statements[at]
+        if (first === undefined) return false
+        if (guardIdiomAt(src, statements, at, request, this.crossSite.guard)) return true
+        return (
+            ts.isReturnStatement(first) &&
+            first.expression !== undefined &&
+            this.isGuardedReturn(src, first.expression, request)
+        )
+    }
+
+    /** Whether `returned` is a guard wrapper's call (under an optional `await`) on `request`, the wrapper opening with the guard. */
+    private isGuardedReturn(src: Source, returned: ts.Expression, request: ts.ParameterDeclaration): boolean {
+        let e = unwrap(returned)
+        if (ts.isAwaitExpression(e)) e = unwrap(e.expression)
+        if (!ts.isCallExpression(e)) return false
+        if (!this.crossSite.wrappers.includes(gateName(src, e.expression) ?? '')) return false
+        const [argument] = e.arguments
+        return (
+            argument !== undefined &&
+            isParameterReference(src, argument, request) &&
+            this.wrapperGuards(src, e.expression)
         )
     }
 
     /**
      * Whether the guard wrapper `callee` names (an imported function, or a member of a namespace import) is declared,
-     * through the imports and re-exports the scan follows for a handler, as a function whose own body reaches the
-     * guard and uses its result. Its body is walked as a handler's is (one file, no further imports), so a wrapper
-     * that only calls another wrapper that guards does not count: the guard is the wrapper's own call.
+     * through the imports and re-exports the scan follows for a handler, as a function that opens with the guard's idiom
+     * on its own first parameter (`guardIdiomAt`): the guard refuses before the wrapper runs anything it was handed.
      */
     private wrapperGuards(src: Source, callee: ts.Expression): boolean {
         const e = unwrap(callee)
@@ -1665,40 +1689,84 @@ class RootScanner {
             binding = decl && valueImportOf(decl) ? bindingOfDeclaration(src, decl) : undefined
         } else if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && ts.isIdentifier(e.name)) {
             const imported = valueImportOf(declarationOf(src, e.expression))
-            if (imported?.kind === 'namespace')
+            if (imported?.kind === 'namespace') {
                 binding = { kind: 'module', src, specifier: imported.module, name: e.name.text }
+            }
         }
         if (binding === undefined) return false
         const target = this.handlerOf(binding, new Set())
         if (!('fn' in target)) return false
         const known = this.guardingWrappers.get(target.fn)
         if (known !== undefined) return known
-        // Settled false first, so a wrapper that names itself on its own path cannot count itself.
-        this.guardingWrappers.set(target.fn, false)
-        const inner = new Reach(target.src, this.authorizeModules)
-        inner.invoke(target.fn)
-        const guards = usesResult(inner.callSites.get(this.crossSite.guard))
+        const request = firstParameter(target.fn)
+        const body = target.fn.body
+        const guards =
+            request !== undefined &&
+            body !== undefined &&
+            ts.isBlock(body) &&
+            guardIdiomAt(target.src, withoutPrologue(body.statements), 0, request, this.crossSite.guard)
         this.guardingWrappers.set(target.fn, guards)
         return guards
     }
 }
 
+/** A function's first parameter, when it is a plain identifier with no default (a default runs code before the guard). */
+function firstParameter(fn: ts.FunctionLikeDeclaration): ts.ParameterDeclaration | undefined {
+    const [first] = fn.parameters
+    return first && ts.isIdentifier(first.name) && !first.initializer && !first.dotDotDotToken ? first : undefined
+}
+
+/** `statements` past a directive prologue (`'use strict'`), which runs nothing. */
+function withoutPrologue(statements: ts.NodeArray<ts.Statement>): readonly ts.Statement[] {
+    const first = statements.findIndex((s) => !(ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression)))
+    return first < 0 ? [] : statements.slice(first)
+}
+
+/** Whether `e` is a reference to the parameter `request` itself. */
+function isParameterReference(src: Source, e: ts.Expression, request: ts.ParameterDeclaration): boolean {
+    const id = unwrap(e)
+    return ts.isIdentifier(id) && declarationOf(src, id) === request
+}
+
 /**
- * Whether one of the guard's call `sites` uses what the call returns: the guard answers with a refusal or null, so a
- * call that is its own statement (`refuseCrossSite(request)`, or `void refuseCrossSite(request)`) refuses nothing.
+ * Whether `statements[at]` and the statement after it are the guard's idiom on `request`, the shape the app guide and
+ * SSSB's starter write:
+ *
+ *     const refused = refuseCrossSite(request)
+ *     if (refused) return refused
+ *
+ * A `const` holding the guard's answer for `request` itself (no other Request), then an `if` on that name, with no
+ * `else`, whose branch is `return <that name>` alone (or in a block). A refusal that is logged, thrown and caught,
+ * awaited as a statement or dropped is not the idiom.
  */
-function usesResult(sites: ReadonlyArray<ts.CallExpression | ts.NewExpression> | undefined): boolean {
-    return (sites ?? []).some((site) => {
-        let node: ts.Node = site
-        while (
-            ts.isParenthesizedExpression(node.parent) ||
-            ts.isAsExpression(node.parent) ||
-            ts.isNonNullExpression(node.parent)
-        ) {
-            node = node.parent
-        }
-        return !ts.isExpressionStatement(node.parent) && !ts.isVoidExpression(node.parent)
-    })
+function guardIdiomAt(
+    src: Source,
+    statements: readonly ts.Statement[],
+    at: number,
+    request: ts.ParameterDeclaration,
+    guard: string,
+): boolean {
+    const declared = statements[at]
+    const check = statements[at + 1]
+    if (!declared || !check || !ts.isVariableStatement(declared) || !ts.isIfStatement(check)) return false
+    if (!(declared.declarationList.flags & ts.NodeFlags.Const)) return false
+    const [decl, ...more] = declared.declarationList.declarations
+    if (!decl || more.length > 0 || !ts.isIdentifier(decl.name) || !decl.initializer) return false
+    const call = unwrap(decl.initializer)
+    if (!ts.isCallExpression(call) || gateName(src, call.expression) !== guard) return false
+    const [argument] = call.arguments
+    if (argument === undefined || !isParameterReference(src, argument, request)) return false
+    const names = (e: ts.Expression) => {
+        const id = unwrap(e)
+        return ts.isIdentifier(id) && declarationOf(src, id) === decl
+    }
+    if (check.elseStatement || !names(check.expression)) return false
+    let branch = check.thenStatement
+    if (ts.isBlock(branch)) {
+        if (branch.statements.length !== 1) return false
+        branch = branch.statements[0]!
+    }
+    return ts.isReturnStatement(branch) && branch.expression !== undefined && names(branch.expression)
 }
 
 /**
@@ -1729,8 +1797,6 @@ const dropped = (outer: Outcome): Outcome => ({ thrown: false, returned: false, 
 /** Walks one handler's path, collecting the calls on it. One instance per handler, never shared. */
 class Reach {
     readonly calls = new Set<string>()
-    /** Each call that `calls` counts, by its gate name: where the cross-site guard and its wrappers are read from. */
-    readonly callSites = new Map<string, Array<ts.CallExpression | ts.NewExpression>>()
     authorize = false
     /** Each function walked, per outcome it was walked under: a cycle stops, a second path that reaches does not. */
     private readonly invoked = new Map<ts.Node, Set<string>>()
@@ -1896,10 +1962,7 @@ class Reach {
         // failure; one in a function that never runs (a same-file no-op, a lazy iterator, a timer, a `.catch`
         // handler) does not.
         const name = gateName(this.src, callee)
-        if (name && outcome.runs) {
-            this.calls.add(name)
-            this.callSites.set(name, [...(this.callSites.get(name) ?? []), node])
-        }
+        if (name && outcome.runs) this.calls.add(name)
         // `authorize` throws synchronously, so its denial reaches the outcome wherever a throw here does.
         if (outcome.thrown && this.isAuthorize(callee)) this.authorize = true
         // The promise this call returns reaches the outcome only when it is awaited or returned on the spot.

@@ -1,8 +1,8 @@
 // @vitest-environment node
 // happy-dom (the default here) drops the forbidden `sec-*` request headers the guard reads.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DatabaseUnavailableError, LlmUnavailableError, NotFoundError } from '@sssb/kit/ports/errors'
-import { mapPortErrors, withPortErrors } from './respond'
+import { DatabaseUnavailableError, LlmUnavailableError } from '@sssb/kit/ports/errors'
+import { withPortErrors } from './respond'
 
 afterEach(() => void vi.restoreAllMocks())
 
@@ -78,19 +78,5 @@ describe('withPortErrors', () => {
         expect(response.headers.get('retry-after')).toBe('7')
         expect(await response.json()).toEqual({ error: 'llm-unavailable', reason: 'rate-limited' })
         expect(warn).toHaveBeenCalledWith('llm unavailable (rate-limited): llm rate-limited (HTTP 429)')
-    })
-})
-
-describe('mapPortErrors: the machine wrappers', () => {
-    it('maps errors without the guard, so a form POST with no Sec-Fetch-Site (Mailgun) still runs', async () => {
-        const form = new Request('http://localhost/api/webhooks/email', {
-            method: 'POST',
-            body: new FormData(),
-        })
-        const response = await mapPortErrors(async () => Response.json({ ok: true }))
-        expect(form.headers.get('content-type')).toMatch(/^multipart\/form-data/)
-        expect(response.status).toBe(200)
-        const mapped = await mapPortErrors(() => Promise.reject(new NotFoundError()))
-        expect(mapped.status).toBe(404)
     })
 })
