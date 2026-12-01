@@ -4979,6 +4979,13 @@ describe('whose actor an authorize call is handed', () => {
                 `\nconst user = await currentUser(l3000); ${DELETE_ITEM}`,
             expect: 'open',
         },
+        {
+            // Known and accepted (the changeset names it): the scan does not track an object's fields into a parameter.
+            name: 'a function of this file that takes the user inside an object',
+            prelude: `function guard({ user }: { user: never }) { ${DELETE_ITEM} }\n`,
+            body: 'guard({ user: await auth.requireUser() })',
+            expect: 'open',
+        },
         // Refused: anything a list, a promise or the request hands a callback, and a value built in place.
         {
             name: 'each element of a list from the request',

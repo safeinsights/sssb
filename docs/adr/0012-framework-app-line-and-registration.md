@@ -1311,17 +1311,21 @@ the action argument as an expression the scan does not evaluate; the actor is no
 **The rule.** The first argument is traced through the handler's locals (every value one is bound to: initializer,
 destructuring default, each simple assignment to a `let`, and its own element of an awaited `Promise.all([…])`),
 property reads, element reads whose key brings in nothing of the request, `await`, ternaries and `&&`, `||`, `??`,
-to where it was bound. It counts when it comes from the session (`requireUser` or `getCurrentUser` called on a module's
-binding), from `abilityActorFromUser` or `abilityActorFromService` whose first argument counts, from `withServiceCaller`'s
-parameter, from a helper imported from another module (SSSB's other builders included) that is handed nothing of the
+to where it was bound. It counts when it comes from the session (`requireUser` or `getCurrentUser` called on an
+import, or on an ambient `declare` the file never assigns), from `abilityActorFromUser` or `abilityActorFromService`
+whose first argument counts, from the `actor` or `identity` `withServiceCaller` hands its function, from a helper imported from another module (SSSB's other builders included) that is handed nothing of the
 request, from a function of the same file every `return` of which counts (its parameters bound to what the call hands
-them), or from a module-level value. "Nothing of the request" means no parameter, `this`, `arguments`, captured value,
-or `headers()` or `cookies()` from `next/headers`, directly or through a local bound from one or a function or class of
-the handler's that closes over one. It does not count from a parameter of the handler, the page or the Server Action
+them, unless it reassigns them), or from a module-level value. "Nothing of the request" means no parameter, `this`,
+`arguments`, captured value, `next/headers` (its `headers()` or `cookies()`, a namespace import, or it loaded by
+`import()` or `require()`) or module-level name the file assigns, directly or through a local, a module-level value or
+a function or class of the file that reads one. It does not count from a parameter of the handler, the page or the
+Server Action
 (directly, or through the action's wrapper, which passes on the client's arguments), from another route wrapper's
 parameter (a wrapper may hand on the request), from a name captured from an enclosing function the walk did not run,
-from a callback's parameter (a list's element, a promise's value), from the request, from a value built in place, or
-from a local written in a way the scan does not follow. A refused call is named in the failure.
+from a callback's parameter (a list's element, a promise's value), from a parameter the function reassigns, from the
+request, from a value built in place, or from a local written in a way the scan does not follow or declared twice. A
+trace past a depth or step budget is refused, and a function is walked under a bounded number of bindings, so no file
+can run the scan out of stack or time. A refused call is named in the failure.
 
 **Decisions.** The issue left open whether an app's own helper counts (`const user = await currentUser()`). It does:
 an app wraps the session that way, and the helper's code is out of sight as every imported helper's is, so it is
@@ -1330,8 +1334,8 @@ request.json())` is refused, and so is a helper handed the request to read a bea
 the caller with a wrapper that verifies it, as `withServiceCaller` does. A module-level value counts, against the
 issue's "bound inside the handler": it is bound once when the module loads, so it is neither the client's nor another
 request's, and a fixed machine actor (`const SYSTEM = machineActor({ … })`) is a legitimate one; a module-level `let`
-or `var` the file assigns is refused, since it can hold another request's caller. Only `withServiceCaller`'s parameter
-is trusted among wrappers': it builds `actor` from the key it verified, and under `service/` the required gate proves
+or `var` the file assigns is refused, since it can hold another request's caller. Only `withServiceCaller`'s `actor`
+and `identity` are trusted among wrappers' parameters: it builds them from the key it verified, and under `service/` the required gate proves
 the handler is that wrapper. Another wrapper (`withPortErrors`) may hand its function the request.
 
 **What it does not prove.** As with every gate, the KIND of actor: a helper that returns whatever it finds, or a

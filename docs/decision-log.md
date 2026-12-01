@@ -9295,9 +9295,14 @@ choices the issues left open.
 - **A module-level value counts.** Rejected: the brief's "bound inside the handler" read strictly, which refuses a fixed
   machine actor (`const SYSTEM = machineActor({ … })`) and the fixture's module-level callers, though neither can be the
   client's or another request's. A module-level `let` or `var` the file assigns is refused.
-- **Only `withServiceCaller`'s parameter is trusted among wrappers.** Rejected: trusting every imported route wrapper's
-  parameters, which passed `withPortErrors(async (request) => authorize(request.user, …))`. An app wrapper that builds
-  an actor has no way through yet; its handler resolves the caller itself.
+- **Only `withServiceCaller`'s `actor` and `identity` are trusted among wrappers' parameters.** Rejected: trusting
+  every imported route wrapper's parameters, which passed `withPortErrors(async (request) => authorize(request.user,
+…))`, and every parameter of `withServiceCaller`'s function, which passed its `request` and `params`. An app wrapper
+  that builds an actor has no way through yet; its handler resolves the caller itself.
+- **The trace has budgets, and refuses past them.** A depth of 200 and 20,000 steps per actor, the same depth for what
+  a helper is handed, and at most 64 bindings a function is walked under. Rejected: memoizing each binding's verdict,
+  which is exact but needs a cache keyed on the parameter bindings in force, more machinery than the contrived shapes
+  that reach a budget (chains of hundreds of locals, helpers swapping their parameters) warrant.
 - **SSSB's builders split.** `abilityActorFromUser` and `abilityActorFromService` are judged by their first argument;
   `abilityActorFromCredential` and `machineActor` take request-shaped input, so they are judged as a helper is, by
   everything they are handed. Rejected: one rule for every `abilityActorFrom*`, which passed a client `userId`.

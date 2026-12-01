@@ -98,41 +98,45 @@ import ts from 'typescript'
  *
  * WHOSE ACTOR (safeinsights/sssb#364). An `authorize` call counts only when its actor, the first argument, is the
  * caller the handler resolved for THIS request (`Reach.actorRefusal`), traced through the handler's own locals (every
- * value one is bound to: its initializer, a destructuring default, and each `=`, `??=`, `||=` or `&&=` to a `let`; an
- * awaited `Promise.all([…])` destructured by position gives each name its own element), property reads (`ctx.actor`),
- * an element read whose key brings in nothing of the request, `await`, either arm of a ternary and either side of
- * `&&`, `||` or `??`. It counts when it comes from:
+ * value one is bound to: its initializer, a destructuring default, and each `=`, `??=`, `||=` or `&&=` to a `let`,
+ * through parentheses and type assertions; an awaited `Promise.all([…])` destructured by position gives each name its
+ * own element), property reads (`ctx.actor`), an element read whose key brings in nothing of the request, `await`,
+ * either arm of a ternary and either side of `&&`, `||` or `??`. It counts when it comes from:
  *
- * - the session: `auth.requireUser()` or `auth.getCurrentUser()`, a member of that name called on a module's binding
- *   (an import, or a module-level name) and handed nothing of the request;
+ * - the session: `auth.requireUser()` or `auth.getCurrentUser()`, a member of that name called on an import or on an
+ *   ambient `declare` the file never assigns (`isSessionReceiver`), and handed nothing of the request;
  * - `abilityActorFromUser` or `abilityActorFromService`, imported by that name, whose first argument is itself such an
  *   actor (`abilityActorFromService(identity)`, `identity` the service wrapper's). SSSB's other builders
  *   (`abilityActorFromCredential`, `machineActor`) are judged as a helper is, by what they are handed;
- * - a parameter of a function `withServiceCaller` is handed (`export const POST = withServiceCaller(async ({ actor })
- *   => …)`), which builds `actor` from the key it verified, and is trusted as the gate `service/` requires is. Any
- *   other wrapper's parameters are refused: a wrapper may hand on the request;
+ * - the `actor` or `identity` of the function `withServiceCaller` is handed in a route, destructured as a plain field
+ *   (`withServiceCaller(async ({ actor }) => …)`) or read off a whole parameter (`ctx.actor`), neither reassigned:
+ *   the wrapper builds them from the key it verified, and is trusted as the gate `service/` requires is. Its `request`
+ *   and `params`, and any other wrapper's parameters, are refused: a wrapper may hand on the request;
  * - a helper imported from another module (`const user = await currentUser()`, `machineActor({ … })`), handed
  *   nothing of the request (`clientInput`): no parameter (of the handler, the action or a callback), `this`,
- *   `arguments`, value captured from an enclosing function, or `headers()` or `cookies()` from `next/headers`,
- *   directly or through a local bound from one or a function or class of the handler's that closes over one. Its
- *   code is out of sight, as every imported helper's is: it is trusted to resolve the caller as `auth.requireUser()`
- *   does, and a helper that returns whatever it finds is not seen;
+ *   `arguments`, value captured from an enclosing function, `next/headers` (its `headers()` or `cookies()`, a namespace
+ *   import of it, or it loaded by `import()` or `require()`), or module-level name the file assigns, directly or
+ *   through a local, a module-level value or a function or class of the file that reads one. Its code is out of
+ *   sight, as every imported helper's is: it is trusted to resolve the caller as `auth.requireUser()` does, and a
+ *   helper that returns whatever it finds is not seen;
  * - a function of this file it calls, every `return` of which is such an actor, with each parameter bound to what the
- *   call hands it; a parameter of a function of this file is likewise the actor its call hands it, and nothing when
- *   the function is handed on rather than called (`xs.forEach(check)`);
+ *   call hands it; a parameter of a function of this file is likewise the actor its call hands it, unless the
+ *   function reassigns it, and nothing when the function is handed on rather than called (`xs.forEach(check)`);
  * - a module-level value (a `const`, an import, an ambient `declare`): bound once, when the module loads, never from a
  *   request, and never another request's. A module-level `let` or `var` the file assigns is refused, since it can hold
  *   another request's caller.
  *
  * It does NOT count when it is a parameter of the handler (Next fills it from the request), of a page (from the URL),
- * or of a Server Action, inline or exported, directly or through a wrapper (the client sends it); a name captured
- * from an enclosing function the walk did not run, such as the `user` a page resolved while rendering, which an
- * inline `'use server'` function closing over it replays on every call (Next encrypts it into the page); a parameter
- * of any other callback (an element of a list, a promise's value); anything read from the request (`await
- * request.json()`) or built in place (an object literal); or a local written in a way the scan does not follow
- * (`++`, a destructuring target). A refused call is named in the failure (`HandlerFacts.actorRefusals`). Like the rest
- * of the scan this is a check of the KIND of actor, not a proof: a helper's result, `withServiceCaller`'s parameter
- * and a module-level value are taken on trust, and a write through a property (`Object.assign(user, body)`,
+ * or of a Server Action, inline or exported, directly or through a wrapper (the client sends it); a parameter the
+ * function reassigns; a name captured from an enclosing function the walk did not run, such as the `user` a page
+ * resolved while rendering, which an inline `'use server'` function closing over it replays on every call (Next
+ * encrypts it into the page); a parameter of any other callback (an element of a list, a promise's value); anything
+ * read from the request (`await request.json()`) or built in place (an object literal); a local written in a way the
+ * scan does not follow (`++`, a compound assignment, a destructuring target) or declared twice; or an actor whose
+ * trace runs past ACTOR_DEPTH or ACTOR_STEPS (a function is also walked under at most MAX_WALKS bindings), which is
+ * refused as anything out of the scan's sight is. A refused call is named in the failure (`HandlerFacts.actorRefusals`).
+ * Like the rest of the scan this is a check of the KIND of actor, not a proof: a helper's result, `withServiceCaller`'s
+ * `actor` and a module-level value are taken on trust, and a write through a property (`Object.assign(user, body)`,
  * `session.user = body.user`) is not seen.
  *
  * WHAT COUNTS AS A GATE'S NAME: the same rule, by binding (`gateName`). A gate's call counts wherever it RUNS on the
@@ -2247,7 +2251,8 @@ class Reach {
         call: ts.CallExpression,
         seen: Set<ts.Node>,
     ): string | undefined {
-        // `resolving` holds across the fresh `seen` an argument is judged with, so a cycle through one stops too.
+        // `seen` is this trace's path; `resolving` also stops a cycle the walk enters, where an argument of a call it
+        // follows starts a path of its own. The function joins both only once this call's arguments are judged.
         if (seen.has(fn) || this.resolving.has(fn)) return `\`${this.snippet(call.expression)}\` calls itself`
         if (fn.body === undefined || fn.asteriskToken !== undefined) {
             return `\`${this.snippet(call.expression)}\` returns no actor the scan can read`
@@ -2298,8 +2303,10 @@ class Reach {
     /**
      * The first name in `node` that brings in what the request, the client or an enclosing function supplied: a
      * parameter (but one of this file's functions bound to the caller), a name captured from a function the walk did
-     * not run, or a local bound from either (or with no value of its own, or assigned later). Undefined when there is
-     * none: imports, module-level names and globals bring in nothing of the request.
+     * not run, `this`, `arguments`, `next/headers` (imported, or loaded by `import()` or `require()`), a module-level
+     * name the file assigns, or a local, module-level value or function or class of the file that reads one (or a local
+     * with no value of its own, or written in a way `boundValues` does not follow). Undefined when there is none: other
+     * imports, module-level values and globals bring in nothing of the request.
      */
     private clientInput(node: ts.Node, seen: Set<ts.Node>): string | undefined {
         // Past ACTOR_DEPTH nested bindings, the scan cannot follow it: taken for input, so the helper's result is refused.
