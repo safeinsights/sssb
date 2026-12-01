@@ -156,7 +156,7 @@ export function isSenderAuthenticated(from: string, verdict: SenderVerdict | nul
 /**
  * The address a `From` header names, normalized (`normalizeEmailAddress`), only in one of two plain forms; else ''. The
  * value, with spaces and tabs trimmed (no other whitespace), is either a bare addr-spec, or ends with `<addr-spec>`
- * whose `<` is the last one in the value. The addr-spec is ASCII letters, digits and the RFC 5322 atext symbols, with
+ * whose `<` is the last one in the value, after a display name of atext, dots and spaces outside its quoted strings. The addr-spec is ASCII letters, digits and the RFC 5322 atext symbols, with
  * one `@` and a domain of letters, digits, dots and hyphens: no quote, bracket, comment or other whitespace, and nothing
  * after it. And it must equal, once ASCII letters are lowercased, what `normalizeEmailAddress` reads from the whole
  * value. So a quoted local part that normalizing unquotes (`vic"x"tim@…`), a letter only Unicode case folding makes
@@ -168,6 +168,10 @@ function plainFromAddress(from: string): string {
     const open = value.lastIndexOf('<')
     const spec = open < 0 ? value : value.endsWith('>') ? value.slice(open + 1, -1) : ''
     if (!/^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~.]+@[A-Za-z0-9.-]+$/.test(spec)) return ''
+    // Before the `<`, a display name only: atext, dots and spaces outside its quoted strings, so no second mailbox, list
+    // separator, group or comment can sit there for another reader to take as the sender.
+    const name = open < 0 ? '' : withoutQuotedStrings(value.slice(0, open))
+    if (!/^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~. \t\r\n]*$/.test(name)) return ''
     const address = normalizeEmailAddress(from)
     return address !== '' && spec.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) === address ? address : ''
 }

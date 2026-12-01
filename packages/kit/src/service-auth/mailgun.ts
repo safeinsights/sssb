@@ -187,12 +187,12 @@ const REPEAT_REFUSED = [
     'mime-version',
 ]
 
-/** A `DKIM-Signature` value's tags (`d=example.test; s=s1; …`), each name lowercased, each value trimmed. */
+/** A `DKIM-Signature` value's tags (`d=example.test; s=s1; …`), names as written (RFC 6376 tag names are case-sensitive), values with whitespace removed. */
 function tagsOf(value: string): Map<string, string> {
     const tags = new Map<string, string>()
     for (const tag of value.split(';')) {
         const at = tag.indexOf('=')
-        if (at > 0) tags.set(tag.slice(0, at).trim().toLowerCase(), tag.slice(at + 1).replace(/\s+/g, ''))
+        if (at > 0) tags.set(tag.slice(0, at).trim(), tag.slice(at + 1).replace(/\s+/g, ''))
     }
     return tags
 }
