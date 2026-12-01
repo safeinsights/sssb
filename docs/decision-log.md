@@ -9576,8 +9576,16 @@ Calls made in building it, several of them changed by three review rounds:
   environment names `ERASURE_LOG_KEY`, which the ARN satisfies (`ENV_ALTERNATIVES` in `assertRealEnv`). Rejected: a
   CloudFormation dynamic reference into `ERASURE_LOG_KEY`, which puts the value in the function's configuration,
   readable by anyone with `lambda:GetFunctionConfiguration` (what `DATABASE_URL` already does on `pg`); requiring the
-  ARN only, which a store outside AWS cannot give. `@sssb/tools`' secret-grant check refuses the server's read grant on
-  a second secret; widening it is the owner's call, pending.
+  ARN only, which a store outside AWS cannot give. The server's read grant on the secret needed `@sssb/tools`' secret-grant check, which
+  allowed the cluster's secret alone, to allow one more; see the next entry.
+- **The secret-grant check allows read on the erasure log's key, and nothing more (JP, 2026-12-01: "Yes widen gate
+  to it").** `secretGrantProblems` (`@sssb/tools/assembly-checks`) now allows, beside the cluster's own secret,
+  `secretsmanager:GetSecretValue` and `DescribeSecret` on the one secret a Lambda function's
+  `ERASURE_LOG_KEY_SECRET_ARN` names by `Ref`, by name and never a wildcard, and holds a resource policy on it to the
+  stack's own functions' roles as it does the cluster's. Any other secret, any other action on the key, a `NotAction`
+  and a wildcard are refused as before. Rejected: the key's value in the server's environment through a CloudFormation
+  dynamic reference, which needs no grant but puts the value in the function's configuration; the adopter setting
+  `ERASURE_LOG_KEY` themselves, like `WEBHOOK_SECRET`, with no secret the construct creates and keeps.
 - **Required only where the app uses storage.** The key is listed under the storage choices `s3` and `s3-compatible`,
   so a deployment with storage `none` keeps no log and needs no key. A key given directly is refused at boot under 32
   characters. Rejected: a key every deployment must set.

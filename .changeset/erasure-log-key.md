@@ -1,6 +1,7 @@
 ---
 '@sssb/kit': minor
 '@sssb/cdk': minor
+'@sssb/tools': minor
 ---
 
 ### An erasure log in storage, its key, and the replay after a backup restore
@@ -15,7 +16,8 @@ secret `ERASURE_LOG_KEY`), the evidence pseudonym and the day, and nothing in th
 and erases again anyone a database restore brought back, under the same pseudonym (its answer gains `erasureReplay`).
 `findErasedPseudonyms` (`@sssb/kit/server-lib/personal-data`) finds the pseudonym of a disputed agreement acceptance
 from the address a person gives. A real deployment that uses storage now requires the key; `SssbApp` creates it in
-Secrets Manager and gives the server its ARN, `ERASURE_LOG_KEY_SECRET_ARN`.
+Secrets Manager and gives the server its ARN, `ERASURE_LOG_KEY_SECRET_ARN`, and `@sssb/tools`' deployment check
+(`secretGrantProblems`) now allows the server's read on that one secret beside the cluster's own, and nothing more.
 
 **To adopt.** On `SssbApp`, deploy the stack (`cdk deploy`) before the new server code: it creates the secret and sets
 the variable. Elsewhere, set `ERASURE_LOG_KEY` on the server to a random string of at least 32 characters, from a

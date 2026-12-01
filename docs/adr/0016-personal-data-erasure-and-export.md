@@ -203,8 +203,8 @@ Decision 7 as it is built, with what it left open:
   removal policy and pinned among the stateful logical ids, and gives the server its ARN (`ERASURE_LOG_KEY_SECRET_ARN`),
   which the server reads at run time; the key's value is never in the function's configuration. A deployment outside
   `SssbApp` sets `ERASURE_LOG_KEY`, at least 32 characters. The required environment names `ERASURE_LOG_KEY`, which
-  the ARN satisfies. The server's read grant on the secret awaits the owner's decision on `@sssb/tools`'
-  secret-grant check, which allows the cluster's secret alone.
+  the ARN satisfies. `@sssb/tools`' secret-grant check allows the server's read on that one secret beside the cluster's own, and
+  nothing more (the owner's decision of 2026-12-01, in the decision log).
 - **The replay** runs in the tick after the personal-data drain, in a window of its own (until 20 seconds), bounded and
   fair across tenants as the drains are. An entry counts only if its MAC verifies under the deployment's key: one that
   does not (a changed key, an object someone else wrote) or is not an entry fails loudly, and is never taken for
