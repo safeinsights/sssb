@@ -9564,3 +9564,56 @@ made in building it:
       (what `sssb remove-items` leaves) makes the typed entry `never`.
     - **The personal-data drain stays last.** A slow delivery can delay an erasure by a tick; erasures wait days, a
       delivery is waited on now.
+
+## Personal data, the export: a copy of a person's data (2026-12-01, `feat/data-requests-export`, safeinsights/sssb#101 S4)
+
+Slice S4 of the plan JP approved on 2026-12-01 (ADR-0016's decision 6 and its addendum of the same date). Calls made in
+building it:
+
+- **`export` is required on every table entry; `null` is gone.** A table that names a person belongs in their copy, and
+  the conformance check holds each seed person's copy to the rows that name them. Rejected: keeping `null`, which let an
+  app withhold a table silently, so the check could not tell a deliberate omission from a forgotten one.
+- **The export runs in the erasure's drain and run**, dispatched by kind, under the same claim, lease and fence; the
+  drain lists erasures and exports. Rejected: a second drain, more surface for the same claim.
+- **An open erasure stops an export twice**: `requestExport` refuses one, and the run checks again before it reads
+  anything and after the copy is stored, deleting the copy and cancelling the export if an erasure has opened. Rejected:
+  one check before the build, which left the build's own length as a window for a copy to outlive an erasure.
+- **`personal-data.exported` is recorded before the move to `done`**, as `personal-data.erased` is; a stored copy is
+  deleted when the move misses or a later step fails, unless another run has already marked it done.
+- **Too large is `blocked`, not failed or retried**: the bound (`PERSONAL_DATA_EXPORT_MAX_BYTES`, 25 MiB by default,
+  read in the real adapters and refused at boot when malformed) counts the zip's bytes, and nobody is told. Asking
+  again re-arms a blocked export. Rejected: leaving it blocked, which held the person's one open export for good, since
+  only erasures can be cancelled.
+- **The copy holds explicit columns and no secrets.** The framework's sections leave out an audit event's `detail`, a
+  job's `payload`, a schedule's spec and a webhook endpoint's secret; a webhook endpoint's URL is included, as the
+  person typed it. `account.json` holds the account's name and verified addresses. Rows are grouped by team where their
+  `org_id` is one of the tenant's.
+- **Labels come from the catalogs, read directly**: the kit's `personalData` namespace and each app's
+  `personalDataSections`, in the person's locale where the deployment knows it (the simulated world does; in real mode
+  the default locale, as notify already does), falling back to the section's name. Rejected: next-intl, which the tick
+  does not load.
+- **The person is told by a framework notification, `personal-data.export-ready`, whose email links to their profile
+  page** (`personalDataPagePath(locale)`), never the object. A kit notification's copy may now name an action
+  (`actionKey`), and the email shows a button when the caller passes its URL. The tick builds the URL from
+  `PUBLIC_ORIGIN`; without one the email goes without the link. Rejected: linking the signed object URL, which would
+  outlive the session and reach whoever holds the email.
+- **`downloadExport` answers one not-found to everyone but the person**, an operator included, and the ability action
+  `download` is decided before `manageAll` and any widening. The URL is signed for five minutes, and the audit event
+  is written after it is signed, so a failed audit gives no URL. Rejected: letting `manageAll` download, which the plan
+  forbids.
+- **An export's audit actor is the person's id**, since an export has no pseudonym. Verbs:
+  `personal-data.export-requested`, `personal-data.exported`, `-export-downloaded`, `-export-expired` and
+  `-export-cancelled`.
+- **The export hook's context carries empty `pseudonym` and `unlinked` and `pass: 'first'`**, because S3 fixed its type.
+- **`PersonalDataExportUnavailableError` under storage `none`**; S6 should answer it with 501, a fact of the
+  deployment, not the person's fault and not transient. `sssb doctor` reports that export is unavailable, reading
+  `ports.storage` from the text of `config/params.ts`.
+- **`fflate` 0.8.3, exact**, imported by the archive module alone.
+- **The check's export half builds each seed person's copy in a fresh copy of the seeded database of its own**, since an
+  erasure's step 2 expires a finished export and the erasure test must start untouched. It holds an entry that exports
+  `id` to exactly the rows that name the person (and none that do not), with exactly its `export.columns`; an entry
+  without `id` by count; a `covers` table that names them to at least one section row or file from the hook, each of
+  which must reach the zip; and no entry of the zip may name the framework. Rejected: sharing the erasure's copy.
+- **The showcase's attachments are exported by its hook**, which `covers` them for erasure: the person's attachment rows
+  without their storage key, and each stored file under `files/attachments/<id>/<filename>`. The new check found the
+  hook missing.

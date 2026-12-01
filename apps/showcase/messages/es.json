@@ -155,6 +155,10 @@
         "escalations": {
             "title": "Escalados",
             "description": "Los escalados que abriste o resolviste."
+        },
+        "attachments": {
+            "title": "Adjuntos",
+            "description": "Los archivos que subiste y lo que se sabe de cada uno."
         }
     }
 }

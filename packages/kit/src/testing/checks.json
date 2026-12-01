@@ -97,7 +97,7 @@
         {
             "id": "personal-data",
             "runner": "unit",
-            "title": "personal data: every app table is classified, and erasing each sample person in a throwaway database leaves nothing of them",
+            "title": "personal data: every app table is classified, erasing each sample person in a throwaway database leaves nothing of them, and each one's copy of their data holds what names them",
             "tests": [
                 "every table the app's migrations create is in exactly one of tables, noPersonalData and covers, and every name listed is an app table",
                 "covers names a table only when the app has an erase hook",
@@ -106,7 +106,8 @@
                 "the policy is well formed",
                 "erasing each seed person through the request service, as an operator, ends done",
                 "after each erasure no text or json column of the person's tenant, and no stored object, holds their id or any of their addresses, and the files of their deleted rows are gone",
-                "each erasure leaves every other person's rows as they were, and changes the person's own only as the inventory and the framework say"
+                "each erasure leaves every other person's rows as they were, and changes the person's own only as the inventory and the framework say",
+                "each seed person's copy of their data holds every app row that names them, in its table's section, and the hook's sections for the tables it covers"
             ]
         },
         {

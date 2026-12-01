@@ -185,3 +185,30 @@ SSSB creates nothing for a person in an outside system, so it tears nothing down
 Built in slices on `int-data-requests`: the auth port (decision 3); the database half (decision 4 and the request table);
 the inventory, policy and erasure service (decisions 1, 2 and 5); then export (6), the replay (7) and the surfaces (8,
 9). Until a slice lands, the tree and the doctrine docs describe what is built.
+
+## Addendum (2026-12-01): the export as built
+
+Decision 6 is built as written, with these specifics.
+
+- **The request.** `requestExport` in `@sssb/kit/server-lib/personal-data` opens a request of kind `export`, due at
+  once, and converges on an open one. A person may ask for their own copy when the policy's `selfExport` allows it; an
+  operator may ask for anyone's. It is refused while the person has an open erasure, and with storage `none`
+  (`PersonalDataExportUnavailableError`).
+- **The build** runs in the tick's personal-data drain, under the erasure's claim and fence. It checks for an open
+  erasure before it reads anything and again after the copy is stored, deleting the copy and cancelling the export if
+  one has opened.
+- **What is in it.** `account.json` (name and verified addresses); one JSON file per section, the framework's and the
+  app's merged by section name, rows grouped by team where a row has a team; the app hook's `files/…`; and a
+  `README.html` naming each section in the person's language. The framework's sections list explicit columns and never
+  a secret: an audit event's `detail`, a job's `payload` and a webhook endpoint's secret are left out. Every app table
+  entry must say what it exports: `export` no longer accepts `null`, because a table that names a person belongs in
+  their copy, and the conformance check holds each seed person's copy to the rows that name them.
+- **The bound.** The zip is built in memory and refused past `PERSONAL_DATA_EXPORT_MAX_BYTES` (25 MiB by default): the
+  request is `blocked` with `export.too-large`, and asking again re-arms it. Streaming past the bound is a follow-up.
+- **Delivery and download.** The copy is stored at `personal-data/<tenant>/<request>.zip`, the person is told by a
+  notification (`personal-data.export-ready`) and an email that links to their profile page, never to the object, and
+  `downloadExport` answers a five-minute signed URL to the person alone, while the copy is `done` and unexpired. Every
+  other caller, an operator included, gets the same not-found answer: the new ability action `download` is decided
+  before `manageAll`.
+- **Expiry.** Seven days after it is built, the drain deletes the copy and the export becomes `expired`, which forgets
+  its subject.

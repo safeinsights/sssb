@@ -150,6 +150,17 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   check's alone. The scheduled tick does the erasing, so a request moves on only where something ticks.
 - Under a fixed org source there are no team admins and no operators: the app's own admins start and approve requests
   through the app's own route, authorizing on a subject of the app's own.
+- A person's copy of their data is built from the same inventory: each entry's `export` columns of the rows that name
+  them, filed under its `section`, plus whatever the `export` hook returns (`sections`, and `files` under `files/`).
+  List columns, never `*`, and never a secret: a password or its hash, a token or its hash, an API key, a signing
+  secret, a sealed or encrypted value, or a URL that carries one. The hook follows the same rule for what it reads
+  from storage or another system. Give each section a title and a description in both catalogs under the app's
+  `personalDataSections` namespace (`personalDataSections.<section>.title`); the copy's `README.html` shows them in the
+  person's language. A copy is built only where the app uses storage.
+- A route asks for a copy with `requestExport` after `authorize(user, orgId, 'export', { type: 'User', ownerId: user.id })`
+  for the person's own, or for an operator on someone else's; it answers `downloadExport` only through
+  `authorize(user, orgId, 'download', { type: 'PersonalDataRequest', ownerId: request's subject })`, which admits the
+  person alone, never an operator. The service gives every other caller of `downloadExport` the same not-found answer.
 - `expectPersonErased` (`@sssb/kit/testing`) asserts in the app's own tests that no text or json column of the tenant
   still holds a person's id or an address.
   The check's dynamic part erases each seed person and proves only what the seed holds: give the seed rows in a listed
