@@ -94,6 +94,11 @@ export type AbilitySubject = AppSubjectFields & {
      * the request row, never from the client.
      */
     requestState?: string | null
+    /**
+     * Who started a `PersonalDataRequest` (its `requested_by`): the person may cancel only a request they started
+     * themselves, and an erasure an operator started is the operators' to cancel. Read from the request row.
+     */
+    requestedBy?: string | null
 }
 
 /**
@@ -119,7 +124,8 @@ export type MachineCredentialKind = 'service-key' | AppMachineCredentialKind
  *   cannot be undone, and a copy of a person's data is all of it, so neither is anything a token or an email may
  *   start (safeinsights/sssb#101).
  * A person may take these only through a stated session, unless the app widens one to a non-session
- * kind on the seam (`nonSessionAdministration`). Reads are not gated.
+ * kind on the seam (`nonSessionAdministration`); erasing and exporting oneself never: a widened `User` admits `update`
+ * only. Reads are not gated.
  *
  * Not listed: service keys (no route mints one, and they are no ability subject), the other self-only
  * subjects (Notification, NotificationPref: a person acting on their own things), the
@@ -320,9 +326,11 @@ const NO_STANDING_ORG = '\u0000no-standing'
  * - Org:        read = sameOrg;  update|manage         = canManageOrg && sameOrg.
  * - User:       update = self only (subject.ownerId === actor.userId); erase = self only, unless the app's policy
  *               says `selfErase: 'none'`; export = self only, when the policy says `selfExport`. Another person is
- *               erased (or exported) by an operator, through manageAll.
+ *               erased (or exported) by an operator, through manageAll. Erase and export take a session even where
+ *               the app's `nonSessionAdministration` widens `User`: the widening admits `update` only.
  * - PersonalDataRequest: pause = an org manager (canManageOrg) && sameOrg, only while the request is `held`; cancel =
- *               the person it is about (subject.ownerId === actor.userId), only while it is `requested` or `held`.
+ *               the person it is about (subject.ownerId === actor.userId) who started it themselves
+ *               (subject.requestedBy === actor.userId), only while it is `requested` or `held`.
  *               approve, resume, and anything else = manageAll only. The subject's `orgId` is a team the person
  *               belongs to, which the route checks before it builds the subject: a team admin pauses an erasure of
  *               one of their own members, as that team.
@@ -406,6 +414,8 @@ export function defineAbilitiesFor(actor: Actor): Ability {
             const kind = person.credential?.kind
             // `inbound-email` is refused even if a cast put it in the list (WidenableCredentialKind).
             if (kind === undefined || kind === 'inbound-email' || !widenedTo.includes(kind)) return false
+            // Erasing a person cannot be undone, and a copy is all of their data: no widening reaches either.
+            if (subject.type === 'User' && (action === 'erase' || action === 'export')) return false
         }
 
         switch (subject.type) {
@@ -434,13 +444,15 @@ export function defineAbilitiesFor(actor: Actor): Ability {
             }
             case 'PersonalDataRequest':
                 // A team admin may pause an erasure while it is held, to take over the person's work first; nothing
-                // more. The person may cancel their own before it runs. Approving and resuming are the operators'.
+                // more. The person may cancel their own before it runs, if they started it: an erasure an operator started
+                // is the operators' to cancel. Approving and resuming are the operators'.
                 if (action === 'pause') {
                     return canManageOrg(person.role) && personSameOrg(subject) && subject.requestState === 'held'
                 }
                 if (action === 'cancel') {
                     return (
                         subject.ownerId === person.userId &&
+                        subject.requestedBy === person.userId &&
                         (subject.requestState === 'requested' || subject.requestState === 'held')
                     )
                 }

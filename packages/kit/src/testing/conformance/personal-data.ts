@@ -4,7 +4,12 @@ import { openPglite, PGliteDialect } from '../../adapters/fake/pglite-dialect'
 import type { AppPersonalData, PersonEraseAction, PersonMatch } from '../../core/personal-data'
 import { family } from '../../db/family'
 import { familySuite } from '../../db/family-suite'
-import { personEraserName, personEraserSpecProblems, type PersonEraserSpec } from '../../db/person-eraser'
+import {
+    personEraserName,
+    personEraserSpecProblems,
+    personEraserSql,
+    type PersonEraserSpec,
+} from '../../db/person-eraser'
 import type { DB } from '../../db/schema'
 import type { Account, Membership } from '../../ports/auth'
 import type { DbPort } from '../../ports/db'
@@ -20,7 +25,9 @@ import type { CheckImpl } from './types'
  * STATIC. Every table the app's migrations create must be classified: listed in the inventory's `tables`, declared as
  * holding no personal data (`noPersonalData`), or left to the app's `erase` hook (`covers`). A new table that nobody
  * classified fails the build. This part needs no data: it reads a migrated database's catalog (the app's tables are
- * those its migrations add after the framework's), each entry's columns, and what `app_user` may do to them.
+ * those its migrations add after the framework's), each entry's columns, and what `app_user` may do to them. An entry
+ * that says `eraser: 'generated'` must match the function its migration generated: the check writes the function the
+ * entry's spec would generate, under another name, and compares the two definitions as Postgres prints them.
  *
  * DYNAMIC. On a throwaway in-memory database, it proves the inventory actually works. To do that it needs a person with
  * rows in the app's tables, and the only data such a database has is the app's seed world (its sample people and
@@ -37,6 +44,9 @@ import type { CheckImpl } from './types'
  * - the request ended `done`;
  * - `expectPersonErased` (../person-erased.ts) finds neither their id nor any of their addresses in any text or json
  *   column of their tenant, the framework's tables and the app's, in every schema;
+ * - no stored object's key holds their id or one of their addresses, and every object whose key was, before the
+ *   erasure, the whole value of a text column of a row that named them and that the erasure deleted, is gone;
+ * - every row of another tenant is exactly as it was, whatever it names;
  * - every row that did not name them is exactly as it was, in every table of every tenant; a row that did changed only
  *   as the inventory says (an entry's `erase` columns, to the value its action writes, a match column only where it
  *   named them, rows deleted only for `rows: 'delete'`; for a table in `covers`, only columns that named them, or the
@@ -114,6 +124,8 @@ interface Prepared {
     frameworkTables: Set<string>
     columns: Map<string, Map<string, ColumnInfo>>
     grantProblems: string[]
+    /** Each generated eraser that is not the one its entry's spec would generate. */
+    eraserProblems: string[]
     dump: Blob | File
     /** Objects the seeder stored, copied into each erasure's own storage. */
     stored: Map<string, { body: Uint8Array; contentType: string }>
@@ -246,6 +258,52 @@ async function grantProblemsOf(
     return problems
 }
 
+/** The name the check writes an entry's would-be eraser under, beside the one the app's migration wrote. */
+const CANDIDATE = 'sssb_conformance_eraser_candidate'
+
+/** `public.<name>`'s definitions, as Postgres prints them (`pg_get_functiondef`), in a stable order. */
+async function definitionsOf(db: QueryExecutorProvider, name: string): Promise<string[]> {
+    const { rows } = await sql<{ definition: string }>`
+        SELECT pg_catalog.pg_get_functiondef(p.oid) AS definition FROM pg_catalog.pg_proc p
+        JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public' AND p.proname = ${name} ORDER BY p.oid
+    `.execute(db)
+    return rows.map((row) => row.definition)
+}
+
+/**
+ * Each `eraser: 'generated'` entry whose generated function is not the one its spec would generate (its migration ran
+ * `createPersonEraser` with another spec, or wrote its own). The check writes the entry's function under
+ * {@link CANDIDATE}, from the very text `createPersonEraser` runs (`personEraserSql`), and compares the two as
+ * `pg_get_functiondef` prints them: printed from the catalog by the same server, two functions made from the same text
+ * differ only in their name, which is put back before comparing. The candidate is dropped again.
+ */
+async function generatedEraserProblems(db: QueryExecutorProvider, entries: readonly Entry[]): Promise<string[]> {
+    const problems: string[] = []
+    for (const { spec, generated } of entries) {
+        // A spec with faults cannot be generated: the spec test names them. A missing function: the grants test.
+        if (!generated || personEraserSpecProblems(spec).length > 0) continue
+        const name = personEraserName(spec.table)
+        const live = await definitionsOf(db, name)
+        if (live.length !== 1) continue
+        const header = `public."${name}"(`
+        await sql.raw(personEraserSql(spec).replace(header, `public."${CANDIDATE}"(`)).execute(db)
+        try {
+            const [candidate] = await definitionsOf(db, CANDIDATE)
+            if (candidate?.replaceAll(CANDIDATE, name) !== live[0]) {
+                problems.push(
+                    `\`${spec.table}\`: public.${name} is not the eraser the entry's spec generates: its migration must run ` +
+                        'createPersonEraser with the very spec the entry gives (the same columns and actions, in the same ' +
+                        'order); spread the spec the migration exports into the entry',
+                )
+            }
+        } finally {
+            await sql.raw(`DROP FUNCTION IF EXISTS public."${CANDIDATE}"(text, text[], text, text)`).execute(db)
+        }
+    }
+    return problems
+}
+
 /** An in-memory storage port: what the seeder stores, and what an erase hook deletes. */
 function memoryStorage(objects: Map<string, { body: Uint8Array; contentType: string }>): StoragePort {
     const unavailable = () => Promise.reject(new Error('the personal-data check stores objects in memory only'))
@@ -355,6 +413,7 @@ async function prepare(): Promise<Prepared> {
         const columns = await columnsOf(db)
         const entries = personalData.tables.map(entryOf)
         const grantProblems = await grantProblemsOf(db, entries, columns)
+        const eraserProblems = await generatedEraserProblems(db, entries)
 
         const stored = new Map<string, { body: Uint8Array; contentType: string }>()
         await seedDb(db, { storage: memoryStorage(stored), email: { send: () => Promise.resolve() } })
@@ -373,6 +432,7 @@ async function prepare(): Promise<Prepared> {
             frameworkTables,
             columns,
             grantProblems,
+            eraserProblems,
             dump,
             stored,
             people: seed.people,
@@ -478,6 +538,7 @@ function unexpectedChanges(
     prepared: Prepared,
     before: Map<string, TableRows>,
     after: Map<string, TableRows>,
+    tenantId: string,
     account: ErasedAccount,
     others: readonly ErasedAccount[],
     pseudonym: string | null,
@@ -490,8 +551,17 @@ function unexpectedChanges(
         const rule = ruleFor(prepared, table.schema, table.table)
         for (const [key, row] of table.rows) {
             const where = `${name} row ${key}`
-            const named = table.textColumns.some((column) => holds(asText(row[column])).length > 0)
             const now = later.get(key)
+            // Another tenant's row is never the erasure's business, whatever it names.
+            if (typeof row['tenant_id'] === 'string' && row['tenant_id'] !== tenantId) {
+                if (!now) problems.push(`${where} is another tenant's, and was deleted`)
+                else if (!same(row, now)) {
+                    const changed = Object.keys(row).filter((column) => !same(row[column], now[column]))
+                    problems.push(`${where} is another tenant's, and its ${changed.join(', ')} changed`)
+                }
+                continue
+            }
+            const named = table.textColumns.some((column) => holds(asText(row[column])).length > 0)
             if (!named) {
                 if (!now) problems.push(`${where} named someone else (or nobody), and was deleted`)
                 else if (!same(row, now)) {
@@ -567,6 +637,41 @@ function describe(rule: Rule): string {
     }
 }
 
+/**
+ * What an erasure left in storage: an object whose key holds the person's id or one of their addresses, and an object
+ * whose key was the whole value of a text column of a row that named them and that the erasure deleted (the file of an
+ * attachment the erasure removed, say).
+ */
+function storageLeft(
+    stored: ReadonlyMap<string, unknown>,
+    left: ReadonlyMap<string, unknown>,
+    before: Map<string, TableRows>,
+    after: Map<string, TableRows>,
+    account: ErasedAccount,
+): string[] {
+    const problems: string[] = []
+    const holds = personFinder(account)
+    for (const key of left.keys()) {
+        const found = holds(key)
+        if (found.length > 0) problems.push(`the stored object \`${key}\` is named by their ${found.join(', ')}`)
+    }
+    for (const [name, table] of before) {
+        const later = after.get(name)?.rows
+        for (const [key, row] of table.rows) {
+            if (later?.has(key) || !table.textColumns.some((column) => holds(asText(row[column])).length > 0)) continue
+            for (const column of table.textColumns) {
+                const value = row[column]
+                if (typeof value === 'string' && stored.has(value) && left.has(value)) {
+                    problems.push(
+                        `${name} row ${key} was deleted, but the object its ${column} names, \`${value}\`, is still stored`,
+                    )
+                }
+            }
+        }
+    }
+    return problems
+}
+
 /** One seed person's erasure, as the dynamic tests read it. */
 interface Erasure {
     person: string
@@ -575,13 +680,23 @@ interface Erasure {
     state: string | null
     error: string | null
     traces: string | null
+    /** What the erasure left in storage (`storageLeft`). */
+    storage: string[]
     changes: string[]
 }
 
 async function eraseOne(prepared: Prepared, person: SeedPerson): Promise<Erasure> {
     const { requestErasure, runPersonalDataRequest } = await import('../../server-lib/personal-data')
     const { getPersonalDataRequest } = await import('../../db/personal-data')
-    const erasure: Erasure = { person: person.id, runs: [], state: null, error: null, traces: null, changes: [] }
+    const erasure: Erasure = {
+        person: person.id,
+        runs: [],
+        state: null,
+        error: null,
+        traces: null,
+        storage: [],
+        changes: [],
+    }
     const tenant = prepared.tenants.get(person.tenantSlug)
     if (!tenant || tenant.orgId === null) {
         erasure.error = `the seed put no tenant \`${person.tenantSlug}\` with an org in the database`
@@ -595,7 +710,9 @@ async function eraseOne(prepared: Prepared, person: SeedPerson): Promise<Erasure
     try {
         const before = await snapshot(db)
         const port = portOver(db)
-        const deps = { auth: seedAuth(prepared.people), storage: memoryStorage(new Map(prepared.stored)) }
+        // This erasure's own store, kept to see what the erasure left in it.
+        const store = new Map(prepared.stored)
+        const deps = { auth: seedAuth(prepared.people), storage: memoryStorage(store) }
         let now = new Date()
         let pseudonym: string | null = null
         try {
@@ -603,7 +720,6 @@ async function eraseOne(prepared: Prepared, person: SeedPerson): Promise<Erasure
                 { ...deps, db: port, notify: null },
                 {
                     tenantId: tenant.id,
-                    tenantSlug: person.tenantSlug,
                     orgId: tenant.orgId,
                     actor: { userId: OPERATOR },
                     by: 'operator',
@@ -633,7 +749,9 @@ async function eraseOne(prepared: Prepared, person: SeedPerson): Promise<Erasure
         } catch (error) {
             erasure.traces = error instanceof Error ? error.message : String(error)
         }
-        erasure.changes = unexpectedChanges(prepared, before, await snapshot(db), account, others, pseudonym)
+        const after = await snapshot(db)
+        erasure.storage = storageLeft(prepared.stored, store, before, after, account)
+        erasure.changes = unexpectedChanges(prepared, before, after, tenant.id, account, others, pseudonym)
         return erasure
     } finally {
         await db.destroy()
@@ -667,10 +785,10 @@ export const personalDataCheck: CheckImpl = (() => {
         },
         timeouts: {
             "every table the app's migrations create is in exactly one of tables, noPersonalData and covers, and every name listed is an app table": 60_000,
-            "each tables entry is a sound eraser spec over the table's own columns, and its export names real columns": 60_000,
+            "each tables entry is a sound eraser spec over the table's own columns, matches the eraser its migration generated, and its export names real columns": 60_000,
             'app_user holds what each tables entry needs: UPDATE on its erase columns, DELETE for its rows, or EXECUTE on its generated eraser': 60_000,
             'erasing each seed person through the request service, as an operator, ends done': 120_000,
-            "after each erasure no text or json column of the person's tenant holds their id or any of their addresses": 120_000,
+            "after each erasure no text or json column of the person's tenant, and no stored object, holds their id or any of their addresses, and the files of their deleted rows are gone": 120_000,
             "each erasure leaves every other person's rows as they were, and changes the person's own only as the inventory and the framework say": 120_000,
         },
         tests: {
@@ -719,10 +837,10 @@ export const personalDataCheck: CheckImpl = (() => {
                         : []
                 expect(problems, listed(`the personal-data inventory (${HOME})`, problems)).toEqual([])
             },
-            "each tables entry is a sound eraser spec over the table's own columns, and its export names real columns":
+            "each tables entry is a sound eraser spec over the table's own columns, matches the eraser its migration generated, and its export names real columns":
                 async () => {
-                    const { inventory, columns } = await ready()
-                    const problems: string[] = []
+                    const { inventory, columns, eraserProblems } = await ready()
+                    const problems: string[] = [...eraserProblems]
                     for (const entry of inventory.tables.map(entryOf)) {
                         const { spec } = entry
                         for (const problem of personEraserSpecProblems(spec))
@@ -822,11 +940,12 @@ export const personalDataCheck: CheckImpl = (() => {
                     )
                 expect(problems, listed('erasures that did not end done', problems)).toEqual([])
             },
-            "after each erasure no text or json column of the person's tenant holds their id or any of their addresses":
+            "after each erasure no text or json column of the person's tenant, and no stored object, holds their id or any of their addresses, and the files of their deleted rows are gone":
                 async () => {
-                    const problems = (await erasures())
-                        .filter((erasure) => erasure.traces !== null)
-                        .map((erasure) => `${erasure.person}: ${erasure.traces}`)
+                    const problems = (await erasures()).flatMap((erasure) => [
+                        ...(erasure.traces === null ? [] : [`${erasure.person}: ${erasure.traces}`]),
+                        ...erasure.storage.map((left) => `${erasure.person}: ${left}`),
+                    ])
                     expect(problems, listed('people an erasure left traces of', problems)).toEqual([])
                 },
             "each erasure leaves every other person's rows as they were, and changes the person's own only as the inventory and the framework say":

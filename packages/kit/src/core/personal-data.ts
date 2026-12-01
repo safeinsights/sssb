@@ -130,8 +130,9 @@ export interface AppPersonalData<Tables = AppTables> {
     /** Every app table whose personal data the `erase` hook takes care of (rows tied to storage objects, say). */
     readonly covers: readonly (keyof Tables & string)[]
     /**
-     * Runs first on every run: `{ ok: false, reason }` blocks the request (`blocked`) until a later run's precheck
-     * passes. Must not write.
+     * Runs first, before anything is erased: on the run that starts the erasure, and on each run of a blocked one.
+     * `{ ok: false, reason }` blocks the request (`blocked`) until a later run's precheck passes. Once erasing has
+     * begun it is not asked again (a run that failed after it, and the settle pass, go on without it). Must not write.
      */
     readonly precheck?: (context: PersonalDataHookContext) => Promise<PersonalDataPrecheck>
     /**

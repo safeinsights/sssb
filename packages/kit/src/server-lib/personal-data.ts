@@ -70,16 +70,18 @@ export interface PersonalDataRunDeps {
     storage?: StoragePort | null | undefined
     /** The app's inventory; the seam's `personalData` (`@sssb/app-config/personal-data`) unless a test passes one. */
     inventory?: AppPersonalData | undefined
+    /**
+     * The notification fan-out's dependencies (`makeNotifyDeps()` from `@sssb/kit/server-lib/notify-deps`), for the
+     * notices sent when an erasure is held, or a function that builds them when a notice is to go out (the tick's: a
+     * run announces a hold only when the request's own announcement never went out). Null or absent: nobody is
+     * notified (a test, the conformance check).
+     */
+    notify?: NotifyDeps | (() => Promise<NotifyDeps>) | null | undefined
 }
 
 /** What a request function needs. */
 export interface PersonalDataDeps extends PersonalDataRunDeps {
     db: DbPort
-    /**
-     * The notification fan-out's dependencies (`makeNotifyDeps()` from `@sssb/kit/server-lib/notify-deps`), for the
-     * notices sent while an erasure is held. Null or absent: nobody is notified (a test, the conformance check).
-     */
-    notify?: NotifyDeps | null | undefined
 }
 
 /**
@@ -196,6 +198,16 @@ async function requestOrg(db: DbPort, tenantId: string, requestId: string): Prom
     return org.id
 }
 
+/** Whether the request has an event `verb` recorded: `-held` is the mark that the hold's notices went out. */
+async function recorded(
+    db: DbPort,
+    tenantId: string,
+    requestId: string,
+    verb: (typeof VERB)[keyof typeof VERB],
+): Promise<boolean> {
+    return (await auditedRequestOrg(db, tenantId, requestId, verb)) !== null
+}
+
 async function audit(
     db: DbPort,
     tenantId: string,
@@ -220,80 +232,84 @@ async function audit(
  * every team of the tenant the person is an active member of, and the operators; under `operators`, the operators
  * only; under `none`, nobody. The operators are the active members of the tenant's operator org (`staffOrgSlug`) with
  * standing, who wield `manageAll` acting there (`abilityActorFromUser`). Neither the person nor whoever made the move is
- * told, and each recipient once, in the first of the orgs (by slug) that names them. Best-effort, as every notification is: a failure is swallowed, since the move it reports has
- * committed. Returns how many were notified.
+ * told, and each recipient once, in the first of the orgs (by slug) that names them. The notice names the person by
+ * the address the recipient already sees: theirs in that org's member list, or, for an operator when the person is not
+ * in the operator org, the request's first address.
+ *
+ * NOT best-effort: a failure (listing the members, or a notice the fan-out could not deliver) throws, so the `-held`
+ * event, written after this, is never recorded for a hold nobody was told about, and the caller's retry announces it
+ * again. A recipient told before the failure is then told twice. Returns how many were notified.
  */
 async function notifyHold(
-    deps: PersonalDataDeps,
+    db: DbPort,
+    deps: PersonalDataRunDeps,
     tenantId: string,
     request: PersonalDataRequest,
     holdUntil: Date,
-    actorUserId: string,
+    actorUserId: string | null,
 ): Promise<number> {
     const policy = inventoryOf(deps).policy.notifyDuringHold
     const subjectId = request.subjectUserId
     if (policy === 'none' || !deps.notify || subjectId === null) return 0
-    try {
-        const recipients = new Map<string, { orgId: string; member: Membership }>()
-        for (const org of await tenantOrgs(deps.db, tenantId)) {
-            const operators = org.slug === staffOrgSlug
-            if (!operators && policy !== 'team-admins') continue
-            const members = await deps.auth.listMembers(org.slug)
-            const active = members.filter((m) => m.status === 'active' && m.id !== subjectId && m.id !== actorUserId)
-            const chosen = [
-                ...(policy === 'team-admins' && members.some((m) => m.status === 'active' && m.id === subjectId)
-                    ? active.filter((m) => canManageOrg(m.role))
-                    : []),
-                ...(operators ? active.filter((m) => hasStanding(m.role)) : []),
-            ]
-            for (const member of chosen) {
-                if (!recipients.has(member.id)) recipients.set(member.id, { orgId: org.id, member })
-            }
+    const recipients = new Map<string, { orgId: string; member: Membership; email: string }>()
+    for (const org of await tenantOrgs(db, tenantId)) {
+        const operators = org.slug === staffOrgSlug
+        if (!operators && policy !== 'team-admins') continue
+        const members = await deps.auth.listMembers(org.slug)
+        const subject = members.find((m) => m.status === 'active' && m.id === subjectId)
+        const active = members.filter((m) => m.status === 'active' && m.id !== subjectId && m.id !== actorUserId)
+        const chosen = [
+            ...(policy === 'team-admins' && subject ? active.filter((m) => canManageOrg(m.role)) : []),
+            ...(operators ? active.filter((m) => hasStanding(m.role)) : []),
+        ]
+        const email = subject?.email ?? request.subjectEmails?.[0] ?? ''
+        for (const member of chosen) {
+            if (!recipients.has(member.id)) recipients.set(member.id, { orgId: org.id, member, email })
         }
-        const payload = {
-            requestId: request.id,
-            email: request.subjectEmails?.[0] ?? '',
-            holdUntil: holdUntil.toISOString().slice(0, 10),
-        }
-        let notified = 0
-        const { notifyMember } = await import('./notify')
-        for (const { orgId, member } of recipients.values()) {
-            const reached = await notifyMember(deps.notify, {
-                members: [member],
-                tenantId,
-                orgId,
-                recipientUserId: member.id,
-                kind: 'personal-data.erasure-held',
-                payload,
-            })
-            if (reached) notified += 1
-        }
-        return notified
-    } catch {
-        return 0
     }
+    if (recipients.size === 0) return 0
+    const notifyDeps = typeof deps.notify === 'function' ? await deps.notify() : deps.notify
+    const { notifyMember } = await import('./notify')
+    const until = holdUntil.toISOString().slice(0, 10)
+    for (const { orgId, member, email } of recipients.values()) {
+        // `notifyMember` swallows its own failure and answers false; the member is the active one it was handed, so
+        // false means the notice was not sent.
+        const reached = await notifyMember(notifyDeps, {
+            members: [member],
+            tenantId,
+            orgId,
+            recipientUserId: member.id,
+            kind: 'personal-data.erasure-held',
+            payload: { requestId: request.id, email, holdUntil: until },
+        })
+        if (!reached) throw new Error('SSSB personal data: a notice of the hold could not be sent')
+    }
+    return recipients.size
 }
 
-/** Holds an erase request: it has moved into `held`; record it and send the hold's notices. */
+/**
+ * Announces a hold: the hold's notices, THEN the `-held` event, the mark that they went out. A failure in
+ * either throws, and leaves the request held without the event: `requestErasure` and `approveRequest` announce it again
+ * when retried, and a run refuses to erase it until it has been announced.
+ */
 async function announceHold(
     deps: PersonalDataDeps,
     tenantId: string,
     request: PersonalDataRequest,
-    actor: PersonalDataActor,
+    actor: PersonalDataActor | null,
     orgId?: string,
 ): Promise<void> {
-    await audit(deps.db, tenantId, request, VERB.held, actor, orgId === undefined ? {} : { orgId })
     if (request.holdUntil !== null) {
-        await notifyHold(deps, tenantId, request, new Date(request.holdUntil), actor.userId)
+        await notifyHold(deps.db, deps, tenantId, request, new Date(request.holdUntil), actor?.userId ?? null)
     }
+    await audit(deps.db, tenantId, request, VERB.held, actor, orgId === undefined ? {} : { orgId })
 }
 
 /** The input of {@link requestErasure}. */
 export interface RequestErasureInput {
+    /** The tenant: the auth port finds the person by its slug, read from the tenant's own row. */
     tenantId: string
-    /** The tenant's slug, as the session carries it: the auth port finds the person by it. */
-    tenantSlug: string
-    /** The acting session's active org: the org every event of the request is recorded in. */
+    /** The acting session's active org, one of the tenant's: the org every event of the request is recorded in. */
     orgId: string
     actor: PersonalDataActor
     /**
@@ -307,15 +323,21 @@ export interface RequestErasureInput {
 }
 
 /**
- * Opens an erasure of a person, or converges on the one already open (`created: false`, unchanged: a double click, two
- * operators at once). The person must be one the auth port finds in the tenant (verified addresses only); NotFoundError
- * otherwise. Both replacements are minted here, so the first event can already name the pseudonym.
+ * Opens an erasure of a person, or converges on the one already open (`created: false`: a double click, two operators
+ * at once, the retry of a call that failed). The person must be one the auth port finds in the tenant (verified
+ * addresses only); NotFoundError otherwise, as for a tenant that does not exist; an `orgId` that is not one of the
+ * tenant's is refused (ForbiddenError). Both replacements are minted here, so the first event can already name the
+ * pseudonym.
  *
  * - The person's own request under `selfErase: 'none'` is refused (ForbiddenError), as is a `self` request whose actor
  *   is not the subject.
  * - Their own request under `selfErase: 'request'` waits, `requested`, for an operator's `approveRequest`.
  * - Under `immediate`, and an operator's request always, it is `held` for `holdDays` days at once: the
- *   `-requested` and `-held` events, and the hold's notices.
+ *   `-requested` event, the hold's notices, then the `-held` event.
+ *
+ * Converging changes nothing, except what a failed earlier call left undone: a request with no `-requested` event gets
+ * one, and a `held` one with no `-held` event is announced (its notices, then the event). A failure throws, so the
+ * caller's retry finishes the start; a recipient told before the failure may be told twice.
  *
  * Nothing is erased here: `runPersonalDataRequest` does that once the hold is over.
  */
@@ -332,7 +354,12 @@ export async function requestErasure(
         throw new ForbiddenError('this app does not let a person erase themselves')
     }
     const now = input.now ?? new Date()
-    const account = await deps.auth.findAccount(input.tenantSlug, { id: input.subjectUserId })
+    const tenantSlug = await tenantSlugForId(deps.db, input.tenantId)
+    if (!tenantSlug) throw new NotFoundError('no such tenant')
+    if (!(await tenantOrgs(deps.db, input.tenantId)).some((org) => org.id === input.orgId)) {
+        throw new ForbiddenError("the org is not one of the tenant's")
+    }
+    const account = await deps.auth.findAccount(tenantSlug, { id: input.subjectUserId })
     if (!account) throw new NotFoundError('no such person in this tenant')
     const held = !(self && inventory.policy.selfErase === 'request')
     const holdUntil = held ? holdEnd(inventory, now) : null
@@ -346,12 +373,16 @@ export async function requestErasure(
         unlinked: newErasureToken(),
         ...(holdUntil && { holdUntil, nextRunAt: holdUntil }),
     })
-    if (!created) return { request, created }
-    await audit(deps.db, input.tenantId, request, VERB.requested, input.actor, {
-        orgId: input.orgId,
-        detail: { by: input.by },
-    })
-    if (held) await announceHold(deps, input.tenantId, request, input.actor, input.orgId)
+    if (created || !(await recorded(deps.db, input.tenantId, request.id, VERB.requested))) {
+        await audit(deps.db, input.tenantId, request, VERB.requested, input.actor, {
+            orgId: input.orgId,
+            detail: { by: input.by },
+        })
+    }
+    if (request.state === 'held' && (created || !(await recorded(deps.db, input.tenantId, request.id, VERB.held)))) {
+        // A converged request's events are recorded in the org of its `-requested` one.
+        await announceHold(deps, input.tenantId, request, input.actor, created ? input.orgId : undefined)
+    }
     return { request, created }
 }
 
@@ -363,13 +394,19 @@ export interface PersonalDataMoveInput {
 }
 
 /**
- * An operator approves a person's own request: `requested` → `held` for `holdDays` days from now, the `-held` event and
- * the hold's notices. PreconditionFailedError when it is not `requested`.
+ * An operator approves a person's own request: `requested` → `held` for `holdDays` days from now, the hold's notices,
+ * then the `-held` event. PreconditionFailedError when it is not `requested`, except for a request already `held` whose
+ * hold was never announced (an earlier approval failed after the move): that one is announced, as it is, and returned.
  */
 export async function approveRequest(
     deps: PersonalDataDeps,
     input: PersonalDataMoveInput & { now?: Date | undefined },
 ): Promise<PersonalDataRequest> {
+    const current = await eraseRequest(deps.db, input.tenantId, input.requestId)
+    if (current.state === 'held' && !(await recorded(deps.db, input.tenantId, current.id, VERB.held))) {
+        await announceHold(deps, input.tenantId, current, input.actor)
+        return current
+    }
     const holdUntil = holdEnd(inventoryOf(deps), input.now ?? new Date())
     const moved = await move(deps.db, input.tenantId, input.requestId, ['requested'], 'held', {
         holdUntil,
@@ -379,17 +416,37 @@ export async function approveRequest(
     return moved
 }
 
+/** Who pauses: an operator, or a team admin acting as one of their teams (`orgId`, the admin's active org). */
+export type PauseBy = { by: 'operator' } | { by: 'team-admin'; orgId: string }
+
 /**
- * Pauses a request before it runs (`requested` or `held` → `paused`), with a reason code (`^[a-z0-9._-]{1,64}$`, such
- * as `handover`; ForbiddenError otherwise), and records `-paused`. A paused request waits for `resumeRequest` or
- * `cancelRequest`. PreconditionFailedError when it is in neither state.
+ * Pauses a request before it runs, with a reason code (`^[a-z0-9._-]{1,64}$`, such as `handover`; ForbiddenError
+ * otherwise), and records `-paused`. A paused request waits for `resumeRequest` or `cancelRequest`.
+ *
+ * - An operator pauses a `requested` or `held` one; PreconditionFailedError in any other state.
+ * - A team admin pauses only a `held` one, and only as a team of the tenant (`orgId`) the person is an active member
+ *   of, as the auth port lists its members: ForbiddenError otherwise. The ability rule checked the admin manages that
+ *   org; this checks the person is in it, which the request row cannot say.
  */
 export async function pauseRequest(
     deps: PersonalDataDeps,
-    input: PersonalDataMoveInput & { reason: string },
+    input: PersonalDataMoveInput & { reason: string } & PauseBy,
 ): Promise<PersonalDataRequest> {
     if (!CODE.test(input.reason)) throw new ForbiddenError('a pause reason is a short code: a-z, 0-9, ".", "_", "-"')
-    const moved = await move(deps.db, input.tenantId, input.requestId, ['requested', 'held'], 'paused', {
+    let from: readonly PersonalDataRequestState[] = ['requested', 'held']
+    if (input.by === 'team-admin') {
+        const current = await eraseRequest(deps.db, input.tenantId, input.requestId)
+        if (current.state !== 'held') throw new ForbiddenError('a team admin may pause only a held erasure')
+        const org = (await tenantOrgs(deps.db, input.tenantId)).find((candidate) => candidate.id === input.orgId)
+        if (!org) throw new ForbiddenError("the org is not one of the tenant's")
+        const subject = current.subjectUserId
+        const members = await deps.auth.listMembers(org.slug)
+        if (subject === null || !members.some((m) => m.status === 'active' && m.id === subject)) {
+            throw new ForbiddenError('a team admin may pause only the erasure of a member of their team')
+        }
+        from = ['held']
+    }
+    const moved = await move(deps.db, input.tenantId, input.requestId, from, 'paused', {
         pauseReason: input.reason,
     })
     await audit(deps.db, input.tenantId, moved, VERB.paused, input.actor, { detail: { reason: input.reason } })
@@ -440,6 +497,11 @@ export async function cancelRequest(
 export type PersonalDataRunOutcome =
     /** Nothing to do: no such erase request, not due, or another run claimed it first. */
     | { outcome: 'skipped'; state: PersonalDataRequestState | null }
+    /**
+     * A held request whose hold was never announced (no `-held` event): announced now, and its hold restarted from now,
+     * so it is always counted from a notice that went out. Nothing erased.
+     */
+    | { outcome: 'announced' }
     /** The app's precheck said not yet: `blocked`, retried after a backoff. */
     | { outcome: 'blocked'; reason: string }
     /** The app's erase hook is not finished: the request stays where it was, resumed after a backoff. */
@@ -495,6 +557,7 @@ async function dropExports(db: DbPort, tenantId: string, userId: string, deps: P
 
 /** A step's error code, recorded in `last_error`: never the error's own message, which may name the person. */
 type StepCode =
+    | 'announce'
     | 'subject'
     | 'precheck'
     | 'step-2.exports'
@@ -506,12 +569,37 @@ type StepCode =
     | 'finish'
 
 /**
+ * The person's addresses for a run: those the request holds, less any another account now holds (the provider finds a
+ * different account by it: erasing it would touch someone else), plus any the provider still has verified for the
+ * person. A lookup that throws fails the run, to be retried: the port throws both when several accounts hold an address
+ * and when the provider is unreachable, and dropping an address on a passing error would leave the rows it names.
+ */
+async function runAddresses(
+    auth: PersonalDataAuth,
+    tenantSlug: string,
+    userId: string,
+    stored: readonly string[],
+): Promise<string[]> {
+    const kept: string[] = []
+    for (const email of stored) {
+        const holder = await auth.findAccount(tenantSlug, { email })
+        if (holder === null || holder.id === userId) kept.push(email)
+    }
+    const account = await auth.findAccount(tenantSlug, { id: userId })
+    return [...new Set([...kept, ...(account?.emails ?? [])].map((email) => email.toLowerCase()))]
+}
+
+/**
  * Runs an erase request once, if it is due at `now`: a `held` one whose hold is over, or a `running`, `blocked` or
- * `settling` one whose next run has come. It claims the request first (a held one by moving it to `running`), so a
- * request two callers run at once runs once. The steps, each idempotent:
+ * `settling` one whose next run has come. It claims the request first (its next run moved to a lease), so a request two
+ * callers run at once runs once. A `held` request with no `-held` event is not run: its hold was never announced, so it
+ * is announced now (the notices, then the event) and held again for `holdDays` from now (`announced`). The steps, each
+ * idempotent:
  *
- * 1. the app's `precheck`: not ok → `blocked`, `last_error` its reason, attempts + 1, backed off; a later run that
- *    passes it goes on, `running`;
+ * 1. the app's `precheck`, only on a run that starts from `held` or `blocked`, before anything is erased: not ok →
+ *    `blocked`, `last_error` its reason, attempts + 1, backed off; ok → `running`. A run that starts from `running`
+ *    (one that failed or was cut off after the precheck) or `settling` skips it: an erasure that has started is
+ *    finished, so a request is never `blocked` (and cancellable) once step 2 has run;
  * 2. the person's exports dropped: open ones cancelled, a finished one's copy deleted and the export expired;
  * 3. the person removed from the tenant's orgs (`auth.removeFromOrgs`), and every invitation to each of their addresses
  *    revoked (`auth.revokeInvites`), the orgs read from the tenant's own `organizations` rows;
@@ -520,11 +608,12 @@ type StepCode =
  * 5. the framework's tables (`erasePersonRows`);
  * 6. the provider's account (`auth.deleteAccount`), on the first pass only, and last.
  *
- * The first pass ends `settling`, its settle pass due 15 minutes later, which runs steps 3 to 5 again (a write from a
- * request authenticated just before the erasure) and ends `done`, with the `-erased` event. A step that throws leaves
- * the request where it was, attempts + 1, `last_error` the step's code (`step-3.auth`, never the error's message),
- * and its next run backed off. The person's addresses are those the request holds plus any the provider still has
- * verified for them (added to the request first, since the erasers refuse an address it does not hold).
+ * The first pass ends `settling`, its settle pass due 15 minutes later, which runs steps 2 to 5 again (an export or a
+ * write from a request authenticated just before the erasure) and ends `done`, with the `-erased` event. A step that
+ * throws leaves the request where it was, attempts + 1, `last_error` the step's code (`step-3.auth`, never the error's
+ * message), and its next run backed off. The person's addresses are those the request holds, less any another account
+ * now holds, plus any the provider still has verified for them; the request is updated to that list first, since the
+ * erasers refuse an address it does not hold.
  */
 export async function runPersonalDataRequest(
     db: DbPort,
@@ -537,43 +626,52 @@ export async function runPersonalDataRequest(
     const found = await getPersonalDataRequest(db, tenantId, requestId)
     if (!found || found.kind !== 'erase' || !isDue(found, now))
         return { outcome: 'skipped', state: found?.state ?? null }
-    // Claimed until the backoff of one more failure: a run cut off (the server's limit) runs again then.
+    // Claimed until the backoff of one more failure: a run cut off (the server's limit) runs again then. Claimed in its
+    // own state: a held one moves on only once its precheck passes, so a pause or a cancel meanwhile wins.
     const lease = backoff(now, found.attempts + 1)
-    const claimed =
-        found.state === 'held'
-            ? await transitionPersonalDataRequest(db, tenantId, requestId, {
-                  from: 'held',
-                  to: 'running',
-                  fields: { nextRunAt: lease },
-              })
-            : await claimPersonalDataRequest(db, tenantId, requestId, { state: found.state, now, leaseUntil: lease })
+    const claimed = await claimPersonalDataRequest(db, tenantId, requestId, {
+        state: found.state,
+        now,
+        leaseUntil: lease,
+    })
     if (!claimed) return { outcome: 'skipped', state: found.state }
     let request: PersonalDataRequest = claimed
     const settle = request.state === 'settling'
+    const prechecked = request.state === 'held' || request.state === 'blocked'
     // Moves the request within its own state (or on), guarded by the state it is in.
     const update = async (to: PersonalDataRequestState, fields: PersonalDataRequestFields) =>
         transitionPersonalDataRequest(db, tenantId, requestId, { from: request.state, to, fields })
     const failure = { attempts: request.attempts + 1, nextRunAt: backoff(now, request.attempts + 1) }
     let step: StepCode = 'subject'
     try {
+        if (request.state === 'held' && !(await recorded(db, tenantId, requestId, VERB.held))) {
+            step = 'announce'
+            const holdUntil = holdEnd(inventory, now)
+            // Whoever started the request is not told, as the one who makes a move never is.
+            await notifyHold(db, deps, tenantId, request, holdUntil, request.requestedBy)
+            const restarted = await update('held', { holdUntil, nextRunAt: holdUntil, lastError: null })
+            if (!restarted) return { outcome: 'skipped', state: request.state }
+            await audit(db, tenantId, restarted, VERB.held, null)
+            return { outcome: 'announced' }
+        }
+
         const tenantSlug = await tenantSlugForId(db, tenantId)
         const { subjectUserId: userId, pseudonym, unlinked } = request
         if (!tenantSlug || userId === null || pseudonym === null || unlinked === null) {
             throw new Error('SSSB personal data: the request has no subject or no replacements')
         }
-        const account = await deps.auth.findAccount(tenantSlug, { id: userId })
-        const held = request.subjectEmails ?? []
-        const emails = [...new Set([...held, ...(account?.emails ?? [])].map((email) => email.toLowerCase()))]
-        if (emails.length > held.length) {
-            const widened = await update(request.state, { subjectEmails: emails })
-            if (!widened) return { outcome: 'skipped', state: request.state }
-            request = widened
+        const stored = request.subjectEmails ?? []
+        const emails = await runAddresses(deps.auth, tenantSlug, userId, stored)
+        if (emails.length !== stored.length || emails.some((email, i) => email !== stored[i])) {
+            const narrowed = await update(request.state, { subjectEmails: emails })
+            if (!narrowed) return { outcome: 'skipped', state: request.state }
+            request = narrowed
         }
         const input = { userId, emails, pseudonym, unlinked }
         const subject: PersonalDataSubject = { tenantId, tenantSlug, requestId, ...input }
         const context: PersonalDataHookContext = { subject, db, storage: deps.storage ?? null, now }
 
-        if (!settle) {
+        if (prechecked) {
             step = 'precheck'
             const verdict = inventory.precheck ? await inventory.precheck(context) : { ok: true as const }
             if (!verdict.ok) {
@@ -581,14 +679,13 @@ export async function runPersonalDataRequest(
                 const blocked = await update('blocked', { ...failure, lastError: reason })
                 return blocked ? { outcome: 'blocked', reason } : { outcome: 'skipped', state: request.state }
             }
-            if (request.state === 'blocked') {
-                const running = await update('running', { nextRunAt: lease })
-                if (!running) return { outcome: 'skipped', state: request.state }
-                request = running
-            }
-            step = 'step-2.exports'
-            await dropExports(db, tenantId, userId, deps)
+            const running = await update('running', { nextRunAt: lease })
+            if (!running) return { outcome: 'skipped', state: request.state }
+            request = running
         }
+
+        step = 'step-2.exports'
+        await dropExports(db, tenantId, userId, deps)
 
         step = 'step-3.auth'
         const orgSlugs = (await tenantOrgs(db, tenantId)).map((org) => org.slug)

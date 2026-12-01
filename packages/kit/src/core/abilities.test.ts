@@ -183,8 +183,18 @@ describe('defineAbilitiesFor', () => {
     })
 
     describe('PersonalDataRequest (safeinsights/sssb#101)', () => {
-        const request = (requestState: string, overrides: { orgId?: string; ownerId?: string } = {}) =>
-            ({ type: 'PersonalDataRequest', orgId: ORG_A, ownerId: 'user-9', requestState, ...overrides }) as const
+        const request = (
+            requestState: string,
+            overrides: { orgId?: string; ownerId?: string; requestedBy?: string | null } = {},
+        ) =>
+            ({
+                type: 'PersonalDataRequest',
+                orgId: ORG_A,
+                ownerId: 'user-9',
+                requestedBy: 'user-9',
+                requestState,
+                ...overrides,
+            }) as const
         const STATES = ['requested', 'held', 'paused', 'running', 'settling', 'done', 'cancelled', 'blocked', 'expired']
 
         test('a team admin may pause a held request in their own org, and do nothing else', () => {
@@ -222,6 +232,23 @@ describe('defineAbilitiesFor', () => {
             for (const action of ['approve', 'pause', 'resume', 'read', 'update', 'delete', 'manage'] as const) {
                 expect(ability.can(action, request('held')), action).toBe(false)
             }
+        })
+
+        test('the person may not cancel an erasure an operator started: the operators cancel that one', () => {
+            const ability = defineAbilitiesFor(actor({ role: 'member', userId: 'user-9' }))
+            for (const state of ['requested', 'held']) {
+                expect(ability.can('cancel', request(state, { requestedBy: 'user-op' })), state).toBe(false)
+                expect(ability.can('cancel', request(state, { requestedBy: null })), `${state}, unsaid`).toBe(false)
+            }
+            const withoutStarter = {
+                type: 'PersonalDataRequest',
+                orgId: ORG_A,
+                ownerId: 'user-9',
+                requestState: 'held',
+            } as const
+            expect(ability.can('cancel', withoutStarter), 'absent').toBe(false)
+            const operator = defineAbilitiesFor(actor({ role: 'admin', manageAll: true, activeOrgId: ORG_B }))
+            expect(operator.can('cancel', request('held', { requestedBy: 'user-op' }))).toBe(true)
         })
 
         test('the operators (manageAll) may approve, pause, resume and cancel in any state', () => {
@@ -391,7 +418,13 @@ describe('defineAbilitiesFor', () => {
         })
 
         test("a personal-data request's actions take a session too", () => {
-            const held = { type: 'PersonalDataRequest', orgId: ORG_A, ownerId: 'user-1', requestState: 'held' } as const
+            const held = {
+                type: 'PersonalDataRequest',
+                orgId: ORG_A,
+                ownerId: 'user-1',
+                requestedBy: 'user-1',
+                requestState: 'held',
+            } as const
             const viaBadge = defineAbilitiesFor(actor({ role: 'admin', credential: badge }))
             expect(viaBadge.can('pause', held)).toBe(false)
             expect(viaBadge.can('cancel', held)).toBe(false)

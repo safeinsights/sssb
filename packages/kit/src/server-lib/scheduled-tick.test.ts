@@ -95,9 +95,10 @@ async function insertSchedule(nextRunAt: Date): Promise<string> {
 
 /**
  * A held erasure of harbor whose hold ended at `holdUntil`, for a person the identity provider does not know (so the
- * fixture's seeded people stay as they are for the other tests); returns its id.
+ * fixture's seeded people stay as they are for the other tests), its hold announced (the `-held` event) unless
+ * `announced` is false; returns its id.
  */
-async function insertErasure(holdUntil: Date): Promise<string> {
+async function insertErasure(holdUntil: Date, announced = true, subject = 'fixture-departed'): Promise<string> {
     const { fakeDb } = await import('../adapters/fake/db')
     const { newErasureToken } = await import('../db/personal-data')
     await fakeDb.ready()
@@ -114,8 +115,8 @@ async function insertErasure(holdUntil: Date): Promise<string> {
             tenant_id: tenant.id,
             kind: 'erase',
             state: 'held',
-            subject_user_id: 'fixture-departed',
-            subject_emails: ['departed@example.test'],
+            subject_user_id: subject,
+            subject_emails: [`${subject.replace('fixture-', '')}@example.test`],
             pseudonym: newErasureToken(),
             unlinked: newErasureToken(),
             requested_by: 'fixture-steward',
@@ -124,6 +125,23 @@ async function insertErasure(holdUntil: Date): Promise<string> {
         })
         .returning('id')
         .executeTakeFirstOrThrow()
+    if (announced) {
+        const { recordAuditEvent } = await import('../db/audit')
+        const org = await fakeDb
+            .getDb()
+            .selectFrom('organizations')
+            .select('id')
+            .where('tenant_id', '=', tenant.id)
+            .executeTakeFirstOrThrow()
+        await recordAuditEvent(fakeDb, {
+            tenantId: tenant.id,
+            orgId: org.id,
+            actorUserId: 'fixture-steward',
+            action: 'personal-data.erasure-held',
+            subjectType: 'PersonalDataRequest',
+            subjectId: row.id,
+        })
+    }
     return row.id
 }
 
@@ -329,6 +347,30 @@ describe('runScheduledTick', () => {
         const result = await runScheduledTick()
         expect(result.personalData).toEqual({ ran: 1, failed: 0, deferred: 0, stoppedBy: null })
         expect(await erasureState(id), 'the first pass ran; the settle pass is 15 minutes away').toBe('settling')
+    })
+
+    test('announces a held erasure whose hold was never announced, and holds it again, rather than erasing (safeinsights/sssb#101)', async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const { fakeDb } = await import('../adapters/fake/db')
+        const id = await insertErasure(new Date(Date.now() - 60_000), false, 'fixture-unannounced')
+
+        const result = await runScheduledTick()
+        expect(result.personalData).toMatchObject({ ran: 1, failed: 0 })
+        expect(await erasureState(id), 'held again, nothing erased').toBe('held')
+        const events = await fakeDb
+            .getDb()
+            .selectFrom('audit_events')
+            .select('action')
+            .where('subject_id', '=', id)
+            .execute()
+        expect(events.map((event) => event.action)).toEqual(['personal-data.erasure-held'])
+        const row = await fakeDb
+            .getDb()
+            .selectFrom('personal_data_requests')
+            .select('hold_until')
+            .where('id', '=', id)
+            .executeTakeFirstOrThrow()
+        expect(new Date(row.hold_until!).getTime()).toBeGreaterThan(Date.now())
     })
 
     test('reports the outbound-delivery drain beside the schedules', async () => {

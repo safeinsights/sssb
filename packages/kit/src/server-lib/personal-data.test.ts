@@ -6,7 +6,7 @@ import type { AppPersonalData, PersonalDataPolicy } from '../core/personal-data'
 import { family } from '../db/family'
 import { migrateRegistryToLatest } from '../db/migrate'
 import { migrations } from '../db/migrations'
-import { getPersonalDataRequest, type PersonalDataRequest } from '../db/personal-data'
+import { getPersonalDataRequest, openPersonalDataRequest, type PersonalDataRequest } from '../db/personal-data'
 import type { DB } from '../db/schema'
 import type { Account, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
@@ -27,6 +27,21 @@ import {
 // The notification fan-out's deferred channels (email, sms) reach the adapter registry; this file asserts on the
 // durable in-app rows only, as ./notify.test.ts does.
 vi.mock('./defer', () => ({ deferAfterResponse: async () => undefined }))
+
+// An audit write that fails on purpose: `auditFault.failAt` holds the numbers of the calls (counted from 1 since the
+// test reset `calls`) that throw, as a dropped connection would after the request's own write committed.
+const auditFault = vi.hoisted(() => ({ calls: 0, failAt: new Set<number>() }))
+vi.mock('../db/audit', async (importOriginal) => {
+    const original = await importOriginal<typeof import('../db/audit')>()
+    return {
+        ...original,
+        recordAuditEvent: async (...args: Parameters<typeof original.recordAuditEvent>) => {
+            auditFault.calls += 1
+            if (auditFault.failAt.has(auditFault.calls)) throw new Error('connection reset')
+            return original.recordAuditEvent(...args)
+        },
+    }
+})
 
 // The service on pglite, against the fixture's inventory (`@sssb/app-config/personal-data`: dockets, docket_stamps and
 // docket_watches) and a recording auth port. `withTenant` runs as `app_user`, so the grants and policies hold as on
@@ -95,20 +110,28 @@ const ROSTER: Record<string, Membership[]> = {
 function recordingAuth() {
     const calls: string[] = []
     const accounts = new Map<string, Account>()
-    const failures = { removeFromOrgs: 0 }
+    const failures = { removeFromOrgs: 0, listMembers: 0 }
     const onDelete: ((userId: string) => Promise<void>)[] = []
     const roster: Record<string, Membership[]> = structuredClone(ROSTER)
+    // Who holds an address now, when it is not (or no longer) the person's: an account's id, or `ambiguous`.
+    const holders = new Map<string, string>()
     return {
         calls,
         accounts,
         failures,
         onDelete,
         roster,
+        holders,
         auth: {
             async findAccount(tenantSlug: string, lookup: { id: string } | { email: string }) {
                 calls.push('find')
-                if (tenantSlug !== 'harbor' || !('id' in lookup)) return null
-                return accounts.get(lookup.id) ?? null
+                if (tenantSlug !== 'harbor') return null
+                if ('id' in lookup) return accounts.get(lookup.id) ?? null
+                const email = lookup.email.toLowerCase()
+                const holder = holders.get(email)
+                if (holder === 'ambiguous') throw new Error('more than one account in this tenant holds that address')
+                if (holder !== undefined) return { id: holder, name: null, emails: [email] }
+                return [...accounts.values()].find((account) => account.emails.includes(email)) ?? null
             },
             async revokeInvites(email: string) {
                 calls.push(`revoke:${email}`)
@@ -129,6 +152,10 @@ function recordingAuth() {
                 return 'deleted' as const
             },
             async listMembers(orgSlug: string) {
+                if (failures.listMembers > 0) {
+                    failures.listMembers -= 1
+                    throw new Error('provider 503')
+                }
                 return roster[orgSlug] ?? []
             },
         },
@@ -213,7 +240,6 @@ async function heldNotices(requestId: string) {
 const operatorRequest = (subjectUserId: string, inventory?: AppPersonalData, orgId = orgs['steward']!) =>
     requestErasure(deps(inventory), {
         tenantId: harbor,
-        tenantSlug: 'harbor',
         orgId,
         actor: OPERATOR,
         by: 'operator',
@@ -224,6 +250,8 @@ const operatorRequest = (subjectUserId: string, inventory?: AppPersonalData, org
 const reread = async (id: string): Promise<PersonalDataRequest> => (await getPersonalDataRequest(port, harbor, id))!
 
 beforeEach(async () => {
+    auditFault.calls = 0
+    auditFault.failAt.clear()
     auth = recordingAuth()
     person = await newPerson()
 })
@@ -232,7 +260,6 @@ describe('requestErasure', () => {
     it("opens a person's own request as requested under selfErase 'request', recorded as their pseudonym", async () => {
         const { request, created } = await requestErasure(deps(), {
             tenantId: harbor,
-            tenantSlug: 'harbor',
             orgId: orgs['depot']!,
             actor: { userId: person, credential: { kind: 'session', id: null } },
             by: 'self',
@@ -261,7 +288,6 @@ describe('requestErasure', () => {
     it("holds a person's own request at once under selfErase 'immediate'", async () => {
         const { request } = await requestErasure(deps(withPolicy({ selfErase: 'immediate' })), {
             tenantId: harbor,
-            tenantSlug: 'harbor',
             orgId: orgs['depot']!,
             actor: { userId: person },
             by: 'self',
@@ -282,7 +308,6 @@ describe('requestErasure', () => {
         const self = (inventory: AppPersonalData, actor: string) =>
             requestErasure(deps(inventory), {
                 tenantId: harbor,
-                tenantSlug: 'harbor',
                 orgId: orgs['depot']!,
                 actor: { userId: actor },
                 by: 'self',
@@ -296,6 +321,28 @@ describe('requestErasure', () => {
         ).toEqual([])
         // An operator may still erase them.
         expect((await operatorRequest(person, withPolicy({ selfErase: 'none' }))).request.state).toBe('held')
+    })
+
+    it("refuses an org that is not one of the tenant's, and a tenant that does not exist", async () => {
+        const wharf = await db
+            .selectFrom('organizations')
+            .select('id')
+            .where('slug', '=', 'wharf')
+            .executeTakeFirstOrThrow()
+        await expect(operatorRequest(person, undefined, wharf.id)).rejects.toThrow(ForbiddenError)
+        await expect(
+            requestErasure(deps(), {
+                tenantId: '00000000-0000-4000-8000-000000000000',
+                orgId: orgs['steward']!,
+                actor: OPERATOR,
+                by: 'operator',
+                subjectUserId: person,
+                now: T0,
+            }),
+        ).rejects.toThrow(NotFoundError)
+        expect(
+            await db.selectFrom('personal_data_requests').select('id').where('subject_user_id', '=', person).execute(),
+        ).toEqual([])
     })
 
     it('refuses a person the auth port cannot find in the tenant', async () => {
@@ -329,8 +376,8 @@ describe('notifications during the hold', () => {
             ['fixture-hand', orgs['depot']],
             ['fixture-lead', orgs['annex']],
         ])
-        const [notice] = await heldNotices(request.id)
-        expect(notice!.payload).toEqual({
+        const desk = (await heldNotices(request.id)).find((row) => row.recipient_user_id === 'fixture-desk')
+        expect(desk!.payload).toEqual({
             requestId: request.id,
             email: `p${counter}@example.test`,
             holdUntil: at(3 * DAY_MS)
@@ -360,7 +407,6 @@ describe('the moves', () => {
         (
             await requestErasure(deps(), {
                 tenantId: harbor,
-                tenantSlug: 'harbor',
                 orgId: orgs['annex']!,
                 actor: { userId: person },
                 by: 'self',
@@ -390,16 +436,18 @@ describe('the moves', () => {
 
     it('pauses with a reason code, and resumes where it was: held with its hold kept, or requested', async () => {
         const { request } = await operatorRequest(person)
-        await expect(pauseRequest(deps(), { ...input(request.id), reason: 'Hand over!' })).rejects.toThrow(
-            ForbiddenError,
-        )
+        await expect(
+            pauseRequest(deps(), { ...input(request.id), by: 'operator', reason: 'Hand over!' }),
+        ).rejects.toThrow(ForbiddenError)
         const paused = await pauseRequest(deps(), {
             ...input(request.id, { userId: 'fixture-lead' }),
+            by: 'team-admin',
+            orgId: orgs['depot']!,
             reason: 'handover',
         })
         expect(paused.state).toBe('paused')
         expect(paused.pauseReason).toBe('handover')
-        await expect(pauseRequest(deps(), { ...input(request.id), reason: 'again' })).rejects.toThrow(
+        await expect(pauseRequest(deps(), { ...input(request.id), by: 'operator', reason: 'again' })).rejects.toThrow(
             PreconditionFailedError,
         )
         // A paused request is not run, even past its hold.
@@ -420,7 +468,6 @@ describe('the moves', () => {
         const waiting = (
             await requestErasure(deps(), {
                 tenantId: harbor,
-                tenantSlug: 'harbor',
                 orgId: orgs['depot']!,
                 actor: { userId: other },
                 by: 'self',
@@ -428,8 +475,50 @@ describe('the moves', () => {
                 now: T0,
             })
         ).request
-        await pauseRequest(deps(), { ...input(waiting.id), reason: 'check' })
+        await pauseRequest(deps(), { ...input(waiting.id), by: 'operator', reason: 'check' })
         expect((await resumeRequest(deps(), input(waiting.id))).state).toBe('requested')
+    })
+
+    it('a team admin pauses only a held erasure of a member of their team, as that team; an operator any requested or held one', async () => {
+        const other = await newPerson()
+        const self = (
+            await requestErasure(deps(), {
+                tenantId: harbor,
+                orgId: orgs['depot']!,
+                actor: { userId: other },
+                by: 'self',
+                subjectUserId: other,
+                now: T0,
+            })
+        ).request
+        const asAdmin = (requestId: string, orgId: string) =>
+            pauseRequest(deps(), {
+                ...input(requestId, { userId: 'fixture-lead' }),
+                by: 'team-admin',
+                orgId,
+                reason: 'handover',
+            })
+        // Requested: not the team admin's to pause, the operators' only.
+        await expect(asAdmin(self.id, orgs['depot']!)).rejects.toThrow(ForbiddenError)
+        const { request } = await operatorRequest(person)
+        // annex does not have the person; steward is not a team of theirs; an org of another tenant is not the tenant's.
+        await expect(asAdmin(request.id, orgs['annex']!)).rejects.toThrow(ForbiddenError)
+        await expect(asAdmin(request.id, orgs['steward']!)).rejects.toThrow(ForbiddenError)
+        const wharf = await db
+            .selectFrom('organizations')
+            .select('id')
+            .where('slug', '=', 'wharf')
+            .executeTakeFirstOrThrow()
+        await expect(asAdmin(request.id, wharf.id)).rejects.toThrow(ForbiddenError)
+        // A member who left the team is no longer one of its members.
+        auth.roster['depot'] = auth.roster['depot']!.map((m) => (m.id === person ? { ...m, status: 'invited' } : m))
+        await expect(asAdmin(request.id, orgs['depot']!)).rejects.toThrow(ForbiddenError)
+        auth.roster['depot'] = auth.roster['depot']!.map((m) => (m.id === person ? { ...m, status: 'active' } : m))
+        expect((await reread(request.id)).state).toBe('held')
+        expect((await asAdmin(request.id, orgs['depot']!)).state).toBe('paused')
+        // The operators pause a requested one.
+        const paused = await pauseRequest(deps(), { ...input(self.id), by: 'operator', reason: 'check' })
+        expect(paused.state).toBe('paused')
     })
 
     it('cancels before it runs, as the person (their pseudonym) or an operator; never while running or settling', async () => {
@@ -455,7 +544,7 @@ describe('the moves', () => {
             'settling',
         )
         await expect(cancelRequest(deps(), input(running.id))).rejects.toThrow(PreconditionFailedError)
-        await expect(pauseRequest(deps(), { ...input(running.id), reason: 'late' })).rejects.toThrow(
+        await expect(pauseRequest(deps(), { ...input(running.id), by: 'operator', reason: 'late' })).rejects.toThrow(
             PreconditionFailedError,
         )
     })
@@ -544,7 +633,6 @@ describe('runPersonalDataRequest', () => {
         const inventory = withPolicy({ selfErase: 'immediate', holdDays: 0 })
         const { request } = await requestErasure(deps(inventory), {
             tenantId: harbor,
-            tenantSlug: 'harbor',
             orgId: orgs['annex']!,
             actor: { userId: person },
             by: 'self',
@@ -760,5 +848,255 @@ describe('runPersonalDataRequest', () => {
             outcome: 'skipped',
             state: null,
         })
+    })
+})
+
+describe('an erasure that has started is finished', () => {
+    const zero = withPolicy({ holdDays: 0 })
+    const dockets = (userId: string) =>
+        db.selectFrom('dockets').select('created_by_user_id').where('created_by_user_id', '=', userId).execute()
+
+    it('a run that failed after erasing goes on without the precheck: it never blocks, and cannot be cancelled', async () => {
+        let precheckOk = true
+        let prechecks = 0
+        let hookThrows = true
+        const inventory = withPolicy(
+            { holdDays: 0 },
+            {
+                precheck: async () => {
+                    prechecks += 1
+                    return precheckOk ? { ok: true } : { ok: false, reason: 'not-yet' }
+                },
+                erase: async () => {
+                    if (hookThrows) throw new Error('outside tool down')
+                    return 'done'
+                },
+            },
+        )
+        const { request } = await operatorRequest(person, inventory)
+        expect(await runPersonalDataRequest(port, harbor, request.id, deps(inventory), T0)).toEqual({
+            outcome: 'failed',
+            state: 'running',
+            code: 'step-4.hook',
+        })
+        // Steps 2 to 4's tables have run: the person is half erased, and the request cannot be cancelled now.
+        expect(await dockets(person)).toEqual([])
+        await expect(
+            cancelRequest(deps(), { tenantId: harbor, requestId: request.id, actor: OPERATOR }),
+        ).rejects.toThrow(PreconditionFailedError)
+        precheckOk = false
+        hookThrows = false
+        expect(await runPersonalDataRequest(port, harbor, request.id, deps(inventory), at(60_000))).toEqual({
+            outcome: 'settling',
+        })
+        expect(prechecks).toBe(1)
+        await expect(
+            cancelRequest(deps(), { tenantId: harbor, requestId: request.id, actor: OPERATOR }),
+        ).rejects.toThrow(PreconditionFailedError)
+        expect((await reread(request.id)).state).toBe('settling')
+    })
+
+    it('the settle pass drops an export opened after the first pass, and the person is gone from it once done', async () => {
+        const { request } = await operatorRequest(person, zero)
+        expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).outcome).toBe('settling')
+        // The person's still-valid session asks for a copy between the passes.
+        const { request: late } = await openPersonalDataRequest(port, harbor, {
+            kind: 'export',
+            subjectUserId: person,
+            subjectEmails: [`p${counter}@example.test`],
+            requestedBy: person,
+        })
+        expect(await runPersonalDataRequest(port, harbor, request.id, deps(zero), at(PERSONAL_DATA_SETTLE_MS))).toEqual(
+            { outcome: 'done' },
+        )
+        const after = await reread(late.id)
+        expect(after.state).toBe('cancelled')
+        expect(after.subjectUserId).toBeNull()
+        expect(after.subjectEmails).toBeNull()
+        expect(after.requestedBy).not.toBe(person)
+    })
+})
+
+describe('the start of an erasure is announced and recorded', () => {
+    const actions = async (requestId: string) => (await auditRows(requestId)).map((row) => row.action)
+    const REQUESTED_HELD = ['personal-data.erasure-requested', 'personal-data.erasure-held']
+    const dockets = (userId: string) =>
+        db.selectFrom('dockets').select('created_by_user_id').where('created_by_user_id', '=', userId).execute()
+
+    it('an audit write that fails on -requested: the retry converges and records both events, and the notices go out', async () => {
+        auditFault.failAt.add(1)
+        await expect(operatorRequest(person)).rejects.toThrow('connection reset')
+        const retry = await operatorRequest(person)
+        expect(retry.created).toBe(false)
+        expect(await actions(retry.request.id)).toEqual(REQUESTED_HELD)
+        expect(await heldNotices(retry.request.id)).toHaveLength(3)
+        // A third ask finds both events and changes nothing.
+        await operatorRequest(person)
+        expect(await actions(retry.request.id)).toEqual(REQUESTED_HELD)
+        expect(await heldNotices(retry.request.id)).toHaveLength(3)
+    })
+
+    it('an audit write that fails on -held: the retry announces again (told twice, accepted) and records it once', async () => {
+        auditFault.failAt.add(2)
+        await expect(operatorRequest(person)).rejects.toThrow('connection reset')
+        const retry = await operatorRequest(person)
+        expect(await actions(retry.request.id)).toEqual(REQUESTED_HELD)
+        expect(await heldNotices(retry.request.id)).toHaveLength(6)
+    })
+
+    it('a provider failure while listing members fails the request; the retry announces and records the hold', async () => {
+        auth.failures.listMembers = 1
+        await expect(operatorRequest(person)).rejects.toThrow('provider 503')
+        const [open] = await db
+            .selectFrom('personal_data_requests')
+            .select('id')
+            .where('subject_user_id', '=', person)
+            .execute()
+        expect(await actions(open!.id)).toEqual(['personal-data.erasure-requested'])
+        const retry = await operatorRequest(person)
+        expect(await actions(retry.request.id)).toEqual(REQUESTED_HELD)
+        expect(await heldNotices(retry.request.id)).toHaveLength(3)
+    })
+
+    it('approving a request already held but never announced announces it, rather than answering 409', async () => {
+        const { request } = await requestErasure(deps(), {
+            tenantId: harbor,
+            orgId: orgs['depot']!,
+            actor: { userId: person },
+            by: 'self',
+            subjectUserId: person,
+            now: T0,
+        })
+        auth.failures.listMembers = 1
+        const move = { tenantId: harbor, requestId: request.id, actor: OPERATOR, now: at(DAY_MS) }
+        await expect(approveRequest(deps(), move)).rejects.toThrow('provider 503')
+        expect((await reread(request.id)).state).toBe('held')
+        const approved = await approveRequest(deps(), move)
+        expect(approved.state).toBe('held')
+        expect(await actions(request.id)).toEqual(REQUESTED_HELD)
+        expect(await heldNotices(request.id)).not.toEqual([])
+        await expect(approveRequest(deps(), move)).rejects.toThrow(PreconditionFailedError)
+    })
+
+    it('a held request with no -held event is not erased at its hold_until: the run announces it and restarts the hold', async () => {
+        auth.failures.listMembers = 1
+        await expect(operatorRequest(person)).rejects.toThrow('provider 503')
+        const [open] = await db
+            .selectFrom('personal_data_requests')
+            .select('id')
+            .where('subject_user_id', '=', person)
+            .execute()
+        const id = open!.id
+        const oldEnd = at(3 * DAY_MS)
+        expect(await runPersonalDataRequest(port, harbor, id, deps(), oldEnd)).toEqual({ outcome: 'announced' })
+        const restarted = await reread(id)
+        expect(restarted).toMatchObject({
+            state: 'held',
+            holdUntil: at(6 * DAY_MS).toISOString(),
+            nextRunAt: at(6 * DAY_MS).toISOString(),
+        })
+        expect(await actions(id)).toEqual(REQUESTED_HELD)
+        expect(await heldNotices(id)).toHaveLength(3)
+        expect((await heldNotices(id))[0]!.payload).toMatchObject({
+            holdUntil: at(6 * DAY_MS)
+                .toISOString()
+                .slice(0, 10),
+        })
+        // Nothing erased, and nothing runs before the new end.
+        expect((await runPersonalDataRequest(port, harbor, id, deps(), at(5 * DAY_MS))).outcome).toBe('skipped')
+        expect(await dockets(person)).toHaveLength(1)
+        expect((await runPersonalDataRequest(port, harbor, id, deps(), at(6 * DAY_MS))).outcome).toBe('settling')
+    })
+
+    it("under notifyDuringHold 'none' the run's announcement sends nothing and still records -held", async () => {
+        const quiet = withPolicy({ notifyDuringHold: 'none' })
+        auditFault.failAt.add(2)
+        await expect(operatorRequest(person, quiet)).rejects.toThrow('connection reset')
+        const [open] = await db
+            .selectFrom('personal_data_requests')
+            .select('id')
+            .where('subject_user_id', '=', person)
+            .execute()
+        expect(await runPersonalDataRequest(port, harbor, open!.id, deps(quiet), at(3 * DAY_MS))).toEqual({
+            outcome: 'announced',
+        })
+        expect(await actions(open!.id)).toEqual(REQUESTED_HELD)
+        expect(await heldNotices(open!.id)).toEqual([])
+    })
+})
+
+describe('the hold notice names the address the recipient already sees', () => {
+    it("a team admin's: the person's address in that team's member list; an operator's: theirs in the operator org, else the request's", async () => {
+        auth.roster['annex']!.push({ ...member(person, 'member'), email: 'annex-alias@example.test' })
+        const { request } = await operatorRequest(person)
+        const byRecipient = Object.fromEntries(
+            (await heldNotices(request.id)).map((row) => [
+                row.recipient_user_id,
+                (row.payload as { email: string }).email,
+            ]),
+        )
+        expect(byRecipient).toEqual({
+            'fixture-hand': `${person}@example.test`,
+            'fixture-lead': 'annex-alias@example.test',
+            'fixture-desk': `p${counter}@example.test`,
+        })
+
+        const other = await newPerson()
+        auth.roster['steward']!.push({ ...member(other, 'member'), email: 'desk-view@example.test' })
+        const operators = await operatorRequest(other, withPolicy({ notifyDuringHold: 'operators' }))
+        expect((await heldNotices(operators.request.id)).map((row) => row.payload)).toEqual([
+            expect.objectContaining({ email: 'desk-view@example.test' }),
+        ])
+    })
+})
+
+describe("the person's addresses at run time", () => {
+    const zero = withPolicy({ holdDays: 0 })
+
+    it('fails the run, keeping every address, when a lookup by address throws', async () => {
+        const own = `p${counter}@example.test`
+        auth.accounts.set(person, { id: person, name: null, emails: [own, 'shared@example.test'] })
+        const { request } = await operatorRequest(person, zero)
+        // The port throws alike for an address several accounts hold and for an unreachable provider.
+        auth.accounts.set(person, { id: person, name: null, emails: [own] })
+        auth.holders.set('shared@example.test', 'ambiguous')
+        const outcome = await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)
+        expect(outcome).toMatchObject({ outcome: 'failed', code: 'subject' })
+        const after = await reread(request.id)
+        expect(after.subjectEmails).toEqual([own, 'shared@example.test'])
+        expect(auth.calls).not.toContain('revoke:shared@example.test')
+    })
+
+    it('drops a stored address another account now holds, and persists the narrower list', async () => {
+        const own = `p${counter}@example.test`
+        auth.accounts.set(person, {
+            id: person,
+            name: null,
+            emails: [own, 'moved@example.test'],
+        })
+        const { request } = await operatorRequest(person, zero)
+        expect(request.subjectEmails).toEqual([own, 'moved@example.test'])
+        // The person gives the address up, and someone else verifies it.
+        auth.accounts.set(person, { id: person, name: null, emails: [own] })
+        auth.holders.set('moved@example.test', 'fixture-crew')
+        await db
+            .insertInto('notifications')
+            .values({
+                tenant_id: harbor,
+                org_id: orgs['depot']!,
+                recipient_user_id: 'fixture-lead',
+                kind: 'org.invited',
+                payload: { email: 'moved@example.test', role: 'member', orgName: 'depot' },
+            })
+            .execute()
+        expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).outcome).toBe('settling')
+        expect((await reread(request.id)).subjectEmails).toEqual([own])
+        expect(auth.calls).not.toContain('revoke:moved@example.test')
+        const kept = await db
+            .selectFrom('notifications')
+            .select('payload')
+            .where('recipient_user_id', '=', 'fixture-lead')
+            .execute()
+        expect(kept.some((row) => (row.payload as { email?: string }).email === 'moved@example.test')).toBe(true)
     })
 })

@@ -185,7 +185,14 @@ export async function runScheduledTick(
         db,
         now,
         async (tenantId, requestId) => {
-            const run = await runPersonalDataRequest(db, tenantId, requestId, { auth, storage: storageInUse }, now)
+            const run = await runPersonalDataRequest(
+                db,
+                tenantId,
+                requestId,
+                // The fan-out's dependencies are built only for a hold whose announcement never went out.
+                { auth, storage: storageInUse, notify: async () => (await import('./notify-deps')).makeNotifyDeps() },
+                now,
+            )
             return run.outcome === 'failed' ? 'failed' : 'ran'
         },
         {
