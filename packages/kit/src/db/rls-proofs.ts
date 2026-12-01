@@ -510,7 +510,8 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     }
     expect(auditUpdateRejected).toBe(true)
 
-    // ...including the detail: once written, it can be neither corrected nor redacted (0016).
+    // ...including the detail: once written, app_user can neither correct nor redact it (0016); only the person
+    // eraser replaces values in it (0023, proved in ./personal-data-proofs.ts).
     let auditDetailUpdateRejected = false
     try {
         await appDb.transaction().execute(async (trx) => {
