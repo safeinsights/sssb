@@ -370,6 +370,7 @@
         "prefToggleAria": "Notificaciones de {channel} para {kind}",
         "kindOrgInvited": "Invitación al equipo enviada",
         "kindJobCompleted": "Trabajo finalizado",
+        "kindPersonalDataErasureHeld": "Borrado programado",
         "channelInApp": "En la app",
         "channelEmail": "Correo",
         "channelSms": "SMS",
@@ -387,6 +388,10 @@
         "subjectJobFailed": "Tu trabajo {jobKind} falló",
         "smsJobFailed": "Tu trabajo {jobKind} falló.",
         "smsJobFailedAfterAttempts": "Tu trabajo {jobKind} falló tras {attempts} intentos.",
+        "titlePersonalDataErasureHeld": "Borrado programado",
+        "bodyPersonalDataErasureHeld": "La cuenta {email} se borrará el {holdUntil}. Hasta entonces aún se puede pausar o cancelar.",
+        "subjectPersonalDataErasureHeld": "Una cuenta se borrará el {holdUntil}",
+        "smsPersonalDataErasureHeld": "{email} se borrará el {holdUntil}.",
         "emailFooter": "Puedes gestionar las preferencias de notificación en tu perfil."
     },
     "agreements": {

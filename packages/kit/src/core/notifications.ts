@@ -33,9 +33,12 @@ export function isNotificationChannel(value: string): value is NotificationChann
  *   has no account yet, so they can't hold an in-app row — see the decision log).
  * - `job.completed` — a user-facing job reached a terminal state; addressed to the team's admins
  *   (jobs carry no creator column — see the decision log). Payload `status` is completed | failed.
+ * - `personal-data.erasure-held` — a person's erasure is held before it runs (safeinsights/sssb#101); addressed, as
+ *   the app's `notifyDuringHold` says, to the admins of each of the person's teams and the tenant's operators, or to
+ *   the operators only. Its payload names the person by address only, which their erasure replaces.
  * App kinds register through the seam (src/app-config/notifications.ts).
  */
-export const FRAMEWORK_NOTIFICATION_KINDS = ['org.invited', 'job.completed'] as const
+export const FRAMEWORK_NOTIFICATION_KINDS = ['org.invited', 'job.completed', 'personal-data.erasure-held'] as const
 type FrameworkNotificationKind = (typeof FRAMEWORK_NOTIFICATION_KINDS)[number]
 
 /** The full kind union: framework base + the app's registered kinds. */
@@ -56,6 +59,12 @@ interface FrameworkNotificationPayloadMap {
     'org.invited': { email: string; role: string; orgName: string }
     /** `attempts`: how many attempts a kind that retries made, when more than one (safeinsights/sssb#135). */
     'job.completed': { jobId: string; jobKind: string; status: 'completed' | 'failed'; attempts?: number }
+    /**
+     * `email`: the person's address, the one thing that tells a reader who it is (no name: an erasure replaces
+     * an address or an id in another person's notification, never a name). `holdUntil`: the day the hold ends,
+     * `YYYY-MM-DD` (UTC).
+     */
+    'personal-data.erasure-held': { requestId: string; email: string; holdUntil: string }
 }
 
 /** The composed payload map (framework + app), so NotificationPayload covers every registered kind. */
@@ -177,6 +186,16 @@ function copyKeys(kind: NotificationKind, payload: NotificationPayload): Notific
                 smsKey: afterAttempts ? 'smsJobFailedAfterAttempts' : failed ? 'smsJobFailed' : 'smsJobCompleted',
                 subjectKey: failed ? 'subjectJobFailed' : 'subjectJobCompleted',
                 values: afterAttempts ? { jobKind: p.jobKind, attempts: String(p.attempts) } : { jobKind: p.jobKind },
+            }
+        }
+        case 'personal-data.erasure-held': {
+            const p = payload as FrameworkNotificationPayloadMap['personal-data.erasure-held']
+            return {
+                titleKey: 'titlePersonalDataErasureHeld',
+                bodyKey: 'bodyPersonalDataErasureHeld',
+                smsKey: 'smsPersonalDataErasureHeld',
+                subjectKey: 'subjectPersonalDataErasureHeld',
+                values: { email: p.email, holdUntil: p.holdUntil },
             }
         }
         default:

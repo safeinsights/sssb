@@ -1,6 +1,7 @@
 import type { AppTables } from '@sssb/app-config/db/schema'
 import type { PersonEraseAction, PersonMatch } from '../db/person-eraser'
 import type { DbPort } from '../ports/db'
+import type { StoragePort } from '../ports/storage'
 
 /**
  * The personal-data inventory's contract (safeinsights/sssb#101, ADR-0016): what an app declares in its required seam
@@ -86,10 +87,16 @@ export interface PersonalDataSubject {
     readonly unlinked: string
 }
 
-/** What a hook is given. `db` is the framework's db port: a hook writes inside `db.withTenant(subject.tenantId, …)`. */
+/**
+ * What a hook is given. `db` is the framework's db port: a hook writes inside `db.withTenant(subject.tenantId, …)`.
+ * `storage` is the app's storage port, `null` when the app declares storage `none`. Both arrive here rather than by
+ * import because the seam module is read by `@sssb/kit/core/abilities` (the policy), which the static demo bundles: the
+ * module must load in a browser, so it imports types only and reaches the server's ports through this context.
+ */
 export interface PersonalDataHookContext {
     readonly subject: PersonalDataSubject
     readonly db: DbPort
+    readonly storage: StoragePort | null
     /** The request's run time. */
     readonly now: Date
 }

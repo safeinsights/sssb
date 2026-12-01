@@ -17,7 +17,7 @@ import {
 
 describe('notification registry', () => {
     it('has the framework kinds and three channels', () => {
-        expect(FRAMEWORK_NOTIFICATION_KINDS).toEqual(['org.invited', 'job.completed'])
+        expect(FRAMEWORK_NOTIFICATION_KINDS).toEqual(['org.invited', 'job.completed', 'personal-data.erasure-held'])
         expect(NOTIFICATION_CHANNELS).toEqual(['in_app', 'email', 'sms'])
     })
 
@@ -85,6 +85,17 @@ describe('notificationCopy (framework kinds)', () => {
         expect(done.titleKey).toBe('titleJobCompleted')
         expect(failed.titleKey).toBe('titleJobFailed')
         expect(done.values).toEqual({ jobKind: 'digest-email' })
+    })
+
+    it('maps personal-data.erasure-held to its keys, naming the person by address only', () => {
+        const copy = notificationCopy('personal-data.erasure-held', {
+            requestId: 'r1',
+            email: 'x@y.z',
+            holdUntil: '2026-12-15',
+        })
+        expect(copy.titleKey).toBe('titlePersonalDataErasureHeld')
+        expect(copy.namespace).toBe('notifications')
+        expect(copy.values).toEqual({ email: 'x@y.z', holdUntil: '2026-12-15' })
     })
 })
 

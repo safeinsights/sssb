@@ -112,9 +112,9 @@ export const appRlsProofs: RlsProofSuite = async ({
     )
     expect(afterWrite.filter((r) => r.tenant_id === alphaTenantId).length).toBe(3)
 
-    // DELETE is granted on this table (unlike escalations/attachments), so prove the grant works AND
+    // DELETE is granted on this table (unlike escalations), so prove the grant works AND
     // that the policy still contains it: an UNFILTERED delete under alpha's context removes alpha's
-    // rows and leaves demo's untouched. This is the one place a granted DELETE is exercised, and the
+    // rows and leaves demo's untouched. As for attachments below (c), the
     // assertion that matters is the SURVIVOR count on the other tenant.
     await runWithTenant(appDb, alphaTenantId, (trx) =>
         trx.deleteFrom('tickets').where('ref', '=', `PX-${stamp}-4`).execute(),
@@ -245,12 +245,12 @@ export const appRlsProofs: RlsProofSuite = async ({
     )
     expect(afterRespond.status).toBe('accepted')
 
-    // ---- attachments: tenant-only RLS, single-org app scoping, SELECT/INSERT/UPDATE (no DELETE) ----
+    // ---- attachments: tenant-only RLS, single-org app scoping, SELECT/INSERT/UPDATE/DELETE ----
     //
     // The typed upload table. Same tenant-only RLS shape as tickets/jobs; the single org is an
     // app-level filter, not an RLS anchor. Prove (a) tenant isolation both directions + WITH CHECK on
-    // write, (b) UPDATE succeeds (the confirm path pending → ready), and (c) DELETE is denied at the
-    // privilege layer (no grant this slice — mirrors the escalations no-DELETE guard). The shared
+    // write, (b) UPDATE succeeds (the confirm path pending → ready), and (c) the DELETE 1005 granted (erasure
+    // deletes a person's unconfirmed uploads) stays inside the tenant. The shared
     // context supplies both orgs, so the cross-tenant WITH CHECK test carries a VALID org id on the
     // WRONG tenant.
 
@@ -320,18 +320,34 @@ export const appRlsProofs: RlsProofSuite = async ({
     )
     expect(afterConfirm.status === 'ready' && afterConfirm.size_bytes === 11).toBe(true)
 
-    // (c) DELETE denied at the privilege layer — only SELECT, INSERT, UPDATE are granted this slice.
-    let attachmentDeleteRejected = false
-    try {
-        await appDb.transaction().execute(async (trx) => {
-            await sql`SET LOCAL ROLE app_user`.execute(trx)
-            await sql`SELECT set_config('app.current_tenant', ${alphaTenantId}, true)`.execute(trx)
-            await sql`DELETE FROM attachments`.execute(trx)
+    // (c) DELETE is granted (1005), and the policy still contains it: an UNFILTERED delete as app_user under alpha's
+    // context removes alpha's attachment and leaves the demo tenant's untouched.
+    const [artDemo] = await db
+        .insertInto('attachments')
+        .values({
+            tenant_id: demoTenantId,
+            org_id: demoOrgId,
+            kind: 'attachment',
+            filename: 'kept.txt',
+            content_type: 'text/plain',
+            storage_key: `attachments/${demoTenantId}/proof/kept.txt`,
+            uploaded_by_user_id: 'proof-user',
         })
-    } catch (error) {
-        attachmentDeleteRejected = /permission denied/.test(String(error))
-    }
-    expect(attachmentDeleteRejected).toBe(true)
+        .returning('id')
+        .execute()
+    await appDb.transaction().execute(async (trx) => {
+        await sql`SET LOCAL ROLE app_user`.execute(trx)
+        await sql`SELECT set_config('app.current_tenant', ${alphaTenantId}, true)`.execute(trx)
+        await sql`DELETE FROM attachments`.execute(trx)
+    })
+    const alphaAfterDelete = await runWithTenant(appDb, alphaTenantId, (trx) =>
+        trx.selectFrom('attachments').select('id').where('id', '=', artAlpha!.id).execute(),
+    )
+    expect(alphaAfterDelete.length).toBe(0)
+    const demoAfterDelete = await runWithTenant(appDb, demoTenantId, (trx) =>
+        trx.selectFrom('attachments').select('id').where('id', '=', artDemo!.id).execute(),
+    )
+    expect(demoAfterDelete.length).toBe(1)
 
     // ---- the PAGED ticket queue: neither boundary moves when a cursor is involved ----
     //

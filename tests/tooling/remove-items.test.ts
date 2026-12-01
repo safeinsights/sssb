@@ -175,6 +175,8 @@ describe('sssb remove-items', () => {
             'src/app-config/db/migrations/1002_items_keyset_index.ts',
             'src/app-config/db/rls-proofs.ts',
             'src/app-config/db/schema.ts',
+            // The table stays, so the personal-data inventory keeps classifying it.
+            'src/app-config/personal-data.ts',
         ])
         expect(read(app, 'src/app-config/abilities.ts')).toContain('export type AppSubjectType = never')
         expect(out).toContain('The database half stayed')
@@ -190,6 +192,7 @@ describe('sssb remove-items', () => {
             'appMigrations: Record<string, Migration> = {}',
         )
         expect(read(app, 'src/app-config/db/schema.ts')).toContain('export type AppTables = Record<never, never>')
+        expect(read(app, 'src/app-config/personal-data.ts')).toContain('tables: [],')
         expect(read(app, 'src/app-config/messages.ts')).toContain("APP_NAMESPACES = ['welcome', 'dashboard'] as const")
         // The catalogs stay key-identical, and hold exactly the namespaces the app registers.
         const en = JSON.parse(read(app, 'messages/en.json'))
