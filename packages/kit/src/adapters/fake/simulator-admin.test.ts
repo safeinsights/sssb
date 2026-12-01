@@ -168,4 +168,16 @@ describe('simulator-admin snapshots', () => {
         expect(existsSync(path.join(dataDir('storage'), 'personal-data-log'))).toBe(false)
         expect(await devErasureLogKey()).toBe(key)
     })
+
+    test('a wipe that failed after setting the erasure log aside puts it back before the next one', async () => {
+        const { dataDir } = await import('./data-dir')
+        const { restoreSnapshot, saveSnapshot } = await import('./simulator-admin')
+        await saveSnapshot('aside')
+        // What a failed restore leaves: the log set aside, none in the store.
+        const aside = path.join(dataDir(), '.personal-data-log-kept', 'tenant')
+        mkdirSync(aside, { recursive: true })
+        writeFileSync(path.join(aside, 'kept.json'), '{}')
+        await restoreSnapshot('aside')
+        expect(readdirSync(path.join(dataDir('storage'), 'personal-data-log', 'tenant'))).toEqual(['kept.json'])
+    })
 })

@@ -95,6 +95,11 @@ function wipeLiveDirsPreservingDevSecret(options: { keepErasureLog?: boolean } =
         return existsSync(file) ? [{ file, body: readFileSync(file, 'utf8') }] : []
     })
     const aside = path.join(root(), `.${ERASURE_LOG_DIR}-kept`)
+    // A wipe that failed after setting the log aside left it there: it is the only copy, so it goes back first.
+    if (existsSync(aside) && !existsSync(erasureLogPath())) {
+        mkdirSync(liveDirPath('storage'), { recursive: true })
+        renameSync(aside, erasureLogPath())
+    }
     rmSync(aside, { force: true, recursive: true })
     const keepLog = options.keepErasureLog === true && existsSync(erasureLogPath())
     if (keepLog) renameSync(erasureLogPath(), aside)

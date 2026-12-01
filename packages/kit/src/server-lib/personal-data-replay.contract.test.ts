@@ -177,7 +177,7 @@ async function replayOn(port: DbPort, database: string): Promise<void> {
     const superuser = server.connectAsSuperuser(database)
     await expect(expectPersonErased(superuser, harbor, { id: PERSON, emails: [EMAIL] })).rejects.toThrow(/holds/)
     const now = new Date(T0.getTime() + 30 * 86_400_000)
-    const replay = await runErasureReplay(port, now, { erasureLog: log, inventory: personalData })
+    const replay = await runErasureReplay(port, now, { erasureLog: log, inventory: personalData, auth })
     expect(replay).toMatchObject({ reopened: 1, failed: 0 })
     const deps = depsFor(port)
     expect((await runPersonalDataRequest(port, harbor, requestId, deps, now)).outcome).toBe('settling')
@@ -188,7 +188,7 @@ async function replayOn(port: DbPort, database: string): Promise<void> {
     const kept = await superuser.selectFrom('agreement_acceptances').select('user_id').execute()
     expect(kept.map((row) => row.user_id)).toEqual([pseudonym])
     // Current again: a second tick reopens nothing.
-    expect(await runErasureReplay(port, now, { erasureLog: log, inventory: personalData })).toMatchObject({
+    expect(await runErasureReplay(port, now, { erasureLog: log, inventory: personalData, auth })).toMatchObject({
         reopened: 0,
         resumed: 0,
         reconciled: 0,

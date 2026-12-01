@@ -204,7 +204,7 @@ export async function runScheduledTick(
         ? await runErasureReplay(
               db,
               now,
-              { erasureLog },
+              { erasureLog, auth },
               {
                   maxItems: budget.maxErasureReplay,
                   deadline: startedAt + budget.erasureReplayWindowMs,

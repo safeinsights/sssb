@@ -7,8 +7,10 @@ import {
     drainFairly,
     listingLimit,
     resolveDrainBudget,
+    shuffled,
 } from '../db/drain-budget'
 import {
+    findOpenPersonalDataRequest,
     getPersonalDataRequest,
     newErasureToken,
     openPersonalDataRequest,
@@ -23,6 +25,8 @@ import {
     loggedRequests,
     personCandidates,
 } from '../db/personal-data-replay'
+import { tenantSlugForId } from '../db/personal-data-lookups'
+import type { AuthPort } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import {
     type ErasureLogDeps,
@@ -96,6 +100,12 @@ const BEFORE_RUN_STATES: readonly PersonalDataRequestState[] = ['requested', 'he
 /** What the replay needs. */
 export interface ErasureReplayDeps {
     erasureLog: ErasureLogDeps
+    /**
+     * The provider, asked only where the restored database holds the person's addresses and not their id: whose account
+     * holds each address now. Its id is the subject only when it hashes to the id the entry logged, so the account is
+     * the erased person's own (kept by the provider under `accountErasure: 'keep'`), never someone the address passed to.
+     */
+    auth: Pick<AuthPort, 'findAccount'>
     /** The app's inventory; the seam's `personalData` unless a test passes one. */
     inventory?: AnyAppPersonalData | undefined
 }
@@ -158,8 +168,20 @@ export async function runErasureReplay(
         tenants,
         limit,
         async (tenantId) => {
-            const stale = await staleEntries(db, deps.erasureLog, tenantId)
-            return perTenant === null ? stale : stale.slice(0, perTenant)
+            try {
+                const stale = await staleEntries(db, deps.erasureLog, tenantId)
+                // Shuffled before the bound, so entries that stay stale (one failing every tick) cannot take a tenant's
+                // whole share tick after tick.
+                return perTenant === null ? stale : shuffled(stale, limit, (id) => id).slice(0, perTenant)
+            } catch (error) {
+                // One tenant's listing (the store, or the database) failing must not fail the tick, nor the drains after
+                // the replay: counted, said, and listed again next tick.
+                counts.failed += 1
+                console.warn(
+                    `SSSB personal data: the erasure log of tenant ${tenantId} could not be listed (${error instanceof Error ? error.name : 'error'})`,
+                )
+                return []
+            }
         },
         (requestId) => requestId,
         async (requestId, tenantId) => {
@@ -230,7 +252,7 @@ export async function replayEntry(
     }
 
     const candidates = await candidatesOf(tenantId)
-    const userId = candidates.ids.get(entry.user) ?? null
+    let userId = candidates.ids.get(entry.user) ?? null
     const emails = [
         ...new Set(
             entry.emails.flatMap((hash) => {
@@ -245,19 +267,28 @@ export async function replayEntry(
     if (own) return resumeRestored(db, tenantId, own.id, { entry, key, emails, now })
 
     const matched = userId !== null || emails.length > 0
-    const { request, created } = await openPersonalDataRequest(db, tenantId, {
-        id: requestId,
-        kind: 'erase',
-        // An id no row holds where only addresses matched (the module's comment says why the provider is not asked).
-        subjectUserId: userId ?? `replay-${newErasureToken().slice('erased:'.length)}`,
-        subjectEmails: emails,
-        requestedBy: ERASURE_REPLAY_ACTOR,
-        state: 'running',
-        pseudonym: entry.pseudonym,
-        unlinked: newErasureToken(),
-        nextRunAt: now,
-        createdAt: now,
-    })
+    if (userId === null && emails.length > 0) userId = await loggedHolder(db, tenantId, deps, key, entry, emails)
+    let opened: Awaited<ReturnType<typeof openPersonalDataRequest>>
+    try {
+        opened = await openPersonalDataRequest(db, tenantId, {
+            id: requestId,
+            kind: 'erase',
+            // An id no row holds where only addresses matched (the module's comment says why the provider is not asked).
+            subjectUserId: userId ?? `replay-${newErasureToken().slice('erased:'.length)}`,
+            subjectEmails: emails,
+            requestedBy: ERASURE_REPLAY_ACTOR,
+            state: 'running',
+            pseudonym: entry.pseudonym,
+            unlinked: newErasureToken(),
+            nextRunAt: now,
+            createdAt: now,
+        })
+    } catch (error) {
+        // Another tick reopened this entry first (its id is taken): converge on that row.
+        if (!(await getPersonalDataRequest(db, tenantId, requestId))) throw error
+        return resumeRestored(db, tenantId, requestId, { entry, key, emails, now })
+    }
+    const { request, created } = opened
     if (!created) {
         // Another open erasure of the same person (one the backup holds from before this one, or another tick's
         // reopening of this entry): it is the one to run.
@@ -291,9 +322,11 @@ async function resumeRestored(
     db: DbPort,
     tenantId: string,
     id: string,
-    found: { entry: ErasureLogEntry; key: string; emails: readonly string[]; now: Date },
+    found: { entry: ErasureLogEntry; key: string; emails: readonly string[]; now: Date; convergeOnce?: boolean },
 ): Promise<ErasureReplayOutcome> {
     const { entry, key, emails, now } = found
+    // Converged on another open request at most once: that one is resumed on its own terms.
+    const mayConverge = found.convergeOnce !== false
     const row = await getPersonalDataRequest(db, tenantId, id)
     if (!row) throw new Error("SSSB personal data: a logged erasure's request vanished while the replay read it")
     if (CURRENT_STATES.includes(row.state)) return 'current'
@@ -309,20 +342,32 @@ async function resumeRestored(
     if (!samePerson) {
         throw new Error("SSSB personal data: a logged erasure's request names someone the entry does not")
     }
-    const moved = await transitionPersonalDataRequest(db, tenantId, row.id, {
-        from: row.state,
-        to: 'running',
-        fields: {
-            nextRunAt: now,
-            pauseReason: null,
-            lastError: null,
-            attempts: 0,
-            subjectEmails: [...new Set([...own.map((email) => email.toLowerCase()), ...emails])].sort(),
-            // A fresh unlinked token: nothing was written with the old one in this database (the erasure never ran
-            // here), and a cancelled request no longer has one.
-            unlinked: newErasureToken(),
-        },
-    })
+    let moved: Awaited<ReturnType<typeof transitionPersonalDataRequest>>
+    try {
+        moved = await transitionPersonalDataRequest(db, tenantId, row.id, {
+            from: row.state,
+            to: 'running',
+            fields: {
+                nextRunAt: now,
+                pauseReason: null,
+                lastError: null,
+                attempts: 0,
+                subjectEmails: [...new Set([...own.map((email) => email.toLowerCase()), ...emails])].sort(),
+                // A fresh unlinked token: nothing was written with the old one in this database (the erasure never ran
+                // here), and a cancelled request no longer has one.
+                unlinked: newErasureToken(),
+            },
+        })
+    } catch (error) {
+        // A cancelled request whose person has opened another erasure since: the open index admits one. That one is
+        // the person's erasure to run; this entry is replayed under its own row once it is no longer open.
+        const open =
+            row.state === 'cancelled'
+                ? await findOpenPersonalDataRequest(db, tenantId, 'erase', row.subjectUserId)
+                : null
+        if (!open || open.id === row.id || !mayConverge) throw error
+        return resumeRestored(db, tenantId, open.id, { ...found, convergeOnce: false })
+    }
     if (!moved) {
         // Moved meanwhile: by another tick's replay (now `running`), or by a person or an operator (a pause, a cancel),
         // which a later tick reads again.
@@ -332,4 +377,26 @@ async function resumeRestored(
     }
     await recordReplayEvent(db, tenantId, moved, 'replayed', { from: row.state, logged: entry.requestId })
     return 'resumed'
+}
+
+/**
+ * The erased person's own account where the restored database holds only their addresses: the provider is asked whose
+ * account holds each, and its id is taken only when it hashes to the id the entry logged (an account the provider kept,
+ * `accountErasure: 'keep'`). An address now held by someone else gives null: that person was never erased.
+ */
+async function loggedHolder(
+    db: DbPort,
+    tenantId: string,
+    deps: ErasureReplayDeps,
+    key: string,
+    entry: ErasureLogEntry,
+    emails: readonly string[],
+): Promise<string | null> {
+    const tenantSlug = await tenantSlugForId(db, tenantId)
+    if (!tenantSlug) return null
+    for (const email of emails) {
+        const holder = await deps.auth.findAccount(tenantSlug, { email })
+        if (holder && hashErasedId(key, tenantId, holder.id) === entry.user) return holder.id
+    }
+    return null
 }

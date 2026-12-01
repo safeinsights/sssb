@@ -217,6 +217,15 @@ function columnsOf(fields: PersonalDataRequestFields): FieldColumns {
 const OPEN_INDEX = 'personal_data_requests_open_idx'
 
 /** The person's open request of `kind` in the tenant, if there is one. */
+export async function findOpenPersonalDataRequest(
+    db: DbPort,
+    tenantId: string,
+    kind: PersonalDataRequestKind,
+    subjectUserId: string,
+): Promise<PersonalDataRequest | null> {
+    return findOpen(db, tenantId, kind, subjectUserId)
+}
+
 async function findOpen(
     db: DbPort,
     tenantId: string,
