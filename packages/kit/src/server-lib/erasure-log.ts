@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto'
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { StoragePort } from '../ports/storage'
 
 /**
@@ -48,6 +48,12 @@ export interface ErasureLogEntry {
     pseudonym: string
     /** The day the erasure finished, `YYYY-MM-DD` (UTC). */
     erasedOn: string
+    /**
+     * HMAC-SHA256 (hex) under the same key of every field above (`entryMac`): an entry the replay acts on was written
+     * with this deployment's key, so a key that has changed fails loudly instead of matching nobody, and an object
+     * someone else wrote into the bucket is never acted on.
+     */
+    mac: string
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -81,6 +87,32 @@ export function hashErasedAddress(key: string, tenantId: string, email: string):
     return hmac(checkErasureLogKey(key), `email:${tenantId}:${email.toLowerCase()}`)
 }
 
+/** The MAC of an entry's fields, in a fixed order (`ErasureLogEntry.mac`). */
+export function entryMac(key: string, entry: Omit<ErasureLogEntry, 'mac'>): string {
+    const fields = [
+        `v${entry.version}`,
+        entry.tenantId,
+        entry.requestId,
+        entry.user,
+        entry.emails.join(','),
+        entry.pseudonym,
+        entry.erasedOn,
+    ]
+    return hmac(checkErasureLogKey(key), `entry:${fields.join('|')}`)
+}
+
+/** Whether an entry was written under `key`: its MAC verifies. */
+export function entrySignedWith(key: string, entry: ErasureLogEntry): boolean {
+    const expected = Buffer.from(entryMac(key, entry), 'hex')
+    const given = Buffer.from(entry.mac, 'hex')
+    return expected.length === given.length && timingSafeEqual(expected, given)
+}
+
+/** Thrown when an entry's MAC does not verify under the deployment's key: a changed key, or an object not written here. */
+export class ErasureLogKeyMismatchError extends Error {
+    override name = 'ErasureLogKeyMismatchError'
+}
+
 /** An entry's object key. */
 export function erasureLogObjectKey(tenantId: string, requestId: string): string {
     assertId('tenantId', tenantId)
@@ -89,8 +121,11 @@ export function erasureLogObjectKey(tenantId: string, requestId: string): string
 }
 
 /**
- * Writes the entry of a finished erasure. Idempotent: a retry of the finish writes the same object again (its day
- * aside). Throws when the key is not configured or the store refuses, and the run then does not finish.
+ * Writes the entry of a finished erasure, unless one is already stored for its request: the first entry stands. A
+ * replayed request (reopened under the entry's id after a restore) finishes with whatever the restored database held of
+ * the person, maybe a stand-in id and fewer addresses, and must not narrow what the first erasure logged. Throws when
+ * the key is not configured or the store refuses, and the run then does not finish; an entry stored under another key
+ * throws `ErasureLogKeyMismatchError` alike, so the erasure is not marked done over an entry it cannot vouch for.
  */
 export async function writeErasureLogEntry(
     log: ErasureLogDeps,
@@ -105,7 +140,15 @@ export async function writeErasureLogEntry(
 ): Promise<ErasureLogEntry> {
     if (!PSEUDONYM.test(input.pseudonym)) throw new Error('SSSB erasure log: the pseudonym is not a replacement')
     const key = checkErasureLogKey(await log.key())
-    const entry: ErasureLogEntry = {
+    const objectKey = erasureLogObjectKey(input.tenantId, input.requestId)
+    const stored = await readErasureLogEntry(log.storage, objectKey)
+    if (stored) {
+        if (!entrySignedWith(key, stored)) {
+            throw new ErasureLogKeyMismatchError('SSSB erasure log: the stored entry was not written with this key')
+        }
+        return stored
+    }
+    const fields: Omit<ErasureLogEntry, 'mac'> = {
         version: 1,
         tenantId: input.tenantId,
         requestId: input.requestId,
@@ -114,17 +157,15 @@ export async function writeErasureLogEntry(
         pseudonym: input.pseudonym,
         erasedOn: input.now.toISOString().slice(0, 10),
     }
-    await log.storage.put(
-        erasureLogObjectKey(input.tenantId, input.requestId),
-        JSON.stringify(entry),
-        'application/json',
-    )
+    const entry: ErasureLogEntry = { ...fields, mac: entryMac(key, fields) }
+    await log.storage.put(objectKey, JSON.stringify(entry), 'application/json')
     return entry
 }
 
 /**
- * The entry at `objectKey`, or null when there is none or it is not one this module wrote for that key's tenant and
- * request (a malformed object is never acted on: the replay erases nobody on its say-so).
+ * The entry at `objectKey`, or null when there is none or it is not shaped as one this module writes for that key's
+ * tenant and request (a malformed object is never acted on: the replay erases nobody on its say-so). Its MAC is the
+ * caller's to verify (`entrySignedWith`), with the key.
  */
 export async function readErasureLogEntry(storage: StoragePort, objectKey: string): Promise<ErasureLogEntry | null> {
     const parsed = parseObjectKey(objectKey)
@@ -150,7 +191,9 @@ export async function readErasureLogEntry(storage: StoragePort, objectKey: strin
         typeof v['pseudonym'] === 'string' &&
         PSEUDONYM.test(v['pseudonym']) &&
         typeof v['erasedOn'] === 'string' &&
-        DAY.test(v['erasedOn'])
+        DAY.test(v['erasedOn']) &&
+        typeof v['mac'] === 'string' &&
+        HEX_DIGEST.test(v['mac'])
     if (!ok) return null
     return {
         version: 1,
@@ -160,6 +203,7 @@ export async function readErasureLogEntry(storage: StoragePort, objectKey: strin
         emails: [...(v['emails'] as string[])],
         pseudonym: v['pseudonym'] as string,
         erasedOn: v['erasedOn'] as string,
+        mac: v['mac'] as string,
     }
 }
 
@@ -197,7 +241,7 @@ export async function findErasedPseudonyms(log: ErasureLogDeps, tenantId: string
     const found = new Set<string>()
     for (const requestId of await listErasureLog(log.storage, tenantId)) {
         const entry = await readErasureLogEntry(log.storage, erasureLogObjectKey(tenantId, requestId))
-        if (entry?.emails.includes(wanted)) found.add(entry.pseudonym)
+        if (entry && entrySignedWith(key, entry) && entry.emails.includes(wanted)) found.add(entry.pseudonym)
     }
     return [...found].sort()
 }
