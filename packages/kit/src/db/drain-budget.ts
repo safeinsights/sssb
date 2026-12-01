@@ -1,7 +1,7 @@
 /**
- * How much one drain of the scheduled tick may start, and the order it starts it in (safeinsights/sssb#97). Both
- * drains, `runDueSchedules` (./schedules.ts) and `runDueDeliveries` (./webhooks.ts), list each tenant's due rows and
- * hand them here.
+ * How much one drain of the scheduled tick may start, and the order it starts it in (safeinsights/sssb#97). Every
+ * drain, `runDueSchedules` (./schedules.ts), `runDueRetries` (./jobs.ts), `runDueDeliveries` (./webhooks.ts) and
+ * `runDuePersonalDataRequests` (./personal-data-drain.ts), lists each tenant's due rows and hands them here.
  *
  * THE BOUND. A drain stops starting rows once it has started `maxItems`, or once its `deadline` has passed on the
  * wall clock (`clock`, `Date.now` by default: the server's time limit is wall-clock time, so a simulated world clock
@@ -69,12 +69,19 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
  * The default windows, from the tick's start, in which each drain may START work. They are sized to the server's
  * 30-second limit (@sssb/cdk's `SssbApp`, `packages/cdk/src/sssb-app.js:526` in SSSB's repository; the tick runs inside
  * the cron route's request), counted from the start of the request: the jobs port's sweep first (`SWEEP_WINDOW_MS`, its
- * first 2 seconds, safeinsights/sssb#252), then schedules, then job retries, then deliveries, so schedules may start work
- * until 6 seconds, retries until 10 and deliveries until 16. A delivery started at 16 seconds
+ * first 2 seconds, safeinsights/sssb#252), then schedules, then job retries, then deliveries, then personal-data
+ * requests, so schedules may start work until 6 seconds, retries until 10, deliveries until 16 and personal-data
+ * requests until 18. A delivery started at 16 seconds
  * may take the POST's 10 (`WEBHOOK_TIMEOUT_MS`, ../server-lib/webhook-dispatch.ts) plus its claim, record and audit
  * transactions, which leaves about four seconds for those, the drain's other queries (its listing stops halfway, `LISTING_SHARE`), and the
  * response. Giving each drain a window of its own means none can spend the whole tick: retries always get from where
- * schedules stopped until 10 seconds, deliveries from there until 16. A schedule's spawn and a retry's start under the
+ * schedules stopped until 10 seconds, deliveries from there until 16. The personal-data drain comes last and starts
+ * work only while the deliveries left its window open: an erasure waits days in its hold and backs off for minutes
+ * after a failure, so a tick whose deliveries ran long costs it nothing, while a delivery is waited on now. A
+ * personal-data run started at 18 seconds has 12 left for its handful of identity-provider calls and its database
+ * transactions (`runPersonalDataRequest`, ../server-lib/personal-data.ts), which no window can bound, as a POST cannot
+ * be; a run cut off by the server's limit stays claimed until its backoff, then runs again, every step being
+ * idempotent. A schedule's spawn and a retry's start under the
  * in-process jobs runner run the job itself (`jobs.start`), which no window can bound; such work belongs on a runner
  * with compute of its own. A change to the server's timeout has to change these too.
  */
@@ -89,6 +96,8 @@ export const SCHEDULES_WINDOW_MS = 6_000
 export const RETRIES_WINDOW_MS = 10_000
 /** How long after the tick's start the deliveries drain may start a delivery. */
 export const DELIVERIES_WINDOW_MS = 16_000
+/** How long after the tick's start the personal-data drain may start a request's run (safeinsights/sssb#101). */
+export const PERSONAL_DATA_WINDOW_MS = 18_000
 
 /**
  * The share of a bounded drain's window, from the moment it starts to its deadline, in which it may list tenants: half.

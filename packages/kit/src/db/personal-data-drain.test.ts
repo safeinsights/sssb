@@ -1,0 +1,137 @@
+import { Kysely } from 'kysely'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
+import type { DbPort } from '../ports/db'
+import { family } from './family'
+import { migrateRegistryToLatest } from './migrate'
+import { migrations } from './migrations'
+import type { PersonalDataRequestState } from './personal-data'
+import { runDuePersonalDataRequests } from './personal-data-drain'
+import type { DB } from './schema'
+
+// The drain's listing and its bound on pglite; the fairness it inherits is ./drain-budget.test.ts's. What runs a
+// request is a recording stub here (the service's own tests run the real one).
+let db: Kysely<DB>
+let port: DbPort
+const tenants: Record<string, string> = {}
+
+const T0 = new Date('2026-12-01T12:00:00.000Z')
+const PAST = new Date(T0.getTime() - 60_000)
+
+beforeAll(async () => {
+    db = new Kysely<DB>({ dialect: new PGliteDialect(openPglite()) })
+    await migrateRegistryToLatest(db, migrations)
+    for (const slug of ['harbor', 'lakeside']) {
+        const tenant = await db
+            .insertInto('tenants')
+            .values({ slug, name: slug })
+            .returning('id')
+            .executeTakeFirstOrThrow()
+        tenants[slug] = tenant.id
+    }
+    port = {
+        isolation: family.isolation,
+        getDb: () => db,
+        withTenant: (tenantId, fn) => family.runWithTenant(db, tenantId, fn),
+        ready: () => Promise.resolve(),
+        migrateToLatest: () => Promise.resolve(),
+    }
+})
+
+afterAll(async () => {
+    await db.destroy()
+})
+
+beforeEach(async () => {
+    await db.deleteFrom('personal_data_requests').execute()
+})
+
+let person = 0
+async function request(
+    tenant: string,
+    state: PersonalDataRequestState,
+    nextRunAt: Date | null,
+    kind: 'erase' | 'export' = 'erase',
+): Promise<string> {
+    person += 1
+    const row = await db
+        .insertInto('personal_data_requests')
+        .values({
+            tenant_id: tenants[tenant]!,
+            kind,
+            state,
+            subject_user_id: `fixture-person-${person}`,
+            requested_by: 'fixture-steward',
+            next_run_at: nextRunAt,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+    return row.id
+}
+
+/** A run that records what it was asked to run, and answers `failed` for the ids in `failing`. */
+function recorder(failing: readonly string[] = [], throwing: readonly string[] = []) {
+    const ran: [string, string][] = []
+    return {
+        ran,
+        run: async (tenantId: string, requestId: string) => {
+            ran.push([tenantId, requestId])
+            if (throwing.includes(requestId)) throw new Error('boom')
+            return failing.includes(requestId) ? ('failed' as const) : ('ran' as const)
+        },
+    }
+}
+
+describe('runDuePersonalDataRequests', () => {
+    it('starts every due erase request of every tenant, and nothing else', async () => {
+        const due = [
+            await request('harbor', 'held', PAST),
+            await request('harbor', 'running', PAST),
+            await request('harbor', 'blocked', T0),
+            await request('lakeside', 'settling', PAST),
+        ]
+        await request('harbor', 'held', new Date(T0.getTime() + 1)) // not yet
+        await request('harbor', 'requested', PAST) // waits for approval
+        await request('harbor', 'paused', PAST) // waits for an operator
+        await request('harbor', 'running', PAST, 'export') // not this drain's
+        await request('harbor', 'running', null) // no next run: nothing to wait for (the service always sets one)
+        const { ran, run } = recorder()
+        const result = await runDuePersonalDataRequests(port, T0, run)
+        expect(ran.map(([, id]) => id).sort()).toEqual([...due].sort())
+        expect(ran.find(([, id]) => id === due[3])![0]).toBe(tenants['lakeside'])
+        expect(result).toEqual({ ran: 4, failed: 0, deferred: 0, stoppedBy: null })
+    })
+
+    it('counts a failed run, and a run that throws, without stopping the others', async () => {
+        const failing = await request('harbor', 'running', PAST)
+        const throwing = await request('harbor', 'running', PAST)
+        await request('lakeside', 'held', PAST)
+        const { ran, run } = recorder([failing], [throwing])
+        const result = await runDuePersonalDataRequests(port, T0, run)
+        expect(ran).toHaveLength(3)
+        expect(result).toMatchObject({ ran: 1, failed: 2 })
+    })
+
+    it('starts no more than its bound, one tenant in turn, and the rest stays due for the next tick', async () => {
+        for (let i = 0; i < 3; i++) await request('harbor', 'held', PAST)
+        await request('lakeside', 'held', PAST)
+        const { ran, run } = recorder()
+        const result = await runDuePersonalDataRequests(port, T0, run, {
+            maxItems: 2,
+            deadline: Number.POSITIVE_INFINITY,
+            random: () => 0,
+        })
+        expect(result).toMatchObject({ ran: 2, stoppedBy: 'items' })
+        expect(result.deferred).toBeGreaterThan(0)
+        // One of each tenant's: lakeside's single request is not left behind harbor's three.
+        expect(new Set(ran.map(([tenantId]) => tenantId))).toEqual(new Set([tenants['harbor'], tenants['lakeside']]))
+    })
+
+    it('starts nothing once its window has passed', async () => {
+        await request('harbor', 'held', PAST)
+        const { ran, run } = recorder()
+        const result = await runDuePersonalDataRequests(port, T0, run, { maxItems: 10, deadline: 0, clock: () => 1 })
+        expect(ran).toEqual([])
+        expect(result).toEqual({ ran: 0, failed: 0, deferred: 0, stoppedBy: 'time' })
+    })
+})

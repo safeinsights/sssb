@@ -24,7 +24,19 @@ function machine(kind: MachineCredentialKind = 'service-key', overrides: Partial
     }
 }
 
-const ACTIONS = ['create', 'read', 'update', 'delete', 'manage'] as const
+const ACTIONS = [
+    'create',
+    'read',
+    'update',
+    'delete',
+    'manage',
+    'erase',
+    'export',
+    'approve',
+    'pause',
+    'resume',
+    'cancel',
+] as const
 
 /**
  * A person actor; a SESSION unless the test says otherwise, since that is what the person rules assume.
@@ -127,6 +139,135 @@ describe('defineAbilitiesFor', () => {
         test('self-update is independent of org (no orgId needed)', () => {
             const ability = defineAbilitiesFor(actor({ role: 'restricted', restricted: true, userId: 'user-1' }))
             expect(ability.can('update', { type: 'User', ownerId: 'user-1' })).toBe(true)
+        })
+    })
+
+    describe('User: erase and export (safeinsights/sssb#101)', () => {
+        // The fixture's policy: `selfErase: 'request'`, `selfExport: true` (abilities-personal-data-policy.test.ts
+        // varies it).
+        test('a person may erase themselves and ask for a copy of their own data, never anyone else', () => {
+            const ability = defineAbilitiesFor(actor({ role: 'member', userId: 'user-1' }))
+            for (const action of ['erase', 'export'] as const) {
+                expect(ability.can(action, { type: 'User', ownerId: 'user-1' }), action).toBe(true)
+                expect(ability.can(action, { type: 'User', ownerId: 'user-2' }), action).toBe(false)
+                expect(ability.can(action, { type: 'User' }), `${action}, no owner`).toBe(false)
+            }
+        })
+
+        test('no role erases another person: a team admin cannot, an operator (manageAll) can', () => {
+            for (const role of ['admin', 'staff'] as const) {
+                const ability = defineAbilitiesFor(actor({ role, userId: 'user-1' }))
+                expect(ability.can('erase', { type: 'User', ownerId: 'user-2', orgId: ORG_A }), role).toBe(false)
+                expect(ability.can('export', { type: 'User', ownerId: 'user-2', orgId: ORG_A }), role).toBe(false)
+            }
+            const operator = defineAbilitiesFor(actor({ role: 'admin', manageAll: true }))
+            expect(operator.can('erase', { type: 'User', ownerId: 'user-2' })).toBe(true)
+            expect(operator.can('export', { type: 'User', ownerId: 'user-2' })).toBe(true)
+        })
+
+        test('the other actions on a person stay denied', () => {
+            const ability = defineAbilitiesFor(actor({ role: 'admin', userId: 'user-1' }))
+            for (const action of [
+                'create',
+                'read',
+                'delete',
+                'manage',
+                'approve',
+                'pause',
+                'resume',
+                'cancel',
+            ] as const) {
+                expect(ability.can(action, { type: 'User', ownerId: 'user-1' }), action).toBe(false)
+            }
+        })
+    })
+
+    describe('PersonalDataRequest (safeinsights/sssb#101)', () => {
+        const request = (
+            requestState: string,
+            overrides: { orgId?: string; ownerId?: string; requestedBy?: string | null } = {},
+        ) =>
+            ({
+                type: 'PersonalDataRequest',
+                orgId: ORG_A,
+                ownerId: 'user-9',
+                requestedBy: 'user-9',
+                requestState,
+                ...overrides,
+            }) as const
+        const STATES = ['requested', 'held', 'paused', 'running', 'settling', 'done', 'cancelled', 'blocked', 'expired']
+
+        test('a team admin may pause a held request in their own org, and do nothing else', () => {
+            for (const role of ['admin', 'staff'] as const) {
+                const ability = defineAbilitiesFor(actor({ role }))
+                for (const state of STATES) {
+                    expect(ability.can('pause', request(state)), `${role} pause ${state}`).toBe(state === 'held')
+                }
+                expect(ability.can('pause', request('held', { orgId: ORG_B })), `${role}, other org`).toBe(false)
+                expect(ability.can('pause', { type: 'PersonalDataRequest', requestState: 'held' }), 'no org').toBe(
+                    false,
+                )
+                for (const action of ACTIONS.filter((action) => action !== 'pause')) {
+                    expect(ability.can(action, request('held')), `${role} ${action}`).toBe(false)
+                }
+            }
+        })
+
+        test('a team admin may not pause an erasure of themselves, whoever started it', () => {
+            for (const role of ['admin', 'staff'] as const) {
+                const ability = defineAbilitiesFor(actor({ role, userId: 'user-9' }))
+                expect(ability.can('pause', request('held')), `${role}, self-started`).toBe(false)
+                expect(ability.can('pause', request('held', { requestedBy: 'user-op' })), `${role}, operator`).toBe(
+                    false,
+                )
+            }
+        })
+
+        test('a member who is not an org manager may not pause', () => {
+            for (const role of ['member', 'guest', 'restricted'] as const) {
+                expect(defineAbilitiesFor(actor({ role })).can('pause', request('held')), role).toBe(false)
+            }
+        })
+
+        test('the person may cancel their own request while it is requested or held, and nothing else', () => {
+            const ability = defineAbilitiesFor(actor({ role: 'member', userId: 'user-9' }))
+            for (const state of STATES) {
+                expect(ability.can('cancel', request(state)), `cancel ${state}`).toBe(
+                    state === 'requested' || state === 'held',
+                )
+            }
+            // Wherever they act from: the request is theirs, not the team's.
+            expect(ability.can('cancel', request('held', { orgId: ORG_B }))).toBe(true)
+            expect(ability.can('cancel', request('held', { ownerId: 'user-1' }))).toBe(false)
+            for (const action of ['approve', 'pause', 'resume', 'read', 'update', 'delete', 'manage'] as const) {
+                expect(ability.can(action, request('held')), action).toBe(false)
+            }
+        })
+
+        test('the person may not cancel an erasure an operator started: the operators cancel that one', () => {
+            const ability = defineAbilitiesFor(actor({ role: 'member', userId: 'user-9' }))
+            for (const state of ['requested', 'held']) {
+                expect(ability.can('cancel', request(state, { requestedBy: 'user-op' })), state).toBe(false)
+                expect(ability.can('cancel', request(state, { requestedBy: null })), `${state}, unsaid`).toBe(false)
+            }
+            const withoutStarter = {
+                type: 'PersonalDataRequest',
+                orgId: ORG_A,
+                ownerId: 'user-9',
+                requestState: 'held',
+            } as const
+            expect(ability.can('cancel', withoutStarter), 'absent').toBe(false)
+            const operator = defineAbilitiesFor(actor({ role: 'admin', manageAll: true, activeOrgId: ORG_B }))
+            expect(operator.can('cancel', request('held', { requestedBy: 'user-op' }))).toBe(true)
+        })
+
+        test('the operators (manageAll) may approve, pause, resume and cancel in any state', () => {
+            const operator = defineAbilitiesFor(actor({ role: 'admin', manageAll: true, activeOrgId: ORG_B }))
+            for (const action of ['approve', 'pause', 'resume', 'cancel'] as const) {
+                for (const state of STATES) {
+                    expect(operator.can(action, request(state)), `${action} ${state}`).toBe(true)
+                }
+            }
         })
     })
 
@@ -271,7 +412,37 @@ describe('defineAbilitiesFor', () => {
             const ability = defineAbilitiesFor(actor({ role: 'member', credential: badge }))
             expect(ability.can('create', { type: 'Job', orgId: ORG_A })).toBe(true)
             expect(ability.can('create', { type: 'Membership', orgId: ORG_A })).toBe(false)
-            expect(ability.can('update', { type: 'User', ownerId: 'user-1' })).toBe(true)
+            expect(ability.can('read', { type: 'Notification', ownerId: 'user-1' })).toBe(true)
+        })
+
+        test('acting on oneself (User) takes a session: an erasure cannot be undone, and a copy is all of it', () => {
+            const self = { type: 'User', ownerId: 'user-1' } as const
+            const as = (credential?: Credential<PersonCredentialKind>) =>
+                defineAbilitiesFor(actor({ role: 'member', credential }))
+            for (const action of ['update', 'erase', 'export'] as const) {
+                expect(as({ kind: 'session', id: null }).can(action, self), `session ${action}`).toBe(true)
+                expect(as(badge).can(action, self), `badge ${action}`).toBe(false)
+                expect(as({ kind: 'inbound-email', id: 'email-1' }).can(action, self), `email ${action}`).toBe(false)
+                expect(as(undefined).can(action, self), `unstated ${action}`).toBe(false)
+            }
+        })
+
+        test("a personal-data request's actions take a session too", () => {
+            const held = {
+                type: 'PersonalDataRequest',
+                orgId: ORG_A,
+                ownerId: 'user-1',
+                requestedBy: 'user-1',
+                requestState: 'held',
+            } as const
+            // Their own to cancel; a team member's to pause (nobody pauses their own).
+            const teammates = { ...held, ownerId: 'user-2', requestedBy: 'user-2' } as const
+            const viaBadge = defineAbilitiesFor(actor({ role: 'admin', credential: badge }))
+            expect(viaBadge.can('pause', teammates)).toBe(false)
+            expect(viaBadge.can('cancel', held)).toBe(false)
+            const viaSession = defineAbilitiesFor(actor({ role: 'admin' }))
+            expect(viaSession.can('pause', teammates)).toBe(true)
+            expect(viaSession.can('cancel', held)).toBe(true)
         })
 
         test("never wields manageAll, whatever the actor says: it is a STATED session's power, enforced here", () => {
@@ -385,6 +556,7 @@ describe('defineAbilitiesFor', () => {
                 'Notification',
                 'NotificationPref',
                 'AgreementAcceptance',
+                'PersonalDataRequest',
             ] as const
             for (const kind of ['service-key', 'fixture-intake'] as const) {
                 const ability = defineAbilitiesFor(machine(kind))
@@ -399,7 +571,13 @@ describe('defineAbilitiesFor', () => {
         test('a machine has no self: a self-only subject owned by its own principal id is still denied', () => {
             const robot = machine()
             const ability = defineAbilitiesFor(robot)
-            for (const type of ['User', 'Notification', 'NotificationPref', 'AgreementAcceptance'] as const) {
+            for (const type of [
+                'User',
+                'Notification',
+                'NotificationPref',
+                'AgreementAcceptance',
+                'PersonalDataRequest',
+            ] as const) {
                 for (const action of ACTIONS) {
                     expect(ability.can(action, { type, ownerId: robot.principalId }), `${action} ${type}`).toBe(false)
                 }

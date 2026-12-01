@@ -21,6 +21,14 @@ type FrameworkAuditAction =
     | 'webhook.delivered'
     | 'webhook.dead'
     | 'inbound-email.received'
+    // A personal-data erasure's life (safeinsights/sssb#101, `@sssb/kit/server-lib/personal-data`), each with the
+    // subject `PersonalDataRequest` and the request's id.
+    | 'personal-data.erasure-requested'
+    | 'personal-data.erasure-held'
+    | 'personal-data.erasure-paused'
+    | 'personal-data.erasure-resumed'
+    | 'personal-data.erased'
+    | 'personal-data.erasure-cancelled'
 
 /** The full audit-action union: framework verbs + the app's registered verbs. */
 type AuditAction = FrameworkAuditAction | AppAuditAction

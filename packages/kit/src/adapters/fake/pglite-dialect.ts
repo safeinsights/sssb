@@ -21,10 +21,14 @@ import {
  * `Date` — a different wrong answer from `pg`'s local-midnight one, so without this the fake and the
  * real engine disagree on the same row. pglite parses array elements with the element type's parser,
  * so `date[]` follows without a second entry.
+ *
+ * `loadDataDir` opens a copy of a database another pglite dumped (`dumpDataDir`), roles and all: the conformance
+ * suite's `personal-data` check erases each seed person on a fresh copy of one seeded database.
  */
-export function openPglite(dataDir?: string): PGlite {
+export function openPglite(dataDir?: string, options: { loadDataDir?: Blob | File } = {}): PGlite {
     return new PGlite({
         ...(dataDir === undefined ? {} : { dataDir }),
+        ...(options.loadDataDir === undefined ? {} : { loadDataDir: options.loadDataDir }),
         parsers: { [types.DATE]: (value: string) => value },
     })
 }

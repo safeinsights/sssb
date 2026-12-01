@@ -7,6 +7,7 @@ import { appRolesCheck, migrationOrder, rlsPglite } from './db'
 import { demoPresets } from './demo-presets'
 import { i18nParity, i18nPartition } from './i18n'
 import { llmStreamFailure } from './llm-stream-failure'
+import { personalDataCheck } from './personal-data'
 import { checkOptOut, registerChecks } from './register'
 import { seamMap } from './seam-map'
 import type { CheckContext, CheckImpl } from './types'
@@ -41,6 +42,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, CheckImpl>> = {
     'demo-presets': demoPresets,
     'seam-map': seamMap,
     'llm-stream-failure': llmStreamFailure,
+    'personal-data': personalDataCheck,
 }
 
 export interface ConformanceOptions {

@@ -1,16 +1,19 @@
 import { worldNow } from '../adapters/fake/clock'
-import { db, isSimulated, jobs } from '../adapters/index'
+import { auth, db, isSimulated, jobs, storageInUse } from '../adapters/index'
 import {
     DEFAULT_DRAIN_MAX_ITEMS,
     DELIVERIES_WINDOW_MS,
+    PERSONAL_DATA_WINDOW_MS,
     RETRIES_WINDOW_MS,
     SCHEDULES_WINDOW_MS,
     SWEEP_WINDOW_MS,
     resolveDrainBudget,
 } from '../db/drain-budget'
 import { runDueRetries } from '../db/jobs'
+import { runDuePersonalDataRequests } from '../db/personal-data-drain'
 import { runDueSchedules } from '../db/schedules'
 import { runDueDeliveries } from '../db/webhooks'
+import { runPersonalDataRequest } from './personal-data'
 import { dispatchWebhook } from './webhook-dispatch'
 
 /**
@@ -30,6 +33,10 @@ import { dispatchWebhook } from './webhook-dispatch'
  * The same tick starts due job retries (safeinsights/sssb#135: a failed attempt of a kind that retries, once its delay
  * has run out) and drains due webhook deliveries: a scheduled digest that spawns a job whose status change enqueues a
  * delivery, and any delivery retry whose backoff has elapsed, both fire from one tick.
+ *
+ * The same tick runs due personal-data erasures (safeinsights/sssb#101): a held one whose hold is over, a failed or
+ * blocked one whose backoff has run out, and a settling one's settle pass (`runPersonalDataRequest`,
+ * ./personal-data.ts).
  *
  * A tick is BOUNDED (safeinsights/sssb#97): each drain starts at most a set number of rows and none after its window,
  * taking each tenant's due rows in turn so one tenant's backlog or slow endpoint cannot starve the rest
@@ -54,6 +61,8 @@ export interface ScheduledTickResult {
     retries: Awaited<ReturnType<typeof runDueRetries>>
     /** What the delivery drain did, and left (`runDueDeliveries`'s own result). */
     deliveries: Awaited<ReturnType<typeof runDueDeliveries>>
+    /** What the personal-data drain did, and left (`runDuePersonalDataRequests`'s own result). */
+    personalData: Awaited<ReturnType<typeof runDuePersonalDataRequests>>
 }
 
 /**
@@ -77,6 +86,10 @@ export interface TickBudget {
     retriesWindowMs: number
     /** Milliseconds from the tick's start after which no delivery is attempted. */
     deliveriesWindowMs: number
+    /** The most due personal-data requests one tick runs (safeinsights/sssb#101); optional, as `maxSweep`. */
+    maxPersonalData?: number
+    /** Milliseconds from the tick's start after which no personal-data request is run; optional, as `maxSweep`. */
+    personalDataWindowMs?: number
 }
 
 const DEFAULT_TICK_BUDGET: Required<TickBudget> = {
@@ -88,10 +101,13 @@ const DEFAULT_TICK_BUDGET: Required<TickBudget> = {
     schedulesWindowMs: SCHEDULES_WINDOW_MS,
     retriesWindowMs: RETRIES_WINDOW_MS,
     deliveriesWindowMs: DELIVERIES_WINDOW_MS,
+    maxPersonalData: DEFAULT_DRAIN_MAX_ITEMS,
+    personalDataWindowMs: PERSONAL_DATA_WINDOW_MS,
 }
 
 /**
- * Runs one tick: the jobs port's sweep, then the due schedules, then the due job retries, then the due deliveries, each drain bounded by
+ * Runs one tick: the jobs port's sweep, then the due schedules, then the due job retries, then the due deliveries, then
+ * the due personal-data requests, each drain bounded by
  * `options.budget` (the defaults, for any value left out) and fair across tenants. `options.clock` is the wall clock
  * the windows are read against, `Date.now` unless a test passes its own; it never sets "now" for what is due. `options.random`
  * is the draws that shuffle the tenants and their rows, `Math.random` unless a test passes its own.
@@ -116,6 +132,8 @@ export async function runScheduledTick(
         schedulesWindowMs: given.schedulesWindowMs ?? DEFAULT_TICK_BUDGET.schedulesWindowMs,
         retriesWindowMs: given.retriesWindowMs ?? DEFAULT_TICK_BUDGET.retriesWindowMs,
         deliveriesWindowMs: given.deliveriesWindowMs ?? DEFAULT_TICK_BUDGET.deliveriesWindowMs,
+        maxPersonalData: given.maxPersonalData ?? DEFAULT_TICK_BUDGET.maxPersonalData,
+        personalDataWindowMs: given.personalDataWindowMs ?? DEFAULT_TICK_BUDGET.personalDataWindowMs,
     }
     const now = isSimulated ? worldNow() : new Date()
     // A runner that can lose a job (JOBS_RUNNER=in-process mid-run, or codebuild, whose build can end unreported) fails
@@ -162,7 +180,29 @@ export async function runScheduledTick(
         clock,
         ...(options.random && { random: options.random }),
     })
-    return { spawned, failed, deferred, stoppedBy, retries, deliveries }
+    // Last: an erasure waits days in its hold, so it takes what the deliveries leave of its window (../db/drain-budget.ts).
+    const personalData = await runDuePersonalDataRequests(
+        db,
+        now,
+        async (tenantId, requestId) => {
+            const run = await runPersonalDataRequest(
+                db,
+                tenantId,
+                requestId,
+                // The fan-out's dependencies are built only for a hold whose announcement never went out.
+                { auth, storage: storageInUse, notify: async () => (await import('./notify-deps')).makeNotifyDeps() },
+                now,
+            )
+            return run.outcome === 'failed' ? 'failed' : 'ran'
+        },
+        {
+            maxItems: budget.maxPersonalData,
+            deadline: startedAt + budget.personalDataWindowMs,
+            clock,
+            ...(options.random && { random: options.random }),
+        },
+    )
+    return { spawned, failed, deferred, stoppedBy, retries, deliveries, personalData }
 }
 
 /**

@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-Thirteen of the fifteen decisions below are **Accepted** (approver: JP Slavinsky). They are the one-way doors — the
+Fourteen of the sixteen decisions below are **Accepted** (approver: JP Slavinsky). They are the one-way doors — the
 choices that shaped everything after them and are expensive to reverse — and they are not open for
 relitigation in routine work. If new information genuinely challenges one, raise it with the approver.
 0013 is **Superseded** by [0014](0014-distribution-as-versioned-packages.md): adopters no longer fork and merge, they
@@ -48,3 +48,4 @@ authoritative.
 | [0013](0013-upstream-updates-fork-and-merge.md)     | Superseded: publishable-shaped, distributed by fork/merge        |
 | [0014](0014-distribution-as-versioned-packages.md)  | Distribution: versioned packages, renamed SSSB                   |
 | [0015](0015-app-supplied-adapters-for-kit-ports.md) | Swappable kit ports (accepted in part)                           |
+| [0016](0016-personal-data-erasure-and-export.md)    | Personal data: erasure and export                                |

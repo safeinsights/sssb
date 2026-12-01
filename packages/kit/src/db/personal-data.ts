@@ -166,6 +166,12 @@ function toRequest(row: Selectable<DB['personal_data_requests']>): PersonalDataR
 
 /** The columns a caller may set when it opens a request, or moves one. */
 export interface PersonalDataRequestFields {
+    /**
+     * The person's addresses, lower-cased. A move sets it when a run finds an address the provider has verified since
+     * the request opened, since the erasers refuse an address the request does not hold. (Opening a request takes them
+     * as `subjectEmails` of its own.)
+     */
+    subjectEmails?: readonly string[]
     pseudonym?: string | null
     unlinked?: string | null
     pauseReason?: string | null
@@ -180,6 +186,7 @@ export interface PersonalDataRequestFields {
 /** The columns `PersonalDataRequestFields` sets. */
 type FieldColumns = Pick<
     Updateable<DB['personal_data_requests']>,
+    | 'subject_emails'
     | 'pseudonym'
     | 'unlinked'
     | 'pause_reason'
@@ -193,6 +200,7 @@ type FieldColumns = Pick<
 
 function columnsOf(fields: PersonalDataRequestFields): FieldColumns {
     const columns: FieldColumns = {}
+    if (fields.subjectEmails !== undefined) columns.subject_emails = [...fields.subjectEmails]
     if (fields.pseudonym !== undefined) columns.pseudonym = fields.pseudonym
     if (fields.unlinked !== undefined) columns.unlinked = fields.unlinked
     if (fields.pauseReason !== undefined) columns.pause_reason = fields.pauseReason
@@ -243,9 +251,11 @@ export async function openPersonalDataRequest(
         requestedBy: string
         /** `requested` unless given; never a finished state. */
         state?: (typeof OPEN_PERSONAL_DATA_REQUEST_STATES)[number]
+        /** When it opened: the caller's clock (the request's own time), else the database's. */
+        createdAt?: Date | undefined
     } & PersonalDataRequestFields,
 ): Promise<{ request: PersonalDataRequest; created: boolean }> {
-    const { kind, subjectUserId, subjectEmails, requestedBy, state = 'requested', ...fields } = input
+    const { kind, subjectUserId, subjectEmails, requestedBy, state = 'requested', createdAt, ...fields } = input
     if (!(OPEN_PERSONAL_DATA_REQUEST_STATES as readonly string[]).includes(state)) {
         throw new Error(`SSSB personal data: a request cannot open as \`${state}\``)
     }
@@ -262,6 +272,7 @@ export async function openPersonalDataRequest(
                     subject_user_id: subjectUserId,
                     subject_emails: [...subjectEmails],
                     requested_by: requestedBy,
+                    ...(createdAt && { created_at: createdAt.toISOString() }),
                     ...columnsOf(fields),
                 })
                 .returningAll()
@@ -310,6 +321,11 @@ export async function transitionPersonalDataRequest(
     id: string,
     move: { from: PersonalDataRequestState | readonly PersonalDataRequestState[]; to: PersonalDataRequestState } & {
         fields?: PersonalDataRequestFields
+        /**
+         * Moves it only while its next run is still this instant (null: unset): the fence of a run that claimed it
+         * (`claimPersonalDataRequest`), so a run whose lease ran out and was claimed again by another writes nothing.
+         */
+        ifNextRunAt?: Date | null
     },
 ): Promise<PersonalDataRequest | null> {
     const from = typeof move.from === 'string' ? [move.from] : [...move.from]
@@ -365,6 +381,37 @@ export async function transitionPersonalDataRequest(
             }))
             .where('id', '=', id)
             .where('state', 'in', from)
+            .$if(move.ifNextRunAt !== undefined, (qb) =>
+                move.ifNextRunAt === null || move.ifNextRunAt === undefined
+                    ? qb.where('next_run_at', 'is', null)
+                    : qb.where('next_run_at', '=', move.ifNextRunAt),
+            )
+            .returningAll()
+            .executeTakeFirst(),
+    )
+    return row ? toRequest(row) : null
+}
+
+/**
+ * Claims a request for one run, so two runs that overlap (two ticks, or a tick and a route) never both work on it: in
+ * one guarded UPDATE it moves the next run to `leaseUntil`, only while the request is still in `state` and due at `now`
+ * (its next run unset, or at or before `now`). Returns the claimed request, or null when it is not (another run
+ * claimed it first, it moved, or it is not due). The state is unchanged; a run that ends early, or never ends, leaves
+ * the request due again at `leaseUntil`.
+ */
+export async function claimPersonalDataRequest(
+    db: DbPort,
+    tenantId: string,
+    id: string,
+    claim: { state: PersonalDataRequestState; now: Date; leaseUntil: Date },
+): Promise<PersonalDataRequest | null> {
+    const row = await db.withTenant(tenantId, (trx) =>
+        trx
+            .updateTable('personal_data_requests')
+            .set({ next_run_at: claim.leaseUntil, updated_at: family.currentTime() })
+            .where('id', '=', id)
+            .where('state', '=', claim.state)
+            .where((eb) => eb.or([eb('next_run_at', 'is', null), eb('next_run_at', '<=', claim.now)]))
             .returningAll()
             .executeTakeFirst(),
     )

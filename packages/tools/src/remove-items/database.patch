@@ -216,3 +216,24 @@ index e9fb0b5..c36b51e 100644
 -    items: ItemsTable
 -}
 +export type AppTables = Record<never, never>
+diff --git a/src/app-config/personal-data.ts b/src/app-config/personal-data.ts
+index 7c050f7..53f8fdd 100644
+--- a/src/app-config/personal-data.ts
++++ b/src/app-config/personal-data.ts
+@@ -22,15 +22,7 @@ import type { AppPersonalData } from '@sssb/kit/core/personal-data'
+  */
+ export const personalData: AppPersonalData = {
+     policy: { selfErase: 'immediate', holdDays: 14, notifyDuringHold: 'operators', selfExport: true },
+-    tables: [
+-        {
+-            table: 'items',
+-            match: { created_by_user_id: 'id' },
+-            erase: { created_by_user_id: 'unlinked' },
+-            rows: 'keep',
+-            export: { section: 'items', columns: ['id', 'org_id', 'title', 'created_at'] },
+-        },
+-    ],
++    tables: [],
+     noPersonalData: [],
+     covers: [],
+ }

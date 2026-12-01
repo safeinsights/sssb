@@ -3,6 +3,7 @@ import * as m1001 from './1001_tickets'
 import * as m1002 from './1002_escalations'
 import * as m1003 from './1003_attachments'
 import * as m1004 from './1004_tickets_keyset_index'
+import * as m1005 from './1005_attachments_delete'
 
 /**
  * The APP's migrations (the seam side of packages/kit/src/db/migrations, ADR-0012). Numbering convention: framework
@@ -21,4 +22,5 @@ export const appMigrations: Record<string, Migration> = {
     '1002_escalations': m1002,
     '1003_attachments': m1003,
     '1004_tickets_keyset_index': m1004,
+    '1005_attachments_delete': m1005,
 }

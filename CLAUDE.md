@@ -12,7 +12,7 @@ checks its paths against `apps/starter`.
 
 Multi-tenant web app foundation, built to be adopted: `docs/adopting.md` is the adopter guide, a newcomer's path in
 the order they act, and `docs/adopting-reference.md` holds the rest; keep both truthful, and keep the guide short.
-Architecture decisions are recorded in `docs/adr/`. Follow the Accepted ones (0001–0012 and 0014, and 0015 in the
+Architecture decisions are recorded in `docs/adr/`. Follow the Accepted ones (0001–0012, 0014 and 0016, and 0015 in the
 parts its second addendum accepts) and don't relitigate them; 0013 (fork and merge) is Superseded by 0014, so nothing here tells an adopter to fork, merge or
 send a change "upstream" from a fork. 0014 is a plan carried out in steps (its implementation plan), so until a step
 lands, the tree and the docs describe what is built, not what 0014 will build.
@@ -64,7 +64,7 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   neither app's: **never reach for an app's slugs, tables or job kinds in a `packages/kit` test** —
   that regression is what the odd vocabulary exists to make obvious, and it is what used to leave
   deleting the showcase with a red gate.
-- **`@sssb/kit`'s public surface is `packages/kit/package.json`'s `exports` map** — 151 published subpaths
+- **`@sssb/kit`'s public surface is `packages/kit/package.json`'s `exports` map** — 153 published subpaths
   (its `exports` keys minus `.` and `./package.json`; count it, never remember it). Lint-enforced
   (`sssb/public-surface`, which reads that map, so the map is the only list). Adding a module does NOT
   publish it; add the `exports` line deliberately, and never widen the map to silence the rule.

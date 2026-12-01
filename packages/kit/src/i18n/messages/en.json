@@ -370,6 +370,7 @@
         "prefToggleAria": "{channel} notifications for {kind}",
         "kindOrgInvited": "Team invitation sent",
         "kindJobCompleted": "Job finished",
+        "kindPersonalDataErasureHeld": "Erasure scheduled",
         "channelInApp": "In-app",
         "channelEmail": "Email",
         "channelSms": "SMS",
@@ -387,6 +388,10 @@
         "subjectJobFailed": "Your {jobKind} job failed",
         "smsJobFailed": "Your {jobKind} job failed.",
         "smsJobFailedAfterAttempts": "Your {jobKind} job failed after {attempts} attempts.",
+        "titlePersonalDataErasureHeld": "Erasure scheduled",
+        "bodyPersonalDataErasureHeld": "The account {email} is scheduled to be erased on {holdUntil}. Until then it can still be paused or cancelled.",
+        "subjectPersonalDataErasureHeld": "An account is scheduled to be erased on {holdUntil}",
+        "smsPersonalDataErasureHeld": "{email} is scheduled to be erased on {holdUntil}.",
         "emailFooter": "You can manage notification preferences in your profile."
     },
     "agreements": {

@@ -208,7 +208,10 @@ async function organizationIdForSlug(slug: string): Promise<string> {
     return org.id
 }
 
-/** The org's id, or null when Clerk has no org by that slug: a personal-data request skips it. */
+/**
+ * The org's id, or null when Clerk has no org by that slug: the personal-data methods skip it, and `listMembers`
+ * answers no members for it, whoever calls.
+ */
 async function organizationIdOrNull(slug: string): Promise<string | null> {
     try {
         return await organizationIdForSlug(slug)
@@ -462,7 +465,10 @@ export const realAuth: AuthPort = {
 
     async listMembers(orgSlug: string): Promise<Membership[]> {
         const client = await guardedClient()
-        const organizationId = await organizationIdForSlug(orgSlug)
+        // A team Clerk has no org for has no members, as an unknown org has none in the fake adapter: a tenant org
+        // without its Clerk org must not fail whoever lists the tenant's teams (a personal-data erasure's hold notices).
+        const organizationId = await organizationIdOrNull(orgSlug)
+        if (!organizationId) return []
         const [members, invitations] = await Promise.all([
             allPages((page) => client.organizations.getOrganizationMembershipList({ organizationId, ...page })),
             allPages((page) =>

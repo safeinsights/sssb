@@ -7,10 +7,13 @@ import {
     type AppSubjectFields,
     type AppSubjectType,
 } from '@sssb/app-config/abilities'
+import { personalData } from '@sssb/app-config/personal-data'
+import type { PersonalDataPolicy } from './personal-data'
 import { canManageOrg, hasStanding, isRole, type Role } from './roles'
 
 /**
- * The authorization model. PURE TypeScript — imports only ./roles and the app-config seam
+ * The authorization model. PURE TypeScript — imports only ./roles, ./personal-data's types and the app-config seam
+ * (its abilities and, for the personal-data policy, its personal-data inventory)
  * (ADR-0006/-0012, lint-enforced): this file is the single source of truth for "who may do what" for
  * the FRAMEWORK's base subjects, shared verbatim by the server seam (packages/kit/src/authz/authorize.ts) and the
  * static demo twin. The public shape is deliberately CASL-like (can/cannot over action+subject) so the
@@ -34,7 +37,13 @@ import { canManageOrg, hasStanding, isRole, type Role } from './roles'
  *   `manageAll`, so it can never reach a rule written for people.
  */
 
-export type AbilityAction = 'create' | 'read' | 'update' | 'delete' | 'manage'
+/**
+ * What an actor may do. The first five are every subject's; the rest are the personal-data verbs
+ * (safeinsights/sssb#101, ADR-0016): `erase` and `export` a `User` (a person themselves, or an operator), and
+ * `approve`, `pause`, `resume` and `cancel` a `PersonalDataRequest`.
+ */
+export type AbilityAction =
+    'create' | 'read' | 'update' | 'delete' | 'manage' | 'erase' | 'export' | 'approve' | 'pause' | 'resume' | 'cancel'
 
 /**
  * The framework's base subjects. 'JobSchedule', 'WebhookDelivery' and 'InboundEmail' have no per-actor
@@ -42,7 +51,9 @@ export type AbilityAction = 'create' | 'read' | 'update' | 'delete' | 'manage'
  * webhook system / filed by the inbound-email intake, never mutated through a per-user route); each
  * exists as a SubjectType only so the audit trail can name it as a subject, and the switch denies them.
  * 'WebhookEndpoint' DOES have rules (the org-admin endpoint card). 'Notification'/
- * 'NotificationPref' and 'AgreementAcceptance' are SELF-ONLY, like 'User'. A new base subject must also
+ * 'NotificationPref' and 'AgreementAcceptance' are SELF-ONLY, like 'User'. 'PersonalDataRequest' is a request to
+ * erase (or export) a person, which operators decide on, the person may cancel if they started it, and a team admin
+ * may pause while it is held, unless it is their own (safeinsights/sssb#101). A new base subject must also
  * say what a MACHINE may do with it: {@link frameworkMachineRules} is keyed by this union, so leaving it
  * out fails the typecheck.
  */
@@ -58,6 +69,7 @@ type BaseSubjectType =
     | 'Notification'
     | 'NotificationPref'
     | 'AgreementAcceptance'
+    | 'PersonalDataRequest'
 
 /** The full subject union: framework base + the app's registered subjects (src/app-config/abilities.ts). */
 export type SubjectType = BaseSubjectType | AppSubjectType
@@ -71,8 +83,22 @@ export type AbilitySubject = AppSubjectFields & {
     type: SubjectType
     /** The org the subject lives in. `null`/absent means "not org-scoped" and never satisfies sameOrg. */
     orgId?: string | null
-    /** Owner of the subject, for self-only rules (User.update). */
+    /**
+     * Owner of the subject, for self-only rules (User.update): for a `PersonalDataRequest`, the person it is about (its
+     * subject's user id).
+     */
     ownerId?: string
+    /**
+     * A `PersonalDataRequest`'s state (`@sssb/kit/db/personal-data`'s `PersonalDataRequestState`): a team admin may pause
+     * a request only while it is `held`, and the person cancel theirs only while it is `requested` or `held`. Read from
+     * the request row, never from the client.
+     */
+    requestState?: string | null
+    /**
+     * Who started a `PersonalDataRequest` (its `requested_by`): the person may cancel only a request they started
+     * themselves, and an erasure an operator started is the operators' to cancel. Read from the request row.
+     */
+    requestedBy?: string | null
 }
 
 /**
@@ -92,16 +118,28 @@ export type MachineCredentialKind = 'service-key' | AppMachineCredentialKind
  * The framework subjects whose non-read actions take a browser SESSION:
  * - ADMINISTRATION: inviting and managing members (Membership), changing the org (Org), registering and
  *   managing outbound webhook endpoints (WebhookEndpoint);
- * - ACCEPTING TERMS (AgreementAcceptance): a legal act a person makes in a browser, not by token or email.
+ * - ACCEPTING TERMS (AgreementAcceptance): a legal act a person makes in a browser, not by token or email;
+ * - THE PERSON THEMSELVES (User: updating their profile, erasing themselves, asking for a copy of their data) and
+ *   their PERSONAL-DATA REQUESTS (PersonalDataRequest: approving, pausing, resuming, cancelling one): an erasure
+ *   cannot be undone, and a copy of a person's data is all of it, so neither is anything a token or an email may
+ *   start (safeinsights/sssb#101).
  * A person may take these only through a stated session, unless the app widens one to a non-session
- * kind on the seam (`nonSessionAdministration`). Reads are not gated.
+ * kind on the seam (`nonSessionAdministration`); erasing and exporting oneself never: a widened `User` admits `update`
+ * only. Reads are not gated.
  *
  * Not listed: service keys (no route mints one, and they are no ability subject), the other self-only
- * subjects (User, Notification, NotificationPref: a person acting on their own things), the
+ * subjects (Notification, NotificationPref: a person acting on their own things), the
  * system-managed subjects (JobSchedule, WebhookDelivery, InboundEmail: denied to everyone), and Job (a
  * product action).
  */
-export const ADMINISTRATIVE_SUBJECTS = ['Membership', 'Org', 'WebhookEndpoint', 'AgreementAcceptance'] as const
+export const ADMINISTRATIVE_SUBJECTS = [
+    'Membership',
+    'Org',
+    'WebhookEndpoint',
+    'AgreementAcceptance',
+    'User',
+    'PersonalDataRequest',
+] as const
 export type AdministrativeSubjectType = (typeof ADMINISTRATIVE_SUBJECTS)[number]
 
 /**
@@ -249,9 +287,9 @@ const denyMachine: FrameworkMachineRule = () => false
  * subject cannot be added without deciding this. One grant only:
  * - Job: read|update = an SSSB service-key caller, sameOrg. It is the counterparty the job service API
  *   exists for — it polls its own org's jobs and reports their status. Any other machine gets nothing.
- * - Everything else is denied: memberships, orgs and webhook endpoints are administrative acts a person
- *   answers for; User, Notification, NotificationPref and AgreementAcceptance are self-only and a machine
- *   has no self; the system-managed subjects have no per-actor rule for anyone.
+ * - Everything else is denied: memberships, orgs, webhook endpoints and personal-data requests are administrative
+ *   acts a person answers for; User, Notification, NotificationPref and AgreementAcceptance are self-only and a
+ *   machine has no self; the system-managed subjects have no per-actor rule for anyone.
  */
 const frameworkMachineRules: Record<BaseSubjectType, FrameworkMachineRule> = {
     Job: (actor, action, subject, sameOrg) =>
@@ -266,6 +304,7 @@ const frameworkMachineRules: Record<BaseSubjectType, FrameworkMachineRule> = {
     Notification: denyMachine,
     NotificationPref: denyMachine,
     AgreementAcceptance: denyMachine,
+    PersonalDataRequest: denyMachine,
 }
 
 export interface Ability {
@@ -285,7 +324,17 @@ const NO_STANDING_ORG = '\u0000no-standing'
  * - Job:        read = sameOrg;  create              = !restricted && sameOrg.
  * - Membership: read = sameOrg;  create|manage        = canManageOrg && sameOrg.
  * - Org:        read = sameOrg;  update|manage         = canManageOrg && sameOrg.
- * - User:       update = self only (subject.ownerId === actor.userId).
+ * - User:       update = self only (subject.ownerId === actor.userId); erase = self only, unless the app's policy
+ *               says `selfErase: 'none'`; export = self only, when the policy says `selfExport`. Another person is
+ *               erased (or exported) by an operator, through manageAll. Erase and export take a session even where
+ *               the app's `nonSessionAdministration` widens `User`: the widening admits `update` only.
+ * - PersonalDataRequest: pause = an org manager (canManageOrg) && sameOrg, only while the request is `held`, and never
+ *               the erasure of themselves (subject.ownerId !== actor.userId; the request service refuses that to
+ *               an operator too); cancel = the person it is about (subject.ownerId === actor.userId) who started it
+ *               themselves (subject.requestedBy === actor.userId), only while it is `requested` or `held`.
+ *               approve, resume, and anything else = manageAll only. The subject's `orgId` is a team the person
+ *               belongs to, which the request service's `pauseRequest` checks for a team admin (the rule cannot):
+ *               a team admin pauses an erasure of one of their own members, as that team.
  * - AgreementAcceptance: create|read = self only (subject.ownerId === actor.userId) — accept for myself.
  * - Notification / NotificationPref: self only (subject.ownerId === actor.userId).
  * - WebhookEndpoint: read = sameOrg; create|update|delete = canManageOrg && sameOrg (org-admin only).
@@ -366,6 +415,8 @@ export function defineAbilitiesFor(actor: Actor): Ability {
             const kind = person.credential?.kind
             // `inbound-email` is refused even if a cast put it in the list (WidenableCredentialKind).
             if (kind === undefined || kind === 'inbound-email' || !widenedTo.includes(kind)) return false
+            // Erasing a person cannot be undone, and a copy is all of their data: no widening reaches either.
+            if (subject.type === 'User' && (action === 'erase' || action === 'export')) return false
         }
 
         switch (subject.type) {
@@ -383,8 +434,35 @@ export function defineAbilitiesFor(actor: Actor): Ability {
                 if (action === 'update' || action === 'manage')
                     return canManageOrg(person.role) && personSameOrg(subject)
                 return false
-            case 'User':
-                if (action === 'update') return subject.ownerId === person.userId
+            case 'User': {
+                if (subject.ownerId !== person.userId) return false
+                if (action === 'update') return true
+                // The app's policy, read at call time (see the machine branch above).
+                const policy: PersonalDataPolicy = personalData.policy
+                if (action === 'erase') return policy.selfErase !== 'none'
+                if (action === 'export') return policy.selfExport
+                return false
+            }
+            case 'PersonalDataRequest':
+                // A team admin may pause an erasure while it is held, to take over the person's work first, but never
+                // their own; nothing more. The person may cancel their own while it is requested or held, if they
+                // started it: an erasure an operator started is the operators' to cancel. Approving and resuming are the
+                // operators'.
+                if (action === 'pause') {
+                    return (
+                        canManageOrg(person.role) &&
+                        personSameOrg(subject) &&
+                        subject.requestState === 'held' &&
+                        subject.ownerId !== person.userId
+                    )
+                }
+                if (action === 'cancel') {
+                    return (
+                        subject.ownerId === person.userId &&
+                        subject.requestedBy === person.userId &&
+                        (subject.requestState === 'requested' || subject.requestState === 'held')
+                    )
+                }
                 return false
             case 'Notification':
                 // Self-only (like User): read/mark-read only your OWN notifications. The route ALSO

@@ -122,6 +122,39 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   workspace root). After renumbering or renaming a migration, wipe
   the local `.data` first.
 
+## Personal data
+
+- `src/app-config/personal-data.ts` is the app's personal-data inventory (`AppPersonalData` from
+  `@sssb/kit/core/personal-data`), and it is required. Every table the app's migrations create is in exactly one of
+  `tables` (it names a person), `noPersonalData`, or `covers` (the app's `erase` hook takes care of it). Classify a new
+  table in the change that creates it; the conformance suite's `personal-data` check fails one that is not.
+- An entry says which columns name the person (`match`: `id` or `email`), what each column of a kept row becomes
+  (`erase`: `pseudonym`, which the operator can find again, for evidence; `unlinked`, a token nothing finds again;
+  `blank`; `null`), whether the rows are kept or deleted (`rows`), and what goes into the person's copy of their data
+  (`export`: an explicit column list, or `null`). Keep records and cut the person out of them; delete only rows that
+  are purely the person's own.
+- The framework carries the entries out as `app_user` inside `withTenant`, so `app_user` needs the UPDATE on every
+  `erase` column, or the DELETE. A table that refuses those by design (append-only) gets an eraser that its migration
+  generates with `createPersonEraser` (`@sssb/kit/db/person-eraser`) from the same spec, proved with
+  `provePersonEraser` in `src/app-config/db/rls-proofs.ts`, and its entry says `eraser: 'generated'`.
+- Storage objects, outside tools and anything provisioned for the person belong to the `erase` hook. It is idempotent,
+  since every run calls it again, and answers `pending` while its part is unfinished. `precheck` answers "not yet" with
+  a reason code (the person still owns live content, say) and never writes.
+- The policy has no defaults: `selfErase` (`immediate`; `request`, for an operator's approval; or `none`), `holdDays`,
+  `notifyDuringHold` and `selfExport`. A route starts and moves requests through `@sssb/kit/server-lib/personal-data`
+  after authorizing: `authorize(user, orgId, 'erase', { type: 'User', ownerId: user.id })` for the person's own
+  request, passed on with `by: 'self'`, and the `PersonalDataRequest` subject for approving, pausing, resuming and
+  cancelling. Only the tenant's operators may do those, but for a team admin's pause during the hold (never of their
+  own erasure) and the person's cancel of a request they started, while it is `requested` or `held`. The service
+  refuses anyone pausing their own erasure, and checks a team admin's pause itself; who may cancel is the ability
+  check's alone. The scheduled tick does the erasing, so a request moves on only where something ticks.
+- Under a fixed org source there are no team admins and no operators: the app's own admins start and approve requests
+  through the app's own route, authorizing on a subject of the app's own.
+- `expectPersonErased` (`@sssb/kit/testing`) asserts in the app's own tests that no text or json column of the tenant
+  still holds a person's id or an address.
+  The check's dynamic part erases each seed person and proves only what the seed holds: give the seed rows in a listed
+  table, or prove its entry with `expectPersonErased` in a test of your own.
+
 ## Authorization
 
 - Every exported route handler in a `route.ts` anywhere under `src/app`, not only under `src/app/api`, calls
