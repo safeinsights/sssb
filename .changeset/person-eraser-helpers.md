@@ -38,9 +38,9 @@ and in `src/app-config/db/rls-proofs.ts`,
 `await provePersonEraser(context, ledgerEntriesEraser, { row: ({ orgId }) => ({ org_id: orgId, memo: 'a memo' }) })`
 with `provePersonEraser` from `@sssb/kit/db/person-eraser-proofs`. The eraser runs only for a running erase request
 that names the person and its replacements (the proof opens one for itself); nothing runs it until the request service
-arrives in a later release. If your table forces row-level security, give it a permissive policy covering SELECT and
-the eraser's write (UPDATE, or DELETE for `rows: 'delete'`) for every role, as the tenant policy `FOR ALL` is: the
-migration refuses one whose eraser would match nothing.
+arrives in a later release. Give the table the tenant policy `FOR ALL` with no `TO`, as the generated app's first
+table has: a policy the migrating role falls outside of leaves the eraser matching nothing, which
+`provePersonEraser` reports in the contract tests' non-superuser owner pass.
 
 **Now deletable.** A hand-written `SECURITY DEFINER` function that lets the application role rewrite or delete a
 person's rows in an append-only table.

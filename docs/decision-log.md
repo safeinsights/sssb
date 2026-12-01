@@ -9319,7 +9319,7 @@ what bounds it. Three review rounds (two Opus, two Fable reviewers in all) resha
   jsonb escapes it) runs first, and the walk only on a document that can hold a target. Each use puts the two in one
   `CASE`: written as two ANDed conditions, the planner turned the filter into a semi-join and ran the walk on every row
   first (review, from `EXPLAIN`). The walk raises past 32 levels of nesting rather than recurse without bound (a
-  150-level document hung pglite). So a document nested that deep blocks only the erasure of a person it names, and
+  reviewer's 150-level document never returned on pglite). So a document nested that deep blocks only the erasure of a person it names, and
   the walk never visits it otherwise.
 - **`sssb_jsonb_replace_strings` stays executable by PUBLIC.** It is IMMUTABLE and reads and writes nothing, so
   revoking it would bound nothing. `sssb_erase_person` and every generated eraser are revoked from PUBLIC.
@@ -9366,7 +9366,7 @@ NOTHING`, whose inference over a partial index needs the predicate as constants,
   seam module the contract runner loads.
 - **The proof helper needs an `id` column** on the table, to tell its rows apart; it says so when one is missing.
 - **The framework's proof section is its own module,** `db/personal-data-proofs.ts`, which `frameworkRlsProofs` calls
-  last. Rejected: appending some 700 lines to a 1,300-line `rls-proofs.ts`.
+  last. Rejected: appending some 800 lines to a 1,300-line `rls-proofs.ts`.
 - **For the slices after this one.** S3's request service must cancel the person's open exports before it erases (an
   export still open keeps its subject), open the erase request in `running` with both replacements before calling
   either eraser, and keep it `running` or `settling` until the settle pass is done. S5's replay must look for a request

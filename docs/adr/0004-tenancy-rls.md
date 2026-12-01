@@ -302,7 +302,7 @@ the privilege for exactly the statements it contains.
 
 **What bounds it.**
 
-- EXECUTE is revoked from PUBLIC and granted to `app_user` alone; it is reached only inside `withTenant`.
+- EXECUTE is revoked from PUBLIC and granted to `app_user` alone, and the function refuses to run with no tenant set.
 - `search_path` is pinned to `pg_catalog, pg_temp`, and every table and function it names is schema-qualified, so
   nothing a caller creates can stand in for one.
 - It raises unless `app.current_tenant` is set, and every statement filters `tenant_id` by that setting explicitly as
