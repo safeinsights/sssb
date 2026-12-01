@@ -236,3 +236,30 @@ built. The sign-in half now is: the real form shows a second step for a factor t
 Enrolling, removing and requiring a factor remain the seam the Decision and the Consequences describe, gate included,
 and the `auth` port has not grown: the step runs wholly in Clerk's client, as the password does, and nothing server-side
 asks about factors yet. `safeinsights/sssb#102` plans those. The step has not run against a real Clerk instance (`auth-dev`).
+
+## Addendum (2026-12-01): the port finds, un-invites, removes and deletes an account
+
+The port grows by four methods, for one call site: the framework's personal-data service, which erases a person or
+exports their data (ADR-0016, safeinsights/sssb#101). `findAccount(tenantSlug, { id } | { email })` returns the account
+with every address it holds; `revokeInvites(email, orgSlugs)` revokes every pending invitation to an address in the
+tenant's orgs, past Clerk's page size; `removeFromOrgs(tenantSlug, userId, orgSlugs)` takes the person off the
+tenant's teams; `deleteAccount(tenantSlug, userId)` is the provider's half of an erasure, run last.
+
+**Each is confined to the tenant it is given.** An account whose tenant claim names another tenant does not exist for
+the call, as it does not for a session, so an operator of one tenant on a shared multi-tenant instance cannot reach
+another tenant's person. The tenant is a parameter, not the session's, because the service resumes a request from the
+scheduled tick, where there is no session. The confinement is written once, `accountMethods` in
+`packages/kit/src/adapters/configured-auth.ts`, over a small set of the provider's raw operations
+(`ProviderAccounts`) that each adapter supplies, so the fake, Clerk and every pairing of the auth settings agree. None of
+the four authorizes anything: the route that starts a request decides.
+
+**The account itself is kept by default.** A new auth setting, `AUTH_ACCOUNT_ERASURE` (`params.auth.accountErasure`),
+decides what an erasure does to it: `keep`, the default, leaves the account and clears only what SSSB wrote to it for
+this app (the remembered team); `delete` deletes it, for an app that owns its instance. JP decided (2026-11-30) that
+erasure is local by default: on an instance shared with another product, deleting the account would remove the person
+from that product too. Writing a fake address over the account was considered and rejected: Clerk requires an
+identifier, so it keeps the record and its logs, which buys nothing over keeping it as it is or deleting it.
+
+A fixed org source has no provider organizations or invitations, so `revokeInvites` and `removeFromOrgs` answer 0
+there. Like the rest of the adapter, Clerk's half has not run against a real instance (`auth-erasure` in
+`docs/cutover-checklist.md`).

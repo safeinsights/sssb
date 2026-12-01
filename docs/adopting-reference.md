@@ -980,6 +980,19 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
     recipient. Address your own notifications to the people your app knows (`notifyMember` with a membership you
     build).
 
+**What erasing a person does to their provider account: `accountErasure`** (ADR-0016).
+
+- **`'keep'`** (the default): the account stays. Erasing a person removes them from your tenant's teams and their
+  pending invitations, and clears what SSSB wrote to the account for your app (the remembered team), but leaves the
+  account itself, its name and its other metadata. Use it whenever the instance is shared with another product: deleting
+  the account would remove the person from that product too. A kept person who signs in again is a person with no
+  team and no data here.
+- **`'delete'`**: an erasure also deletes the account, as its last step. Only for an instance your app owns.
+
+The auth port's `findAccount`, `revokeInvites`, `removeFromOrgs` and `deleteAccount` are what an erasure calls; each is
+confined to the tenant it is given, so an account whose tenant claim names another tenant is never found, un-invited,
+removed or deleted. None of them authorizes anything: the route that starts an erasure does.
+
 **Your routes must authorize reads.** A session's org says where a person is placed, not that they may read there: with
 a fixed org source, every user the provider signs in is placed in your home org. A route that lists the org's data by
 the session's org alone (`orgIdForSlug(db, tenantId, user.orgSlug)` and a query) shows it to all of them. Authorize every
