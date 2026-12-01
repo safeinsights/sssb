@@ -31,8 +31,8 @@ describe('the baseline keeps only the default integrations Sentry 10 installed',
     it('drops exactly the defaults 11.x added on Node', () => {
         const node = sdk('@sentry/node').getDefaultIntegrations({ tracesSampleRate: 0.1 })
         expect(dropped(node)).toStrictEqual([
-            ...['Aws', 'AwsLambdaWeb', 'Dataloader', 'Groq', 'Knex', 'Mastra', 'McpServer', 'Mistral', 'Neon'],
-            ...['Nitro', 'PiDurable', 'TogetherAI', 'TypeSafe'],
+            ...['Aws', 'AwsLambdaWeb', 'ClickHouse', 'Dataloader', 'Groq', 'Knex', 'Mastra', 'McpServer', 'Mistral'],
+            ...['Neon', 'Nitro', 'PiAi', 'PiDurable', 'TogetherAI', 'TypeSafe'],
         ])
     })
 
