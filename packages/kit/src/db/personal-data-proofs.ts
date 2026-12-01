@@ -28,6 +28,9 @@ export const personalDataProofs: RlsProofSuite = async (context) => {
     await proveErasePerson(context)
 }
 
+/** `'x'` inside `depth` nested arrays, as JSON text. */
+const nested = (depth: number) => JSON.stringify(Array.from({ length: depth }).reduce<unknown>((inner) => [inner], 'x'))
+
 /** What the call threw, as text; `''` when it did not throw. */
 async function thrown(work: () => Promise<unknown>): Promise<string> {
     try {
@@ -233,6 +236,28 @@ async function proveRequestTable({ db, appDb, dbPort, expect, alphaTenantId, dem
         requestedBy: subject,
     })
     expect(reopened.created).toBe(true)
+
+    // An export keeps its subject while done (only they may download the copy) and forgets them once expired; any
+    // finished request loses its unlinked token.
+    const exportDone = await transitionPersonalDataRequest(dbPort, alphaTenantId, exportOpened.request.id, {
+        from: 'running',
+        to: 'done',
+    })
+    expect(exportDone?.subjectUserId).toBe(subject)
+    expect(exportDone?.requestedBy).toBe(subject)
+    const exportExpired = await transitionPersonalDataRequest(dbPort, alphaTenantId, exportOpened.request.id, {
+        from: 'done',
+        to: 'expired',
+    })
+    expect(JSON.stringify([exportExpired?.subjectUserId, exportExpired?.subjectEmails])).toBe('[null,null]')
+    expect(exportExpired?.completedAt).toBe(exportDone?.completedAt)
+    const cancelled = await transitionPersonalDataRequest(dbPort, alphaTenantId, reopened.request.id, {
+        from: 'requested',
+        to: 'cancelled',
+        fields: { pseudonym: `erased:${randomUUID()}`, unlinked: `erased:${randomUUID()}` },
+    })
+    expect(cancelled?.unlinked).toBe(null)
+    expect(cancelled?.subjectUserId).toBe(subject)
 }
 
 async function proveErasePerson(context: RlsProofContext) {
@@ -447,6 +472,32 @@ async function proveErasePerson(context: RlsProofContext) {
             .values({ tenant_id: tenantId, kind: 'export', state: 'done', requested_by: person.id })
             .returning('id')
             .execute()
+        // An erase of theirs that ran and was then cancelled: it still holds its replacements.
+        const [cancelledErase] = await db
+            .insertInto('personal_data_requests')
+            .values({
+                tenant_id: tenantId,
+                kind: 'erase',
+                state: 'cancelled',
+                subject_user_id: person.id,
+                subject_emails: [person.second],
+                pseudonym: `erased:${randomUUID()}`,
+                unlinked: `erased:${randomUUID()}`,
+                requested_by: 'proof-operator',
+            })
+            .returning('id')
+            .execute()
+        // Documents nested past the walk's bound: someone else's, naming nobody, which no erasure may trip on; and
+        // the detail of an event the person acted in, which names nobody either and stays as it is.
+        await db
+            .insertInto('notifications')
+            .values(notif(other.id, JSON.parse(nested(40))))
+            .execute()
+        const [deepDetail] = await db
+            .insertInto('audit_events')
+            .values(audit(person.id, 'm-5', { deep: JSON.parse(nested(40)) as AuditDetail }))
+            .returning('id')
+            .execute()
         return {
             own: own!.id,
             ownPref: ownPref!.id,
@@ -459,6 +510,8 @@ async function proveErasePerson(context: RlsProofContext) {
             toThem: toThem!.id,
             cancelledExport: cancelledExport!.id,
             doneExport: doneExport!.id,
+            cancelledErase: cancelledErase!.id,
+            deepDetail: deepDetail!.id,
             byThem: byThem!.id,
             aboutThem: aboutThem!.id,
             byAddress: byAddress!.id,
@@ -534,14 +587,14 @@ async function proveErasePerson(context: RlsProofContext) {
             notifications: 1,
             notification_prefs: 1,
             agreement_acceptances: 2,
-            audit_events: 5,
+            audit_events: 6,
             jobs: 1,
             job_schedules: 1,
             webhook_endpoints: 1,
             webhook_deliveries: 1,
             inbound_emails: 3,
             notifications_redacted: 1,
-            personal_data_requests: 3,
+            personal_data_requests: 4,
         }),
     )
 
@@ -624,6 +677,12 @@ async function proveErasePerson(context: RlsProofContext) {
     const cancelledExport = await request(alpha.cancelledExport)
     expect(JSON.stringify([cancelledExport.subject_user_id, cancelledExport.subject_emails])).toBe('[null,null]')
     expect((await request(alpha.doneExport)).requested_by).toBe(pseudonym)
+    const cancelledErase = await request(alpha.cancelledErase)
+    expect(JSON.stringify([cancelledErase.subject_user_id, cancelledErase.unlinked])).toBe('[null,null]')
+    expect(cancelledErase.pseudonym === null).toBe(false)
+    const deepDetail = await audit(alpha.deepDetail)
+    expect(deepDetail.actor_user_id).toBe(pseudonym)
+    expect(JSON.stringify(deepDetail.detail)).toBe(JSON.stringify({ deep: JSON.parse(nested(40)) }))
     const runningAfter = await request(running)
     expect(runningAfter.requested_by).toBe(pseudonym)
     expect(runningAfter.subject_user_id).toBe(person.id)
@@ -649,6 +708,8 @@ async function proveErasePerson(context: RlsProofContext) {
         `inbound_emails:${alpha.toThem}`,
         `personal_data_requests:${alpha.cancelledExport}`,
         `personal_data_requests:${alpha.doneExport}`,
+        `personal_data_requests:${alpha.cancelledErase}`,
+        `audit_events:${alpha.deepDetail}`,
         `personal_data_requests:${running}`,
         `notification_prefs:${alpha.ownPref}`,
         `notifications:${alpha.naming}`,
@@ -679,8 +740,6 @@ async function proveErasePerson(context: RlsProofContext) {
 
     // The walk is bounded: a document nested past 32 levels raises (an erasure that cannot finish says so, where an
     // unbounded walk would exhaust the stack or the statement's time), and one within the bound is walked to the leaf.
-    const nested = (depth: number) =>
-        JSON.stringify(Array.from({ length: depth }).reduce<unknown>((inner) => [inner], 'x'))
     const walk = (doc: string) =>
         sql<{ out: unknown }>`
             SELECT public.sssb_jsonb_replace_strings(${doc}::jsonb, ARRAY['x'], ARRAY[]::text[], 'y') AS out

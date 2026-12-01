@@ -1,4 +1,4 @@
-import { Kysely, sql } from 'kysely'
+import { Kysely, sql, type Transaction } from 'kysely'
 import { describe, expect, it } from 'vitest'
 import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
 import { family } from './family'
@@ -125,11 +125,38 @@ describe('createPersonEraser on pglite', () => {
             await sql`CREATE TABLE depot_logs (id uuid PRIMARY KEY, tenant_id uuid NOT NULL, logged_by varchar(20) NOT NULL,
                 logger_email text NOT NULL, note text NOT NULL, note_html text)`.execute(db)
             await sql`ALTER TABLE depot_logs ENABLE ROW LEVEL SECURITY`.execute(db)
-            await sql`CREATE POLICY reads ON depot_logs FOR SELECT USING (true)`.execute(db)
-            await sql`CREATE POLICY writes ON depot_logs FOR INSERT WITH CHECK (true)`.execute(db)
-            const narrow = await createPersonEraser(db, keep).catch((error: Error) => error.message)
+            await sql`ALTER TABLE depot_logs FORCE ROW LEVEL SECURITY`.execute(db)
+            await sql`CREATE POLICY reads ON depot_logs FOR SELECT TO app_user USING (true)`.execute(db)
+            await sql`CREATE POLICY writes ON depot_logs FOR UPDATE USING (true)`.execute(db)
+            // A non-superuser owner, as Aurora's master user is: the policies bind it.
+            await sql`CREATE ROLE depot_owner NOLOGIN`.execute(db)
+            await sql`GRANT ALL ON depot_logs, personal_data_requests TO depot_owner`.execute(db)
+            const asOwner = (work: (trx: Transaction<DB>) => Promise<string>) =>
+                db.transaction().execute(async (trx) => {
+                    await sql`SET LOCAL ROLE depot_owner`.execute(trx)
+                    return work(trx)
+                })
+            const narrow = await asOwner((trx) =>
+                createPersonEraser(trx, keep).then(
+                    () => '',
+                    (error: Error) => error.message,
+                ),
+            )
             expect(narrow).toMatch(/`logged_by` holds at most 20 characters; a replacement is 43/)
-            expect(narrow).toMatch(/no permissive policy for every role that covers UPDATE/)
+            // UPDATE is covered for every role, SELECT only for app_user: the owner's UPDATE would match nothing.
+            expect(narrow).toMatch(/covering SELECT and UPDATE/)
+            // A superuser is bound by no policy, so the same table passes that check for it.
+            const asSuperuser = await createPersonEraser(db, keep).catch((error: Error) => error.message)
+            expect(asSuperuser).not.toMatch(/covering SELECT/)
+            // Nor can a role that cannot read the requests write an eraser that reads them.
+            await sql`REVOKE ALL ON personal_data_requests FROM depot_owner`.execute(db)
+            const blind = await asOwner((trx) =>
+                createPersonEraser(trx, keep).then(
+                    () => '',
+                    (error: Error) => error.message,
+                ),
+            )
+            expect(blind).toMatch(/cannot read `public.personal_data_requests`/)
             const functions = await sql`SELECT 1 FROM pg_proc WHERE proname = 'sssb_erase_from_depot_logs'`.execute(db)
             expect(functions.rows).toHaveLength(0)
         } finally {

@@ -249,7 +249,9 @@ export async function up(db: Kysely<any>): Promise<void> {
 
             v_exact := ARRAY[p_user_id];
             -- Each target as it reads inside a jsonb's text, lower-cased: a cheap pre-filter, so the walk runs only
-            -- on documents that can hold a match. The walk decides; the filter only skips documents that cannot.
+            -- on documents that can hold a match. The walk decides; the filter only skips documents that cannot. Each
+            -- use puts the two in one CASE, which the planner cannot split: as two ANDed conditions it would run the
+            -- walk on every row first, and one deep document of anyone's would fail every erasure in the tenant.
             v_needles := ARRAY(SELECT pg_catalog.lower(pg_catalog.btrim(pg_catalog.to_jsonb(t.target)::text, '"'))
                                FROM pg_catalog.unnest(v_exact || v_emails) AS t(target));
 
@@ -267,12 +269,16 @@ export async function up(db: Kysely<any>): Promise<void> {
             -- Evidence: kept, under the findable pseudonym.
             UPDATE public.agreement_acceptances SET
                 user_id = CASE WHEN user_id = p_user_id THEN p_pseudonym ELSE user_id END,
-                metadata = public.sssb_jsonb_replace_strings(metadata, v_exact, v_emails, p_pseudonym)
+                metadata = CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.unnest(v_needles) AS n(needle)
+                                   WHERE pg_catalog.strpos(pg_catalog.lower(metadata::text), n.needle) > 0)
+                       THEN public.sssb_jsonb_replace_strings(metadata, v_exact, v_emails, p_pseudonym)
+                       ELSE metadata END
             WHERE tenant_id = v_tenant
               AND (user_id = p_user_id
-                   OR (EXISTS (SELECT 1 FROM pg_catalog.unnest(v_needles) AS n(needle)
-                               WHERE pg_catalog.strpos(pg_catalog.lower(metadata::text), n.needle) > 0)
-                       AND public.sssb_jsonb_replace_strings(metadata, v_exact, v_emails, p_pseudonym) <> metadata));
+                   OR CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.unnest(v_needles) AS n(needle)
+                                       WHERE pg_catalog.strpos(pg_catalog.lower(metadata::text), n.needle) > 0)
+                           THEN public.sssb_jsonb_replace_strings(metadata, v_exact, v_emails, p_pseudonym) <> metadata
+                           ELSE false END);
             GET DIAGNOSTICS v_rows = ROW_COUNT;
             v_counts := v_counts || pg_catalog.jsonb_build_object('agreement_acceptances', v_rows);
 
@@ -281,28 +287,35 @@ export async function up(db: Kysely<any>): Promise<void> {
                                      THEN p_pseudonym ELSE actor_user_id END,
                 subject_id = CASE WHEN subject_id = p_user_id OR pg_catalog.lower(subject_id) = ANY (v_emails)
                                   THEN p_pseudonym ELSE subject_id END,
-                detail = public.sssb_jsonb_replace_strings(detail, v_exact, v_emails, p_pseudonym)
+                detail = CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.unnest(v_needles) AS n(needle)
+                                   WHERE pg_catalog.strpos(pg_catalog.lower(detail::text), n.needle) > 0)
+                       THEN public.sssb_jsonb_replace_strings(detail, v_exact, v_emails, p_pseudonym)
+                       ELSE detail END
             WHERE tenant_id = v_tenant
               AND (actor_user_id = p_user_id
                    OR pg_catalog.lower(actor_user_id) = ANY (v_emails)
                    OR subject_id = p_user_id
                    OR pg_catalog.lower(subject_id) = ANY (v_emails)
-                   OR (detail IS NOT NULL
-                       AND EXISTS (SELECT 1 FROM pg_catalog.unnest(v_needles) AS n(needle)
-                                   WHERE pg_catalog.strpos(pg_catalog.lower(detail::text), n.needle) > 0)
-                       AND public.sssb_jsonb_replace_strings(detail, v_exact, v_emails, p_pseudonym) <> detail));
+                   OR CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.unnest(v_needles) AS n(needle)
+                                       WHERE pg_catalog.strpos(pg_catalog.lower(detail::text), n.needle) > 0)
+                           THEN public.sssb_jsonb_replace_strings(detail, v_exact, v_emails, p_pseudonym) <> detail
+                           ELSE false END);
             GET DIAGNOSTICS v_rows = ROW_COUNT;
             v_counts := v_counts || pg_catalog.jsonb_build_object('audit_events', v_rows);
 
             -- References: the unlinked token.
             UPDATE public.jobs SET
                 requested_by = CASE WHEN requested_by = p_user_id THEN p_unlinked ELSE requested_by END,
-                payload = public.sssb_jsonb_replace_strings(payload, v_exact, v_emails, p_unlinked)
+                payload = CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.unnest(v_needles) AS n(needle)
+                                   WHERE pg_catalog.strpos(pg_catalog.lower(payload::text), n.needle) > 0)
+                       THEN public.sssb_jsonb_replace_strings(payload, v_exact, v_emails, p_unlinked)
+                       ELSE payload END
             WHERE tenant_id = v_tenant
               AND (requested_by = p_user_id
-                   OR (EXISTS (SELECT 1 FROM pg_catalog.unnest(v_needles) AS n(needle)
-                               WHERE pg_catalog.strpos(pg_catalog.lower(payload::text), n.needle) > 0)
-                       AND public.sssb_jsonb_replace_strings(payload, v_exact, v_emails, p_unlinked) <> payload));
+                   OR CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.unnest(v_needles) AS n(needle)
+                                       WHERE pg_catalog.strpos(pg_catalog.lower(payload::text), n.needle) > 0)
+                           THEN public.sssb_jsonb_replace_strings(payload, v_exact, v_emails, p_unlinked) <> payload
+                           ELSE false END);
             GET DIAGNOSTICS v_rows = ROW_COUNT;
             v_counts := v_counts || pg_catalog.jsonb_build_object('jobs', v_rows);
 
@@ -319,9 +332,10 @@ export async function up(db: Kysely<any>): Promise<void> {
             UPDATE public.webhook_deliveries
             SET payload = public.sssb_jsonb_replace_strings(payload, v_exact, v_emails, p_unlinked)
             WHERE tenant_id = v_tenant
-              AND EXISTS (SELECT 1 FROM pg_catalog.unnest(v_needles) AS n(needle)
-                          WHERE pg_catalog.strpos(pg_catalog.lower(payload::text), n.needle) > 0)
-              AND public.sssb_jsonb_replace_strings(payload, v_exact, v_emails, p_unlinked) <> payload;
+              AND CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.unnest(v_needles) AS n(needle)
+                                   WHERE pg_catalog.strpos(pg_catalog.lower(payload::text), n.needle) > 0)
+                       THEN public.sssb_jsonb_replace_strings(payload, v_exact, v_emails, p_unlinked) <> payload
+                       ELSE false END;
             GET DIAGNOSTICS v_rows = ROW_COUNT;
             v_counts := v_counts || pg_catalog.jsonb_build_object('webhook_deliveries', v_rows);
 
@@ -343,9 +357,10 @@ export async function up(db: Kysely<any>): Promise<void> {
             UPDATE public.notifications
             SET payload = public.sssb_jsonb_replace_strings(payload, v_exact, v_emails, p_unlinked)
             WHERE tenant_id = v_tenant
-              AND EXISTS (SELECT 1 FROM pg_catalog.unnest(v_needles) AS n(needle)
-                          WHERE pg_catalog.strpos(pg_catalog.lower(payload::text), n.needle) > 0)
-              AND public.sssb_jsonb_replace_strings(payload, v_exact, v_emails, p_unlinked) <> payload;
+              AND CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.unnest(v_needles) AS n(needle)
+                                   WHERE pg_catalog.strpos(pg_catalog.lower(payload::text), n.needle) > 0)
+                       THEN public.sssb_jsonb_replace_strings(payload, v_exact, v_emails, p_unlinked) <> payload
+                       ELSE false END;
             GET DIAGNOSTICS v_rows = ROW_COUNT;
             v_counts := v_counts || pg_catalog.jsonb_build_object('notifications_redacted', v_rows);
 
@@ -361,6 +376,11 @@ export async function up(db: Kysely<any>): Promise<void> {
                                           OR EXISTS (SELECT 1 FROM pg_catalog.unnest(subject_emails) AS s(address)
                                                      WHERE pg_catalog.lower(s.address) = ANY (v_emails)))
                                       THEN NULL ELSE subject_emails END,
+                unlinked = CASE WHEN state IN ('done', 'cancelled', 'expired') AND (
+                                    subject_user_id = p_user_id
+                                    OR EXISTS (SELECT 1 FROM pg_catalog.unnest(subject_emails) AS s(address)
+                                               WHERE pg_catalog.lower(s.address) = ANY (v_emails)))
+                                THEN NULL ELSE unlinked END,
                 requested_by = CASE WHEN requested_by = p_user_id THEN p_pseudonym ELSE requested_by END
             WHERE tenant_id = v_tenant
               AND (requested_by = p_user_id

@@ -291,10 +291,13 @@ export async function getPersonalDataRequest(
  * - `updated_at` is always set to the database's clock.
  * - Into `done`, `cancelled` or `expired`, `completed_at` is set unless it already was (an export expiring after it was
  *   done keeps the instant it was done).
- * - Into `done`, the person's id and addresses are nulled, and so is the unlinked token (kept beside the pseudonym, it
- *   would tie every value it replaced back to the person); `requested_by`, where it is the person's own id, becomes the
- *   pseudonym. A done request keeps the pseudonym and nothing that names the person. (`sssb_erase_person` does the same
- *   for the person's other finished requests.)
+ * - Into any finished state the unlinked token is nulled: kept beside the pseudonym, it would tie every value it
+ *   replaced back to the person.
+ * - An ERASE into `done` nulls the person's id and addresses, and its `requested_by`, where that is the person's own id,
+ *   becomes the pseudonym: a done erase keeps the pseudonym and nothing that names the person.
+ * - An EXPORT keeps its subject while `done` (only the subject may download the copy, so the row must say who they are)
+ *   and loses it into `expired`.
+ * - `sssb_erase_person` nulls the subject and the unlinked token on the person's other finished requests.
  */
 export async function transitionPersonalDataRequest(
     db: DbPort,
@@ -315,14 +318,34 @@ export async function transitionPersonalDataRequest(
                 state: move.to,
                 updated_at: family.currentTime(),
                 ...(finished ? { completed_at: eb.fn.coalesce('completed_at', family.currentTime()) } : {}),
+                // Finished: the unlinked token goes. Kept beside the pseudonym, it would tie every value it replaced
+                // back to the person, and nothing runs for the request again.
+                ...(finished ? { unlinked: null } : {}),
+                // An erase forgets the person once done; an export once its copy has expired (while it is done, the
+                // person may download it, and only they may: the row must still say who they are).
+                ...(move.to === 'expired' ? { subject_user_id: null, subject_emails: null } : {}),
                 ...(move.to === 'done'
                     ? {
-                          subject_user_id: null,
-                          subject_emails: null,
-                          unlinked: null,
+                          subject_user_id: eb
+                              .case()
+                              .when('kind', '=', 'erase')
+                              .then(null)
+                              .else(eb.ref('subject_user_id'))
+                              .end(),
+                          subject_emails: eb
+                              .case()
+                              .when('kind', '=', 'erase')
+                              .then(null)
+                              .else(eb.ref('subject_emails'))
+                              .end(),
                           requested_by: eb
                               .case()
-                              .when('requested_by', '=', eb.ref('subject_user_id'))
+                              .when(
+                                  eb.and([
+                                      eb('kind', '=', 'erase'),
+                                      eb('requested_by', '=', eb.ref('subject_user_id')),
+                                  ]),
+                              )
                               .then(
                                   eb.fn.coalesce(
                                       eb.val(move.fields?.pseudonym ?? null),
