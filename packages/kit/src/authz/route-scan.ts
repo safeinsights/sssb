@@ -994,7 +994,8 @@ function judgeCrossSite(
         `\`if (refused) return refused\` (refuseCrossSite from @sssb/kit/server-lib/cross-site). ${guard.reason}` +
         `${notMachine} If your withPortErrors was written before the guard, copy the guard's two lines in as its first ` +
         `statements, as SSSB's starter has them. Nothing may run before the guard: a body read, a write, a branch that ` +
-        `returns early, a Request built anew, or a refusal that is logged or dropped does not count.`
+        `returns early, a Request built anew, a parameter default, an argument to the wrapper other than a function or a ` +
+        `name, or a refusal that is logged or dropped does not count.`
     )
 }
 
@@ -1648,10 +1649,12 @@ class RootScanner {
      */
     private opensWithGuard(src: Source, fn: ts.FunctionLikeDeclaration): boolean {
         const request = firstParameter(fn)
-        if (!request || !fn.body) return false
+        if (!request || !fn.body || !fn.parameters.every(runsNothing)) return false
         if (!ts.isBlock(fn.body)) return this.isGuardedReturn(src, fn.body, request)
         const statements = withoutPrologue(fn.body.statements)
-        const at = opensWithSimulated404(src, fn) ? 1 : 0
+        // The 404 is skipped only bare: an `else` on it would run, in simulated mode, before the guard.
+        const opener = statements[0]
+        const at = opensWithSimulated404(src, fn) && opener && ts.isIfStatement(opener) && !opener.elseStatement ? 1 : 0
         const first = statements[at]
         if (first === undefined) return false
         if (guardIdiomAt(src, statements, at, request, this.crossSite.guard)) return true
@@ -1668,9 +1671,16 @@ class RootScanner {
         if (ts.isAwaitExpression(e)) e = unwrap(e.expression)
         if (!ts.isCallExpression(e)) return false
         if (!this.crossSite.wrappers.includes(gateName(src, e.expression) ?? '')) return false
-        const [argument] = e.arguments
+        const [argument, ...rest] = e.arguments
+        // Every argument is evaluated before the wrapper runs, so the others may be only what runs nothing when
+        // evaluated: a function literal (it runs later, inside the wrapper, after the guard) or a name.
+        const inert = rest.every((a) => {
+            const u = unwrap(a)
+            return isFunctionLiteral(u) || ts.isIdentifier(u)
+        })
         return (
             argument !== undefined &&
+            inert &&
             isParameterReference(src, argument, request) &&
             this.wrapperGuards(src, e.expression)
         )
@@ -1702,6 +1712,7 @@ class RootScanner {
         const body = target.fn.body
         const guards =
             request !== undefined &&
+            target.fn.parameters.every(runsNothing) &&
             body !== undefined &&
             ts.isBlock(body) &&
             guardIdiomAt(target.src, withoutPrologue(body.statements), 0, request, this.crossSite.guard)
@@ -1726,6 +1737,16 @@ function withoutPrologue(statements: ts.NodeArray<ts.Statement>): readonly ts.St
 function isParameterReference(src: Source, e: ts.Expression, request: ts.ParameterDeclaration): boolean {
     const id = unwrap(e)
     return ts.isIdentifier(id) && declarationOf(src, id) === request
+}
+
+/** `refused`, `refused !== null` or `refused != null`: the tests that let a refusal through to the `return`. */
+function isRefusalTest(condition: ts.Expression, names: (e: ts.Expression) => boolean): boolean {
+    const e = unwrap(condition)
+    if (names(e)) return true
+    if (!ts.isBinaryExpression(e)) return false
+    const op = e.operatorToken.kind
+    if (op !== ts.SyntaxKind.ExclamationEqualsEqualsToken && op !== ts.SyntaxKind.ExclamationEqualsToken) return false
+    return names(e.left) && unwrap(e.right).kind === ts.SyntaxKind.NullKeyword
 }
 
 /**
@@ -1754,13 +1775,13 @@ function guardIdiomAt(
     if (!decl || more.length > 0 || !ts.isIdentifier(decl.name) || !decl.initializer) return false
     const call = unwrap(decl.initializer)
     if (!ts.isCallExpression(call) || gateName(src, call.expression) !== guard) return false
-    const [argument] = call.arguments
-    if (argument === undefined || !isParameterReference(src, argument, request)) return false
+    const [argument, ...extra] = call.arguments
+    if (argument === undefined || extra.length > 0 || !isParameterReference(src, argument, request)) return false
     const names = (e: ts.Expression) => {
         const id = unwrap(e)
         return ts.isIdentifier(id) && declarationOf(src, id) === decl
     }
-    if (check.elseStatement || !names(check.expression)) return false
+    if (check.elseStatement || !isRefusalTest(check.expression, names)) return false
     let branch = check.thenStatement
     if (ts.isBlock(branch)) {
         if (branch.statements.length !== 1) return false

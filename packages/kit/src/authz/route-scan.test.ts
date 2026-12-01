@@ -4637,6 +4637,10 @@ describe('the cross-site guard', () => {
             `${KIT_GUARD}export async function withPortErrors(request: Request, fn: () => Promise<Response>, other: Request = request) { const r = refuseCrossSite(other); if (r) return r; return fn() }\n`,
         ],
         [
+            'has a later parameter whose default runs first',
+            `${KIT_GUARD}export async function withPortErrors(request: Request, fn: () => Promise<Response>, x = fn()) { const r = refuseCrossSite(request); if (r) return r; return x }\n`,
+        ],
+        [
             'guards only on one branch',
             `${KIT_GUARD}export async function withPortErrors(request: Request, fn: () => Promise<Response>) { if (request.method === 'GET') { const r = refuseCrossSite(request); if (r) return r } return fn() }\n`,
         ],
@@ -4676,6 +4680,14 @@ describe('the cross-site guard', () => {
             })
         expect(direct('const refused = refuseCrossSite(request); if (refused) return refused;')).toBe(true)
         expect(direct('const refused = refuseCrossSite(request); if (refused) { return refused }')).toBe(true)
+        expect(direct('const refused = refuseCrossSite(request); if (refused !== null) return refused;')).toBe(true)
+        expect(direct('const refused = refuseCrossSite(request); if (refused != null) return refused;')).toBe(true)
+        expect(
+            direct(
+                'const refused = refuseCrossSite(request); if (refused) return refused;',
+                'request: Request, _context: unknown = db.insert(1)',
+            ),
+        ).toBe(false)
         for (const loose of [
             'refuseCrossSite(request);',
             'const refused = refuseCrossSite(request);',
@@ -4686,6 +4698,8 @@ describe('the cross-site guard', () => {
             'let refused = refuseCrossSite(request); if (refused) return refused;',
             "const refused = refuseCrossSite(new Request('http://x')); if (refused) return refused;",
             'await db.insert(1); const refused = refuseCrossSite(request); if (refused) return refused;',
+            'const refused = (refuseCrossSite as any)(request, await db.insert(1)); if (refused) return refused;',
+            'const refused = refuseCrossSite(request); if (refused === null) return refused;',
         ]) {
             expect(direct(loose), loose).toBe(false)
         }
@@ -4703,6 +4717,7 @@ describe('the cross-site guard', () => {
                 'respond.ts': GUARDING_RESPOND,
                 'route.ts':
                     "import { withPortErrors } from './respond'\ndeclare const db: { insert(x: unknown): Promise<void> }\n" +
+                    'declare function makeHandler(x: unknown): () => Promise<Response>\n' +
                     `export async function POST(request: Request) { ${body} }\n`,
             })
         expect(handler('return withPortErrors(request, async () => Response.json({}))')).toBe(true)
@@ -4713,6 +4728,10 @@ describe('the cross-site guard', () => {
             'void withPortErrors(request, async () => Response.json({})); await db.insert(1); return Response.json({})',
             'await withPortErrors(request, async () => Response.json({})); await db.insert(1); return Response.json({})',
             'return withPortErrors(new Request(request.url), async () => Response.json({}))',
+            'return withPortErrors(request, (await db.insert(1), async () => Response.json({})))',
+            'return withPortErrors(request, makeHandler(await request.json()))',
+            'return (withPortErrors as any)(request, async () => Response.json({}), await db.insert(1))',
+            'return withPortErrors(request, ...[async () => Response.json({})])',
         ]) {
             expect(handler(loose), loose).toBe(false)
         }
@@ -4724,6 +4743,19 @@ describe('the cross-site guard', () => {
                     'export const POST = async (request: Request) => withPortErrors(request, async () => Response.json({}))\n',
             }),
         ).toBe(true)
+    })
+
+    it('skips the simulated-mode 404 only bare: an else on it runs before the guard', () => {
+        const opened = (rest: string) =>
+            guarded({
+                'respond.ts': GUARDING_RESPOND,
+                'route.ts':
+                    "import { isSimulated } from '@sssb/kit/adapters/index'\nimport { withPortErrors } from './respond'\n" +
+                    'declare const db: { insert(x: unknown): Promise<void> }\n' +
+                    `export async function POST(request: Request) { if (!isSimulated) return new Response(null, { status: 404 });${rest} return withPortErrors(request, async () => Response.json({})) }\n`,
+            })
+        expect(opened('')).toBe(true)
+        expect(opened(' else { await db.insert(1) }')).toBe(false)
     })
 
     it("fails a local look-alike wrapper and a wrapper that is a higher-order function's result", () => {
@@ -4743,11 +4775,15 @@ describe('the cross-site guard', () => {
         ).toBe(false)
     })
 
-    it('stops on a wrapper that calls itself', () => {
-        const looping =
-            "import { withPortErrors as again } from './respond'\n" +
-            'export async function withPortErrors(request: Request, fn: () => Promise<Response>): Promise<Response> { return again(request, fn) }\n'
-        expect(guarded({ 'route.ts': WRAPPED_POST, 'respond.ts': looping })).toBe(false)
+    it('stops on a re-export cycle and on a missing export, failing the route', () => {
+        expect(
+            guarded({
+                'route.ts': WRAPPED_POST,
+                'respond.ts': "export { withPortErrors } from './other'\n",
+                'other.ts': "export { withPortErrors } from './respond'\n",
+            }),
+        ).toBe(false)
+        expect(guarded({ 'route.ts': WRAPPED_POST, 'respond.ts': 'export const somethingElse = 1\n' })).toBe(false)
     })
 
     describe('judged by the framework policy', () => {
