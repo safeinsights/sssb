@@ -314,7 +314,9 @@ export function defineAbilitiesFor(actor: Actor): Ability {
     const sameOrg: SameOrg = (subject) => inActiveOrg(subject, actor.activeOrgId)
 
     if (actor.kind === 'machine') {
-        const machine = actor
+        // A machine bound to org '' is bound to no org: the app's machine rules are shown it as active in none, so a rule
+        // that compares org ids itself cannot match '' against an empty field (the framework's use `sameOrg`).
+        const machine: MachineActor = actor.activeOrgId === '' ? { ...actor, activeOrgId: NO_STANDING_ORG } : actor
         // Typed against the contract here, at CALL time rather than module load. A seam module that
         // value-imports this file AND exports this rule as a `const` would otherwise meet the binding before
         // it is initialized (an `export function` is hoisted and would not).

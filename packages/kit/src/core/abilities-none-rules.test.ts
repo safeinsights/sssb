@@ -15,6 +15,9 @@ vi.mock('@sssb/app-config/abilities', async (importOriginal) => {
             // A rule written against the actor's org directly, as a two-sided subject's is.
             return subject.orgId === actor.activeOrgId
         },
+        // The same shape for machines.
+        appMachineAbilityRules: (actor: { activeOrgId: unknown }, _action: unknown, subject: { orgId?: unknown }) =>
+            subject.orgId === actor.activeOrgId,
     }
 })
 
@@ -41,5 +44,21 @@ describe("a person with no active org, as the app's rules see it", () => {
         const memberless = defineAbilitiesFor({ ...base, role: 'member', activeOrgId: '' } as never)
         expect(memberless.can('read', { type: 'Docket', orgId: '' } as never)).toBe(false)
         expect(seen.activeOrgId).toEqual([expect.not.stringMatching(/^$/)])
+    })
+})
+
+describe("a machine bound to org '', as the app's machine rules see it", () => {
+    test("is active in no org, so '' against '' grants nothing", async () => {
+        const { defineAbilitiesFor } = await import('./abilities')
+        const machine = (activeOrgId: string) =>
+            defineAbilitiesFor({
+                kind: 'machine',
+                credential: { kind: 'service-key', id: 'key-1' },
+                principalId: 'service-key:x',
+                activeOrgId,
+            })
+        expect(machine('').can('read', { type: 'Docket', orgId: '' } as never)).toBe(false)
+        // For contrast: bound to a real org, the same rule grants.
+        expect(machine('org-a').can('read', { type: 'Docket', orgId: 'org-a' } as never)).toBe(true)
     })
 })
