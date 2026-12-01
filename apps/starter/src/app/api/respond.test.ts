@@ -9,7 +9,10 @@ afterEach(() => void vi.restoreAllMocks())
 const jsonPost = { 'content-type': 'application/json' }
 
 function request(method: string, headers: Record<string, string> = {}): Request {
-    return new Request('http://localhost/api/things', { method, headers, body: method === 'GET' ? undefined : '{}' })
+    return new Request(
+        'http://localhost/api/things',
+        method === 'GET' ? { method, headers } : { method, headers, body: '{}' },
+    )
 }
 
 describe('withPortErrors: the cross-site guard', () => {
