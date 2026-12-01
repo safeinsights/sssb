@@ -116,8 +116,7 @@ function resolveMembership(person: SeedPerson, activeOrgSlug: string) {
 }
 
 /**
- * A person with no membership (a seed person whose `memberships` is empty, or one an app's own simulation leaves
- * memberless) signs in as the real adapter reads such an account (../real/auth.ts): the role `none`, in no org (''),
+ * A person with no membership (a seed person or an accepted invitee whose `memberships` is empty) signs in as the real adapter reads such an account (../real/auth.ts): the role `none`, in no org (''),
  * which the ability layer refuses as an org id, so they have no org-scoped ability (safeinsights/sssb#332).
  */
 function toUser(person: SeedPerson, activeOrgSlug: string): AuthUser {
@@ -346,8 +345,7 @@ export const fakeAuth: AuthPort = {
 /**
  * The simulated world's people as the auth settings see them (../configured-auth.ts): who is signed in and whether an
  * account exists, with no org or role in it. A person's seeded tenant is their tenant claim, so a world run in single
- * tenancy must seed its people in the configured tenant, as a deployment's accounts must not claim another. The
- * simulated sign-in resolves a membership, so a world run with a fixed org source still seeds each person one.
+ * tenancy must seed its people in the configured tenant, as a deployment's accounts must not claim another.
  */
 export const fakeIdentitySource: ProviderIdentitySource = {
     async current() {

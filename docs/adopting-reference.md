@@ -945,7 +945,8 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
 
 - **`'provider'`** (the default): the identity provider's organizations, and the role on each membership (ADR-0003). A
   signed-in user with no membership gets the role `none` and no org (`orgSlug` is `''`, which the ability layer never
-  reads as an org), so `canInActiveOrg` is false for every org-scoped subject, every org-scoped route answers 404
+  reads as an org), so `sameOrg` is false and `canInActiveOrg` refuses every org-scoped subject through SSSB's rules
+  and any rule of yours that uses `sameOrg`, every org-scoped route answers 404
   (`unknown org`) and the org switcher is empty. That is what an app that uses Clerk without its organizations gets on
   this choice: a signed-in shell with nothing org-scoped, and no admins for SSSB's admin-addressed features to reach. A
   membership whose role is missing, or one the app does not know (`Restricted`, `viewer`), is read as `none`, no
