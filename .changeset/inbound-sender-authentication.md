@@ -8,7 +8,7 @@
 
 **Action.** required
 
-**What changed.** Security fix (GHSA-5p5j-5gj9-42q8). Inbound-email intake attributed a message to a member by the
+**What changed.** Inbound-email intake attributed a message to a member by the
 sender address it claimed: nothing checked the mail provider's SPF or DKIM results, and Mailgun's webhook signature
 proves only that Mailgun posted the message. `intakeInboundEmail` (`@sssb/kit/inbound-email/intake`) now takes a
 required `senderVerdict` (`SenderVerdict`, `@sssb/kit/core/inbound-email`): the domains of the DKIM signatures the

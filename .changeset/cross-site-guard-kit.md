@@ -8,7 +8,7 @@
 
 **Action.** required
 
-**What changed.** Security fix (GHSA-v68v-v74w-f9cr). A page on another origin of the same site, such as a sibling
+**What changed.** A page on another origin of the same site, such as a sibling
 subdomain, could make a signed-in person's browser send a `text/plain` POST, with no CORS preflight, that ran as them.
 The new `refuseCrossSite(request)` (`@sssb/kit/server-lib/cross-site`) answers 403 `{ error: 'cross-site' }` to a POST,
 PUT, PATCH or DELETE whose `Sec-Fetch-Site` is present and is neither `same-origin` nor `none`. It answers 415

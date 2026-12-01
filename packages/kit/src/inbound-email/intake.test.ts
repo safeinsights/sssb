@@ -396,7 +396,7 @@ describe('intakeInboundEmail', () => {
 })
 
 /**
- * Sender authentication (GHSA-5p5j-5gj9-42q8): a member is matched only when the From header names one plain address
+ * Sender authentication: a member is matched only when the From header names one plain address
  * and the provider verified a DKIM signature made by exactly its domain. Each case is a seed admin's own address, which
  * would open a docket if it were authenticated (the first case above), and each is filed 'unmatched' before the member
  * is looked up.

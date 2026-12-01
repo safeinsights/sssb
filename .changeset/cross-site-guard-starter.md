@@ -8,7 +8,7 @@
 
 **Action.** required
 
-**What changed.** Security fix (GHSA-v68v-v74w-f9cr). The starter's `withPortErrors` (`src/app/api/respond.ts`) now
+**What changed.** The starter's `withPortErrors` (`src/app/api/respond.ts`) now
 takes the request and runs `refuseCrossSite` first, every route passes its request to it, and `refuseNonJson` is gone.
 A workspace generated before this release has the old `withPortErrors`, which the conformance suite's
 `authz-mutations` check now fails on every mutating route.

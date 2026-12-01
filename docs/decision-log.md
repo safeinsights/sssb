@@ -9282,7 +9282,7 @@ the changesets as they were before #263; nothing of the hints is left in `packag
 
 ## Every cookie-authenticated mutation passes one cross-site guard (2026-12-01, `fix/cross-site-mutations`)
 
-Security advisory GHSA-v68v-v74w-f9cr, found by the baseline review of v0.10.1. `readJsonObject` parsed a body as JSON
+Found by the baseline review of v0.10.1. `readJsonObject` parsed a body as JSON
 whatever its `Content-Type`, `refuseNonJson` guarded only the sign-out, dev sign-in and accept-invite routes and two
 Simulator routes, and nothing read `Sec-Fetch-Site`. A page on a sibling subdomain (another product on a shared
 identity-provider instance) could send a `text/plain` POST, with no preflight and with Clerk's `SameSite=Lax`
@@ -9376,7 +9376,7 @@ another origin is signed out. Until now the setting was optional, with only a no
 
 ## Correction: the inbound sender was never authenticated, and now is by an aligned DKIM verdict (2026-12-01, `fix/inbound-sender-auth`)
 
-Security advisory GHSA-5p5j-5gj9-42q8, found by the baseline review of v0.10.1. A correction to the 2026-07-23 entry
+Found by the baseline review of v0.10.1. A correction to the 2026-07-23 entry
 "sender trust bottoms out at Mailgun's SPF/DKIM", which is left as written: no such check existed. The route passed
 `sender || from` to intake, intake passed it on as `ctx.fromEmail`, and the handlers matched it to an active member and
 acted as them. Nothing read a DKIM or SPF result, Mailgun's webhook signature proves only that Mailgun posted the
