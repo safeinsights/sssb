@@ -1,8 +1,10 @@
 import { sql, type Transaction } from 'kysely'
 import { keysetPage, parseDbKeysetCursor } from '@sssb/kit/db/keyset'
+import { provePersonEraser } from '@sssb/kit/db/person-eraser-proofs'
 import type { RlsProofSuite } from '@sssb/kit/db/rls-proofs'
 import type { DB } from '@sssb/kit/db/schema'
 import { runWithTenant } from '@sssb/kit/db/with-tenant'
+import { docketStampsEraser, docketWatchesEraser } from './migrations/1005_docket_stamps'
 
 /**
  * The APP's tenant-isolation proofs (the seam side of @sssb/kit/db/rls-proofs.ts, ADR-0004 + ADR-0012) —
@@ -14,16 +16,8 @@ import { runWithTenant } from '@sssb/kit/db/with-tenant'
  * assertions execute wherever that runner does — for the fixture, the pglite suite AND real Postgres
  * (@sssb/kit/adapters/real/db.contract.test.ts). Kept in lockstep with ./migrations.
  */
-export const appRlsProofs: RlsProofSuite = async ({
-    db,
-    appDb,
-    dbPort,
-    expect,
-    alphaTenantId,
-    demoTenantId,
-    alphaOrgId,
-    demoOrgId,
-}) => {
+export const appRlsProofs: RlsProofSuite = async (context) => {
+    const { db, appDb, dbPort, expect, alphaTenantId, demoTenantId, alphaOrgId, demoOrgId } = context
     // ---- dockets: tenant-only RLS (1001), single-org app scoping, SELECT/INSERT/UPDATE (no DELETE) ----
 
     await db
@@ -225,4 +219,43 @@ export const appRlsProofs: RlsProofSuite = async ({
     // (d) naming created_at explicitly is the same as leaving it out.
     const explicitWalk = await walkOrdered(2, 'created_at')
     expect(explicitWalk.map((r) => r.index).join(',')).toBe(defaultWalk.map((r) => r.index).join(','))
+
+    // ---- docket_stamps + docket_watches: append-only (1005), each with a generated person eraser ----
+    //
+    // Isolation and the append-only grant first, as for any app table; then each eraser, through the proof helper an
+    // app calls for its own (@sssb/kit/db/person-eraser-proofs).
+    for (const table of ['docket_stamps', 'docket_watches'] as const) {
+        const person =
+            table === 'docket_stamps'
+                ? { stamped_by: 'proof-user', stamper_email: 'proof@example.test', remark: 'r' }
+                : { watcher_id: 'proof-user', watcher_email: 'proof@example.test' }
+        await db
+            .insertInto(table)
+            .values([
+                { tenant_id: alphaTenantId, org_id: alphaOrgId, ...person },
+                { tenant_id: demoTenantId, org_id: demoOrgId, ...person },
+            ] as never)
+            .execute()
+        const seen = await runWithTenant(appDb, alphaTenantId, (trx) => trx.selectFrom(table).selectAll().execute())
+        expect(`${table} isolated: ${seen.every((r) => r.tenant_id === alphaTenantId) && seen.length > 0}`).toBe(
+            `${table} isolated: true`,
+        )
+        for (const statement of [sql`UPDATE ${sql.table(table)} SET org_id = org_id`, sql`DELETE FROM ${sql.table(table)}`]) {
+            let refused = false
+            try {
+                await appDb.transaction().execute(async (trx) => {
+                    await sql`SET LOCAL ROLE app_user`.execute(trx)
+                    await sql`SELECT set_config('app.current_tenant', ${alphaTenantId}, true)`.execute(trx)
+                    await statement.execute(trx)
+                })
+            } catch (error) {
+                refused = /permission denied/.test(String(error))
+            }
+            expect(`${table} append-only: ${refused}`).toBe(`${table} append-only: true`)
+        }
+    }
+    await provePersonEraser(context, docketStampsEraser, {
+        row: ({ orgId }) => ({ org_id: orgId, remark: 'stamped after review', remark_html: '<p>stamped</p>' }),
+    })
+    await provePersonEraser(context, docketWatchesEraser, { row: ({ orgId }) => ({ org_id: orgId }) })
 }
