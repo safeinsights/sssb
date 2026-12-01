@@ -36,7 +36,7 @@ const MAX_QUESTION_LENGTH = 2000
  * own session and persists nothing — see the framework's exemption map in @sssb/kit's authz/route-policy.ts.
  */
 export async function POST(request: Request): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         if (user.restricted) return Response.json({ error: 'forbidden' }, { status: 403 })
         // Sent on as typed (the gathering pass hash-matches a recorded conversation, so it is not rewritten).

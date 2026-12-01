@@ -6,6 +6,7 @@ import {
     LlmUnavailableError,
     NotFoundError,
 } from '@sssb/kit/ports/errors'
+import { refuseCrossSite } from '@sssb/kit/server-lib/cross-site'
 
 /**
  * Maps port errors to HTTP for route handlers. A rejected state-machine hop (InvalidTransitionError)
@@ -13,8 +14,23 @@ import {
  * (src/app/api/service/respond.ts) — so a product mutation that lost a lifecycle race (e.g. accepting
  * an already-decided escalation, or a PATCH that asks a ticket for a hop its machine forbids) reports
  * it identically.
+ *
+ * Runs the cross-site guard (`refuseCrossSite`) before anything else. A person's session is a cookie the browser sends
+ * by itself, and a page on a sibling subdomain can make it send a POST with that cookie and a `text/plain` body, which
+ * needs no preflight, so the request would run as the person. A cross-site or non-JSON mutation is refused (403 or
+ * 415) before `fn` runs. Every cookie-authenticated route gets that by calling withPortErrors with its request.
  */
-export async function withPortErrors(fn: () => Promise<Response>): Promise<Response> {
+export async function withPortErrors(request: Request, fn: () => Promise<Response>): Promise<Response> {
+    const refused = refuseCrossSite(request)
+    if (refused) return refused
+    return mapPortErrors(fn)
+}
+
+/**
+ * The error mapping of withPortErrors with no cross-site guard, for the machine wrappers (`withWebhookSecret`,
+ * `withMailgunSignature`, `withServiceCaller`): their callers send no cookie, and Mailgun posts a form.
+ */
+export async function mapPortErrors(fn: () => Promise<Response>): Promise<Response> {
     try {
         return await fn()
     } catch (error) {
@@ -87,17 +103,4 @@ export function isUuid(value: unknown): value is string {
 export function requireUuidParam(id: string): string {
     if (!isUuid(id)) throw new NotFoundError()
     return id
-}
-
-/**
- * The json-only guard of a POST another page must not be able to send: 415 `{ error: 'json-only' }` unless the request
- * says `content-type: application/json`, else null. The simulated-mode routes sign a browser in as anyone or change the
- * simulated world, and the sign-out route ends a session. A page on another origin can send a simple POST (text/plain
- * or a form, no preflight), to a developer's localhost, a hosted simulated demo, or from a sibling subdomain with the
- * session cookie. Asking for JSON makes such a browser request preflight, and the preflight fails because nothing here
- * sends `Access-Control-Allow-Origin`. In a simulated-mode route, call it right after the opening simulated-mode 404.
- */
-export function refuseNonJson(request: Request): Response | null {
-    if (request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) return null
-    return Response.json({ error: 'json-only' }, { status: 415 })
 }

@@ -13,8 +13,8 @@ import { readJsonObject, withPortErrors } from '../respond'
  * own prefs — authorize() with a self-only NotificationPref subject, on the read as on the write, and the
  * userId is always the session's, never client-supplied.
  */
-export async function GET(): Promise<Response> {
-    return withPortErrors(async () => {
+export async function GET(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         authorize(user, user.orgSlug, 'read', { type: 'NotificationPref', ownerId: user.id })
         const resolved = await resolveOrgContext(user)
@@ -26,7 +26,7 @@ export async function GET(): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         authorize(user, user.orgSlug, 'update', { type: 'NotificationPref', ownerId: user.id })
         const resolved = await resolveOrgContext(user)

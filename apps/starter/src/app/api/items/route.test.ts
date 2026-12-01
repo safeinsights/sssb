@@ -33,7 +33,13 @@ function user(overrides: Partial<AuthUser> = {}): AuthUser {
 const listRequest = (query = '') => new Request(`http://localhost/api/items${query}`)
 
 function post(body: string): Promise<Response> {
-    return POST(new Request('http://localhost/api/items', { method: 'POST', body }))
+    return POST(
+        new Request('http://localhost/api/items', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body,
+        }),
+    )
 }
 
 beforeEach(() => {

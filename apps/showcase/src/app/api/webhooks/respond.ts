@@ -1,12 +1,12 @@
 import { AuthRequiredError } from '@sssb/kit/ports/errors'
 import { forgetMailgunToken, verifyMailgunWebhook } from '@sssb/kit/service-auth/mailgun'
 import { verifyWebhookCaller } from '@sssb/kit/service-auth/webhook'
-import { withPortErrors } from '../respond'
+import { mapPortErrors } from '../respond'
 
 /**
  * Wraps an inbound-webhook route handler. Checks the shared webhook secret on the FIRST line — a
  * missing/wrong secret is an opaque 401 `{ error: 'unauthorized' }` — then runs the handler inside
- * withPortErrors, whose InvalidTransitionError → 409 mapping means a webhook redelivery racing a
+ * mapPortErrors, whose InvalidTransitionError → 409 mapping means a webhook redelivery racing a
  * state change surfaces as a 409, not a 500.
  *
  * Like /api/service/*, these routes ship in REAL builds; never add `export const runtime = 'edge'`
@@ -23,8 +23,8 @@ export function withWebhookSecret<P = Record<string, string>>(
             throw error
         }
         const params = (await context?.params) as P
-        // withPortErrors already maps InvalidTransitionError → the 409 body described above.
-        return withPortErrors(() => handler({ request, params }))
+        // mapPortErrors already maps InvalidTransitionError → the 409 body described above.
+        return mapPortErrors(() => handler({ request, params }))
     }
 }
 
@@ -43,7 +43,7 @@ export function withMailgunSignature(
     handler: (ctx: { form: FormData; request: Request }) => Promise<Response>,
 ): (request: Request) => Promise<Response> {
     return async (request) => {
-        return withPortErrors(async () => {
+        return mapPortErrors(async () => {
             let form: FormData
             try {
                 form = await request.formData()

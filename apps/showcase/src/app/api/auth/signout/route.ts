@@ -1,15 +1,13 @@
 import { auth } from '@sssb/kit/adapters/index'
-import { refuseNonJson, withPortErrors } from '../../respond'
+import { withPortErrors } from '../../respond'
 
 /**
- * Ends the session. JSON only (`refuseNonJson`): a plain form POST needs no preflight, so a page on a sibling
- * subdomain, which the browser sends the session cookie with, could otherwise sign a person out with no click. That
- * matters most on an identity-provider instance shared with another product, whose session it may also end.
+ * Ends the session. `withPortErrors` refuses a cross-site or non-JSON POST, so a page on a sibling subdomain, which the
+ * browser sends the session cookie with, cannot sign a person out with no click. That matters most on an
+ * identity-provider instance shared with another product, whose session it may also end.
  */
 export async function POST(request: Request): Promise<Response> {
-    const refused = refuseNonJson(request)
-    if (refused) return refused
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         await auth.signOut()
         return Response.json({ ok: true })
     })
