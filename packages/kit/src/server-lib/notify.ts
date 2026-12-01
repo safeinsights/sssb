@@ -232,7 +232,8 @@ function notifyModeFor(kind: string): JobNotify {
 
 /**
  * Notify a job's org admins that a user-facing job reached a terminal state; when the org has no active admin to
- * tell, the person who submitted the job (`requested_by`), while the auth port still gives them standing in the org.
+ * tell, the person who submitted the job (`requested_by`), while the auth port still lists them in the org (`getMember`
+ * is not null), whatever their role: under a fixed org source every requester is `none`.
  * An org without admins is what a fixed org source makes (everyone in one org with one role, and an empty members
  * list), and an org whose admins have all left. A job no person submitted (a scheduled run) then reaches no one, so a
  * routine kind there says `jobNotify` `never` to skip the lookup. Resolves the job's

@@ -303,6 +303,14 @@ describe('PATCH: the assignee must be a member of the active org', () => {
         expect(h.updateTicket).not.toHaveBeenCalled()
     })
 
+    test('400 for a member without standing (the role none), who may not read the ticket', async () => {
+        h.getMember.mockResolvedValue({ role: 'none', restricted: true })
+        const response = await patch({ assigneeUserId: 'person-none' })
+        expect(response.status).toBe(400)
+        expect(await response.json()).toEqual({ error: 'invalid-assignee' })
+        expect(h.updateTicket).not.toHaveBeenCalled()
+    })
+
     test('unassigning (null) asks no one', async () => {
         h.updateTicket.mockResolvedValue({ ...TICKET, assigneeUserId: null })
         h.ticketForOrg.mockResolvedValue({ ...TICKET, assigneeUserId: 'person-staff' })

@@ -109,28 +109,31 @@ export function personLocale(userId: string): Locale | undefined {
 
 /**
  * Resolve the person's membership for `activeOrgSlug`, falling back to their first membership when
- * the slug isn't (or is no longer) one they belong to. People always have ≥1 membership, so this
- * never returns undefined for a valid person.
+ * the slug isn't (or is no longer) one they belong to; undefined for a person with no membership at all.
  */
 function resolveMembership(person: SeedPerson, activeOrgSlug: string) {
-    const membership = person.memberships.find((m) => m.orgSlug === activeOrgSlug) ?? person.memberships[0]
-    if (!membership) throw new Error(`person ${person.id} has no memberships`)
-    return membership
+    return person.memberships.find((m) => m.orgSlug === activeOrgSlug) ?? person.memberships[0]
 }
 
+/**
+ * A person with no membership (a seed person, or one in the dynamic-people overlay, whose `memberships` is empty)
+ * signs in as the real adapter reads such an account (../real/auth.ts): the role `none`, in no org (''), which the
+ * ability layer refuses as an org id, so they have no org-scoped ability (safeinsights/sssb#332).
+ */
 function toUser(person: SeedPerson, activeOrgSlug: string): AuthUser {
     const override = readOverrides()[person.id] ?? {}
     const membership = resolveMembership(person, activeOrgSlug)
+    const role: Role = membership?.role ?? 'none'
     return {
         id: person.id,
         name: override.name ?? person.name,
         email: person.email,
-        role: membership.role,
+        role,
         locale: override.locale ?? person.locale,
         // Ambient site: a person's tenant is fixed, never the active org's business.
         tenantSlug: person.tenantSlug,
-        orgSlug: membership.orgSlug,
-        restricted: isRestricted(person.restricted, membership.role),
+        orgSlug: membership?.orgSlug ?? '',
+        restricted: isRestricted(person.restricted, role),
     }
 }
 
@@ -152,7 +155,7 @@ async function readSession(): Promise<{ person: SeedPerson; orgSlug: string } | 
         if (!person) return null
         const claimed = typeof payload['org'] === 'string' ? payload['org'] : undefined
         // A stale/foreign org claim must not stick — fall back to the first membership.
-        const orgSlug = resolveMembership(person, claimed ?? '').orgSlug
+        const orgSlug = resolveMembership(person, claimed ?? '')?.orgSlug ?? ''
         return { person, orgSlug }
     } catch {
         return null
@@ -182,7 +185,7 @@ export async function devSignIn(personId: string): Promise<void> {
     const person = findPerson(personId)
     if (!person) throw new ForbiddenError(`unknown person: ${personId}`)
     const remembered = readSimulatorState().people[`person:${personId}`]?.activeOrgSlug
-    const orgSlug = resolveMembership(person, remembered ?? '').orgSlug
+    const orgSlug = resolveMembership(person, remembered ?? '')?.orgSlug ?? ''
     await writeSession(person.id, orgSlug)
     await writeViewpointCookie(`person:${personId}`)
 }
@@ -343,8 +346,7 @@ export const fakeAuth: AuthPort = {
 /**
  * The simulated world's people as the auth settings see them (../configured-auth.ts): who is signed in and whether an
  * account exists, with no org or role in it. A person's seeded tenant is their tenant claim, so a world run in single
- * tenancy must seed its people in the configured tenant, as a deployment's accounts must not claim another. The
- * simulated sign-in resolves a membership, so a world run with a fixed org source still seeds each person one.
+ * tenancy must seed its people in the configured tenant, as a deployment's accounts must not claim another.
  */
 export const fakeIdentitySource: ProviderIdentitySource = {
     async current() {
