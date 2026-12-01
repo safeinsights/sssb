@@ -36,7 +36,9 @@ type AuditAction = FrameworkAuditAction | AppAuditAction
  *
  * One tenant-scoped INSERT through withTenant — RLS pins tenant_id, so an event can never be planted
  * into another tenant, and the table's SELECT/INSERT-only grant makes it append-only at the privilege
- * layer (a recorded event can never be rewritten or erased; proved in packages/kit/src/db/rls-proofs.ts).
+ * layer (`app_user` can never rewrite or erase a recorded event; proved in packages/kit/src/db/rls-proofs.ts). The
+ * one exception is erasing a person (`sssb_erase_person`, migration 0023): it replaces their id and addresses with a
+ * pseudonym, in the actor, the subject and the detail's string values, and changes nothing else.
  *
  * DELIBERATELY NON-ATOMIC with the mutation it records: this runs in its OWN transaction, strictly
  * after the mutation's commit. A rolled-back write therefore can never leave a phantom audit row
@@ -76,8 +78,9 @@ export interface AuditEventInput {
     /**
      * WHY it came out as it did, as a small JSON object: a refusal's code, how many rows a purge removed.
      * Omitted, the row records NULL. Never a secret, a token, a password or free-form personal data: the
-     * trail is append-only, so nobody can redact what lands here. See {@link AuditDetail} for the rules
-     * this call enforces before it writes.
+     * trail is append-only, and erasing a person replaces only string values equal to their id or one of their
+     * addresses, so anything else about them that lands here stays. See {@link AuditDetail} for the rules this call
+     * enforces before it writes.
      */
     detail?: AuditDetail | null
 }
@@ -236,7 +239,7 @@ function isTopLevelObject(value: unknown): value is object {
 
 function refuse(path: string, problem: string): never {
     throw new Error(
-        `SSSB: audit detail refused: ${path} ${problem}. An audit row can never be redacted, so record a ` +
+        `SSSB: audit detail refused: ${path} ${problem}. An audit row is never rewritten (erasing a person replaces only their id and addresses), so record a ` +
             'code or a count, never a secret or personal data (@sssb/kit/db/audit AuditDetail).',
     )
 }

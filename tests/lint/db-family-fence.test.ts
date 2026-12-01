@@ -52,6 +52,7 @@ const MIGRATIONS = [
     '0019_job_attempts',
     '0020_job_runner_ref',
     '0021_schedule_failures',
+    '0023_personal_data',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */
@@ -66,6 +67,10 @@ const POSTGRES_FAMILY: Readonly<Record<string, string>> = {
         ]),
     ),
     'db/rls-proofs.ts': "the framework's half of the family's isolation proofs",
+    'db/personal-data-proofs.ts': "the framework's half of the family's isolation proofs: its personal-data section",
+    'db/person-eraser.ts':
+        "a migration helper: writes an app table's person eraser, a Postgres SECURITY DEFINER function",
+    'db/person-eraser-proofs.ts': "the family's eraser proofs: reads pg_proc and calls the eraser as app_user",
     'db/rls-coverage.ts': "the family's coverage proof, reading pg_class, pg_policies and the grants",
     'db/owner-pass.ts': "the family's non-superuser owner proof: roles, databases and grants",
     'adapters/fake/pglite-dialect.ts': "the pglite transport's dialect: transaction control as raw statements",
