@@ -9342,3 +9342,31 @@ identity-provider instance) could send a `text/plain` POST, with no preflight an
   mutating routes (`auth/dev-signin`, `auth/org`, `auth/signout`, `items`). These tests run under
   `@vitest-environment node`: happy-dom's `Request` drops `Sec-*` headers, so under it the guard lets a cross-site
   request through (without the directive, the starter's `respond.test.ts` has three cases red).
+
+## A production server requires `CLERK_AUTHORIZED_PARTIES` (2026-12-01, `fix/cross-site-mutations`)
+
+Added beside the cross-site guard (the entry above), by the maintainer's decision. The guard refuses what a browser sends
+from another origin and passes a request with no `Sec-Fetch-Site`, which is what a machine sends: that is how webhook
+senders and service callers keep working. So a page on a sibling origin that shares the app's Clerk instance, and can
+get the signed-in person's session token from Clerk's Frontend API, could replay that token from a machine of its own,
+as a cookie, with a JSON body, and the guard would pass it. What refuses it is Clerk's `azp` check, which
+`CLERK_AUTHORIZED_PARTIES` turns on (`packages/kit/src/adapters/real/clerk-authorized-parties.ts`): a token minted for
+another origin is signed out. Until now the setting was optional, with only a notice from `sssb check-real-env`.
+
+- **Required where a server serves a build.** `authorizedPartiesRequired(nodeEnv)` is `NODE_ENV === 'production'`, the
+  signal SSSB already uses to tell a build from `next dev` (`packages/kit/src/adapters/dev-server.ts`): every
+  `next build` serves under it, the deployed server and a local `next start` alike, and Next inlines it into the server's
+  bundle. `assertRealEnv` lists the variable as missing, under the `auth-dev` row, so `sssb check-real-env` run with the
+  server's environment and `NODE_ENV=production` says so before a deploy and the registry refuses at boot; `withClerk` refuses to load with it
+  unset, for a server whose preflight was skipped. Under `next dev` and in the `dev:real` preflight (no `NODE_ENV` of a
+  build) it stays optional, and the notice now says a production build would refuse. A simulated build never reaches
+  either.
+    - Rejected: SssbApp's `production` prop as the signal. It is a property of the stack, not of the server, and a
+      staging deployment served on a sibling origin is as exposed as production.
+- **The required-env snapshot** (`packages/kit/release-snapshots/required-env.json`) is now derived under
+  `NODE_ENV=production` and lists the variable for both transports, with a `minor` changeset (Kind operator, Action
+  required).
+- **Proofs.** `adapters/real/index.test.ts`: unset under `NODE_ENV=production` is a `CutoverPendingError` naming
+  `CLERK_AUTHORIZED_PARTIES` and `auth-dev`; set, it passes; under `development` and `test` it passes, and the notice
+  says a production build refuses. `adapters/real/clerk-proxy.test.ts`: `withClerk` refuses to load with it unset under
+  `production`, passes it on when set, and loads without it under `development`.

@@ -1,7 +1,7 @@
 import { createPublicKey } from 'node:crypto'
 import { clerkMiddleware } from '@clerk/nextjs/server'
 import { NextRequest, type NextFetchEvent, type NextProxy } from 'next/server'
-import { clerkAuthorizedParties } from './clerk-authorized-parties'
+import { AUTHORIZED_PARTIES_UNSET, authorizedPartiesRequired, clerkAuthorizedParties } from './clerk-authorized-parties'
 
 /**
  * Real mode's half of `withAuthProxy` (../proxy.ts): the app's proxy run inside Clerk's `clerkMiddleware`, which the
@@ -27,7 +27,8 @@ import { clerkAuthorizedParties } from './clerk-authorized-parties'
  *   every session token locally.
  *
  * `CLERK_AUTHORIZED_PARTIES`, the app's own origins, is passed on as `authorizedParties` the same way (Clerk does not
- * read it from the environment either), and refused at once if it is malformed (./clerk-authorized-parties.ts). With
+ * read it from the environment either), and refused at once if it is malformed, or unset under NODE_ENV=production
+ * (./clerk-authorized-parties.ts). With
  * it, Clerk refuses a session token minted for any other origin, or naming none. This is the one place SSSB verifies a
  * Clerk session token: the auth adapter's `auth()` and `currentUser()` (./auth.ts) read what this middleware decided,
  * from the request headers it writes over any a client sent, and do not verify the token again.
@@ -37,6 +38,10 @@ export function withClerk(
 ): (request: NextRequest, event: NextFetchEvent) => Promise<Response | null | undefined | void> {
     const jwtKey = clerkJwtKey(process.env['CLERK_JWT_KEY'])
     const authorizedParties = clerkAuthorizedParties(process.env['CLERK_AUTHORIZED_PARTIES'])
+    // `process.env.NODE_ENV` as Next inlines it into the proxy's bundle: `production` in every build it serves.
+    if (authorizedParties === undefined && authorizedPartiesRequired(process.env.NODE_ENV)) {
+        throw new Error(AUTHORIZED_PARTIES_UNSET)
+    }
     // Clerk hands its handler the request it was given, which may be the copy: the app's proxy gets the original. What
     // the handler learns (whether the app's proxy listed the headers to forward) decides whether Authorization is put
     // back.

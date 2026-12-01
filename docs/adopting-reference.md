@@ -998,8 +998,7 @@ notification preferences are stored there.
 
 **Name the origins whose session tokens your app accepts: `CLERK_AUTHORIZED_PARTIES`.** Every Clerk session token
 carries the origin it was minted for (its `azp` claim: the `Origin` of the browser request that obtained it, per Clerk's
-session-token reference). Unset, your app accepts any token the instance signed, so a product sharing the instance,
-which holds its own users' tokens, could present them here. Set the server's `CLERK_AUTHORIZED_PARTIES` to your app's
+session-token reference). Unset, your app would accept any token the instance signed, so a product sharing the instance, which holds its own users' tokens, could present them here; so a production build (`NODE_ENV=production`, every server `next build` makes) refuses to start without it, naming cutover row `auth-dev`, and only `next dev` runs without it, with a notice from `sssb check-real-env`. Set the server's `CLERK_AUTHORIZED_PARTIES` to your app's
 own origins, comma-separated (`https://app.example.org,https://staging.example.org`), and Clerk's middleware signs out a
 request whose token names any other origin, or none. It does not change who can sign in: a user of the other product who
 signs in on your app gets a token for your origin. It is per environment, so it lives in the environment, beside
