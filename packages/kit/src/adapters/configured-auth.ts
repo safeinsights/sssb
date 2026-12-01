@@ -147,19 +147,26 @@ export function accountMethods(accounts: ProviderAccounts, settings: AuthSetting
 
         async removeFromOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<number> {
             if (fixed || orgSlugs.length === 0) return 0
+            // An unclaimed account is admitted only for a tenant this deployment serves: any tenant in a multi tenancy
+            // (the orgs passed are that tenant's), the configured one in a single tenancy.
             const unclaimedOrOurs = (claim: string | null | undefined) =>
-                claim === undefined || inTenant(tenantSlug, claim)
+                claim === undefined
+                    ? settings.tenancy.kind === 'multi' || tenantSlug === settings.tenancy.tenantSlug
+                    : inTenant(tenantSlug, claim)
             if (!(await accountIn(tenantSlug, userId, unclaimedOrOurs))) return 0
             return accounts.removeFromOrgs(userId, orgSlugs)
         },
 
         async deleteAccount(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<AccountDeletion> {
             if (!(await accountIn(tenantSlug, userId))) return 'absent'
+            // Under a fixed org source the tenant's orgs are not the provider's, so none of the account's provider orgs
+            // is ours: any membership there is another product's, and nothing SSSB wrote names one.
+            const ours = fixed ? [] : orgSlugs
             if (settings.accountErasure === 'delete') {
-                const elsewhere = (await accounts.orgsOf(userId)).some((slug) => !orgSlugs.includes(slug))
+                const elsewhere = (await accounts.orgsOf(userId)).some((slug) => !ours.includes(slug))
                 if (!elsewhere) return accounts.deleteAccount(userId)
             }
-            await accounts.clearAppData(userId, orgSlugs)
+            await accounts.clearAppData(userId, ours)
             return 'kept'
         },
     }

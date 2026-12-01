@@ -391,6 +391,15 @@ describe("the fake's erased person", () => {
         expect((await fakeAuth.listMembers('depot')).some((member) => member.id === 'fixture-crew')).toBe(false)
     })
 
+    it('deletes, under delete, a person who was first taken off the orgs outside the ones given', async () => {
+        vi.stubEnv('AUTH_ACCOUNT_ERASURE', 'delete')
+        const { fakeAuth } = await import('./fake/auth')
+        // fixture-hand is in depot and annex; once off annex, depot is all it holds.
+        expect(await fakeAuth.deleteAccount('harbor', 'fixture-hand', ['depot'])).toBe('kept')
+        await fakeAuth.removeFromOrgs('harbor', 'fixture-hand', ['annex'])
+        expect(await fakeAuth.deleteAccount('harbor', 'fixture-hand', ['depot'])).toBe('deleted')
+    })
+
     it('is a person with no team once kept and removed from every org, as Clerk reads one', async () => {
         const { devSignIn, fakeAuth } = await import('./fake/auth')
         await devSignIn('fixture-crew')
@@ -483,7 +492,36 @@ describe("Clerk's account records", () => {
         expect(clerk.calls).not.toContain('updateUserMetadata')
     })
 
-    it('treat a membership or invitation removed meanwhile as done', async () => {
+    it('treat an invitation revoked meanwhile as done', async () => {
+        const world = await import('./real/auth')
+        ;(clerk.invitations as ClerkInvitation[]).push({
+            id: 'orginv_gone',
+            organizationId: 'org_depot',
+            emailAddress: 'gone@example.test',
+            status: 'pending',
+            publicMetadata: {},
+        })
+        // Listed as pending, then revoked by a second run before this one reaches it.
+        const all = clerk.invitations as ClerkInvitation[]
+        const realFind = all.find.bind(all)
+        all.find = ((predicate: (i: ClerkInvitation) => boolean) => {
+            const found = realFind(predicate)
+            return found?.id === 'orginv_gone' ? undefined : found
+        }) as typeof all.find
+        expect(await world.realAuth.revokeInvites('gone@example.test', ['depot'])).toBe(0)
+    })
+
+    it("read every page of an account's orgs before deleting it", async () => {
+        vi.stubEnv('AUTH_ACCOUNT_ERASURE', 'delete')
+        const { realAuth } = await import('./real/auth')
+        for (let i = 0; i < 150; i += 1) clerk.members.set(`org_t${i}`, new Set(['fixture-crew']))
+        const slugs = Array.from({ length: 150 }, (_, i) => `t${i}`)
+        // The 150th org is past the first page: missing it would delete an account that is still a member there.
+        expect(await realAuth.deleteAccount('harbor', 'fixture-crew', ['depot', ...slugs.slice(0, 149)])).toBe('kept')
+        expect(await realAuth.deleteAccount('harbor', 'fixture-crew', ['depot', ...slugs])).toBe('deleted')
+    })
+
+    it('treat a membership removed meanwhile as done', async () => {
         const { realAuth } = await import('./real/auth')
         // A membership listed and then removed before the call reaches it (a second run of the same request).
         const members = clerk.members.get('org_depot')!
@@ -495,7 +533,7 @@ describe("Clerk's account records", () => {
 
 // ---- accountMethods alone: what only the settings decide ----
 
-function standIn(records: ProviderAccountRecord[]): ProviderAccounts & { calls: string[] } {
+function standIn(records: ProviderAccountRecord[], orgs: string[] = []): ProviderAccounts & { calls: string[] } {
     const calls: string[] = []
     return {
         calls,
@@ -509,9 +547,9 @@ function standIn(records: ProviderAccountRecord[]): ProviderAccounts & { calls: 
             calls.push('removeFromOrgs')
             return 2
         },
-        orgsOf: async () => [],
-        clearAppData: async () => {
-            calls.push('clearAppData')
+        orgsOf: async () => orgs,
+        clearAppData: async (_userId, orgSlugs) => {
+            calls.push(`clearAppData:${orgSlugs.join(',')}`)
         },
         deleteAccount: async () => {
             calls.push('deleteAccount')
@@ -573,7 +611,7 @@ describe('accountMethods', () => {
     it('keeps by default: clears what SSSB wrote, never deletes', async () => {
         const provider = standIn([CLAIMED])
         expect(await accountMethods(provider, settings({})).deleteAccount('harbor', 'u2', ['depot'])).toBe('kept')
-        expect(provider.calls).toEqual(['clearAppData'])
+        expect(provider.calls).toEqual(['clearAppData:depot'])
     })
 
     it('deletes only under delete, and only an account of the tenant', async () => {
@@ -642,6 +680,46 @@ describe('accountMethods', () => {
         expect(provider.calls).toEqual(['removeFromOrgs', 'deleteAccount'])
     })
 
+    it('in a single tenancy, takes an unclaimed account off no team of a tenant it does not serve', async () => {
+        const provider = standIn([SHARED])
+        const methods = accountMethods(provider, settings({ tenancy: { kind: 'single', tenantSlug: 'harbor' } }))
+        expect(await methods.removeFromOrgs('lakeside', 'u1', ['wharf'])).toBe(0)
+        expect(provider.calls).toEqual([])
+    })
+
+    it('under a fixed org source, counts every provider org as elsewhere, and clears nothing of the remembered team', async () => {
+        const provider = standIn([SHARED], ['main'])
+        const methods = accountMethods(
+            provider,
+            settings({
+                tenancy: { kind: 'single', tenantSlug: 'harbor' },
+                orgSource: { kind: 'fixed', homeOrgSlug: 'main', role: 'none' },
+                accountErasure: 'delete',
+            }),
+        )
+        // `main` is the tenant's home org in its own rows, and another product's org of the same slug in the provider.
+        expect(await methods.deleteAccount('harbor', 'u1', ['main'])).toBe('kept')
+        expect(provider.calls).toEqual(['clearAppData:'])
+        const alone = standIn([SHARED])
+        const deleting = accountMethods(
+            alone,
+            settings({
+                tenancy: { kind: 'single', tenantSlug: 'harbor' },
+                orgSource: { kind: 'fixed', homeOrgSlug: 'main', role: 'none' },
+                accountErasure: 'delete',
+            }),
+        )
+        expect(await deleting.deleteAccount('harbor', 'u1', ['main'])).toBe('deleted')
+    })
+
+    it('under delete, keeps an account in any org it was not given', async () => {
+        const provider = standIn([CLAIMED], ['depot', 'annex'])
+        const methods = accountMethods(provider, settings({ accountErasure: 'delete' }))
+        expect(await methods.deleteAccount('harbor', 'u2', ['depot'])).toBe('kept')
+        expect(await methods.deleteAccount('harbor', 'u2', ['depot', 'annex'])).toBe('deleted')
+        expect(provider.calls).toEqual(['clearAppData:depot', 'deleteAccount'])
+    })
+
     it('in a multi tenancy, removes an unclaimed account from the given orgs, never deletes it', async () => {
         const provider = standIn([SHARED])
         const methods = accountMethods(provider, settings({ accountErasure: 'delete' }))
@@ -661,7 +739,7 @@ describe('accountMethods', () => {
         )
         expect((await auth.findAccount('harbor', { id: 'u1' }))?.id).toBe('u1')
         expect(await auth.deleteAccount('harbor', 'u1', ['depot'])).toBe('kept')
-        expect(provider.calls).toEqual(['clearAppData'])
+        expect(provider.calls).toEqual(['clearAppData:depot'])
     })
 
     it('refuses an empty address, rather than matching every account with none', async () => {

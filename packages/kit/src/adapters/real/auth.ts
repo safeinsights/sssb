@@ -269,8 +269,16 @@ export const clerkAccounts: ProviderAccounts = {
             )
             for (const invitation of pending) {
                 if (invitation.emailAddress.toLowerCase() !== email) continue
-                await client.organizations.revokeOrganizationInvitation({ organizationId, invitationId: invitation.id })
-                revoked += 1
+                try {
+                    await client.organizations.revokeOrganizationInvitation({
+                        organizationId,
+                        invitationId: invitation.id,
+                    })
+                    revoked += 1
+                } catch (error) {
+                    // Gone meanwhile (a second run of the same request): nothing left to revoke.
+                    if (!(isClerkAPIResponseError(error) && error.status === 404)) throw error
+                }
             }
         }
         return revoked

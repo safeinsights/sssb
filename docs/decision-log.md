@@ -9312,3 +9312,12 @@ delete an account. Calls made in building it:
   is given, as it does the metadata key, and the boot check requires nothing more, so the required-environment
   snapshot is unchanged. The plan's first draft required it under a fixed org source; JP's decision that erasure is
   local by default made the safe value the default.
+- **After review, the provider account is deleted only when the tenant's teams are all it holds.** `deleteAccount` takes
+  the tenant's orgs; under `delete`, an account that is also a member of an org outside them (another tenant's, or
+  another product's on a shared instance) is kept, and the call answers `kept`. Under a fixed org source the tenant's
+  orgs are not the provider's, so any provider membership counts as elsewhere. `removeFromOrgs` also reaches an account
+  with no tenant claim on the tenant's own orgs (an invitee whose claim was never written), never one claiming another
+  tenant. Only verified addresses count, since Clerk lets a person add an address to their own account unproven.
+  Both rest on an org slug naming one tenant's org on the instance, which migration 0018's insert policy keeps for
+  orgs the app creates; orgs an operator writes as the owner, as the seeder does, are theirs to keep apart. Rejected:
+  deleting regardless, which takes the person out of every other org on the instance.
