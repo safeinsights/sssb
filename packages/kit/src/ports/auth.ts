@@ -89,6 +89,26 @@ export interface AuthRefusal {
 }
 
 /**
+ * An account as a personal-data request needs it: who it is, and every address it holds, so a request can find what
+ * those addresses name (an invitation, an inbound email) as well as what its id names. Addresses are lower-cased.
+ */
+export interface Account {
+    id: string
+    name: string | null
+    emails: string[]
+}
+
+/** How to find an account: by its id, or by any address it holds (matched case-insensitively). */
+export type AccountLookup = { id: string } | { email: string }
+
+/**
+ * What `deleteAccount` did: `deleted`, the identity provider's account is gone; `kept`, the deployment keeps provider
+ * accounts (`AUTH_ACCOUNT_ERASURE=keep`, the default), so only what SSSB wrote to it for this app was removed; `absent`,
+ * there is no such account in this tenant (never was, already deleted, or it belongs to another tenant).
+ */
+export type AccountDeletion = 'deleted' | 'kept' | 'absent'
+
+/**
  * Server-side auth port (ADR-0003). Sized to what the app needs — never to Clerk's API.
  * The custom Mantine auth UI is the ONLY auth UI; both adapters sit behind it.
  */
@@ -128,4 +148,37 @@ export interface AuthPort {
      * page reads it to say why, and to offer an explicit sign-out (`@sssb/kit/components/auth/account-refused`).
      */
     refusal?(): Promise<AuthRefusal | null>
+
+    // ---- Personal-data requests (ADR-0016) ----
+    // The call site is the framework's personal-data service (`@sssb/kit/server-lib/personal-data`), which erases or
+    // exports a person. None of these authorizes anything: the route that starts a request decides whether it may.
+    // Each is confined to the tenant it is given, as a session is (./../adapters/configured-auth.ts): an account whose
+    // tenant claim names another tenant does not exist for it. The tenant is a parameter, not the session's, because a
+    // request is resumed by the scheduled tick, where there is no session.
+
+    /**
+     * The account, by id or by any of its addresses, or null when this tenant has none. A banned account is found: it
+     * still has data to erase. When two accounts hold the address (a provider that allows it), neither is returned,
+     * and the call throws, since erasing the wrong one cannot be undone.
+     */
+    findAccount(tenantSlug: string, lookup: AccountLookup): Promise<Account | null>
+    /**
+     * Revokes every pending invitation to `email` in each of `orgSlugs` (the tenant's orgs: the caller reads them from
+     * its own `organizations` rows, so the revocation never leaves the tenant), reading every page of each org's
+     * invitations. Matches the address case-insensitively; an org the provider does not have is skipped. Returns how
+     * many it revoked. Under a fixed org source there are no invitations: 0.
+     */
+    revokeInvites(email: string, orgSlugs: readonly string[]): Promise<number>
+    /**
+     * Removes the account from each of `orgSlugs` it belongs to, and returns how many. A person kept by the provider
+     * (`AUTH_ACCOUNT_ERASURE=keep`) then has no team of this tenant left. 0 for an account this tenant does not have,
+     * and under a fixed org source, where membership is implicit.
+     */
+    removeFromOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<number>
+    /**
+     * The provider's half of an erasure, run last. Under `AUTH_ACCOUNT_ERASURE=delete` it deletes the account; under
+     * `keep` (the default, safe on a provider instance shared with another product) it leaves the account and removes
+     * only what SSSB wrote to it for this app. Idempotent: a second call answers `absent` or `kept`.
+     */
+    deleteAccount(tenantSlug: string, userId: string): Promise<AccountDeletion>
 }

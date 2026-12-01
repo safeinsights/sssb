@@ -1,0 +1,507 @@
+import { people } from '@sssb/app-config/seed'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { makeTestTmpDir } from '../testing/tmp-dir'
+import type { AuthPort } from '../ports/auth'
+import type { AuthSettings } from './auth-tenancy'
+import { accountMethods, type ProviderAccountRecord, type ProviderAccounts } from './configured-auth'
+
+/**
+ * The auth port's personal-data methods (ADR-0016), held to ONE table of assertions over both adapters: the simulated
+ * world's fake, and Clerk's adapter with Clerk's server SDK replaced by an in-memory instance seeded with the same
+ * people. Then `accountMethods` alone, over a stand-in provider, for what only the settings decide (a single tenancy,
+ * a fixed org source, two accounts on one address). Clerk's half is AUTHORED — CUTOVER (`auth-erasure`): it pins what
+ * the adapter asks Clerk for, never what a real instance answers.
+ */
+
+// ---- An in-memory Clerk instance, seeded from the fixture's people ----
+
+interface ClerkUserRow {
+    id: string
+    fullName: string | null
+    emailAddresses: { emailAddress: string }[]
+    publicMetadata: Record<string, unknown>
+    unsafeMetadata: Record<string, unknown>
+    banned: boolean
+}
+interface ClerkInvitation {
+    id: string
+    organizationId: string
+    emailAddress: string
+    status: 'pending' | 'revoked' | 'accepted'
+    publicMetadata: Record<string, unknown>
+}
+
+const clerk = vi.hoisted(() => ({
+    NotFound: class extends Error {
+        readonly status = 404
+        readonly clerkError = true
+    },
+    users: new Map<string, unknown>(),
+    // organizationId -> member user ids
+    members: new Map<string, Set<string>>(),
+    invitations: [] as unknown[],
+    calls: [] as string[],
+}))
+
+vi.mock('@clerk/nextjs/errors', () => ({
+    isClerkAPIResponseError: (error: unknown) =>
+        typeof error === 'object' && error !== null && (error as { clerkError?: boolean }).clerkError === true,
+}))
+
+vi.mock('@clerk/nextjs/server', () => {
+    const paged = <T,>(rows: T[], { limit = 10, offset = 0 }: { limit?: number; offset?: number }) => ({
+        data: rows.slice(offset, offset + limit),
+        totalCount: rows.length,
+    })
+    const orgId = (slug: string) => `org_${slug}`
+    const knownOrgs = () => new Set(clerk.members.keys())
+    return {
+        auth: async () => ({ userId: null, sessionId: null }),
+        currentUser: async () => null,
+        clerkClient: async () => ({
+            organizations: {
+                getOrganization: async ({ slug }: { slug: string }) => {
+                    if (!knownOrgs().has(orgId(slug))) throw new clerk.NotFound(`no org ${slug}`)
+                    return { id: orgId(slug) }
+                },
+                getOrganizationInvitationList: async (params: {
+                    organizationId: string
+                    status?: string[]
+                    limit?: number
+                    offset?: number
+                }) => {
+                    clerk.calls.push('getOrganizationInvitationList')
+                    const rows = (clerk.invitations as ClerkInvitation[]).filter(
+                        (i) => i.organizationId === params.organizationId && (params.status ?? []).includes(i.status),
+                    )
+                    return paged(rows, params)
+                },
+                revokeOrganizationInvitation: async ({
+                    organizationId,
+                    invitationId,
+                }: {
+                    organizationId: string
+                    invitationId: string
+                }) => {
+                    clerk.calls.push('revokeOrganizationInvitation')
+                    const invitation = (clerk.invitations as ClerkInvitation[]).find(
+                        (i) => i.id === invitationId && i.organizationId === organizationId,
+                    )
+                    if (!invitation) throw new clerk.NotFound('no invitation')
+                    invitation.status = 'revoked'
+                    return invitation
+                },
+                getOrganizationMembershipList: async (params: { organizationId: string; userId?: string[] }) => {
+                    const ids = [...(clerk.members.get(params.organizationId) ?? [])].filter(
+                        (id) => !params.userId || params.userId.includes(id),
+                    )
+                    return {
+                        data: ids.map((id) => ({ publicUserData: { userId: id }, publicMetadata: { role: 'member' } })),
+                        totalCount: ids.length,
+                    }
+                },
+                deleteOrganizationMembership: async ({
+                    organizationId,
+                    userId,
+                }: {
+                    organizationId: string
+                    userId: string
+                }) => {
+                    clerk.calls.push('deleteOrganizationMembership')
+                    if (!clerk.members.get(organizationId)?.delete(userId)) throw new clerk.NotFound('no membership')
+                    return {}
+                },
+                createOrganizationInvitation: async (params: {
+                    organizationId: string
+                    emailAddress: string
+                    publicMetadata: Record<string, unknown>
+                }) => {
+                    const row: ClerkInvitation = {
+                        id: `orginv_${clerk.invitations.length + 1}`,
+                        organizationId: params.organizationId,
+                        emailAddress: params.emailAddress,
+                        status: 'pending',
+                        publicMetadata: params.publicMetadata,
+                    }
+                    clerk.invitations.push(row)
+                    return { ...row, url: null }
+                },
+            },
+            users: {
+                getUser: async (userId: string) => {
+                    const user = clerk.users.get(userId)
+                    if (!user) throw new clerk.NotFound(`no user ${userId}`)
+                    return user
+                },
+                getUserList: async (params: { emailAddress?: string[]; limit?: number; offset?: number }) => {
+                    // Clerk matches an address case-insensitively, on any address the account holds.
+                    const wanted = (params.emailAddress ?? []).map((email) => email.toLowerCase())
+                    const rows = ([...clerk.users.values()] as ClerkUserRow[]).filter((user) =>
+                        user.emailAddresses.some((address) => wanted.includes(address.emailAddress.toLowerCase())),
+                    )
+                    return paged(rows, params)
+                },
+                updateUserMetadata: async (
+                    userId: string,
+                    update: { unsafeMetadata?: Record<string, unknown>; publicMetadata?: Record<string, unknown> },
+                ) => {
+                    clerk.calls.push('updateUserMetadata')
+                    const user = clerk.users.get(userId) as ClerkUserRow | undefined
+                    if (!user) throw new clerk.NotFound(`no user ${userId}`)
+                    // Clerk merges, and a null value removes the key.
+                    for (const [key, value] of Object.entries(update.unsafeMetadata ?? {})) {
+                        if (value === null) delete user.unsafeMetadata[key]
+                        else user.unsafeMetadata[key] = value
+                    }
+                    return user
+                },
+                deleteUser: async (userId: string) => {
+                    clerk.calls.push('deleteUser')
+                    if (!clerk.users.delete(userId)) throw new clerk.NotFound(`no user ${userId}`)
+                    for (const members of clerk.members.values()) members.delete(userId)
+                    return {}
+                },
+            },
+        }),
+    }
+})
+
+const cookieStore = new Map<string, { value: string }>()
+vi.mock('next/headers', () => ({
+    cookies: async () => ({
+        get: (name: string) => cookieStore.get(name),
+        set: (name: string, value: string) => cookieStore.set(name, { value }),
+        delete: (name: string) => cookieStore.delete(name),
+    }),
+}))
+
+function seedClerk(): void {
+    clerk.users.clear()
+    clerk.members.clear()
+    clerk.invitations.length = 0
+    clerk.calls.length = 0
+    for (const person of people) {
+        const row: ClerkUserRow = {
+            id: person.id,
+            fullName: person.name,
+            emailAddresses: [{ emailAddress: person.email }],
+            publicMetadata: { tenantSlug: person.tenantSlug },
+            unsafeMetadata: { currentOrgSlug: person.memberships[0]?.orgSlug },
+            banned: false,
+        }
+        clerk.users.set(person.id, row)
+        for (const membership of person.memberships) {
+            const id = `org_${membership.orgSlug}`
+            if (!clerk.members.has(id)) clerk.members.set(id, new Set())
+            clerk.members.get(id)!.add(person.id)
+        }
+    }
+}
+
+// ---- The two adapters, each with what the table needs from its world ----
+
+interface World {
+    port: AuthPort
+    /** Record a pending invitation, as the provider would hold one. */
+    invite(email: string, orgSlug: string): Promise<void>
+    /** The pending invitations' addresses in one org. */
+    pendingIn(orgSlug: string): Promise<string[]>
+}
+
+const ADAPTERS: [string, () => Promise<World>][] = [
+    [
+        'the fake',
+        async () => {
+            const { fakeAuth, readInvites } = await import('./fake/auth')
+            return {
+                port: fakeAuth,
+                async invite(email, orgSlug) {
+                    await fakeAuth.createInvite({ email, orgSlug, role: 'member', acceptPageUrl: 'http://h/a' })
+                },
+                async pendingIn(orgSlug) {
+                    return readInvites()
+                        .filter((invite) => invite.orgSlug === orgSlug)
+                        .map((invite) => invite.email)
+                },
+            }
+        },
+    ],
+    [
+        'Clerk',
+        async () => {
+            const { realAuth } = await import('./real/auth')
+            return {
+                port: realAuth,
+                async invite(email, orgSlug) {
+                    ;(clerk.invitations as ClerkInvitation[]).push({
+                        id: `orginv_${clerk.invitations.length + 1}`,
+                        organizationId: `org_${orgSlug}`,
+                        emailAddress: email,
+                        status: 'pending',
+                        publicMetadata: { role: 'member' },
+                    })
+                },
+                async pendingIn(orgSlug) {
+                    return (clerk.invitations as ClerkInvitation[])
+                        .filter((i) => i.organizationId === `org_${orgSlug}` && i.status === 'pending')
+                        .map((i) => i.emailAddress)
+                },
+            }
+        },
+    ],
+]
+
+const HARBOR_ORGS = ['depot', 'annex', 'steward']
+
+beforeEach(() => {
+    // A world of its own per test: the fake's erasure overlay and invitations live under the data directory.
+    vi.stubEnv('APP_DATA_DIR', makeTestTmpDir('account-methods-'))
+    // What Clerk's adapter requires before it calls Clerk outside next dev (./real/clerk-keyless.ts).
+    vi.stubEnv('CLERK_SECRET_KEY', 'sk_test_1')
+    cookieStore.clear()
+    seedClerk()
+})
+afterEach(() => {
+    vi.unstubAllEnvs()
+})
+
+describe.each(ADAPTERS)('the personal-data methods of %s', (_name, make) => {
+    it('finds an account by id, with every address lower-cased', async () => {
+        const { port } = await make()
+        const account = await port.findAccount('harbor', { id: 'fixture-hand' })
+        expect(account).toEqual({ id: 'fixture-hand', name: expect.any(String), emails: ['bo.deckhand@example.test'] })
+    })
+
+    it('finds an account by any address, case-insensitively', async () => {
+        const { port } = await make()
+        expect((await port.findAccount('harbor', { email: '  BO.Deckhand@Example.TEST ' }))?.id).toBe('fixture-hand')
+    })
+
+    it("does not find another tenant's account, by id or by address", async () => {
+        const { port } = await make()
+        expect(await port.findAccount('harbor', { id: 'fixture-limited' })).toBeNull()
+        expect(await port.findAccount('harbor', { email: 'eli.landsman@example.test' })).toBeNull()
+        expect(await port.findAccount('lakeside', { id: 'fixture-limited' })).not.toBeNull()
+    })
+
+    it('answers null for an unknown id or address, and for no tenant at all', async () => {
+        const { port } = await make()
+        expect(await port.findAccount('harbor', { id: 'nobody' })).toBeNull()
+        expect(await port.findAccount('harbor', { email: 'nobody@example.test' })).toBeNull()
+        expect(await port.findAccount('', { id: 'fixture-hand' })).toBeNull()
+    })
+
+    it("revokes every pending invitation to the address in the tenant's orgs, past one page", async () => {
+        const world = await make()
+        // 250 to the address in one org: three pages at the adapter's page size of 100.
+        for (let i = 0; i < 250; i += 1) await world.invite(i % 2 ? 'Gone@Example.test' : 'gone@example.test', 'depot')
+        await world.invite('gone@example.test', 'annex')
+        await world.invite('stays@example.test', 'depot')
+        // Another tenant's org is not in the list the caller passes, so its invitation stays.
+        await world.invite('gone@example.test', 'wharf')
+
+        expect(await world.port.revokeInvites('GONE@example.test', HARBOR_ORGS)).toBe(251)
+        expect(await world.pendingIn('depot')).toEqual(['stays@example.test'])
+        expect(await world.pendingIn('annex')).toEqual([])
+        expect(await world.pendingIn('wharf')).toEqual(['gone@example.test'])
+        // Again: nothing left to revoke.
+        expect(await world.port.revokeInvites('gone@example.test', HARBOR_ORGS)).toBe(0)
+    }, 30_000)
+
+    it('skips an org the provider does not have', async () => {
+        const world = await make()
+        await world.invite('gone@example.test', 'depot')
+        expect(await world.port.revokeInvites('gone@example.test', ['no-such-org', 'depot'])).toBe(1)
+    })
+
+    it("removes the account from the tenant's orgs it belongs to, once", async () => {
+        const { port } = await make()
+        expect(await port.getMember('depot', 'fixture-hand')).not.toBeNull()
+        expect(await port.removeFromOrgs('harbor', 'fixture-hand', HARBOR_ORGS)).toBe(2)
+        expect(await port.getMember('depot', 'fixture-hand')).toBeNull()
+        expect(await port.getMember('annex', 'fixture-hand')).toBeNull()
+        expect(await port.removeFromOrgs('harbor', 'fixture-hand', HARBOR_ORGS)).toBe(0)
+        // Nobody else lost a membership.
+        expect(await port.getMember('depot', 'fixture-lead')).not.toBeNull()
+    })
+
+    it("removes nobody from an org through another tenant's call", async () => {
+        const { port } = await make()
+        expect(await port.removeFromOrgs('lakeside', 'fixture-hand', HARBOR_ORGS)).toBe(0)
+        expect(await port.getMember('depot', 'fixture-hand')).not.toBeNull()
+    })
+
+    it('keeps the account by default, and says so', async () => {
+        const { port } = await make()
+        expect(await port.deleteAccount('harbor', 'fixture-crew')).toBe('kept')
+        expect(await port.findAccount('harbor', { id: 'fixture-crew' })).not.toBeNull()
+        expect(await port.deleteAccount('harbor', 'nobody')).toBe('absent')
+    })
+
+    it('deletes the account under AUTH_ACCOUNT_ERASURE=delete, idempotently', async () => {
+        vi.stubEnv('AUTH_ACCOUNT_ERASURE', 'delete')
+        const { port } = await make()
+        expect(await port.deleteAccount('harbor', 'fixture-crew')).toBe('deleted')
+        expect(await port.findAccount('harbor', { id: 'fixture-crew' })).toBeNull()
+        expect(await port.findAccount('harbor', { email: 'cy.rigger@example.test' })).toBeNull()
+        expect(await port.getMember('depot', 'fixture-crew')).toBeNull()
+        expect(await port.deleteAccount('harbor', 'fixture-crew')).toBe('absent')
+        // Nobody else was deleted.
+        expect(await port.findAccount('harbor', { id: 'fixture-hand' })).not.toBeNull()
+    })
+
+    it("never deletes another tenant's account", async () => {
+        vi.stubEnv('AUTH_ACCOUNT_ERASURE', 'delete')
+        const { port } = await make()
+        expect(await port.deleteAccount('harbor', 'fixture-limited')).toBe('absent')
+        expect(await port.findAccount('lakeside', { id: 'fixture-limited' })).not.toBeNull()
+    })
+})
+
+describe("the fake's erased person", () => {
+    it('is signed out and gone from every list once deleted', async () => {
+        vi.stubEnv('AUTH_ACCOUNT_ERASURE', 'delete')
+        const { devSignIn, fakeAuth, listAllPeople } = await import('./fake/auth')
+        await devSignIn('fixture-crew')
+        expect((await fakeAuth.getCurrentUser())?.id).toBe('fixture-crew')
+        await fakeAuth.deleteAccount('harbor', 'fixture-crew')
+        expect(await fakeAuth.getCurrentUser()).toBeNull()
+        expect(listAllPeople().some((person) => person.id === 'fixture-crew')).toBe(false)
+        expect((await fakeAuth.listMembers('depot')).some((member) => member.id === 'fixture-crew')).toBe(false)
+    })
+
+    it('is a person with no team once kept and removed from every org, as Clerk reads one', async () => {
+        const { devSignIn, fakeAuth } = await import('./fake/auth')
+        await devSignIn('fixture-crew')
+        await fakeAuth.removeFromOrgs('harbor', 'fixture-crew', HARBOR_ORGS)
+        const user = await fakeAuth.getCurrentUser()
+        expect(user).toMatchObject({ id: 'fixture-crew', orgSlug: '', role: 'guest' })
+        expect(await fakeAuth.listMyOrgs()).toEqual([])
+    })
+})
+
+describe("Clerk's kept account", () => {
+    it('loses only the remembered team SSSB wrote, never its name or metadata', async () => {
+        const { realAuth } = await import('./real/auth')
+        const before = structuredClone(clerk.users.get('fixture-crew')) as ClerkUserRow
+        expect(await realAuth.deleteAccount('harbor', 'fixture-crew')).toBe('kept')
+        const after = clerk.users.get('fixture-crew') as ClerkUserRow
+        expect(after.unsafeMetadata).toEqual({})
+        expect(after.publicMetadata).toEqual(before.publicMetadata)
+        expect(after.fullName).toBe(before.fullName)
+        expect(clerk.calls).not.toContain('deleteUser')
+    })
+})
+
+// ---- accountMethods alone: what only the settings decide ----
+
+function standIn(records: ProviderAccountRecord[]): ProviderAccounts & { calls: string[] } {
+    const calls: string[] = []
+    return {
+        calls,
+        byId: async (id) => records.find((r) => r.id === id) ?? null,
+        byEmail: async (email) => records.filter((r) => r.emails.some((e) => e.toLowerCase() === email)),
+        revokeInvites: async () => {
+            calls.push('revokeInvites')
+            return 3
+        },
+        removeFromOrgs: async () => {
+            calls.push('removeFromOrgs')
+            return 2
+        },
+        clearAppData: async () => {
+            calls.push('clearAppData')
+        },
+        deleteAccount: async () => {
+            calls.push('deleteAccount')
+            return 'deleted'
+        },
+    }
+}
+
+const settings = (over: Partial<AuthSettings>): AuthSettings => ({
+    tenancy: { kind: 'multi' },
+    orgSource: { kind: 'provider' },
+    tenantMetadataKey: 'tenantSlug',
+    accountErasure: 'keep',
+    ...over,
+})
+
+const SHARED: ProviderAccountRecord = { id: 'u1', name: 'U', emails: ['U@Example.test'], tenantClaim: undefined }
+const CLAIMED: ProviderAccountRecord = { id: 'u2', name: 'V', emails: ['v@example.test'], tenantClaim: 'harbor' }
+const OTHER: ProviderAccountRecord = { id: 'u3', name: 'W', emails: ['w@example.test'], tenantClaim: 'lakeside' }
+
+describe('accountMethods', () => {
+    it('in a multi tenancy, places an account with no claim in no tenant', async () => {
+        const methods = accountMethods(standIn([SHARED, CLAIMED]), settings({}))
+        expect(await methods.findAccount('harbor', { id: 'u1' })).toBeNull()
+        expect(await methods.findAccount('harbor', { id: 'u2' })).not.toBeNull()
+    })
+
+    it("in a single tenancy, admits no claim or the tenant's own, and only for the configured tenant", async () => {
+        const methods = accountMethods(
+            standIn([SHARED, CLAIMED, OTHER]),
+            settings({ tenancy: { kind: 'single', tenantSlug: 'harbor' } }),
+        )
+        expect(await methods.findAccount('harbor', { id: 'u1' })).toEqual({ id: 'u1', name: 'U', emails: ['u@example.test'] })
+        expect(await methods.findAccount('harbor', { id: 'u2' })).not.toBeNull()
+        expect(await methods.findAccount('harbor', { id: 'u3' })).toBeNull()
+        // A call for any other tenant finds nothing, even an account with no claim.
+        expect(await methods.findAccount('lakeside', { id: 'u1' })).toBeNull()
+        expect(await methods.findAccount('lakeside', { id: 'u3' })).toBeNull()
+    })
+
+    it('under a fixed org source, revokes and removes nothing, and never asks the provider to', async () => {
+        const provider = standIn([SHARED])
+        const methods = accountMethods(
+            provider,
+            settings({
+                tenancy: { kind: 'single', tenantSlug: 'harbor' },
+                orgSource: { kind: 'fixed', homeOrgSlug: 'depot', role: 'none' },
+            }),
+        )
+        expect(await methods.revokeInvites('u@example.test', ['depot'])).toBe(0)
+        expect(await methods.removeFromOrgs('harbor', 'u1', ['depot'])).toBe(0)
+        expect(provider.calls).toEqual([])
+    })
+
+    it('keeps by default: clears what SSSB wrote, never deletes', async () => {
+        const provider = standIn([CLAIMED])
+        expect(await accountMethods(provider, settings({})).deleteAccount('harbor', 'u2')).toBe('kept')
+        expect(provider.calls).toEqual(['clearAppData'])
+    })
+
+    it('deletes only under delete, and only an account of the tenant', async () => {
+        const provider = standIn([CLAIMED, OTHER])
+        const methods = accountMethods(provider, settings({ accountErasure: 'delete' }))
+        expect(await methods.deleteAccount('harbor', 'u3')).toBe('absent')
+        expect(provider.calls).toEqual([])
+        expect(await methods.deleteAccount('harbor', 'u2')).toBe('deleted')
+        expect(provider.calls).toEqual(['deleteAccount'])
+    })
+
+    it('refuses to choose between two accounts of the tenant on one address', async () => {
+        const twin: ProviderAccountRecord = { ...CLAIMED, id: 'u4' }
+        const methods = accountMethods(standIn([CLAIMED, twin]), settings({}))
+        await expect(methods.findAccount('harbor', { email: 'v@example.test' })).rejects.toThrow(/more than one account/)
+    })
+
+    it("does not count another tenant's holder of the address as a second account", async () => {
+        const elsewhere: ProviderAccountRecord = { ...OTHER, emails: ['v@example.test'] }
+        const methods = accountMethods(standIn([CLAIMED, elsewhere]), settings({}))
+        expect((await methods.findAccount('harbor', { email: 'v@example.test' }))?.id).toBe('u2')
+    })
+
+    it('trusts no provider filter: an account that does not hold the address is not it', async () => {
+        const provider = standIn([CLAIMED])
+        provider.byEmail = async () => [CLAIMED]
+        const methods = accountMethods(provider, settings({}))
+        expect(await methods.findAccount('harbor', { email: 'someone-else@example.test' })).toBeNull()
+    })
+
+    it('refuses an empty address, rather than matching every account with none', async () => {
+        const methods = accountMethods(standIn([CLAIMED]), settings({}))
+        await expect(methods.findAccount('harbor', { email: '  ' })).rejects.toThrow(/address is required/)
+        await expect(methods.revokeInvites('', ['depot'])).rejects.toThrow(/address is required/)
+    })
+})

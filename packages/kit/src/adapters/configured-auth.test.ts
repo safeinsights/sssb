@@ -67,8 +67,23 @@ function setup(
                 ? { tenantClaim: accounts[userId], name: `Name ${userId}`, email: `${userId}@example.test` }
                 : null,
         ),
+        // The personal-data methods have their own tests (./account-methods.test.ts).
+        accounts: {
+            byId: vi.fn(async () => null),
+            byEmail: vi.fn(async () => []),
+            revokeInvites: vi.fn(async () => 0),
+            removeFromOrgs: vi.fn(async () => 0),
+            clearAppData: vi.fn(async () => {}),
+            deleteAccount: vi.fn(async () => 'absent' as const),
+        },
     }
-    const auth = configuredAuth(base, { ...settings, tenantMetadataKey: 'tenantSlug' }, source, STAFF_ORG, orgName)
+    const auth = configuredAuth(
+        base,
+        { ...settings, tenantMetadataKey: 'tenantSlug', accountErasure: 'keep' },
+        source,
+        STAFF_ORG,
+        orgName,
+    )
     return { auth, base, source }
 }
 

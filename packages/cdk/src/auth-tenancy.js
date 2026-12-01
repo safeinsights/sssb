@@ -15,6 +15,12 @@
  *   every user it signs in is placed in `homeOrgSlug` with `defaultRole` (`'none'` when left out, or `'restricted'`).
  *   On a provider instance shared with another product, that product's users all sign in.
  *
+ * And one setting of its own:
+ * - `accountErasure`, what an erasure does to the identity provider's account (ADR-0016): `'keep'` (the default) leaves
+ *   it, and removes only this app's footprint (its teams, invitations and remembered team); `'delete'` deletes it, for
+ *   an app that owns its provider instance. Never `'delete'` on an instance shared with another product: the person
+ *   would lose their account there too.
+ *
  * Validated here, at synth, so a deployment never ships a setting the framework would refuse at boot: an unknown key or
  * choice, a slug that is not one, a choice without its slug, a slug or role its choice does not use, or a default role
  * outside the safe set. One check is the framework's alone, at boot: a fixed home org that is the app's staff org with
@@ -23,8 +29,9 @@
 export const AUTH_TENANCY_CHOICES = ['multi', 'single']
 export const AUTH_ORG_SOURCE_CHOICES = ['provider', 'fixed']
 export const FIXED_ORG_ROLES = ['none', 'restricted']
+export const AUTH_ACCOUNT_ERASURE_CHOICES = ['keep', 'delete']
 
-const KEYS = ['tenancy', 'tenantSlug', 'tenantMetadataKey', 'orgSource', 'homeOrgSlug', 'defaultRole']
+const KEYS = ['tenancy', 'tenantSlug', 'tenantMetadataKey', 'orgSource', 'homeOrgSlug', 'defaultRole', 'accountErasure']
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const METADATA_KEY = /^(?!(?:__proto__|constructor|prototype)$)[A-Za-z_][A-Za-z0-9_]*$/
 
@@ -100,6 +107,11 @@ export function authEnvironment(auth) {
             )
         }
         env['AUTH_TENANT_METADATA_KEY'] = key
+    }
+
+    // Set only when given, as the metadata key is: left out, the framework keeps the account.
+    if (given['accountErasure'] !== undefined) {
+        env['AUTH_ACCOUNT_ERASURE'] = choiceOf(given, 'accountErasure', AUTH_ACCOUNT_ERASURE_CHOICES)
     }
 
     if (tenancy === 'multi') refuseStrays(given, ['tenantSlug'], 'tenancy', 'single', 'multi')

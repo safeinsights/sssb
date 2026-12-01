@@ -20,6 +20,13 @@
  *   writes nothing org-scoped through SSSB's rules. No role that writes is offered: on an identity-provider instance
  *   shared with another product, everyone that product signs in gets it. The app's own rules grant the rest.
  *
+ * **What an erasure does to the provider's account, `AUTH_ACCOUNT_ERASURE`** (ADR-0016):
+ * - `keep` (the default): the account stays. An erasure removes it from this tenant's teams and its pending invitations
+ *   (`removeFromOrgs`, `revokeInvites`) and what SSSB wrote to it for this app, and erases everything the app holds.
+ *   Safe on an instance shared with another product, where deleting the account would sign the person out of that
+ *   product too.
+ * - `delete`: the erasure also deletes the account, as its last step. For an app that owns its instance.
+ *
  * One pairing is refused: a fixed org source needs a single tenancy. It reads nothing from the provider about orgs or
  * roles, so with a multi tenancy the tenant claim in the provider's metadata would be the only thing deciding whose
  * data a person reaches, and a credential (`getMember`) could not be checked against the tenant its org belongs to.
@@ -32,17 +39,21 @@
 export const AUTH_TENANCY_CHOICES = ['multi', 'single'] as const
 export const AUTH_ORG_SOURCE_CHOICES = ['provider', 'fixed'] as const
 /** The roles a fixed org source may give everyone, lowest first: neither writes anything org-scoped in SSSB's rules. */
+export const AUTH_ACCOUNT_ERASURE_CHOICES = ['keep', 'delete'] as const
 export const FIXED_ORG_ROLES = ['none', 'restricted'] as const
 export type FixedOrgRole = (typeof FIXED_ORG_ROLES)[number]
 
 export type AuthTenancy = { kind: 'multi' } | { kind: 'single'; tenantSlug: string }
 export type AuthOrgSource = { kind: 'provider' } | { kind: 'fixed'; homeOrgSlug: string; role: FixedOrgRole }
+export type AuthAccountErasure = (typeof AUTH_ACCOUNT_ERASURE_CHOICES)[number]
 
 export interface AuthSettings {
     tenancy: AuthTenancy
     orgSource: AuthOrgSource
     /** The public-metadata key holding a user's tenant claim: read in multi tenancy, checked in single. */
     tenantMetadataKey: string
+    /** Whether an erasure deletes the provider's account (`delete`) or leaves it (`keep`, the default). */
+    accountErasure: AuthAccountErasure
 }
 
 const DEFAULT_TENANT_METADATA_KEY = 'tenantSlug'
@@ -89,6 +100,7 @@ function slug(env: Env, name: string, needer: string): string {
 export function authSettings(env: Env = process.env): AuthSettings {
     const tenancyKind = choice(env, 'AUTH_TENANCY', AUTH_TENANCY_CHOICES)
     const orgSourceKind = choice(env, 'AUTH_ORG_SOURCE', AUTH_ORG_SOURCE_CHOICES)
+    const accountErasure = choice(env, 'AUTH_ACCOUNT_ERASURE', AUTH_ACCOUNT_ERASURE_CHOICES)
     const tenantMetadataKey = env['AUTH_TENANT_METADATA_KEY'] || DEFAULT_TENANT_METADATA_KEY
     if (!METADATA_KEY.test(tenantMetadataKey)) {
         throw new Error(`AUTH_TENANT_METADATA_KEY must be a plain identifier (got "${tenantMetadataKey}")`)
@@ -128,7 +140,7 @@ export function authSettings(env: Env = process.env): AuthSettings {
             )
         }
     }
-    return { tenancy, orgSource, tenantMetadataKey }
+    return { tenancy, orgSource, tenantMetadataKey, accountErasure }
 }
 
 /**

@@ -21,7 +21,12 @@ import { kitDirOf } from '@sssb/tools/kit'
 import { handler as bodyHashHandler } from './assets/body-hash/index.mjs'
 import { FORWARDED_HOST_SOURCE } from './forwarded-host.js'
 import { databaseNameFor, SssbApp } from './index.js'
-import { AUTH_ORG_SOURCE_CHOICES, AUTH_TENANCY_CHOICES, FIXED_ORG_ROLES } from './auth-tenancy.js'
+import {
+    AUTH_ACCOUNT_ERASURE_CHOICES,
+    AUTH_ORG_SOURCE_CHOICES,
+    AUTH_TENANCY_CHOICES,
+    FIXED_ORG_ROLES,
+} from './auth-tenancy.js'
 import { PORT_SWITCHES } from './optional-ports.js'
 import { HSTS_MAX_AGE_SECONDS, MANAGED_SECURITY_HEADERS_POLICY_ID, toolsVersionProblem } from './sssb-app.js'
 
@@ -367,6 +372,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
         expect(kit.AUTH_TENANCY_CHOICES).toEqual(AUTH_TENANCY_CHOICES)
         expect(kit.AUTH_ORG_SOURCE_CHOICES).toEqual(AUTH_ORG_SOURCE_CHOICES)
         expect(kit.FIXED_ORG_ROLES).toEqual(FIXED_ORG_ROLES)
+        expect(kit.AUTH_ACCOUNT_ERASURE_CHOICES).toEqual(AUTH_ACCOUNT_ERASURE_CHOICES)
         const auth = /** @type {const} */ ({
             tenancy: 'single',
             tenantSlug: 'harbor',
@@ -374,6 +380,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
             orgSource: 'fixed',
             homeOrgSlug: 'depot',
             defaultRole: 'restricted',
+            accountErasure: 'delete',
         })
         const { all } = synthesize({ appDir, slug: APP_SLUG, transport: 'pg', bundle: false, auth })
         const env = {
@@ -383,6 +390,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
             AUTH_ORG_SOURCE: 'fixed',
             AUTH_HOME_ORG_SLUG: 'depot',
             AUTH_DEFAULT_ROLE: 'restricted',
+            AUTH_ACCOUNT_ERASURE: 'delete',
         }
         expect(lambdaFunction(all, 'Server').env).toMatchObject(env)
         // What the server is handed, the framework reads as given.
@@ -390,6 +398,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
             tenancy: { kind: 'single', tenantSlug: 'harbor' },
             orgSource: { kind: 'fixed', homeOrgSlug: 'depot', role: 'restricted' },
             tenantMetadataKey: 'siteSlug',
+            accountErasure: 'delete',
         })
         // Left out, it sets nothing: the framework's default, multi-tenant auth.
         const plain = synthesize({ appDir, slug: APP_SLUG, transport: 'pg', bundle: false })
@@ -831,6 +840,8 @@ describe('the synth assertions fail', () => {
         )
         expect(withAuth({ tennancy: 'single' })).toThrow(/params\.auth has no tennancy/)
         expect(withAuth({ tenantMetadataKey: 'a.b' })).toThrow(/plain identifier/)
+        expect(withAuth({ accountErasure: 'pseudonymise' })).toThrow(/params\.auth\.accountErasure must be keep or delete/)
+        expect(withAuth({ accountErasure: 'delete' })).not.toThrow()
         expect(withAuth({ tenancy: 'single', tenantSlug: 'harbor' })).not.toThrow()
         expect(withAuth({ ...single, orgSource: 'fixed', homeOrgSlug: 'depot' })).not.toThrow()
     })

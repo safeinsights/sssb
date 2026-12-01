@@ -49,6 +49,15 @@ export function updatePersonState(key: PersonKey, patch: PersonState): PersonSta
     return merged
 }
 
+/** Forgets the org a person last had active: what an erasure that keeps the account clears (./auth.ts). */
+export function forgetActiveOrg(key: PersonKey): void {
+    const state = readSimulatorState()
+    const person = state.people[key]
+    if (person?.activeOrgSlug === undefined) return
+    delete person.activeOrgSlug
+    writeSimulatorState(state)
+}
+
 /** Convenience wrapper for the page-view beacon: remembers where a signed-in person last was. */
 export function recordLastPath(personId: string, path: string): void {
     updatePersonState(`person:${personId}`, { lastPath: path })

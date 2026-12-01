@@ -15,7 +15,7 @@ import type {
 } from '../../ports/auth'
 import { AuthRequiredError, ForbiddenError } from '../../ports/errors'
 import { authSettings } from '../auth-tenancy'
-import type { ProviderIdentitySource } from '../configured-auth'
+import { accountMethods, type ProviderAccountRecord, type ProviderAccounts, type ProviderIdentitySource } from '../configured-auth'
 import { assertClerkKeylessClosed } from './clerk-keyless'
 
 /**
@@ -202,6 +202,119 @@ async function organizationIdForSlug(slug: string): Promise<string> {
     const org = await client.organizations.getOrganization({ slug })
     return org.id
 }
+
+/** The org's id, or null when Clerk has no org by that slug: a personal-data request skips it. */
+async function organizationIdOrNull(slug: string): Promise<string | null> {
+    try {
+        return await organizationIdForSlug(slug)
+    } catch (error) {
+        if (isClerkAPIResponseError(error) && error.status === 404) return null
+        throw error
+    }
+}
+
+function accountRecord(user: NonNullable<ClerkUser>): ProviderAccountRecord {
+    return {
+        id: user.id,
+        name: user.fullName ?? null,
+        emails: user.emailAddresses.map((address) => address.emailAddress),
+        tenantClaim: tenantClaim(user.publicMetadata),
+    }
+}
+
+/**
+ * Clerk's accounts as a personal-data request reaches them (ADR-0016), with no tenant in them: ../configured-auth.ts
+ * `accountMethods` confines each call to its tenant. AUTHORED — CUTOVER (`auth-erasure`): typechecked against
+ * @clerk/nextjs and run against Clerk faked, never against a real instance.
+ */
+export const clerkAccounts: ProviderAccounts = {
+    async byId(userId) {
+        const client = await guardedClient()
+        try {
+            // A banned account is found too: it still has data to erase.
+            return accountRecord(await client.users.getUser(userId))
+        } catch (error) {
+            if (isClerkAPIResponseError(error) && error.status === 404) return null
+            throw error
+        }
+    },
+
+    async byEmail(email) {
+        const client = await guardedClient()
+        // Clerk filters on any of an account's addresses. Read every page: an address is meant to be on one account,
+        // but `accountMethods` refuses to choose between two, and can only if it sees both.
+        const users = await allPages((page) => client.users.getUserList({ emailAddress: [email], ...page }))
+        return users.map(accountRecord)
+    },
+
+    async revokeInvites(email, orgSlugs) {
+        const client = await guardedClient()
+        let revoked = 0
+        for (const slug of orgSlugs) {
+            const organizationId = await organizationIdOrNull(slug)
+            if (!organizationId) continue
+            // Every page: an org with more pending invitations than one page holds would otherwise be revoked in part,
+            // silently, and the person's address would stay in Clerk's invitation list.
+            const pending = await allPages((page) =>
+                client.organizations.getOrganizationInvitationList({ organizationId, status: ['pending'], ...page }),
+            )
+            for (const invitation of pending) {
+                if (invitation.emailAddress.toLowerCase() !== email) continue
+                await client.organizations.revokeOrganizationInvitation({ organizationId, invitationId: invitation.id })
+                revoked += 1
+            }
+        }
+        return revoked
+    },
+
+    async removeFromOrgs(userId, orgSlugs) {
+        const client = await guardedClient()
+        let removed = 0
+        for (const slug of orgSlugs) {
+            const organizationId = await organizationIdOrNull(slug)
+            if (!organizationId) continue
+            const memberships = await client.organizations.getOrganizationMembershipList({
+                organizationId,
+                userId: [userId],
+            })
+            // Matched on the user, as getMember does: an ignored filter must never remove somebody else.
+            if (!memberships.data.some((m) => m.publicUserData?.userId === userId)) continue
+            try {
+                await client.organizations.deleteOrganizationMembership({ organizationId, userId })
+                removed += 1
+            } catch (error) {
+                // Removed meanwhile (a second run of the same request): nothing left to do.
+                if (!(isClerkAPIResponseError(error) && error.status === 404)) throw error
+            }
+        }
+        return removed
+    },
+
+    async clearAppData(userId) {
+        // What SSSB writes to a Clerk account for this app: the remembered active team (`setActiveOrg`). The account's
+        // name and locale are the person's own on an instance other products may share, so they stay.
+        const client = await guardedClient()
+        try {
+            await client.users.updateUserMetadata(userId, { unsafeMetadata: { currentOrgSlug: null } })
+        } catch (error) {
+            if (!(isClerkAPIResponseError(error) && error.status === 404)) throw error
+        }
+    },
+
+    async deleteAccount(userId) {
+        const client = await guardedClient()
+        try {
+            await client.users.deleteUser(userId)
+            return 'deleted'
+        } catch (error) {
+            if (isClerkAPIResponseError(error) && error.status === 404) return 'absent'
+            throw error
+        }
+    },
+}
+
+/** The personal-data methods, as the deployment's auth settings confine them (read per call, as the settings are). */
+const clerkAccountMethods = () => accountMethods(clerkAccounts, authSettings())
 
 export const realAuth: AuthPort = {
     async getCurrentUser(): Promise<AuthUser | null> {
@@ -409,6 +522,11 @@ export const realAuth: AuthPort = {
             forgetReads(userId)
         }
     },
+
+    findAccount: (tenantSlug, lookup) => clerkAccountMethods().findAccount(tenantSlug, lookup),
+    revokeInvites: (email, orgSlugs) => clerkAccountMethods().revokeInvites(email, orgSlugs),
+    removeFromOrgs: (tenantSlug, userId, orgSlugs) => clerkAccountMethods().removeFromOrgs(tenantSlug, userId, orgSlugs),
+    deleteAccount: (tenantSlug, userId) => clerkAccountMethods().deleteAccount(tenantSlug, userId),
 }
 
 /**
@@ -417,6 +535,7 @@ export const realAuth: AuthPort = {
  * account may not act, as `getMember` says above; a locked one may, for the reason given there.
  */
 export const clerkIdentitySource: ProviderIdentitySource = {
+    accounts: clerkAccounts,
     async current() {
         const { userId } = await sessionAuth()
         if (!userId) return null

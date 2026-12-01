@@ -18,9 +18,10 @@ import type {
     ProfileUpdate,
 } from '../../ports/auth'
 import { AuthRequiredError, ForbiddenError } from '../../ports/errors'
-import type { ProviderIdentitySource } from '../configured-auth'
+import { authSettings } from '../auth-tenancy'
+import { accountMethods, type ProviderAccountRecord, type ProviderAccounts, type ProviderIdentitySource } from '../configured-auth'
 import { writeFileAtomicSync, writeJsonAtomic } from './atomic-write'
-import { readSimulatorState, updatePersonState, writeViewpointCookie } from './simulator'
+import { forgetActiveOrg, readSimulatorState, updatePersonState, writeViewpointCookie } from './simulator'
 import { dataDir } from './data-dir'
 
 const COOKIE_NAME = `${APP_SLUG}_session`
@@ -83,10 +84,39 @@ function listDynamicPeople(): SeedPerson[] {
     return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as SeedPerson[]) : []
 }
 
+/**
+ * What personal-data requests have done to the simulated world's accounts (ADR-0016), as an overlay, since a seed
+ * person is static: `deleted`, the accounts an erasure deleted (`AUTH_ACCOUNT_ERASURE=delete`), gone from every list
+ * and every session; `leftOrgs`, the orgs an erasure removed a kept account from. Under `auth/`, so Snapshots and a
+ * world reset cover it with the rest of the world's people.
+ */
+interface ErasureOverlay {
+    deleted: string[]
+    leftOrgs: Record<string, string[]>
+}
+
+function erasureFile(): string {
+    return path.join(dataDir('auth'), 'erasure.json')
+}
+
+function readErasure(): ErasureOverlay {
+    const file = erasureFile()
+    if (!existsSync(file)) return { deleted: [], leftOrgs: {} }
+    const stored = JSON.parse(readFileSync(file, 'utf8')) as Partial<ErasureOverlay>
+    return { deleted: stored.deleted ?? [], leftOrgs: stored.leftOrgs ?? {} }
+}
+
 /** Seed + dynamic people as one list — the sign-in picker, Simulator People, and every person
- *  lookup below all need "everyone who can sign in", not just the static seed. */
+ *  lookup below all need "everyone who can sign in", not just the static seed. A deleted account is in no list, and an
+ *  account an erasure removed from an org has no membership of it. */
 export function listAllPeople(): SeedPerson[] {
+    const { deleted, leftOrgs } = readErasure()
     return [...people, ...listDynamicPeople()]
+        .filter((person) => !deleted.includes(person.id))
+        .map((person) => {
+            const left = leftOrgs[person.id]
+            return left ? { ...person, memberships: person.memberships.filter((m) => !left.includes(m.orgSlug)) } : person
+        })
 }
 
 function findPerson(id: string | undefined): SeedPerson | undefined {
@@ -109,14 +139,15 @@ export function personLocale(userId: string): Locale | undefined {
 
 /**
  * Resolve the person's membership for `activeOrgSlug`, falling back to their first membership when
- * the slug isn't (or is no longer) one they belong to. People always have ≥1 membership, so this
- * never returns undefined for a valid person.
+ * the slug isn't (or is no longer) one they belong to. A seeded person always has one; a person an erasure removed
+ * from every org (`AUTH_ACCOUNT_ERASURE=keep`) has none, and is read as Clerk's adapter reads a person with no org:
+ * no active org, and the least role.
  */
-function resolveMembership(person: SeedPerson, activeOrgSlug: string) {
-    const membership = person.memberships.find((m) => m.orgSlug === activeOrgSlug) ?? person.memberships[0]
-    if (!membership) throw new Error(`person ${person.id} has no memberships`)
-    return membership
+function resolveMembership(person: SeedPerson, activeOrgSlug: string): { orgSlug: string; role: Role } {
+    return person.memberships.find((m) => m.orgSlug === activeOrgSlug) ?? person.memberships[0] ?? NO_ORG
 }
+
+const NO_ORG: { orgSlug: string; role: Role } = { orgSlug: '', role: 'guest' }
 
 function toUser(person: SeedPerson, activeOrgSlug: string): AuthUser {
     const override = readOverrides()[person.id] ?? {}
@@ -338,6 +369,11 @@ export const fakeAuth: AuthPort = {
         await writeSession(session.person.id, orgSlug)
         updatePersonState(`person:${session.person.id}`, { activeOrgSlug: orgSlug })
     },
+
+    findAccount: (tenantSlug, lookup) => fakeAccountMethods().findAccount(tenantSlug, lookup),
+    revokeInvites: (email, orgSlugs) => fakeAccountMethods().revokeInvites(email, orgSlugs),
+    removeFromOrgs: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().removeFromOrgs(tenantSlug, userId, orgSlugs),
+    deleteAccount: (tenantSlug, userId) => fakeAccountMethods().deleteAccount(tenantSlug, userId),
 }
 
 /**
@@ -346,7 +382,79 @@ export const fakeAuth: AuthPort = {
  * tenancy must seed its people in the configured tenant, as a deployment's accounts must not claim another. The
  * simulated sign-in resolves a membership, so a world run with a fixed org source still seeds each person one.
  */
+/**
+ * The simulated world's accounts as a personal-data request reaches them (../configured-auth.ts `accountMethods`, which
+ * confines each call to its tenant): a deleted seed person is tombstoned in the erasure overlay, a dynamic one is
+ * removed from `people.json` too, and an org an erasure removes a kept person from is recorded there.
+ */
+export const fakeAccounts: ProviderAccounts = {
+    async byId(userId) {
+        const person = findPerson(userId)
+        return person ? accountRecord(person) : null
+    },
+    async byEmail(email) {
+        return listAllPeople()
+            .filter((person) => person.email.toLowerCase() === email)
+            .map(accountRecord)
+    },
+    async revokeInvites(email, orgSlugs) {
+        const all = readInvites()
+        const kept = all.filter((invite) => !(orgSlugs.includes(invite.orgSlug) && invite.email.toLowerCase() === email))
+        if (kept.length !== all.length) await writeJsonAtomic(invitesFile(), kept)
+        return all.length - kept.length
+    },
+    async removeFromOrgs(userId, orgSlugs) {
+        const person = findPerson(userId)
+        if (!person) return 0
+        const leaving = person.memberships.map((m) => m.orgSlug).filter((slug) => orgSlugs.includes(slug))
+        if (leaving.length === 0) return 0
+        const overlay = readErasure()
+        overlay.leftOrgs[userId] = [...new Set([...(overlay.leftOrgs[userId] ?? []), ...leaving])]
+        await writeJsonAtomic(erasureFile(), overlay)
+        return leaving.length
+    },
+    async clearAppData(userId) {
+        // What SSSB writes to a Clerk account for this app is the remembered active org; the simulated world keeps
+        // it in the Simulator's state.
+        forgetActiveOrg(`person:${userId}`)
+    },
+    async deleteAccount(userId) {
+        if (!findPerson(userId)) return 'absent'
+        const overlay = readErasure()
+        overlay.deleted = [...new Set([...overlay.deleted, userId])]
+        delete overlay.leftOrgs[userId]
+        await writeJsonAtomic(erasureFile(), overlay)
+        const dynamic = listDynamicPeople()
+        if (dynamic.some((person) => person.id === userId)) {
+            await writeJsonAtomic(
+                peopleFile(),
+                dynamic.filter((person) => person.id !== userId),
+            )
+        }
+        const overrides = readOverrides()
+        if (overrides[userId]) {
+            delete overrides[userId]
+            await writeJsonAtomic(overridesFile(), overrides)
+        }
+        return 'deleted'
+    },
+}
+
+function accountRecord(person: SeedPerson): ProviderAccountRecord {
+    return {
+        id: person.id,
+        name: readOverrides()[person.id]?.name ?? person.name,
+        emails: [person.email],
+        // An empty claim is no claim, as Clerk's adapter reads it.
+        tenantClaim: person.tenantSlug || undefined,
+    }
+}
+
+/** The personal-data methods, as the environment's auth settings confine them (read per call, as the settings are). */
+const fakeAccountMethods = () => accountMethods(fakeAccounts, authSettings())
+
 export const fakeIdentitySource: ProviderIdentitySource = {
+    accounts: fakeAccounts,
     async current() {
         const session = await readSession()
         if (!session) return null
