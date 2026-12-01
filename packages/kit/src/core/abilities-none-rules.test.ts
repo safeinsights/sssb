@@ -30,3 +30,16 @@ describe("a person without standing, as the app's rules see it", () => {
         expect(seen.activeOrgId).toEqual([expect.not.stringMatching(/^org-a$/), 'org-a'])
     })
 })
+
+// safeinsights/sssb#332: a person with standing but no active org ('') is shown the same no-org value, so a rule that
+// compares org ids itself cannot match '' against a subject's empty field.
+describe("a person with no active org, as the app's rules see it", () => {
+    test("is active in no org either, so '' against '' grants nothing", async () => {
+        const { defineAbilitiesFor } = await import('./abilities')
+        seen.activeOrgId.length = 0
+        const base = { credential: { kind: 'session', id: null }, userId: 'u', restricted: false, manageAll: false }
+        const memberless = defineAbilitiesFor({ ...base, role: 'member', activeOrgId: '' } as never)
+        expect(memberless.can('read', { type: 'Docket', orgId: '' } as never)).toBe(false)
+        expect(seen.activeOrgId).toEqual([expect.not.stringMatching(/^$/)])
+    })
+})

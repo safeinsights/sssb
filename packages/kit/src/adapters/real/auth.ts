@@ -70,13 +70,17 @@ function localeFrom(metadata: unknown): Locale {
 }
 
 /**
- * The role a membership or invitation records, or `guest` when it records none (or one this app does not know): the
- * least privilege, and the same answer everywhere, so the switcher and the member list never show a role the session
- * does not have.
+ * The role a membership or invitation records, or `none` when it records none, or one this app does not know (an
+ * operator's `Restricted` or `viewer` typed in Clerk's dashboard, a member added through Clerk's own UI with no
+ * `publicMetadata.role`, a role an app has since dropped). `none` is the one role without standing
+ * (../../core/roles.ts `hasStanding`): no org-scoped ability, no manage-all. It is not the role an operator meant,
+ * so it is the one that fails closed; `guest` would have given such a member standing and the Job create it carries
+ * (safeinsights/sssb#332). The same answer everywhere, so the switcher and the member list never show a role the
+ * session does not have.
  */
 function roleFrom(metadata: unknown): Role {
-    const role = (metadata as AppPublicMetadata)?.role
-    return role && isRole(role) ? role : 'guest'
+    const role = (metadata as AppPublicMetadata | null | undefined)?.role
+    return typeof role === 'string' && isRole(role) ? role : 'none'
 }
 
 /** The accept page as a path (with any query), for Clerk to resolve against the instance's own domain. */
@@ -221,7 +225,12 @@ export const realAuth: AuthPort = {
         const active =
             memberships.find((m) => (m.organization.slug ?? m.organization.id) === currentOrgSlug) ?? memberships[0]
 
-        const role = roleFrom(active?.publicMetadata)
+        // No active membership (removed from their last team, or an account on a Clerk instance another product shares)
+        // is no standing anywhere: the role `none`, and an `orgSlug` of '' that names no org. Not the first org of the
+        // tenant, nor a home org: that would place them in a team they never joined. '' is the port's "no org", which
+        // the ability layer refuses as an org id (../../core/abilities.ts), so `canInActiveOrg` and every org-anchored
+        // `authorize` deny them, and a lookup by it finds no organizations row (safeinsights/sssb#332).
+        const role = active ? roleFrom(active.publicMetadata) : 'none'
         return {
             id: userId,
             name: user.fullName ?? user.primaryEmailAddress?.emailAddress ?? userId,

@@ -190,3 +190,42 @@ describe('updateProfile', () => {
         expect(Object.values(stored)).toContainEqual({ name: 'Renamed Crew' })
     })
 })
+
+// safeinsights/sssb#332: the fake reads a person with no membership as the real adapter reads such an account, the role
+// `none` in no org (''), rather than throwing, so a simulated test can sign one in. Added through the dynamic-people
+// overlay (where an accepted invite lives), since the fixture's seed people all belong somewhere.
+describe('a person with no membership', () => {
+    test('signs in as none in no org, lists no orgs, may switch to none, and has no org-scoped ability', async () => {
+        const { existsSync, mkdirSync, readFileSync, writeFileSync } = await import('node:fs')
+        const { dataDir } = await import('./data-dir')
+        const { devSignIn, fakeAuth } = await import('./auth')
+        const { authorize, canInActiveOrg } = await import('../../authz/authorize')
+        const dir = dataDir('auth')
+        mkdirSync(dir, { recursive: true })
+        const file = `${dir}/people.json`
+        const existing = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as unknown[]) : []
+        const memberless = {
+            id: 'fixture-memberless',
+            name: 'Memberless Person',
+            email: 'memberless@example.test',
+            locale: 'en',
+            tenantSlug: 'harbor',
+            memberships: [],
+            restricted: false,
+        }
+        writeFileSync(file, JSON.stringify([...existing, memberless]))
+
+        await devSignIn('fixture-memberless')
+        const user = await fakeAuth.getCurrentUser()
+        expect(user).toMatchObject({ id: 'fixture-memberless', role: 'none', orgSlug: '', restricted: true })
+        expect(await fakeAuth.listMyOrgs()).toEqual([])
+        await expect(fakeAuth.setActiveOrg('depot')).rejects.toThrow(/no membership/)
+        for (const type of ['Job', 'Membership', 'Org', 'WebhookEndpoint', 'Docket'] as const) {
+            for (const action of ['read', 'create', 'update', 'manage'] as const) {
+                expect(canInActiveOrg(user!, action, type), `${action} ${type}`).toBe(false)
+            }
+        }
+        expect(() => authorize(user!, user!.orgSlug, 'read', { type: 'Membership', orgId: user!.orgSlug })).toThrow()
+        expect(() => authorize(user!, user!.orgSlug, 'update', { type: 'User', ownerId: user!.id })).not.toThrow()
+    })
+})

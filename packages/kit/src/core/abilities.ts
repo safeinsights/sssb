@@ -274,10 +274,19 @@ export interface Ability {
 }
 
 /**
- * An active-org id no org has: what the app's rules are shown for a person without standing (`hasStanding`). Org ids
- * are database uuids, so no subject's org field can hold it.
+ * An active-org id no org has: what the app's rules are shown for a person without standing (`hasStanding`) or with no
+ * active org (''). Org ids are database uuids, so no subject's org field can hold it.
  */
 const NO_STANDING_ORG = '\u0000no-standing'
+
+/**
+ * Whether a subject's org is the org an actor acts in. An empty org id names no org: the auth port's `orgSlug` is ''
+ * for a person with no active membership (the real adapter's memberless account), and `canInActiveOrg` anchors both
+ * sides to that slug, so `'' === ''` must not read as one org (safeinsights/sssb#332).
+ */
+function inActiveOrg(subject: AbilitySubject, activeOrgId: string): boolean {
+    return typeof subject.orgId === 'string' && subject.orgId !== '' && subject.orgId === activeOrgId
+}
 
 /**
  * Compile the rule table for one actor. The framework rules (deny by default):
@@ -302,7 +311,7 @@ const NO_STANDING_ORG = '\u0000no-standing'
  */
 export function defineAbilitiesFor(actor: Actor): Ability {
     // Same org iff the subject is org-scoped AND its org is the one the actor is acting in.
-    const sameOrg: SameOrg = (subject) => subject.orgId != null && subject.orgId === actor.activeOrgId
+    const sameOrg: SameOrg = (subject) => inActiveOrg(subject, actor.activeOrgId)
 
     if (actor.kind === 'machine') {
         const machine = actor
@@ -343,13 +352,14 @@ export function defineAbilitiesFor(actor: Actor): Ability {
             : { ...copy, manageAll: false }
     // sameOrg for the person reads the COPY's org, like every other person rule. A person without standing is in no
     // org for any rule, the framework's or the app's (which are handed this same predicate): being placed in an org is
-    // not membership of it.
-    const personSameOrg: SameOrg = (subject) =>
-        standing && subject.orgId != null && subject.orgId === person.activeOrgId
-    // The app's rules see a person without standing as active in no org at all: its `activeOrgId` is a value no org id
-    // equals, so a rule that compares org ids itself rather than calling `sameOrg` (a two-sided subject's requester and
-    // responder sides, say) cannot grant it either.
-    const ruleActor: AbilityActor = standing ? person : { ...person, activeOrgId: NO_STANDING_ORG }
+    // not membership of it. Nor is a person whose active org is '' (no active membership) in one.
+    const placed = standing && person.activeOrgId !== ''
+    const personSameOrg: SameOrg = (subject) => placed && inActiveOrg(subject, person.activeOrgId)
+    // The app's rules see a person without standing, or with no active org, as active in no org at all: its
+    // `activeOrgId` is a value no org id equals, so a rule that compares org ids itself rather than calling `sameOrg` (a
+    // two-sided subject's requester and responder sides, say) cannot grant it either, '' against an empty field
+    // included.
+    const ruleActor: AbilityActor = placed ? person : { ...person, activeOrgId: NO_STANDING_ORG }
 
     function can(action: AbilityAction, subject: AbilitySubject): boolean {
         // The staff-org superpower. manageAll precedes
