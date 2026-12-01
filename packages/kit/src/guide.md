@@ -144,12 +144,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `notifyDuringHold` and `selfExport`. A route starts and moves requests through `@sssb/kit/server-lib/personal-data`
   after authorizing: `authorize(user, orgId, 'erase', { type: 'User', ownerId: user.id })` for the person's own
   request, passed on with `by: 'self'`, and the `PersonalDataRequest` subject for approving, pausing, resuming and
-  cancelling. Only the tenant's operators may do those, but for a team admin's pause during the hold and the person's
-  own cancel. The scheduled tick does the erasing, so a request moves on only where something ticks.
+  cancelling. Only the tenant's operators may do those, but for a team admin's pause during the hold (never of their
+  own erasure) and the person's cancel of a request they started, while it is `requested` or `held`. The service
+  refuses anyone pausing their own erasure, and checks a team admin's pause itself; who may cancel is the ability
+  check's alone. The scheduled tick does the erasing, so a request moves on only where something ticks.
 - Under a fixed org source there are no team admins and no operators: the app's own admins start and approve requests
   through the app's own route, authorizing on a subject of the app's own.
-- `expectPersonErased` (`@sssb/kit/testing`) asserts in the app's own tests that no column of the tenant still holds a
-  person's id or an address.
+- `expectPersonErased` (`@sssb/kit/testing`) asserts in the app's own tests that no text or json column of the tenant
+  still holds a person's id or an address.
   The check's dynamic part erases each seed person and proves only what the seed holds: give the seed rows in a listed
   table, or prove its entry with `expectPersonErased` in a test of your own.
 

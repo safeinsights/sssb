@@ -208,7 +208,10 @@ async function organizationIdForSlug(slug: string): Promise<string> {
     return org.id
 }
 
-/** The org's id, or null when Clerk has no org by that slug: a personal-data request skips it. */
+/**
+ * The org's id, or null when Clerk has no org by that slug: the personal-data methods skip it, and `listMembers`
+ * answers no members for it, whoever calls.
+ */
 async function organizationIdOrNull(slug: string): Promise<string | null> {
     try {
         return await organizationIdForSlug(slug)

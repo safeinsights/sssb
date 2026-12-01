@@ -64,7 +64,7 @@ incomplete).
 ```ts
 policy: {
   selfErase: 'immediate' | 'request' | 'none',  // 'request' waits for an operator's approval
-  holdDays: number,                             // 0 allowed; the person can cancel during it
+  holdDays: number,                             // 0 allowed; the person can cancel a request they started during it
   notifyDuringHold: 'team-admins' | 'operators' | 'none',
   selfExport: boolean,
 }
@@ -72,14 +72,15 @@ policy: {
 
 Required, with no defaults: the right answer depends on the app. A person may `erase` and `export` themselves (the base
 subject `User`), subject to the policy. The tenant's operators (`manageAll`) approve, pause, resume and cancel. A team
-admin may pause during the hold, nothing more, because one account spans every team of the tenant. The person may
-cancel their own request until it runs. `User` is an administrative subject: a session is needed, never a token or an
+admin may pause during the hold, nothing more, because one account spans every team of the tenant. Nobody may pause
+an erasure of themselves. The person may cancel a request they started, while it is `requested` or `held`; one an
+operator started is the operators' to cancel. `User` is an administrative subject: a session is needed, never a token or an
 inbound email. Under a fixed org source there are no team admins or operators: the app's own admins act through the
 app's own route, authorizing on the app's own subject.
 
 A request's life: `requested` → `held` (until `hold_until`) → (`paused`) → `running` → `settling` → `done`; or
-`cancelled`, or `blocked` by `precheck`. During the hold the person can cancel, and each of their team admins and the
-operators are told, as the policy says.
+`cancelled`, or `blocked` by `precheck`. During the hold the person can cancel a request they started, and each of
+their team admins and the operators are told, as the policy says.
 
 _Rejected:_ team admins may erase (an account spans teams); always self-service (wrong for work accounts); approval by
 team admins (no clear owner when the person is in several teams).
@@ -119,21 +120,22 @@ would hold DDL rights).
 One tenant table, `personal_data_requests` (FORCE RLS; a partial unique index makes concurrent requests converge),
 holds each request's state, its subject while it runs, both replacement tokens, attempts, an error code, the next run,
 and (for an export) the artifact and its expiry. Starting, approving, pausing, resuming and cancelling only move a
-request's state; the scheduled tick does the work, in a drain of its own under the tick's budget. Every run carries out
-every step, each idempotent:
+request's state; the scheduled tick does the work, in a drain of its own under the tick's budget. A run carries out these
+steps, each idempotent:
 
-1. `precheck`;
+1. `precheck`, only before anything is erased (a run that starts from `held` or `blocked`);
 2. drop the person's exports (cancel an open one; delete a finished one's copy);
 3. remove them from the tenant's teams and revoke their invitations;
 4. the inventory's tables, then the app's `erase` hook;
 5. `sssb_erase_person`;
-6. `deleteAccount`, last.
+6. `deleteAccount`, last, on the first pass only.
 
-A failure leaves the request where it was with a backoff, and the tick resumes it. A settle pass runs steps 3–5 once
-more fifteen minutes later, longer than a session token lives, to catch a write from a request authenticated just
+A failure leaves the request where it was with a backoff, and the tick resumes it. A settle pass runs steps 2–5 once
+more fifteen minutes later, longer than a session token lives, to catch a write (or an export) from a request authenticated just
 before the erasure; then the request is `done`. The audit trail records `personal-data.erasure-requested`, `-held`,
-`-paused`, `-erased` and `-cancelled`, with the acting operator as actor, or the request's pseudonym for a
-self-erasure and for the tick's own steps.
+`-paused`, `-resumed`, `-cancelled` and `personal-data.erased`, with the operator or team admin who acted as actor; the
+person acting on their own request is recorded as the request's pseudonym, and so are the tick's events for a request
+they started (for one an operator started, that operator).
 
 ### 6. Export
 

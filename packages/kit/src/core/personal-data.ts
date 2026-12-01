@@ -28,7 +28,10 @@ export type HoldNotifyPolicy = 'team-admins' | 'operators' | 'none'
 /** The app's policy. Every field is required, with no default: the right answer depends on the app. */
 export interface PersonalDataPolicy {
     readonly selfErase: SelfErasePolicy
-    /** Whole days between approval and the first erasing step; 0 allowed. The person can cancel during it. */
+    /**
+     * Whole days between approval and the first erasing step; 0 allowed. During it the person can cancel a request they
+     * started themselves (an operator's is the operators' to cancel).
+     */
     readonly holdDays: number
     readonly notifyDuringHold: HoldNotifyPolicy
     /** Whether a person may ask for a copy of their own data. */
@@ -100,8 +103,8 @@ export interface PersonalDataHookContext {
     /** The request's run time. */
     readonly now: Date
     /**
-     * Which pass of the erasure this is: `first` (the precheck, and the erase hook until the account is deleted), or
-     * `settle`, the pass 15 minutes after it that ends the erasure. A hook that answers `pending` on the settle pass
+     * Which pass of the erasure this is: `first` (every run before the request is `settling`: the precheck, and the
+     * erase hook of the first pass and of its retries), or `settle`, the pass 15 minutes after it that ends the erasure. A hook that answers `pending` on the settle pass
      * holds the erasure open until it can finish (something it waits for may still land in that time).
      */
     readonly pass: 'first' | 'settle'

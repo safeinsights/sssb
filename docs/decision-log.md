@@ -9440,20 +9440,28 @@ made in building it:
   `personal-data.erasure-requested`, `-held`, `-paused`, `-resumed`, `-cancelled`, and `personal-data.erased` on
   `done`. `-resumed` was added to the plan's list because a resume back to `requested` is no hold. Rejected: one org
   per event chosen afresh (the person's teams are gone once they are removed from them); recording a resume as `-held`.
-- **A run claims its request first.** A held request is claimed by its guarded move to `running`; a running, blocked or
-  settling one by `claimPersonalDataRequest`, guarded on the state and on `next_run_at <= now`, which leases it until
-  the backoff of one more failure. Rejected: `transitionPersonalDataRequest` from a state to itself, which both of two
-  overlapping ticks win, so `deleteAccount` could run twice.
+- **A run claims its request first**, whatever its state, by `claimPersonalDataRequest`: guarded on the state it is in
+  and on `next_run_at` being unset or `<= now`, it leases the request until the backoff of one more failure and leaves
+  its state as it is, so a held request moves on only once its precheck passes, and a pause or a cancel meanwhile wins.
+  Rejected: `transitionPersonalDataRequest` from a state to itself, which both of two overlapping ticks win, so
+  `deleteAccount` could run twice.
 - **A held request carries `next_run_at = hold_until`**, and the drain lists erase requests only, by `next_run_at`, in a
   query of its own. Rejected: `listDuePersonalDataRequests`, which has no kind filter, so a tenant's exports would use up
   its listing.
 - **The drain runs last, to 18 s.** Erasures wait days and back off minutes; a delivery is waited on now. Rejected:
   between retries and deliveries, where a slow provider would eat the deliveries' window.
-- **The precheck runs on the first pass only**, and a reason that is not a code is recorded as `precheck`; a precheck
-  that throws is a failure, not a block. The settle pass is steps 3–5, as the plan says.
-- **Failures are recorded as codes** (`subject`, `precheck`, `step-2.exports`, `step-3.auth`, `step-4.inventory`,
-  `step-4.hook`, `step-4.pending`, `step-5.framework`, `step-6.account`, `finish`), never the error's message, which may
-  name the person. `attempts` counts failures and is never reset; the backoff is the webhook deliveries'.
+- **The precheck runs only before anything is erased**: on a run that starts from `held` or `blocked`, never on a retry
+  of a `running` request or on the settle pass. So `blocked` is reached only before step 2, and cancelling a `blocked`
+  request never leaves a person half erased. A reason that is not a code is recorded as `precheck`; a precheck that
+  throws is a failure, not a block. Rejected (review): running it on every pass, under which a request that had already
+  removed the person from their teams could go `blocked` and then be cancelled for good.
+- **The settle pass runs steps 2–5**, not the plan's 3–5: an export a still-live session opened during the first pass is
+  dropped too. S4 must not open or build an export while the subject has an open erase request, since one that finished
+  between step 2 and step 5 of a pass would keep its copy.
+- **Failures are recorded as codes** (`storage`, `announce`, `subject`, `precheck`, `step-2.exports`, `step-3.auth`,
+  `step-4.inventory`, `step-4.hook`, `step-4.pending`, `step-5.framework`, `step-6.account`, `finish`), never the
+  error's message, which may name the person. `attempts` counts failures and is never reset; the backoff is the webhook
+  deliveries'.
 - **`personal-data.erased` is recorded before the move to `done`.** A failed move re-runs the settle pass and records it
   twice, which beats a finished erasure with no event.
 - **Conflicts throw `PreconditionFailedError`**, the kit's error for "you read, decided, and it moved". Rejected: a new
@@ -9484,14 +9492,15 @@ made in building it:
 - **Abilities.** New actions `erase`, `export`, `approve`, `pause`, `resume` and `cancel`. `User`: yourself only; `erase`
   unless the policy's `selfErase` is `none`, `export` when `selfExport`, the policy read when the rule runs. A new base
   subject, `PersonalDataRequest`, whose person travels in the existing `ownerId` and whose state in a new
-  `requestState`: a team admin may `pause` in their own org while it is held (the route checks that the person belongs
-  to that org); the person may `cancel` their own while it is requested or held; everything else is `manageAll`'s.
+  `requestState`, and who started it in a new `requestedBy`: a team admin may `pause` in their own org while it is
+  held, never an erasure of themselves (`pauseRequest` checks that the person belongs to that org); the person may
+  `cancel` a request they started while it is requested or held; everything else is `manageAll`'s.
   Machines are refused it. `User` and `PersonalDataRequest` are administrative subjects, so `User: update` now needs a
   session: no route authorizes `User` today. Rejected: a new field naming the person, when `ownerId` already means "the
   owner, for self-only rules".
 - **The `personal-data` conformance check erases each seed person in a fresh copy of the seeded database.** It migrates
-  and seeds once, dumps pglite's data directory and loads a copy per person (about 80 ms each), then runs the real
-  service: `requestErasure` as an operator, and `runPersonalDataRequest` with the clock moved past the hold and the
+  and seeds once, dumps pglite's data directory and loads a copy per person (well under a second each), then runs the
+  real service: `requestErasure` as an operator, and `runPersonalDataRequest` with the clock moved past the hold and the
   settle delay, with an auth port built from the seed's people. Rejected: erasing everyone in sequence on one database,
   where one person's erasure hides another's leftovers; the kit's fake auth, which needs a request, a data directory and
   the environment.
@@ -9505,3 +9514,53 @@ made in building it:
   the framework's tables only, and the kit's fixture (whose seed now has rows in each of its personal-data tables) and the
   executor's tests prove the plain and generated paths. Rejected: failing an entry no seed row exercises, which would
   make every adopter seed every table.
+- **After three review rounds (2026-12-01), most with the alternative they rejected:**
+    - **An erasure never runs unannounced, and only one party repairs a start.** The hold's notices go out first and the
+      `-held` event is written after them, as the mark that they did; a notice that fails propagates to the caller. A
+      request function never repairs: converging returns the request unchanged, and only the call that inserted it, or
+      whose guarded move to `held` won, writes its events and notices. The run is the one repairer, after it has claimed
+      the request: it writes a missing `-requested` (as the request's own starter), and a held request with no `-held` is
+      announced and held again from then, never erased at its old `hold_until`. It waits `PERSONAL_DATA_ANNOUNCE_GRACE_MS`
+      (60 s) from when the hold started before repairing, so a call still in flight is never repaired under it. Rejected
+      (review): swallowing a notice failure, which let the hold run out with nobody told; repairing in the request
+      functions, which announced twice when two calls overlapped and, inside the grace, lost a `-requested` for good.
+    - **A run's writes are fenced on its claim** (`transitionPersonalDataRequest`'s new `ifNextRunAt`): a run whose lease
+      ran out while it was announcing, and which another run has claimed since, writes nothing, so it cannot cut short the
+      hold the other run announced. Its notices may already have gone out (a recipient told twice). A failure after a
+      hold was restarted leaves the request due at the hold's end, not at the backoff. The winner of a cancel or a pause
+      also writes a missing `-requested`, since no run reaches a cancelled request. Accepted: with `holdDays: 0`, a start
+      whose notices take longer than the grace is announced by the run as well (two `-held`), which needs a call to
+      outlive the server's 30 s limit.
+    - **`notify` and `storage` are required on the run's dependencies** (`null` where nobody is told, or the app has no
+      storage), with a run-time guard (a missing `storage` fails the run with the code `storage`). Rejected: optional
+      fields, under which a caller that forgot one recorded a hold as announced, or deleted an upload's row and left its
+      file.
+    - **The person may cancel only a request they started, and nobody may pause an erasure of themselves.** The cancel
+      rule is the ability rule's alone (`cancelRequest` does not look at the actor). The pause rule is both: the ability
+      rule refuses a team admin their own, and `pauseRequest` refuses everyone, an operator (whom `manageAll` lets pass
+      the ability check) included. A team admin's pause is checked in the service too: the request is held, the org is
+      the tenant's, and the person is an active member of it. Rejected: leaving the membership check to each route.
+    - **An operator's start that converges on the person's own `requested` request approves it.** Rejected: returning it
+      unchanged, which started nothing.
+    - **A hold notice names the address the team's member list shows, only when it is one being erased**, else the
+      request's first address, so no value outside the erase set survives in another person's notifications.
+    - **The service reads the tenant's slug itself and refuses an `orgId` of another tenant.**
+    - **An address lookup that throws fails the run; an address another account now holds is dropped.** The port throws
+      alike for an address several accounts hold and for an unreachable provider, and dropping an address on a passing
+      error would leave the rows it names. A lasting ambiguity keeps the request retrying (safeinsights/sssb#379).
+    - **The Clerk adapter's `listMembers` answers `[]` for a team the provider does not have**, for every caller, as the
+      personal-data methods already skip one; any other error still throws. The hold notice lists the teams at most four
+      at a time. An operator org the provider lacks, and a fixed org source, list no operators, so under
+      `notifyDuringHold: 'operators'` a hold is then recorded as announced with nobody told. Rejected: throwing on an
+      unknown team, under which one stale org row stopped every erasure in the tenant.
+    - **Hooks are told their pass (`first` or `settle`).** The showcase's hook deletes the file of each of the person's
+      unconfirmed uploads on every pass, keeps a row younger than an upload target's lifetime, and answers `pending` on
+      the settle pass while one remains, so no upload can land after the request is `done`.
+    - **`erase` and `export` on `User` stay session-only** even where an app widens `User` to another credential.
+    - **The conformance check also reads storage** (no object key names the person; a deleted row's file is gone),
+      **compares a generated eraser with its entry** (it regenerates the entry's spec under another name and compares the
+      definitions), and **holds another tenant's rows unchanged** whatever they name.
+    - **The kit's own modules read an app's inventory as `AnyAppPersonalData`**, by table name, since an app with no tables
+      (what `sssb remove-items` leaves) makes the typed entry `never`.
+    - **The personal-data drain stays last.** A slow delivery can delay an erasure by a tick; erasures wait days, a
+      delivery is waited on now.

@@ -29,7 +29,10 @@ export type PersonalDataRunCount = 'ran' | 'failed'
 
 /** What the drain did, and what it left. */
 export interface PersonalDataDrainResult extends DrainLeft {
-    /** Requests a run moved on (blocked, still pending, settling, or done) or found nothing to do with. */
+    /**
+     * Requests a run moved on (blocked, still pending, settling, or done), announced (a hold its start never announced,
+     * restarted), or found nothing to do with (`skipped`).
+     */
     ran: number
     /** Requests whose run failed: each stays where it was, backed off, with its error code. */
     failed: number

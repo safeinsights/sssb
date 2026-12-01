@@ -749,7 +749,7 @@ describe('runPersonalDataRequest', () => {
         expect(
             await runPersonalDataRequest(port, harbor, request.id, deps(inventory), at(PERSONAL_DATA_SETTLE_MS)),
         ).toEqual({ outcome: 'done' })
-        // Steps 3 to 5 again, and the account is deleted once, on the first pass.
+        // Steps 2 to 5 again, and the account is deleted once, on the first pass.
         expect(auth.calls.filter((call) => call !== 'find')).toEqual([
             ...firstPass,
             'remove:annex,depot,steward',

@@ -80,8 +80,8 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
  * after a failure, so a tick whose deliveries ran long costs it nothing, while a delivery is waited on now. A
  * personal-data run started at 18 seconds has 12 left for its handful of identity-provider calls and its database
  * transactions (`runPersonalDataRequest`, ../server-lib/personal-data.ts), which no window can bound, as a POST cannot
- * be; a run cut off by the server's limit stays claimed until its backoff, then runs again from its first step, every
- * step being idempotent. A schedule's spawn and a retry's start under the
+ * be; a run cut off by the server's limit stays claimed until its backoff, then runs again, every step being
+ * idempotent. A schedule's spawn and a retry's start under the
  * in-process jobs runner run the job itself (`jobs.start`), which no window can bound; such work belongs on a runner
  * with compute of its own. A change to the server's timeout has to change these too.
  */

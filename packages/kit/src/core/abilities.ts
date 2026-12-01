@@ -52,8 +52,8 @@ export type AbilityAction =
  * exists as a SubjectType only so the audit trail can name it as a subject, and the switch denies them.
  * 'WebhookEndpoint' DOES have rules (the org-admin endpoint card). 'Notification'/
  * 'NotificationPref' and 'AgreementAcceptance' are SELF-ONLY, like 'User'. 'PersonalDataRequest' is a request to
- * erase (or export) a person, which operators decide on, the person may cancel and a team admin may pause while
- * it is held (safeinsights/sssb#101). A new base subject must also
+ * erase (or export) a person, which operators decide on, the person may cancel if they started it, and a team admin
+ * may pause while it is held, unless it is their own (safeinsights/sssb#101). A new base subject must also
  * say what a MACHINE may do with it: {@link frameworkMachineRules} is keyed by this union, so leaving it
  * out fails the typecheck.
  */
@@ -328,12 +328,13 @@ const NO_STANDING_ORG = '\u0000no-standing'
  *               says `selfErase: 'none'`; export = self only, when the policy says `selfExport`. Another person is
  *               erased (or exported) by an operator, through manageAll. Erase and export take a session even where
  *               the app's `nonSessionAdministration` widens `User`: the widening admits `update` only.
- * - PersonalDataRequest: pause = an org manager (canManageOrg) && sameOrg, only while the request is `held`; cancel =
- *               the person it is about (subject.ownerId === actor.userId) who started it themselves
- *               (subject.requestedBy === actor.userId), only while it is `requested` or `held`.
+ * - PersonalDataRequest: pause = an org manager (canManageOrg) && sameOrg, only while the request is `held`, and never
+ *               the erasure of themselves (subject.ownerId !== actor.userId; the request service refuses that to
+ *               an operator too); cancel = the person it is about (subject.ownerId === actor.userId) who started it
+ *               themselves (subject.requestedBy === actor.userId), only while it is `requested` or `held`.
  *               approve, resume, and anything else = manageAll only. The subject's `orgId` is a team the person
- *               belongs to, which the route checks before it builds the subject: a team admin pauses an erasure of
- *               one of their own members, as that team.
+ *               belongs to, which the request service's `pauseRequest` checks for a team admin (the rule cannot):
+ *               a team admin pauses an erasure of one of their own members, as that team.
  * - AgreementAcceptance: create|read = self only (subject.ownerId === actor.userId) — accept for myself.
  * - Notification / NotificationPref: self only (subject.ownerId === actor.userId).
  * - WebhookEndpoint: read = sameOrg; create|update|delete = canManageOrg && sameOrg (org-admin only).
@@ -443,9 +444,10 @@ export function defineAbilitiesFor(actor: Actor): Ability {
                 return false
             }
             case 'PersonalDataRequest':
-                // A team admin may pause an erasure while it is held, to take over the person's work first; nothing
-                // more. The person may cancel their own before it runs, if they started it: an erasure an operator started
-                // is the operators' to cancel. Approving and resuming are the operators'.
+                // A team admin may pause an erasure while it is held, to take over the person's work first, but never
+                // their own; nothing more. The person may cancel their own while it is requested or held, if they
+                // started it: an erasure an operator started is the operators' to cancel. Approving and resuming are the
+                // operators'.
                 if (action === 'pause') {
                     return (
                         canManageOrg(person.role) &&

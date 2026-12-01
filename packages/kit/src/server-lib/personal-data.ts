@@ -44,9 +44,11 @@ import type { NotifyDeps } from './notify'
  * 0 must not erase during the request that asked for it.
  *
  * THE LIFE OF AN ERASURE. `requested` (a person's own request, under `selfErase: 'request'`, waiting for an operator)
- * → `held` until `hold_until` (the app's `holdDays`; the person and the operators can cancel, a team admin can pause)
- * → `running` → `settling` (15 minutes) → `done`. Off that path: `paused` (until an operator resumes or cancels it),
- * `blocked` (the app's precheck said not yet; retried with a backoff), `cancelled`.
+ * → `held` until `hold_until` (the app's `holdDays`; the operators can cancel it, and the person if they started it; an
+ * operator, or a team admin of one of the person's teams, can pause it, nobody an erasure of themselves) → `running` →
+ * `settling` (15 minutes) → `done`. Off that path: `paused` (until an operator resumes or cancels it), `blocked` (the
+ * app's precheck said not yet, which it asks only before anything is erased, so a blocked request can still be
+ * cancelled; retried with a backoff), `cancelled`.
  *
  * AUDIT. Every move is recorded on the subject `PersonalDataRequest`, by the request's id. The actor is whoever acted,
  * except that the person themselves is recorded as the request's pseudonym (findable with the key, never their id), and
@@ -237,8 +239,10 @@ function auditActor(
 }
 
 /**
- * The org a request's events are recorded in: that of its `-requested` event. A request opened without one (by a
- * later slice's replay) falls back to the tenant's operator org, or its first org.
+ * The org a request's events are recorded in: that of its `-requested` event. A request that has none (opened by a
+ * later slice's replay, or by a start that failed before recording it) falls back to the tenant's operator org, or its
+ * first org; so does the `-requested` event a later move or the run then writes for it (`recordMissingStart`), unless
+ * its caller names the org.
  */
 async function requestOrg(db: DbPort, tenantId: string, requestId: string): Promise<string> {
     const audited = await auditedRequestOrg(db, tenantId, requestId, VERB.requested)
@@ -282,14 +286,17 @@ async function audit(
  * Tells who the app's `notifyDuringHold` names that the person's erasure is held: under `team-admins`, the admins of
  * every team of the tenant the person is an active member of, and the operators; under `operators`, the operators
  * only; under `none`, nobody. The operators are the active members of the tenant's operator org (`staffOrgSlug`) with
- * standing, who wield `manageAll` acting there (`abilityActorFromUser`). Neither the person nor whoever made the move is
- * told, and each recipient once, in the first of the orgs (by slug) that names them. The notice names the person by
+ * standing, who wield `manageAll` acting there (`abilityActorFromUser`). Neither the person nor `actorUserId` (whoever
+ * made the move; for the run's repair, whoever started the request) is told, and each recipient once, in the first of
+ * the orgs (by slug) that names them. The notice names the person by
  * the address the recipient already sees when the erasure erases it: theirs in that org's member list if the request
  * holds it, else (and for an operator when the person is not in the operator org) the request's first address.
  *
  * NOT best-effort: a failure (listing the members, or a notice the fan-out could not deliver) throws, so the `-held`
- * event, written after this, is never recorded for a hold nobody was told about, and the run announces it again
- * (`runPersonalDataRequest`). A recipient told before the failure is then told twice. Returns how many were notified.
+ * event, written after this, is never recorded while a notice that was due did not go out, and the run announces it
+ * again once `PERSONAL_DATA_ANNOUNCE_GRACE_MS` has passed (`runPersonalDataRequest`). A recipient told before the
+ * failure is then told twice. Under `none`, with `notify: null`, or with nobody to tell, it sends nothing and the
+ * `-held` event is still written. Returns how many were notified.
  */
 async function notifyHold(
     db: DbPort,
@@ -433,7 +440,8 @@ export interface RequestErasureInput {
  * Converging returns the open request unchanged, and records and sends nothing, with one exception: an operator's start
  * of the person's own `requested` request approves it, as `approveRequest` does (held from `now`; a `-requested` the
  * person's start failed to record, as theirs; the notices; `-held` as the operator), when its move to `held` wins. One
- * whose move lost (another operator came first) returns the request as it now is, if it is still open.
+ * whose move lost (another operator came first) returns the request as it now is, if it is still open, and throws
+ * PreconditionFailedError if it is not (the person cancelled it meanwhile).
  *
  * Only the call that wins a move writes. A failure after it (an event, a notice) throws to the caller, and a retry
  * repairs nothing: it finds the request open and returns it. The run repairs it (`runPersonalDataRequest`).
@@ -549,7 +557,9 @@ export type PauseBy = { by: 'operator' } | { by: 'team-admin'; orgId: string }
 
 /**
  * Pauses a request before it runs, with a reason code (`^[a-z0-9._-]{1,64}$`, such as `handover`; ForbiddenError
- * otherwise), and records `-paused`. A paused request waits for `resumeRequest` or `cancelRequest`.
+ * otherwise), and records `-paused`. A paused request waits for `resumeRequest` or `cancelRequest`. Nobody pauses an
+ * erasure of themselves, an operator included: ForbiddenError when the actor is the person (`manageAll` passes an
+ * operator's ability check, so the service refuses it here).
  *
  * - An operator pauses a `requested` or `held` one; PreconditionFailedError in any other state.
  * - A team admin pauses only a `held` one, and only as a team of the tenant (`orgId`) the person is an active member
@@ -606,9 +616,12 @@ export async function resumeRequest(
 }
 
 /**
- * Cancels a request that has not started erasing (`requested`, `held`, `paused` or `blocked` → `cancelled`) and records
- * `-cancelled`. One that is `running` or `settling` cannot be cancelled: PreconditionFailedError, as for any other
- * state.
+ * Cancels a request that has not started erasing (`requested`, `held`, `paused` or `blocked` → `cancelled`; a request is
+ * `blocked` only before anything is erased) and records `-cancelled`. One that is `running` or `settling` cannot be
+ * cancelled: PreconditionFailedError, as for any other state.
+ *
+ * Who may cancel is the caller's ability check alone (`cancel` on the `PersonalDataRequest`: the person only a request
+ * they started, while it is `requested` or `held`; an operator any): this function does not look at the actor.
  */
 export async function cancelRequest(
     deps: PersonalDataDeps,
@@ -631,8 +644,9 @@ export async function cancelRequest(
 /** How a run ended. */
 export type PersonalDataRunOutcome =
     /**
-     * Nothing to do: no such erase request, not due, another run claimed it first, or a held one with no `-held` event
-     * whose hold started within `PERSONAL_DATA_ANNOUNCE_GRACE_MS` (its start may still be announcing it; left due).
+     * Nothing to do: no such erase request, not due, another run claimed it first (or since: this run's lease ran out
+     * and its write missed), or a held one with no `-held` event whose hold started within
+     * `PERSONAL_DATA_ANNOUNCE_GRACE_MS` (its start may still be announcing it; left due).
      */
     | { outcome: 'skipped'; state: PersonalDataRequestState | null }
     /**
@@ -734,7 +748,10 @@ async function runAddresses(
  * callers run at once runs once.
  *
  * THE RUN IS THE ONE REPAIRER of a start whose events or notices failed (a request function never repairs), and only
- * once it has claimed the request, so two runs never both repair it:
+ * once it has claimed the request. Its writes to the request are fenced on that claim, so of two runs (one whose lease
+ * ran out mid-repair, and one that claimed the request since) only the later restarts the hold and records `-held`; the
+ * earlier may already have sent its notices (a recipient told twice) or recorded the missing `-requested`, which
+ * `recordMissingStart` checks for first:
  *
  * - A `held` request with no `-held` event is not run: its hold was never announced. Within
  *   `PERSONAL_DATA_ANNOUNCE_GRACE_MS` of the hold's start, the call that started it may still be announcing it, so it is
@@ -760,9 +777,11 @@ async function runAddresses(
  * The first pass ends `settling`, its settle pass due 15 minutes later, which runs steps 2 to 5 again (an export or a
  * write from a request authenticated just before the erasure) and ends `done`, with the `-erased` event. A step that
  * throws leaves the request where it was, attempts + 1, `last_error` the step's code (`step-3.auth`, never the error's
- * message), and its next run backed off. The person's addresses are those the request holds, less any another account
- * now holds, plus any the provider still has verified for them; the request is updated to that list first, since the
- * erasers refuse an address it does not hold.
+ * message), and its next run backed off (or, for a held request whose hold this run restarted, due at the hold's end).
+ * Before the steps, the codes are `storage` (the run-time guard on `deps.storage`), `announce` (repairing the start)
+ * and `subject` (reading the person and their addresses). The person's addresses are those the request holds, less any
+ * another account now holds, plus any the provider still has verified for them; the request is updated to that list
+ * first, since the erasers refuse an address it does not hold.
  */
 export async function runPersonalDataRequest(
     db: DbPort,

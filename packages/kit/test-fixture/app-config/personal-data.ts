@@ -8,7 +8,8 @@ import { docketStampsEraser, docketWatchesEraser } from './db/migrations/1005_do
  * - `dockets` is written by `app_user` (it holds UPDATE): the creator's id becomes the unlinked token, the docket stays;
  * - `docket_stamps` and `docket_watches` are append-only, so their migration generated each an eraser
  *   (`createPersonEraser`), and the entries repeat the very specs it wrote: kept under a pseudonym, and deleted;
- * - the policy waits for an operator's approval, holds for three days and tells the person's team admins.
+ * - the policy waits for an operator's approval, holds for three days and tells the person's team admins and the
+ *   operators.
  *
  * The hooks do nothing of their own (the fixture has no storage or outside tool): they are here so the request
  * service's calls to them run on every test. A test that needs a hook to block or answer `pending` passes an inventory
