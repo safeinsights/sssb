@@ -9310,6 +9310,7 @@ choices the issues left open.
   arguments, and a same-file helper taking the user inside an object. Each is a false red with a way through
   (resolve the caller with the session, pass the user as its own argument); following them would need the scan to
   read another module or track object fields.
+
 ## A job's completion is bound to its job by a per-job token (2026-12-01, `fix/jobs-webhook-per-job-credential`)
 
 safeinsights/sssb#329: `/api/webhooks/jobs` completed or failed whichever tenant's job its body named, and its only
