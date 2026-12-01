@@ -147,6 +147,18 @@ describe('isSenderAuthenticated: a passing DKIM signature by the From domain its
         ['two addresses, the signed domain second', 'eve@forger.test, ada@example.test', ['example.test'], false],
         ['a quoted local part that unquotes to another address', '<vic"x"tim@example.test>', ['example.test'], false],
         ['a Unicode letter that folds to ASCII', '\u212Aen@example.test', ['example.test'], false],
+        [
+            'the folded address written in the display name',
+            '"victim@example.test" <vic"x"tim@example.test>',
+            ['example.test'],
+            false,
+        ],
+        [
+            'the Kelvin sign behind a display name naming the ASCII address',
+            '"ken@example.test" <\u212Aen@example.test>',
+            ['example.test'],
+            false,
+        ],
     ])('%s', (_, from, dkimPass, expected) => {
         expect(isSenderAuthenticated(from, dkimPass === null ? null : { dkimPass })).toBe(expected)
     })

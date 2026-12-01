@@ -25,6 +25,7 @@ const HEADERS = JSON.stringify([
     ['Authentication-Results', 'mxa.mailgun.org; dkim=pass header.d=example.test header.s=s1'],
     ['Received', 'from mail.example.test by mxa.mailgun.org'],
     ['From', 'Ada <ada@example.test>'],
+    ['DKIM-Signature', 'v=1; a=rsa-sha256; d=example.test; s=s1; h=from; b=abc'],
 ])
 
 beforeEach(() => {

@@ -147,14 +147,25 @@ export function mailgunSenderVerdict(
     const signedFrom = fromHeaders.length === 1 ? normalizeEmailAddress(fromHeaders[0]![1]) : ''
     if (!signedFrom || signedFrom !== normalizeEmailAddress(fromField)) return null
 
+    // The boundary is Mailgun's own Received line: the first one, and only when it says it was received by one of
+    // Mailgun's hosts. A message whose first Received is anyone else's has no line of Mailgun's to stand above.
     const firstReceived = headers.findIndex(([name]) => name === 'received')
-    const above = firstReceived < 0 ? [] : headers.slice(0, firstReceived)
+    const received = headers[firstReceived]?.[1] ?? ''
+    const byMailgun = authservIds.some((id) =>
+        new RegExp(`(?:^|\\s)by\\s+${escapeRegExp(id)}(?:\\s|;|$)`, 'i').test(received),
+    )
+    const above = firstReceived < 0 || !byMailgun ? [] : headers.slice(0, firstReceived)
     const ours = above.find(([name]) => name === 'authentication-results')
     if (!ours) return null
     const isMailguns = (value: string) => authservIds.some((id) => id.toLowerCase() === authservIdOf(value))
     const lookAlikes = headers.filter(([name, value]) => name === 'authentication-results' && isMailguns(value))
     if (lookAlikes.length !== 1 || lookAlikes[0] !== ours) return null
-    return dkimPassDomains(ours[1])
+    const signatures = headers.filter(([name]) => name === 'dkim-signature').length
+    return dkimPassDomains(ours[1], signatures)
+}
+
+function escapeRegExp(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 /** An `Authentication-Results` value's authserv-id, lowercased: its leading token, before any version or `;`. */
@@ -171,8 +182,10 @@ const MAX_AUTHENTICATION_RESULTS = 4096
  * result counts only when its first token is `dkim=pass`, and then names exactly one `header.d`; `header.i` is never
  * read, since an `i=` tag may name a subdomain of `d=`.
  */
-function dkimPassDomains(value: string): SenderVerdict | null {
-    if (value.length > MAX_AUTHENTICATION_RESULTS || /["\\]/.test(value)) return null
+function dkimPassDomains(value: string, signatures: number): SenderVerdict | null {
+    // Printable ASCII and its whitespace only: Mailgun's own text is ASCII, and JavaScript's \s would split on a
+    // no-break space a sender's text could carry.
+    if (value.length > MAX_AUTHENTICATION_RESULTS || /["\\]|[^\x20-\x7e\t\r\n]/.test(value)) return null
     let text = ''
     let depth = 0
     for (const char of value) {
@@ -184,8 +197,14 @@ function dkimPassDomains(value: string): SenderVerdict | null {
     }
     if (depth !== 0) return null
     const dkimPass: string[] = []
-    for (const result of text.split(';').slice(1)) {
-        const tokens = result.trim().split(/\s+/)
+    const results = text
+        .split(';')
+        .slice(1)
+        .map((result) => result.trim().split(/[ \t\r\n]+/))
+    // One DKIM result per signature the message carries: a result more than that is one the sender's text wrote
+    // into the header (a HELO name with a `;` in it, say).
+    if (results.filter((tokens) => /^dkim=/i.test(tokens[0] ?? '')).length > signatures) return null
+    for (const tokens of results) {
         if (tokens[0]?.toLowerCase() !== 'dkim=pass') continue
         const domains = tokens
             .filter((token) => /^header\.d=/i.test(token))

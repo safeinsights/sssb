@@ -9307,9 +9307,8 @@ message, and the `From` header fallback is covered by no SPF check at all. A for
       parent (`co.uk`, a free-DNS zone) could then sign for every domain under it. The cost: a sender whose mail is
       signed only by another domain (a Microsoft 365 tenant without its own DKIM key signs as `onmicrosoft.com`; a
       parent's or a subdomain's key) is filed unmatched.
-    - A plain address only: it must appear in the header as written, in printable ASCII, so a quoted local part that
-      normalizing unquotes, or a letter only Unicode case folding makes ASCII (the Kelvin sign), is not matched to the
-      mailbox it folds into.
+    - A plain address only: its addr-spec (between the last `<` and `>`, or the whole value) must be written as the address, in printable ASCII with no quote, so a quoted local part that
+      normalizing unquotes, or a letter only Unicode case folding makes ASCII (the Kelvin sign), is not matched to the mailbox it folds into, whatever the display name says (round 2 found the first version searched the display name too).
     - What remains trusted is the sender's mail domain: its key vouches for every mailbox under it, so a member is as
       safe as their provider is at keeping one mailbox from writing as another. That is DMARC's own trust.
 - **Where the Mailgun verdict comes from.** Mailgun's documentation ("Receiving Messages via HTTP through a forward()
@@ -9321,7 +9320,7 @@ message, and the `From` header fallback is covered by no SPF check at all. A for
   route found Mailgun adding one `Authentication-Results` header written by `mxa.mailgun.org`, with `header.d`, above
   its own `Received`; a Mailgun release note of May 2026 says route payloads now carry authentication results, without
   naming a field or a format. `mailgunSenderVerdict(form)` (@sssb/kit/service-auth/mailgun) reads one
-  `Authentication-Results`: the first above the first `Received` line, when its authserv-id is Mailgun's
+  `Authentication-Results`: the first above the first `Received` line, when that line says it was received `by` one of Mailgun's hosts and the header's authserv-id is Mailgun's
   (`MAILGUN_AUTHSERV_IDS`, US and EU MX hosts) and no other one in the message names a Mailgun authserv-id. A receiver
   writes its `Received` and its results above every header the message arrived with, where a sender cannot place one.
   It takes the `header.d` of each `dkim=pass`. Review round 1 hardened it, each case failing closed to no verdict:
@@ -9332,16 +9331,22 @@ message, and the `From` header fallback is covered by no SPF check at all. A for
       a passing domain.
     - Exactly one `From` header, equal to the route's `from` field, and one `from` and one `message-headers` field: a
       signature covers the bottom-most `From` it lists, so a second one added on top would otherwise pass beside it.
-    - The assumption this rests on, checked by the `email-inbound` cutover row on a live route before the release is
-      trusted: Mailgun writes that header, with `header.d`, above its own `Received` line. Where it does not, every sender
-      is unauthenticated (closed).
-    - Residuals, accepted and recorded: a DKIM-signed message a member sent anywhere can be re-sent to an intake address
-      and is filed as theirs, with their own signed content (nothing ties the signature to the intake recipient, and
-      nothing deduplicates by `Message-ID`, which needs a column); and a Mailgun header that echoed an unquoted `;` from
-      the sender (a raw HELO name) would still split a result.
-    - Rejected for now: verifying DKIM ourselves from the raw MIME (Mailgun's `mime` endpoint), which removes the
-      assumption but needs a DKIM library, DNS lookups on the request path and a changed route URL. It is the fallback if
-      the live check fails.
+    - Round 2: only printable ASCII and its whitespace (JavaScript's `\s` would split on a no-break space a sender's text
+      carries); no more DKIM results than the message has `DKIM-Signature` headers, so a result the sender's text wrote
+      into the header (a HELO name holding `;dkim=pass header.d=…`) refuses it; and the first `Received` must be
+      Mailgun's, so a message whose own `Received` came first is not read as if Mailgun's were missing. The whole header is
+      still refused on any quote rather than lexed: a lexer reads a quote inside a comment as plain text, so an echoed
+      envelope address such as `"a)x;dkim=pass header.d=… (y"@…` would balance and inject. The cost, an open question
+      for the cutover row: if Mailgun writes a quoted `reason="…"` for a failing second signature (a mailing-list footer,
+      a stale key), that member's otherwise signed message is filed unmatched.
+        - The assumption this rests on, checked by the `email-inbound` cutover row on a live route before the release is
+          trusted: Mailgun writes that header, with `header.d` and one result per signature, above its own `Received` line, which names a Mailgun host after `by`. Where it does not, every sender is unauthenticated (closed).
+        - Residuals, accepted and recorded: a DKIM-signed message a member sent anywhere can be re-sent to an intake address
+          and is filed as theirs, with their own signed content (nothing ties the signature to the intake recipient, and
+          nothing deduplicates by `Message-ID`, which needs a column); and a Mailgun header that echoed an unquoted `;` from the sender in place of a result it would otherwise write (so the count still matches) would still split one.
+        - Rejected for now: verifying DKIM ourselves from the raw MIME (Mailgun's `mime` endpoint), which removes the
+          assumption but needs a DKIM library, DNS lookups on the request path and a changed route URL. It is the fallback if
+          the live check fails.
 - **The simulated world** (the Simulator's compose, a demo preset's email) passes `simulatedSenderVerdict(from)`, signed
   by the `From` domain, through the same intake and alignment; the static demo's twin is unchanged.
 - **Proofs.** `core/inbound-email.test.ts` (the domain itself only, not a parent, a subdomain, a look-alike suffix or a

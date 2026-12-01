@@ -118,6 +118,7 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
         'permitted sender) smtp.mailfrom=ada@example.test; dmarc=pass header.from=example.test'
     const RECEIVED: [string, string] = ['Received', 'from mail.example.test by mxa.mailgun.org']
     const FROM: [string, string] = ['From', 'Ada <ada@example.test>']
+    const SIGNATURE: [string, string] = ['DKIM-Signature', 'v=1; a=rsa-sha256; d=example.test; s=s1; h=from; b=abc']
     const form = (headers: unknown, fields: Record<string, string> = {}): FormData => {
         const data = new FormData()
         data.set('from', 'Ada <ada@example.test>')
@@ -127,7 +128,8 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
         for (const [name, value] of Object.entries(fields)) data.append(name, value)
         return data
     }
-    const verdictOf = (ar: string) => mailgunSenderVerdict(form([['Authentication-Results', ar], RECEIVED, FROM]))
+    const verdictOf = (ar: string) =>
+        mailgunSenderVerdict(form([['Authentication-Results', ar], RECEIVED, FROM, SIGNATURE]))
 
     test("reads each passing DKIM result of Mailgun's header above its Received line", () => {
         const verdict = mailgunSenderVerdict(
@@ -136,6 +138,9 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
                 ['Authentication-Results', `${MAILGUN_AR}; dkim=pass header.d=esp.test; dkim=fail header.d=other.test`],
                 RECEIVED,
                 FROM,
+                SIGNATURE,
+                ['DKIM-Signature', 'v=1; d=esp.test; s=s2; h=from; b=def'],
+                ['DKIM-Signature', 'v=1; d=other.test; s=s3; h=from; b=ghi'],
             ]),
         )
         expect(verdict).toEqual({ dkimPass: ['example.test', 'esp.test'] })
@@ -180,6 +185,14 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
         ],
         ['no From header', [['Authentication-Results', MAILGUN_AR], RECEIVED]],
         [
+            "a first Received line that is not Mailgun's (Mailgun's own missing)",
+            [['Authentication-Results', MAILGUN_AR], ['Received', 'from x by mx.forger.test'], FROM, SIGNATURE],
+        ],
+        [
+            'a second From header whose name carries a space',
+            [['Authentication-Results', MAILGUN_AR], RECEIVED, FROM, ['From ', 'eve@example.test'], SIGNATURE],
+        ],
+        [
             'two From headers (a second added above the signed one)',
             [
                 ['Authentication-Results', MAILGUN_AR],
@@ -222,6 +235,14 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
         ['a passing result with no header.d', 'mxa.mailgun.org; dkim=pass header.i=@example.test'],
         ['a header over 4096 characters', `mxa.mailgun.org; dkim=pass header.d=example.test (${'x'.repeat(4100)})`],
         ['deep nesting', `mxa.mailgun.org; dkim=pass header.d=example.test ${'('.repeat(40_000)}`],
+        [
+            'a HELO name that writes a result of its own (more DKIM results than signatures)',
+            'mxa.mailgun.org; dkim=none; spf=none smtp.helo=x;dkim=pass header.d=org.test',
+        ],
+        [
+            'a no-break space where a token would split',
+            'mxa.mailgun.org; dkim=pass header.d=example.test; spf=none smtp.helo=x\u00a0header.d=org.test',
+        ],
     ])('refuses the whole header for %s', (_, ar) => {
         expect(verdictOf(ar)).toBeNull()
     })
@@ -233,7 +254,12 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
     })
 
     test('takes another authserv-id only when the caller names it', () => {
-        const headers = [['Authentication-Results', 'mx.relay.test; dkim=pass header.d=example.test'], RECEIVED, FROM]
+        const headers = [
+            ['Authentication-Results', 'mx.relay.test; dkim=pass header.d=example.test'],
+            RECEIVED,
+            FROM,
+            SIGNATURE,
+        ]
         expect(mailgunSenderVerdict(form(headers), [...MAILGUN_AUTHSERV_IDS, 'mx.relay.test'])).toEqual({
             dkimPass: ['example.test'],
         })

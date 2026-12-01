@@ -154,16 +154,20 @@ export function isSenderAuthenticated(from: string, verdict: SenderVerdict | nul
 }
 
 /**
- * The address a `From` header names, normalized (`normalizeEmailAddress`), only when it is written there as it is: printable
- * ASCII, and found in the header itself once ASCII letters are lowercased. Else ''. So a quoted local part that
- * `normalizeEmailAddress` unquotes (`vic"x"tim@…` to `victim@…`), or a letter that only Unicode case folding makes
- * ASCII (the Kelvin sign to `k`), is never matched to the address it folds into: another mailbox at the same domain
- * could have written it.
+ * The address a `From` header names, normalized (`normalizeEmailAddress`), only when its addr-spec is written there as
+ * it is: the text between the last `<` and its `>` (or the whole value when it has no brackets), trimmed, is printable
+ * ASCII with no `"` or backslash, and equals the address once ASCII letters are lowercased. Else ''. So a quoted local
+ * part that `normalizeEmailAddress` unquotes (`vic"x"tim@…` to `victim@…`), or a letter that only Unicode case folding
+ * makes ASCII (the Kelvin sign to `k`), is never matched to the address it folds into, even with that address written
+ * in the display name: another mailbox at the same domain could have written it.
  */
 function plainFromAddress(from: string): string {
     const address = normalizeEmailAddress(from)
-    if (!address || !/^[\x21-\x7e]+$/.test(address)) return ''
-    return from.replace(/[A-Z]/g, (letter) => letter.toLowerCase()).includes(address) ? address : ''
+    if (!address) return ''
+    const open = from.lastIndexOf('<')
+    const written = (open < 0 ? from : from.slice(open + 1, from.indexOf('>', open))).trim()
+    if (!/^[\x21-\x7e]+$/.test(written) || /["\\]/.test(written)) return ''
+    return written.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) === address ? address : ''
 }
 
 /**
