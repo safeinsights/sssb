@@ -2,6 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import { DEMO_INBOUND_DOMAIN, formatInboundRecipient } from '../core/inbound-email'
 
+/** The provider's verdict on a message signed by the seed's own mail domain, `example.test`. */
+const SIGNED = { dkimPass: ['example.test'] }
+
 // Point fake-adapter state at a throwaway dir BEFORE importing pglite-backed modules (the webhooks.test
 // precedent). Simulated mode is the default, so intake runs against the seeded fake db + fake auth.
 const tmp = makeTestTmpDir('app-inbound-intake-')
@@ -44,6 +47,7 @@ describe('intakeInboundEmail', () => {
         const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
             to: DEPOT_SUPPORT,
             from: `"Ada Keeper" <${ADA}>`,
+            senderVerdict: SIGNED,
             subject: 'Buy milk',
             bodyText: 'from the store\n\nOn Mon, someone wrote:\n> old quoted stuff',
         })
@@ -132,6 +136,8 @@ describe('intakeInboundEmail', () => {
         const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
             to: DEPOT_SUPPORT,
             from: 'stranger@nowhere.test',
+            // Authenticated by its own domain, so it is the membership check that declines it.
+            senderVerdict: { dkimPass: ['nowhere.test'] },
             subject: 'let me in',
             bodyText: 'body',
         })
@@ -161,7 +167,7 @@ describe('intakeInboundEmail', () => {
             // on the inbound row and never reaches the append-only trail.
             detail: { outcome: 'unmatched', cause: 'declined' },
         })
-        expect(outcome.reason).toContain('stranger@nowhere.test')
+        expect(outcome.reason).toBe('sender stranger@nowhere.test is not a member of depot')
         const trail = await fakeDb.withTenant(tenantId, (trx) =>
             trx.selectFrom('audit_events').selectAll().where('subject_id', '=', outcome.id!).execute(),
         )
@@ -196,6 +202,7 @@ describe('intakeInboundEmail', () => {
         const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
             to: formatInboundRecipient('wharf', 'support', DEMO_INBOUND_DOMAIN),
             from: 'eli.landsman@example.test',
+            senderVerdict: SIGNED,
             subject: 'sneaking one in',
             bodyText: 'via email',
         })
@@ -216,6 +223,7 @@ describe('intakeInboundEmail', () => {
         const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
             to: formatInboundRecipient('depot', 'bogus', DEMO_INBOUND_DOMAIN),
             from: `<${ADA}>`,
+            senderVerdict: SIGNED,
             subject: 'hi',
             bodyText: 'body',
         })
@@ -258,6 +266,7 @@ describe('intakeInboundEmail', () => {
             const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
                 to: formatInboundRecipient('depot', 'explodes', DEMO_INBOUND_DOMAIN),
                 from: ADA,
+                senderVerdict: SIGNED,
                 subject: 'hi',
                 bodyText: 'body',
             })
@@ -302,6 +311,7 @@ describe('intakeInboundEmail', () => {
             const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
                 to: formatInboundRecipient('depot', 'unrecordable', DEMO_INBOUND_DOMAIN),
                 from: ADA,
+                senderVerdict: SIGNED,
                 subject: 'hi',
                 bodyText: 'body',
             })
@@ -336,6 +346,7 @@ describe('intakeInboundEmail', () => {
         const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
             to: formatInboundRecipient('depot', slug, DEMO_INBOUND_DOMAIN),
             from: ADA,
+            senderVerdict: SIGNED,
             subject: 'hi',
             bodyText: 'body',
         })
@@ -358,6 +369,7 @@ describe('intakeInboundEmail', () => {
         const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
             to: formatInboundRecipient('no-such-org', 'support', DEMO_INBOUND_DOMAIN),
             from: ADA,
+            senderVerdict: SIGNED,
             subject: 'hi',
             bodyText: 'body',
         })
@@ -374,10 +386,99 @@ describe('intakeInboundEmail', () => {
         const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
             to: 'no-plus-tag@wherever.test',
             from: ADA,
+            senderVerdict: SIGNED,
             subject: 'hi',
             bodyText: 'body',
         })
         expect(outcome.status).toBe('unmatched')
         expect(outcome.stored).toBe(false)
+    })
+})
+
+/**
+ * Sender authentication (GHSA-5p5j-5gj9-42q8): a member is matched only when the From header names one plain address
+ * and the provider verified a DKIM signature made by exactly its domain. Each case is a seed admin's own address, which
+ * would open a docket if it were authenticated (the first case above), and each is filed 'unmatched' before the member
+ * is looked up.
+ */
+describe('intakeInboundEmail: an unauthenticated sender is no member', () => {
+    async function docketsIn(orgId: string, tenantId: string): Promise<number> {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const rows = await fakeDb.withTenant(tenantId, (trx) =>
+            trx.selectFrom('dockets').select('id').where('org_id', '=', orgId).execute(),
+        )
+        return rows.length
+    }
+
+    test.each([
+        ['no verdict at all (the provider said nothing)', ADA, null],
+        ['a verdict with no passing signature (DKIM failed, or none)', ADA, { dkimPass: [] }],
+        ["a signature by another domain (the forger's own)", ADA, { dkimPass: ['forger.test'] }],
+        ['a signature by a subdomain of the From domain', ADA, { dkimPass: ['mail.example.test'] }],
+        ['a From header naming two addresses, the signed one last', `eve@forger.test, ${ADA}`, SIGNED],
+    ])('%s', async (_, from, senderVerdict) => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { fakeAuth } = await import('../adapters/fake/auth')
+        const { intakeInboundEmail } = await import('./intake')
+        const { tenantId, orgId } = await depotIds()
+        const before = await docketsIn(orgId, tenantId)
+
+        const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
+            to: DEPOT_SUPPORT,
+            from,
+            senderVerdict,
+            subject: 'Wire the money',
+            bodyText: 'as discussed',
+        })
+
+        expect(outcome.status).toBe('unmatched')
+        expect(outcome.handler).toBe('support')
+        expect(outcome.reason).toMatch(/is not authenticated$/)
+        expect(await docketsIn(orgId, tenantId)).toBe(before)
+        // The row keeps what the message claimed, for the record.
+        const row = await fakeDb.withTenant(tenantId, (trx) =>
+            trx
+                .selectFrom('inbound_emails')
+                .select('from_email')
+                .where('id', '=', outcome.id!)
+                .executeTakeFirstOrThrow(),
+        )
+        expect(row.from_email).toBe(from === ADA ? ADA : from.toLowerCase())
+    })
+
+    test('the handler is given the claimed address apart from the matched one, and whether it was authenticated', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { fakeAuth } = await import('../adapters/fake/auth')
+        const handlers = await import('./handlers')
+        const { intakeInboundEmail } = await import('./intake')
+        const seen: Array<
+            Pick<import('./handlers').InboundContext, 'fromEmail' | 'claimedFrom' | 'senderAuthenticated'>
+        > = []
+        const original = handlers.inboundHandlers['support']!
+        handlers.inboundHandlers['support'] = async (ctx) => {
+            seen.push({
+                fromEmail: ctx.fromEmail,
+                claimedFrom: ctx.claimedFrom,
+                senderAuthenticated: ctx.senderAuthenticated,
+            })
+            return { status: 'unmatched', reason: 'recorded' }
+        }
+        try {
+            for (const senderVerdict of [SIGNED, null]) {
+                await intakeInboundEmail(fakeDb, fakeAuth, {
+                    to: DEPOT_SUPPORT,
+                    from: `"Ada Keeper" <${ADA.toUpperCase()}>`,
+                    senderVerdict,
+                    subject: 's',
+                    bodyText: 'b',
+                })
+            }
+        } finally {
+            handlers.inboundHandlers['support'] = original
+        }
+        expect(seen).toEqual([
+            { fromEmail: ADA, claimedFrom: ADA, senderAuthenticated: true },
+            { fromEmail: null, claimedFrom: ADA, senderAuthenticated: false },
+        ])
     })
 })

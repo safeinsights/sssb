@@ -9373,3 +9373,114 @@ another origin is signed out. Until now the setting was optional, with only a no
   `CLERK_AUTHORIZED_PARTIES` and `auth-dev`; set, it passes; under `development` and `test` it passes, and the notice
   says a production build refuses. `adapters/real/clerk-proxy.test.ts`: `withClerk` refuses to load with it unset under
   `production`, passes it on when set, and loads without it under `development`.
+
+## Correction: the inbound sender was never authenticated, and now is by an aligned DKIM verdict (2026-12-01, `fix/inbound-sender-auth`)
+
+Security advisory GHSA-5p5j-5gj9-42q8, found by the baseline review of v0.10.1. A correction to the 2026-07-23 entry
+"sender trust bottoms out at Mailgun's SPF/DKIM", which is left as written: no such check existed. The route passed
+`sender || from` to intake, intake passed it on as `ctx.fromEmail`, and the handlers matched it to an active member and
+acted as them. Nothing read a DKIM or SPF result, Mailgun's webhook signature proves only that Mailgun posted the
+message, and the `From` header fallback is covered by no SPF check at all. A forged sender was a member.
+
+- **Intake takes the provider's verdict, and decides.** `IntakeInput` gains a required `senderVerdict`
+  (`SenderVerdict`, @sssb/kit/core/inbound-email: the `d=` domains of the DKIM signatures the provider verified as
+  passing). `ctx.fromEmail` is the normalized `From` address only when the header names one plain address and one of
+  those domains is exactly its domain (`isSenderAuthenticated`), and null otherwise; `ctx.claimedFrom` and
+  `ctx.senderAuthenticated` say what the message claimed and whether it was authenticated. Default closed: no verdict,
+  no passing signature, another domain's, two addresses in `From`, or an address that is not plain are all
+  unauthenticated. The row keeps the claimed address. An adopter's handler that compared `ctx.fromEmail` with a
+  member's address still compiles, and matches no one when it is null.
+- **DKIM on `From`, not SPF, and not the envelope.** The route now passes Mailgun's `from` field (the `From` header)
+  and no longer `sender` (the envelope MAIL FROM). A DKIM signature covers the `From` header; the envelope is signed by
+  nothing, so a signed message can be replayed by anyone under any envelope sender, and SPF, which covers only the
+  envelope's domain, passes for every customer of a shared sending service. SPF is therefore not used, which the brief
+  left open "if you can justify it from Mailgun's docs": the reason is what SPF covers, not whether Mailgun reports it
+  (it can: `X-Mailgun-Spf`, and the release note of May 2026, both below).
+    - Alignment is exact, stricter than DMARC's relaxed mode, which needs the public-suffix list to be applied safely.
+      The first version also took a parent domain's signature; review showed that whoever can publish a key at a shared
+      parent (`co.uk`, a free-DNS zone) could then sign for every domain under it. The cost: a sender whose mail is
+      signed only by another domain (a Microsoft 365 tenant without its own DKIM key signs as `onmicrosoft.com`; a
+      parent's or a subdomain's key) is filed unmatched.
+    - A plain address only, in one of two forms: a bare addr-spec, or a value that ends with `<addr-spec>` whose `<` is
+      its last, after a display name of atext, dots and whitespace outside its quoted strings (a narrow check of the
+      sweep found that a second mailbox, `eve@…, <ada@…>`, passed without that); the addr-spec in ASCII letters, digits
+      and atext symbols with nothing after it, equal to what `normalizeEmailAddress` reads. So a quoted local part that
+      normalizing unquotes, a letter only Unicode case folding makes ASCII (the Kelvin sign), or decoy text that puts
+      another `<…>` where one reader looks and the other does not, is never matched to the mailbox it folds into. Rounds
+      2 and 3 each found the previous version's span read differently from the normalizer's; the last version accepts
+      only a form both read the same way, and checks that they do: the ASCII addr-spec and the comparison with the
+      normalizer each refuse the quoted local part and the Kelvin sign alone.
+    - What remains trusted is the sender's mail domain: its key vouches for every mailbox under it, so a member is as
+      safe as their provider is at keeping one mailbox from writing as another. That is DMARC's own trust.
+- **Where the Mailgun verdict comes from.** Mailgun's documentation ("Receiving Messages via HTTP through a forward()
+  action", documentation.mailgun.com/docs/mailgun/user-manual/receive-forward-store/receive-http/) lists the parsed
+  message's parameters: `sender` "as reported by MAIL FROM during SMTP chat", `from` from the message header, and
+  `message-headers`, the MIME headers "dumped to a JSON string" in order. It says nothing of SPF or DKIM results. The
+  "Spam Filter" section of "Storing and Retrieving Messages" names `X-Mailgun-Dkim-Check-Result` and `X-Mailgun-Spf`,
+  headers Mailgun adds to an inbound message when the filter is set to mark spam with MIME headers, but the DKIM one is
+  a bare `Pass` or `Fail` with no signing domain, so it cannot be aligned. A Mailgun release note of 8 May 2026,
+  "Authentication results now included in inbound route URL posts", cited in review and read for this correction, says a
+  route's URL post now includes SPF, DKIM and DMARC results; it names no field, header or format, nor the DKIM signing
+  domain. A field report of a live inbound route, not reproduced for this entry, found Mailgun adding one
+  `Authentication-Results` header written by `mxa.mailgun.org`, with `header.d`, above its own `Received`: that is what
+  this reads, and the cutover row checks it. `mailgunSenderVerdict(form)` (@sssb/kit/service-auth/mailgun) reads one
+  `Authentication-Results`: the first above the first `Received` line, when that line says it was received `by` one of
+  Mailgun's hosts and the header's authserv-id is Mailgun's (`MAILGUN_AUTHSERV_IDS`, US and EU MX hosts, of which only
+  `mxa.mailgun.org` was seen) and no other one in the message names a Mailgun authserv-id. A receiver writes its
+  `Received` and its results above every header the message arrived with, where a sender cannot place one. It takes the
+  `header.d` of each `dkim=pass`. Review round 1 hardened it, each case failing closed to no verdict:
+    - The value is parsed strictly: a `"` or a backslash anywhere (a quoted string or quoted-pair, which the sender's
+      text, such as its envelope address or a signature's `i=`, can put there), unbalanced comments, more than
+      4096 characters, or a `dkim=pass` with no `header.d` or two refuses the header. The first version split on every `;`
+      and matched `header.d` anywhere, so a quoted envelope sender holding `;dkim=pass header.d=<a member's domain>` added
+      a passing domain.
+    - Exactly one `From` header, naming the same address as the route's `from` field, and one `from` and one
+      `message-headers` field: a signature covers the bottom-most `From` it lists, so a second one added on top would
+      otherwise pass beside it.
+    - Round 2: only printable ASCII and its whitespace (JavaScript's `\s` would split on a no-break space a sender's
+      text carries); no more DKIM results than the message has `DKIM-Signature` headers, so a result the sender's text
+      wrote into the header (a HELO name holding `;dkim=pass header.d=…`) refuses it; and the first `Received` must be
+      Mailgun's, naming one of its hosts after `by`, so a message whose own `Received` came first is not read as if
+      Mailgun's were missing. Round 3 made it exactly as many results as `DKIM-Signature` headers, counted by the
+      header's exact name, case aside (a name with a space is no signature to any verifier), each passing `header.d`
+      naming the `d=` of one of them; and refused any signature with a body-length limit (`l=`), and a message carrying
+      `Subject`, `To`, `Cc`, `Date`, `Message-ID`, `Reply-To` or a content header twice, since a signature covers the
+      bottom-most of each and an added one rides beside it. The whole header is still refused on any quote rather than
+      lexed: a lexer reads a quote inside a comment as plain text, so an echoed envelope address such as
+      `"a)x;dkim=pass header.d=… (y"@…` would balance and inject. The cost, an open question for the cutover row: if Mailgun writes a
+      quoted `reason="…"` for a failing second signature (a mailing-list footer, a stale key), that member's otherwise
+      signed message is filed unmatched.
+        - The assumption this rests on, checked by the `email-inbound` cutover row on a live route before the release is
+          trusted: Mailgun writes that header, with `header.d` and one result per `DKIM-Signature` (a malformed one
+          included), above its own `Received` line, which names a Mailgun host after `by`. Where it does not, every
+          sender is unauthenticated (closed).
+        - Residuals, accepted and recorded: a DKIM-signed message a member sent anywhere can be re-sent to an intake
+          address and is filed as theirs, with their own signed content (nothing ties the signature to the intake
+          recipient, and nothing deduplicates by `Message-ID`, which needs a column); and a Mailgun header that echoed
+          an unquoted `;` from the sender would still split a result if Mailgun also wrote no result for a malformed
+          signature the sender added (so the count still matches): the cutover row checks that it writes one.
+        - Rejected for now: verifying DKIM ourselves from the raw MIME (Mailgun's `mime` endpoint), which removes the
+          assumption but needs a DKIM library, DNS lookups on the request path and a changed route URL. It is the
+          fallback if the live check fails.
+- **The simulated world** (the Simulator's compose, a demo preset's email) passes `simulatedSenderVerdict(from)`, signed
+  by the `From` domain, through the same intake and alignment; the static demo's twin is unchanged.
+- **Proofs**, each measured by deleting or weakening the rule and watching the named test turn red.
+  `core/inbound-email.test.ts`: the domain itself only, not a parent, a subdomain or a look-alike suffix; a bare TLD or
+  an empty label even as the `From` domain; two addresses with the signed one last, and a second mailbox, a group, a
+  comment or an unclosed quote before the bracketed one; a quoted local part and the Kelvin sign (the ASCII addr-spec
+  and the comparison with the normalizer each refuse these alone, so only removing both turns them red).
+  `service-auth/mailgun.test.ts`: Mailgun's header above `Received` read; one below it, none with no `Received`, a
+  first `Received` that is not Mailgun's, another server's first, a look-alike lower down, one naming Mailgun only in a
+  later word, two `From` headers (one with a space in its name), a `From` that is not the field, two `from` or two
+  `message-headers` fields, a second `Subject` or `To`, a signature with `l=`, a pass whose domain signs nothing, a
+  signature Mailgun wrote no result for, a forged signature header with a space in its name, and a value with a
+  backslash, a no-break space, an unbalanced comment, a stray `)`, more than 4096 characters, or a pass with no
+  `header.d` or two, each refused. The reviewers' quoted smuggling cases are refused by the count and `d=` rules as
+  well, so a case of its own pins the refusal of a `"` alone, with every other rule satisfied; so do cases for a Mailgun
+  host that is not after `by`, each other repeated header (`Cc`, `Date`, `Message-ID`, `Reply-To`, the content
+  headers), DKIM tag names read as written (`D=`, `L=`), and a `dkim=pass` that does not open its result.
+  `inbound-email/intake.test.ts`: a seed admin's address with no verdict, a failing one, another domain's or a
+  subdomain's signature, and a two-address `From`, each filed unmatched as not authenticated with no docket; the
+  handler sees `fromEmail` null and the claimed address apart; an authenticated stranger is declined by the membership
+  check. The showcase's `webhooks/email/route.test.ts`: the route passes the `From` field and Mailgun's verdict, never
+  the envelope sender.

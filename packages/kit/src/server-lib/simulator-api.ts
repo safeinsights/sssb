@@ -33,7 +33,7 @@ import type { MailItem } from '../components/simulator/mail-app'
 import type { SmsMessageRow } from '../components/simulator/messages-app'
 import type { Person } from '../components/simulator/people-app'
 import type { FeatureFlag, Snapshot, SnapshotAgreement } from '../components/simulator/snapshots-app'
-import { DEMO_INBOUND_DOMAIN, formatInboundRecipient } from '../core/inbound-email'
+import { DEMO_INBOUND_DOMAIN, formatInboundRecipient, simulatedSenderVerdict } from '../core/inbound-email'
 import { LOCALES } from '../core/locale'
 import { WORLD_START_NAME_PATTERN } from '../core/presets'
 import { sameOriginPath } from '../core/same-origin-path'
@@ -570,6 +570,8 @@ async function inboundCompose(request: Request): Promise<Response> {
     const outcome = await intakeInboundEmail(db, auth, {
         to: formatInboundRecipient(orgSlug, handler, DEMO_INBOUND_DOMAIN),
         from,
+        // The simulated world's mail is signed by its sender's domain: the same intake, verdict and all.
+        senderVerdict: simulatedSenderVerdict(from),
         subject: typeof subject === 'string' ? subject : '',
         bodyText: typeof text === 'string' ? text : '',
     })

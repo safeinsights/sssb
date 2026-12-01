@@ -258,10 +258,17 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   anyone else. Grant your own people from your own data (a field on the subject, such as its publishers; your own table
   in a route or screen) BEFORE any denial on `restricted`, in `appAbilityRules` and wherever a route or screen reads
   `user.restricted`: a check that denies on `restricted` first locks out everyone, your own admins included. Key that
-  grant on `actor.userId`, never an email, which another product on a shared instance may let anyone claim. Every
-  person credential reaches your rules (a token, an inbound email: the same `userId`), so a grant meant for the person
-  at the keyboard also checks `actor.credential?.kind === 'session'`. Your rules see `none` in no org (`sameOrg` is
-  false), so a grant that must be scoped to the home org needs `defaultRole: 'restricted'`.
+  grant on `actor.userId`, never an email, which another product on a shared instance may let anyone claim. Every person
+  credential reaches your rules (a token, an inbound email from an authenticated sender: the same `userId`), so a grant
+  meant for the person at the keyboard also checks `actor.credential?.kind === 'session'`. Your rules see `none` in no
+  org (`sameOrg` is false), so a grant that must be scoped to the home org needs `defaultRole: 'restricted'`.
+- An inbound-email handler (`src/app-config/inbound-email.ts`) matches a person only by `ctx.fromEmail`, which is null
+  unless the message's `From` header names one plain address and the mail provider verified a DKIM signature made by
+  that address's domain itself (`ctx.senderAuthenticated`). File anything else `unmatched`, or attribute it to a system
+  actor of your own, never to a person found by `ctx.claimedFrom`, which anyone can write. A provider's webhook
+  signature proves only that the provider posted the message. A route that feeds intake passes the `From` header as
+  `from` and the provider's verdict as `senderVerdict` (for Mailgun, `mailgunSenderVerdict(form)` from
+  `@sssb/kit/service-auth/mailgun`), never the envelope sender, which no signature covers.
 
 ## UI
 
