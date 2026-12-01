@@ -13,10 +13,9 @@ sender address it claimed: nothing checked the mail provider's SPF or DKIM resul
 proves only that Mailgun posted the message. `intakeInboundEmail` (`@sssb/kit/inbound-email/intake`) now takes a
 required `senderVerdict` (`SenderVerdict`, `@sssb/kit/core/inbound-email`): the domains of the DKIM signatures the
 provider verified as passing. A handler's `ctx.fromEmail` is now `string | null`: the `From` address only when a passing
-signature was made by its domain or a parent of it, and null otherwise. `ctx.claimedFrom` is the address the message
+signature was made by exactly its domain, and null otherwise. `ctx.claimedFrom` is the address the message
 claims, and `ctx.senderAuthenticated` says which case applies. For Mailgun, `mailgunSenderVerdict(form)`
-(`@sssb/kit/service-auth/mailgun`) reads the DKIM results from the topmost `Authentication-Results` header that
-Mailgun wrote.
+(`@sssb/kit/service-auth/mailgun`) reads the DKIM results from the `Authentication-Results` header Mailgun wrote above its `Received` line, and gives no verdict for a message with more than one `From` header.
 
 **To adopt.** In your inbound webhook route, pass the `From` header and the verdict, and stop passing the envelope
 sender:

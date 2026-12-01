@@ -3,7 +3,13 @@ import { makeTestTmpDir } from '../testing/tmp-dir'
 import { devWebhookSecret } from '../adapters/fake/service-auth'
 import { mailgunSignature } from '../core/webhook-signing'
 import { AuthRequiredError } from '../ports/errors'
-import { __resetMailgunReplayGuard, forgetMailgunToken, mailgunSenderVerdict, verifyMailgunWebhook } from './mailgun'
+import {
+    __resetMailgunReplayGuard,
+    forgetMailgunToken,
+    MAILGUN_AUTHSERV_IDS,
+    mailgunSenderVerdict,
+    verifyMailgunWebhook,
+} from './mailgun'
 
 // isSimulated is the one thing from '../adapters/index' mailgun.ts touches (real import trips server-only in a
 // test env). Mutable so the env-key real-mode branch is exercisable too — the webhook.test.ts pattern.
@@ -105,73 +111,132 @@ describe('forgetMailgunToken', () => {
     })
 })
 
-describe("mailgunSenderVerdict: the DKIM domains in Mailgun's own, topmost Authentication-Results", () => {
+describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results Mailgun wrote', () => {
     const MAILGUN_AR =
         'mxa.mailgun.org; dkim=pass (2048-bit key; unprotected) header.d=example.test header.i=@example.test ' +
         'header.s=s1 header.b=abc; spf=pass (mxa.mailgun.org: domain of ada@example.test designates 192.0.2.1 as ' +
         'permitted sender) smtp.mailfrom=ada@example.test; dmarc=pass header.from=example.test'
-    const form = (headers: unknown): FormData => {
+    const RECEIVED: [string, string] = ['Received', 'from mail.example.test by mxa.mailgun.org']
+    const FROM: [string, string] = ['From', 'Ada <ada@example.test>']
+    const form = (headers: unknown, fields: Record<string, string> = {}): FormData => {
         const data = new FormData()
-        if (headers !== undefined)
+        data.set('from', 'Ada <ada@example.test>')
+        if (headers !== undefined) {
             data.set('message-headers', typeof headers === 'string' ? headers : JSON.stringify(headers))
+        }
+        for (const [name, value] of Object.entries(fields)) data.append(name, value)
         return data
     }
+    const verdictOf = (ar: string) => mailgunSenderVerdict(form([['Authentication-Results', ar], RECEIVED, FROM]))
 
-    test('reads each passing DKIM result of the header Mailgun wrote at the top', () => {
+    test("reads each passing DKIM result of Mailgun's header above its Received line", () => {
         const verdict = mailgunSenderVerdict(
             form([
                 ['X-Mailgun-Incoming', 'Yes'],
                 ['Authentication-Results', `${MAILGUN_AR}; dkim=pass header.d=esp.test; dkim=fail header.d=other.test`],
-                ['Received', 'from mail.example.test by mxa.mailgun.org'],
-                ['From', 'Ada <ada@example.test>'],
+                RECEIVED,
+                FROM,
             ]),
         )
         expect(verdict).toEqual({ dkimPass: ['example.test', 'esp.test'] })
-    })
-
-    test("ignores a sender's own Authentication-Results below Mailgun's", () => {
-        const verdict = mailgunSenderVerdict(
-            form([
-                ['Authentication-Results', 'mxa.mailgun.org; dkim=fail header.d=forger.test'],
-                ['Authentication-Results', 'mxa.mailgun.org; dkim=pass header.d=example.test'],
-                ['From', 'ada@example.test'],
-            ]),
-        )
-        expect(verdict).toEqual({ dkimPass: [] })
     })
 
     test.each([
         ['no message-headers', undefined],
         ['message-headers that are not JSON', '{not json'],
         ['message-headers that are not a list', { from: 'x' }],
-        ['no Authentication-Results at all', [['From', 'ada@example.test']]],
+        ['a header that is not a pair of strings', [['Authentication-Results', MAILGUN_AR], RECEIVED, FROM, ['X', 1]]],
+        ['no Authentication-Results', [RECEIVED, FROM]],
+        ['no Received line to place it above', [['Authentication-Results', MAILGUN_AR], FROM]],
         [
-            'a topmost one written by another server',
-            [['Authentication-Results', 'mx.forger.test; dkim=pass header.d=example.test']],
+            'one only below the Received line (a sender can write that)',
+            [RECEIVED, ['Authentication-Results', MAILGUN_AR], FROM],
+        ],
+        [
+            "another server's first, then one naming Mailgun",
+            [
+                ['Authentication-Results', 'mx.relay.test; dkim=pass header.d=example.test'],
+                ['Authentication-Results', MAILGUN_AR],
+                RECEIVED,
+                FROM,
+            ],
+        ],
+        [
+            "Mailgun's, and a look-alike naming Mailgun lower down",
+            [
+                ['Authentication-Results', MAILGUN_AR],
+                RECEIVED,
+                ['Authentication-Results', 'mxb.mailgun.org; dkim=fail'],
+                FROM,
+            ],
         ],
         [
             'one naming Mailgun only in a later word',
-            [['Authentication-Results', 'mx.forger.test mxa.mailgun.org; dkim=pass header.d=example.test']],
+            [
+                ['Authentication-Results', 'mx.forger.test mxa.mailgun.org; dkim=pass header.d=example.test'],
+                RECEIVED,
+                FROM,
+            ],
+        ],
+        ['no From header', [['Authentication-Results', MAILGUN_AR], RECEIVED]],
+        [
+            'two From headers (a second added above the signed one)',
+            [
+                ['Authentication-Results', MAILGUN_AR],
+                RECEIVED,
+                ['From', 'ada@example.test'],
+                ['From', 'eve@example.test'],
+            ],
+        ],
+        [
+            'a From header that is not the from field',
+            [['Authentication-Results', MAILGUN_AR], RECEIVED, ['From', 'eve@example.test']],
         ],
     ])('is no verdict with %s', (_, headers) => {
         expect(mailgunSenderVerdict(form(headers))).toBeNull()
     })
 
-    test('names no domain for a pass without header.d, nor for header.i, nor for a comment that looks like a result', () => {
-        expect(
-            mailgunSenderVerdict(
-                form([
-                    [
-                        'authentication-results',
-                        'MXB.EU.MAILGUN.ORG 1; dkim=pass header.i=@example.test; dkim=neutral (dkim=pass header.d=x.test) header.d=y.test',
-                    ],
-                ]),
-            ),
-        ).toEqual({ dkimPass: [] })
+    test('is no verdict when the form carries two message-headers or two from fields', () => {
+        const headers = [['Authentication-Results', MAILGUN_AR], RECEIVED, FROM]
+        expect(mailgunSenderVerdict(form(headers, { 'message-headers': JSON.stringify(headers) }))).toBeNull()
+        expect(mailgunSenderVerdict(form(headers, { from: 'Ada <ada@example.test>' }))).toBeNull()
     })
 
-    test('takes another authserv-id when the caller names it', () => {
-        const headers = [['Authentication-Results', 'mx.relay.test; dkim=pass header.d=example.test']]
-        expect(mailgunSenderVerdict(form(headers), ['mx.relay.test'])).toEqual({ dkimPass: ['example.test'] })
+    test.each([
+        [
+            'a quoted envelope sender that smuggles a result',
+            'mxa.mailgun.org; dkim=none; spf=pass smtp.mailfrom="x;dkim=pass header.d=org.test"@evil.test',
+        ],
+        [
+            'a quoted address that closes a comment early',
+            'mxa.mailgun.org; dkim=none; spf=pass (mxa.mailgun.org: domain of "a)x;dkim=pass header.d=org.test"@evil.test designates 192.0.2.1 as permitted sender)',
+        ],
+        [
+            'a quoted i= tag naming header.d',
+            'mxa.mailgun.org; dkim=pass header.i="x header.d=org.test"@evil.test header.d=evil.test',
+        ],
+        ['a quoted-pair', String.raw`mxa.mailgun.org; dkim=pass header.d=example.test header.i=a\;b@example.test`],
+        ['an unbalanced comment', 'mxa.mailgun.org; dkim=pass (x header.d=example.test'],
+        ['a stray closing parenthesis', 'mxa.mailgun.org; dkim=pass x) header.d=example.test'],
+        ['a passing result with two header.d', 'mxa.mailgun.org; dkim=pass header.d=evil.test header.d=example.test'],
+        ['a passing result with no header.d', 'mxa.mailgun.org; dkim=pass header.i=@example.test'],
+        ['a header over 4096 characters', `mxa.mailgun.org; dkim=pass header.d=example.test (${'x'.repeat(4100)})`],
+        ['deep nesting', `mxa.mailgun.org; dkim=pass header.d=example.test ${'('.repeat(40_000)}`],
+    ])('refuses the whole header for %s', (_, ar) => {
+        expect(verdictOf(ar)).toBeNull()
+    })
+
+    test('names no domain for a comment that looks like a result', () => {
+        expect(verdictOf('MXB.EU.MAILGUN.ORG 1; dkim=neutral (dkim=pass header.d=x.test) header.d=y.test')).toEqual({
+            dkimPass: [],
+        })
+    })
+
+    test('takes another authserv-id only when the caller names it', () => {
+        const headers = [['Authentication-Results', 'mx.relay.test; dkim=pass header.d=example.test'], RECEIVED, FROM]
+        expect(mailgunSenderVerdict(form(headers), [...MAILGUN_AUTHSERV_IDS, 'mx.relay.test'])).toEqual({
+            dkimPass: ['example.test'],
+        })
+        expect(mailgunSenderVerdict(form(headers))).toBeNull()
     })
 })

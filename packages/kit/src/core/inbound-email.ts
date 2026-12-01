@@ -138,22 +138,32 @@ export interface SenderVerdict {
 }
 
 /**
- * Whether a message whose `From` address is `fromEmail` (normalized, `normalizeEmailAddress`) is authenticated by
- * `verdict`: some DKIM signature the provider verified as passing was made by the `From` address's own domain, or by a
- * parent of it (`d=example.com` covers `ada@example.com` and `ada@mail.example.com`). The `From` address, never the
- * envelope sender: a signature covers the `From` header, while the envelope is not signed, so a signed message can be
- * replayed under any envelope sender. A signature by a SUBDOMAIN of the `From` domain does not count (stricter than
- * DMARC's relaxed alignment, which needs the public-suffix list to apply safely), and neither does a domain with no dot
- * or an empty label. Default closed: no verdict, no signature, or no usable `From` address is false.
+ * Whether a message whose `From` header is `from` is authenticated by `verdict`: the header names one plain address
+ * (`plainFromAddress`), and some DKIM signature the provider verified as passing was made by exactly that address's
+ * domain. The `From` address, never the envelope sender: a signature covers the `From` header, while the envelope is not
+ * signed, so a signed message can be replayed under any envelope sender. Exact, stricter than DMARC's relaxed
+ * alignment, which needs the public-suffix list to apply safely in either direction: a parent's signature would let
+ * whoever can publish a key at a shared parent (`co.uk`, a free-DNS zone) sign for every domain under it, and a
+ * subdomain's would trust whoever runs it. Default closed: no verdict, no passing signature, or no plain address is false.
  */
-export function isSenderAuthenticated(fromEmail: string, verdict: SenderVerdict | null | undefined): boolean {
-    const at = fromEmail.lastIndexOf('@')
-    const fromDomain = at < 0 ? '' : canonicalDomain(fromEmail.slice(at + 1))
-    if (!fromDomain || !verdict) return false
-    return verdict.dkimPass.some((raw) => {
-        const signer = canonicalDomain(raw)
-        return signer !== '' && (fromDomain === signer || fromDomain.endsWith(`.${signer}`))
-    })
+export function isSenderAuthenticated(from: string, verdict: SenderVerdict | null | undefined): boolean {
+    const address = plainFromAddress(from)
+    if (!address || !verdict) return false
+    const fromDomain = canonicalDomain(address.slice(address.indexOf('@') + 1))
+    return fromDomain !== '' && verdict.dkimPass.some((raw) => canonicalDomain(raw) === fromDomain)
+}
+
+/**
+ * The address a `From` header names, normalized (`normalizeEmailAddress`), only when it is written there as it is: printable
+ * ASCII, and found in the header itself once ASCII letters are lowercased. Else ''. So a quoted local part that
+ * `normalizeEmailAddress` unquotes (`vic"x"tim@…` to `victim@…`), or a letter that only Unicode case folding makes
+ * ASCII (the Kelvin sign to `k`), is never matched to the address it folds into: another mailbox at the same domain
+ * could have written it.
+ */
+function plainFromAddress(from: string): string {
+    const address = normalizeEmailAddress(from)
+    if (!address || !/^[\x21-\x7e]+$/.test(address)) return ''
+    return from.replace(/[A-Z]/g, (letter) => letter.toLowerCase()).includes(address) ? address : ''
 }
 
 /**

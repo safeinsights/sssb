@@ -1,7 +1,7 @@
 import { isSimulated } from '../adapters/index'
 import { devWebhookSecret } from '../adapters/fake/service-auth'
 import { verifyMailgunSignature, WEBHOOK_REPLAY_TOLERANCE_MS } from '../core/webhook-signing'
-import type { SenderVerdict } from '../core/inbound-email'
+import { normalizeEmailAddress, type SenderVerdict } from '../core/inbound-email'
 import { AuthRequiredError } from '../ports/errors'
 
 /**
@@ -98,63 +98,100 @@ export const MAILGUN_AUTHSERV_IDS: readonly string[] = [
 
 /**
  * The sender verdict (`SenderVerdict`, @sssb/kit/core/inbound-email) of a message Mailgun's inbound route forwarded, read
- * from the form it posted: the domains (`header.d`) of the DKIM results that say `pass` in Mailgun's own
- * `Authentication-Results` header. Hand it to intake as `senderVerdict`, beside the `from` field (never `sender`).
+ * from the form it posted: the domain (`header.d`) of each DKIM result that says `pass` in the `Authentication-Results`
+ * header Mailgun wrote. Hand it to intake as `senderVerdict`, beside the `from` field (never `sender`).
  *
- * Which header is Mailgun's. Mailgun posts the message's headers, in order, as `message-headers` (a JSON array of
- * `[name, value]` pairs; its documentation, "Receiving Messages via HTTP through a forward() action"). A receiving
- * server writes its `Authentication-Results` at the top, above every header the message arrived with, and a sender
- * can write one of its own lower down, naming any server it likes. So only the TOPMOST `Authentication-Results` is read,
- * and only when its authserv-id is one of `authservIds` (Mailgun's own, `MAILGUN_AUTHSERV_IDS`); anything else, a
- * missing or unparseable `message-headers` included, is no verdict. Mailgun's `X-Mailgun-Dkim-Check-Result` is not
- * read: it says pass or fail without the signing domain, so it cannot be aligned with the `From` address.
+ * Mailgun posts the message's headers, in order, as `message-headers` (a JSON array of `[name, value]` pairs; its
+ * documentation, "Receiving Messages via HTTP through a forward() action"). Everything here fails closed, to no verdict:
  *
- * What this rests on, which the `email-inbound` cutover row checks on a live route: that Mailgun writes such a header
- * on every message its inbound route receives, at the top. A route where it does not files every sender
- * unauthenticated (closed), unless a sender's own header is then the topmost one: the cutover row's forged message is
- * that case, and it must come out unauthenticated.
+ * - Which header is Mailgun's. A receiving server writes its `Received` line and its `Authentication-Results` above every
+ *   header the message arrived with, so the one read is an `Authentication-Results` above the first `Received`, and the
+ *   first of them, and only when its authserv-id is Mailgun's (`authservIds`, `MAILGUN_AUTHSERV_IDS`). If any other
+ *   `Authentication-Results` in the message names a Mailgun authserv-id, someone wrote it to be mistaken for Mailgun's:
+ *   no verdict.
+ * - Which `From` was signed. A DKIM signature covers the bottom-most `From` header it lists, so a second `From` added on
+ *   top would pass beside it: the message must carry exactly one `From`, and it must be the `from` field the route hands
+ *   intake. One `from` field and one `message-headers` field, too.
+ * - What the header says. The value is parsed strictly (`dkimPassDomains`): a quoted string, a backslash or an
+ *   unbalanced comment anywhere in it, which only text the sender chose (an envelope address, a signature's `i=`) could
+ *   put there, refuses the whole header, as does one over 4096 characters or a `dkim=pass` result naming no `header.d`
+ *   or more than one.
+ *
+ * Mailgun's `X-Mailgun-Dkim-Check-Result` is not read: it says pass or fail without the signing domain. What this rests
+ * on, which the `email-inbound` cutover row checks on a live route: that Mailgun writes its `Authentication-Results`, with
+ * `header.d`, above its own `Received` line. Where it does not, every sender is unauthenticated.
  */
 export function mailgunSenderVerdict(
     form: FormData,
     authservIds: readonly string[] = MAILGUN_AUTHSERV_IDS,
 ): SenderVerdict | null {
-    const raw = form.get('message-headers')
-    if (typeof raw !== 'string') return null
-    let headers: unknown
+    const fields = form.getAll('message-headers')
+    const froms = form.getAll('from')
+    const [raw] = fields
+    const [fromField] = froms
+    if (fields.length !== 1 || typeof raw !== 'string' || froms.length !== 1 || typeof fromField !== 'string')
+        return null
+    let parsed: unknown
     try {
-        headers = JSON.parse(raw)
+        parsed = JSON.parse(raw)
     } catch {
         return null
     }
-    if (!Array.isArray(headers)) return null
-    const topmost = headers.find(
-        (header): header is [string, string] =>
-            Array.isArray(header) &&
-            typeof header[0] === 'string' &&
-            typeof header[1] === 'string' &&
-            header[0].trim().toLowerCase() === 'authentication-results',
-    )
-    return topmost ? dkimPassDomains(topmost[1], authservIds) : null
+    if (!Array.isArray(parsed)) return null
+    const headers: Array<[string, string]> = []
+    for (const header of parsed) {
+        if (!Array.isArray(header) || typeof header[0] !== 'string' || typeof header[1] !== 'string') return null
+        headers.push([header[0].trim().toLowerCase(), header[1]])
+    }
+    const fromHeaders = headers.filter(([name]) => name === 'from')
+    const signedFrom = fromHeaders.length === 1 ? normalizeEmailAddress(fromHeaders[0]![1]) : ''
+    if (!signedFrom || signedFrom !== normalizeEmailAddress(fromField)) return null
+
+    const firstReceived = headers.findIndex(([name]) => name === 'received')
+    const above = firstReceived < 0 ? [] : headers.slice(0, firstReceived)
+    const ours = above.find(([name]) => name === 'authentication-results')
+    if (!ours) return null
+    const isMailguns = (value: string) => authservIds.some((id) => id.toLowerCase() === authservIdOf(value))
+    const lookAlikes = headers.filter(([name, value]) => name === 'authentication-results' && isMailguns(value))
+    if (lookAlikes.length !== 1 || lookAlikes[0] !== ours) return null
+    return dkimPassDomains(ours[1])
 }
 
+/** An `Authentication-Results` value's authserv-id, lowercased: its leading token, before any version or `;`. */
+function authservIdOf(value: string): string {
+    return /^\s*([A-Za-z0-9.-]+)/.exec(value)?.[1]?.toLowerCase() ?? ''
+}
+
+const MAX_AUTHENTICATION_RESULTS = 4096
+
 /**
- * The `header.d` of each `dkim=pass` result in one `Authentication-Results` value (RFC 8601), or null when its
- * authserv-id is not one of `authservIds`. Comments (`(1024-bit key)`) are dropped first; a result with no `header.d`
- * names no domain and is skipped, as is `header.i`, which an `i=` tag may set to a subdomain of `d=`.
+ * The `header.d` of each `dkim=pass` result in one `Authentication-Results` value (RFC 8601), or null when the value is
+ * not one this reads safely: over `MAX_AUTHENTICATION_RESULTS` characters, holding a `"` or `\` (a quoted string or a
+ * quoted-pair, only ever the sender's text), or with comments that do not balance. Comments are dropped in one pass. A
+ * result counts only when its first token is `dkim=pass`, and then names exactly one `header.d`; `header.i` is never
+ * read, since an `i=` tag may name a subdomain of `d=`.
  */
-function dkimPassDomains(value: string, authservIds: readonly string[]): SenderVerdict | null {
-    let text = value.replace(/\r?\n[ \t]*/g, ' ')
-    for (let previous = ''; previous !== text;) {
-        previous = text
-        text = text.replace(/\([^()]*\)/g, ' ')
+function dkimPassDomains(value: string): SenderVerdict | null {
+    if (value.length > MAX_AUTHENTICATION_RESULTS || /["\\]/.test(value)) return null
+    let text = ''
+    let depth = 0
+    for (const char of value) {
+        if (char === '(') depth++
+        else if (char === ')') {
+            if (depth === 0) return null
+            depth--
+        } else if (depth === 0) text += char
     }
-    const [head = '', ...results] = text.split(';')
-    const authservId = head.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
-    if (!authservIds.some((id) => id.toLowerCase() === authservId)) return null
-    const dkimPass = results.flatMap((result) => {
-        if (!/^\s*dkim\s*=\s*pass(?:\s|$)/i.test(result)) return []
-        const domain = /(?:^|\s)header\.d\s*=\s*"?([^\s";]+)"?/i.exec(result)?.[1]
-        return domain ? [domain.toLowerCase()] : []
-    })
+    if (depth !== 0) return null
+    const dkimPass: string[] = []
+    for (const result of text.split(';').slice(1)) {
+        const tokens = result.trim().split(/\s+/)
+        if (tokens[0]?.toLowerCase() !== 'dkim=pass') continue
+        const domains = tokens
+            .filter((token) => /^header\.d=/i.test(token))
+            .map((token) => token.slice('header.d='.length))
+        if (domains.length !== 1 || !domains[0]) return null
+        dkimPass.push(domains[0].toLowerCase())
+    }
     return { dkimPass }
 }

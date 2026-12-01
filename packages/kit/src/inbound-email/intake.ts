@@ -110,9 +110,9 @@ async function auditReceived(
 
 export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: IntakeInput): Promise<IntakeOutcome> {
     const claimedFrom = normalizeEmailAddress(input.from) || input.from.trim().toLowerCase()
-    // Only a usable address can be authenticated: `normalizeEmailAddress` refuses two addresses and a malformed one.
-    const senderAuthenticated =
-        normalizeEmailAddress(input.from) !== '' && isSenderAuthenticated(claimedFrom, input.senderVerdict)
+    // Only a plain address can be authenticated (`plainFromAddress`): not two addresses, a malformed one, or one that
+    // normalizing rewrote. Authenticated, it is the address normalized, which is `claimedFrom`.
+    const senderAuthenticated = isSenderAuthenticated(input.from, input.senderVerdict)
     const toEmail = normalizeEmailAddress(input.to) || input.to.trim().toLowerCase()
     const subject = input.subject ?? ''
     const bodyText = normalizeInboundBody(input.bodyText ?? '')

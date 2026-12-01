@@ -129,10 +129,11 @@ it('a long run of escaped quotes that never closes is read in linear time', () =
     expect(performance.now() - started).toBeLessThan(1000)
 })
 
-describe('isSenderAuthenticated: a passing DKIM signature aligned with the From domain', () => {
+describe('isSenderAuthenticated: a passing DKIM signature by the From domain itself', () => {
     it.each([
         ['the From domain itself', 'ada@example.test', ['example.test'], true],
-        ['a parent of the From domain', 'ada@mail.example.test', ['example.test'], true],
+        ['a quoted display name', '"Keeper, Ada" <Ada@Example.Test>', ['example.test'], true],
+        ['a parent of the From domain', 'ada@mail.example.test', ['example.test'], false],
         ['any one of several passing signatures', 'ada@example.test', ['esp.test', 'example.test'], true],
         ['case and a trailing dot', 'ada@example.test', ['Example.Test.'], true],
         ['no verdict', 'ada@example.test', null, false],
@@ -143,6 +144,9 @@ describe('isSenderAuthenticated: a passing DKIM signature aligned with the From 
         ['a bare top-level domain', 'ada@example.test', ['test'], false],
         ['an empty label', 'ada@example.test', ['.test'], false],
         ['no From address', '', ['example.test'], false],
+        ['two addresses, the signed domain second', 'eve@forger.test, ada@example.test', ['example.test'], false],
+        ['a quoted local part that unquotes to another address', '<vic"x"tim@example.test>', ['example.test'], false],
+        ['a Unicode letter that folds to ASCII', '\u212Aen@example.test', ['example.test'], false],
     ])('%s', (_, from, dkimPass, expected) => {
         expect(isSenderAuthenticated(from, dkimPass === null ? null : { dkimPass })).toBe(expected)
     })

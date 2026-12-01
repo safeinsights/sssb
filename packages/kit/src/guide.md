@@ -243,7 +243,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   at the keyboard also checks `actor.credential?.kind === 'session'`. Your rules see `none` in no org (`sameOrg` is
   false), so a grant that must be scoped to the home org needs `defaultRole: 'restricted'`.
 - An inbound-email handler (`src/app-config/inbound-email.ts`) matches a person only by `ctx.fromEmail`, which is null
-  unless the mail provider verified a DKIM signature aligned with the message's `From` domain (`ctx.senderAuthenticated`).
+  unless the mail provider verified a DKIM signature made by the message's `From` domain itself (`ctx.senderAuthenticated`).
   File anything else `unmatched`, or attribute it to a system actor of your own, never to a person found by
   `ctx.claimedFrom`, which anyone can write. A provider's webhook signature proves only that the provider posted the
   message. A route that feeds intake passes the `From` header as `from` and the provider's verdict as `senderVerdict`

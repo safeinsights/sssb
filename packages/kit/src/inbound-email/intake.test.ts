@@ -414,7 +414,8 @@ describe('intakeInboundEmail: an unauthenticated sender is no member', () => {
         ['a verdict with no passing signature (DKIM failed, or none)', ADA, { dkimPass: [] }],
         ["a signature by another domain (the forger's own)", ADA, { dkimPass: ['forger.test'] }],
         ['a signature by a subdomain of the From domain', ADA, { dkimPass: ['mail.example.test'] }],
-        ['a From header naming two addresses', `${ADA}, eve@forger.test`, SIGNED],
+        ['a signature by a parent of the From domain', ADA, { dkimPass: ['test'] }],
+        ['a From header naming two addresses, the signed one last', `eve@forger.test, ${ADA}`, SIGNED],
     ])('%s', async (_, from, senderVerdict) => {
         const { fakeDb } = await import('../adapters/fake/db')
         const { fakeAuth } = await import('../adapters/fake/auth')
