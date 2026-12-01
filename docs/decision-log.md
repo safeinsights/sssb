@@ -9340,6 +9340,7 @@ credential was `WEBHOOK_SECRET`, which every CodeBuild build held and which also
   to each route) and three LOWs (above, and the canonical check untested), fixed or accepted. Round 2: a MEDIUM in
   round 1's fix (the unawaited async check) and two LOWs (the showcase guard's free `verify` parameter, the empty
   secret untested), all fixed. Then a claims pass.
+
 ## Missing role data reads as `none`, and `''` is no org (2026-12-01, `fix/clerk-role-fails-closed`)
 
 safeinsights/sssb#332. The Clerk adapter read a membership with no role, or one SSSB does not know, as `guest`, and an
