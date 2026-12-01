@@ -365,7 +365,11 @@ describe('runScheduledTick', () => {
             .select('action')
             .where('subject_id', '=', id)
             .execute()
-        expect(events.map((event) => event.action)).toEqual(['personal-data.erasure-held'])
+        // Its start never recorded either event: the run records both, `-requested` as whoever started it.
+        expect(events.map((event) => event.action).sort()).toEqual([
+            'personal-data.erasure-held',
+            'personal-data.erasure-requested',
+        ])
         const row = await fakeDb
             .getDb()
             .selectFrom('personal_data_requests')

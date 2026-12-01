@@ -113,15 +113,14 @@ const CODE = /^[a-z0-9._-]{1,64}$/
 export const PERSONAL_DATA_SETTLE_MS = 15 * 60_000
 
 /**
- * How long after a request opened its missing `-requested` or `-held` event is taken for the work of the start still
- * in flight (another call started it a moment ago, and is announcing it), not of an earlier call that failed: until
- * then, neither a converging `requestErasure` nor a run replays it.
+ * How long after a hold started a missing `-held` event (and after a request opened, a missing `-requested`) is taken
+ * for the work of the call still announcing it, not of one that failed: until then, the run does not repair it. The run
+ * is the only repairer (`runPersonalDataRequest`); a request function never repairs.
  */
 export const PERSONAL_DATA_ANNOUNCE_GRACE_MS = 60_000
 
-/** Whether the request opened no more than `PERSONAL_DATA_ANNOUNCE_GRACE_MS` before `now`. */
-const inGrace = (request: PersonalDataRequest, now: Date): boolean =>
-    Date.parse(request.createdAt) >= now.getTime() - PERSONAL_DATA_ANNOUNCE_GRACE_MS
+/** Whether `since` (epoch milliseconds) is no more than `PERSONAL_DATA_ANNOUNCE_GRACE_MS` before `now`. */
+const inGrace = (since: number, now: Date): boolean => since >= now.getTime() - PERSONAL_DATA_ANNOUNCE_GRACE_MS
 
 /** At most this many member lists are asked of the provider at once, however many teams the tenant has. */
 const MEMBER_LISTS_AT_ONCE = 4
@@ -153,6 +152,17 @@ async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T
 const DAY_MS = 86_400_000
 
 const inventoryOf = (deps: PersonalDataRunDeps): AnyAppPersonalData => deps.inventory ?? personalData
+
+/**
+ * When a held request's hold started (epoch milliseconds): `holdDays` before its end, since whoever set the end (the
+ * creating start, the approval, the run's restart) counted it from then; never before the request opened. Exact while
+ * the app's `holdDays` is the one the hold was counted with.
+ */
+function holdStart(request: PersonalDataRequest, inventory: AnyAppPersonalData): number {
+    const opened = Date.parse(request.createdAt)
+    if (request.holdUntil === null) return opened
+    return Math.max(opened, Date.parse(request.holdUntil) - inventory.policy.holdDays * DAY_MS)
+}
 
 /** The hold's end for an approval at `now`: `holdDays` whole days later. */
 function holdEnd(inventory: AnyAppPersonalData, now: Date): Date {
@@ -278,8 +288,8 @@ async function audit(
  * holds it, else (and for an operator when the person is not in the operator org) the request's first address.
  *
  * NOT best-effort: a failure (listing the members, or a notice the fan-out could not deliver) throws, so the `-held`
- * event, written after this, is never recorded for a hold nobody was told about, and the caller's retry announces it
- * again. A recipient told before the failure is then told twice. Returns how many were notified.
+ * event, written after this, is never recorded for a hold nobody was told about, and the run announces it again
+ * (`runPersonalDataRequest`). A recipient told before the failure is then told twice. Returns how many were notified.
  */
 async function notifyHold(
     db: DbPort,
@@ -339,9 +349,9 @@ async function notifyHold(
 }
 
 /**
- * Announces a hold: the hold's notices, THEN the `-held` event, the mark that they went out. A failure in
- * either throws, and leaves the request held without the event: `requestErasure` and `approveRequest` announce it again
- * when retried, and a run refuses to erase it until it has been announced.
+ * Announces a hold: the hold's notices, THEN the `-held` event, the mark that they went out. A failure in either
+ * throws, and leaves the request held without the event: a retry of the call returns the request as it is, and the run
+ * announces it once the grace is over (`runPersonalDataRequest`), never erasing it before.
  */
 async function announceHold(
     deps: PersonalDataDeps,
@@ -354,6 +364,40 @@ async function announceHold(
         await notifyHold(deps.db, deps, tenantId, request, new Date(request.holdUntil), actor?.userId ?? null)
     }
     await audit(deps.db, tenantId, request, VERB.held, actor, orgId === undefined ? {} : { orgId })
+}
+
+/**
+ * Records the request's `-requested` event if it has none, as whoever started it (`auditActor` with no actor: the
+ * person as the pseudonym, `by: 'self'`; else the operator), in `orgId`, else the org `requestOrg` falls back to: the
+ * start that opened the request failed before recording it.
+ */
+async function recordMissingStart(
+    db: DbPort,
+    tenantId: string,
+    request: PersonalDataRequest,
+    orgId?: string,
+): Promise<void> {
+    if (await recorded(db, tenantId, request.id, VERB.requested)) return
+    await audit(db, tenantId, request, VERB.requested, null, {
+        ...(orgId !== undefined && { orgId }),
+        detail: { by: selfStarted(request) ? 'self' : 'operator' },
+    })
+}
+
+/**
+ * The work of the call whose guarded `requested → held` move won (`approveRequest`, or an operator's start of the
+ * person's own request), and of no other: a `-requested` the person's start failed to record, the hold's notices, then
+ * `-held` as `actor`. A failure throws to the caller; what is left undone, the run repairs.
+ */
+async function announceApproval(
+    deps: PersonalDataDeps,
+    tenantId: string,
+    moved: PersonalDataRequest,
+    actor: PersonalDataActor,
+    orgId?: string,
+): Promise<void> {
+    await recordMissingStart(deps.db, tenantId, moved, orgId)
+    await announceHold(deps, tenantId, moved, actor)
 }
 
 /** The input of {@link requestErasure}. */
@@ -386,14 +430,13 @@ export interface RequestErasureInput {
  * - Under `immediate`, and an operator's request always, it is `held` for `holdDays` days at once: the
  *   `-requested` event, the hold's notices, then the `-held` event.
  *
- * Converging changes nothing, except:
+ * Converging returns the open request unchanged, and records and sends nothing, with one exception: an operator's start
+ * of the person's own `requested` request approves it, as `approveRequest` does (held from `now`; a `-requested` the
+ * person's start failed to record, as theirs; the notices; `-held` as the operator), when its move to `held` wins. One
+ * whose move lost (another operator came first) returns the request as it now is, if it is still open.
  *
- * - an operator's start of the person's own `requested` request approves it, as `approveRequest` does (held from
- *   `now`, the notices, `-held` as the operator);
- * - what a failed earlier call left undone, once the request is older than `PERSONAL_DATA_ANNOUNCE_GRACE_MS` (younger,
- *   it may be a concurrent start still at work): a request with no `-requested` event gets one, and a `held` one with
- *   no `-held` event is announced (its notices, then the event). A failure throws, so the caller's retry finishes the
- *   start; a recipient told before the failure may be told twice.
+ * Only the call that wins a move writes. A failure after it (an event, a notice) throws to the caller, and a retry
+ * repairs nothing: it finds the request open and returns it. The run repairs it (`runPersonalDataRequest`).
  *
  * Nothing is erased here: `runPersonalDataRequest` does that once the hold is over.
  */
@@ -438,42 +481,29 @@ export async function requestErasure(
         if (request.state === 'held') await announceHold(deps, input.tenantId, request, input.actor, input.orgId)
         return { request, created }
     }
-    // Within the grace, a missing event may be one the call that opened the request is still writing.
-    const replay = !inGrace(request, now)
-    if (replay && !(await recorded(deps.db, input.tenantId, request.id, VERB.requested))) {
-        // The start an earlier call made and failed to record: by whoever started the request, not by this caller.
-        await audit(deps.db, input.tenantId, request, VERB.requested, null, {
-            orgId: input.orgId,
-            detail: { by: selfStarted(request) ? 'self' : 'operator' },
-        })
-    }
-    if (request.state === 'requested' && !self) {
-        // An operator's start of the person's own request approves it. A converged request's events are recorded in the
-        // org of its `-requested` one.
-        const until = holdEnd(inventory, now)
-        const moved = await transitionPersonalDataRequest(deps.db, input.tenantId, request.id, {
-            from: ['requested'],
-            to: 'held',
-            fields: { holdUntil: until, nextRunAt: until },
-        })
-        if (!moved) {
-            // Another move came first (another operator's start or approval, a pause): converge on where it is now. A
-            // request that is no longer open (the person cancelled it) is not this start's to return.
-            const after = await getPersonalDataRequest(deps.db, input.tenantId, request.id)
-            if (!after || !(OPEN_PERSONAL_DATA_REQUEST_STATES as readonly string[]).includes(after.state)) {
-                throw new PreconditionFailedError(
-                    `SSSB personal data: the request is ${after?.state ?? 'gone'}, so it cannot be started`,
-                )
-            }
-            return { request: after, created: false }
+    if (request.state !== 'requested' || self) return { request, created }
+    // An operator's start of the person's own request approves it. A converged request's events are recorded in the org
+    // of its `-requested` one (this caller's, if the person's start failed to record it).
+    const until = holdEnd(inventory, now)
+    const moved = await transitionPersonalDataRequest(deps.db, input.tenantId, request.id, {
+        from: ['requested'],
+        to: 'held',
+        fields: { holdUntil: until, nextRunAt: until },
+    })
+    if (!moved) {
+        // Another move came first (another operator's start or approval, a pause): converge on where it is now, and leave
+        // its announcement to the call that made it. A request that is no longer open (the person cancelled it) is not
+        // this start's to return.
+        const after = await getPersonalDataRequest(deps.db, input.tenantId, request.id)
+        if (!after || !(OPEN_PERSONAL_DATA_REQUEST_STATES as readonly string[]).includes(after.state)) {
+            throw new PreconditionFailedError(
+                `SSSB personal data: the request is ${after?.state ?? 'gone'}, so it cannot be started`,
+            )
         }
-        await announceHold(deps, input.tenantId, moved, input.actor)
-        return { request: moved, created: false }
+        return { request: after, created: false }
     }
-    if (replay && request.state === 'held' && !(await recorded(deps.db, input.tenantId, request.id, VERB.held))) {
-        await announceHold(deps, input.tenantId, request, input.actor)
-    }
-    return { request, created }
+    await announceApproval(deps, input.tenantId, moved, input.actor, input.orgId)
+    return { request: moved, created: false }
 }
 
 /** The input every later move takes. */
@@ -484,26 +514,34 @@ export interface PersonalDataMoveInput {
 }
 
 /**
- * An operator approves a person's own request: `requested` → `held` for `holdDays` days from now, the hold's notices,
- * then the `-held` event. PreconditionFailedError when it is not `requested`, except for a request already `held` whose
- * hold was never announced (an earlier approval failed after the move): that one is announced, as it is, and returned.
+ * An operator approves a person's own request: `requested` → `held` for `holdDays` days from now, then (only the
+ * approval whose move won) a `-requested` the person's start failed to record, the hold's notices, and the `-held`
+ * event; a failure throws, and the run announces the hold once the grace is over. A request already `held` is returned
+ * unchanged, announced or not (another approval came first, or this one's retry). PreconditionFailedError in any other
+ * state.
  */
 export async function approveRequest(
     deps: PersonalDataDeps,
     input: PersonalDataMoveInput & { now?: Date | undefined },
 ): Promise<PersonalDataRequest> {
     const current = await eraseRequest(deps.db, input.tenantId, input.requestId)
-    if (current.state === 'held' && !(await recorded(deps.db, input.tenantId, current.id, VERB.held))) {
-        await announceHold(deps, input.tenantId, current, input.actor)
-        return current
+    if (current.state === 'requested') {
+        const holdUntil = holdEnd(inventoryOf(deps), input.now ?? new Date())
+        const moved = await transitionPersonalDataRequest(deps.db, input.tenantId, input.requestId, {
+            from: ['requested'],
+            to: 'held',
+            fields: { holdUntil, nextRunAt: holdUntil },
+        })
+        if (moved) {
+            await announceApproval(deps, input.tenantId, moved, input.actor)
+            return moved
+        }
     }
-    const holdUntil = holdEnd(inventoryOf(deps), input.now ?? new Date())
-    const moved = await move(deps.db, input.tenantId, input.requestId, ['requested'], 'held', {
-        holdUntil,
-        nextRunAt: holdUntil,
-    })
-    await announceHold(deps, input.tenantId, moved, input.actor)
-    return moved
+    const after = current.state === 'requested' ? await eraseRequest(deps.db, input.tenantId, input.requestId) : current
+    if (after.state === 'held') return after
+    throw new PreconditionFailedError(
+        `SSSB personal data: the request is ${after.state}, so it cannot move from requested to held`,
+    )
 }
 
 /** Who pauses: an operator, or a team admin acting as one of their teams (`orgId`, the admin's active org). */
@@ -590,12 +628,12 @@ export async function cancelRequest(
 export type PersonalDataRunOutcome =
     /**
      * Nothing to do: no such erase request, not due, another run claimed it first, or a held one with no `-held` event
-     * that opened within `PERSONAL_DATA_ANNOUNCE_GRACE_MS` (its start may still be announcing it; left due).
+     * whose hold started within `PERSONAL_DATA_ANNOUNCE_GRACE_MS` (its start may still be announcing it; left due).
      */
     | { outcome: 'skipped'; state: PersonalDataRequestState | null }
     /**
-     * A held request whose hold was never announced (no `-held` event): announced now, and its hold restarted from now,
-     * so it is always counted from a notice that went out. Nothing erased.
+     * A held request whose hold was never announced (no `-held` event): its missing `-requested` recorded, announced
+     * now, and its hold restarted from now, so it is always counted from a notice that went out. Nothing erased.
      */
     | { outcome: 'announced' }
     /** The app's precheck said not yet: `blocked`, retried after a backoff. */
@@ -689,10 +727,19 @@ async function runAddresses(
 /**
  * Runs an erase request once, if it is due at `now`: a `held` one whose hold is over, or a `running`, `blocked` or
  * `settling` one whose next run has come. It claims the request first (its next run moved to a lease), so a request two
- * callers run at once runs once. A `held` request with no `-held` event is not run: its hold was never announced, so it
- * is announced now (the notices, then the event) and held again for `holdDays` from now (`announced`); within
- * `PERSONAL_DATA_ANNOUNCE_GRACE_MS` of its opening it is left alone and due (`skipped`), since the call that opened it
- * may still be announcing it. The steps, each idempotent:
+ * callers run at once runs once.
+ *
+ * THE RUN IS THE ONE REPAIRER of a start whose events or notices failed (a request function never repairs), and only
+ * once it has claimed the request, so two runs never both repair it:
+ *
+ * - A `held` request with no `-held` event is not run: its hold was never announced. Within
+ *   `PERSONAL_DATA_ANNOUNCE_GRACE_MS` of the hold's start, the call that started it may still be announcing it, so it is
+ *   released, due again (`skipped`). After it, its missing `-requested` is recorded (as whoever started it), the hold is
+ *   announced (the notices), restarted for `holdDays` from now, and marked `-held` (`announced`).
+ * - Any other request it runs gets a missing `-requested` recorded first: a `held` one (it has its `-held`) at once, a
+ *   `running`, `blocked` or `settling` one once `PERSONAL_DATA_ANNOUNCE_GRACE_MS` after it opened.
+ *
+ * The steps, each idempotent:
  *
  * 1. the app's `precheck`, only on a run that starts from `held` or `blocked`, before anything is erased: not ok →
  *    `blocked`, `last_error` its reason, attempts + 1, backed off; ok → `running`. A run that starts from `running`
@@ -724,10 +771,6 @@ export async function runPersonalDataRequest(
     const found = await getPersonalDataRequest(db, tenantId, requestId)
     if (!found || found.kind !== 'erase' || !isDue(found, now))
         return { outcome: 'skipped', state: found?.state ?? null }
-    // Not claimed, so it stays due: the next tick looks again, once the call that opened it has had its time.
-    if (found.state === 'held' && inGrace(found, now) && !(await recorded(db, tenantId, requestId, VERB.held))) {
-        return { outcome: 'skipped', state: found.state }
-    }
     // Claimed until the backoff of one more failure: a run cut off (the server's limit) runs again then. Claimed in its
     // own state: a held one moves on only once its precheck passes, so a pause or a cancel meanwhile wins.
     const lease = backoff(now, found.attempts + 1)
@@ -749,17 +792,31 @@ export async function runPersonalDataRequest(
         // Checked at run time too: a caller outside the type checker that leaves `storage` out must not have the app's
         // hooks told there is no storage, and leave the person's files behind.
         if (deps.storage === undefined) throw new Error('SSSB personal data: `storage` is required (null: none)')
-        step = 'subject'
+        step = 'announce'
         if (request.state === 'held' && !(await recorded(db, tenantId, requestId, VERB.held))) {
-            step = 'announce'
+            if (inGrace(holdStart(request, inventory), now)) {
+                // The call that started the hold may still be announcing it: released, due again at its end.
+                await update('held', { nextRunAt: request.holdUntil ?? now })
+                return { outcome: 'skipped', state: request.state }
+            }
+            await recordMissingStart(db, tenantId, request)
             const holdUntil = holdEnd(inventory, now)
             // Whoever started the request is not told, as the one who makes a move never is.
             await notifyHold(db, deps, tenantId, request, holdUntil, request.requestedBy)
+            // Restarted before it is marked: a `-held` whose restart then failed would let the next run erase on a hold
+            // counted from before the notices.
             const restarted = await update('held', { holdUntil, nextRunAt: holdUntil, lastError: null })
             if (!restarted) return { outcome: 'skipped', state: request.state }
             await audit(db, tenantId, restarted, VERB.held, null)
             return { outcome: 'announced' }
         }
+        // A start that failed to record its `-requested`: a held one has its `-held`, so nothing of its start is still in
+        // flight; any other, once the grace after it opened is over.
+        if (request.state === 'held' || !inGrace(Date.parse(request.createdAt), now)) {
+            await recordMissingStart(db, tenantId, request)
+        }
+
+        step = 'subject'
 
         const tenantSlug = await tenantSlugForId(db, tenantId)
         const { subjectUserId: userId, pseudonym, unlinked } = request
