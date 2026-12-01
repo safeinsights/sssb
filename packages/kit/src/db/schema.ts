@@ -226,13 +226,13 @@ interface PersonalDataRequestsTable {
     kind: string
     /** `requested` | `held` | `paused` | `running` | `settling` | `done` | `cancelled` | `blocked` | `expired` (CHECK). */
     state: Generated<string>
-    /** The identity provider's id of the person; NULL once the request is done. */
+    /** The identity provider's id of the person; NULL once an erase is done or an export has expired. */
     subject_user_id: string | null
-    /** The person's addresses (`text[]`); NULL once the request is done. */
+    /** The person's addresses (`text[]`); NULL once an erase is done or an export has expired. */
     subject_emails: string[] | null
     /** The findable evidence pseudonym, `erased:<uuid>`; set on an erase. */
     pseudonym: string | null
-    /** The random token nothing finds again, `erased:<uuid>`; set on an erase. */
+    /** The random token nothing finds again, `erased:<uuid>`; set on an erase, NULL once the request is finished. */
     unlinked: string | null
     /** Who asked: an actor id (the person, an operator, a service caller). */
     requested_by: string

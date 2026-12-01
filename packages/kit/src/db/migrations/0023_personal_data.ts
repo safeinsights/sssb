@@ -11,11 +11,12 @@ import { Kysely, sql } from 'kysely'
  * - `kind`: `erase` | `export`; `state`: the request's life (CHECKs below). A request is OPEN until it is `done`,
  *   `cancelled` or `expired`, and the partial unique index `personal_data_requests_open_idx` holds one open request per
  *   person and kind, which concurrent requests converge on (`@sssb/kit/db/personal-data`).
- * - `subject_user_id` and `subject_emails` name the person. The request helpers null them when the request is done, and
- *   `sssb_erase_person` nulls them on the person's other finished requests.
+ * - `subject_user_id` and `subject_emails` name the person. The request helpers null them when an erase is done or an
+ *   export has expired (`transitionPersonalDataRequest`), and `sssb_erase_person` on the person's other finished
+ *   requests.
  * - `pseudonym` (the evidence pseudonym, findable again through the replay log) and `unlinked` (the random token nothing
  *   finds again) are what an erasure writes in the person's place. Each is unique in the tenant, and they differ, so
- *   two people can never share one; the helpers null `unlinked` when the request is done, so the row does not tie the
+ *   two requests never share one; the helpers null `unlinked` in every finished state, so the row does not tie the
  *   token back to the pseudonym.
  * - `pause_reason` and `last_error` are short codes, never free text (CHECK: at most 64 characters of `[a-z0-9._-]`).
  * - `attempts`, `hold_until`, `next_run_at`: the resume schedule. The due index serves the tick's drain.
@@ -24,8 +25,9 @@ import { Kysely, sql } from 'kysely'
  * ── `sssb_jsonb_replace_strings(doc, exact, folded, replacement, depth)` ────────────────────────────────────────────
  * `doc` with every STRING VALUE, at any depth, that equals one of `exact` (as written) or one of `folded` (lower-case,
  * compared ignoring case) replaced by `replacement`. Object keys, numbers, booleans and nulls are never touched, and
- * neither is a string that merely contains a target. It RAISES on a document nested more than 32 levels deep, which no
- * writer of SSSB's produces, rather than recurse without bound. IMMUTABLE and side-effect free, so it is left executable
+ * neither is a string that merely contains a target. It RAISES on a document nested more than 32 levels deep rather
+ * than recurse without bound (an audit detail is held to 4 levels by `recordAuditEvent`, @sssb/kit/db/audit;
+ * a payload an app writes is held to nothing). IMMUTABLE and side-effect free, so it is left executable
  * by PUBLIC (the Postgres default): it reads and writes nothing.
  *
  * ── `sssb_erase_person(p_user_id, p_emails, p_pseudonym, p_unlinked) RETURNS jsonb` ──────────────────────────────
@@ -42,9 +44,10 @@ import { Kysely, sql } from 'kysely'
  * - both replacements must be `erased:<uuid>` (lower-case) and differ; the id must be set, must not be a replacement
  *   (so a pseudonym already written is never swapped for another) and must not hold a `:` (a machine actor's id, such as
  *   `system:inbound-email`, never a person's); every address must look like one (`x@y`, no spaces);
- * - it runs only for an ERASE REQUEST of this tenant in `running` or `settling` that names exactly this person, every
- *   one of these addresses and both of these replacements. A call is therefore always tied to a row `app_user` cannot
- *   delete, and each replacement, unique in the tenant, to one person;
+ * - it runs only for an ERASE REQUEST of this tenant in `running` or `settling` that names this person, every one of
+ *   these addresses and both of these replacements. That guards against a misdirected call and leaves the legitimate
+ *   path a record; `app_user` may write that row itself, so it is no wall against the application (the ADR-0004
+ *   addendum, "What it does not bound");
  * - every comparison is equality, never a pattern: the id exactly, addresses ignoring case;
  * - it is idempotent: what it writes no longer matches, so a second call changes nothing and reports zeros.
  *
@@ -61,8 +64,9 @@ import { Kysely, sql } from 'kysely'
  * - `inbound_emails` from one of their addresses: `from_email` → the unlinked token, `subject` and `body_text` blanked
  *   to `''`, `body_html` and `error` NULL; and `to_email` equal to one of their addresses → the unlinked token;
  * - other people's `notifications`: any string value in `payload` equal to the id or an address → the unlinked token;
- * - `personal_data_requests`: on the person's other FINISHED requests the subject's id and addresses are nulled, and
- *   `requested_by` equal to the id → the pseudonym on every request (the running one keeps its subject until done).
+ * - `personal_data_requests`: on the person's FINISHED requests (matched by their id) the subject's id and addresses
+ *   and the unlinked token are nulled, and `requested_by` equal to the id → the pseudonym on every request (the running
+ *   one keeps its subject until done).
  *
  * Not reached: free text (`job_status_changes.message`, `jobs.error`, another sender's mail, a string in a detail or a
  * payload that merely CONTAINS the id or an address). Equality is what keeps the eraser from rewriting what is not the
@@ -81,7 +85,7 @@ export async function up(db: Kysely<any>): Promise<void> {
         .addColumn('tenant_id', 'uuid', (col) => col.notNull().references('tenants.id'))
         .addColumn('kind', 'text', (col) => col.notNull())
         .addColumn('state', 'text', (col) => col.notNull().defaultTo('requested'))
-        // The person, by the identity provider's id and their addresses; NULLED once the request is done.
+        // The person, by the identity provider's id and their addresses; NULLED once an erase is done or an export expired.
         .addColumn('subject_user_id', 'text')
         .addColumn('subject_emails', sql`text[]`)
         // Set on an erase: the findable evidence pseudonym and the unlinked token, each `erased:<uuid>`.

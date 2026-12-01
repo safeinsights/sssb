@@ -102,8 +102,9 @@ const IDENTIFIER = /^[a-z_][a-z0-9_]*$/
 const MAX_TABLE = 63 - PREFIX.length
 
 /**
- * The framework's own tenant tables: `sssb_erase_person` erases the person from them, so an app generates no second
- * eraser over one (`person-eraser.test.ts` holds this list to what the framework's migrations create).
+ * The framework's own tables: an app generates no eraser over one. `sssb_erase_person` covers those that name a person
+ * (migration 0023 lists them); the rest name nobody. `person-eraser.test.ts` holds this list to the tables the
+ * framework's migrations create.
  */
 export const FRAMEWORK_PERSON_TABLES: readonly string[] = [
     'agreement_acceptances',
