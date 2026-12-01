@@ -80,6 +80,9 @@ const POSTGRES_FAMILY: Readonly<Record<string, string>> = {
     'db/migrate.ts': 'catalog tooling: the migrator reads its own bookkeeping table',
     'testing/conformance/db.ts': "catalog tooling: the conformance suite's schema and role reads on pglite",
     'testing/contract.ts': "catalog tooling: the contract runner's role reads on real Postgres",
+    'testing/conformance/personal-data.ts':
+        "catalog tooling: the personal-data check's table, column and grant reads and its scan, on pglite",
+    'testing/person-erased.ts': "catalog tooling: expectPersonErased's scan of every text-like column",
 }
 
 const ROW_LOCKS = new Set(['forUpdate', 'forShare', 'forKeyShare', 'forNoKeyUpdate'])
@@ -264,7 +267,11 @@ describe("the family's runtime half", () => {
             )
             .map(relative)
             .sort()
-        expect(importers).toEqual(['testing/conformance/db.ts', 'testing/contract.ts'])
+        expect(importers).toEqual([
+            'testing/conformance/db.ts',
+            'testing/conformance/personal-data.ts',
+            'testing/contract.ts',
+        ])
     })
 })
 
