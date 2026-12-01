@@ -12,8 +12,8 @@ import { withPortErrors } from '../respond'
  * the session's user id, never a client-supplied one. The client renders copy from kind+payload via the
  * shared notificationCopy mapper, so this route ships facts, not presentation strings.
  */
-export async function GET(): Promise<Response> {
-    return withPortErrors(async () => {
+export async function GET(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         authorize(user, user.orgSlug, 'read', { type: 'Notification', ownerId: user.id })
         const tenantId = await resolveTenantId(user)

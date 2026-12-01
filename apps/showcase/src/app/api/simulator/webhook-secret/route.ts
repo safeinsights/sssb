@@ -7,7 +7,7 @@ import { withPortErrors } from '../../respond'
  * Reveals the per-checkout inbound-webhook secret so the operator can hand-POST /api/webhooks/jobs
  * as the real CodeBuild build would. Simulated-mode only — the real secret lives in the environment.
  */
-export async function GET(): Promise<Response> {
+export async function GET(request: Request): Promise<Response> {
     if (!isSimulated) return new Response(null, { status: 404 })
-    return withPortErrors(async () => Response.json({ secret: devWebhookSecret() }))
+    return withPortErrors(request, async () => Response.json({ secret: devWebhookSecret() }))
 }

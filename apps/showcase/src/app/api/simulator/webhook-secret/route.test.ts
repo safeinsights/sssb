@@ -8,7 +8,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({
 }))
 vi.mock('@sssb/kit/adapters/fake/service-auth', () => ({ devWebhookSecret: () => 'secret-xyz' }))
 
-const get = () => import('./route').then(({ GET }) => GET())
+const get = () => import('./route').then(({ GET }) => GET(new Request('http://localhost/api/x')))
 
 afterEach(() => {
     state.fake = false

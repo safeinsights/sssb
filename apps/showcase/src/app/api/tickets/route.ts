@@ -32,7 +32,7 @@ import { readJsonObject, withPortErrors } from '../respond'
  *  - `limit` is clamped server-side. The query string may ASK; it does not decide.
  */
 export async function GET(request: Request): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const params = new URL(request.url).searchParams
         // Parsed before the org is resolved: an unreadable cursor is a client mistake, and it costs
@@ -54,7 +54,7 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const { subject, body } = await readJsonObject(request)
         if (typeof subject !== 'string' || !subject.trim()) {

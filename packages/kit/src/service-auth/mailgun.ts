@@ -1,6 +1,7 @@
 import { isSimulated } from '../adapters/index'
 import { devWebhookSecret } from '../adapters/fake/service-auth'
 import { verifyMailgunSignature, WEBHOOK_REPLAY_TOLERANCE_MS } from '../core/webhook-signing'
+import { normalizeEmailAddress, type SenderVerdict } from '../core/inbound-email'
 import { AuthRequiredError } from '../ports/errors'
 
 /**
@@ -82,4 +83,183 @@ export function forgetMailgunToken(token: string): void {
 /** Test-only: clear the replay set between cases so a reused fixture token doesn't leak across tests. */
 export function __resetMailgunReplayGuard(): void {
     seenTokens.clear()
+}
+
+/**
+ * The authserv-ids of Mailgun's inbound MX hosts, US and EU, as the `Authentication-Results` header Mailgun writes
+ * names itself (`Authentication-Results: mxa.mailgun.org; dkim=pass header.d=example.com …`). Only `mxa.mailgun.org`
+ * was seen, in a field report of a live route (docs/decision-log.md, "Correction: the inbound sender was never
+ * authenticated"); the other three are assumed by analogy, and the `email-inbound` cutover row checks them.
+ */
+export const MAILGUN_AUTHSERV_IDS: readonly string[] = [
+    'mxa.mailgun.org',
+    'mxb.mailgun.org',
+    'mxa.eu.mailgun.org',
+    'mxb.eu.mailgun.org',
+]
+
+/**
+ * The sender verdict (`SenderVerdict`, @sssb/kit/core/inbound-email) of a message Mailgun's inbound route forwarded, read
+ * from the form it posted: the domain (`header.d`) of each DKIM result that says `pass` in the `Authentication-Results`
+ * header Mailgun wrote. Hand it to intake as `senderVerdict`, beside the `from` field (never `sender`).
+ *
+ * Mailgun posts the message's headers, in order, as `message-headers`: "a list of MIME headers dumped to a JSON string"
+ * (its documentation, "Receiving Messages via HTTP through a forward() action", which does not give an entry's shape;
+ * this reads `[name, value]` pairs). Everything here fails closed, to null or to no passing domain:
+ *
+ * - Which header is Mailgun's. A receiving server writes its `Received` line and its `Authentication-Results` above
+ *   every header the message arrived with. So the first `Received` must name one of Mailgun's hosts after `by`
+ *   (`authservIds`, `MAILGUN_AUTHSERV_IDS`), and the one read is the first `Authentication-Results` above it, only when
+ *   its authserv-id is Mailgun's. If any other `Authentication-Results` in the message names a Mailgun authserv-id,
+ *   someone wrote it to be mistaken for Mailgun's: no verdict.
+ * - Which headers were signed. A DKIM signature covers the bottom-most instance of each header it lists, so one added
+ *   on top would pass beside it: the message must carry exactly one `From`, naming the same address
+ *   (`normalizeEmailAddress`) as the `from` field the route hands intake, and none of `REPEAT_REFUSED` (`Subject`,
+ *   `To`, `Cc`, `Date`, `Message-ID`, `Reply-To`, the content headers) twice. One `from` field and one
+ *   `message-headers` field, too. A `DKIM-Signature` with a body-length limit (`l=`) refuses the message.
+ * - What the header says. The value is parsed strictly (`dkimPassDomains`): a quoted string, a backslash, anything but
+ *   printable ASCII and its whitespace, or an unbalanced comment anywhere in it refuses the whole header, as does one
+ *   over 4096 characters. Text the sender chose (an envelope address, a signature's `i=`) can put a quote there; so may
+ *   Mailgun, in a quoted `reason=` for a failing signature, which the cutover row checks. The header must hold as many
+ *   DKIM results as the message has `DKIM-Signature` headers (by their exact name, case aside), and each `dkim=pass`
+ *   must name exactly one `header.d`, the `d=` of one of those signatures.
+ *
+ * Mailgun's `X-Mailgun-Dkim-Check-Result` (its "Storing and Retrieving Messages" page, "Spam Filter") is not read: it
+ * says `Pass` or `Fail` without the signing domain. What this rests on, which the `email-inbound` cutover row checks on
+ * a live route: that Mailgun writes its `Authentication-Results`, with `header.d` and one DKIM result per
+ * `DKIM-Signature`, above its own `Received` line, which names a Mailgun host after `by`. Where it does not, every
+ * sender is unauthenticated.
+ */
+export function mailgunSenderVerdict(
+    form: FormData,
+    authservIds: readonly string[] = MAILGUN_AUTHSERV_IDS,
+): SenderVerdict | null {
+    const fields = form.getAll('message-headers')
+    const froms = form.getAll('from')
+    const [raw] = fields
+    const [fromField] = froms
+    if (fields.length !== 1 || typeof raw !== 'string' || froms.length !== 1 || typeof fromField !== 'string')
+        return null
+    let parsed: unknown
+    try {
+        parsed = JSON.parse(raw)
+    } catch {
+        return null
+    }
+    if (!Array.isArray(parsed)) return null
+    // Each name read two ways. Liberally (trimmed, lowercased) where finding more is the safe side: a second From, an
+    // early Received, a look-alike result, a repeated signed header. Exactly (ASCII-lowercased only) where it is not:
+    // a signature counted under a name no verifier reads as one would make room for an injected result.
+    const headers: Array<[string, string, string]> = []
+    for (const header of parsed) {
+        if (!Array.isArray(header) || typeof header[0] !== 'string' || typeof header[1] !== 'string') return null
+        headers.push([header[0].trim().toLowerCase(), header[1], header[0].replace(/[A-Z]/g, (c) => c.toLowerCase())])
+    }
+    // A signature covers the bottom-most instance of each header it lists, so a second one added above it rides beside
+    // it: the reason for exactly one From, and for none of these twice.
+    for (const name of REPEAT_REFUSED) {
+        if (headers.filter(([liberal]) => liberal === name).length > 1) return null
+    }
+    const fromHeaders = headers.filter(([name]) => name === 'from')
+    const signedFrom = fromHeaders.length === 1 ? normalizeEmailAddress(fromHeaders[0]![1]) : ''
+    if (!signedFrom || signedFrom !== normalizeEmailAddress(fromField)) return null
+
+    // The boundary is Mailgun's own Received line: the first one, and only when it says it was received by one of
+    // Mailgun's hosts. A message whose first Received is anyone else's has no line of Mailgun's to stand above.
+    const firstReceived = headers.findIndex(([name]) => name === 'received')
+    const received = headers[firstReceived]?.[1] ?? ''
+    const byMailgun = authservIds.some((id) =>
+        new RegExp(`(?:^|\\s)by\\s+${escapeRegExp(id)}(?:\\s|;|$)`, 'i').test(received),
+    )
+    const above = firstReceived < 0 || !byMailgun ? [] : headers.slice(0, firstReceived)
+    const ours = above.find(([name]) => name === 'authentication-results')
+    if (!ours) return null
+    const isMailguns = (value: string) => authservIds.some((id) => id.toLowerCase() === authservIdOf(value))
+    const lookAlikes = headers.filter(([name, value]) => name === 'authentication-results' && isMailguns(value))
+    if (lookAlikes.length !== 1 || lookAlikes[0] !== ours) return null
+    const signatures = headers.filter(([, , exact]) => exact === 'dkim-signature').map(([, value]) => tagsOf(value))
+    // A body-length limit (`l=`) signs only part of the body, so text appended after it would pass as the member's.
+    if (signatures.some((tags) => tags.has('l'))) return null
+    return dkimPassDomains(ours[1], signatures)
+}
+
+/** The headers a message may carry once only (beside `From`), each one a signature commonly covers. */
+const REPEAT_REFUSED = [
+    'subject',
+    'to',
+    'cc',
+    'date',
+    'message-id',
+    'reply-to',
+    'content-type',
+    'content-transfer-encoding',
+    'mime-version',
+]
+
+/** A `DKIM-Signature` value's tags (`d=example.test; s=s1; …`): names trimmed, case kept (RFC 6376 tag names are case-sensitive), values with whitespace removed. */
+function tagsOf(value: string): Map<string, string> {
+    const tags = new Map<string, string>()
+    for (const tag of value.split(';')) {
+        const at = tag.indexOf('=')
+        if (at > 0) tags.set(tag.slice(0, at).trim(), tag.slice(at + 1).replace(/\s+/g, ''))
+    }
+    return tags
+}
+
+function escapeRegExp(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** An `Authentication-Results` value's authserv-id, lowercased: its leading token, before any version or `;`. */
+function authservIdOf(value: string): string {
+    return /^\s*([A-Za-z0-9.-]+)/.exec(value)?.[1]?.toLowerCase() ?? ''
+}
+
+const MAX_AUTHENTICATION_RESULTS = 4096
+
+/**
+ * The `header.d` of each `dkim=pass` result in one `Authentication-Results` value (RFC 8601), given the message's
+ * `DKIM-Signature` tags (`signatures`), or null when the value is not one this reads safely: over
+ * `MAX_AUTHENTICATION_RESULTS` characters, holding a `"` or `\` (a quoted string or a quoted-pair) or anything but
+ * printable ASCII, tab, CR and LF, or with comments that do not balance; or when its count of DKIM results is not the
+ * count of signatures. Comments are dropped in one pass. A result counts only when its first token is `dkim=pass`, and
+ * then names exactly one `header.d`, which must be the `d=` of one of `signatures`; `header.i` is never read, since an
+ * `i=` tag may name a subdomain of `d=`.
+ */
+function dkimPassDomains(value: string, signatures: ReadonlyArray<ReadonlyMap<string, string>>): SenderVerdict | null {
+    // Printable ASCII and its whitespace only: Mailgun's own text is expected to be ASCII, and JavaScript's \s would
+    // split on a no-break space a sender's text could carry.
+    if (value.length > MAX_AUTHENTICATION_RESULTS || /["\\]|[^\x20-\x7e\t\r\n]/.test(value)) return null
+    let text = ''
+    let depth = 0
+    for (const char of value) {
+        if (char === '(') depth++
+        else if (char === ')') {
+            if (depth === 0) return null
+            depth--
+        } else if (depth === 0) text += char
+    }
+    if (depth !== 0) return null
+    const dkimPass: string[] = []
+    const results = text
+        .split(';')
+        .slice(1)
+        .map((result) => result.trim().split(/[ \t\r\n]+/))
+    // Exactly one DKIM result per signature the message carries, as Mailgun writes them: a result more than that may be
+    // one the sender's text wrote into the header (a HELO name with a `;` in it, say), and one fewer is a layout this
+    // does not know.
+    if (results.filter((tokens) => /^dkim=/i.test(tokens[0] ?? '')).length !== signatures.length) return null
+    const signed = new Set(signatures.map((tags) => tags.get('d')?.toLowerCase().replace(/\.$/, '') ?? ''))
+    for (const tokens of results) {
+        if (tokens[0]?.toLowerCase() !== 'dkim=pass') continue
+        const domains = tokens
+            .filter((token) => /^header\.d=/i.test(token))
+            .map((token) => token.slice('header.d='.length))
+        if (domains.length !== 1 || !domains[0]) return null
+        // A passing result names the domain of a signature the message carries, or it is not one Mailgun wrote.
+        const domain = domains[0].toLowerCase().replace(/\.$/, '')
+        if (!signed.has(domain)) return null
+        dkimPass.push(domain)
+    }
+    return { dkimPass }
 }
