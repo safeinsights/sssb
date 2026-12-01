@@ -96,6 +96,45 @@ import ts from 'typescript'
  * value import (not `import type`, not a JSDoc `@import`). A local function that happens to be named
  * `authorize` is followed like any other, so it counts only if it calls the real one.
  *
+ * WHOSE ACTOR (safeinsights/sssb#364). An `authorize` call counts only when its actor, the first argument, is the
+ * caller the handler resolved for THIS request (`Reach.actorRefusal`), traced through the handler's own locals (every
+ * value one is bound to: its initializer, a destructuring default, and each `=`, `??=`, `||=` or `&&=` to a `let`; an
+ * awaited `Promise.all([…])` destructured by position gives each name its own element), property reads (`ctx.actor`),
+ * an element read whose key brings in nothing of the request, `await`, either arm of a ternary and either side of
+ * `&&`, `||` or `??`. It counts when it comes from:
+ *
+ * - the session: `auth.requireUser()` or `auth.getCurrentUser()`, a member of that name called on a module's binding
+ *   (an import, or a module-level name) and handed nothing of the request;
+ * - `abilityActorFromUser` or `abilityActorFromService`, imported by that name, whose first argument is itself such an
+ *   actor (`abilityActorFromService(identity)`, `identity` the service wrapper's). SSSB's other builders
+ *   (`abilityActorFromCredential`, `machineActor`) are judged as a helper is, by what they are handed;
+ * - a parameter of a function `withServiceCaller` is handed (`export const POST = withServiceCaller(async ({ actor })
+ *   => …)`), which builds `actor` from the key it verified, and is trusted as the gate `service/` requires is. Any
+ *   other wrapper's parameters are refused: a wrapper may hand on the request;
+ * - a helper imported from another module (`const user = await currentUser()`, `machineActor({ … })`), handed
+ *   nothing of the request (`clientInput`): no parameter (of the handler, the action or a callback), `this`,
+ *   `arguments`, value captured from an enclosing function, or `headers()` or `cookies()` from `next/headers`,
+ *   directly or through a local bound from one or a function or class of the handler's that closes over one. Its
+ *   code is out of sight, as every imported helper's is: it is trusted to resolve the caller as `auth.requireUser()`
+ *   does, and a helper that returns whatever it finds is not seen;
+ * - a function of this file it calls, every `return` of which is such an actor, with each parameter bound to what the
+ *   call hands it; a parameter of a function of this file is likewise the actor its call hands it, and nothing when
+ *   the function is handed on rather than called (`xs.forEach(check)`);
+ * - a module-level value (a `const`, an import, an ambient `declare`): bound once, when the module loads, never from a
+ *   request, and never another request's. A module-level `let` or `var` the file assigns is refused, since it can hold
+ *   another request's caller.
+ *
+ * It does NOT count when it is a parameter of the handler (Next fills it from the request), of a page (from the URL),
+ * or of a Server Action, inline or exported, directly or through a wrapper (the client sends it); a name captured
+ * from an enclosing function the walk did not run, such as the `user` a page resolved while rendering, which an
+ * inline `'use server'` function closing over it replays on every call (Next encrypts it into the page); a parameter
+ * of any other callback (an element of a list, a promise's value); anything read from the request (`await
+ * request.json()`) or built in place (an object literal); or a local written in a way the scan does not follow
+ * (`++`, a destructuring target). A refused call is named in the failure (`HandlerFacts.actorRefusals`). Like the rest
+ * of the scan this is a check of the KIND of actor, not a proof: a helper's result, `withServiceCaller`'s parameter
+ * and a module-level value are taken on trust, and a write through a property (`Object.assign(user, body)`,
+ * `session.user = body.user`) is not seen.
+ *
  * WHAT COUNTS AS A GATE'S NAME: the same rule, by binding (`gateName`). A gate's call counts wherever it RUNS on the
  * handler's path, whatever a `try` around it does with its failure (a `calls` gate says what the route's mutation is,
  * so what matters is that it runs). One in a function that never runs, or runs only later and not for the handler (a
@@ -279,8 +318,16 @@ export interface ImportSource {
 
 /** What the analyser found on one handler's path. */
 export interface HandlerFacts {
-    /** A call to `authorize` imported from one of the scan's authorize modules is on the handler's path. */
+    /**
+     * A call to `authorize` imported from one of the scan's authorize modules is on the handler's path, with an actor
+     * the handler resolved for its request (the header's "WHOSE ACTOR").
+     */
     reachesAuthorize: boolean
+    /**
+     * Each `authorize` call on the handler's path that did not count for its actor, with why, so a failure can say so.
+     * Absent or empty when there is none.
+     */
+    actorRefusals?: readonly string[]
     /** Gate name (`gateName`) of the call the handler IS (`export const POST = withX(…)` → `withX`), or null. */
     wrappedBy: string | null
     /** Gate name (`gateName`) of every call on the handler's path that has one (`auth.updateProfile`). */
@@ -702,7 +749,27 @@ export function judgeServerAction(action: ScannedAction): string | undefined {
         `\`try { authorize(...); … } catch (e) { return { error } }\`, swallows the denial). Call authorize(...) first, ` +
         `before any try but one whose catch always rethrows (\`catch (error) { throw error instanceof ForbiddenError ? ` +
         `new NotFoundError() : error }\`, the app guide's shape for a two-sided subject), or in a function in this file ` +
-        `that it calls, awaiting it if it is async.`
+        `that it calls, awaiting it if it is async.` +
+        actorNote(action.handler.facts)
+    )
+}
+
+/**
+ * What a failure adds when the handler does call `authorize(...)`, but no call counted for its actor (the header's
+ * "WHOSE ACTOR"): each refused call, and how to resolve the caller instead. Empty when there is none.
+ */
+function actorNote(facts: HandlerFacts): string {
+    const refusals = facts.actorRefusals ?? []
+    if (facts.reachesAuthorize || refusals.length === 0) return ''
+    return (
+        ` It does call authorize(...), but not with the caller it resolved for this request: ${refusals.join('; ')}. ` +
+        `Resolve the caller inside the handler or the action, \`const user = await auth.requireUser()\` (or ` +
+        `\`auth.getCurrentUser()\`), through \`abilityActorFromUser\` over that user, or with a helper imported from ` +
+        `another module that is handed nothing of the request (no parameter, body, \`headers()\` or \`cookies()\`); ` +
+        `\`withServiceCaller\`'s \`actor\` and a module-level value count too. Never authorize a parameter of the ` +
+        `handler or the action (the client supplies it), another wrapper's parameter, a value read from the request, or ` +
+        `one captured from an enclosing function: an inline 'use server' function that closes over the page's \`user\` ` +
+        `replays the person as they were when the page rendered.`
     )
 }
 
@@ -885,7 +952,8 @@ export function judge(route: ScannedRoute, handler: Handler, policy: ScanPolicy)
             `${where} sits under an exemption that holds only when ${describeGate(gate)}, and this ` +
             `handler does not: the exemption's justification does not hold here.${why} Add the gate to THIS handler, ` +
             `or call authorize(...). (A string, a comment, a look-alike, or the gate on another verb does not count.)` +
-            hint
+            hint +
+            actorNote(facts)
         )
     }
     if (!handler.facts.reachesAuthorize && read) {
@@ -908,7 +976,8 @@ export function judge(route: ScannedRoute, handler: Handler, policy: ScanPolicy)
                   `match.`
                 : `name a justified exemption, with the gate it passes, in the app's authz-exemptions.mjs (a ` +
                   `\`reads-only\` gate maps each import a read may name to its module).`) +
-            (policy.hint ? ` ${policy.hint}` : '')
+            (policy.hint ? ` ${policy.hint}` : '') +
+            actorNote(handler.facts)
         )
     }
     if (!handler.facts.reachesAuthorize) {
@@ -920,7 +989,8 @@ export function judge(route: ScannedRoute, handler: Handler, policy: ScanPolicy)
             `to a function of this file, or in a try whose catch does not rethrow. Call authorize(...) in this handler ` +
             `(or in a function in this file that it calls, awaiting it if it is async), or, only if it is genuinely ` +
             `not a per-actor product mutation, add a justified exemption.` +
-            (policy.hint ? ` ${policy.hint}` : '')
+            (policy.hint ? ` ${policy.hint}` : '') +
+            actorNote(handler.facts)
         )
     }
     return undefined
@@ -960,7 +1030,8 @@ function judgePage(
         return (
             `${where} is a page export (a read) under an exemption that holds only when ` +
             `${describeGate(exemption.mustMatch)}, and this one does not: ${what}. List only what the page reads, if ` +
-            `it is genuinely not org-scoped, or call authorize(...) in the page.`
+            `it is genuinely not org-scoped, or call authorize(...) in the page.` +
+            actorNote(facts)
         )
     }
     return (
@@ -979,7 +1050,8 @@ function judgePage(
             ? `It is under an intercepting segment (\`(.)x\`), which Next also serves at the URL it intercepts, so no ` +
               `exemption applies to it: authorize, or read nothing.`
             : `Only if it reads nothing org-scoped, name it in the app's authz-exemptions.mjs under \`outsideApi\` (keys ` +
-              `relative to src/app), with a \`reads-only\` gate mapping each import it reads to its module.`)
+              `relative to src/app), with a \`reads-only\` gate mapping each import it reads to its module.`) +
+        actorNote(facts)
     )
 }
 
@@ -1326,7 +1398,7 @@ class RootScanner {
                     handler:
                         'reason' in node
                             ? { verb: 'action', refusal: node.reason }
-                            : { verb: 'action', facts: this.facts(node, false) },
+                            : { verb: 'action', facts: this.facts(node, false, true) },
                 })
             }
             for (const specifier of stars) {
@@ -1342,7 +1414,7 @@ class RootScanner {
                     const label = fn.name && ts.isIdentifier(fn.name) ? fn.name.text : 'inline'
                     out.push({
                         name: `${label} (line ${line})`,
-                        handler: { verb: 'action', facts: this.facts({ src, fn }, false) },
+                        handler: { verb: 'action', facts: this.facts({ src, fn }, false, true) },
                     })
                 }
             }
@@ -1498,9 +1570,13 @@ class RootScanner {
         }
     }
 
-    /** The facts on one handler; `page` reads it with the page allowances (`outsideNamesOf`). */
-    private facts(node: HandlerNode, page: boolean): HandlerFacts {
-        const reach = new Reach(node.src, this.authorizeModules)
+    /**
+     * The facts on one handler; `page` reads it with the page allowances (`outsideNamesOf`), and `action` says it is a
+     * Server Action, whose parameters (and its wrapper's) are what the client sends.
+     */
+    private facts(node: HandlerNode, page: boolean, action = false): HandlerFacts {
+        const kind = action ? 'action' : page ? 'page' : 'route'
+        const reach = new Reach(node.src, this.authorizeModules, kind, 'fn' in node ? node.fn : undefined)
         if ('fn' in node) {
             reach.invoke(node.fn)
             const {
@@ -1530,6 +1606,7 @@ class RootScanner {
                       )
             return {
                 reachesAuthorize: reach.authorize,
+                actorRefusals: [...reach.actorRefusals],
                 wrappedBy: null,
                 calls: reach.calls,
                 opensWithSimulated404: opensWithSimulated404(node.src, node.fn),
@@ -1542,6 +1619,7 @@ class RootScanner {
         reach.wrapped(node.call)
         return {
             reachesAuthorize: reach.authorize,
+            actorRefusals: [...reach.actorRefusals],
             wrappedBy: gateName(node.src, node.call.expression) ?? null,
             calls: reach.calls,
             opensWithSimulated404: false,
@@ -1583,20 +1661,50 @@ const dropped = (outer: Outcome): Outcome => ({ thrown: false, returned: false, 
 class Reach {
     readonly calls = new Set<string>()
     authorize = false
-    /** Each function walked, per outcome it was walked under: a cycle stops, a second path that reaches does not. */
+    /** Each `authorize` call on the path that did not count for its actor, with why (`actorRefusal`). */
+    readonly actorRefusals = new Set<string>()
+    /**
+     * Each function walked, per outcome (and parameter bindings) it was walked under: a cycle stops, a second path that
+     * reaches does not.
+     */
     private readonly invoked = new Map<ts.Node, Set<string>>()
+    /** The functions a wrapper the handler IS is handed (`export const POST = withX(fn)`): their parameters are its. */
+    private readonly wrapperHanded = new Set<ts.Node>()
+    /** Those of them `withServiceCaller` is handed: its parameter's `actor` is the machine it verified. */
+    private readonly serviceHanded = new Set<ts.Node>()
+    /**
+     * A parameter of a function of this file the walk is in, called directly: undefined when the call handed it an
+     * actor the handler resolved, else why not (`actorRefusal`). Set for the call's walk, then restored.
+     */
+    private readonly bound = new Map<ts.ParameterDeclaration, string | undefined>()
+    /** Functions of this file whose `return`s are being judged as an actor (`resolverRefusal`): their locals are in scope. */
+    private readonly resolving = new Set<ts.Node>()
 
     private readonly src: Source
     private readonly authorizeModules: readonly string[]
+    /** What the handler is: a route's (its wrapper's parameters are the wrapper's), a page's, or a Server Action. */
+    private readonly kind: 'route' | 'page' | 'action'
+    /** The function Next calls with the request, the page's props or the client's arguments, when the handler is one. */
+    private readonly entry: ts.FunctionLikeDeclaration | undefined
 
-    constructor(src: Source, authorizeModules: readonly string[]) {
+    constructor(
+        src: Source,
+        authorizeModules: readonly string[],
+        kind: 'route' | 'page' | 'action' = 'route',
+        entry?: ts.FunctionLikeDeclaration,
+    ) {
         this.src = src
         this.authorizeModules = authorizeModules
+        this.kind = kind
+        this.entry = entry
     }
 
     /** Walks `fn`'s body, where `outcome` says what reaches the handler's outcome from inside it. */
     invoke(fn: ts.FunctionLikeDeclaration, outcome: Outcome = HANDLER_OUTCOME): void {
-        const key = `${outcome.thrown}/${outcome.returned}/${outcome.runs}`
+        // The parameter bindings in force are part of the key: a function of this file called once with the caller and
+        // once with something else is walked under each, and so is what it calls.
+        const bindings = [...this.bound].map(([p, why]) => `${p.pos}:${why === undefined ? 1 : 0}`).join(',')
+        const key = `${outcome.thrown}/${outcome.returned}/${outcome.runs}/${bindings}`
         const seen = this.invoked.get(fn) ?? new Set<string>()
         if (seen.has(key)) return
         seen.add(key)
@@ -1619,13 +1727,19 @@ class Reach {
      */
     wrapped(call: ts.CallExpression, outcome: Outcome = HANDLER_OUTCOME): void {
         const own = this.isSameFile(call.expression) ? NEVER : outcome
+        const service = gateName(this.src, call.expression) === 'withServiceCaller'
+        const handedTo = (fn: ts.FunctionLikeDeclaration): void => {
+            this.wrapperHanded.add(fn)
+            if (service) this.serviceHanded.add(fn)
+            this.invoke(fn, own)
+        }
         for (const argument of call.arguments) {
             const a = unwrap(argument)
-            if (isFunctionLiteral(a)) this.invoke(a, own)
+            if (isFunctionLiteral(a)) handedTo(a)
             else if (ts.isCallExpression(a)) this.wrapped(a, own)
             else {
                 const local = this.localFunction(a)
-                if (local) this.invoke(local, own)
+                if (local) handedTo(local)
             }
         }
     }
@@ -1748,8 +1862,13 @@ class Reach {
         // handler) does not.
         const name = gateName(this.src, callee)
         if (name && outcome.runs) this.calls.add(name)
-        // `authorize` throws synchronously, so its denial reaches the outcome wherever a throw here does.
-        if (outcome.thrown && this.isAuthorize(callee)) this.authorize = true
+        // `authorize` throws synchronously, so its denial reaches the outcome wherever a throw here does. It counts only
+        // with an actor the handler resolved for this request (the header's "WHOSE ACTOR").
+        if (outcome.thrown && this.isAuthorize(callee)) {
+            const refusal = this.authorizeRefusal(node)
+            if (refusal === undefined) this.authorize = true
+            else this.actorRefusals.add(refusal)
+        }
         // The promise this call returns reaches the outcome only when it is awaited or returned on the spot.
         const settled = settledBy(node)
         const result = settled === 'await' ? outcome.thrown : settled === 'return' ? outcome.returned : false
@@ -1766,11 +1885,12 @@ class Reach {
             isAsync(fn)
                 ? { thrown: result, returned: result, runs: outcome.runs }
                 : { thrown: outcome.thrown, returned: result, runs: outcome.runs }
-        if (isFunctionLiteral(callee)) this.invoke(callee, direct(callee))
+        if (isFunctionLiteral(callee))
+            this.withBindings(callee, node.arguments, () => this.invoke(callee, direct(callee)))
         else {
             this.visit(callee, outcome)
             const local = this.localFunction(callee)
-            if (local) this.invoke(local, direct(local))
+            if (local) this.withBindings(local, node.arguments, () => this.invoke(local, direct(local)))
         }
         // A function handed to a call is assumed to be invoked, and its failure to come out of the call's own result:
         // the callee is not read, and may run it now or later (`.then`, a timer, an async wrapper). Two exceptions.
@@ -1815,7 +1935,8 @@ class Reach {
             else {
                 this.visit(a, outcome)
                 const local = this.localFunction(a)
-                if (local) this.invoke(local, handed(local, index))
+                // Handed on, not called here: whatever calls it hands its parameters what it likes.
+                if (local) this.withBindings(local, 'handed', () => this.invoke(local, handed(local, index)))
             }
         })
     }
@@ -1852,6 +1973,361 @@ class Reach {
             return imported?.kind === 'namespace' && this.authorizeModules.includes(imported.module)
         }
         return false
+    }
+
+    /**
+     * Runs `walk` with `fn`'s parameters bound to what `args` hands each (a direct call of a function of this file):
+     * undefined for one handed an actor the handler resolved, else why not. A rest parameter, one after a spread
+     * argument, and one handed nothing (its default is not followed) are not, and nor is any of a function `'handed'`
+     * to another call rather than called (`xs.forEach(check)`).
+     */
+    private withBindings(
+        fn: ts.FunctionLikeDeclaration,
+        args: ts.NodeArray<ts.Expression> | undefined | 'handed',
+        walk: () => void,
+    ): void {
+        const verdicts: Array<[ts.ParameterDeclaration, string | undefined]> = []
+        let spread = false
+        fn.parameters.forEach((parameter, index) => {
+            const argument = args === 'handed' ? undefined : args?.[index]
+            if (argument !== undefined && ts.isSpreadElement(argument)) spread = true
+            const why =
+                args === 'handed'
+                    ? 'it is handed to another function, which calls it with what it likes'
+                    : spread
+                      ? 'its call spreads its arguments'
+                      : parameter.dotDotDotToken !== undefined
+                        ? 'it is a rest parameter'
+                        : argument === undefined
+                          ? 'its call hands it nothing'
+                          : this.actorRefusal(argument, new Set())
+            verdicts.push([parameter, why])
+        })
+        const saved = verdicts.map(([parameter]): [ts.ParameterDeclaration, boolean, string | undefined] => [
+            parameter,
+            this.bound.has(parameter),
+            this.bound.get(parameter),
+        ])
+        for (const [parameter, why] of verdicts) this.bound.set(parameter, why)
+        try {
+            walk()
+        } finally {
+            for (const [parameter, had, why] of saved) {
+                if (had) this.bound.set(parameter, why)
+                else this.bound.delete(parameter)
+            }
+        }
+    }
+
+    /** Why an `authorize` call's actor is not the caller this request resolved, or undefined when it is. */
+    private authorizeRefusal(node: ts.CallExpression | ts.NewExpression): string | undefined {
+        const where = `\`${this.snippet(node)}\` (line ${this.src.sf.getLineAndCharacterOfPosition(node.getStart(this.src.sf)).line + 1})`
+        const actor = node.arguments?.[0]
+        if (actor === undefined) return `${where} is handed no actor`
+        if (ts.isSpreadElement(actor)) return `${where} spreads its arguments, so its actor is out of sight`
+        const why = this.actorRefusal(actor, new Set())
+        return why === undefined ? undefined : `${where}: ${why}`
+    }
+
+    /**
+     * Why `expression`, an actor, is not one the handler resolved for its request, or undefined when it is: the
+     * header's "WHOSE ACTOR". `seen` stops a binding defined in terms of itself.
+     */
+    private actorRefusal(expression: ts.Expression, seen: Set<ts.Node>): string | undefined {
+        let e = unwrap(expression)
+        while (ts.isAwaitExpression(e)) e = unwrap(e.expression)
+        if (ts.isIdentifier(e)) return this.bindingRefusal(e, seen)
+        // `ctx.actor`, `session.user`, `users[0]`: the object's, picked by a key that brings in nothing of the request.
+        if (ts.isElementAccessExpression(e)) {
+            const key = this.clientInput(e.argumentExpression, new Set())
+            if (key !== undefined) return `\`${this.snippet(e)}\` is picked by \`${key}\`, which the request supplied`
+            return this.actorRefusal(e.expression, seen)
+        }
+        if (ts.isPropertyAccessExpression(e)) return this.actorRefusal(e.expression, seen)
+        if (ts.isCallExpression(e)) return this.resolverRefusal(e, seen)
+        if (ts.isConditionalExpression(e)) {
+            return this.actorRefusal(e.whenTrue, seen) ?? this.actorRefusal(e.whenFalse, seen)
+        }
+        if (ts.isBinaryExpression(e) && isShortCircuit(e.operatorToken.kind)) {
+            return this.actorRefusal(e.left, seen) ?? this.actorRefusal(e.right, seen)
+        }
+        if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.CommaToken) {
+            return this.actorRefusal(e.right, seen)
+        }
+        return `\`${this.snippet(e)}\` is built in place, not resolved from the session`
+    }
+
+    /** Why a name, used as an actor, is not one the handler resolved for its request, or undefined when it is. */
+    private bindingRefusal(id: ts.Identifier, seen: Set<ts.Node>): string | undefined {
+        const name = `\`${id.text}\``
+        const decl = declarationOf(this.src, id)
+        if (decl === undefined) return `${name} is not declared in this file or imported (a global, say)`
+        // A module's binding: bound when the module loads, never from a request.
+        if (isImportBinding(decl)) return undefined
+        const parameter = parameterOf(decl)
+        if (parameter !== undefined) return this.parameterRefusal(parameter, name)
+        const owner = enclosingFunction(decl)
+        const symbol = this.src.checker.getSymbolAtLocation(id)
+        const reassigned = symbol !== undefined && this.src.reassigned.has(symbol)
+        if (owner === undefined) {
+            // Module scope, or an ambient `declare`: bound once, when the module loads, unless the file assigns it.
+            return reassigned
+                ? `${name} is a module-level variable the file assigns, so it can hold another request's caller`
+                : undefined
+        }
+        if (!this.invoked.has(owner) && !this.resolving.has(owner)) {
+            return (
+                `${name} is captured from an enclosing function (${this.label(owner)}), bound when that ran (a page's ` +
+                `render, say), not for this request`
+            )
+        }
+        const variable = variableOf(decl)
+        if (variable === undefined) return `${name} is not a variable bound from a value`
+        if (seen.has(variable)) return `${name} is defined in terms of itself`
+        seen.add(variable)
+        // A destructuring default (`const { user = body.user } = …`) is a value it may be bound to.
+        for (const fallback of defaultsOf(decl)) {
+            const why = this.actorRefusal(fallback, seen)
+            if (why !== undefined) return why
+        }
+        // A `let` the handler assigns (`let user; try { user = await auth.requireUser() } catch { … }`): every value
+        // it is given must be one, and a write the scan cannot read (`++`, a destructuring target) refuses it.
+        const values = boundValues(this.src, decl, variable, owner, reassigned)
+        if (values === undefined) return `${name} is assigned in a way the scan does not follow`
+        if (values.length === 0) return `${name} is bound with no value of its own (a loop's element, say)`
+        for (const value of values) {
+            const why = this.actorRefusal(value, seen)
+            if (why !== undefined) return why
+        }
+        return undefined
+    }
+
+    /** Why a parameter, used as an actor, is not one the handler resolved for its request, or undefined when it is. */
+    private parameterRefusal(parameter: ts.ParameterDeclaration, name: string): string | undefined {
+        if (this.bound.has(parameter)) {
+            const why = this.bound.get(parameter)
+            if (why === undefined) return undefined
+            return `${name} is a parameter of ${this.label(parameter.parent)}, and its call does not hand it the caller: ${why}`
+        }
+        const fn = parameter.parent
+        if (fn === this.entry) {
+            if (this.kind === 'action') return `${name} is a parameter of the Server Action: the client sends it`
+            if (this.kind === 'page') return `${name} is a parameter of the page: Next fills it from the URL`
+            return `${name} is a parameter of the handler: Next fills it from the request`
+        }
+        if (this.wrapperHanded.has(fn)) {
+            // `withServiceCaller` builds the `actor` it hands its function from the key it verified, and is trusted as
+            // the gate `service/` requires is. Any other route wrapper may hand on the request (`withPortErrors`'s
+            // `request`, Next's `params`). An action's wrapper passes on the client's arguments, and a page's its props.
+            if (this.kind === 'route' && this.serviceHanded.has(fn)) return undefined
+            if (this.kind === 'route') {
+                return (
+                    `${name} is a parameter of the function a wrapper calls, which may hand on the request: only ` +
+                    `\`withServiceCaller\`'s is taken for the caller`
+                )
+            }
+            return this.kind === 'action'
+                ? `${name} is a parameter of the function the action's wrapper calls, which passes on what the client sends`
+                : `${name} is a parameter of the function the page's wrapper calls, which passes on its props`
+        }
+        if (!this.invoked.has(fn) && !this.resolving.has(fn)) {
+            return `${name} is a parameter of an enclosing function (${this.label(fn)}), captured, not bound for this request`
+        }
+        return (
+            `${name} is a parameter of a callback, holding whatever calls it hands it (an element of a list, a ` +
+            `promise's value)`
+        )
+    }
+
+    /**
+     * Why a call's result, used as an actor, is not one the handler resolved for its request, or undefined when it is.
+     *
+     * An awaited helper of the app's own counts (safeinsights/sssb#364's open question): `const user = await
+     * currentUser()` is how an app wraps the session, and its code is out of sight as every imported helper's is. It is
+     * trusted to resolve the caller as `auth.requireUser()` does, so what it is handed is judged instead: nothing that
+     * names a parameter or a captured value (`clientInput`), so `parse(await request.json())` is refused. A helper of
+     * this file is read: every `return` of it must be such an actor.
+     */
+    private resolverRefusal(call: ts.CallExpression, seen: Set<ts.Node>): string | undefined {
+        const callee = unwrap(call.expression)
+        const text = `\`${this.snippet(callee)}(…)\``
+        // The session, on a module's binding: `auth.requireUser()`, `auth.getCurrentUser()`.
+        if (ts.isPropertyAccessExpression(callee) && SESSION_METHODS.has(callee.name.text)) {
+            const receiver = unwrap(callee.expression)
+            if (
+                ts.isIdentifier(receiver) &&
+                this.isModuleBinding(receiver) &&
+                call.arguments.every((argument) => this.clientInput(argument, new Set()) === undefined)
+            ) {
+                return undefined
+            }
+        }
+        if (ts.isIdentifier(callee)) {
+            const decl = declarationOf(this.src, callee)
+            const imported = valueImportOf(decl)
+            // Two of SSSB's builders make an actor of the user or identity they are first handed, so the actor is that
+            // argument's. Any other (`abilityActorFromCredential`, `machineActor`) is judged below as a helper is.
+            if (imported?.kind === 'named' && FIRST_ARGUMENT_BUILDERS.has(imported.name)) {
+                const first = call.arguments[0]
+                if (first === undefined || ts.isSpreadElement(first)) return `${text} is handed no actor to build from`
+                return this.actorRefusal(first, seen)
+            }
+            // A function of this file: read, every return judged, its parameters bound to what this call hands them.
+            const local = imported === undefined ? this.localFunction(callee) : undefined
+            if (local !== undefined) return this.returnsRefusal(local, call, seen)
+        }
+        let head: ts.Expression = callee
+        while (ts.isPropertyAccessExpression(head) || ts.isElementAccessExpression(head)) head = unwrap(head.expression)
+        if (ts.isIdentifier(head) && isImportBinding(declarationOf(this.src, head))) {
+            for (const argument of call.arguments) {
+                const input = this.clientInput(argument, new Set())
+                if (input !== undefined) {
+                    return (
+                        `${text} is handed \`${input}\`, which the request, the client or an enclosing function supplied, ` +
+                        `so what it returns is not the caller the handler resolved`
+                    )
+                }
+            }
+            return undefined
+        }
+        // A call on a parameter (`request.json()`) or on a captured value names that as the reason.
+        const why = ts.isIdentifier(head) ? this.bindingRefusal(head, seen) : undefined
+        if (why !== undefined) return `${text} reads it: ${why}`
+        return (
+            `${text} is neither the session (\`auth.requireUser()\`, \`auth.getCurrentUser()\`), one of SSSB's ` +
+            `\`abilityActorFrom*\` builders, nor a helper imported from another module`
+        )
+    }
+
+    /** Why a function of this file, called as `call`, does not return an actor the handler resolved; undefined if it does. */
+    private returnsRefusal(
+        fn: ts.FunctionLikeDeclaration,
+        call: ts.CallExpression,
+        seen: Set<ts.Node>,
+    ): string | undefined {
+        // `resolving` holds across the fresh `seen` an argument is judged with, so a cycle through one stops too.
+        if (seen.has(fn) || this.resolving.has(fn)) return `\`${this.snippet(call.expression)}\` calls itself`
+        if (fn.body === undefined || fn.asteriskToken !== undefined) {
+            return `\`${this.snippet(call.expression)}\` returns no actor the scan can read`
+        }
+        seen.add(fn)
+        const body = fn.body
+        let why: string | undefined
+        this.resolving.add(fn)
+        try {
+            this.withBindings(fn, call.arguments, () => {
+                if (!ts.isBlock(body)) {
+                    why = this.actorRefusal(body, seen)
+                    return
+                }
+                const returns: ts.Expression[] = []
+                let bare = false
+                const collect = (node: ts.Node): void => {
+                    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return
+                    if (ts.isReturnStatement(node)) {
+                        if (node.expression === undefined) bare = true
+                        else returns.push(node.expression)
+                    }
+                    ts.forEachChild(node, collect)
+                }
+                collect(body)
+                if (bare || returns.length === 0) {
+                    why = `\`${this.snippet(call.expression)}\` has a path that returns no actor`
+                    return
+                }
+                for (const value of returns) {
+                    why = this.actorRefusal(value, seen)
+                    if (why !== undefined) return
+                }
+            })
+        } finally {
+            this.resolving.delete(fn)
+            seen.delete(fn)
+        }
+        return why
+    }
+
+    /**
+     * The first name in `node` that brings in what the request, the client or an enclosing function supplied: a
+     * parameter (but one of this file's functions bound to the caller), a name captured from a function the walk did
+     * not run, or a local bound from either (or with no value of its own, or assigned later). Undefined when there is
+     * none: imports, module-level names and globals bring in nothing of the request.
+     */
+    private clientInput(node: ts.Node, seen: Set<ts.Node>): string | undefined {
+        let found: string | undefined
+        const visit = (n: ts.Node): void => {
+            if (found !== undefined || ts.isTypeNode(n)) return
+            // What `this` holds is whatever the function was called on.
+            if (n.kind === ts.SyntaxKind.ThisKeyword) {
+                found = 'this'
+                return
+            }
+            if (ts.isIdentifier(n) && isReference(n) && this.suppliesInput(n, seen)) {
+                found = n.text
+                return
+            }
+            ts.forEachChild(n, visit)
+        }
+        visit(node)
+        return found
+    }
+
+    private suppliesInput(id: ts.Identifier, seen: Set<ts.Node>): boolean {
+        const symbol = ts.isShorthandPropertyAssignment(id.parent)
+            ? this.src.checker.getShorthandAssignmentValueSymbol(id.parent)
+            : this.src.checker.getSymbolAtLocation(id)
+        const decl = preferBody(symbol?.declarations)
+        // `arguments` is the function's arguments.
+        if (decl === undefined) return id.text === 'arguments'
+        if (isImportBinding(decl)) {
+            // The request's own headers and cookies, the one way a Server Action reads its request.
+            const imported = valueImportOf(decl)
+            return (
+                imported?.kind === 'named' && imported.module === 'next/headers' && REQUEST_READERS.has(imported.name)
+            )
+        }
+        const parameter = parameterOf(decl)
+        if (parameter !== undefined) return !(this.bound.has(parameter) && this.bound.get(parameter) === undefined)
+        const owner = enclosingFunction(decl)
+        if (owner === undefined) return false
+        if (!this.invoked.has(owner) && !this.resolving.has(owner)) return true
+        if (seen.has(decl)) return false
+        seen.add(decl)
+        // A function or class of the handler's own reads what it closes over (`function who() { return body.id }`).
+        if (ts.isFunctionDeclaration(decl) || ts.isClassDeclaration(decl))
+            return this.clientInput(decl, seen) !== undefined
+        const variable = variableOf(decl)
+        if (variable === undefined) return true
+        if (defaultsOf(decl).some((fallback) => this.clientInput(fallback, seen) !== undefined)) return true
+        const reassigned = symbol !== undefined && this.src.reassigned.has(symbol)
+        const values = boundValues(this.src, decl, variable, owner, reassigned)
+        if (values === undefined || values.length === 0) return true
+        return values.some((value) => this.clientInput(value, seen) !== undefined)
+    }
+
+    /** A name bound at module scope (an import, a module-level declaration, an ambient `declare`) the file never assigns. */
+    private isModuleBinding(id: ts.Identifier): boolean {
+        const decl = declarationOf(this.src, id)
+        if (decl === undefined) return false
+        if (isImportBinding(decl)) return true
+        if (parameterOf(decl) !== undefined || enclosingFunction(decl) !== undefined) return false
+        const symbol = this.src.checker.getSymbolAtLocation(id)
+        return symbol === undefined || !this.src.reassigned.has(symbol)
+    }
+
+    /** A function, as a failure names it. */
+    private label(fn: ts.Node): string {
+        const named = fn as ts.Node & { name?: ts.Node }
+        const line = this.src.sf.getLineAndCharacterOfPosition(fn.getStart(this.src.sf)).line + 1
+        return named.name !== undefined && ts.isIdentifier(named.name)
+            ? `\`${named.name.text}\`, line ${line}`
+            : `the function at line ${line}`
+    }
+
+    /** A node's source on one line, cut short. */
+    private snippet(node: ts.Node): string {
+        const text = node.getText(this.src.sf).replace(/\s+/g, ' ')
+        return text.length > 60 ? `${text.slice(0, 59)}…` : text
     }
 
     private statements(list: readonly ts.Statement[], outcome: Outcome): void {
@@ -1917,6 +2393,151 @@ class Reach {
         // Anything else (a function or class declaration, an import, an enum) runs nothing on this path that
         // the scan credits: fail closed.
     }
+}
+
+/** The members of SSSB's auth port that resolve the session's caller. */
+const SESSION_METHODS: ReadonlySet<string> = new Set(['requireUser', 'getCurrentUser'])
+
+/** SSSB's actor builders whose actor is the user or verified identity they are first handed, by exported name. */
+const FIRST_ARGUMENT_BUILDERS: ReadonlySet<string> = new Set(['abilityActorFromUser', 'abilityActorFromService'])
+
+/** What `next/headers` reads of the request. */
+const REQUEST_READERS: ReadonlySet<string> = new Set(['headers', 'cookies'])
+
+/** The destructuring defaults between a declared name and its variable (`const { user = fallback } = …`). */
+function defaultsOf(decl: ts.Node): ts.Expression[] {
+    const out: ts.Expression[] = []
+    for (
+        let node: ts.Node = decl;
+        ts.isBindingElement(node) || ts.isObjectBindingPattern(node) || ts.isArrayBindingPattern(node);
+        node = node.parent
+    ) {
+        if (ts.isBindingElement(node) && node.initializer !== undefined) out.push(node.initializer)
+    }
+    return out
+}
+
+/**
+ * Every value a local is bound to: its initializer (narrowed to its own element of an awaited `Promise.all([…])`
+ * it is destructured from by position), and, when the file assigns it, the right side of each `=`, `??=`, `||=` or
+ * `&&=` to it in its function. Undefined when it is written some other way (`++`, a destructuring target, a loop's
+ * variable): the scan does not follow that.
+ */
+function boundValues(
+    src: Source,
+    decl: ts.Declaration,
+    variable: ts.VariableDeclaration,
+    owner: ts.Node,
+    reassigned: boolean,
+): ts.Expression[] | undefined {
+    const values: ts.Expression[] = []
+    if (variable.initializer !== undefined) values.push(positionalElement(src, decl, variable) ?? variable.initializer)
+    if (!reassigned) return values
+    const symbol = ts.isIdentifier(variable.name) ? src.checker.getSymbolAtLocation(variable.name) : undefined
+    if (symbol === undefined) return undefined
+    let unreadable = false
+    const visit = (node: ts.Node): void => {
+        if (unreadable) return
+        if (ts.isIdentifier(node) && node !== variable.name && src.checker.getSymbolAtLocation(node) === symbol) {
+            const parent = node.parent
+            if (
+                ts.isBinaryExpression(parent) &&
+                parent.left === node &&
+                SIMPLE_ASSIGNMENTS.has(parent.operatorToken.kind)
+            ) {
+                values.push(parent.right)
+            } else if (isWriteTarget(node)) unreadable = true
+        }
+        ts.forEachChild(node, visit)
+    }
+    visit(owner)
+    return unreadable ? undefined : values
+}
+
+const SIMPLE_ASSIGNMENTS: ReadonlySet<ts.SyntaxKind> = new Set([
+    ts.SyntaxKind.EqualsToken,
+    ts.SyntaxKind.QuestionQuestionEqualsToken,
+    ts.SyntaxKind.BarBarEqualsToken,
+    ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+])
+
+/** Whether a reference is written other than by a simple assignment: `++`, a compound one, or inside a target. */
+function isWriteTarget(id: ts.Identifier): boolean {
+    let node: ts.Node = id
+    while (
+        ts.isParenthesizedExpression(node.parent) ||
+        ts.isArrayLiteralExpression(node.parent) ||
+        ts.isObjectLiteralExpression(node.parent) ||
+        ts.isPropertyAssignment(node.parent) ||
+        ts.isShorthandPropertyAssignment(node.parent) ||
+        ts.isSpreadElement(node.parent) ||
+        ts.isSpreadAssignment(node.parent)
+    ) {
+        node = node.parent
+    }
+    const parent = node.parent
+    if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) {
+        return parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken
+    }
+    if (
+        ts.isBinaryExpression(parent) &&
+        parent.left === node &&
+        parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    ) {
+        return true
+    }
+    return (ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === node
+}
+
+/**
+ * `const [user, body] = await Promise.all([auth.requireUser(), request.json()])`: the element of the array literal
+ * a name is destructured from by position, or undefined for any other shape.
+ */
+function positionalElement(
+    src: Source,
+    decl: ts.Declaration,
+    variable: ts.VariableDeclaration,
+): ts.Expression | undefined {
+    if (!ts.isBindingElement(decl) || decl.parent !== variable.name || !ts.isArrayBindingPattern(decl.parent)) {
+        return undefined
+    }
+    if (variable.initializer === undefined || decl.dotDotDotToken !== undefined) return undefined
+    let init = unwrap(variable.initializer)
+    while (ts.isAwaitExpression(init)) init = unwrap(init.expression)
+    if (!ts.isCallExpression(init) || !isGlobalMember(src, init.expression, 'Promise', 'all')) return undefined
+    const list = init.arguments[0] === undefined ? undefined : unwrap(init.arguments[0])
+    if (list === undefined || !ts.isArrayLiteralExpression(list)) return undefined
+    const element = list.elements[decl.parent.elements.indexOf(decl)]
+    return element === undefined || ts.isSpreadElement(element) || ts.isOmittedExpression(element) ? undefined : element
+}
+
+/** An import's binding: a named, default or namespace import, value or type. */
+function isImportBinding(decl: ts.Declaration | undefined): boolean {
+    return (
+        decl !== undefined &&
+        (ts.isImportSpecifier(decl) ||
+            ts.isImportClause(decl) ||
+            ts.isNamespaceImport(decl) ||
+            ts.isImportEqualsDeclaration(decl))
+    )
+}
+
+/** The parameter a declaration binds, through a destructuring pattern (`({ actor }) => …`), or undefined. */
+function parameterOf(decl: ts.Node): ts.ParameterDeclaration | undefined {
+    let node: ts.Node = decl
+    while (ts.isBindingElement(node) || ts.isObjectBindingPattern(node) || ts.isArrayBindingPattern(node)) {
+        node = node.parent
+    }
+    return ts.isParameter(node) ? node : undefined
+}
+
+/** The nearest function a declaration sits in, or undefined at module scope. */
+function enclosingFunction(decl: ts.Node): ts.Node | undefined {
+    for (let node = decl.parent; node !== undefined && !ts.isSourceFile(node); node = node.parent) {
+        if (ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node)) return node
+    }
+    return undefined
 }
 
 function isAsync(fn: ts.FunctionLikeDeclaration): boolean {

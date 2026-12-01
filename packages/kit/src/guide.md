@@ -135,6 +135,12 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   runs, or in a `try` whose `catch` does not rethrow. `await` the helper that authorizes, and let `withPortErrors`
   answer the 403. Over many items, `await Promise.all(items.map(...))`; `Promise.allSettled` does not count, and
   neither does a `.then(...)` chained after it.
+- The actor `authorize(...)` is handed is the caller the handler resolved for its own request, or the call does not
+  count: `const user = await auth.requireUser()` (or `auth.getCurrentUser()`) in the handler, `abilityActorFromUser`
+  over such a user, a service route's `withServiceCaller` `actor`, a helper imported from another module that is handed
+  nothing of the request (`await currentUser()`; no parameter, body, `headers()` or `cookies()`), or a module-level
+  value. Never a parameter of the handler or of another wrapper's function, a value read from the request
+  (`(await request.json()).user`), or one captured from an enclosing function.
 - The check proves that a handler can reach `authorize(...)`, not that every path through it does, nor that it
   comes before the mutation. Call it before the mutation and before any `try` (except one whose `catch` always
   rethrows, as in the next rule), on a path every request takes: after `auth.requireUser()` and the lookups that give it the org, never
@@ -152,7 +158,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   hand; pin it with a route test that sends an existing id and a missing one as a person who may not act, and expects
   identical answers.
 - A Server Action is a POST endpoint: every export of a `'use server'` file, and every function whose body opens
-  with `'use server'`, calls `authorize(...)` by the same rules, lives under `src`, and can match no exemption. The
+  with `'use server'`, calls `authorize(...)` by the same rules, lives under `src`, and can match no exemption. It
+  resolves the user inside the action, `const user = await auth.requireUser()` as its first line, never from a closure
+  or an argument: an inline action that closes over the `user` its page resolved replays the person as they were when
+  the page rendered (Next encrypts the closure into the page), and an argument is whatever the client sends. The
   app serves routes and pages from `src/app` alone: a root-level `app/` directory, a `pages` directory beside `src` or
   inside it (the Pages Router), a file named `route.<ext>` with an extension the check does not read (`route.mts`), a
   page file below named with `.mts`, `.cts`, `.cjs`, `.mdx` or `.md` (`page.mdx`), or a `next.config` that sets

@@ -1297,3 +1297,44 @@ The entry is removed, not narrowed. A model call over org data is an org-scoped 
 reads nothing does, or authorizes. The showcase's assistant route already authorized its read; the fixture's
 `assistant/route.ts` now does too, and stays as the scan's model-calling read. The `calls` kind above is no longer
 used by an assistant entry.
+
+## Addendum (2026-12-01, later): an `authorize` call counts only with the caller it resolved
+
+safeinsights/sssb#364. The scan checked an `authorize` call's callee and never its arguments, so it counted a call
+whatever actor it was handed. Three idiomatic shapes passed with an actor the handler did not resolve: an inline
+`'use server'` function in a page that authorizes the `user` the page got from `auth.requireUser()` while rendering
+(Next encrypts the closed-over value into the page and replays it on every call, so a person removed, demoted or
+signed out since keeps the action), a `'use server'` export that authorizes its own `user` parameter (the client
+sends it), and a route that authorizes a `user` read from `request.json()`. The "Which action" paragraph above reads
+the action argument as an expression the scan does not evaluate; the actor is now evaluated, as provenance only.
+
+**The rule.** The first argument is traced through the handler's locals (every value one is bound to: initializer,
+destructuring default, each simple assignment to a `let`, and its own element of an awaited `Promise.all([…])`),
+property reads, element reads whose key brings in nothing of the request, `await`, ternaries and `&&`, `||`, `??`,
+to where it was bound. It counts when it comes from the session (`requireUser` or `getCurrentUser` called on a module's
+binding), from `abilityActorFromUser` or `abilityActorFromService` whose first argument counts, from `withServiceCaller`'s
+parameter, from a helper imported from another module (SSSB's other builders included) that is handed nothing of the
+request, from a function of the same file every `return` of which counts (its parameters bound to what the call hands
+them), or from a module-level value. "Nothing of the request" means no parameter, `this`, `arguments`, captured value,
+or `headers()` or `cookies()` from `next/headers`, directly or through a local bound from one or a function or class of
+the handler's that closes over one. It does not count from a parameter of the handler, the page or the Server Action
+(directly, or through the action's wrapper, which passes on the client's arguments), from another route wrapper's
+parameter (a wrapper may hand on the request), from a name captured from an enclosing function the walk did not run,
+from a callback's parameter (a list's element, a promise's value), from the request, from a value built in place, or
+from a local written in a way the scan does not follow. A refused call is named in the failure.
+
+**Decisions.** The issue left open whether an app's own helper counts (`const user = await currentUser()`). It does:
+an app wraps the session that way, and the helper's code is out of sight as every imported helper's is, so it is
+trusted to resolve the caller as `requireUser` does. What it is handed is judged instead, so `parse(await
+request.json())` is refused, and so is a helper handed the request to read a bearer token from: such a route resolves
+the caller with a wrapper that verifies it, as `withServiceCaller` does. A module-level value counts, against the
+issue's "bound inside the handler": it is bound once when the module loads, so it is neither the client's nor another
+request's, and a fixed machine actor (`const SYSTEM = machineActor({ … })`) is a legitimate one; a module-level `let`
+or `var` the file assigns is refused, since it can hold another request's caller. Only `withServiceCaller`'s parameter
+is trusted among wrappers': it builds `actor` from the key it verified, and under `service/` the required gate proves
+the handler is that wrapper. Another wrapper (`withPortErrors`) may hand its function the request.
+
+**What it does not prove.** As with every gate, the KIND of actor: a helper that returns whatever it finds, or a
+module that exports a mutable caller, is out of sight, and a write through a property (`Object.assign(user, body)`,
+`session.user = body.user`) is not followed. The scan still proves may-reach, so one call with a resolved actor beside
+another with a refused one passes.
