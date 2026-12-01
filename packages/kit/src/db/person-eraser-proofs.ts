@@ -115,7 +115,11 @@ async function rowsOf(db: Kysely<DB>, table: string, tenantId: string): Promise<
 }
 
 /** The rows of `table` read as the privileged user, by id. */
-async function rowsById(db: Kysely<DB>, table: string, ids: readonly string[]): Promise<Map<string, Record<string, unknown>>> {
+async function rowsById(
+    db: Kysely<DB>,
+    table: string,
+    ids: readonly string[],
+): Promise<Map<string, Record<string, unknown>>> {
     if (ids.length === 0) return new Map()
     const { rows } = await sql<Record<string, unknown> & { id: unknown }>`
         SELECT * FROM ${sql.table(table)} WHERE id IN (${sql.join(ids)})
@@ -220,7 +224,9 @@ export async function provePersonEraser(
                         ? was[column] === subject.id
                         : String(was[column]).toLowerCase() === subject.email.toLowerCase())
                 const expected = action !== undefined && namedThem ? valueOf[action] : was[column]
-                expect(`${table}.${column}: ${JSON.stringify(value)}`).toBe(`${table}.${column}: ${JSON.stringify(expected)}`)
+                expect(`${table}.${column}: ${JSON.stringify(value)}`).toBe(
+                    `${table}.${column}: ${JSON.stringify(expected)}`,
+                )
             }
         }
     }
@@ -228,7 +234,9 @@ export async function provePersonEraser(
     for (const [id, json] of alphaBefore) {
         if (erasedRows.includes(id)) continue
         const label = id === otherRow ? 'of the other person' : id
-        expect(`${table} row ${label} unchanged: ${alphaAfter.get(id) === json}`).toBe(`${table} row ${label} unchanged: true`)
+        expect(`${table} row ${label} unchanged: ${alphaAfter.get(id) === json}`).toBe(
+            `${table} row ${label} unchanged: true`,
+        )
     }
     // The second tenant holds the SAME person, and keeps them: the eraser is confined to the tenant set.
     expect(JSON.stringify([...(await rowsOf(db, table, demoTenantId))])).toBe(JSON.stringify([...demoBefore]))

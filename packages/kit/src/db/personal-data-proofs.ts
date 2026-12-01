@@ -167,7 +167,10 @@ async function proveRequestTable({ db, appDb, dbPort, expect, alphaTenantId, dem
     expect(dueElsewhere.some((r) => r.id === exportOpened.request.id)).toBe(false)
 
     // a guarded move: from the wrong state it moves nothing; from the right one it moves, once
-    const wrong = await transitionPersonalDataRequest(dbPort, alphaTenantId, alphaRow!.id, { from: 'held', to: 'paused' })
+    const wrong = await transitionPersonalDataRequest(dbPort, alphaTenantId, alphaRow!.id, {
+        from: 'held',
+        to: 'paused',
+    })
     expect(wrong).toBe(null)
     const held = await transitionPersonalDataRequest(dbPort, alphaTenantId, alphaRow!.id, {
         from: ['requested'],
@@ -176,10 +179,16 @@ async function proveRequestTable({ db, appDb, dbPort, expect, alphaTenantId, dem
     })
     expect(held?.state).toBe('held')
     expect(held?.holdUntil).toBe('2030-01-01T00:00:00.000Z')
-    const again = await transitionPersonalDataRequest(dbPort, alphaTenantId, alphaRow!.id, { from: 'requested', to: 'held' })
+    const again = await transitionPersonalDataRequest(dbPort, alphaTenantId, alphaRow!.id, {
+        from: 'requested',
+        to: 'held',
+    })
     expect(again).toBe(null)
     // nor can a move reach another tenant's row
-    const crossed = await transitionPersonalDataRequest(dbPort, demoTenantId, alphaRow!.id, { from: 'held', to: 'paused' })
+    const crossed = await transitionPersonalDataRequest(dbPort, demoTenantId, alphaRow!.id, {
+        from: 'held',
+        to: 'paused',
+    })
     expect(crossed).toBe(null)
     expect((await getPersonalDataRequest(dbPort, demoTenantId, alphaRow!.id)) === null).toBe(true)
 
@@ -207,7 +216,11 @@ async function proveErasePerson(context: RlsProofContext) {
 
     const tag = randomUUID().slice(0, 8)
     // The person: one id, two addresses, seeded in BOTH tenants. Another person beside them in each.
-    const person = { id: `proof-erasee-${tag}`, email: `Erasee.${tag}@Example.Test`, second: `erasee2.${tag}@example.test` }
+    const person = {
+        id: `proof-erasee-${tag}`,
+        email: `Erasee.${tag}@Example.Test`,
+        second: `erasee2.${tag}@example.test`,
+    }
     const other = { id: `proof-keeper-${tag}`, email: `keeper.${tag}@example.test` }
 
     /** Every framework row that names the person (and some that name the other), in one tenant. */
@@ -219,7 +232,11 @@ async function proveErasePerson(context: RlsProofContext) {
             kind: 'org.invited',
             payload: jsonb(payload),
         })
-        const [own] = await db.insertInto('notifications').values(notif(person.id, { org: 'x' })).returning('id').execute()
+        const [own] = await db
+            .insertInto('notifications')
+            .values(notif(person.id, { org: 'x' }))
+            .returning('id')
+            .execute()
         const [naming] = await db
             .insertInto('notifications')
             .values(
@@ -269,8 +286,16 @@ async function proveErasePerson(context: RlsProofContext) {
             subject_id: subjectId,
             detail: detail === null ? null : jsonb(detail),
         })
-        const [byThem] = await db.insertInto('audit_events').values(audit(person.id, 'm-1', null)).returning('id').execute()
-        const [aboutThem] = await db.insertInto('audit_events').values(audit(other.id, person.id, null)).returning('id').execute()
+        const [byThem] = await db
+            .insertInto('audit_events')
+            .values(audit(person.id, 'm-1', null))
+            .returning('id')
+            .execute()
+        const [aboutThem] = await db
+            .insertInto('audit_events')
+            .values(audit(other.id, person.id, null))
+            .returning('id')
+            .execute()
         const [byAddress] = await db
             .insertInto('audit_events')
             .values(audit(other.id, person.email.toUpperCase(), null))
@@ -297,7 +322,13 @@ async function proveErasePerson(context: RlsProofContext) {
             .execute()
         const [job] = await db
             .insertInto('jobs')
-            .values({ tenant_id: tenantId, org_id: orgId, kind: 'digest-email', payload: jsonb({}), requested_by: person.id })
+            .values({
+                tenant_id: tenantId,
+                org_id: orgId,
+                kind: 'digest-email',
+                payload: jsonb({}),
+                requested_by: person.id,
+            })
             .returning('id')
             .execute()
         const [schedule] = await db
@@ -468,7 +499,9 @@ async function proveErasePerson(context: RlsProofContext) {
         expect(mail.to_email).toBe('support@example.test')
     }
     // other people's notifications: the values naming them unlinked, the rest as it was
-    const naming = await one(db.selectFrom('notifications').selectAll().where('id', '=', alpha.naming).executeTakeFirst())
+    const naming = await one(
+        db.selectFrom('notifications').selectAll().where('id', '=', alpha.naming).executeTakeFirst(),
+    )
     expect(naming.recipient_user_id).toBe(other.id)
     expect(JSON.stringify(naming.payload)).toBe(
         JSON.stringify({
@@ -479,23 +512,21 @@ async function proveErasePerson(context: RlsProofContext) {
     )
 
     // Nothing else in the tenant changed: every row not named above is as it was, the other person's above all.
-    const changed = new Set(
-        [
-            `notifications:${alpha.own}`,
-            `notification_prefs:${alpha.ownPref}`,
-            `notifications:${alpha.naming}`,
-            `agreement_acceptances:${alpha.acceptance}`,
-            `audit_events:${alpha.byThem}`,
-            `audit_events:${alpha.aboutThem}`,
-            `audit_events:${alpha.byAddress}`,
-            `audit_events:${alpha.inDetail}`,
-            `jobs:${alpha.job}`,
-            `job_schedules:${alpha.schedule}`,
-            `webhook_endpoints:${alpha.endpoint}`,
-            `inbound_emails:${alpha.sent}`,
-            `inbound_emails:${alpha.sentSecond}`,
-        ],
-    )
+    const changed = new Set([
+        `notifications:${alpha.own}`,
+        `notification_prefs:${alpha.ownPref}`,
+        `notifications:${alpha.naming}`,
+        `agreement_acceptances:${alpha.acceptance}`,
+        `audit_events:${alpha.byThem}`,
+        `audit_events:${alpha.aboutThem}`,
+        `audit_events:${alpha.byAddress}`,
+        `audit_events:${alpha.inDetail}`,
+        `jobs:${alpha.job}`,
+        `job_schedules:${alpha.schedule}`,
+        `webhook_endpoints:${alpha.endpoint}`,
+        `inbound_emails:${alpha.sent}`,
+        `inbound_emails:${alpha.sentSecond}`,
+    ])
     const alphaAfter = await snapshot(alphaTenantId)
     for (const [key, json] of alphaBefore) {
         if (changed.has(key)) continue

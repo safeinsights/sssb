@@ -240,7 +240,10 @@ export const appRlsProofs: RlsProofSuite = async (context) => {
         expect(`${table} isolated: ${seen.every((r) => r.tenant_id === alphaTenantId) && seen.length > 0}`).toBe(
             `${table} isolated: true`,
         )
-        for (const statement of [sql`UPDATE ${sql.table(table)} SET org_id = org_id`, sql`DELETE FROM ${sql.table(table)}`]) {
+        for (const statement of [
+            sql`UPDATE ${sql.table(table)} SET org_id = org_id`,
+            sql`DELETE FROM ${sql.table(table)}`,
+        ]) {
             let refused = false
             try {
                 await appDb.transaction().execute(async (trx) => {
