@@ -54,7 +54,7 @@ import {
     type InviteArgs,
     type PresetOperation,
 } from '../core/presets'
-import { canManageOrg, isAssignableRole } from '../core/roles'
+import { canManageOrg, hasStanding, isAssignableRole } from '../core/roles'
 import { computeNextRunAt } from '../core/schedules'
 import {
     backoffDelayMs,
@@ -142,9 +142,9 @@ function digestSnippet(body: string): string {
 
 /** A team's digest recipient (twin of the server handler's `digestRecipient` in a simulated world): among everyone
  *  in the world (the seed and accepted invitees, as the fake auth adapter lists members), its admin, else its first
- *  member, else a synthetic per-org address. */
+ *  member with standing (never the role `none`), else a synthetic per-org address. */
 function digestRecipientEmail(orgSlug: string, everyone: readonly SeedPerson[]): string {
-    const members = everyone.filter((p) => p.memberships.some((m) => m.orgSlug === orgSlug))
+    const members = everyone.filter((p) => p.memberships.some((m) => m.orgSlug === orgSlug && hasStanding(m.role)))
     const admin = members.find((p) => p.memberships.some((m) => m.orgSlug === orgSlug && m.role === 'admin'))
     return (admin ?? members[0])?.email ?? `${orgSlug}@digest.example`
 }
@@ -208,7 +208,7 @@ function roleInOrg(person: SeedPerson, orgSlug: string): PersonRole {
     return person.memberships.find((m) => m.orgSlug === orgSlug)?.role ?? firstMembership(person).role
 }
 
-/** A person's first membership; a seed person always has at least one (SeedPerson.memberships). */
+/** A person's first membership. The static demo needs every seed person to have one (SeedPerson.memberships). */
 function firstMembership(person: SeedPerson): SeedPerson['memberships'][number] {
     const first = person.memberships[0]
     if (!first) throw new Error(`person ${person.id} has no memberships`)

@@ -944,11 +944,13 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
 **Where orgs and roles come from: `orgSource`.**
 
 - **`'provider'`** (the default): the identity provider's organizations, and the role on each membership (ADR-0003). A
-  signed-in user with no membership gets the role `guest` and no org (`orgSlug` is `''`), so every org-scoped route
-  answers 404 (`unknown org`) and the org switcher is empty. That is what an app that uses Clerk without its
-  organizations gets on this choice: a signed-in shell with nothing org-scoped, and no admins for SSSB's
-  admin-addressed features to reach. A membership whose role is the string `'none'` is read as `none`, no standing:
-  SSSB never writes it (an invitation cannot grant it), so it is an operator's own word.
+  signed-in user with no membership gets the role `none` and no org (`orgSlug` is `''`, which the ability layer never
+  reads as an org), so `sameOrg` is false and `canInActiveOrg` refuses every org-scoped subject through SSSB's rules
+  and any rule of yours that uses `sameOrg`, every org-scoped route answers 404
+  (`unknown org`) and the org switcher is empty. That is what an app that uses Clerk without its organizations gets on
+  this choice: a signed-in shell with nothing org-scoped, and no admins for SSSB's admin-addressed features to reach. A
+  membership whose role is missing, or one the app does not know (`Restricted`, `viewer`), is read as `none`, no
+  standing, as is the string `'none'`, which SSSB never writes (an invitation cannot grant it).
 - **`'fixed'`, with `homeOrgSlug` and an optional `defaultRole`**: for an app that uses the provider without its
   organizations. It needs `tenancy: 'single'`: it reads nothing from the provider about orgs or roles, so with a multi
   tenancy the tenant claim in the provider's metadata would be all that places a person. Every user the provider signs

@@ -4,6 +4,7 @@ import { getTranslations } from 'next-intl/server'
 // included, so importing it here would close that loop.
 import { isSimulated } from '../adapters/run-mode'
 import type { Locale } from '../core/locale'
+import { hasStanding } from '../core/roles'
 import { orgForId } from '../db/org-lookup'
 import { sendTemplate } from '../email/send'
 import { DigestEmail } from '../email/templates/digest-email'
@@ -43,8 +44,8 @@ function snippet(body: string): string {
 
 /**
  * Who a team's digest is addressed to, and in which locale: the team's first active admin, else its first active
- * member, as the auth port lists them (the identity provider in a deployment, the simulated world's people in a
- * demo). Never the seed: a deployment has none, and its people are the provider's.
+ * member with standing (never the role `none`), as the auth port lists them (the identity provider in a deployment,
+ * the simulated world's people in a demo). Never the seed: a deployment has none, and its people are the provider's.
  *
  * The locale is the person's own where the runner can say it (`resolveLocale`, which the simulated world's runner
  * supplies); the auth port carries none, so a deployment writes in the app's default. Only an address is addressed:
@@ -58,7 +59,11 @@ async function digestRecipient(
     resolveLocale: ((userId: string) => Locale | undefined) | undefined,
     orgSlug: string,
 ): Promise<{ to: string; locale: Locale } | null> {
-    const members = (await auth.listMembers(orgSlug)).filter((m) => m.status === 'active' && m.email.includes('@'))
+    // Only a member with standing: the digest is the team's data, which the role `none` may not read (a membership
+    // whose role Clerk records none of, or one the app does not know, is `none`: safeinsights/sssb#332).
+    const members = (await auth.listMembers(orgSlug)).filter(
+        (m) => m.status === 'active' && m.email.includes('@') && hasStanding(m.role),
+    )
     const chosen = members.find((m) => m.role === 'admin') ?? members[0]
     if (!chosen) return isSimulated ? { to: `${orgSlug}@digest.example`, locale: routing.defaultLocale } : null
     return { to: chosen.email, locale: resolveLocale?.(chosen.id) ?? routing.defaultLocale }

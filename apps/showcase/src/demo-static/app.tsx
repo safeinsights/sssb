@@ -28,7 +28,7 @@ import { go } from '@sssb/kit/demo-static/hash-route'
 import { DemoShell } from '@sssb/kit/demo-static/shell'
 import { useDemoWorld } from '@sssb/kit/demo-static/world'
 import { defineAbilitiesFor } from '@sssb/kit/core/abilities'
-import { isRestricted } from '@sssb/kit/core/roles'
+import { hasStanding, isRestricted } from '@sssb/kit/core/roles'
 import { keysetPageInMemory, parseKeysetCursor } from '@sssb/kit/core/keyset'
 import type { Locale } from '@sssb/kit/core/locale'
 import { AttachmentsCard, type AttachmentItem } from '../components/attachments-card'
@@ -380,9 +380,9 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
         // tool closures read the table the same way).
         const ticketQueue = pagedTickets(teamTickets, ticketPages)
         const dashboardTickets: TicketItem[] = ticketQueue.rows
-        // Twin of the server page's assignee lookup: the active team's members, by name.
+        // Twin of the server page's assignee lookup: the active team's members with standing, by name.
         const assignees = world.allPeople
-            .filter((p) => p.memberships.some((m) => m.orgSlug === activeOrgSlug))
+            .filter((p) => p.memberships.some((m) => m.orgSlug === activeOrgSlug && hasStanding(m.role)))
             .map((p) => ({ id: p.id, name: p.name }))
         // Twin of listAttachments (tenant + active org). DEGRADE: no downloadUrl — the static shell has
         // no server to serve bytes (physics), so the card omits the download link, like jobs.

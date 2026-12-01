@@ -64,3 +64,54 @@ describe('the none role grants nothing a membership would', () => {
         expect(ability.can('read', { type: 'Job', orgId: ORG_A })).toBe(true)
     })
 })
+
+// safeinsights/sssb#332: an active org of '' (the real adapter's memberless account) is no org, whatever the role, so
+// `'' === ''` grants nothing, for a person or for a machine.
+describe('an empty active org is no org', () => {
+    const EMPTY_SCOPED = ORG_SCOPED.map((subject) => ({ ...subject, orgId: '' }))
+
+    test.each(['admin', 'member', 'guest', 'none'] as const)(
+        'a person (role %s) acting in org "" may do nothing to a subject of org ""',
+        (role) => {
+            const ability = defineAbilitiesFor(actor({ role, activeOrgId: '' }))
+            for (const subject of EMPTY_SCOPED) {
+                for (const action of ACTIONS) {
+                    expect(ability.can(action, subject), `${action} ${subject.type}`).toBe(false)
+                }
+            }
+        },
+    )
+
+    test('nor to a subject of a real org', () => {
+        const ability = defineAbilitiesFor(actor({ role: 'admin', activeOrgId: '' }))
+        expect(ability.can('read', { type: 'Job', orgId: ORG_A })).toBe(false)
+    })
+
+    test('its own things stay its own', () => {
+        const ability = defineAbilitiesFor(actor({ role: 'none', activeOrgId: '' }))
+        expect(ability.can('update', { type: 'User', ownerId: 'user-1' })).toBe(true)
+        expect(ability.can('read', { type: 'Notification', ownerId: 'user-1' })).toBe(true)
+    })
+
+    test('a machine bound to org "" reads no job of org ""', () => {
+        const machine = defineAbilitiesFor({
+            kind: 'machine',
+            credential: { kind: 'service-key', id: 'key-1' },
+            principalId: 'service-key:empty',
+            activeOrgId: '',
+        })
+        expect(machine.can('read', { type: 'Job', orgId: '' })).toBe(false)
+        // For contrast, the same machine bound to a real org reads that org's jobs.
+        const bound = defineAbilitiesFor({
+            kind: 'machine',
+            credential: { kind: 'service-key', id: 'key-1' },
+            principalId: 'service-key:a',
+            activeOrgId: ORG_A,
+        })
+        expect(bound.can('read', { type: 'Job', orgId: ORG_A })).toBe(true)
+    })
+
+    test('for contrast, the same person acting in a real org does', () => {
+        expect(defineAbilitiesFor(actor({ role: 'member' })).can('read', { type: 'Job', orgId: ORG_A })).toBe(true)
+    })
+})
