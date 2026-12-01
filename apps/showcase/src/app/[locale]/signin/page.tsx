@@ -41,7 +41,8 @@ export default async function SignInPage({
                 people={listAllPeople().map((p) => ({
                     id: p.id,
                     name: p.name,
-                    role: p.memberships[0].role,
+                    // A person with no membership signs in as `none`, in no org, as the fake adapter reads them.
+                    role: p.memberships.at(0)?.role ?? 'none',
                     tenantName: findTenant(p.tenantSlug)?.name ?? p.tenantSlug,
                 }))}
                 returnTo={target}

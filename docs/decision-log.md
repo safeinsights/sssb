@@ -9340,3 +9340,25 @@ credential was `WEBHOOK_SECRET`, which every CodeBuild build held and which also
   to each route) and three LOWs (above, and the canonical check untested), fixed or accepted. Round 2: a MEDIUM in
   round 1's fix (the unawaited async check) and two LOWs (the showcase guard's free `verify` parameter, the empty
   secret untested), all fixed. Then a claims pass.
+## Missing role data reads as `none`, and `''` is no org (2026-12-01, `fix/clerk-role-fails-closed`)
+
+safeinsights/sssb#332. The Clerk adapter read a membership with no role, or one SSSB does not know, as `guest`, and an
+account with no membership as `guest` in org `''`; the ability layer then compared `'' === ''` and found one org.
+
+- **An unknown or missing role is `none`, not `restricted`.** The issue left the choice open. `restricted` keeps the
+  person visibly in the team and reads what a restricted member reads; `none` grants nothing org-scoped. Missing data is
+  not an operator's decision, so it gets the answer that grants least: an operator who wants a member to read sets
+  `restricted`. `guest` was rejected as a fixed org source's default for the same reason (the org source entry above):
+  it submits jobs and passes the app's `!restricted` writes.
+- **A memberless account acts in org `''`.** Rejected: placing it in the first org of its tenant or in a home org, which
+  would place it in a team it never joined. The ability layer now refuses `''` as an org id (`inActiveOrg` in
+  `packages/kit/src/core/abilities.ts`), for persons and machines, and the app's rules are shown such a person, or a
+  machine bound to `''`, as active in no org, as for `none`.
+- **The digest skips a member without standing.** With unknown roles now `none`, a team whose admin's role was mistyped
+  would otherwise have had its digest mailed to whoever is listed first. `notifyMember` still reaches any active member a
+  producer names; that is the producer's choice of recipient, not a fallback, so the showcase's ticket route refuses an
+  assignee without standing itself. `notifyJobTerminal` still tells a `none` requester their own job's end: under a
+  fixed org source every requester is `none`, and the port does not say which source it has.
+- **The fake adapter signs in a memberless person** as the real one reads such an account, so a simulated test covers
+  it (`packages/kit/src/adapters/fake/auth.test.ts`). No conformance check judges abilities or signs in a person
+  without a membership, so the suite does not cover the case; the kit's unit tests do. The static demo still requires a membership.
