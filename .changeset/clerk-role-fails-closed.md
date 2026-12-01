@@ -15,7 +15,8 @@ member list, pending invitations and `getMember` (the standing behind a credenti
 signed-in account with no membership at all is `none` too (it was `guest`), with `orgSlug` `''` as before. The ability
 layer no longer reads an empty org id as an org: `sameOrg`, for SSSB's rules and for the ones your app registers, is
 false when the actor's active org or the subject's org is `''`, so `canInActiveOrg` and an `authorize` anchored to an
-empty `orgSlug` refuse. Your app's rules are shown such a person as active in no org, as they already were for `none`.
+empty `orgSlug` refuse. Your app's rules are shown such a person, and your machine rules a machine bound to `''`, as
+active in no org, as they already were for `none`.
 The scheduled digest is no longer addressed to a member without standing. The fake auth adapter now signs in a person
 with no membership the same way (the role `none` in org `''`) instead of throwing.
 

@@ -9291,12 +9291,14 @@ account with no membership as `guest` in org `''`; the ability layer then compar
   `restricted`. `guest` was rejected as a fixed org source's default for the same reason (the org source entry above):
   it submits jobs and passes the app's `!restricted` writes.
 - **A memberless account acts in org `''`.** Rejected: placing it in the first org of its tenant or in a home org, which
-  would place it in a team it never joined. `''` already found no organizations row; the ability layer now refuses it
-  (`inActiveOrg` in `packages/kit/src/core/abilities.ts`), for persons, machines and the app's rules, which are shown
-  such a person as active in no org, as for `none`.
+  would place it in a team it never joined. The ability layer now refuses `''` as an org id (`inActiveOrg` in
+  `packages/kit/src/core/abilities.ts`), for persons and machines, and the app's rules are shown such a person, or a
+  machine bound to `''`, as active in no org, as for `none`.
 - **The digest skips a member without standing.** With unknown roles now `none`, a team whose admin's role was mistyped
   would otherwise have had its digest mailed to whoever is listed first. `notifyMember` still reaches any active member a
-  producer names; that is the producer's choice of recipient, not a fallback.
+  producer names; that is the producer's choice of recipient, not a fallback, so the showcase's ticket route refuses an
+  assignee without standing itself. `notifyJobTerminal` still tells a `none` requester their own job's end: under a
+  fixed org source every requester is `none`, and the port does not say which source it has.
 - **The fake adapter signs in a memberless person** as the real one reads such an account, so a simulated test covers
-  it (`packages/kit/src/adapters/fake/auth.test.ts`). The conformance suite has no check that signs anyone in, so it
-  does not cover the case; the kit's unit tests do. The static demo still requires a membership.
+  it (`packages/kit/src/adapters/fake/auth.test.ts`). No conformance check judges abilities or signs in a person
+  without a membership, so the suite does not cover the case; the kit's unit tests do. The static demo still requires a membership.

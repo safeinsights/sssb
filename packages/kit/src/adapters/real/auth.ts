@@ -228,8 +228,8 @@ export const realAuth: AuthPort = {
         // No active membership (removed from their last team, or an account on a Clerk instance another product shares)
         // is no standing anywhere: the role `none`, and an `orgSlug` of '' that names no org. Not the first org of the
         // tenant, nor a home org: that would place them in a team they never joined. '' is the port's "no org", which
-        // the ability layer refuses as an org id (../../core/abilities.ts), so `canInActiveOrg` and every org-anchored
-        // `authorize` deny them, and a lookup by it finds no organizations row (safeinsights/sssb#332).
+        // the ability layer refuses as an org id (../../core/abilities.ts `inActiveOrg`), so `canInActiveOrg` and every
+        // org-anchored `authorize` deny them (safeinsights/sssb#332).
         const role = active ? roleFrom(active.publicMetadata) : 'none'
         return {
             id: userId,

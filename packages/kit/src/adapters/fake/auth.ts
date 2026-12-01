@@ -116,8 +116,9 @@ function resolveMembership(person: SeedPerson, activeOrgSlug: string) {
 }
 
 /**
- * A person with no membership (a seed person or an accepted invitee whose `memberships` is empty) signs in as the real adapter reads such an account (../real/auth.ts): the role `none`, in no org (''),
- * which the ability layer refuses as an org id, so they have no org-scoped ability (safeinsights/sssb#332).
+ * A person with no membership (a seed person, or one in the dynamic-people overlay, whose `memberships` is empty)
+ * signs in as the real adapter reads such an account (../real/auth.ts): the role `none`, in no org (''), which the
+ * ability layer refuses as an org id, so they have no org-scoped ability (safeinsights/sssb#332).
  */
 function toUser(person: SeedPerson, activeOrgSlug: string): AuthUser {
     const override = readOverrides()[person.id] ?? {}

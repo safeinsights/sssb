@@ -195,7 +195,7 @@ describe('updateProfile', () => {
 // `none` in no org (''), rather than throwing, so a simulated test can sign one in. Added through the dynamic-people
 // overlay (where an accepted invite lives), since the fixture's seed people all belong somewhere.
 describe('a person with no membership', () => {
-    test('signs in as none in no org, lists no orgs, may switch to none, and has no org-scoped ability', async () => {
+    test('signs in as none in no org, lists no orgs, cannot switch into one, and has no org-scoped ability', async () => {
         const { existsSync, mkdirSync, readFileSync, writeFileSync } = await import('node:fs')
         const { dataDir } = await import('./data-dir')
         const { devSignIn, fakeAuth } = await import('./auth')
