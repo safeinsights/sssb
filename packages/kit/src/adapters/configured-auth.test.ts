@@ -73,6 +73,7 @@ function setup(
             byEmail: vi.fn(async () => []),
             revokeInvites: vi.fn(async () => 0),
             removeFromOrgs: vi.fn(async () => 0),
+            orgsOf: vi.fn(async () => []),
             clearAppData: vi.fn(async () => {}),
             deleteAccount: vi.fn(async () => 'absent' as const),
         },

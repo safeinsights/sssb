@@ -26,7 +26,7 @@ import {
     type ProviderIdentitySource,
 } from '../configured-auth'
 import { writeFileAtomicSync, writeJsonAtomic } from './atomic-write'
-import { forgetActiveOrg, readSimulatorState, updatePersonState, writeViewpointCookie } from './simulator'
+import { forgetActiveOrg, forgetPerson, readSimulatorState, updatePersonState, writeViewpointCookie } from './simulator'
 import { dataDir } from './data-dir'
 
 const COOKIE_NAME = `${APP_SLUG}_session`
@@ -380,7 +380,7 @@ export const fakeAuth: AuthPort = {
     findAccount: (tenantSlug, lookup) => fakeAccountMethods().findAccount(tenantSlug, lookup),
     revokeInvites: (email, orgSlugs) => fakeAccountMethods().revokeInvites(email, orgSlugs),
     removeFromOrgs: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().removeFromOrgs(tenantSlug, userId, orgSlugs),
-    deleteAccount: (tenantSlug, userId) => fakeAccountMethods().deleteAccount(tenantSlug, userId),
+    deleteAccount: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().deleteAccount(tenantSlug, userId, orgSlugs),
 }
 
 /**
@@ -394,7 +394,7 @@ export const fakeAuth: AuthPort = {
  * confines each call to its tenant): a deleted seed person is tombstoned in the erasure overlay, a dynamic one is
  * removed from `people.json` too, and an org an erasure removes a kept person from is recorded there.
  */
-export const fakeAccounts: ProviderAccounts = {
+const fakeAccounts: ProviderAccounts = {
     async byId(userId) {
         const person = findPerson(userId)
         return person ? accountRecord(person) : null
@@ -422,10 +422,13 @@ export const fakeAccounts: ProviderAccounts = {
         await writeJsonAtomic(erasureFile(), overlay)
         return leaving.length
     },
-    async clearAppData(userId) {
+    async orgsOf(userId) {
+        return findPerson(userId)?.memberships.map((m) => m.orgSlug) ?? []
+    },
+    async clearAppData(userId, orgSlugs) {
         // What SSSB writes to a Clerk account for this app is the remembered active org; the simulated world keeps
         // it in the Simulator's state.
-        forgetActiveOrg(`person:${userId}`)
+        forgetActiveOrg(`person:${userId}`, orgSlugs)
     },
     async deleteAccount(userId) {
         if (!findPerson(userId)) return 'absent'
@@ -445,6 +448,7 @@ export const fakeAccounts: ProviderAccounts = {
             delete overrides[userId]
             await writeJsonAtomic(overridesFile(), overrides)
         }
+        forgetPerson(`person:${userId}`)
         return 'deleted'
     },
 }

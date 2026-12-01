@@ -222,7 +222,11 @@ function accountRecord(user: NonNullable<ClerkUser>): ProviderAccountRecord {
     return {
         id: user.id,
         name: user.fullName ?? null,
-        emails: user.emailAddresses.map((address) => address.emailAddress),
+        // Verified addresses only: Clerk lets a signed-in person add an address to their own account before proving it,
+        // and an address they do not own must not bring another person's invitations or mail into their request.
+        emails: user.emailAddresses
+            .filter((address) => address.verification?.status === 'verified')
+            .map((address) => address.emailAddress),
         tenantClaim: tenantClaim(user.publicMetadata),
     }
 }
@@ -295,11 +299,21 @@ export const clerkAccounts: ProviderAccounts = {
         return removed
     },
 
-    async clearAppData(userId) {
-        // What SSSB writes to a Clerk account for this app: the remembered active team (`setActiveOrg`). The account's
-        // name and locale are the person's own on an instance other products may share, so they stay.
+    async orgsOf(userId) {
+        const client = await guardedClient()
+        const memberships = await allPages((page) => client.users.getOrganizationMembershipList({ userId, ...page }))
+        return memberships.map((m) => m.organization.slug ?? m.organization.id)
+    },
+
+    async clearAppData(userId, orgSlugs) {
+        // What SSSB writes to a Clerk account for this app: the remembered active team (`setActiveOrg`), cleared only
+        // when it names one of this tenant's teams, since another SSSB app on the instance writes the same key. The
+        // account's name and locale are the person's own on an instance other products may share, so they stay.
         const client = await guardedClient()
         try {
+            const user = await client.users.getUser(userId)
+            const remembered = (user.unsafeMetadata as { currentOrgSlug?: unknown } | null)?.currentOrgSlug
+            if (typeof remembered !== 'string' || !orgSlugs.includes(remembered)) return
             await client.users.updateUserMetadata(userId, { unsafeMetadata: { currentOrgSlug: null } })
         } catch (error) {
             if (!(isClerkAPIResponseError(error) && error.status === 404)) throw error
@@ -532,7 +546,7 @@ export const realAuth: AuthPort = {
     revokeInvites: (email, orgSlugs) => clerkAccountMethods().revokeInvites(email, orgSlugs),
     removeFromOrgs: (tenantSlug, userId, orgSlugs) =>
         clerkAccountMethods().removeFromOrgs(tenantSlug, userId, orgSlugs),
-    deleteAccount: (tenantSlug, userId) => clerkAccountMethods().deleteAccount(tenantSlug, userId),
+    deleteAccount: (tenantSlug, userId, orgSlugs) => clerkAccountMethods().deleteAccount(tenantSlug, userId, orgSlugs),
 }
 
 /**

@@ -157,8 +157,9 @@ export interface AuthPort {
     // request is resumed by the scheduled tick, where there is no session.
 
     /**
-     * The account, by id or by any of its addresses, or null when this tenant has none. A banned account is found: it
-     * still has data to erase. When two accounts hold the address (a provider that allows it), neither is returned,
+     * The account, by id or by any of its addresses, or null when this tenant has none. Only addresses the provider has
+     * verified count: one a person added to their account without proving it is neither returned nor matched. A
+     * banned account is found: it still has data to erase. When two accounts hold the address (a provider that allows it), neither is returned,
      * and the call throws, since erasing the wrong one cannot be undone.
      */
     findAccount(tenantSlug: string, lookup: AccountLookup): Promise<Account | null>
@@ -171,14 +172,17 @@ export interface AuthPort {
     revokeInvites(email: string, orgSlugs: readonly string[]): Promise<number>
     /**
      * Removes the account from each of `orgSlugs` it belongs to, and returns how many. A person kept by the provider
-     * (`AUTH_ACCOUNT_ERASURE=keep`) then has no team of this tenant left. 0 for an account this tenant does not have,
-     * and under a fixed org source, where membership is implicit.
+     * (`AUTH_ACCOUNT_ERASURE=keep`) then has no team of this tenant left. The orgs confine it, so it acts on an account
+     * of this tenant and on one that claims no tenant at all (an invitee whose claim was never written), but never on
+     * one that claims another tenant: 0 then, and under a fixed org source, where membership is implicit.
      */
     removeFromOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<number>
     /**
-     * The provider's half of an erasure, run last. Under `AUTH_ACCOUNT_ERASURE=delete` it deletes the account; under
-     * `keep` (the default, safe on a provider instance shared with another product) it leaves the account and removes
-     * only what SSSB wrote to it for this app. Idempotent: a second call answers `absent` or `kept`.
+     * The provider's half of an erasure, run last. `orgSlugs` are the tenant's orgs, as for `revokeInvites`. Under
+     * `AUTH_ACCOUNT_ERASURE=delete` it deletes the account, unless the account belongs to an org outside `orgSlugs`
+     * (another tenant's, or another product's on a shared instance), which deleting it would take from that org too:
+     * then, and under `keep` (the default), it leaves the account and removes only what SSSB wrote to it for this app,
+     * and answers `kept`. Idempotent: a second call answers `absent` or `kept`.
      */
-    deleteAccount(tenantSlug: string, userId: string): Promise<AccountDeletion>
+    deleteAccount(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<AccountDeletion>
 }

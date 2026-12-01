@@ -49,12 +49,23 @@ export function updatePersonState(key: PersonKey, patch: PersonState): PersonSta
     return merged
 }
 
-/** Forgets the org a person last had active: what an erasure that keeps the account clears (./auth.ts). */
-export function forgetActiveOrg(key: PersonKey): void {
+/**
+ * Forgets the org a person last had active, when it is one of `orgSlugs`: what an erasure that keeps the account clears
+ * (./auth.ts).
+ */
+export function forgetActiveOrg(key: PersonKey, orgSlugs: readonly string[]): void {
     const state = readSimulatorState()
     const person = state.people[key]
-    if (person?.activeOrgSlug === undefined) return
+    if (person?.activeOrgSlug === undefined || !orgSlugs.includes(person.activeOrgSlug)) return
     delete person.activeOrgSlug
+    writeSimulatorState(state)
+}
+
+/** Forgets everything the Simulator remembers of a person: what deleting their account leaves nothing of (./auth.ts). */
+export function forgetPerson(key: PersonKey): void {
+    const state = readSimulatorState()
+    if (!(key in state.people)) return
+    delete state.people[key]
     writeSimulatorState(state)
 }
 

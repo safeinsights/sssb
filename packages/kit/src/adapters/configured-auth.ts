@@ -36,7 +36,11 @@ export type ProviderAccount = Pick<ProviderIdentity, 'tenantClaim' | 'email'> & 
 export interface ProviderAccountRecord {
     id: string
     name: string | null
-    /** Every address on the account, as the provider holds them; `accountMethods` lower-cases them. */
+    /**
+     * Every VERIFIED address on the account; `accountMethods` lower-cases them. An address a person added without
+     * proving it is left out: counted, it would let them pull another person's invitations or inbound mail into their
+     * own erasure or export.
+     */
     emails: string[]
     /** As `ProviderIdentity.tenantClaim`. */
     tenantClaim: string | null | undefined
@@ -55,8 +59,13 @@ export interface ProviderAccounts {
     revokeInvites(email: string, orgSlugs: readonly string[]): Promise<number>
     /** Remove the account from each org it belongs to; returns the count. */
     removeFromOrgs(userId: string, orgSlugs: readonly string[]): Promise<number>
-    /** Remove what SSSB wrote to the account for this app, leaving the account (the `keep` erasure). */
-    clearAppData(userId: string): Promise<void>
+    /** The slugs of every org the account belongs to, wherever it is (not only this tenant's). */
+    orgsOf(userId: string): Promise<string[]>
+    /**
+     * Remove what SSSB wrote to the account for this app, leaving the account (the `keep` erasure): the remembered team,
+     * only when it names one of `orgSlugs`, since another SSSB app on the instance writes the same key.
+     */
+    clearAppData(userId: string, orgSlugs: readonly string[]): Promise<void>
     deleteAccount(userId: string): Promise<'deleted' | 'absent'>
 }
 
@@ -79,7 +88,11 @@ function normalEmail(email: string): string {
  *
  * **A fixed org source** has no provider orgs or invitations: `revokeInvites` and `removeFromOrgs` answer 0.
  *
- * **`accountErasure`.** `delete` deletes the account; `keep` (the default) leaves it and clears what SSSB wrote to it.
+ * **`removeFromOrgs` is confined by the orgs it is given**, the tenant's own, so it also reaches an account that claims
+ * no tenant (an invitee whose claim was never written), never one that claims another.
+ *
+ * **`accountErasure`.** `delete` deletes the account, unless it belongs to an org outside the tenant's, which deleting it
+ * would take from that org too; `keep` (the default), and that case, leave it and clear what SSSB wrote to it.
  */
 export function accountMethods(accounts: ProviderAccounts, settings: AuthSettings): AccountMethods {
     const fixed = settings.orgSource.kind === 'fixed'
@@ -95,10 +108,16 @@ export function accountMethods(accounts: ProviderAccounts, settings: AuthSetting
         name: record.name,
         emails: [...new Set(record.emails.map((email) => email.toLowerCase()))],
     })
-    const accountIn = async (tenantSlug: string, userId: string): Promise<ProviderAccountRecord | null> => {
-        if (typeof userId !== 'string' || userId === '') return null
+    const accountIn = async (
+        tenantSlug: string,
+        userId: string,
+        admit: (claim: string | null | undefined) => boolean = (claim) => inTenant(tenantSlug, claim),
+    ): Promise<ProviderAccountRecord | null> => {
+        if (typeof userId !== 'string' || userId === '' || typeof tenantSlug !== 'string' || tenantSlug === '') {
+            return null
+        }
         const record = await accounts.byId(userId)
-        return record && record.id === userId && inTenant(tenantSlug, record.tenantClaim) ? record : null
+        return record && record.id === userId && admit(record.tenantClaim) ? record : null
     }
 
     return {
@@ -128,14 +147,19 @@ export function accountMethods(accounts: ProviderAccounts, settings: AuthSetting
 
         async removeFromOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<number> {
             if (fixed || orgSlugs.length === 0) return 0
-            if (!(await accountIn(tenantSlug, userId))) return 0
+            const unclaimedOrOurs = (claim: string | null | undefined) =>
+                claim === undefined || inTenant(tenantSlug, claim)
+            if (!(await accountIn(tenantSlug, userId, unclaimedOrOurs))) return 0
             return accounts.removeFromOrgs(userId, orgSlugs)
         },
 
-        async deleteAccount(tenantSlug: string, userId: string): Promise<AccountDeletion> {
+        async deleteAccount(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<AccountDeletion> {
             if (!(await accountIn(tenantSlug, userId))) return 'absent'
-            if (settings.accountErasure === 'delete') return accounts.deleteAccount(userId)
-            await accounts.clearAppData(userId)
+            if (settings.accountErasure === 'delete') {
+                const elsewhere = (await accounts.orgsOf(userId)).some((slug) => !orgSlugs.includes(slug))
+                if (!elsewhere) return accounts.deleteAccount(userId)
+            }
+            await accounts.clearAppData(userId, orgSlugs)
             return 'kept'
         },
     }
