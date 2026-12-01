@@ -95,6 +95,21 @@
             ]
         },
         {
+            "id": "personal-data",
+            "runner": "unit",
+            "title": "personal data: every app table is classified, and erasing each sample person in a throwaway database leaves nothing of them",
+            "tests": [
+                "every table the app's migrations create is in exactly one of tables, noPersonalData and covers, and every name listed is an app table",
+                "covers names a table only when the app has an erase hook",
+                "each tables entry is a sound eraser spec over the table's own columns, and its export names real columns",
+                "app_user holds what each tables entry needs: UPDATE on its erase columns, DELETE for its rows, or EXECUTE on its generated eraser",
+                "the policy is well formed",
+                "erasing each seed person through the request service, as an operator, ends done",
+                "after each erasure no text or json column of the person's tenant holds their id or any of their addresses",
+                "each erasure leaves every other person's rows as they were, and changes the person's own only as the inventory and the framework say"
+            ]
+        },
+        {
             "id": "contract-owner-pass",
             "runner": "contract",
             "title": "a non-superuser owner on real Postgres",

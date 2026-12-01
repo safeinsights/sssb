@@ -22,7 +22,10 @@ import type { AuthPort, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
-import { type NotifyDeps, notifyMember } from './notify'
+// TYPE-ONLY (erased): the fan-out itself is loaded when a hold is announced to someone (`notifyHold`), so this module
+// loads without the server's adapter registry, which `./notify` reaches (through `./defer`) and which refuses to load
+// outside a server: the conformance suite's `personal-data` check runs the service in every app's unit tests.
+import type { NotifyDeps } from './notify'
 
 /**
  * The personal-data request service (safeinsights/sssb#101, ADR-0016): opening, approving, pausing, resuming and
@@ -253,6 +256,7 @@ async function notifyHold(
             holdUntil: holdUntil.toISOString().slice(0, 10),
         }
         let notified = 0
+        const { notifyMember } = await import('./notify')
         for (const { orgId, member } of recipients.values()) {
             const reached = await notifyMember(deps.notify, {
                 members: [member],

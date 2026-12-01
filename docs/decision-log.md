@@ -9414,3 +9414,94 @@ delete an account. Calls made in building it:
   Both rest on an org slug naming one tenant's org on the instance, which migration 0018's insert policy keeps for
   orgs the app creates; orgs an operator writes as the owner, as the seeder does, are theirs to keep apart. Rejected:
   deleting regardless, which takes the person out of every other org on the instance.
+
+## Personal data, the service: the inventory, the policy and the erasure (2026-12-01, `feat/data-requests-service`, safeinsights/sssb#101 S3)
+
+Slice S3 of the plan JP approved on 2026-12-01 (ADR-0016): the required seam module, the executor, the request
+lifecycle and its tick drain, the abilities, the audit verbs, the hold notifications and the conformance check. Calls
+made in building it:
+
+- **The contract types are `@sssb/kit/core/personal-data`, pure TypeScript.** The seam module imports only types from
+  it, so `core/abilities`, which reads the policy and which both static demos bundle, pulls no database code into the
+  browser. A hook is handed the db port and `storage` (`null` where the app declared storage `none`: the registry's
+  new `storageInUse`) rather than importing them. Rejected: types in `db/`, whose runtime an app's seam module would
+  then load; a hook importing `@sssb/kit/adapters/index`, which is server-only.
+- **Nothing erases inside a request.** `requestErasure`, `approveRequest`, `pauseRequest`, `resumeRequest` and
+  `cancelRequest` only move a request's state; `runPersonalDataRequest` does the work, and the tick's drain calls it.
+  Rejected: running the steps inline when the hold is 0, which puts a provider round trip per team inside a route's
+  budget and erases during the click.
+- **Both replacement tokens are minted when an erase request is opened**, so a self-erasure's first audit event can name
+  its pseudonym. The eraser accepts them only once the request runs.
+- **Audit.** The subject is the request (`PersonalDataRequest`, its id). The actor is the operator or team admin who
+  acted; the person acting on their own request is recorded as the request's pseudonym, and so are the tick's own
+  events for a request the person started (else the operator in `requested_by`). `org_id` is the org the request was
+  opened from (the acting session's active org); every later event takes the org of the request's `-requested` event,
+  falling back to the staff org, then the tenant's first org, for a request opened without one. Verbs:
+  `personal-data.erasure-requested`, `-held`, `-paused`, `-resumed`, `-cancelled`, and `personal-data.erased` on
+  `done`. `-resumed` was added to the plan's list because a resume back to `requested` is no hold. Rejected: one org
+  per event chosen afresh (the person's teams are gone once they are removed from them); recording a resume as `-held`.
+- **A run claims its request first.** A held request is claimed by its guarded move to `running`; a running, blocked or
+  settling one by `claimPersonalDataRequest`, guarded on the state and on `next_run_at <= now`, which leases it until
+  the backoff of one more failure. Rejected: `transitionPersonalDataRequest` from a state to itself, which both of two
+  overlapping ticks win, so `deleteAccount` could run twice.
+- **A held request carries `next_run_at = hold_until`**, and the drain lists erase requests only, by `next_run_at`, in a
+  query of its own. Rejected: `listDuePersonalDataRequests`, which has no kind filter, so a tenant's exports would use up
+  its listing.
+- **The drain runs last, to 18 s.** Erasures wait days and back off minutes; a delivery is waited on now. Rejected:
+  between retries and deliveries, where a slow provider would eat the deliveries' window.
+- **The precheck runs on the first pass only**, and a reason that is not a code is recorded as `precheck`; a precheck
+  that throws is a failure, not a block. The settle pass is steps 3–5, as the plan says.
+- **Failures are recorded as codes** (`subject`, `precheck`, `step-2.exports`, `step-3.auth`, `step-4.inventory`,
+  `step-4.hook`, `step-4.pending`, `step-5.framework`, `step-6.account`, `finish`), never the error's message, which may
+  name the person. `attempts` counts failures and is never reset; the backoff is the webhook deliveries'.
+- **`personal-data.erased` is recorded before the move to `done`.** A failed move re-runs the settle pass and records it
+  twice, which beats a finished erasure with no event.
+- **Conflicts throw `PreconditionFailedError`**, the kit's error for "you read, decided, and it moved". Rejected: a new
+  `ConflictError`, which `withPortErrors` would have to learn; a route answers 409 itself until then.
+- **`resumeRequest` returns a request paused before approval to `requested`**, and one paused during the hold to
+  `held`, keeping its `hold_until`. Rejected: always `held`, which would skip the operators' approval.
+- **`requestErasure` takes `by: 'self' | 'operator'`.** Rejected: inferring "self" from actor = subject, under which an
+  operator erasing themselves from the operator screen would be held to `selfErase`.
+- **Who is told during the hold.** Operators are the active members with standing of the tenant's staff org, exactly
+  who wields `manageAll` acting there. Team admins are the active `canManageOrg` members of each of the tenant's orgs
+  where the person is an active member. The person and the actor are left out, and each recipient is told once. A
+  notice goes out when a request enters `held`, not for `requested` and not on resume, and names the request, the
+  person's address and the date the hold ends, never a name.
+- **The executor guards itself as the generated erasers do.** It refuses unless a running or settling erase request of
+  the tenant names this person, these addresses and both tokens, checks the inputs and each entry's spec, and is written
+  with Kysely's builder, since the data-module fence bans raw SQL there. Rejected: trusting the caller, since the plain
+  path has no definer function's guard.
+- **The fixture's inventory spreads its migration's eraser specs**, so the entry and the generated function cannot
+  drift. Rejected: literal copies.
+- **The showcase.** A ticket's assignee becomes `null`, so the ticket goes back to the queue (rejected: an unlinked
+  token, a ticket assigned to nobody who can act). Escalations' creator and decider become the pseudonym, since an
+  escalation is an auditable decision. `attachments` is in `covers`: the hook deletes the person's unconfirmed uploads,
+  file first, then row, and gives their confirmed ones the pseudonym as uploader (rejected: `attachments` in `tables`,
+  where the executor, which runs first, would replace the id the hook looks for). Migration 1005 grants the DELETE that
+  1003 deferred (rejected: a generated eraser, whose `rows` cannot say "delete pending, keep ready").
+- **The starter's Items creator becomes the unlinked token**, and `sssb remove-items`' database half empties `tables`,
+  since its code half keeps the table.
+- **Abilities.** New actions `erase`, `export`, `approve`, `pause`, `resume` and `cancel`. `User`: yourself only; `erase`
+  unless the policy's `selfErase` is `none`, `export` when `selfExport`, the policy read when the rule runs. A new base
+  subject, `PersonalDataRequest`, whose person travels in the existing `ownerId` and whose state in a new
+  `requestState`: a team admin may `pause` in their own org while it is held (the route checks that the person belongs
+  to that org); the person may `cancel` their own while it is requested or held; everything else is `manageAll`'s.
+  Machines are refused it. `User` and `PersonalDataRequest` are administrative subjects, so `User: update` now needs a
+  session: no route authorizes `User` today. Rejected: a new field naming the person, when `ownerId` already means "the
+  owner, for self-only rules".
+- **The `personal-data` conformance check erases each seed person in a fresh copy of the seeded database.** It migrates
+  and seeds once, dumps pglite's data directory and loads a copy per person (about 80 ms each), then runs the real
+  service: `requestErasure` as an operator, and `runPersonalDataRequest` with the clock moved past the hold and the
+  settle delay, with an auth port built from the seed's people. Rejected: erasing everyone in sequence on one database,
+  where one person's erasure hides another's leftovers; the kit's fake auth, which needs a request, a data directory and
+  the environment.
+- **The scan reads every text-like column, arrays and domains of them included, in every schema but Postgres's own**,
+  and a value holds the person only where the id or an address stands whole (case-folded for addresses), so `person-1`
+  is not found inside `person-10`. Arrays go beyond the plan because the request table's own `subject_emails` is one.
+- **"Everyone else's rows are unchanged" is judged per row**: a row that did not name the person must be identical; an
+  inventory row may change only in its entry's `erase` columns, to exactly what the action writes; a `covers` row only in
+  columns that named the person, or be deleted; a framework row only as migration 0023 says.
+- **What the dynamic part proves is what the seed holds.** The starter seeds no Items rows, by design, so its run proves
+  the framework's tables only, and the kit's fixture (whose seed now has rows in each of its personal-data tables) and the
+  executor's tests prove the plain and generated paths. Rejected: failing an entry no seed row exercises, which would
+  make every adopter seed every table.
