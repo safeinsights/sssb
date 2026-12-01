@@ -126,6 +126,52 @@ export type InboundReceivedDetail =
      */
     | { outcome: 'failed'; cause: 'handler-threw' | 'intake-threw' }
 
+/**
+ * What the mail provider verified about an inbound message's author, as the inbound route hands it to intake
+ * (`IntakeInput.senderVerdict`, @sssb/kit/inbound-email/intake): the signing domain (`d=`) of each DKIM signature it
+ * verified as passing. A provider's webhook signature proves only that the provider posted the message, never who
+ * wrote it, so this is the one thing that can tie the message to its `From` address. Null, or no domain, is no
+ * verdict: the sender is unauthenticated (`isSenderAuthenticated`).
+ */
+export interface SenderVerdict {
+    dkimPass: readonly string[]
+}
+
+/**
+ * Whether a message whose `From` address is `fromEmail` (normalized, `normalizeEmailAddress`) is authenticated by
+ * `verdict`: some DKIM signature the provider verified as passing was made by the `From` address's own domain, or by a
+ * parent of it (`d=example.com` covers `ada@example.com` and `ada@mail.example.com`). The `From` address, never the
+ * envelope sender: a signature covers the `From` header, while the envelope is not signed, so a signed message can be
+ * replayed under any envelope sender. A signature by a SUBDOMAIN of the `From` domain does not count (stricter than
+ * DMARC's relaxed alignment, which needs the public-suffix list to apply safely), and neither does a domain with no dot
+ * or an empty label. Default closed: no verdict, no signature, or no usable `From` address is false.
+ */
+export function isSenderAuthenticated(fromEmail: string, verdict: SenderVerdict | null | undefined): boolean {
+    const at = fromEmail.lastIndexOf('@')
+    const fromDomain = at < 0 ? '' : canonicalDomain(fromEmail.slice(at + 1))
+    if (!fromDomain || !verdict) return false
+    return verdict.dkimPass.some((raw) => {
+        const signer = canonicalDomain(raw)
+        return signer !== '' && (fromDomain === signer || fromDomain.endsWith(`.${signer}`))
+    })
+}
+
+/**
+ * The verdict for a message of the SIMULATED world (the Simulator's compose, a demo preset's email, the static demo):
+ * signed by its `From` domain, as a real member's mail from a domain that signs its own. Never for a real message.
+ */
+export function simulatedSenderVerdict(from: string): SenderVerdict {
+    const address = normalizeEmailAddress(from)
+    return { dkimPass: address ? [address.slice(address.indexOf('@') + 1)] : [] }
+}
+
+/** A domain as alignment compares it, lowercased with no trailing dot; '' unless it has two or more labels. */
+function canonicalDomain(raw: string): string {
+    const domain = raw.trim().toLowerCase().replace(/\.$/, '')
+    const labels = domain.split('.')
+    return labels.length >= 2 && labels.every((label) => /^[a-z0-9-]+$/.test(label)) ? domain : ''
+}
+
 /** Build the intake address for an org+handler under a domain — the inverse of parseInboundRecipient. */
 export function formatInboundRecipient(orgSlug: string, handler: string, domain: string): string {
     return `${orgSlug}+${handler}@${domain}`

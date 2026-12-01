@@ -9279,3 +9279,57 @@ its review fix (#311) are reverted on `int-followups`, both merges, newest first
 work is kept, not dropped: it ships in a release of its own, and the history of both PRs stays in this log and in git.
 The revert restores the drain at 0.10.0's `LISTING_SHARE` passes, the migrations index at 0021, `SECURITY.md` and
 the changesets as they were before #263; nothing of the hints is left in `packages/` or `apps/`.
+
+## Correction: the inbound sender was never authenticated, and now is by an aligned DKIM verdict (2026-12-01, `fix/inbound-sender-auth`)
+
+Security advisory GHSA-5p5j-5gj9-42q8, found by the baseline review of v0.10.1. A correction to the 2026-07-23 entry
+"sender trust bottoms out at Mailgun's SPF/DKIM", which is left as written: no such check existed. The route passed
+`sender || from` to intake, intake passed it on as `ctx.fromEmail`, and the handlers matched it to an active member and
+acted as them. Nothing read a DKIM or SPF result, Mailgun's webhook signature proves only that Mailgun posted the
+message, and the `From` header fallback is covered by no SPF check at all. A forged sender was a member.
+
+- **Intake takes the provider's verdict, and decides.** `IntakeInput` gains a required `senderVerdict`
+  (`SenderVerdict`, @sssb/kit/core/inbound-email: the `d=` domains of the DKIM signatures the provider verified as
+  passing). `ctx.fromEmail` is the normalized `From` address only when one of them is the `From` domain or a parent of
+  it (`isSenderAuthenticated`), and null otherwise; `ctx.claimedFrom` and `ctx.senderAuthenticated` say what the
+  message claimed and whether it was authenticated. Default closed: no verdict, no passing signature, an unaligned
+  one, two addresses in `From`, or an unusable address are all unauthenticated. The row keeps the claimed address.
+  The type change is what makes an adopter's handler that matched `ctx.fromEmail` as a string stop compiling.
+- **DKIM on `From`, not SPF, and not the envelope.** The route now passes Mailgun's `from` field (the `From` header)
+  and no longer `sender` (the envelope MAIL FROM). A DKIM signature covers the `From` header; the envelope is signed by
+  nothing, so a signed message can be replayed by anyone under any envelope sender, and SPF, which covers only the
+  envelope's domain, passes for every customer of a shared sending service. SPF is therefore not used, which the brief
+  left open "if you can justify it from Mailgun's docs": Mailgun's documentation does not state that an SPF verdict
+  reaches a forwarded message at all.
+    - Alignment is stricter than DMARC's relaxed mode: a signature by the `From` domain or a parent of it, never by a
+      subdomain of it, because relaxed alignment needs the public-suffix list to be applied safely. The cost: a sender
+      whose mail is signed only by an unaligned domain (a Microsoft 365 tenant without its own DKIM key signs as
+      `onmicrosoft.com`) is filed unmatched.
+    - What remains trusted is the sender's mail domain: its key vouches for every mailbox under it, so a member is as
+      safe as their provider is at keeping one mailbox from writing as another. That is DMARC's own trust.
+- **Where the Mailgun verdict comes from.** Mailgun's documentation ("Receiving Messages via HTTP through a forward()
+  action", documentation.mailgun.com/docs/mailgun/user-manual/receive-forward-store/receive-http/) lists the parsed
+  message's parameters: `sender` "as reported by MAIL FROM during SMTP chat", `from` from the message header, and
+  `message-headers`, the MIME headers "dumped to a JSON string" in order. It says nothing of SPF or DKIM results.
+  "Storing and Retrieving Messages" names `X-Mailgun-Dkim-Check-Result` and `X-Mailgun-Spf` on a stored message, but
+  the DKIM one is a bare Pass or Fail with no signing domain, so it cannot be aligned. A field report of a live inbound
+  route found Mailgun adding one `Authentication-Results` header written by `mxa.mailgun.org`, with `header.d`.
+  `mailgunSenderVerdict(form)` (@sssb/kit/service-auth/mailgun) therefore reads only the TOPMOST
+  `Authentication-Results` in `message-headers`, only when its authserv-id is Mailgun's (`MAILGUN_AUTHSERV_IDS`, US
+  and EU MX hosts), and takes the `header.d` of each `dkim=pass`. A receiver writes its header above every header the
+  message arrived with, so a sender's own forged one sits lower and is not read.
+    - The assumption this rests on, checked by the `email-inbound` cutover row on a live route before the release is
+      trusted: Mailgun writes that header on every inbound message, at the top. Where it does not, every sender is
+      unauthenticated (closed), except that a forged header of the sender's could then be the topmost one, which is the
+      cutover row's forged-message case.
+    - Rejected for now: verifying DKIM ourselves from the raw MIME (Mailgun's `mime` endpoint), which removes the
+      assumption but needs a DKIM library, DNS lookups on the request path and a changed route URL. It is the fallback if
+      the live check fails.
+- **The simulated world** (the Simulator's compose, a demo preset's email) passes `simulatedSenderVerdict(from)`, signed
+  by the `From` domain, through the same intake and alignment; the static demo's twin is unchanged.
+- **Proofs.** `core/inbound-email.test.ts` (alignment: the domain, a parent, a look-alike suffix, a subdomain, a bare
+  TLD, no verdict), `service-auth/mailgun.test.ts` (Mailgun's topmost header read; a sender's lower one ignored; a
+  topmost one by another server, a missing or malformed `message-headers`, `header.i` and a commented-out result all
+  name nothing), `inbound-email/intake.test.ts` (a seed admin's address with no verdict, a failing verdict, another
+  domain's signature, a subdomain's signature and a two-address `From` each filed unmatched with no docket; the handler
+  sees `fromEmail` null and the claimed address apart).

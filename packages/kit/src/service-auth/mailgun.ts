@@ -1,6 +1,7 @@
 import { isSimulated } from '../adapters/index'
 import { devWebhookSecret } from '../adapters/fake/service-auth'
 import { verifyMailgunSignature, WEBHOOK_REPLAY_TOLERANCE_MS } from '../core/webhook-signing'
+import type { SenderVerdict } from '../core/inbound-email'
 import { AuthRequiredError } from '../ports/errors'
 
 /**
@@ -82,4 +83,78 @@ export function forgetMailgunToken(token: string): void {
 /** Test-only: clear the replay set between cases so a reused fixture token doesn't leak across tests. */
 export function __resetMailgunReplayGuard(): void {
     seenTokens.clear()
+}
+
+/**
+ * The authserv-ids of Mailgun's inbound MX hosts, US and EU, as the `Authentication-Results` header Mailgun writes
+ * names itself (`Authentication-Results: mxa.mailgun.org; dkim=pass header.d=example.com …`).
+ */
+export const MAILGUN_AUTHSERV_IDS: readonly string[] = [
+    'mxa.mailgun.org',
+    'mxb.mailgun.org',
+    'mxa.eu.mailgun.org',
+    'mxb.eu.mailgun.org',
+]
+
+/**
+ * The sender verdict (`SenderVerdict`, @sssb/kit/core/inbound-email) of a message Mailgun's inbound route forwarded, read
+ * from the form it posted: the domains (`header.d`) of the DKIM results that say `pass` in Mailgun's own
+ * `Authentication-Results` header. Hand it to intake as `senderVerdict`, beside the `from` field (never `sender`).
+ *
+ * Which header is Mailgun's. Mailgun posts the message's headers, in order, as `message-headers` (a JSON array of
+ * `[name, value]` pairs; its documentation, "Receiving Messages via HTTP through a forward() action"). A receiving
+ * server writes its `Authentication-Results` at the top, above every header the message arrived with, and a sender
+ * can write one of its own lower down, naming any server it likes. So only the TOPMOST `Authentication-Results` is read,
+ * and only when its authserv-id is one of `authservIds` (Mailgun's own, `MAILGUN_AUTHSERV_IDS`); anything else, a
+ * missing or unparseable `message-headers` included, is no verdict. Mailgun's `X-Mailgun-Dkim-Check-Result` is not
+ * read: it says pass or fail without the signing domain, so it cannot be aligned with the `From` address.
+ *
+ * What this rests on, which the `email-inbound` cutover row checks on a live route: that Mailgun writes such a header
+ * on every message its inbound route receives, at the top. A route where it does not files every sender
+ * unauthenticated (closed), unless a sender's own header is then the topmost one: the cutover row's forged message is
+ * that case, and it must come out unauthenticated.
+ */
+export function mailgunSenderVerdict(
+    form: FormData,
+    authservIds: readonly string[] = MAILGUN_AUTHSERV_IDS,
+): SenderVerdict | null {
+    const raw = form.get('message-headers')
+    if (typeof raw !== 'string') return null
+    let headers: unknown
+    try {
+        headers = JSON.parse(raw)
+    } catch {
+        return null
+    }
+    if (!Array.isArray(headers)) return null
+    const topmost = headers.find(
+        (header): header is [string, string] =>
+            Array.isArray(header) &&
+            typeof header[0] === 'string' &&
+            typeof header[1] === 'string' &&
+            header[0].trim().toLowerCase() === 'authentication-results',
+    )
+    return topmost ? dkimPassDomains(topmost[1], authservIds) : null
+}
+
+/**
+ * The `header.d` of each `dkim=pass` result in one `Authentication-Results` value (RFC 8601), or null when its
+ * authserv-id is not one of `authservIds`. Comments (`(1024-bit key)`) are dropped first; a result with no `header.d`
+ * names no domain and is skipped, as is `header.i`, which an `i=` tag may set to a subdomain of `d=`.
+ */
+function dkimPassDomains(value: string, authservIds: readonly string[]): SenderVerdict | null {
+    let text = value.replace(/\r?\n[ \t]*/g, ' ')
+    for (let previous = ''; previous !== text;) {
+        previous = text
+        text = text.replace(/\([^()]*\)/g, ' ')
+    }
+    const [head = '', ...results] = text.split(';')
+    const authservId = head.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
+    if (!authservIds.some((id) => id.toLowerCase() === authservId)) return null
+    const dkimPass = results.flatMap((result) => {
+        if (!/^\s*dkim\s*=\s*pass(?:\s|$)/i.test(result)) return []
+        const domain = /(?:^|\s)header\.d\s*=\s*"?([^\s";]+)"?/i.exec(result)?.[1]
+        return domain ? [domain.toLowerCase()] : []
+    })
+    return { dkimPass }
 }

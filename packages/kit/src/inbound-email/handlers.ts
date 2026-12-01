@@ -24,8 +24,16 @@ export interface InboundContext {
      *  tenant intake resolved: what `abilityActorFromCredential` takes, so a handler cannot pair one org's
      *  id with another's slug. */
     org: OrgIdentity
-    /** Normalized sender addr-spec (lowercased, display name stripped). */
-    fromEmail: string
+    /**
+     * The sender's address, normalized (lowercased, display name stripped), ONLY when the mail provider verified a DKIM
+     * signature aligned with the `From` address's domain (`senderAuthenticated`); null otherwise. The one address to
+     * match a person by: anyone can write any `From` header, and a provider's webhook signature does not vouch for it.
+     */
+    fromEmail: string | null
+    /** The `From` address as the message claims it, normalized, authenticated or not: for a record, never for identity. */
+    claimedFrom: string
+    /** The provider verified a DKIM signature aligned with the `From` domain (@sssb/kit/core/inbound-email). */
+    senderAuthenticated: boolean
     subject: string
     /** Normalized plain-text body (quoted reply chain stripped — packages/kit/src/core/inbound-email.ts). */
     bodyText: string

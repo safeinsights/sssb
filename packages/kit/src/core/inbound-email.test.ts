@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
     formatInboundRecipient,
+    isSenderAuthenticated,
     normalizeEmailAddress,
     normalizeInboundBody,
     parseInboundRecipient,
+    simulatedSenderVerdict,
 } from './inbound-email'
 
 describe('normalizeEmailAddress', () => {
@@ -125,4 +127,28 @@ it('a long run of escaped quotes that never closes is read in linear time', () =
     expect(normalizeEmailAddress(hostile)).toBe('')
     expect(normalizeEmailAddress(`${'"'.repeat(200_001)} <ada@x.test>`)).toBe('ada@x.test')
     expect(performance.now() - started).toBeLessThan(1000)
+})
+
+describe('isSenderAuthenticated: a passing DKIM signature aligned with the From domain', () => {
+    it.each([
+        ['the From domain itself', 'ada@example.test', ['example.test'], true],
+        ['a parent of the From domain', 'ada@mail.example.test', ['example.test'], true],
+        ['any one of several passing signatures', 'ada@example.test', ['esp.test', 'example.test'], true],
+        ['case and a trailing dot', 'ada@example.test', ['Example.Test.'], true],
+        ['no verdict', 'ada@example.test', null, false],
+        ['no passing signature', 'ada@example.test', [], false],
+        ['another domain', 'ada@example.test', ['forger.test'], false],
+        ['a look-alike suffix', 'ada@example.test', ['ample.test'], false],
+        ['a subdomain of the From domain', 'ada@example.test', ['mail.example.test'], false],
+        ['a bare top-level domain', 'ada@example.test', ['test'], false],
+        ['an empty label', 'ada@example.test', ['.test'], false],
+        ['no From address', '', ['example.test'], false],
+    ])('%s', (_, from, dkimPass, expected) => {
+        expect(isSenderAuthenticated(from, dkimPass === null ? null : { dkimPass })).toBe(expected)
+    })
+
+    it("the simulated world's verdict is signed by the From domain, and by nothing for a malformed From", () => {
+        expect(simulatedSenderVerdict('"Ada" <Ada@Example.Test>')).toEqual({ dkimPass: ['example.test'] })
+        expect(simulatedSenderVerdict('not an address')).toEqual({ dkimPass: [] })
+    })
 })

@@ -60,7 +60,8 @@ export function abilityActorFromUser(user: AuthUser, activeOrgId: string): Abili
  * inbound email from their address, a personal API token they minted. The caller's verifier has
  * already established WHO (`userId`) and WHERE (`org`, the org the credential is bound to), and only
  * as firmly as that credential can: a token row is cryptographic, while an email sender rests on the
- * mail provider's SPF/DKIM checks (the residual the inbound-email handlers record). This reads the
+ * mail provider's DKIM verdict, aligned with the From address by intake (`ctx.fromEmail` is null without
+ * one, @sssb/kit/inbound-email/intake), so on the sender's mail domain. This reads the
  * person's standing there through the auth port. It takes no role, so a role can be neither cached in
  * the credential nor derived from it, and it reads on every call, so a person who has been removed or
  * demoted is judged by what they are now.
