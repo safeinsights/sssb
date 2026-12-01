@@ -321,6 +321,11 @@ export async function transitionPersonalDataRequest(
     id: string,
     move: { from: PersonalDataRequestState | readonly PersonalDataRequestState[]; to: PersonalDataRequestState } & {
         fields?: PersonalDataRequestFields
+        /**
+         * Moves it only while its next run is still this instant (null: unset): the fence of a run that claimed it
+         * (`claimPersonalDataRequest`), so a run whose lease ran out and was claimed again by another writes nothing.
+         */
+        ifNextRunAt?: Date | null
     },
 ): Promise<PersonalDataRequest | null> {
     const from = typeof move.from === 'string' ? [move.from] : [...move.from]
@@ -376,6 +381,11 @@ export async function transitionPersonalDataRequest(
             }))
             .where('id', '=', id)
             .where('state', 'in', from)
+            .$if(move.ifNextRunAt !== undefined, (qb) =>
+                move.ifNextRunAt === null || move.ifNextRunAt === undefined
+                    ? qb.where('next_run_at', 'is', null)
+                    : qb.where('next_run_at', '=', move.ifNextRunAt),
+            )
             .returningAll()
             .executeTakeFirst(),
     )

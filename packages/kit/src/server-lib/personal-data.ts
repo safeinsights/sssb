@@ -580,6 +580,8 @@ export async function pauseRequest(
     const moved = await move(deps.db, input.tenantId, input.requestId, from, 'paused', {
         pauseReason: input.reason,
     })
+    // The winner of a move writes what the start failed to: a request paused for good would otherwise never get one.
+    await recordMissingStart(deps.db, input.tenantId, moved)
     await audit(deps.db, input.tenantId, moved, VERB.paused, input.actor, { detail: { reason: input.reason } })
     return moved
 }
@@ -620,6 +622,8 @@ export async function cancelRequest(
         'cancelled',
         { nextRunAt: null },
     )
+    // No run reaches a cancelled request, so its winner records a start that failed to be.
+    await recordMissingStart(deps.db, input.tenantId, moved)
     await audit(deps.db, input.tenantId, moved, VERB.cancelled, input.actor)
     return moved
 }
@@ -783,9 +787,25 @@ export async function runPersonalDataRequest(
     let request: PersonalDataRequest = claimed
     const settle = request.state === 'settling'
     const prechecked = request.state === 'held' || request.state === 'blocked'
-    // Moves the request within its own state (or on), guarded by the state it is in.
-    const update = async (to: PersonalDataRequestState, fields: PersonalDataRequestFields) =>
-        transitionPersonalDataRequest(db, tenantId, requestId, { from: request.state, to, fields })
+    // Moves the request within its own state (or on), guarded by the state it is in and fenced on this run's claim: once
+    // the lease has run out and another run has claimed the request, this one's writes all miss, so two runs never both
+    // restart a hold or move it on.
+    let fence: Date | null = lease
+    // The hold's end as this run last wrote it: a restarted hold is not due again before it ends.
+    let heldUntil = request.holdUntil
+    const update = async (to: PersonalDataRequestState, fields: PersonalDataRequestFields) => {
+        const moved = await transitionPersonalDataRequest(db, tenantId, requestId, {
+            from: request.state,
+            to,
+            fields,
+            ifNextRunAt: fence,
+        })
+        if (moved) {
+            fence = moved.nextRunAt === null ? null : new Date(moved.nextRunAt)
+            heldUntil = moved.holdUntil
+        }
+        return moved
+    }
     const failure = { attempts: request.attempts + 1, nextRunAt: backoff(now, request.attempts + 1) }
     let step: StepCode = 'storage'
     try {
@@ -891,7 +911,14 @@ export async function runPersonalDataRequest(
         return done ? { outcome: 'done' } : { outcome: 'skipped', state: request.state }
     } catch {
         try {
-            await update(request.state, { ...failure, lastError: step })
+            // A held request is never due before its hold ends, so it is not listed every tick until then.
+            const holdEndsLater =
+                request.state === 'held' && heldUntil !== null && Date.parse(heldUntil) > failure.nextRunAt.getTime()
+            await update(request.state, {
+                ...failure,
+                ...(holdEndsLater && heldUntil !== null && { nextRunAt: new Date(heldUntil) }),
+                lastError: step,
+            })
         } catch {
             // The claim already put the next run at the backoff: the request runs again then.
         }
