@@ -59,7 +59,10 @@ export interface ProviderAccounts {
     revokeInvites(email: string, orgSlugs: readonly string[]): Promise<number>
     /** Remove the account from each org it belongs to; returns the count. */
     removeFromOrgs(userId: string, orgSlugs: readonly string[]): Promise<number>
-    /** The slugs of every org the account belongs to, wherever it is (not only this tenant's). */
+    /**
+     * Every org the account belongs to, wherever it is (not only this tenant's), by slug; Clerk's adapter gives an org
+     * without a slug by its id, which matches no slug, so `deleteAccount` counts it as elsewhere.
+     */
     orgsOf(userId: string): Promise<string[]>
     /**
      * Remove what SSSB wrote to the account for this app, leaving the account (the `keep` erasure): the remembered team,

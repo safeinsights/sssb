@@ -9294,9 +9294,10 @@ delete an account. Calls made in building it:
   the port the same way under either setting and records what happened. Rejected: the service reading
   `AUTH_ACCOUNT_ERASURE` itself and skipping the call, which puts an auth setting outside the auth adapters.
 - **`keep` clears the remembered team only, not the locale.** The plan named both. The locale in Clerk's public
-  metadata is the person's own preference on an instance other products (another SSSB app included) may read, while
-  `unsafeMetadata.currentOrgSlug` names a team of this tenant. Rejected: clearing the locale, which would change the
-  person's language in another product.
+  metadata is the person's own preference on an instance other products (another SSSB app included) may read.
+  `unsafeMetadata.currentOrgSlug` is cleared only when it names one of this tenant's teams, since another SSSB app on
+  the instance writes the same key. Rejected: clearing the locale, which would change the person's language in another
+  product.
 - **An address on two accounts of the tenant throws.** Erasing the wrong person cannot be undone, so `findAccount` by
   address refuses to choose and the caller finds the account by its id. Another tenant's holder of the address is not
   counted. Rejected: returning the first match.

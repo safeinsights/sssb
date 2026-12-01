@@ -384,12 +384,6 @@ export const fakeAuth: AuthPort = {
 }
 
 /**
- * The simulated world's people as the auth settings see them (../configured-auth.ts): who is signed in and whether an
- * account exists, with no org or role in it. A person's seeded tenant is their tenant claim, so a world run in single
- * tenancy must seed its people in the configured tenant, as a deployment's accounts must not claim another. The
- * simulated sign-in resolves a membership, so a world run with a fixed org source still seeds each person one.
- */
-/**
  * The simulated world's accounts as a personal-data request reaches them (../configured-auth.ts `accountMethods`, which
  * confines each call to its tenant): a deleted seed person is tombstoned in the erasure overlay, a dynamic one is
  * removed from `people.json` too, and an org an erasure removes a kept person from is recorded there.
@@ -466,6 +460,12 @@ function accountRecord(person: SeedPerson): ProviderAccountRecord {
 /** The personal-data methods, as the environment's auth settings confine them (read per call, as the settings are). */
 const fakeAccountMethods = () => accountMethods(fakeAccounts, authSettings())
 
+/**
+ * The simulated world's people as the auth settings see them (../configured-auth.ts): who is signed in and whether an
+ * account exists, with no org or role in it. A person's seeded tenant is their tenant claim, so a world run in single
+ * tenancy must seed its people in the configured tenant, as a deployment's accounts must not claim another. The
+ * simulated sign-in resolves a membership, so a world run with a fixed org source still seeds each person one.
+ */
 export const fakeIdentitySource: ProviderIdentitySource = {
     accounts: fakeAccounts,
     async current() {

@@ -263,7 +263,8 @@ export const clerkAccounts: ProviderAccounts = {
             const organizationId = await organizationIdOrNull(slug)
             if (!organizationId) continue
             // Every page: an org with more pending invitations than one page holds would otherwise be revoked in part,
-            // silently, and the person's address would stay in Clerk's invitation list.
+            // silently, leaving invitations the person could still accept. (A revoked invitation still holds the
+            // address in Clerk; there is no call that deletes one.)
             const pending = await allPages((page) =>
                 client.organizations.getOrganizationInvitationList({ organizationId, status: ['pending'], ...page }),
             )
@@ -314,9 +315,10 @@ export const clerkAccounts: ProviderAccounts = {
     },
 
     async clearAppData(userId, orgSlugs) {
-        // What SSSB writes to a Clerk account for this app: the remembered active team (`setActiveOrg`), cleared only
-        // when it names one of this tenant's teams, since another SSSB app on the instance writes the same key. The
-        // account's name and locale are the person's own on an instance other products may share, so they stay.
+        // Of what SSSB writes to a Clerk account, only the remembered active team (`setActiveOrg`) is this app's, and it
+        // is cleared only when it names one of this tenant's teams, since another SSSB app on the instance writes the
+        // same key. The name and locale the person sets through `updateProfile` are the account's own on an instance
+        // other products may share, so they stay.
         const client = await guardedClient()
         try {
             const user = await client.users.getUser(userId)

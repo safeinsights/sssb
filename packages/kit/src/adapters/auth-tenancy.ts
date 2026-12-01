@@ -21,11 +21,12 @@
  *   shared with another product, everyone that product signs in gets it. The app's own rules grant the rest.
  *
  * **What an erasure does to the provider's account, `AUTH_ACCOUNT_ERASURE`** (ADR-0016):
- * - `keep` (the default): the account stays. An erasure removes it from this tenant's teams and its pending invitations
- *   (`removeFromOrgs`, `revokeInvites`) and what SSSB wrote to it for this app, and erases everything the app holds.
- *   Safe on an instance shared with another product, where deleting the account would sign the person out of that
- *   product too.
- * - `delete`: the erasure also deletes the account, as its last step. For an app that owns its instance.
+ * - `keep` (the default): the account stays. The provider's half of an erasure removes it from this tenant's teams,
+ *   revokes its pending invitations to them (`removeFromOrgs`, `revokeInvites`) and clears the remembered team SSSB wrote
+ *   to it when that is one of the tenant's. Safe on an instance shared with another product, where deleting the account
+ *   would remove the person from that product too.
+ * - `delete`: the erasure also deletes the account, as its last step, unless the account also belongs to an org outside
+ *   the tenant's (`deleteAccount` then keeps it). For an app that owns its instance.
  *
  * One pairing is refused: a fixed org source needs a single tenancy. It reads nothing from the provider about orgs or
  * roles, so with a multi tenancy the tenant claim in the provider's metadata would be the only thing deciding whose
@@ -38,8 +39,9 @@
 
 export const AUTH_TENANCY_CHOICES = ['multi', 'single'] as const
 export const AUTH_ORG_SOURCE_CHOICES = ['provider', 'fixed'] as const
-/** The roles a fixed org source may give everyone, lowest first: neither writes anything org-scoped in SSSB's rules. */
+/** What an erasure does to the identity provider's account; the first is the default. */
 export const AUTH_ACCOUNT_ERASURE_CHOICES = ['keep', 'delete'] as const
+/** The roles a fixed org source may give everyone, lowest first: neither writes anything org-scoped in SSSB's rules. */
 export const FIXED_ORG_ROLES = ['none', 'restricted'] as const
 export type FixedOrgRole = (typeof FIXED_ORG_ROLES)[number]
 
