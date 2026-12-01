@@ -1,5 +1,5 @@
 import { worldNow } from '../adapters/fake/clock'
-import { auth, db, isSimulated, jobs, storage } from '../adapters/index'
+import { auth, db, isSimulated, jobs, storageInUse } from '../adapters/index'
 import {
     DEFAULT_DRAIN_MAX_ITEMS,
     DELIVERIES_WINDOW_MS,
@@ -185,7 +185,7 @@ export async function runScheduledTick(
         db,
         now,
         async (tenantId, requestId) => {
-            const run = await runPersonalDataRequest(db, tenantId, requestId, { auth, storage }, now)
+            const run = await runPersonalDataRequest(db, tenantId, requestId, { auth, storage: storageInUse }, now)
             return run.outcome === 'failed' ? 'failed' : 'ran'
         },
         {

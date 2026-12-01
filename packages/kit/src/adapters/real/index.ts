@@ -31,6 +31,8 @@ interface RealPorts {
     auth: AuthPort
     db: DbPort
     storage: StoragePort
+    /** False when the app declared storage `none`, so `storage` is the absent port that throws on every call. */
+    storageInUse: boolean
     llm: LlmPort
     email: EmailPort
     analytics: AnalyticsPort
@@ -276,6 +278,7 @@ export async function createRealPorts(hooks: RealPortsHooks = {}): Promise<RealP
         auth,
         db,
         storage,
+        storageInUse: storageChoice !== 'none',
         llm,
         email,
         jobs,

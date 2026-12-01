@@ -532,7 +532,7 @@ describe('runPersonalDataRequest', () => {
         expect((await auditRows(request.id)).map((row) => [row.action, row.actor_user_id, row.org_id])).toEqual([
             ['personal-data.erasure-requested', 'fixture-steward', orgs['steward']],
             ['personal-data.erasure-held', 'fixture-steward', orgs['steward']],
-            ['personal-data.erasure-erased', 'fixture-steward', orgs['steward']],
+            ['personal-data.erased', 'fixture-steward', orgs['steward']],
         ])
         // A done request does not run again.
         expect((await runPersonalDataRequest(port, harbor, request.id, deps(inventory), at(DAY_MS))).outcome).toBe(
@@ -559,7 +559,7 @@ describe('runPersonalDataRequest', () => {
         expect((await auditRows(request.id)).map((row) => [row.action, row.actor_user_id, row.org_id])).toEqual([
             ['personal-data.erasure-requested', request.pseudonym, orgs['annex']],
             ['personal-data.erasure-held', request.pseudonym, orgs['annex']],
-            ['personal-data.erasure-erased', request.pseudonym, orgs['annex']],
+            ['personal-data.erased', request.pseudonym, orgs['annex']],
         ])
     })
 

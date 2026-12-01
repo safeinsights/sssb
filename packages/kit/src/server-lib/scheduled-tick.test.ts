@@ -34,6 +34,7 @@ vi.mock('../adapters/index', async () => {
         auth: fakeAuth,
         email: fakeEmail,
         storage: fakeStorage,
+        storageInUse: fakeStorage,
         get isSimulated() {
             return state.simulated
         },

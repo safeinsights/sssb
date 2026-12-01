@@ -94,7 +94,7 @@ const VERB = {
     held: 'personal-data.erasure-held',
     paused: 'personal-data.erasure-paused',
     resumed: 'personal-data.erasure-resumed',
-    erased: 'personal-data.erasure-erased',
+    erased: 'personal-data.erased',
     cancelled: 'personal-data.erasure-cancelled',
 } as const
 

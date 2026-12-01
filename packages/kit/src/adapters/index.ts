@@ -119,6 +119,11 @@ const real =
 export const auth: AuthPort = real?.auth ?? simulatedAuth()
 export const db: DbPort = real?.db ?? fakeDb
 export const storage: StoragePort = real?.storage ?? fakeStorage
+/**
+ * `storage` where the app uses storage, and null where it declared `none` (`params.ports.storage`): what a caller hands
+ * code that must tell "no storage" from a store that failed, such as a personal-data hook (`@sssb/kit/core/personal-data`).
+ */
+export const storageInUse: StoragePort | null = real ? (real.storageInUse ? real.storage : null) : fakeStorage
 export const llm: LlmPort = real?.llm ?? fakeLlm
 export const email: EmailPort = real?.email ?? fakeEmail
 export const analytics: AnalyticsPort = real?.analytics ?? fakeAnalytics
