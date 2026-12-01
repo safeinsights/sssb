@@ -1124,7 +1124,7 @@ describe('the replay after a backup restore', () => {
         const store = memoryStore()
         const log = { storage: store.storage, key: async () => KEY }
         const { accounts, auth } = provider()
-        const emails = ['shared@example.test', 'own@example.test']
+        const emails = ['a-shared@example.test', 'own@example.test']
         accounts.set('fixture-two', { id: 'fixture-two', name: 'Two', emails })
         for (const email of emails) {
             await original.db
@@ -1138,7 +1138,8 @@ describe('the replay after a backup restore', () => {
         const ambiguous = {
             ...auth,
             findAccount: async (tenantSlug: string, lookup: { id: string } | { email: string }) => {
-                if ('email' in lookup && lookup.email === 'shared@example.test') throw new Error('two accounts hold it')
+                if ('email' in lookup && lookup.email === 'a-shared@example.test')
+                    throw new Error('two accounts hold it')
                 return auth.findAccount(tenantSlug, lookup)
             },
         }
