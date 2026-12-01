@@ -38,9 +38,8 @@ export interface OptionalPorts {
  *   organizations: every user it signs in is placed in `homeOrgSlug` with `defaultRole` (`'none'` when left out, which grants nothing a membership would;
  *   or `'restricted'`). On a provider instance shared with another product, its users all sign in.
  * - `accountErasure` (ADR-0016): what erasing a person does to their identity-provider account. `'keep'` (the default)
- *   leaves it and removes only this app's footprint; `'delete'` deletes it (unless it also belongs to an org outside the tenant's), for an
- *   app that owns its instance. Never
- *   `'delete'` on an instance shared with another product.
+ *   leaves it and removes only this app's footprint; `'delete'` deletes it (unless it also belongs to an org outside
+ *   the tenant's), for an app that owns its instance. Never `'delete'` on an instance shared with another product.
  */
 export type AuthTenancyParams = (
     | { readonly tenancy?: 'multi'; readonly orgSource?: 'provider' }

@@ -263,8 +263,7 @@ export const clerkAccounts: ProviderAccounts = {
             const organizationId = await organizationIdOrNull(slug)
             if (!organizationId) continue
             // Every page: an org with more pending invitations than one page holds would otherwise be revoked in part,
-            // silently, leaving invitations the person could still accept. (A revoked invitation still holds the
-            // address in Clerk; there is no call that deletes one.)
+            // silently, leaving invitations the person could still accept.
             const pending = await allPages((page) =>
                 client.organizations.getOrganizationInvitationList({ organizationId, status: ['pending'], ...page }),
             )

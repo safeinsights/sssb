@@ -17,9 +17,9 @@
  *
  * And one setting of its own:
  * - `accountErasure`, what an erasure does to the identity provider's account (ADR-0016): `'keep'` (the default) leaves
- *   it, and removes only this app's footprint (its teams, invitations and remembered team); `'delete'` deletes it (unless
- *   it also belongs to an org outside the tenant's), for an app that owns its provider instance. Never `'delete'` on an instance shared with another product: the person
- *   would lose their account there too.
+ *   it, and removes only this app's footprint (its teams, invitations and remembered team); `'delete'` deletes it
+ *   (unless it also belongs to an org outside the tenant's), for an app that owns its provider instance. Never
+ *   `'delete'` on an instance shared with another product: the person would lose their account there too.
  *
  * Validated here, at synth, so a deployment never ships a setting the framework would refuse at boot: an unknown key or
  * choice, a slug that is not one, a choice without its slug, a slug or role its choice does not use, or a default role
