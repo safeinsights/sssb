@@ -185,3 +185,42 @@ SSSB creates nothing for a person in an outside system, so it tears nothing down
 Built in slices on `int-data-requests`: the auth port (decision 3); the database half (decision 4 and the request table);
 the inventory, policy and erasure service (decisions 1, 2 and 5); then export (6), the replay (7) and the surfaces (8,
 9). Until a slice lands, the tree and the doctrine docs describe what is built.
+
+## Addendum 2026-12-01: the replay as built (safeinsights/sssb#101 S5)
+
+Decision 7 as it is built, with what it left open:
+
+- **The log.** On the settle pass, after every step and before the move to `done`, the run writes
+  `personal-data-log/<tenant id>/<request id>.json` (`@sssb/kit/server-lib/personal-data`, through the registry's
+  `erasureLog`): HMAC-SHA256 under `ERASURE_LOG_KEY` of `id:<tenant id>:<id>` and of `email:<tenant id>:<address>` for
+  each address, lower-cased; the evidence pseudonym; the day. The hashes are scoped to the tenant and separated by kind,
+  so one person's entries in two tenants do not link, and an id cannot match an address. A write that fails leaves the
+  request `settling` with the code `log`, retried with the run's backoff; nothing is logged for an erasure that does not
+  finish. With storage `none` no log is kept; the server says so at boot.
+- **The key.** `SssbApp` creates a Secrets Manager secret wherever the app uses storage, kept with the database's
+  removal policy and pinned among the stateful logical ids, and gives the server its ARN
+  (`ERASURE_LOG_KEY_SECRET_ARN`), which the server reads at run time; the key's value is never in the function's
+  configuration. A deployment outside `SssbApp` sets `ERASURE_LOG_KEY`, at least 32 characters. The required
+  environment names `ERASURE_LOG_KEY`, which the ARN satisfies.
+- **The replay** runs in the tick after the personal-data drain, in a window of its own (until 20 seconds), bounded and
+  fair across tenants as the drains are. An entry is stale when its request is missing, or is there in a state before
+  its run (`requested`, `held`, `paused`, `blocked`, or `cancelled`, which only someone acting on the restored request
+  can have made it). A request that is there is moved to `running` with an `-erasure-replayed` event: the hold has been
+  had and the person erased once, so it is not held, prechecked or cancellable again. A missing one is reopened under
+  the entry's own id, `running`, with the logged pseudonym, a fresh unlinked token and `requested_by`
+  `system:erasure-replay`, for the id and the addresses whose keyed hashes the entry holds among the tenant's person
+  columns (the framework's, the request table's own, and each inventory entry's `match` columns); the normal run then
+  erases them. Reopening under the entry's id makes the entry current again, so it is read once, and two ticks
+  converge on one row. An entry that matches nothing (the backup predates the person) is reopened and closed `done` at
+  once. Where only addresses match, the request names a stand-in id that matches no row: the provider is never asked
+  whose an address is now, since it may be someone else's.
+- **Finding an acceptance again** is `findErasedPseudonyms(log, tenantId, email)`: the pseudonyms of the tenant's
+  logged erasures of a person who held the address. It reads every entry of the tenant, and authorizes nothing: an
+  operator's route authorizes first.
+- **Proofs.** On pglite: a dump, an erasure, the dump loaded, a tick: the person is erased again under the same
+  pseudonym and `expectPersonErased` finds nothing. On real Postgres: `CREATE DATABASE … TEMPLATE`, the same, through
+  the `pg` driver and through the Data API driver's emulator. The Simulator's snapshots leave the log out, as a
+  database restore leaves object storage; a reset wipes it. A live drill is the cutover row `erasure-restore-drill`.
+- **Left open.** Each tick lists every tenant's log (one list call per tenant, then a query per 500 ids), so its cost
+  grows with the erasures ever made, not only after a restore. A value that names the person only inside a JSON
+  document is not a candidate; the person is found by their columns, or not at all.

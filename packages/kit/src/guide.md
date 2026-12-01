@@ -150,6 +150,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   check's alone. The scheduled tick does the erasing, so a request moves on only where something ticks.
 - Under a fixed org source there are no team admins and no operators: the app's own admins start and approve requests
   through the app's own route, authorizing on a subject of the app's own.
+- Every finished erasure is logged in storage, keyed with `ERASURE_LOG_KEY` and holding nothing in the clear, and the
+  scheduled tick replays the log after a database restore: whoever the restore brought back is erased again, under
+  the same pseudonym. Keep the key for as long as the log: an erasure logged under a lost or rotated key is never
+  replayed. With storage `none` no log is kept, so a restore brings erased people back for good. Erased data also
+  stays in database backups until they age out: the app's privacy notice says how long backups are kept.
+- To show a person a disputed agreement acceptance after their erasure, an operator's route (authorized with
+  `manageAll`) passes the address they give to `findErasedPseudonyms` from `@sssb/kit/server-lib/personal-data`, with
+  `erasureLog` from `@sssb/kit/adapters/index`; the acceptances kept under each pseudonym it returns are theirs.
 - `expectPersonErased` (`@sssb/kit/testing`) asserts in the app's own tests that no text or json column of the tenant
   still holds a person's id or an address.
   The check's dynamic part erases each seed person and proves only what the seed holds: give the seed rows in a listed

@@ -40,6 +40,9 @@ import { dispatchWebhook } from './webhook-dispatch'
  * blocked one whose backoff has run out, and a settling one's settle pass (`runPersonalDataRequest`,
  * ./personal-data.ts).
  *
+ * Last, where an erasure log is kept (storage is not `none`), it replays the log after a backup restore
+ * (`runErasureReplay`, ./personal-data-replay.ts): everyone the restore brought back gets an erasure due at once.
+ *
  * A tick is BOUNDED (safeinsights/sssb#97): each drain starts at most a set number of rows and none after its window,
  * taking each tenant's due rows in turn so one tenant's backlog or slow endpoint cannot starve the rest
  * (../db/drain-budget.ts). What a tick leaves stays due and the next tick takes it; the result says how much was left

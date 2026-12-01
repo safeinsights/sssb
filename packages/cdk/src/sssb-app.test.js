@@ -897,6 +897,9 @@ describe('the storage port', () => {
             shape
         ]
     const STORAGE_BUCKET_ID = 'StorageBucket19DB2FF8'
+    const ERASURE_KEY_ID = 'ErasureLogKey36F833A5'
+    /** @param {Resources} all */
+    const erasureKeyIds = (all) => Object.keys(all).filter((id) => id.startsWith('ErasureLogKey'))
     /** @param {Resources} all */
     const buckets = (all) => Object.keys(all).filter((id) => all[id]?.Type === 'AWS::S3::Bucket')
     /** The server's statements that name an S3 action. @param {Resources} all */
@@ -953,11 +956,76 @@ describe('the storage port', () => {
                 ])
                 expect(buckets(all)).toEqual(['AssetsBucket5CB76180'])
                 expect(serverS3(all)).toEqual([])
+                // The erasure log key is kept wherever there is storage: `s3-compatible` too, not `none`.
+                expect(erasureKeyIds(all)).toEqual(choice === 'none' ? [] : [ERASURE_KEY_ID])
                 for (const [id, type] of Object.entries(snapshotted(shape))) {
-                    if (id !== STORAGE_BUCKET_ID) expect(all[id]?.Type, id).toBe(type)
+                    if (id === STORAGE_BUCKET_ID || (id === ERASURE_KEY_ID && choice === 'none')) continue
+                    expect(all[id]?.Type, id).toBe(type)
                 }
             },
         )
+
+        it.each([
+            ['left out', undefined],
+            ['s3', { storage: 's3' }],
+            ['s3-compatible', { storage: 's3-compatible' }],
+        ])(
+            'storage %s creates the erasure log key and hands the server its ARN alone, never the value',
+            (_label, ports) => {
+                const { all } = synthesize({
+                    appDir,
+                    slug,
+                    transport,
+                    bundle: false,
+                    production,
+                    ...(ports && { ports: /** @type {any} */ (ports) }),
+                })
+                expect(snapshotted(shape)).toHaveProperty([ERASURE_KEY_ID], 'AWS::SecretsManager::Secret')
+                expect(erasureKeyIds(all)).toEqual([ERASURE_KEY_ID])
+                const key = /** @type {any} */ (all[ERASURE_KEY_ID])
+                // A plain generated string, not JSON, and no rotation.
+                expect(key.Properties.GenerateSecretString).toEqual({
+                    ExcludePunctuation: true,
+                    IncludeSpace: false,
+                    PasswordLength: 64,
+                })
+                expect(key.Properties.GenerateSecretString).not.toHaveProperty(['SecretStringTemplate'])
+                expect(key.DeletionPolicy).toBe(production ? 'Retain' : 'Delete')
+                expect(key.UpdateReplacePolicy).toBe(production ? 'Retain' : 'Delete')
+                expect(Object.values(all).filter((r) => r.Type === 'AWS::SecretsManager::RotationSchedule')).toEqual([])
+
+                const server = lambdaFunction(all, 'Server')
+                expect(server.env['ERASURE_LOG_KEY_SECRET_ARN']).toEqual({ Ref: ERASURE_KEY_ID })
+                expect(server.env).not.toHaveProperty(['ERASURE_LOG_KEY'])
+                // The server may read the secret; the migrator neither names it nor may read it.
+                const reads = (/** @type {string} */ fn) =>
+                    statementsOf(all, fn).filter(
+                        (st) =>
+                            JSON.stringify(st.Action).includes('secretsmanager:GetSecretValue') &&
+                            JSON.stringify(st.Resource).includes(`"Ref":"${ERASURE_KEY_ID}"`),
+                    )
+                expect(reads('Server')).toHaveLength(1)
+                expect(reads('Migrator')).toEqual([])
+                const migrator = lambdaFunction(all, 'Migrator')
+                expect(migrator.env).not.toHaveProperty(['ERASURE_LOG_KEY'])
+                expect(migrator.env).not.toHaveProperty(['ERASURE_LOG_KEY_SECRET_ARN'])
+            },
+        )
+
+        it('storage none creates no erasure log key and sets neither variable', () => {
+            const { all } = synthesize({
+                appDir,
+                slug,
+                transport,
+                bundle: false,
+                production,
+                ports: { storage: 'none' },
+            })
+            expect(erasureKeyIds(all)).toEqual([])
+            const server = lambdaFunction(all, 'Server')
+            expect(server.env).not.toHaveProperty(['ERASURE_LOG_KEY'])
+            expect(server.env).not.toHaveProperty(['ERASURE_LOG_KEY_SECRET_ARN'])
+        })
     })
 })
 
@@ -1115,16 +1183,41 @@ describe('a production deployment', () => {
         (transport) => {
             // The cluster's removalPolicy does not reach its generated master secret; without its own policy it is
             // Delete, and deleting a production stack would keep the database and drop the only credentials to it.
-            const [prodId, prod] = only(templateOf(transport, true)('AWS::SecretsManager::Secret'))
+            const ownSecret = (/** @type {[string, any]} */ [id]) => !id.startsWith('ErasureLogKey')
+            const [prodId, prod] = only(templateOf(transport, true)('AWS::SecretsManager::Secret').filter(ownSecret))
             expect(prod.DeletionPolicy).toBe('Retain')
             expect(prod.UpdateReplacePolicy).toBe('Retain')
             // The logical id is what CloudFormation knows the secret by: a new one would replace it (and its password).
             expect(prodId).toBe('DbSecretCF6D79B0')
             // A non-production stack still goes away whole, secret included.
-            const [devId, dev] = only(templateOf(transport, false)('AWS::SecretsManager::Secret'))
+            const [devId, dev] = only(templateOf(transport, false)('AWS::SecretsManager::Secret').filter(ownSecret))
             expect(devId).toBe(prodId)
             expect(dev.DeletionPolicy).toBe('Delete')
             expect(dev.UpdateReplacePolicy).toBe('Delete')
+        },
+    )
+
+    it.each(/** @type {Transport[]} */ (['pg', 'data-api']))(
+        'keeps the erasure log key as long as the log: retained in production, never rotated, on the %s shape',
+        (transport) => {
+            const [prodId, prod] = only(
+                templateOf(
+                    transport,
+                    true,
+                )('AWS::SecretsManager::Secret').filter(([id]) => id.startsWith('ErasureLogKey')),
+            )
+            expect(prod.DeletionPolicy).toBe('Retain')
+            expect(prod.UpdateReplacePolicy).toBe('Retain')
+            // The logical id is what CloudFormation knows the secret by: a new one is a new key.
+            expect(prodId).toBe('ErasureLogKey36F833A5')
+            expect(templateOf(transport, true)('AWS::SecretsManager::RotationSchedule')).toHaveLength(0)
+            const [, dev] = only(
+                templateOf(
+                    transport,
+                    false,
+                )('AWS::SecretsManager::Secret').filter(([id]) => id.startsWith('ErasureLogKey')),
+            )
+            expect(dev.DeletionPolicy).toBe('Delete')
         },
     )
 

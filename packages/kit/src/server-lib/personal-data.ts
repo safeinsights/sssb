@@ -85,7 +85,7 @@ export interface PersonalDataRunDeps {
     notify: NotifyDeps | (() => Promise<NotifyDeps>) | null
     /**
      * The erasure log (./erasure-log.ts): the store and the key the run's finish writes the person's entry with, which
-     * the replay reads after a backup restore (ADR-0016 decision 7). `erasureLog` from `@sssb/kit/adapters` gives it,
+     * the replay reads after a backup restore (ADR-0016 decision 7). `erasureLog` from `@sssb/kit/adapters/index` gives it,
      * null exactly where the app declared storage `none`. Required, so no caller ends an erasure unlogged by forgetting
      * it: `null` keeps no log, for a deployment with no storage, a test and the conformance check.
      */
@@ -785,7 +785,8 @@ async function runAddresses(
  * 6. the provider's account (`auth.deleteAccount`), on the first pass only, and last.
  *
  * The first pass ends `settling`, its settle pass due 15 minutes later, which runs steps 2 to 5 again (an export or a
- * write from a request authenticated just before the erasure) and ends `done`, with the `personal-data.erased` event. A step that
+ * write from a request authenticated just before the erasure), then writes the person's entry to the erasure log
+ * (`deps.erasureLog`, ./erasure-log.ts; step code `log`), and ends `done`, with the `personal-data.erased` event. A step that
  * throws leaves the request where it was, attempts + 1, `last_error` the step's code (`step-3.auth`, never the error's
  * message), and its next run backed off (or, for a held request whose hold this run restarted, due at the hold's end).
  * Before the steps, the codes are `storage` (the run-time guard on `deps.storage`), `announce` (repairing the start)

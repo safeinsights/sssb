@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { makeTestTmpDir } from '../../testing/tmp-dir'
@@ -138,5 +138,34 @@ describe('simulator-admin snapshots', () => {
         await expect(saveSnapshot('after-reentry')).resolves.toBeUndefined()
         // Ordinary concurrent callers (not re-entrant) still queue rather than being refused.
         await expect(Promise.all([resetWorld(), resetWorld()])).resolves.toEqual([undefined, undefined])
+    })
+
+    test('a snapshot neither saves nor restores the erasure log, and keeps its key; a reset wipes the log', async () => {
+        const { dataDir } = await import('./data-dir')
+        const { resetWorld, restoreSnapshot, saveSnapshot } = await import('./simulator-admin')
+        const { devErasureLogKey } = await import('./erasure-log-key')
+        // Object storage is not part of a database restore (safeinsights/sssb#101): the log a restore keeps is what
+        // the tick's replay erases the restored people again from.
+        const logDir = path.join(dataDir('storage'), 'personal-data-log', 'tenant')
+        mkdirSync(logDir, { recursive: true })
+        writeFileSync(path.join(logDir, 'before.json'), '{}')
+        writeFileSync(path.join(dataDir('storage'), 'upload.txt'), 'kept by the snapshot')
+        const key = await devErasureLogKey()
+
+        await saveSnapshot('before-erasure')
+        expect(existsSync(path.join(dataDir('snapshots'), 'before-erasure', 'storage', 'personal-data-log'))).toBe(
+            false,
+        )
+        expect(existsSync(path.join(dataDir('snapshots'), 'before-erasure', 'storage', 'upload.txt'))).toBe(true)
+
+        writeFileSync(path.join(logDir, 'after.json'), '{}')
+        await restoreSnapshot('before-erasure')
+        expect(readdirSync(logDir).sort()).toEqual(['after.json', 'before.json'])
+        expect(existsSync(path.join(dataDir('storage'), 'upload.txt'))).toBe(true)
+        expect(await devErasureLogKey()).toBe(key)
+
+        await resetWorld()
+        expect(existsSync(path.join(dataDir('storage'), 'personal-data-log'))).toBe(false)
+        expect(await devErasureLogKey()).toBe(key)
     })
 })

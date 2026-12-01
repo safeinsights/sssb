@@ -1,4 +1,18 @@
-import { checkErasureLogKey } from '../../server-lib/erasure-log'
+/**
+ * Not imported from ../../server-lib/erasure-log: the real ports must not reach the server's libraries (the `dev:real`
+ * preflight bundles this module as CommonJS; index.test.ts holds that). Same rule and message as its
+ * `checkErasureLogKey`; erasure-log-key.test.ts holds the two together.
+ */
+const ERASURE_LOG_KEY_MIN_LENGTH = 32
+
+function checkErasureLogKey(key: string | undefined | null): string {
+    if (typeof key !== 'string' || key.length < ERASURE_LOG_KEY_MIN_LENGTH) {
+        throw new Error(
+            `SSSB erasure log: ERASURE_LOG_KEY must be at least ${ERASURE_LOG_KEY_MIN_LENGTH} characters (cutover row erasure-log-key)`,
+        )
+    }
+    return key
+}
 
 /**
  * The erasure log's HMAC key in a real deployment (`ERASURE_LOG_KEY`, cutover row `erasure-log-key`;
@@ -43,7 +57,7 @@ export function realErasureLogKey(env: NodeJS.ProcessEnv = process.env): () => P
     let pending: Promise<string> | null = null
     return () => {
         const direct = env[ERASURE_LOG_KEY_ENV]
-        if (direct) return Promise.resolve(checkErasureLogKey(direct))
+        if (direct) return Promise.resolve().then(() => checkErasureLogKey(direct))
         const arn = env[ERASURE_LOG_KEY_SECRET_ARN_ENV]
         if (!arn) {
             return Promise.reject(
