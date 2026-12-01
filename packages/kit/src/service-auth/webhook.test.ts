@@ -3,7 +3,7 @@ import { makeTestTmpDir } from '../testing/tmp-dir'
 import { devWebhookSecret } from '../adapters/fake/service-auth'
 import { AuthRequiredError } from '../ports/errors'
 import { jobCompletionToken } from './job-completion'
-import { verifyJobCompletionCaller, verifyWebhookCaller, withWebhookSecret } from './webhook'
+import { verifyWebhookCaller, withWebhookSecret } from './webhook'
 
 // isSimulated is the one thing from '../adapters/index' webhook.ts touches — mock it (real import trips
 // server-only in a test env) and make it mutable so the env-secret branch is exercisable too.
@@ -97,7 +97,17 @@ describe('verifyWebhookCaller (real mode, env secret)', () => {
     })
 })
 
-describe('verifyJobCompletionCaller: a completion is bound to its job (safeinsights/sssb#329)', () => {
+describe('withWebhookSecret({ jobCompletion: true }): a completion is bound to its job (safeinsights/sssb#329)', () => {
+    /** The guard over a handler that answers 200 and keeps the body it read. */
+    const read: unknown[] = []
+    const guard = withWebhookSecret(
+        async (request) => {
+            read.push(await request.json())
+            return Response.json({ ok: true })
+        },
+        { jobCompletion: true },
+    )
+    const admitted = async (request: Request) => expect((await guard(request)).status).toBe(200)
     const job = { tenantId: '00000000-0000-4000-8000-0000000000aa', jobId: '00000000-0000-4000-8000-0000000000bb' }
     const via = (
         credential: string,
@@ -109,22 +119,27 @@ describe('verifyJobCompletionCaller: a completion is bound to its job (safeinsig
             headers: { [header]: header === 'authorization' ? `Bearer ${credential}` : credential },
             body: typeof body === 'string' ? body : JSON.stringify(body),
         })
-    const refused = (request: Request) => expect(verifyJobCompletionCaller(request)).rejects.toThrow(AuthRequiredError)
+    const refused = async (request: Request) => {
+        const before = read.length
+        const response = await guard(request)
+        expect(response.status).toBe(401)
+        expect(await response.json()).toEqual({ error: 'unauthorized' })
+        expect(read).toHaveLength(before)
+    }
 
     test('a token minted under the dev secret, with a body naming its job, names its job (simulated mode)', async () => {
-        await expect(verifyJobCompletionCaller(via(jobCompletionToken(devWebhookSecret(), job)))).resolves.toEqual(job)
+        await admitted(via(jobCompletionToken(devWebhookSecret(), job)))
     })
     test('a token minted under WEBHOOK_SECRET names its job (real mode), in Authorization too', async () => {
         state.fake = false
         process.env['WEBHOOK_SECRET'] = 'real-secret'
         const token = jobCompletionToken('real-secret', job)
-        await expect(verifyJobCompletionCaller(via(token))).resolves.toEqual(job)
-        await expect(verifyJobCompletionCaller(via(token, undefined, 'authorization'))).resolves.toEqual(job)
+        await admitted(via(token))
+        await admitted(via(token, undefined, 'authorization'))
     })
     test('the handler can still read the body the check read', async () => {
-        const request = via(jobCompletionToken(devWebhookSecret(), job))
-        await verifyJobCompletionCaller(request)
-        expect(await request.json()).toEqual({ ...job, status: 'completed' })
+        await admitted(via(jobCompletionToken(devWebhookSecret(), job)))
+        expect(read.at(-1)).toEqual({ ...job, status: 'completed' })
     })
     test("a body naming another job of the token's tenant, a job of another tenant, or no job, is refused", async () => {
         const token = jobCompletionToken(devWebhookSecret(), job)
@@ -171,6 +186,9 @@ describe('verifyJobCompletionCaller: a completion is bound to its job (safeinsig
         for (const bad of ['', 'a.b', `${token}.x`, `${token}x`, `${token.slice(0, -1)}=`]) await refused(via(bad))
         await refused(new Request('http://localhost/', { method: 'POST', body: JSON.stringify(job) }))
         state.fake = false
+        await refused(via(jobCompletionToken('', job)))
+        // An empty WEBHOOK_SECRET is no secret: a token minted under '' must not verify against it.
+        process.env['WEBHOOK_SECRET'] = ''
         await refused(via(jobCompletionToken('', job)))
     })
 })

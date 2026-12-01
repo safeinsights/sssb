@@ -30,8 +30,7 @@ function post(body: unknown, credential: string = ownToken()): Promise<Response>
         headers: { 'content-type': 'application/json', [WEBHOOK_SECRET_HEADER]: credential },
         body: JSON.stringify(body),
     })
-    // No dynamic segment; Next passes an (unused) empty params context.
-    return POST(request, { params: Promise.resolve<Record<string, string>>({}) })
+    return POST(request)
 }
 
 beforeEach(() => {
@@ -90,7 +89,7 @@ describe('POST /api/webhooks/jobs: a completion is bound to the job its build wa
 
     test('a missing credential is refused, as is any with WEBHOOK_SECRET unset', async () => {
         const bare = new Request('http://localhost/api/webhooks/jobs', { method: 'POST', body: JSON.stringify(valid) })
-        expect((await POST(bare, { params: Promise.resolve<Record<string, string>>({}) })).status).toBe(401)
+        expect((await POST(bare)).status).toBe(401)
         vi.stubEnv('WEBHOOK_SECRET', '')
         expect((await post(valid)).status).toBe(401)
         expect(h.record).not.toHaveBeenCalled()
@@ -179,7 +178,7 @@ describe('ids that cannot be rows, or a malformed body', () => {
             headers: { [WEBHOOK_SECRET_HEADER]: ownToken() },
             body: '{',
         })
-        expect((await POST(request, { params: Promise.resolve<Record<string, string>>({}) })).status).toBe(401)
+        expect((await POST(request)).status).toBe(401)
     })
 
     test('a job id or tenant id that is not a uuid is the documented 404 for an unknown job, never a 500', async () => {

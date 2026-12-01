@@ -6,7 +6,7 @@ import { presentedCredential } from './credential'
 import { type JobCompletionTarget, readJobCompletionToken } from './job-completion'
 import { serverSecretEnvName } from './secret-env'
 
-/** Mints the per-job token `verifyJobCompletionCaller` takes, for a runner or a simulated build of an app's own. */
+/** Mints the per-job token `withWebhookSecret(…, { jobCompletion: true })` takes, for a runner or a simulated build of an app's own. */
 export { jobCompletionToken } from './job-completion'
 
 /**
@@ -84,8 +84,11 @@ export function verifyWebhookCaller(request: Request, options?: WebhookSecretOpt
  * handler still reads the request) must name exactly that job, as string `jobId` and `tenantId`: a body naming any
  * other job, or none, is refused too. Each refusal (a missing, malformed or wrong token, an unset secret, a body that
  * names another job or does not parse) throws the same opaque AuthRequiredError.
+ *
+ * Not exported: it signals by rejecting, so a caller that forgot to `await` it would let every request through. The
+ * one way to use it is `withWebhookSecret(handler, { jobCompletion: true })`, which awaits it.
  */
-export async function verifyJobCompletionCaller(request: Request): Promise<JobCompletionTarget> {
+async function verifyJobCompletionCaller(request: Request): Promise<JobCompletionTarget> {
     const credential = presentedCredential(request, WEBHOOK_SECRET_HEADER)
     if (!credential) throw new AuthRequiredError()
     const secret = expectedSecret(DEFAULT_WEBHOOK_SECRET_ENV)
