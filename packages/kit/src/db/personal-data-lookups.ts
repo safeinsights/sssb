@@ -82,3 +82,28 @@ export async function auditedRequestOrg(
     )
     return row?.org_id ?? null
 }
+
+/** The details of a request's `<event>` audit rows, oldest first (each a parsed object; one with none is `{}`). */
+export async function auditDetails(
+    db: DbPort,
+    tenantId: string,
+    requestId: string,
+    action: string,
+): Promise<Record<string, unknown>[]> {
+    const rows = await db.withTenant(tenantId, (trx) =>
+        trx
+            .selectFrom('audit_events')
+            .select('detail')
+            .where('tenant_id', '=', tenantId)
+            .where('subject_type', '=', 'PersonalDataRequest')
+            .where('subject_id', '=', requestId)
+            .where('action', '=', action)
+            .orderBy('at', 'asc')
+            .orderBy('id', 'asc')
+            .execute(),
+    )
+    return rows.map((row) => {
+        const detail: unknown = typeof row.detail === 'string' ? JSON.parse(row.detail) : row.detail
+        return typeof detail === 'object' && detail !== null ? (detail as Record<string, unknown>) : {}
+    })
+}

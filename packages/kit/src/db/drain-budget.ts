@@ -100,12 +100,12 @@ export const DELIVERIES_WINDOW_MS = 16_000
 export const PERSONAL_DATA_WINDOW_MS = 18_000
 /**
  * How long after the tick's start the replay after a backup restore may replay an erasure-log entry
- * (`runErasureReplay`, ../server-lib/personal-data-replay.ts): it runs after the deliveries and before the personal-data
- * drain, in what the deliveries leave until 17 seconds, so a request it reopens (due at once) is run by the same tick's
- * drain. Replaying an entry starts no erasure: it reads one object, makes a few queries and, once per tenant per tick,
- * reads the tenant's distinct person values, so it takes a second of the drain's window at most.
+ * (`runErasureReplay`, ../server-lib/personal-data-replay.ts): it runs last, after the personal-data drain, in what that
+ * drain leaves until 20 seconds, so its work (a listing of every tenant's log, which grows with the erasures ever made,
+ * and after a restore a read of each tenant's distinct person values) never takes the erasures' window. It starts no
+ * erasure: a request it reopens is run by the next tick's drain.
  */
-export const ERASURE_REPLAY_WINDOW_MS = 17_000
+export const ERASURE_REPLAY_WINDOW_MS = 20_000
 
 /**
  * The share of a bounded drain's window, from the moment it starts to its deadline, in which it may list tenants: half.

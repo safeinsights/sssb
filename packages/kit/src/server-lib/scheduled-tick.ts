@@ -40,7 +40,7 @@ import { dispatchWebhook } from './webhook-dispatch'
  * blocked one whose backoff has run out, and a settling one's settle pass (`runPersonalDataRequest`,
  * ./personal-data.ts).
  *
- * Before that drain, where an erasure log is kept (storage is not `none`), it replays the log after a backup restore
+ * Last, where an erasure log is kept (storage is not `none`), it replays the log after a backup restore
  * (`runErasureReplay`, ./personal-data-replay.ts): everyone the restore brought back gets an erasure due at once.
  *
  * A tick is BOUNDED (safeinsights/sssb#97): each drain starts at most a set number of rows and none after its window,
@@ -198,22 +198,7 @@ export async function runScheduledTick(
         clock,
         ...(options.random && { random: options.random }),
     })
-    // The replay after a backup restore, before the personal-data drain: a request it reopens is due at once, and the
-    // drain runs it in this tick.
-    const erasureReplay = erasureLog
-        ? await runErasureReplay(
-              db,
-              now,
-              { erasureLog, auth },
-              {
-                  maxItems: budget.maxErasureReplay,
-                  deadline: startedAt + budget.erasureReplayWindowMs,
-                  clock,
-                  ...(options.random && { random: options.random }),
-              },
-          )
-        : null
-    // Last: an erasure waits days in its hold, so it takes what the deliveries leave of its window (../db/drain-budget.ts).
+    // An erasure waits days in its hold, so it takes what the deliveries leave of its window (../db/drain-budget.ts).
     const personalData = await runDuePersonalDataRequests(
         db,
         now,
@@ -240,6 +225,22 @@ export async function runScheduledTick(
             ...(options.random && { random: options.random }),
         },
     )
+    // Then the replay after a backup restore, in what the drains leave of its own window: a request it reopens is due at
+    // once, for the next tick's drain. After the drain, so its listing (which grows with the log) never takes the
+    // erasures' window.
+    const erasureReplay = erasureLog
+        ? await runErasureReplay(
+              db,
+              now,
+              { erasureLog, auth },
+              {
+                  maxItems: budget.maxErasureReplay,
+                  deadline: startedAt + budget.erasureReplayWindowMs,
+                  clock,
+                  ...(options.random && { random: options.random }),
+              },
+          )
+        : null
     return { spawned, failed, deferred, stoppedBy, retries, deliveries, personalData, erasureReplay }
 }
 

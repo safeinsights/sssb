@@ -39,7 +39,7 @@ import {
     listErasureLog,
     readErasureLogEntry,
 } from './erasure-log'
-import { recordReplayEvent } from './personal-data'
+import { ERASURE_REPLAY_ACTOR, recordReplayEvent } from './personal-data'
 
 /**
  * THE REPLAY AFTER A BACKUP RESTORE (safeinsights/sssb#101, ADR-0016 decision 7). A restore brings back everyone erased
@@ -84,8 +84,8 @@ import { recordReplayEvent } from './personal-data'
  * missing entry to match.
  */
 
-/** Who the replay is, as a request's `requested_by` and its events' actor. */
-export const ERASURE_REPLAY_ACTOR = 'system:erasure-replay'
+/** Who the replay is, as a request's `requested_by` and its events' actor (./personal-data.ts, where the run reads it). */
+export { ERASURE_REPLAY_ACTOR } from './personal-data'
 
 /** The states of a request whose log entry needs nothing: its erasure has finished, or is finishing. */
 const CURRENT_STATES: readonly PersonalDataRequestState[] = ['running', 'settling', 'done']
@@ -190,7 +190,13 @@ export async function runErasureReplay(
                 if (outcome === 'reopened') counts.reopened += 1
                 else if (outcome === 'resumed') counts.resumed += 1
                 else if (outcome === 'reconciled') counts.reconciled += 1
-                else counts.skipped += 1
+                else if (outcome === 'unreadable') {
+                    // Never taken for "nothing to do": the person it logged would stay back after a restore.
+                    counts.failed += 1
+                    console.warn(
+                        `SSSB personal data: erasure ${requestId} in tenant ${tenantId} has a log object that is not an entry`,
+                    )
+                } else counts.skipped += 1
             } catch (error) {
                 counts.failed += 1
                 // The ids only: never a value of the entry, nor the error's message, which may quote one.
@@ -251,6 +257,18 @@ export async function replayEntry(
         throw new ErasureLogKeyMismatchError('SSSB erasure log: an entry was not written with this key')
     }
 
+    const there = await loggedRequests(db, tenantId, [requestId], [entry.pseudonym])
+    const own = there.find((row) => row.id === requestId) ?? there.find((row) => row.pseudonym === entry.pseudonym)
+    if (own && CURRENT_STATES.includes(own.state)) return 'current'
+    if (own?.state === 'cancelled' && own.subjectUserId === null) {
+        // Cancelled after the restore, and the person erased since by another request (which nulls the subject of
+        // their finished ones): nothing is left to run under it. Closed, so the entry is current and read no more.
+        const closed = await transitionPersonalDataRequest(db, tenantId, own.id, { from: 'cancelled', to: 'done' })
+        if (!closed) return 'current'
+        await recordReplayEvent(db, tenantId, closed, 'replayed', { from: 'cancelled', logged: entry.requestId })
+        return 'reconciled'
+    }
+
     const candidates = await candidatesOf(tenantId)
     let userId = candidates.ids.get(entry.user) ?? null
     const emails = [
@@ -262,8 +280,6 @@ export async function replayEntry(
         ),
     ].sort()
 
-    const there = await loggedRequests(db, tenantId, [requestId], [entry.pseudonym])
-    const own = there.find((row) => row.id === requestId) ?? there.find((row) => row.pseudonym === entry.pseudonym)
     if (own) return resumeRestored(db, tenantId, own.id, { entry, key, emails, now })
 
     const matched = userId !== null || emails.length > 0
@@ -395,7 +411,14 @@ async function loggedHolder(
     const tenantSlug = await tenantSlugForId(db, tenantId)
     if (!tenantSlug) return null
     for (const email of emails) {
-        const holder = await deps.auth.findAccount(tenantSlug, { email })
+        let holder: Awaited<ReturnType<typeof deps.auth.findAccount>>
+        try {
+            holder = await deps.auth.findAccount(tenantSlug, { email })
+        } catch {
+            // Several accounts hold it (the port refuses to choose), or the provider failed: the next address may
+            // still name the kept account, and with none the request names the stand-in id.
+            continue
+        }
         if (holder && hashErasedId(key, tenantId, holder.id) === entry.user) return holder.id
     }
     return null

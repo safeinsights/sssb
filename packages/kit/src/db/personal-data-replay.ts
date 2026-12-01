@@ -49,6 +49,9 @@ export function inventoryPersonColumns(inventory: AnyAppPersonalData): PersonCol
     })
 }
 
+/** How many values one page of the candidate scan reads: under the RDS Data API's 1 MB for any reasonable value. */
+export const CANDIDATES_PAGE = 2_000
+
 /** What can be a person's id: set, not a replacement already written, not a machine actor's (no colon). */
 const PERSON_ID = /^[^:]+$/
 /** What can be an address. */
@@ -73,27 +76,40 @@ export async function personCandidates(
     db: DbPort,
     tenantId: string,
     columns: readonly PersonColumn[],
+    pageSize: number = CANDIDATES_PAGE,
 ): Promise<PersonCandidates> {
     const ids = new Set<string>()
     const emails = new Set<string>()
     await db.withTenant(tenantId, async (trx) => {
         const any = trx as unknown as AnyTables
+        const keep = (value: unknown, match: PersonMatch) => {
+            if (typeof value !== 'string' || value === '') return
+            if (match === 'id' && PERSON_ID.test(value)) ids.add(value)
+            const lowered = value.toLowerCase()
+            if (match === 'email' && ADDRESS.test(lowered)) emails.add(lowered)
+        }
         for (const { table, column, match, array } of columns) {
-            const rows = await any
-                .selectFrom(table)
-                .select((eb) => eb.ref(column).as('v'))
-                .distinct()
-                .where('tenant_id', '=', tenantId)
-                .where(column, 'is not', null)
-                .execute()
-            for (const row of rows) {
-                const values: unknown[] = array ? (Array.isArray(row['v']) ? row['v'] : []) : [row['v']]
-                for (const value of values) {
-                    if (typeof value !== 'string' || value === '') continue
-                    if (match === 'id' && PERSON_ID.test(value)) ids.add(value)
-                    const lowered = value.toLowerCase()
-                    if (match === 'email' && ADDRESS.test(lowered)) emails.add(lowered)
+            // In pages, each after the last value (an array column's rows after the last id), so no one response grows
+            // past what a transport returns at once (the RDS Data API's 1 MB).
+            let after: string | null = null
+            for (;;) {
+                const key = array ? 'id' : column
+                const rows: Record<string, unknown>[] = await any
+                    .selectFrom(table)
+                    .select((eb) => [eb.ref(column).as('v'), eb.ref(key).as('k')])
+                    .$if(!array, (qb) => qb.distinct())
+                    .where('tenant_id', '=', tenantId)
+                    .where(column, 'is not', null)
+                    .$if(after !== null, (qb) => qb.where(key, '>', after))
+                    .orderBy(key, 'asc')
+                    .limit(pageSize)
+                    .execute()
+                for (const row of rows) {
+                    for (const value of array ? (Array.isArray(row['v']) ? row['v'] : []) : [row['v']])
+                        keep(value, match)
                 }
+                if (rows.length < pageSize) break
+                after = String(rows[rows.length - 1]!['k'])
             }
         }
     })

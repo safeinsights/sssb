@@ -241,7 +241,12 @@ export async function findErasedPseudonyms(log: ErasureLogDeps, tenantId: string
     const found = new Set<string>()
     for (const requestId of await listErasureLog(log.storage, tenantId)) {
         const entry = await readErasureLogEntry(log.storage, erasureLogObjectKey(tenantId, requestId))
-        if (entry && entrySignedWith(key, entry) && entry.emails.includes(wanted)) found.add(entry.pseudonym)
+        if (!entry) continue
+        // An entry this key did not write is never taken for "not this person": the lookup fails, as the replay does.
+        if (!entrySignedWith(key, entry)) {
+            throw new ErasureLogKeyMismatchError('SSSB erasure log: an entry was not written with this key')
+        }
+        if (entry.emails.includes(wanted)) found.add(entry.pseudonym)
     }
     return [...found].sort()
 }

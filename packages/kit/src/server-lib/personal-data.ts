@@ -18,7 +18,13 @@ import {
     transitionPersonalDataRequest,
 } from '../db/personal-data'
 import { eraseInventoryTables } from '../db/personal-data-inventory'
-import { auditedRequestOrg, exportsToDrop, tenantOrgs, tenantSlugForId } from '../db/personal-data-lookups'
+import {
+    auditDetails,
+    auditedRequestOrg,
+    exportsToDrop,
+    tenantOrgs,
+    tenantSlugForId,
+} from '../db/personal-data-lookups'
 import type { AuthPort, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
@@ -116,6 +122,9 @@ const VERB = {
     cancelled: 'personal-data.erasure-cancelled',
     replayed: 'personal-data.erasure-replayed',
 } as const
+
+/** Who the replay after a backup restore is, as a request's `requested_by` and its events' actor. */
+export const ERASURE_REPLAY_ACTOR = 'system:erasure-replay'
 
 /** A code the request table accepts (`pause_reason`, `last_error`). */
 const CODE = /^[a-z0-9._-]{1,64}$/
@@ -742,12 +751,16 @@ async function runAddresses(
     tenantSlug: string,
     userId: string,
     stored: readonly string[],
+    replayed: boolean,
 ): Promise<string[]> {
     const kept: string[] = []
     for (const email of stored) {
         const holder = await auth.findAccount(tenantSlug, { email })
         if (holder === null || holder.id === userId) kept.push(email)
     }
+    // A replay erases what the restore brought back of the person, by the addresses the log and the restored request
+    // name: the provider's present addresses for the account are not the erased person's to take.
+    if (replayed) return [...new Set(kept.map((email) => email.toLowerCase()))]
     const account = await auth.findAccount(tenantSlug, { id: userId })
     return [...new Set([...kept, ...(account?.emails ?? [])].map((email) => email.toLowerCase()))]
 }
@@ -877,7 +890,10 @@ export async function runPersonalDataRequest(
             throw new Error('SSSB personal data: the request has no subject or no replacements')
         }
         const stored = request.subjectEmails ?? []
-        const emails = await runAddresses(deps.auth, tenantSlug, userId, stored)
+        // A replay after a backup restore of an erasure that finished once (./personal-data-replay.ts): the provider was
+        // not restored, so its half (step 3, step 6, the present addresses) was done then and is not done again.
+        const replayed = await replaysLoggedErasure(db, tenantId, request)
+        const emails = await runAddresses(deps.auth, tenantSlug, userId, stored, replayed)
         if (emails.length !== stored.length || emails.some((email, i) => email !== stored[i])) {
             const narrowed = await update(request.state, { subjectEmails: emails })
             if (!narrowed) return { outcome: 'skipped', state: request.state }
@@ -911,8 +927,10 @@ export async function runPersonalDataRequest(
 
         step = 'step-3.auth'
         const orgSlugs = (await tenantOrgs(db, tenantId)).map((org) => org.slug)
-        await deps.auth.removeFromOrgs(tenantSlug, userId, orgSlugs)
-        for (const email of emails) await deps.auth.revokeInvites(email, orgSlugs)
+        if (!replayed) {
+            await deps.auth.removeFromOrgs(tenantSlug, userId, orgSlugs)
+            for (const email of emails) await deps.auth.revokeInvites(email, orgSlugs)
+        }
 
         step = 'step-4.inventory'
         await eraseInventoryTables(db, tenantId, input, inventory)
@@ -927,7 +945,15 @@ export async function runPersonalDataRequest(
 
         if (!settle) {
             step = 'step-6.account'
-            await deps.auth.deleteAccount(tenantSlug, userId, orgSlugs)
+            if (!replayed) await deps.auth.deleteAccount(tenantSlug, userId, orgSlugs)
+            // The log entry the replay acts on after a backup restore, written once the person's rows are erased and
+            // before the request moves on: a restore in the 15 minutes before the settle pass must find it. Never earlier,
+            // when an erasure may still be cancelled: an entry for one that never ran would have the replay erase someone
+            // who was never erased. A write that fails leaves the request where it is, to be retried.
+            step = 'log'
+            if (deps.erasureLog) {
+                await writeErasureLogEntry(deps.erasureLog, { tenantId, requestId, userId, emails, pseudonym, now })
+            }
             step = 'finish'
             const settling = await update('settling', {
                 lastError: null,
@@ -936,9 +962,8 @@ export async function runPersonalDataRequest(
             return settling ? { outcome: 'settling' } : { outcome: 'skipped', state: request.state }
         }
 
-        // The log entry the replay acts on after a backup restore, written only now that the erasure is certain to end:
-        // an entry for one that never finished would have the replay erase someone who was never erased. A write that
-        // fails leaves the request settling, to be retried; the move to `done` comes after it.
+        // Again before `done`, which keeps the entry the first pass wrote (`writeErasureLogEntry` never replaces one): this
+        // finishes a request whose first pass ran before the log existed, and checks the stored entry is this key's.
         step = 'log'
         if (deps.erasureLog) {
             await writeErasureLogEntry(deps.erasureLog, { tenantId, requestId, userId, emails, pseudonym, now })
@@ -984,3 +1009,15 @@ export async function recordReplayEvent(
 }
 
 export { type ErasureLogDeps, findErasedPseudonyms } from './erasure-log'
+
+/**
+ * Whether a run is the replay of a logged erasure: a request the replay reopened (`requested_by` the replay), or one
+ * the restore held from before its run, which the replay moved on (a `-replayed` event naming this very request). Not
+ * one the replay converged on, which the person or an operator opened since the restore: that one is theirs, provider
+ * half included.
+ */
+async function replaysLoggedErasure(db: DbPort, tenantId: string, request: PersonalDataRequest): Promise<boolean> {
+    if (request.requestedBy === ERASURE_REPLAY_ACTOR) return true
+    const details = await auditDetails(db, tenantId, request.id, VERB.replayed)
+    return details.some((detail) => detail['logged'] === request.id)
+}
