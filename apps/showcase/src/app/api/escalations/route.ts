@@ -16,8 +16,8 @@ import { readJsonObject, withPortErrors } from '../respond'
  * migration 1002). The list also returns the tenant's OTHER teams as escalation targets — you cannot
  * escalate to yourself.
  */
-export async function GET(): Promise<Response> {
-    return withPortErrors(async () => {
+export async function GET(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const resolved = await resolveOrgContext(user)
         if (resolved instanceof Response) return resolved
@@ -35,7 +35,7 @@ export async function GET(): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const { responderOrgSlug, subject, body } = await readJsonObject(request)
         if (

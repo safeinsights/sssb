@@ -13,8 +13,8 @@ import { readJsonObject, withPortErrors } from '../respond'
  * builds a SERVER-SIDE storage key, records a pending row, and hands back a presigned upload target the
  * browser sends the file to directly (a POST form or a PUT, whichever the store gives); POST /api/attachments/[id]/confirm then finalizes the row.
  */
-export async function GET(): Promise<Response> {
-    return withPortErrors(async () => {
+export async function GET(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const resolved = await resolveOrgContext(user)
         if (resolved instanceof Response) return resolved
@@ -36,7 +36,7 @@ export async function GET(): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const { filename, contentType, kind = 'attachment', sizeBytes } = await readJsonObject(request)
         if (typeof filename !== 'string' || !filename.trim()) {

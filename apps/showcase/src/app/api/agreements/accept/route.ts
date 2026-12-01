@@ -19,7 +19,7 @@ import { isUuid, readJsonObject, withPortErrors } from '../../respond'
  * rendered in-place inside the protected layout.
  */
 export async function POST(request: Request): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         // Self-only authorization: accept for myself. Throws ForbiddenError → 403 via withPortErrors.
         authorize(user, user.orgSlug, 'create', { type: 'AgreementAcceptance', ownerId: user.id })

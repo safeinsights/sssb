@@ -10,12 +10,15 @@ import { withPortErrors } from '../../respond'
  * route here opens with, which is also what exempts it from the per-actor authorize() scan, as a simulated-world
  * surface reachable signed-out like reset) and 404 in every production build, the hosted demo and CI's e2e build
  * included (`isSimulatedDevServer`). The panel shows the control only when GET answers, so a 404 is how it stays
- * absent there. The ticker module is imported after both gates, so a build that 404s never evaluates it.
+ * absent there. POST checks `isSimulatedDevServer` inside `withPortErrors`, after the cross-site guard, since the scan
+ * lets only the opening 404 come before it: in a simulated production build a cross-site or non-JSON POST gets the
+ * guard's 403 or 415 rather than the 404. Both handlers import the ticker module after both gates, so a build that
+ * 404s never evaluates it.
  */
-export async function GET(): Promise<Response> {
+export async function GET(request: Request): Promise<Response> {
     if (!isSimulated) return new Response(null, { status: 404 })
     if (!isSimulatedDevServer) return new Response(null, { status: 404 })
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const { devTickerControl } = await import('./dev-ticker')
         return Response.json(devTickerControl().status())
     })
@@ -23,14 +26,8 @@ export async function GET(): Promise<Response> {
 
 export async function POST(request: Request): Promise<Response> {
     if (!isSimulated) return new Response(null, { status: 404 })
-    if (!isSimulatedDevServer) return new Response(null, { status: 404 })
-    // JSON only. A page on another origin can send a simple POST (text/plain, no preflight) to localhost, and this one
-    // starts a loop that outlives the request; asking for application/json makes such a browser request preflight,
-    // and the preflight fails because this server sends no Access-Control-Allow-Origin. The panel sends JSON.
-    if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
-        return Response.json({ error: 'json-only' }, { status: 415 })
-    }
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
+        if (!isSimulatedDevServer) return new Response(null, { status: 404 })
         const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
         if (typeof body !== 'object' || body === null) {
             return Response.json({ error: 'invalid-payload' }, { status: 400 })

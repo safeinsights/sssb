@@ -1,6 +1,6 @@
 import { isSimulated } from '@sssb/kit/adapters/index'
 import { mintServiceToken } from '@sssb/kit/adapters/fake/service-auth'
-import { refuseNonJson, withPortErrors } from '../../respond'
+import { withPortErrors } from '../../respond'
 
 /**
  * Simulator-mode gate, not a role gate (design invariant): 404s outside simulated mode, first line. Mints
@@ -10,9 +10,7 @@ import { refuseNonJson, withPortErrors } from '../../respond'
  */
 export async function POST(request: Request): Promise<Response> {
     if (!isSimulated) return new Response(null, { status: 404 })
-    const refused = refuseNonJson(request)
-    if (refused) return refused
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const { orgSlug, tenantSlug } = (await request.json()) as { orgSlug?: unknown; tenantSlug?: unknown }
         if (typeof orgSlug !== 'string' || (tenantSlug !== undefined && typeof tenantSlug !== 'string')) {
             return Response.json({ error: 'invalid-payload' }, { status: 400 })

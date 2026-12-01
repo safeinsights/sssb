@@ -15,7 +15,7 @@ import { readJsonObject, requireUuidParam, withPortErrors } from '../../../respo
  * by the state machine; deciding an already-decided request (double-accept, accept-after-cancel) surfaces as 409 via withPortErrors.
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const { id } = await context.params
         requireUuidParam(id)

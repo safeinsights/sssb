@@ -42,6 +42,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   tests and in the app-root tool configs (Playwright, Vite). Every other module imports the resolved value: deployment
   parameters from `config/params.ts`, the run mode from `isSimulated`.
 - Deployment and service parameters exist only in `config/params.ts`. Secret values never enter the repository.
+- A real-mode production build needs `CLERK_AUTHORIZED_PARTIES`, the origins the app is served from (cutover row
+  `auth-dev`): unset, Clerk would accept a session token minted for any origin its instance serves. Without it the
+  real-mode `next build` fails, and a server built without it answers every request with a 500. Set it wherever the
+  real-mode build runs and on every deployment's server before you upgrade; `next dev` runs without it, with a notice.
 - Build an absolute URL a visitor follows (a link in an email, a URL you store) on `publicOrigin(request)` from
   `@sssb/kit/adapters/edge-headers`, never on `request.url` or `nextUrl`: behind `SssbApp` their origin is the server's
   own bind address and port, never the visitor's host. Outside a request, in a job, it needs the server's `PUBLIC_ORIGIN`. Key what depends on
@@ -139,6 +143,22 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   comes before the mutation. Call it before the mutation and before any `try` (except one whose `catch` always
   rethrows, as in the next rule), on a path every request takes: after `auth.requireUser()` and the lookups that give it the org, never
   inside a condition or a loop.
+- Every mutation (POST, PUT, PATCH, DELETE) runs inside `withPortErrors(request, async () => …)` from
+  `src/app/api/respond.ts`, which calls SSSB's cross-site guard, `refuseCrossSite(request)` from
+  `@sssb/kit/server-lib/cross-site`, before anything else and returns its refusal: 403 to a request a browser marks as
+  sent from another site (`Sec-Fetch-Site` other than `same-origin` or `none`), and 415 to a POST, PUT or PATCH that is
+  not `application/json`, a body-less one included. The session is a cookie the browser attaches by itself, so without
+  the guard a page on a sibling subdomain could send a plain-text POST, with no preflight, that runs as the person. Keep
+  the guard's two lines (`const refused = refuseCrossSite(request)`, `if (refused) return refused`) as the first
+  statements of your `withPortErrors`, and send `content-type: application/json` on every mutating `fetch`. The
+  `authz-mutations` check fails a mutating handler whose first statement (after the simulated-mode 404, if it has one,
+  with no `else`) is neither `return withPortErrors(request, …)` on its own request, its other arguments function
+  literals or names, with an imported `withPortErrors` that opens with those two lines, nor those two lines themselves,
+  an authorization exemption notwithstanding: nothing may run before the guard, a parameter's default included.
+  A route whose caller is a machine, which sends no cookie, is spared while it passes its gate: under `webhooks/` a
+  signature or shared-secret wrapper (Mailgun posts a form), under `service/` `withServiceCaller`; their wrappers map
+  errors without the guard. A Server Action is not asked: Next aborts one whose `Origin` names another host, unless
+  `serverActions.allowedOrigins` lists it.
 - A person who may not act gets the same answer, status and body, whether or not a thing the request names exists:
   a row by its id in the path, an org by a slug in the body, anything a lookup keyed by request input finds. So no such
   lookup answers before `authorize` when the session alone can decide: authorize on the active org the session
@@ -274,10 +294,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   bypass for the ticker.
 - The Simulator panel on `pnpm dev` is SSSB's: `src/app/api/simulator/[...path]/route.ts` serves it and the locale
   layout renders it, both in simulated mode only. Each handler in that route file opens with the simulated-mode 404 and
-  imports SSSB's handler after it; that first line is what exempts the route from `authorize(...)`. A simulated-only
-  POST route of your own (a dev sign-in, a Simulator route you add) also refuses a request that is not
-  `application/json`, right after that first line, as SSSB's handler does: a page on another site can send a form or
-  plain-text POST to a developer's machine without a preflight.
+  imports SSSB's handler after it; that first line is what exempts the route from `authorize(...)`, and SSSB's handler
+  runs the cross-site guard itself. A simulated-only POST route of your own (a dev sign-in, a Simulator route you add)
+  returns `withPortErrors(request, …)` right after that first line, so the guard refuses what a page on another site
+  sends to a developer's machine without a preflight. The check asks this of every mutation under
+  `src/app/api/simulator/` but the catch-all's, whose guard is in SSSB's handler.
 - In a linked git worktree the app's ports are derived per checkout, so parallel sessions never adopt each other's dev
   server; `pnpm exec sssb port`, run from the app, prints its port. An app declares its port slot in its package.json,
   `"sssb": { "port": { "name": "ledger", "default": 3800 } }`, and reads its override from `LEDGER_PORT`; its scripts and

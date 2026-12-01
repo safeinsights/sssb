@@ -16,8 +16,8 @@ import { requireUuidParam, withPortErrors } from '../../../respond'
  * cannot come before the lookup, and its denial is answered as a missing row is. Withdrawing an
  * already-decided request surfaces as 409 via withPortErrors.
  */
-export async function POST(_request: Request, context: { params: Promise<{ id: string }> }): Promise<Response> {
-    return withPortErrors(async () => {
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }): Promise<Response> {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const { id } = await context.params
         requireUuidParam(id)

@@ -3,12 +3,12 @@ import { abilityActorFromService } from '@sssb/kit/authz/authorize'
 import type { MachineActor } from '@sssb/kit/core/abilities'
 import { AuthRequiredError } from '@sssb/kit/ports/errors'
 import { type ServiceIdentity, verifyServiceCaller } from '@sssb/kit/service-auth/verify'
-import { withPortErrors } from '../respond'
+import { mapPortErrors } from '../respond'
 
 /**
  * Wraps a service-caller route handler. Verifies the M2M JWT FIRST — a failed verify is an opaque
  * 401 `{ error: 'unauthorized' }`, never a hint about which check failed — then runs the handler
- * inside withPortErrors, whose mappings include the one these callers care about: a rejected
+ * inside mapPortErrors, whose mappings include the one these callers care about: a rejected
  * state-machine hop (InvalidTransitionError) becomes 409 `{ error: 'invalid-transition', from, to }`
  * so the caller learns the job already moved on. The verified identity is threaded into the handler
  * as ctx.identity, and the machine actor built from it (SSSB's `abilityActorFromService`) as ctx.actor:
@@ -38,7 +38,7 @@ export function withServiceCaller<P = Record<string, string>>(
             throw error
         }
         const params = (await context?.params) as P
-        // withPortErrors already maps InvalidTransitionError → the 409 body described above.
-        return withPortErrors(() => handler({ identity, actor: abilityActorFromService(identity), request, params }))
+        // mapPortErrors already maps InvalidTransitionError → the 409 body described above.
+        return mapPortErrors(() => handler({ identity, actor: abilityActorFromService(identity), request, params }))
     }
 }

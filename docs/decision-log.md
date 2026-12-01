@@ -9279,3 +9279,97 @@ its review fix (#311) are reverted on `int-followups`, both merges, newest first
 work is kept, not dropped: it ships in a release of its own, and the history of both PRs stays in this log and in git.
 The revert restores the drain at 0.10.0's `LISTING_SHARE` passes, the migrations index at 0021, `SECURITY.md` and
 the changesets as they were before #263; nothing of the hints is left in `packages/` or `apps/`.
+
+## Every cookie-authenticated mutation passes one cross-site guard (2026-12-01, `fix/cross-site-mutations`)
+
+Security advisory GHSA-v68v-v74w-f9cr, found by the baseline review of v0.10.1. `readJsonObject` parsed a body as JSON
+whatever its `Content-Type`, `refuseNonJson` guarded only the sign-out, dev sign-in and accept-invite routes and two
+Simulator routes, and nothing read `Sec-Fetch-Site`. A page on a sibling subdomain (another product on a shared
+identity-provider instance) could send a `text/plain` POST, with no preflight and with Clerk's `SameSite=Lax`
+`__session` cookie, to about 18 of the showcase's routes and to the starter's `auth/org` and `items`.
+
+- **The guard is the kit's, the call is the app's.** `refuseCrossSite(request)` (`@sssb/kit/server-lib/cross-site`)
+  answers 403 `cross-site` to a mutation (POST, PUT, PATCH, DELETE) whose `Sec-Fetch-Site` is present and neither
+  `same-origin` nor `none`, and 415 `json-only` to a POST, PUT or PATCH whose media type is not exactly
+  `application/json` (a body-less one included). Reads pass. The app's `withPortErrors` takes the request as its first
+  argument and calls it before anything else, so every route written to the guide's pattern inherits it. It lives in
+  the kit because every adopter's `withPortErrors` is a copy of the starter's: the kit holds the rule once, and the
+  scan can name it.
+    - Rejected: the guard in `readJsonObject` only. It misses every body-less mutation (a cancel, a confirm, a DELETE).
+    - Rejected: the guard in `withAuthProxy`. The proxy cannot tell a machine route from a session one, Mailgun posts a
+      form and a Server Action posts `text/plain` through it, and the proxy's matcher is the app's (safeinsights/sssb#335).
+    - Both rules, though either alone stops the reported request: the content type is what holds in a browser that sends
+      no `Sec-Fetch-Site`, and `Sec-Fetch-Site` is what holds if a route ever answers a preflight with credentials.
+    - `refuseNonJson` is gone from both apps; the Simulator's own handler (`simulatorApi`) runs `refuseCrossSite` in place
+      of its JSON check.
+- **Machine routes are spared, by gate.** `webhooks/` (a signature or shared-secret wrapper) and `service/`
+  (`withServiceCaller`) send no cookie, and Mailgun's inbound route posts a form, so the showcase's machine wrappers call
+  `mapPortErrors`, the mapping without the guard. Two simulated files (`simulator/[...path]/route.ts`,
+  `storage-upload/route.ts`) are spared while they open with the simulated-mode 404: the Simulator's handler guards
+  itself where the scan cannot see it, and the upload endpoint takes a form or a file's bytes, authenticated by HMAC
+  fields.
+- **Checked, not trusted.** The authorization scan's policy gains `mutationGuard` (`MUTATION_GUARD` in
+  `packages/kit/src/authz/route-policy.ts`), judged before any authorization exemption, since the routes it most
+  concerns are exempt ones (`auth/org`, `profile`, `auth/signout`). The rule is positional, unlike the rest of the
+  scan's may-reach facts: a mutating handler's first statement, after an opening simulated-mode 404 with no `else`, is
+  the guard's idiom on its own first parameter (`const refused = refuseCrossSite(request)`,
+  `if (refused) return refused`), or `return withPortErrors(request, …)` on that parameter, its other arguments function
+  literals or names, where the scan follows the imported `withPortErrors` (barrels, namespace imports) to a function
+  that itself opens with the idiom on its first parameter; no parameter of either may run code. The case that decided
+  the following: an adopter who upgrades the kit and keeps a `withPortErrors` written before the guard, whose routes all
+  call it, so a name check alone would pass them. The first version accepted any call whose result was used anywhere on
+  the path; round 1 of review showed that a write before the wrapper, an early-return branch, a refusal that is logged
+  or swallowed, or a Request built anew all passed it, so the rule became one shape at one position. Round 2 found code
+  that still ran before the guard in that shape (the wrapper call's other arguments, an `else` on the 404, a later
+  parameter's default), each now refused. Names are matched and not modules, as elsewhere in the scan. The `simulator/`
+  prefix entry became the single file `simulator/[...path]/route.ts`, the one route whose guard (inside `simulatorApi`,
+  loaded with `import()`) the scan cannot see; a Simulator route of the app's own takes the guard like any mutation.
+- **Not covered.** Server Actions, where Next aborts one whose `Origin` names a host other than the request's, unless
+  `serverActions.allowedOrigins` lists it, and lets one with no `Origin` through with a warning
+  (`next/dist/server/app-render/action-handler.js`, Next 16.4.6); a browser sends `Origin` on a cross-origin POST. An
+  app route that must take a cross-site form post by design (an OAuth `form_post` callback) has no entry to claim (an
+  app's exemptions do not reach `mutationGuard`, `policyWithApp` in `packages/kit/src/authz/app-exemptions.ts`); it
+  would need a signature wrapper under `webhooks/`. A request with no `Sec-Fetch-Site` and a JSON body is let through,
+  which is what a machine caller sends and what no browser can send cross-origin without a preflight.
+- **Proofs.** `server-lib/cross-site.test.ts` (each header and content-type case), both apps' `respond.test.ts`
+  (through `withPortErrors`, the handler not run when refused), `server-lib/simulator-api.test.ts` (cross-site and
+  same-site refused), `authz/route-scan.test.ts` ("the cross-site guard": a pre-guard `withPortErrors`, a dropped or
+  voided answer, a dead branch, an uncalled closure, a look-alike, a factory, a barrel, a namespace import, a cycle, and
+  the policy's verdicts), and `authz/authorized-mutations.test.ts` (every fixture session mutation opens with it; each
+  machine entry backs an unguarded fixture mutation). Stripping the guard's two lines from the fixture's stand-in
+  `withPortErrors` turns 12 tests of `authorized-mutations.test.ts` red (the 11 fixture mutations that return it, and
+  the non-vacuity check), and from the starter's turns its `authz-mutations` check red, naming all four of its
+  mutating routes (`auth/dev-signin`, `auth/org`, `auth/signout`, `items`). These tests run under
+  `@vitest-environment node`: happy-dom's `Request` drops `Sec-*` headers, so under it the guard lets a cross-site
+  request through (without the directive, the starter's `respond.test.ts` has three cases red).
+
+## A production server requires `CLERK_AUTHORIZED_PARTIES` (2026-12-01, `fix/cross-site-mutations`)
+
+Added beside the cross-site guard (the entry above), by the maintainer's decision. The guard refuses what a browser sends
+from another origin and passes a request with no `Sec-Fetch-Site`, which is what a machine sends: that is how webhook
+senders and service callers keep working. So a page on a sibling origin that shares the app's Clerk instance, and can
+get the signed-in person's session token from Clerk's Frontend API, could replay that token from a machine of its own,
+as a cookie, with a JSON body, and the guard would pass it. What refuses it is Clerk's `azp` check, which
+`CLERK_AUTHORIZED_PARTIES` turns on (`packages/kit/src/adapters/real/clerk-authorized-parties.ts`): a token minted for
+another origin is signed out. Until now the setting was optional, with only a notice from `sssb check-real-env`.
+
+- **Required where a server serves a build.** `authorizedPartiesRequired(nodeEnv)` is `NODE_ENV === 'production'`, the
+  signal SSSB already uses to tell a build from `next dev` (`packages/kit/src/adapters/dev-server.ts`): every
+  `next build` serves under it, the deployed server and a local `next start` alike, and Next inlines it into the server's
+  bundle. `assertRealEnv` lists the variable as missing, under the `auth-dev` row, so `sssb check-real-env` run with the
+  server's environment and `NODE_ENV=production` says so, and `withClerk` refuses to load with it unset. What that
+  does, measured by the review in a probe app: a real-mode `next build` fails while it collects page data (the layouts load the adapter registry, which runs `assertRealEnv`), and a server built without it starts but answers every page and `/api` request with a 500 that names it in its log (`withAuthProxy` loads `withClerk` on the first request and
+  retries a failed load; Next's start-up preload swallows the registry's throw). Fail closed, and loud at the build,
+  but not a refusal to start: a boot-time check would need an `instrumentation.ts` in every app, which the starter does
+  not have, and is left for later. Under `next dev` and in the `dev:real` preflight (no `NODE_ENV` of a
+  build) it stays optional, and the notice now says a production build would refuse. A simulated build never reaches
+  either.
+    - Rejected: SssbApp's `production` prop as the signal. It is a property of the stack, not of the server, and a
+      staging deployment served on a sibling origin is as exposed as production.
+- **The required-env snapshot** (`packages/kit/release-snapshots/required-env.json`) is now derived under
+  `NODE_ENV=production` and lists the variable for both transports, with a `minor` changeset (Kind operator, Action
+  required).
+- **Proofs.** `adapters/real/index.test.ts`: unset under `NODE_ENV=production` is a `CutoverPendingError` naming
+  `CLERK_AUTHORIZED_PARTIES` and `auth-dev`; set, it passes; under `development` and `test` it passes, and the notice
+  says a production build refuses. `adapters/real/clerk-proxy.test.ts`: `withClerk` refuses to load with it unset under
+  `production`, passes it on when set, and loads without it under `development`.
