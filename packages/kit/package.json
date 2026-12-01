@@ -188,7 +188,7 @@
         "jose": "^6.2.13",
         "mailgun.js": "^14.1.1",
         "pg": "^8.23.1",
-        "posthog-node": "^5.56.4",
+        "posthog-node": "^6.2.0",
         "server-only": "^0.0.1",
         "valibot": "^1.5.0"
     },
