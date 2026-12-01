@@ -1,0 +1,203 @@
+import { createHmac } from 'node:crypto'
+import type { StoragePort } from '../ports/storage'
+
+/**
+ * The erasure log (safeinsights/sssb#101, ADR-0016 decision 7): one object in storage per finished erasure, written by
+ * the run as part of its finish (`runPersonalDataRequest`, ./personal-data.ts), and read by the replay after a backup
+ * restore (./personal-data-replay.ts) and by an operator showing a disputed agreement acceptance
+ * (`findErasedPseudonyms`).
+ *
+ * WHY OUTSIDE THE DATABASE. A restore rolls back everything in the database, a log kept there included, and brings the
+ * erased person back. Storage is not part of a database restore, so the log survives one and says who must be erased
+ * again.
+ *
+ * NOTHING IN THE CLEAR. An entry holds a keyed hash (HMAC-SHA256 under `ERASURE_LOG_KEY`) of the person's id and of
+ * each of their addresses, lower-cased, each scoped to the tenant; the evidence pseudonym their acceptances and audit
+ * rows were given; and the day it was written. An unkeyed hash would not do: an address is guessable, so anyone who can
+ * read the bucket could test a list of addresses against it. With the key, only the deployment can.
+ *
+ * THE KEY MUST OUTLIVE THE LOG. An entry written under one key is matched by nothing under another, so a lost or
+ * rotated key turns every earlier entry into one the replay can never act on. `SssbApp` keeps the secret it creates
+ * with the database's removal policy, and pins its logical id (`packages/cdk/release-snapshots/`, in SSSB's repository).
+ */
+
+/** Where every entry lives: `personal-data-log/<tenantId>/<requestId>.json`. */
+export const ERASURE_LOG_PREFIX = 'personal-data-log/'
+
+/** The shortest key accepted, in characters: a key shorter than a SHA-256 block's half is guessable in principle. */
+export const ERASURE_LOG_KEY_MIN_LENGTH = 32
+
+/** What writing and reading the log needs: the store, and the key, read when first needed. */
+export interface ErasureLogDeps {
+    storage: StoragePort
+    /** The log's HMAC key (`ERASURE_LOG_KEY`). Throws when it is not configured, so an erasure never ends unlogged. */
+    key: () => Promise<string>
+}
+
+/** One entry, as stored. */
+export interface ErasureLogEntry {
+    version: 1
+    tenantId: string
+    /** The erase request this entry records: the replay reopens it under this id. */
+    requestId: string
+    /** HMAC-SHA256 (hex) of `id:<tenantId>:<userId>`. */
+    user: string
+    /** HMAC-SHA256 (hex) of `email:<tenantId>:<address>` for each address, lower-cased, sorted. */
+    emails: string[]
+    /** The evidence pseudonym the person's acceptances and audit rows were given (`erased:<uuid>`). */
+    pseudonym: string
+    /** The day the erasure finished, `YYYY-MM-DD` (UTC). */
+    erasedOn: string
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const HEX_DIGEST = /^[0-9a-f]{64}$/
+const PSEUDONYM = /^erased:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/** Refuses a key that is missing or too short, naming the setting. */
+export function checkErasureLogKey(key: string | undefined | null): string {
+    if (typeof key !== 'string' || key.length < ERASURE_LOG_KEY_MIN_LENGTH) {
+        throw new Error(
+            `SSSB erasure log: ERASURE_LOG_KEY must be at least ${ERASURE_LOG_KEY_MIN_LENGTH} characters (cutover row erasure-log-key)`,
+        )
+    }
+    return key
+}
+
+function assertId(name: string, value: string): void {
+    if (!UUID.test(value)) throw new Error(`SSSB erasure log: ${name} must be a uuid`)
+}
+
+const hmac = (key: string, message: string): string => createHmac('sha256', key).update(message).digest('hex')
+
+/** The keyed hash of a person's id in a tenant. */
+export function hashErasedId(key: string, tenantId: string, userId: string): string {
+    return hmac(checkErasureLogKey(key), `id:${tenantId}:${userId}`)
+}
+
+/** The keyed hash of an address in a tenant, lower-cased first. */
+export function hashErasedAddress(key: string, tenantId: string, email: string): string {
+    return hmac(checkErasureLogKey(key), `email:${tenantId}:${email.toLowerCase()}`)
+}
+
+/** An entry's object key. */
+export function erasureLogObjectKey(tenantId: string, requestId: string): string {
+    assertId('tenantId', tenantId)
+    assertId('requestId', requestId)
+    return `${ERASURE_LOG_PREFIX}${tenantId}/${requestId}.json`
+}
+
+/**
+ * Writes the entry of a finished erasure. Idempotent: a retry of the finish writes the same object again (its day
+ * aside). Throws when the key is not configured or the store refuses, and the run then does not finish.
+ */
+export async function writeErasureLogEntry(
+    log: ErasureLogDeps,
+    input: {
+        tenantId: string
+        requestId: string
+        userId: string
+        emails: readonly string[]
+        pseudonym: string
+        now: Date
+    },
+): Promise<ErasureLogEntry> {
+    if (!PSEUDONYM.test(input.pseudonym)) throw new Error('SSSB erasure log: the pseudonym is not a replacement')
+    const key = checkErasureLogKey(await log.key())
+    const entry: ErasureLogEntry = {
+        version: 1,
+        tenantId: input.tenantId,
+        requestId: input.requestId,
+        user: hashErasedId(key, input.tenantId, input.userId),
+        emails: [...new Set(input.emails.map((email) => hashErasedAddress(key, input.tenantId, email)))].sort(),
+        pseudonym: input.pseudonym,
+        erasedOn: input.now.toISOString().slice(0, 10),
+    }
+    await log.storage.put(
+        erasureLogObjectKey(input.tenantId, input.requestId),
+        JSON.stringify(entry),
+        'application/json',
+    )
+    return entry
+}
+
+/**
+ * The entry at `objectKey`, or null when there is none or it is not one this module wrote for that key's tenant and
+ * request (a malformed object is never acted on: the replay erases nobody on its say-so).
+ */
+export async function readErasureLogEntry(storage: StoragePort, objectKey: string): Promise<ErasureLogEntry | null> {
+    const parsed = parseObjectKey(objectKey)
+    if (!parsed) return null
+    const object = await storage.get(objectKey)
+    if (!object) return null
+    let value: unknown
+    try {
+        value = JSON.parse(new TextDecoder().decode(object.body))
+    } catch {
+        return null
+    }
+    if (typeof value !== 'object' || value === null) return null
+    const v = value as Record<string, unknown>
+    const ok =
+        v['version'] === 1 &&
+        v['tenantId'] === parsed.tenantId &&
+        v['requestId'] === parsed.requestId &&
+        typeof v['user'] === 'string' &&
+        HEX_DIGEST.test(v['user']) &&
+        Array.isArray(v['emails']) &&
+        v['emails'].every((e) => typeof e === 'string' && HEX_DIGEST.test(e)) &&
+        typeof v['pseudonym'] === 'string' &&
+        PSEUDONYM.test(v['pseudonym']) &&
+        typeof v['erasedOn'] === 'string' &&
+        DAY.test(v['erasedOn'])
+    if (!ok) return null
+    return {
+        version: 1,
+        tenantId: parsed.tenantId,
+        requestId: parsed.requestId,
+        user: v['user'] as string,
+        emails: [...(v['emails'] as string[])],
+        pseudonym: v['pseudonym'] as string,
+        erasedOn: v['erasedOn'] as string,
+    }
+}
+
+/** The tenant and request an object key names, or null when it is not an entry's key. */
+export function parseObjectKey(objectKey: string): { tenantId: string; requestId: string } | null {
+    if (!objectKey.startsWith(ERASURE_LOG_PREFIX) || !objectKey.endsWith('.json')) return null
+    const parts = objectKey.slice(ERASURE_LOG_PREFIX.length, -'.json'.length).split('/')
+    if (parts.length !== 2) return null
+    const [tenantId, requestId] = parts as [string, string]
+    return UUID.test(tenantId) && UUID.test(requestId) ? { tenantId, requestId } : null
+}
+
+/** The request ids of a tenant's entries, read from their keys alone (no object is fetched). */
+export async function listErasureLog(storage: StoragePort, tenantId: string): Promise<string[]> {
+    assertId('tenantId', tenantId)
+    const keys = await storage.list(`${ERASURE_LOG_PREFIX}${tenantId}/`)
+    return keys.flatMap((key) => {
+        const parsed = parseObjectKey(key)
+        return parsed && parsed.tenantId === tenantId ? [parsed.requestId] : []
+    })
+}
+
+/**
+ * The pseudonyms of every logged erasure in the tenant of a person who held `email`: what an operator uses to show a
+ * disputed agreement acceptance (decision 7). The person gives the address; the acceptance rows kept under each
+ * pseudonym returned are theirs (`agreement_acceptances.user_id`, `audit_events.actor_user_id`). Empty when nobody
+ * with that address was erased in the tenant. Reads every entry of the tenant: an operator's lookup, not a request's.
+ *
+ * It authorizes nothing: the route that calls it authorizes its operator first (`manageAll`), as every personal-data
+ * helper leaves to its caller.
+ */
+export async function findErasedPseudonyms(log: ErasureLogDeps, tenantId: string, email: string): Promise<string[]> {
+    const key = checkErasureLogKey(await log.key())
+    const wanted = hashErasedAddress(key, tenantId, email.trim())
+    const found = new Set<string>()
+    for (const requestId of await listErasureLog(log.storage, tenantId)) {
+        const entry = await readErasureLogEntry(log.storage, erasureLogObjectKey(tenantId, requestId))
+        if (entry?.emails.includes(wanted)) found.add(entry.pseudonym)
+    }
+    return [...found].sort()
+}

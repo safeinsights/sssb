@@ -201,6 +201,7 @@ function deps(inventory: AppPersonalData = personalData, storage: StoragePort | 
         db: port,
         auth: auth.auth,
         storage,
+        erasureLog: null,
         inventory,
         notify: { db: port, email: { send: async () => undefined }, sms: async () => undefined },
     }
@@ -1387,7 +1388,7 @@ describe('the start of an erasure is announced and recorded', () => {
     it('a caller that leaves out notify is refused before the hold is marked announced', async () => {
         const { db: given, auth: provider, storage, inventory } = deps()
         // @ts-expect-error `notify` is required: null says nobody is told, on purpose (a test, the conformance check).
-        const forgot: PersonalDataDeps = { db: given, auth: provider, storage, inventory }
+        const forgot: PersonalDataDeps = { db: given, auth: provider, storage, inventory, erasureLog: null }
         await expect(
             requestErasure(forgot, {
                 tenantId: harbor,

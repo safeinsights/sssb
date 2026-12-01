@@ -98,6 +98,14 @@ export const RETRIES_WINDOW_MS = 10_000
 export const DELIVERIES_WINDOW_MS = 16_000
 /** How long after the tick's start the personal-data drain may start a request's run (safeinsights/sssb#101). */
 export const PERSONAL_DATA_WINDOW_MS = 18_000
+/**
+ * How long after the tick's start the replay after a backup restore may replay an erasure-log entry
+ * (`runErasureReplay`, ../server-lib/personal-data-replay.ts): it runs after the personal-data drain, in what that drain
+ * leaves until 20 seconds. Replaying an entry starts no erasure (the drain's next run does that): it reads one object,
+ * makes a few queries and, once per tenant per tick, reads the tenant's distinct person values, which leaves the rest of
+ * the server's 30 seconds for them and the response.
+ */
+export const ERASURE_REPLAY_WINDOW_MS = 20_000
 
 /**
  * The share of a bounded drain's window, from the moment it starts to its deadline, in which it may list tenants: half.

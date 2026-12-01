@@ -245,6 +245,11 @@ export async function openPersonalDataRequest(
     db: DbPort,
     tenantId: string,
     input: {
+        /**
+         * The request's id: the database's own unless given. Only the replay after a backup restore gives one, reopening
+         * the request a log entry names under that entry's id (`@sssb/kit/server-lib/personal-data`'s replay).
+         */
+        id?: string | undefined
         kind: PersonalDataRequestKind
         subjectUserId: string
         subjectEmails: readonly string[]
@@ -255,7 +260,7 @@ export async function openPersonalDataRequest(
         createdAt?: Date | undefined
     } & PersonalDataRequestFields,
 ): Promise<{ request: PersonalDataRequest; created: boolean }> {
-    const { kind, subjectUserId, subjectEmails, requestedBy, state = 'requested', createdAt, ...fields } = input
+    const { id, kind, subjectUserId, subjectEmails, requestedBy, state = 'requested', createdAt, ...fields } = input
     if (!(OPEN_PERSONAL_DATA_REQUEST_STATES as readonly string[]).includes(state)) {
         throw new Error(`SSSB personal data: a request cannot open as \`${state}\``)
     }
@@ -266,6 +271,7 @@ export async function openPersonalDataRequest(
             trx
                 .insertInto('personal_data_requests')
                 .values({
+                    ...(id !== undefined && { id }),
                     tenant_id: tenantId,
                     kind,
                     state,

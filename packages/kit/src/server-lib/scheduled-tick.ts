@@ -1,8 +1,9 @@
 import { worldNow } from '../adapters/fake/clock'
-import { auth, db, isSimulated, jobs, storageInUse } from '../adapters/index'
+import { auth, db, erasureLog, isSimulated, jobs, storageInUse } from '../adapters/index'
 import {
     DEFAULT_DRAIN_MAX_ITEMS,
     DELIVERIES_WINDOW_MS,
+    ERASURE_REPLAY_WINDOW_MS,
     PERSONAL_DATA_WINDOW_MS,
     RETRIES_WINDOW_MS,
     SCHEDULES_WINDOW_MS,
@@ -14,6 +15,7 @@ import { runDuePersonalDataRequests } from '../db/personal-data-drain'
 import { runDueSchedules } from '../db/schedules'
 import { runDueDeliveries } from '../db/webhooks'
 import { runPersonalDataRequest } from './personal-data'
+import { type ErasureReplayResult, runErasureReplay } from './personal-data-replay'
 import { dispatchWebhook } from './webhook-dispatch'
 
 /**
@@ -63,6 +65,11 @@ export interface ScheduledTickResult {
     deliveries: Awaited<ReturnType<typeof runDueDeliveries>>
     /** What the personal-data drain did, and left (`runDuePersonalDataRequests`'s own result). */
     personalData: Awaited<ReturnType<typeof runDuePersonalDataRequests>>
+    /**
+     * What the replay after a backup restore did, and left (`runErasureReplay`, ./personal-data-replay.ts); null where
+     * no erasure log is kept (storage `none`).
+     */
+    erasureReplay: ErasureReplayResult | null
 }
 
 /**
@@ -90,6 +97,10 @@ export interface TickBudget {
     maxPersonalData?: number
     /** Milliseconds from the tick's start after which no personal-data request is run; optional, as `maxSweep`. */
     personalDataWindowMs?: number
+    /** The most erasure-log entries one tick replays (safeinsights/sssb#101); optional, as `maxSweep`. */
+    maxErasureReplay?: number
+    /** Milliseconds from the tick's start after which no erasure-log entry is replayed; optional, as `maxSweep`. */
+    erasureReplayWindowMs?: number
 }
 
 const DEFAULT_TICK_BUDGET: Required<TickBudget> = {
@@ -103,6 +114,8 @@ const DEFAULT_TICK_BUDGET: Required<TickBudget> = {
     deliveriesWindowMs: DELIVERIES_WINDOW_MS,
     maxPersonalData: DEFAULT_DRAIN_MAX_ITEMS,
     personalDataWindowMs: PERSONAL_DATA_WINDOW_MS,
+    maxErasureReplay: DEFAULT_DRAIN_MAX_ITEMS,
+    erasureReplayWindowMs: ERASURE_REPLAY_WINDOW_MS,
 }
 
 /**
@@ -134,6 +147,8 @@ export async function runScheduledTick(
         deliveriesWindowMs: given.deliveriesWindowMs ?? DEFAULT_TICK_BUDGET.deliveriesWindowMs,
         maxPersonalData: given.maxPersonalData ?? DEFAULT_TICK_BUDGET.maxPersonalData,
         personalDataWindowMs: given.personalDataWindowMs ?? DEFAULT_TICK_BUDGET.personalDataWindowMs,
+        maxErasureReplay: given.maxErasureReplay ?? DEFAULT_TICK_BUDGET.maxErasureReplay,
+        erasureReplayWindowMs: given.erasureReplayWindowMs ?? DEFAULT_TICK_BUDGET.erasureReplayWindowMs,
     }
     const now = isSimulated ? worldNow() : new Date()
     // A runner that can lose a job (JOBS_RUNNER=in-process mid-run, or codebuild, whose build can end unreported) fails
@@ -190,7 +205,12 @@ export async function runScheduledTick(
                 tenantId,
                 requestId,
                 // The fan-out's dependencies are built only for a hold whose announcement never went out.
-                { auth, storage: storageInUse, notify: async () => (await import('./notify-deps')).makeNotifyDeps() },
+                {
+                    auth,
+                    storage: storageInUse,
+                    erasureLog,
+                    notify: async () => (await import('./notify-deps')).makeNotifyDeps(),
+                },
                 now,
             )
             return run.outcome === 'failed' ? 'failed' : 'ran'
@@ -202,7 +222,21 @@ export async function runScheduledTick(
             ...(options.random && { random: options.random }),
         },
     )
-    return { spawned, failed, deferred, stoppedBy, retries, deliveries, personalData }
+    // Then the replay after a backup restore: the requests it reopens are due at once, for the next tick's drain.
+    const erasureReplay = erasureLog
+        ? await runErasureReplay(
+              db,
+              now,
+              { erasureLog },
+              {
+                  maxItems: budget.maxErasureReplay,
+                  deadline: startedAt + budget.erasureReplayWindowMs,
+                  clock,
+                  ...(options.random && { random: options.random }),
+              },
+          )
+        : null
+    return { spawned, failed, deferred, stoppedBy, retries, deliveries, personalData, erasureReplay }
 }
 
 /**

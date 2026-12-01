@@ -7,6 +7,7 @@ import type { EmailPort } from '../ports/email'
 import type { JobsPort } from '../ports/jobs'
 import type { LlmPort } from '../ports/llm'
 import type { StoragePort } from '../ports/storage'
+import type { ErasureLogDeps } from '../server-lib/erasure-log'
 import { simulatedDevServer } from './dev-server'
 import { fakeAnalytics } from './fake/analytics'
 import { simulatedAuth } from './fake/simulated-auth'
@@ -15,6 +16,7 @@ import { fakeEmail } from './fake/email'
 import { fakeJobs } from './fake/jobs'
 import { fakeLlm } from './fake/llm'
 import { fakeStorage } from './fake/storage'
+import { devErasureLogKey } from './fake/erasure-log-key'
 import { lazyJobs } from './lazy-jobs'
 import { failLostJob } from './fail-lost-job'
 import { appMode, isSimulated } from './run-mode'
@@ -124,6 +126,19 @@ export const storage: StoragePort = real?.storage ?? fakeStorage
  * code that must tell "no storage" from a store that failed, such as a personal-data hook (`@sssb/kit/core/personal-data`).
  */
 export const storageInUse: StoragePort | null = real ? (real.storageInUse ? real.storage : null) : fakeStorage
+/**
+ * The erasure log (`@sssb/kit/server-lib/personal-data`, ADR-0016 decision 7): the store an erasure's finish writes its
+ * entry to and the tick's replay reads, and the key both hash with (`ERASURE_LOG_KEY` in a deployment, a per-checkout
+ * key under `.data/` in a simulated world). Null exactly where the app declared storage `none`: no log is kept, and
+ * an erasure is not replayed after a restore (the server says so at boot, `sssb doctor` reports it).
+ */
+export const erasureLog: ErasureLogDeps | null =
+    storageInUse === null ? null : { storage: storageInUse, key: real ? real.erasureLogKey : devErasureLogKey }
+if (real && storageInUse === null) {
+    console.warn(
+        'SSSB: storage is `none`, so no erasure log is kept: an erasure is not replayed after a database restore (ADR-0016)',
+    )
+}
 export const llm: LlmPort = real?.llm ?? fakeLlm
 export const email: EmailPort = real?.email ?? fakeEmail
 export const analytics: AnalyticsPort = real?.analytics ?? fakeAnalytics

@@ -23,6 +23,7 @@ import type { AuthPort, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
+import { type ErasureLogDeps, writeErasureLogEntry } from './erasure-log'
 // TYPE-ONLY (erased): the fan-out itself is loaded when a hold is announced to someone (`notifyHold`), so this module
 // loads without the server's adapter registry, which `./notify` reaches (through `./defer`) and which refuses to load
 // outside a server: the conformance suite's `personal-data` check runs the service in every app's unit tests.
@@ -82,6 +83,13 @@ export interface PersonalDataRunDeps {
      * notices out by forgetting them: `null` says nobody is notified, and is for a test and the conformance check only.
      */
     notify: NotifyDeps | (() => Promise<NotifyDeps>) | null
+    /**
+     * The erasure log (./erasure-log.ts): the store and the key the run's finish writes the person's entry with, which
+     * the replay reads after a backup restore (ADR-0016 decision 7). `erasureLog` from `@sssb/kit/adapters` gives it,
+     * null exactly where the app declared storage `none`. Required, so no caller ends an erasure unlogged by forgetting
+     * it: `null` keeps no log, for a deployment with no storage, a test and the conformance check.
+     */
+    erasureLog: ErasureLogDeps | null
 }
 
 /** What a request function needs. */
@@ -106,6 +114,7 @@ const VERB = {
     resumed: 'personal-data.erasure-resumed',
     erased: 'personal-data.erased',
     cancelled: 'personal-data.erasure-cancelled',
+    replayed: 'personal-data.erasure-replayed',
 } as const
 
 /** A code the request table accepts (`pause_reason`, `last_error`). */
@@ -719,6 +728,7 @@ type StepCode =
     | 'step-4.hook'
     | 'step-5.framework'
     | 'step-6.account'
+    | 'log'
     | 'finish'
 
 /**
@@ -831,6 +841,9 @@ export async function runPersonalDataRequest(
         // Checked at run time too: a caller outside the type checker that leaves `storage` out must not have the app's
         // hooks told there is no storage, and leave the person's files behind.
         if (deps.storage === undefined) throw new Error('SSSB personal data: `storage` is required (null: none)')
+        if (deps.erasureLog === undefined) {
+            throw new Error('SSSB personal data: `erasureLog` is required (null: no log)')
+        }
         step = 'announce'
         if (request.state === 'held' && !(await recorded(db, tenantId, requestId, VERB.held))) {
             if (inGrace(holdStart(request, inventory), now)) {
@@ -922,6 +935,14 @@ export async function runPersonalDataRequest(
             return settling ? { outcome: 'settling' } : { outcome: 'skipped', state: request.state }
         }
 
+        // The log entry the replay acts on after a backup restore, written only now that the erasure is certain to end:
+        // an entry for one that never finished would have the replay erase someone who was never erased. A write that
+        // fails leaves the request settling, to be retried; the move to `done` comes after it.
+        step = 'log'
+        if (deps.erasureLog) {
+            await writeErasureLogEntry(deps.erasureLog, { tenantId, requestId, userId, emails, pseudonym, now })
+        }
+
         step = 'finish'
         // Recorded before the move: a move that then fails runs the settle pass again and records it twice, which is
         // better than a done erasure with no event. Recorded as the request still names its subject (`auditActor`).
@@ -944,3 +965,21 @@ export async function runPersonalDataRequest(
         return { outcome: 'failed', state: request.state, code: step }
     }
 }
+
+/**
+ * Records an event of the replay after a backup restore (./personal-data-replay.ts) on a request it opened or moved on:
+ * `-requested` for one it opened, `-replayed` for one it found already there in a state before its erasure finished. The
+ * actor is the request's starter, as for the tick's events (`auditActor`); the org that of its `-requested` event, else
+ * the operator org or the tenant's first.
+ */
+export async function recordReplayEvent(
+    db: DbPort,
+    tenantId: string,
+    request: PersonalDataRequest,
+    event: 'requested' | 'replayed',
+    detail: Record<string, string | number | boolean>,
+): Promise<void> {
+    await audit(db, tenantId, request, VERB[event], null, { detail })
+}
+
+export { type ErasureLogDeps, findErasedPseudonyms } from './erasure-log'

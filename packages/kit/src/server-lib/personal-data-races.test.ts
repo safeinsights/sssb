@@ -140,7 +140,7 @@ describe('a run whose lease ran out', () => {
         }
         await expect(
             requestErasure(
-                { db: port, auth: failing, inventory: inv, notify: notify(), storage: null },
+                { db: port, auth: failing, inventory: inv, notify: notify(), storage: null, erasureLog: null },
                 {
                     tenantId: harbor,
                     orgId: orgs['steward']!,
@@ -168,7 +168,7 @@ describe('a run whose lease ran out', () => {
             port,
             harbor,
             id,
-            { auth: stalled, inventory: inv, notify: notify(), storage: null },
+            { auth: stalled, inventory: inv, notify: notify(), storage: null, erasureLog: null },
             at(7 * DAY + 1_000),
         )
         await new Promise((resolve) => setTimeout(resolve, 100))
@@ -178,7 +178,7 @@ describe('a run whose lease ran out', () => {
                 port,
                 harbor,
                 id,
-                { auth: w.auth, inventory: inv, notify: notify(), storage: null },
+                { auth: w.auth, inventory: inv, notify: notify(), storage: null, erasureLog: null },
                 tB,
             ),
         ).toEqual({ outcome: 'announced' })
@@ -195,7 +195,7 @@ describe('a run whose lease ran out', () => {
                 port,
                 harbor,
                 id,
-                { auth: w.auth, inventory: inv, notify: notify(), storage: null },
+                { auth: w.auth, inventory: inv, notify: notify(), storage: null, erasureLog: null },
                 new Date(Date.parse(afterB.holdUntil!) - 1_000),
             ),
         ).toMatchObject({ outcome: 'skipped' })
@@ -212,7 +212,7 @@ describe('a run whose lease ran out', () => {
         }
         await expect(
             requestErasure(
-                { db: port, auth: failing, inventory: inv, notify: notify(), storage: null },
+                { db: port, auth: failing, inventory: inv, notify: notify(), storage: null, erasureLog: null },
                 {
                     tenantId: harbor,
                     orgId: orgs['steward']!,
@@ -232,7 +232,7 @@ describe('a run whose lease ran out', () => {
             port,
             harbor,
             id,
-            { auth: w.auth, inventory: inv, notify: notify(), storage: null },
+            { auth: w.auth, inventory: inv, notify: notify(), storage: null, erasureLog: null },
             tRun,
         )
         auditFault.failAt = new Set()
@@ -247,7 +247,7 @@ describe('a start whose -requested write failed', () => {
     it('an operator start retried and then cancelled still records -requested before -cancelled', async () => {
         const w = world()
         const inv = inventory({ holdDays: 7, notifyDuringHold: 'team-admins' })
-        const deps = { db: port, auth: w.auth, inventory: inv, notify: notify(), storage: null }
+        const deps = { db: port, auth: w.auth, inventory: inv, notify: notify(), storage: null, erasureLog: null }
         const input = {
             tenantId: harbor,
             orgId: orgs['steward']!,
@@ -271,7 +271,7 @@ describe('a start whose -requested write failed', () => {
     it("the person's own pending request cancelled by them still records -requested", async () => {
         const w = world()
         const inv = inventory({ selfErase: 'request', holdDays: 7, notifyDuringHold: 'team-admins' })
-        const deps = { db: port, auth: w.auth, inventory: inv, notify: notify(), storage: null }
+        const deps = { db: port, auth: w.auth, inventory: inv, notify: notify(), storage: null, erasureLog: null }
         const me = { userId: w.id, credential: { kind: 'session' as const, id: null } }
         const input = { tenantId: harbor, orgId: orgs['depot']!, by: 'self' as const, subjectUserId: w.id, actor: me }
         auditFault.calls = 0
