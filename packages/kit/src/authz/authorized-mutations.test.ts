@@ -38,7 +38,7 @@ import { type ScanRoot, exemptionFor, isReadVerb, judge, scanRoutes } from './ro
  * THIS file scans the framework's own reference tree, `packages/kit/test-fixture/api` (resolved
  * package-relative so it is found wherever the suite runs): one thin, never-served file per invariant the
  * scan asserts. "Is this exemption still real?" is a question about that tree, not about whichever apps
- * happen to be checked out: an adopter who ships no assistant route has not made the "stateless LLM call"
+ * happen to be checked out: an adopter who ships no analytics beacon has not made the "telemetry beacon"
  * exemption a lie, they have merely stopped using it — and it is the only reading that survives
  * deleting the showcase. An app's OWN exemptions are measured against the app's tree instead
  * (./app-exemptions.ts).
@@ -87,7 +87,8 @@ describe('every API route handler is authorized', () => {
         // Named explicitly so a rename inside the fixture cannot quietly retire an invariant: an
         // authorized product mutation and read, a read that reads nothing (the liveness probe), a file whose two verbs are judged separately (one through a same-file
         // helper), a framework membership mutation, a MACHINE mutation (a service caller, authorized with its
-        // machine actor rather than exempted), and one route per gated prefix. The exemption-staleness cases
+        // machine actor rather than exempted), a model-calling read that authorizes (no longer exempted,
+        // safeinsights/sssb#362), and one route per gated prefix. The exemption-staleness cases
         // below cover the EXEMPT_FILES half.
         for (const rel of [
             'dockets/route.ts',
@@ -99,6 +100,7 @@ describe('every API route handler is authorized', () => {
             'simulator/reset/route.ts',
             'simulator/world/route.ts',
             'health/route.ts',
+            'assistant/route.ts',
         ]) {
             expect([...fixtureRels], rel).toContain(rel)
         }
@@ -110,6 +112,9 @@ describe('every API route handler is authorized', () => {
         expect(verbsOf('dockets/route.ts')).toEqual(['GET', 'POST'])
         expect(verbsOf('service/jobs/route.ts')).toEqual(['GET', 'POST'])
         expect(verbsOf('simulator/world/route.ts')).toEqual(['GET'])
+        expect(fixture.find((route) => route.rel === 'assistant/route.ts')?.handlers[0]?.facts?.reachesAuthorize).toBe(
+            true,
+        )
     })
 
     it('each fixture read passes for the reason it stands for, not by reading nothing', () => {
@@ -385,6 +390,37 @@ describe('the shapes the text-matching scan passed now fail', () => {
                 `${AUTHORIZE}import { listDockets } from '@/domain/dockets'\ndeclare const user: never\n` +
                 `export async function GET() { authorize(user, 'depot', 'read', { type: 'Docket', orgId: 'depot' }); return Response.json(await listDockets()) }\n` +
                 'export function HEAD() { return new Response(null, { headers: { date: new Date().toUTCString() } }) }\n',
+            fails: [],
+        },
+        // safeinsights/sssb#362: the framework exempted every `assistant/route.ts` that called the LLM port, so each of
+        // these model-calling reads of the org's rows passed with no authorize(...).
+        {
+            name: 'an assistant route that hands the org its rows through the model, with no authorize',
+            rel: 'assistant/route.ts',
+            src:
+                "import { auth, db, llm } from '@sssb/kit/adapters/index'\nimport { listDockets } from '@/domain/dockets'\n" +
+                'async function answer() {\n' +
+                '    const user = await auth.requireUser()\n' +
+                '    const dockets = await listDockets(db, user.orgSlug)\n' +
+                "    const { text } = await llm.complete({ purpose: 'ask', messages: [{ role: 'user', content: JSON.stringify(dockets) }] })\n" +
+                '    return Response.json({ text, dockets })\n' +
+                '}\n' +
+                'export async function GET() { return answer() }\n' +
+                'export async function POST() { return answer() }\n',
+            fails: ['GET', 'POST'],
+        },
+        {
+            name: 'the same assistant route, authorizing the read, passes',
+            rel: 'assistant/route.ts',
+            src:
+                `${AUTHORIZE}import { auth, db, llm } from '@sssb/kit/adapters/index'\nimport { listDockets } from '@/domain/dockets'\n` +
+                'export async function POST() {\n' +
+                '    const user = await auth.requireUser()\n' +
+                "    authorize(user, user.orgSlug, 'read', { type: 'Docket', orgId: user.orgSlug })\n" +
+                '    const dockets = await listDockets(db, user.orgSlug)\n' +
+                "    const { text } = await llm.complete({ purpose: 'ask', messages: [{ role: 'user', content: JSON.stringify(dockets) }] })\n" +
+                '    return Response.json({ text })\n' +
+                '}\n',
             fails: [],
         },
         {

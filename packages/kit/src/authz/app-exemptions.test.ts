@@ -50,6 +50,24 @@ describe('scanApp', () => {
         expect(scan.failures[1]).toMatch(/^acme: open\/route\.ts POST exports a mutating handler/)
     })
 
+    it('fails an api/assistant/route.ts that reads the org through the model without authorize (#362)', async () => {
+        const scan = await scanApp(
+            app({
+                'api/assistant/route.ts':
+                    "import { auth, db, llm } from '@sssb/kit/adapters/index'\nimport { listDockets } from '@/domain/dockets'\n" +
+                    'export async function POST() {\n' +
+                    '    const user = await auth.requireUser()\n' +
+                    '    const dockets = await listDockets(db, user.orgSlug)\n' +
+                    "    const { text } = await llm.complete({ purpose: 'ask', messages: [{ role: 'user', content: JSON.stringify(dockets) }] })\n" +
+                    '    return Response.json({ text })\n' +
+                    '}\n',
+            }),
+        )
+        expect(scan.failures).toEqual([
+            expect.stringMatching(/^acme: assistant\/route\.ts POST exports a mutating handler that does not reach/),
+        ])
+    })
+
     it('finds nothing in an app without src/app (the check fails that by its walk guard)', async () => {
         const scan = await scanApp(path.join(makeTestTmpDir('authz-app-'), 'acme'))
         expect(scan.routes).toEqual([])
