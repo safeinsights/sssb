@@ -252,6 +252,46 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
         expect(mailgunSenderVerdict(data)).toBeNull()
     })
 
+    // Each case below is refused by the one rule it names, every other rule satisfied: one result per signature, the
+    // passing domain a signature's d=, Mailgun's Received first.
+    test('refuses a header holding a quote, even when every other rule holds', () => {
+        expect(verdictOf('mxa.mailgun.org; dkim=pass header.d=example.test x="y"')).toBeNull()
+        expect(verdictOf('mxa.mailgun.org; dkim=pass header.d=example.test x=y')).toEqual({
+            dkimPass: ['example.test'],
+        })
+    })
+
+    test('finds the Mailgun host only after by in the first Received line', () => {
+        const received = (value: string) =>
+            mailgunSenderVerdict(form([['Authentication-Results', MAILGUN_AR], ['Received', value], FROM, SIGNATURE]))
+        expect(received('from mxa.mailgun.org by mx.other.test')).toBeNull()
+        expect(received('from mail.example.test by mxa.mailgun.org with SMTP')).toEqual({ dkimPass: ['example.test'] })
+    })
+
+    test.each(['Cc', 'Date', 'Message-ID', 'Reply-To', 'Content-Type', 'Content-Transfer-Encoding', 'MIME-Version'])(
+        'is no verdict with %s twice',
+        (name) => {
+            const once = [['Authentication-Results', MAILGUN_AR], RECEIVED, [name, 'a'], FROM, SIGNATURE]
+            expect(mailgunSenderVerdict(form(once))).toEqual({ dkimPass: ['example.test'] })
+            expect(mailgunSenderVerdict(form([...once, [name, 'b']]))).toBeNull()
+        },
+    )
+
+    test('reads DKIM tag names as written: an upper-case D= or L= is another tag', () => {
+        const signature: [string, string] = ['DKIM-Signature', 'v=1; d=example.test; D=evil.test; L=5; s=s1; b=abc']
+        expect(mailgunSenderVerdict(form([['Authentication-Results', MAILGUN_AR], RECEIVED, FROM, signature]))).toEqual(
+            {
+                dkimPass: ['example.test'],
+            },
+        )
+    })
+
+    test('counts a pass only when dkim=pass opens the result', () => {
+        expect(verdictOf('mxa.mailgun.org; dkim=fail header.d=other.test dkim=pass header.d=example.test')).toEqual({
+            dkimPass: [],
+        })
+    })
+
     test('is no verdict when the form carries two message-headers or two from fields', () => {
         const headers = [['Authentication-Results', MAILGUN_AR], RECEIVED, FROM, SIGNATURE]
         expect(mailgunSenderVerdict(form(headers, { 'message-headers': JSON.stringify(headers) }))).toBeNull()

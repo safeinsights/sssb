@@ -9381,9 +9381,10 @@ message, and the `From` header fallback is covered by no SPF check at all. A for
   `message-headers` fields, a second `Subject` or `To`, a signature with `l=`, a pass whose domain signs nothing, a
   signature Mailgun wrote no result for, a forged signature header with a space in its name, and a value with a
   backslash, a no-break space, an unbalanced comment, a stray `)`, more than 4096 characters, or a pass with no
-  `header.d` or two, each refused. The reviewers' quoted smuggling cases are refused too, but by the count and `d=`
-  rules as well, so none of them pins the refusal of a `"` alone; nor does any test pin a Mailgun host anywhere but
-  after `by`, a repeated `Cc`, `Date`, `Message-ID`, `Reply-To` or content header, or case-sensitive DKIM tag names.
+  `header.d` or two, each refused. The reviewers' quoted smuggling cases are refused by the count and `d=` rules as
+  well, so a case of its own pins the refusal of a `"` alone, with every other rule satisfied; so do cases for a Mailgun
+  host that is not after `by`, each other repeated header (`Cc`, `Date`, `Message-ID`, `Reply-To`, the content
+  headers), DKIM tag names read as written (`D=`, `L=`), and a `dkim=pass` that does not open its result.
   `inbound-email/intake.test.ts`: a seed admin's address with no verdict, a failing one, another domain's or a
   subdomain's signature, and a two-address `From`, each filed unmatched as not authenticated with no docket; the
   handler sees `fromEmail` null and the claimed address apart; an authenticated stranger is declined by the membership
