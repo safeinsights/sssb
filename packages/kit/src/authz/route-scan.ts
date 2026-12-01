@@ -1677,6 +1677,9 @@ class Reach {
      * actor the handler resolved, else why not (`actorRefusal`). Set for the call's walk, then restored.
      */
     private readonly bound = new Map<ts.ParameterDeclaration, string | undefined>()
+    /** How deep `actorRefusal` is, and how many steps the actor being judged has taken (ACTOR_DEPTH, ACTOR_STEPS). */
+    private depth = 0
+    private steps = 0
     /** Functions of this file whose `return`s are being judged as an actor (`resolverRefusal`): their locals are in scope. */
     private readonly resolving = new Set<ts.Node>()
 
@@ -1985,6 +1988,7 @@ class Reach {
         fn: ts.FunctionLikeDeclaration,
         args: ts.NodeArray<ts.Expression> | undefined | 'handed',
         walk: () => void,
+        seen?: Set<ts.Node>,
     ): void {
         const verdicts: Array<[ts.ParameterDeclaration, string | undefined]> = []
         let spread = false
@@ -2000,7 +2004,7 @@ class Reach {
                         ? 'it is a rest parameter'
                         : argument === undefined
                           ? 'its call hands it nothing'
-                          : this.actorRefusal(argument, new Set())
+                          : this.actorRefusal(argument, new Set(seen))
             verdicts.push([parameter, why])
         })
         const saved = verdicts.map(([parameter]): [ts.ParameterDeclaration, boolean, string | undefined] => [
@@ -2034,6 +2038,21 @@ class Reach {
      * header's "WHOSE ACTOR". `seen` stops a binding defined in terms of itself.
      */
     private actorRefusal(expression: ts.Expression, seen: Set<ts.Node>): string | undefined {
+        // A budget per actor judged, so no shape of the file can run the scan out of stack or time: past it, the
+        // actor is refused, as anything the scan cannot follow is.
+        if (this.depth === 0) this.steps = 0
+        if (++this.steps > ACTOR_STEPS || this.depth >= ACTOR_DEPTH) {
+            return `\`${this.snippet(expression)}\` is bound through more steps than the scan follows`
+        }
+        this.depth++
+        try {
+            return this.traceActor(expression, seen)
+        } finally {
+            this.depth--
+        }
+    }
+
+    private traceActor(expression: ts.Expression, seen: Set<ts.Node>): string | undefined {
         let e = unwrap(expression)
         while (ts.isAwaitExpression(e)) e = unwrap(e.expression)
         if (ts.isIdentifier(e)) return this.bindingRefusal(e, seen)
@@ -2072,11 +2091,15 @@ class Reach {
         if (decl === undefined) return `${name} is not declared in this file or imported (a global, say)`
         // A module's binding: bound when the module loads, never from a request.
         if (isImportBinding(decl)) return undefined
-        const parameter = parameterOf(decl)
-        if (parameter !== undefined) return this.parameterRefusal(parameter, name, decl)
-        const owner = enclosingFunction(decl)
         const symbol = this.src.checker.getSymbolAtLocation(id)
         const reassigned = symbol !== undefined && this.src.reassigned.has(symbol)
+        const parameter = parameterOf(decl)
+        if (parameter !== undefined) {
+            return reassigned
+                ? `${name} is a parameter the function assigns, so it no longer holds what it was handed`
+                : this.parameterRefusal(parameter, name, decl)
+        }
+        const owner = enclosingFunction(decl)
         if (owner === undefined) {
             // Module scope, or an ambient `declare`: bound once, when the module loads, unless the file assigns it.
             return reassigned
@@ -2225,37 +2248,42 @@ class Reach {
         if (fn.body === undefined || fn.asteriskToken !== undefined) {
             return `\`${this.snippet(call.expression)}\` returns no actor the scan can read`
         }
-        seen.add(fn)
         const body = fn.body
         let why: string | undefined
         try {
             // The call's arguments are judged first (`a(a(me))` is two calls, not a cycle), then its body.
-            this.withBindings(fn, call.arguments, () => {
-                this.resolving.add(fn)
-                if (!ts.isBlock(body)) {
-                    why = this.actorRefusal(body, seen)
-                    return
-                }
-                const returns: ts.Expression[] = []
-                let bare = false
-                const collect = (node: ts.Node): void => {
-                    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return
-                    if (ts.isReturnStatement(node)) {
-                        if (node.expression === undefined) bare = true
-                        else returns.push(node.expression)
+            this.withBindings(
+                fn,
+                call.arguments,
+                () => {
+                    seen.add(fn)
+                    this.resolving.add(fn)
+                    if (!ts.isBlock(body)) {
+                        why = this.actorRefusal(body, seen)
+                        return
                     }
-                    ts.forEachChild(node, collect)
-                }
-                collect(body)
-                if (bare || returns.length === 0) {
-                    why = `\`${this.snippet(call.expression)}\` has a path that returns no actor`
-                    return
-                }
-                for (const value of returns) {
-                    why = this.actorRefusal(value, new Set(seen))
-                    if (why !== undefined) return
-                }
-            })
+                    const returns: ts.Expression[] = []
+                    let bare = false
+                    const collect = (node: ts.Node): void => {
+                        if (ts.isFunctionLike(node) || ts.isClassLike(node)) return
+                        if (ts.isReturnStatement(node)) {
+                            if (node.expression === undefined) bare = true
+                            else returns.push(node.expression)
+                        }
+                        ts.forEachChild(node, collect)
+                    }
+                    collect(body)
+                    if (bare || returns.length === 0) {
+                        why = `\`${this.snippet(call.expression)}\` has a path that returns no actor`
+                        return
+                    }
+                    for (const value of returns) {
+                        why = this.actorRefusal(value, new Set(seen))
+                        if (why !== undefined) return
+                    }
+                },
+                seen,
+            )
         } finally {
             this.resolving.delete(fn)
             seen.delete(fn)
@@ -2277,6 +2305,18 @@ class Reach {
             if (n.kind === ts.SyntaxKind.ThisKeyword) {
                 found = 'this'
                 return
+            }
+            // `await import('next/headers')`: what reads the request, loaded where it is used.
+            if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) {
+                const specifier = n.arguments[0]
+                if (
+                    specifier === undefined ||
+                    !ts.isStringLiteralLike(specifier) ||
+                    specifier.text === 'next/headers'
+                ) {
+                    found = 'import(…)'
+                    return
+                }
             }
             if (ts.isIdentifier(n) && isReference(n) && this.suppliesInput(n, seen)) {
                 found = n.text
@@ -2301,21 +2341,28 @@ class Reach {
             if (imported?.module !== 'next/headers') return false
             return imported.kind === 'namespace' || REQUEST_READERS.has(imported.name)
         }
+        const reassigned = symbol !== undefined && this.src.reassigned.has(symbol)
         const parameter = parameterOf(decl)
-        if (parameter !== undefined) return !(this.bound.has(parameter) && this.bound.get(parameter) === undefined)
+        if (parameter !== undefined) {
+            return reassigned || !(this.bound.has(parameter) && this.bound.get(parameter) === undefined)
+        }
         const owner = enclosingFunction(decl)
-        // Module scope: bound when the module loads, unless the file assigns it (another request may have).
-        if (owner === undefined) return symbol !== undefined && this.src.reassigned.has(symbol)
-        if (!this.invoked.has(owner) && !this.resolving.has(owner)) return true
+        if (owner !== undefined && !this.invoked.has(owner) && !this.resolving.has(owner)) return true
         if (seen.has(decl)) return false
         seen.add(decl)
+        // Module scope: bound when the module loads, unless the file assigns it (another request may have) or binds
+        // it to what reads the request (`const h = headers`).
+        if (owner === undefined) {
+            if (reassigned) return true
+            const variable = variableOf(decl)
+            return variable?.initializer !== undefined && this.clientInput(variable.initializer, seen) !== undefined
+        }
         // A function or class of the handler's own reads what it closes over (`function who() { return body.id }`).
         if (ts.isFunctionDeclaration(decl) || ts.isClassDeclaration(decl))
             return this.clientInput(decl, seen) !== undefined
         const variable = variableOf(decl)
         if (variable === undefined) return true
         if (defaultsOf(decl).some((fallback) => this.clientInput(fallback, seen) !== undefined)) return true
-        const reassigned = symbol !== undefined && this.src.reassigned.has(symbol)
         const values = boundValues(this.src, decl, variable, owner, reassigned)
         if (values === undefined || values.length === 0) return true
         return values.some((value) => this.clientInput(value, seen) !== undefined)
@@ -2329,8 +2376,14 @@ class Reach {
             decl !== undefined &&
             ts.isParameter(decl) &&
             ts.isIdentifier(decl.name) &&
-            this.serviceHanded.has(decl.parent)
+            this.serviceHanded.has(decl.parent) &&
+            !this.isReassigned(id)
         )
+    }
+
+    private isReassigned(id: ts.Identifier): boolean {
+        const symbol = this.src.checker.getSymbolAtLocation(id)
+        return symbol !== undefined && this.src.reassigned.has(symbol)
     }
 
     /**
@@ -2342,6 +2395,7 @@ class Reach {
         if (decl === undefined) return false
         if (isImportBinding(decl)) return true
         return (
+            !this.isReassigned(id) &&
             ts.isVariableDeclaration(decl) &&
             decl.initializer === undefined &&
             enclosingFunction(decl) === undefined &&
@@ -2435,12 +2489,24 @@ const SESSION_METHODS: ReadonlySet<string> = new Set(['requireUser', 'getCurrent
 /** SSSB's actor builders whose actor is the user or verified identity they are first handed, by exported name. */
 const FIRST_ARGUMENT_BUILDERS: ReadonlySet<string> = new Set(['abilityActorFromUser', 'abilityActorFromService'])
 
+/** How deep, and how many steps in all, the scan follows one actor before it refuses it as out of its sight. */
+const ACTOR_DEPTH = 200
+const ACTOR_STEPS = 20_000
+
 /** What the function `withServiceCaller` calls is handed of its caller: the machine it verified, and its identity. */
 const SERVICE_FIELDS: ReadonlySet<string> = new Set(['actor', 'identity'])
 
 /** A name destructured as one of SERVICE_FIELDS, at the top of the parameter (`({ actor }) => …`). */
 function isServiceField(decl: ts.Node, parameter: ts.ParameterDeclaration): boolean {
-    if (!ts.isBindingElement(decl) || decl.parent !== parameter.name || decl.dotDotDotToken !== undefined) return false
+    if (
+        !ts.isBindingElement(decl) ||
+        decl.parent !== parameter.name ||
+        !ts.isObjectBindingPattern(decl.parent) ||
+        decl.dotDotDotToken !== undefined ||
+        decl.initializer !== undefined
+    ) {
+        return false
+    }
     const key = decl.propertyName ?? decl.name
     return ts.isIdentifier(key) && SERVICE_FIELDS.has(key.text)
 }

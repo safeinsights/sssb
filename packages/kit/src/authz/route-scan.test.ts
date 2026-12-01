@@ -4902,6 +4902,46 @@ describe('whose actor an authorize call is handed', () => {
             body: `const user = a(a(await auth.requireUser())); ${DELETE_ITEM}`,
             expect: 'authorized',
         },
+        // Round 2: a cycle through a helper's argument, reassigned parameters, and the rest of next/headers.
+        {
+            name: 'a let reassigned through a function of this file (terminates)',
+            prelude: 'function norm(u: never): never { return u }\n',
+            body: `let user = await auth.requireUser(); if (request) user = norm(user); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'a function of this file that reassigns its parameter from the body',
+            prelude: `function check(user: never, body: { user: never }) { user = body.user; ${DELETE_ITEM} }\n`,
+            body: 'check(await auth.requireUser(), await request.json())',
+            expect: 'open',
+        },
+        {
+            name: 'an ambient auth the file assigns',
+            prelude: 'declare let auth2: { requireUser(): Promise<never> }\n',
+            body: `auth2 = { requireUser: async () => (await request.json()).user }; const user = await auth2.requireUser(); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed headers loaded with import()",
+            prelude: "import { currentUser } from '@/lib/session'\n",
+            body: `const { headers: h } = await import('next/headers'); const user = await currentUser(await h()); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed headers through a module-level alias",
+            prelude:
+                "import { headers } from 'next/headers'\nimport { currentUser } from '@/lib/session'\nconst h = headers\n",
+            body: `const user = await currentUser(await h()); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'a long chain of locals stays within the budget (refused, not hung)',
+            body:
+                'const u0 = await auth.requireUser()\n' +
+                Array.from({ length: 24 }, (_, i) => `const u${i + 1} = request ? u${i} : u${i}`).join('\n') +
+                "\nauthorize(u24, 'depot', 'delete', { type: 'Item', orgId: 'depot' })",
+            expect: 'open',
+        },
         // Refused: anything a list, a promise or the request hands a callback, and a value built in place.
         {
             name: 'each element of a list from the request',
@@ -4965,6 +5005,14 @@ describe('whose actor an authorize call is handed', () => {
                 POST: 'authorized',
             },
         )
+        for (const handler of [
+            `async ({ actor }: never) => { actor = (await (null as never as Request).json()).user; authorize(actor, ${job}); return new Response() }`,
+            `async (ctx: never) => { ctx = { actor: null } as never; authorize((ctx as any).actor, ${job}); return new Response() }`,
+            `async ([actor]: never) => { authorize(actor, ${job}); return new Response() }`,
+            `async ({ actor = null as never }: never) => { authorize(actor, ${job}); return new Response() }`,
+        ]) {
+            expectVerdicts(service(handler), { POST: 'open' })
+        }
         expectVerdicts(
             service(`async ({ params }: never) => { authorize((await params).user, ${job}); return new Response() }`),
             {
