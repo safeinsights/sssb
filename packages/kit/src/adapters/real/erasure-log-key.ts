@@ -29,7 +29,7 @@ function checkErasureLogKey(key: string | undefined | null): string {
  * Both set: `ERASURE_LOG_KEY` wins, as the one an operator set by hand. Which variables are required is
  * `assertRealEnv`'s (./index.ts, through ./optional-ports.ts); this reads them.
  */
-export const ERASURE_LOG_KEY_ENV = 'ERASURE_LOG_KEY'
+const ERASURE_LOG_KEY_ENV = 'ERASURE_LOG_KEY'
 export const ERASURE_LOG_KEY_SECRET_ARN_ENV = 'ERASURE_LOG_KEY_SECRET_ARN'
 
 /** Whether the environment gives the key one of the two ways. */

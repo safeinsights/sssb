@@ -50,7 +50,7 @@ export function inventoryPersonColumns(inventory: AnyAppPersonalData): PersonCol
 }
 
 /** How many values one page of the candidate scan reads: under the RDS Data API's 1 MB for any reasonable value. */
-export const CANDIDATES_PAGE = 2_000
+const CANDIDATES_PAGE = 2_000
 
 /** What can be a person's id: set, not a replacement already written, not a machine actor's (no colon). */
 const PERSON_ID = /^[^:]+$/

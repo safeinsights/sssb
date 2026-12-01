@@ -17,7 +17,6 @@ import {
     ERASURE_LOG_PREFIX,
     type ErasureLogDeps,
     erasureLogObjectKey,
-    findErasedPseudonyms,
     hashErasedAddress,
     hashErasedId,
     entrySignedWith,
@@ -25,6 +24,7 @@ import {
 } from './erasure-log'
 import {
     cancelRequest,
+    findErasedPseudonyms,
     PERSONAL_DATA_SETTLE_MS,
     type PersonalDataDeps,
     requestErasure,

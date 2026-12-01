@@ -29,7 +29,7 @@ export const ERASURE_LOG_PREFIX = 'personal-data-log/'
  * The shortest key accepted, in characters: a floor against a short hand-made key (`ERASURE_LOG_KEY` set directly).
  * `SssbApp` generates 64.
  */
-export const ERASURE_LOG_KEY_MIN_LENGTH = 32
+const ERASURE_LOG_KEY_MIN_LENGTH = 32
 
 /** What writing and reading the log needs: the store, and the key, read when first needed. */
 export interface ErasureLogDeps {
@@ -212,7 +212,7 @@ export async function readErasureLogEntry(storage: StoragePort, objectKey: strin
 }
 
 /** The tenant and request an object key names, or null when it is not an entry's key. */
-export function parseObjectKey(objectKey: string): { tenantId: string; requestId: string } | null {
+function parseObjectKey(objectKey: string): { tenantId: string; requestId: string } | null {
     if (!objectKey.startsWith(ERASURE_LOG_PREFIX) || !objectKey.endsWith('.json')) return null
     const parts = objectKey.slice(ERASURE_LOG_PREFIX.length, -'.json'.length).split('/')
     if (parts.length !== 2) return null

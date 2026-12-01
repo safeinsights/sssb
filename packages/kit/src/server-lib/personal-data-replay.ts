@@ -260,7 +260,7 @@ async function hashCandidates(db: DbPort, tenantId: string, deps: ErasureReplayD
  * changed key, or an object not written here), which is never taken for "nothing matched": the entry stays stale, the
  * tick warns, and a later tick takes it again.
  */
-export async function replayEntry(
+async function replayEntry(
     db: DbPort,
     tenantId: string,
     requestId: string,
