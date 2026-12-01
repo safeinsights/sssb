@@ -164,11 +164,15 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   secret, a sealed or encrypted value, or a URL that carries one. The hook follows the same rule for what it reads
   from storage or another system. Give each section a title and a description in both catalogs under the app's
   `personalDataSections` namespace (`personalDataSections.<section>.title`); the copy's `README.html` shows them in the
-  person's language. A copy is built only where the app uses storage.
-- A route asks for a copy with `requestExport` after `authorize(user, orgId, 'export', { type: 'User', ownerId: user.id })`
-  for the person's own, or for an operator on someone else's; it answers `downloadExport` only through
-  `authorize(user, orgId, 'download', { type: 'PersonalDataRequest', ownerId: request's subject })`, which admits the
-  person alone, never an operator. The service gives every other caller of `downloadExport` the same not-found answer.
+  person's language where the deployment knows it, else in the default locale (a real deployment does not know it). A
+  copy is built only where the app uses storage.
+- A route asks for a copy with `requestExport` after `authorize(user, orgId, 'export', { type: 'User', ownerId })`,
+  `ownerId` being the person whose copy it is: `user.id` for the person's own (`by: 'self'`), anyone's for an operator
+  (`by: 'operator'`). It hands out a copy with `downloadExport` only after
+  `authorize(user, orgId, 'download', { type: 'PersonalDataRequest', ownerId: request.subjectUserId })`, `request` being
+  the export read with `getPersonalDataRequest` (`@sssb/kit/db/personal-data`); that admits the person alone, never an
+  operator. The service gives every other caller of `downloadExport` the same not-found answer. The scheduled tick
+  makes the copy, tells the person, and deletes it seven days later.
 - `expectPersonErased` (`@sssb/kit/testing`) asserts in the app's own tests that no text or json column of the tenant
   still holds a person's id or an address.
   The check's dynamic part erases each seed person and proves only what the seed holds: give the seed rows in a listed

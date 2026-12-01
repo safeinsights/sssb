@@ -76,7 +76,8 @@ import type { NotifyDeps } from './notify'
  * AUDIT. Every move is recorded on the subject `PersonalDataRequest`, by the request's id. The actor is whoever acted,
  * except that the person themselves is recorded as the request's pseudonym (findable with the key, never their id), and
  * a move the tick makes is recorded as the pseudonym of a request the person started, or else as the operator who
- * started it. The org (`audit_events.org_id` is NOT NULL) is the one the request was opened from (`orgId`, the acting
+ * started it. An export has no pseudonym, so there the person is recorded by their id; and an export an erasure ends is
+ * recorded as that erasure's move (`dropExports`). The org (`audit_events.org_id` is NOT NULL) is the one the request was opened from (`orgId`, the acting
  * session's active org); every later event of the request uses the org of its `-requested` event.
  */
 
@@ -90,8 +91,8 @@ export type PersonalDataAuth = Pick<
 export interface PersonalDataRunDeps {
     auth: PersonalDataAuth
     /**
-     * Where a finished export's copy is stored, to remove it when the person is erased, and what the app's hooks are
-     * handed (`PersonalDataHookContext.storage`). Required, so no caller leaves the app's files behind by forgetting it:
+     * Where an export's run stores the person's copy and deletes it from (at the export's end, or when the person is
+     * erased), and what the app's hooks are handed (`PersonalDataHookContext.storage`). Required, so no caller leaves the app's files behind by forgetting it:
      * `null` only where the app declared storage `none` (`ports.storage: 'none'`; `storageInUse` from
      * `@sssb/kit/adapters` says which), which then holds no copy and no file.
      */
@@ -715,9 +716,9 @@ export async function cancelRequest(
 /** How a run ended. */
 export type PersonalDataRunOutcome =
     /**
-     * Nothing to do: no such erase request, not due, another run claimed it first (or since: this run's lease ran out
-     * and its write missed), or a held one with no `-held` event whose hold started within
-     * `PERSONAL_DATA_ANNOUNCE_GRACE_MS` (its start may still be announcing it; left due).
+     * Nothing to do: no such request, not due, another run claimed it first (or since: this run's lease ran out and
+     * its write missed; for an export, also a move an erasure made first), or a held erasure with no `-held` event
+     * whose hold started within `PERSONAL_DATA_ANNOUNCE_GRACE_MS` (its start may still be announcing it; left due).
      */
     | { outcome: 'skipped'; state: PersonalDataRequestState | null }
     /**
@@ -725,7 +726,11 @@ export type PersonalDataRunOutcome =
      * now, and its hold restarted from now, so it is always counted from a notice that went out. Nothing erased.
      */
     | { outcome: 'announced' }
-    /** The app's precheck said not yet: `blocked`, retried after a backoff. */
+    /**
+     * The app's precheck said not yet: `blocked`, retried after a backoff. For an export: its copy was past the size
+     * bound (`export.too-large`) or it ran out of attempts (`export.timeout`); not retried, and cancelled 7 days on
+     * unless the person asks again (`requestExport`).
+     */
     | { outcome: 'blocked'; reason: string }
     /**
      * The app's erase hook is not finished: the request stays where it was, resumed after a backoff. For an ended
@@ -734,13 +739,21 @@ export type PersonalDataRunOutcome =
     | { outcome: 'pending'; state: PersonalDataRequestState }
     /** The first pass is done: `settling`, the settle pass due in 15 minutes. */
     | { outcome: 'settling' }
-    /** The settle pass is done: `done`, the `personal-data.erased` event recorded. */
+    /**
+     * The settle pass is done: `done`, the `personal-data.erased` event recorded. For an export: its copy is stored,
+     * the export `done`, and the person told.
+     */
     | { outcome: 'done' }
-    /** A step threw: the request stays where it was, with the step's code in `last_error`, backed off. */
+    /**
+     * A step threw: the request stays where it was (an export, where the run had moved it: an end whose delete failed
+     * stays ended), with the step's code in `last_error`, backed off. A blocked export whose delete failed keeps its
+     * reason in `last_error` and its next run.
+     */
     | { outcome: 'failed'; state: PersonalDataRequestState; code: string }
     /**
      * An export the run cancelled: `erasure` (an erasure of the person is open), `no-account` (the auth port no longer
-     * finds them) or `no-storage` (the app stores no files any more).
+     * finds them), `no-storage` (the app stores no files any more) or `blocked` (blocked 7 days ago, and nobody asked
+     * for it again).
      */
     | { outcome: 'cancelled'; reason: string }
     /**
@@ -980,7 +993,9 @@ async function runAddresses(
  *    `blocked`, `last_error` its reason, attempts + 1, backed off; ok → `running`. A run that starts from `running`
  *    (one that failed or was cut off after the precheck) or `settling` skips it: an erasure that has started is
  *    finished, so a request is never `blocked` (and cancellable) once step 2 has run;
- * 2. the person's exports dropped: open ones cancelled, a finished one's copy deleted and the export expired;
+ * 2. the person's exports dropped (`dropExports`): open ones cancelled, a done one expired, and the copies of every
+ *    export that still names them deleted; the step throws until their prefixes list empty, so an erasure never
+ *    reaches step 5 while a copy of the person's data is stored;
  * 3. the person removed from the tenant's orgs (`auth.removeFromOrgs`), and every invitation to each of their addresses
  *    revoked (`auth.revokeInvites`), the orgs read from the tenant's own `organizations` rows;
  * 4. the inventory's tables (`eraseInventoryTables`), then the app's `erase` hook (`pending` → resumed after a
@@ -1250,10 +1265,13 @@ export interface RequestExportInput {
  * - PersonalDataExportUnavailableError: the app stores no files (`storage: null`).
  * - NotFoundError: no such tenant, or the auth port does not find the person in it.
  * - PreconditionFailedError: an erasure of the person is open. A copy made while they are being erased would outlive
- *   the erasure; the run checks again before it builds and before it keeps the copy.
+ *   the erasure; the run checks again before it reads anything, once the copy is stored, and once the export is done.
+ *   Also a `blocked` export that ended (cancelled by its run, or by an erasure) before this call could ask for it again.
  *
- * Converging on an export `blocked` (its copy was past the size bound) asks for it again: back to `requested`, due now,
- * its attempts reset, and the `-requested` event recorded again; for a bound raised since, or an app whose data shrank.
+ * Converging on an export `blocked` (its copy was past the size bound, `export.too-large`, or it ran out of attempts,
+ * `export.timeout`) asks for it again: back to `requested`, due now, its attempts reset, its addresses those the
+ * auth port finds for the person now, and the `-requested` event recorded again; for a bound raised since, an app
+ * whose data shrank, or a slow moment that passed.
  */
 export async function requestExport(
     deps: PersonalDataDeps,
@@ -1501,12 +1519,15 @@ function exportBudgetOf(deps: PersonalDataRunDeps): number {
  * `exportBudgetMs` (checked after the sections are read, after the hook returns, and before the put).
  *
  * A step that throws leaves the export where it was, `last_error` the step's code, backed off; a copy it had put is
- * deleted. A move that misses (another run claimed it, or an erasure moved it) does the same and answers `skipped`.
+ * deleted. A move that misses (another run claimed it, or an erasure moved it) deletes the copy this run put, if any,
+ * writes nothing more, and answers `skipped`.
  *
- * ENDING IT. Every end but `done` deletes the export's copies: the object its row names and every object under its
- * prefix (a blocked export's, only those this run knows of, since asking again lets a new run store one there). The
- * export is moved first, fenced on this run's claim, so only the run that holds it deletes anything; then the copies;
- * a delete that fails leaves it moved, `last_error` `export.delete`, backed off.
+ * ENDING IT. Moving to `cancelled` or `expired` deletes the export's copies: the object its row names and every object
+ * under its prefix. Moving to `blocked` deletes only the copies this run knows of (the row's key and its own), since
+ * asking again lets a new run store one under the prefix meanwhile. The export is moved first, fenced on this run's
+ * claim, so only the run that holds it deletes anything; then the copies. A delete that fails leaves a cancelled or
+ * expired export moved, `last_error` `export.delete`, due at the claim's backoff (its cleanup run, below, deletes it); a
+ * blocked one keeps its reason and its next run, and its copy goes with its cancel, a re-armed run, or an erasure.
  *
  * AN ENDED EXPORT (`cancelled`, `expired`, by its own run or an erasure's step 2) keeps its subject and stays due for a
  * cleanup run, a minute after the end and then at each claim's backoff, until its copies are confirmed gone: each

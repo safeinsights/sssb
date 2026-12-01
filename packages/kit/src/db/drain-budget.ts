@@ -77,10 +77,13 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
  * response. Giving each drain a window of its own means none can spend the whole tick: retries always get from where
  * schedules stopped until 10 seconds, deliveries from there until 16. The personal-data drain comes last and starts
  * work only while the deliveries left its window open: an erasure waits days in its hold and backs off for minutes
- * after a failure, so a tick whose deliveries ran long costs it nothing, while a delivery is waited on now. A
- * personal-data run started at 18 seconds has 12 left for its handful of identity-provider calls and its database
- * transactions (`runPersonalDataRequest`, ../server-lib/personal-data.ts), which no window can bound, as a POST cannot
- * be; a run cut off by the server's limit stays claimed until its backoff, then runs again, every step being
+ * after a failure, and an export a tick leaves is run by a later one, so a tick whose deliveries ran long costs them
+ * little, while a delivery is waited on now. A personal-data run started at 18 seconds has 12 left: an erasure's for
+ * its handful of identity-provider calls, its database transactions and its deletes of the person's copies; an
+ * export's for its reads, the app's export hook and the zip (checked between them against its `exportBudgetMs`, 10
+ * seconds by default), and its put to storage
+ * (`runPersonalDataRequest`, ../server-lib/personal-data.ts), none of which a window can bound, as a POST cannot be;
+ * a run cut off by the server's limit stays claimed until its backoff, then runs again, every step being
  * idempotent. A schedule's spawn and a retry's start under the
  * in-process jobs runner run the job itself (`jobs.start`), which no window can bound; such work belongs on a runner
  * with compute of its own. A change to the server's timeout has to change these too.

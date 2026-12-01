@@ -64,9 +64,10 @@ import type { CheckImpl } from './types'
  * events and a stored copy behind, which an erasure would then expire, so the erasure tests never start from it):
  * `requestExport` as an operator, the run until the export is `done`, and the stored zip read back (`exportOne`). The
  * copy holds each inventory table's rows that name them in its entry's section, exactly those, with only its
- * `export.columns`; for each `covers` table that names them, export hook output carrying one of those rows' ids and
- * none of another's; no other person's identifiers but in a row that names them (and none at all of another
- * tenant's); `account.json`; and never the framework's name.
+ * `export.columns`; for each `covers` table that names them, export hook output carrying one of those rows' ids, and
+ * for every `covers` table none carrying the id of a row that does not name them; no other seed person's identifiers
+ * in an inventory or hook section's row that does not name them (and none at all, anywhere, of another tenant's);
+ * `account.json`; and never the framework's name.
  */
 
 /** The operator the check erases as. Not a seed person: the service takes an already-authorized actor. */
@@ -875,7 +876,8 @@ const someIds = (ids: readonly string[]) =>
  *   the entry's `export.columns` as its only keys; no row of the table that does not name them is;
  * - for each `covers` table holding their id or one of their addresses (the catalog scan), the export hook's output
  *   carries an identifier of one of the rows that name them (a section row with that row's `id`, or a file whose path
- *   holds it), and none of a row that does not;
+ *   holds it); for every `covers` table, it carries none of a row that does not; each of its sections and files is in
+ *   the zip;
  * - no other seed person's id or address is anywhere in the copy if that person is of another tenant; of their own
  *   tenant, none is in a row of an inventory or hook section that does not name them (their own rows may name a
  *   colleague: an assignee, a reviewer);
@@ -1186,7 +1188,7 @@ export const personalDataCheck: CheckImpl = (() => {
             'erasing each seed person through the request service, as an operator, ends done': 120_000,
             "after each erasure no text or json column of the person's tenant, and no stored object, holds their id or any of their addresses, and the files of their deleted rows are gone": 120_000,
             "each erasure leaves every other person's rows as they were, and changes the person's own only as the inventory and the framework say": 120_000,
-            "each seed person's copy of their data holds every app row that names them, in its table's section, and the hook's sections for the tables it covers": 120_000,
+            "each seed person's copy holds exactly the app rows that name them, the hook's part for the tables it covers, and no other seed person's identifiers": 120_000,
         },
         tests: {
             "every table the app's migrations create is in exactly one of tables, noPersonalData and covers, and every name listed is an app table":
@@ -1385,7 +1387,7 @@ export const personalDataCheck: CheckImpl = (() => {
                     )
                     expect(problems, listed('rows an erasure changed that it should not have', problems)).toEqual([])
                 },
-            "each seed person's copy of their data holds every app row that names them, in its table's section, and the hook's sections for the tables it covers":
+            "each seed person's copy holds exactly the app rows that name them, the hook's part for the tables it covers, and no other seed person's identifiers":
                 async () => {
                     const world = await ready()
                     const problems: string[] = []

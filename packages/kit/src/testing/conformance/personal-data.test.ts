@@ -38,7 +38,7 @@ const { personalDataCheck } = await import('./personal-data')
 const STATIC =
     "each tables entry is a sound eraser spec over the table's own columns, matches the eraser its migration generated, and its export names real columns"
 const EXPORT =
-    "each seed person's copy of their data holds every app row that names them, in its table's section, and the hook's sections for the tables it covers"
+    "each seed person's copy holds exactly the app rows that name them, the hook's part for the tables it covers, and no other seed person's identifiers"
 
 /** Runs one of the check's tests on a fresh preparation, against `inventory`. */
 async function run(name: string, inventory: AnyAppPersonalData): Promise<string | null> {

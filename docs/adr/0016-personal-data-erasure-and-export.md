@@ -242,21 +242,42 @@ Decision 6 is built as written, with these specifics.
   once, and converges on an open one. A person may ask for their own copy when the policy's `selfExport` allows it; an
   operator may ask for anyone's. It is refused while the person has an open erasure, and with storage `none`
   (`PersonalDataExportUnavailableError`).
-- **The build** runs in the tick's personal-data drain, under the erasure's claim and fence. It checks for an open
-  erasure before it reads anything and again after the copy is stored, deleting the copy and cancelling the export if
-  one has opened.
-- **What is in it.** `account.json` (name and verified addresses); one JSON file per section, the framework's and the
-  app's merged by section name, rows grouped by team where a row has a team; the app hook's `files/…`; and a
-  `README.html` naming each section in the person's language. The framework's sections list explicit columns and never
-  a secret: an audit event's `detail`, a job's `payload` and a webhook endpoint's secret are left out. Every app table
-  entry must say what it exports: `export` no longer accepts `null`, because a table that names a person belongs in
-  their copy, and the conformance check holds each seed person's copy to the rows that name them.
+- **The build** runs in the tick's personal-data drain, under the same claim, lease and fence as an erasure; each claim
+  counts as an attempt, and the sixth claim of an export still to make blocks it (`export.timeout`). A run that takes
+  longer than its time budget (`exportBudgetMs`, 10 seconds by default, checked after the reads, after the app's hook
+  and before the copy is stored) stores nothing and fails, retried after a backoff. The run checks for an open erasure
+  three times: before it reads anything (the export is cancelled), once the copy is stored (cancelled, the copy
+  deleted), and once the export is `done` (expired, the copy deleted, nobody told). It reads by the addresses the
+  identity provider has for the person now.
+- **What is in it.** `account.json` (the account's name and its current addresses); one JSON file per section, the
+  framework's and the app's merged by section name, rows grouped by team where a row has a team; the app hook's
+  `files/…`; and a `README.html` naming each section in the person's locale where the deployment knows it, else the
+  default locale. The framework's sections list explicit columns and never a secret: a notification's payload, an
+  audit event's `detail` and the id of what it acted on, a job's `payload`, a schedule's spec and a webhook endpoint's
+  secret are left out, and an endpoint's URL loses any user, password, query and fragment. Every app table entry must
+  say what it exports: `export` no longer accepts `null`, because a table that names a person belongs in their copy,
+  and the conformance check holds each seed person's copy to exactly the rows that name them, with no other seed
+  person's identifiers outside those rows. The build refuses two hook files whose paths differ only by case; the
+  check refuses an inventory section whose name differs only by case from another's, or from a framework section's.
 - **The bound.** The zip is built in memory and refused past `PERSONAL_DATA_EXPORT_MAX_BYTES` (25 MiB by default): the
-  request is `blocked` with `export.too-large`, and asking again re-arms it. Streaming past the bound is a follow-up.
-- **Delivery and download.** The copy is stored at `personal-data/<tenant>/<request>.zip`, the person is told by a
-  notification (`personal-data.export-ready`) and an email that links to their profile page, never to the object, and
-  `downloadExport` answers a five-minute signed URL to the person alone, while the copy is `done` and unexpired. Every
-  other caller, an operator included, gets the same not-found answer: the new ability action `download` is decided
-  before `manageAll`.
-- **Expiry.** Seven days after it is built, the drain deletes the copy and the export becomes `expired`, which forgets
-  its subject.
+  request is `blocked` with `export.too-large`, and nobody is told. Asking again within seven days re-arms a blocked
+  export (too large, or out of attempts); after that it is cancelled. Streaming a copy is not built.
+- **Delivery and download.** Each run stores its copy under a key of its own,
+  `personal-data/<tenant>/<request>/<uuid>.zip`, written to the request before the copy is put there, so a run that is
+  cut off leaves a copy its request still finds. The person is told by a notification (`personal-data.export-ready`)
+  and an email that links to their profile page, never to the object, and `downloadExport` answers a five-minute
+  signed URL to the person alone, while the copy is `done` and unexpired. Every other caller, an operator included,
+  gets the same not-found answer: the new ability action `download` is decided before `manageAll`.
+- **Ending, and the cleanup.** Seven days after it is built the drain expires the export and deletes its copy; a
+  blocked one is cancelled after seven days, and one whose person is gone or whose app no longer stores files is
+  cancelled. An ended export (`cancelled` or `expired`) keeps its subject, so an erasure of the person still finds it,
+  and stays due for a cleanup run (a minute after the end, then at each backoff) that deletes every object under the
+  request's prefix. Once the prefix lists empty and `PERSONAL_DATA_EXPORT_SETTLE_MS` (30 minutes) has passed since the
+  end (a put by a run that was cut off may still land within it), the final write clears the key, the next run and the
+  subject. The run's outcomes add `cancelled`, `expired`, `pending` (an ended export still being cleaned up) and
+  `deleted` (that final write).
+- **The erasure.** Step 2 ends every export of the person (open ones cancelled, a done one expired, each recorded as
+  the erasure's own move) and deletes their copies, and throws until every one of their prefixes lists empty, so an
+  erasure never reaches step 5 while a copy is stored.
+- **After a restore** an export the backup holds can be built for a person erased since, before the replay reopens
+  their erasure, and a copy whose request the restore lost is never deleted: safeinsights/sssb#388.

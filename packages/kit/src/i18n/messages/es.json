@@ -426,7 +426,7 @@
             },
             "activity": {
                 "title": "Actividad",
-                "description": "Las acciones registradas que hiciste: qué hiciste, sobre qué y cuándo."
+                "description": "Las acciones registradas que hiciste: qué hiciste, sobre qué tipo de cosa y cuándo."
             },
             "jobs": {
                 "title": "Trabajos",

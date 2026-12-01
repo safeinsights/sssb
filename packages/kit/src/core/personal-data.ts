@@ -119,8 +119,8 @@ export type PersonalDataPrecheck = { readonly ok: true } | { readonly ok: false;
 export type PersonalDataHookOutcome = 'done' | 'pending'
 
 /**
- * A file the export hook adds to a person's copy, stored at `files/<path>`. The path is relative: no `..` segment, no
- * leading `/`, no backslash, and each path once.
+ * A file the export hook adds to a person's copy, stored at `files/<path>`. The path is relative: no `..`, `.` or empty
+ * segment, no leading `/`, no backslash or control character, and each path once, ignoring case.
  */
 export interface PersonalDataExportFile {
     readonly path: string

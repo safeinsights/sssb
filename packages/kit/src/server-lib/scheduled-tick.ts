@@ -39,7 +39,8 @@ import { dispatchWebhook } from './webhook-dispatch'
  *
  * The same tick runs due personal-data erasures (safeinsights/sssb#101): a held one whose hold is over, a failed or
  * blocked one whose backoff has run out, and a settling one's settle pass (`runPersonalDataRequest`,
- * ./personal-data.ts); and due exports: a copy of a person's data to make, and one whose 7 days are up to delete.
+ * ./personal-data.ts); and due exports: a copy of a person's data to make (or to try again after a backoff), one whose
+ * 7 days are up to delete, a blocked one nobody asked for again in 7 days to cancel, and an ended one's cleanup run.
  *
  * Last, where an erasure log is kept (storage is not `none`), it replays the log after a backup restore
  * (`runErasureReplay`, ./personal-data-replay.ts): everyone the restore brought back gets an erasure due at once.
@@ -199,7 +200,8 @@ export async function runScheduledTick(
         clock,
         ...(options.random && { random: options.random }),
     })
-    // An erasure waits days in its hold, so it takes what the deliveries leave of its window (../db/drain-budget.ts).
+    // An erasure waits days in its hold, and an export one tick leaves a later tick runs, so this drain takes what the
+    // deliveries leave of its window (../db/drain-budget.ts).
     const personalData = await runDuePersonalDataRequests(
         db,
         now,

@@ -31,7 +31,8 @@ type FrameworkAuditAction =
     | 'personal-data.erasure-cancelled'
     | 'personal-data.erasure-replayed'
     // A person's copy of their data (safeinsights/sssb#101): asked for, made, downloaded by the person, cancelled (an
-    // erasure opened, the account or the storage gone), and expired (the copy deleted).
+    // erasure opened, the account or the storage gone, or blocked and not asked for again), and expired (the copy
+    // deleted).
     | 'personal-data.export-requested'
     | 'personal-data.exported'
     | 'personal-data.export-downloaded'

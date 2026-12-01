@@ -426,7 +426,7 @@
             },
             "activity": {
                 "title": "Activity",
-                "description": "The recorded actions you took: what you did, to what, and when."
+                "description": "The recorded actions you took: what you did, to what kind of thing, and when."
             },
             "jobs": {
                 "title": "Jobs",

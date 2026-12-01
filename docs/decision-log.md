@@ -9575,9 +9575,10 @@ building it:
   app withhold a table silently, so the check could not tell a deliberate omission from a forgotten one.
 - **The export runs in the erasure's drain and run**, dispatched by kind, under the same claim, lease and fence; the
   drain lists erasures and exports. Rejected: a second drain, more surface for the same claim.
-- **An open erasure stops an export twice**: `requestExport` refuses one, and the run checks again before it reads
-  anything and after the copy is stored, deleting the copy and cancelling the export if an erasure has opened. Rejected:
-  one check before the build, which left the build's own length as a window for a copy to outlive an erasure.
+- **An open erasure stops an export**: `requestExport` refuses one, and the run checks again before it reads anything
+  and after the copy is stored, deleting the copy and cancelling the export if an erasure has opened (review added a
+  third check, after `done`: below). Rejected: one check before the build, which left the build's own length as a
+  window for a copy to outlive an erasure.
 - **`personal-data.exported` is recorded before the move to `done`**, as `personal-data.erased` is; a stored copy is
   deleted when the move misses or a later step fails, unless another run has already marked it done.
 - **Too large is `blocked`, not failed or retried**: the bound (`PERSONAL_DATA_EXPORT_MAX_BYTES`, 25 MiB by default,
@@ -9585,8 +9586,8 @@ building it:
   again re-arms a blocked export. Rejected: leaving it blocked, which held the person's one open export for good, since
   only erasures can be cancelled.
 - **The copy holds explicit columns and no secrets.** The framework's sections leave out an audit event's `detail`, a
-  job's `payload`, a schedule's spec and a webhook endpoint's secret; a webhook endpoint's URL is included, as the
-  person typed it. `account.json` holds the account's name and verified addresses. Rows are grouped by team where their
+  job's `payload`, a schedule's spec and a webhook endpoint's secret (review left out more, and strips the endpoint's
+  URL: below). `account.json` holds the account's name and verified addresses. Rows are grouped by team where their
   `org_id` is one of the tenant's.
 - **Labels come from the catalogs, read directly**: the kit's `personalData` namespace and each app's
   `personalDataSections`, in the person's locale where the deployment knows it (the simulated world does; in real mode
@@ -9601,22 +9602,94 @@ building it:
   `download` is decided before `manageAll` and any widening. The URL is signed for five minutes, and the audit event
   is written after it is signed, so a failed audit gives no URL. Rejected: letting `manageAll` download, which the plan
   forbids.
-- **An export's audit actor is the person's id**, since an export has no pseudonym. Verbs:
+- **An export's audit actor follows the erasure's rule, with the person's id where an erasure has their pseudonym**,
+  since an export has no pseudonym: the person by id for their own ask, their download and the tick's events of an
+  export they asked for; the operator for one an operator asked for. Verbs:
   `personal-data.export-requested`, `personal-data.exported`, `-export-downloaded`, `-export-expired` and
   `-export-cancelled`.
 - **The export hook's context carries empty `pseudonym` and `unlinked` and `pass: 'first'`**, because S3 fixed its type.
 - **`PersonalDataExportUnavailableError` under storage `none`**; S6 should answer it with 501, a fact of the
   deployment, not the person's fault and not transient. `sssb doctor` reports that export is unavailable, reading
   `ports.storage` from the text of `config/params.ts`.
-- **`fflate` 0.8.3, exact**, imported by the archive module alone.
+- **`fflate` 0.8.3, exact**, imported by the archive module, and by the conformance check to read the copy back.
 - **The check's export half builds each seed person's copy in a fresh copy of the seeded database of its own**, since an
   erasure's step 2 expires a finished export and the erasure test must start untouched. It holds an entry that exports
   `id` to exactly the rows that name the person (and none that do not), with exactly its `export.columns`; an entry
-  without `id` by count; a `covers` table that names them to at least one section row or file from the hook, each of
-  which must reach the zip; and no entry of the zip may name the framework. Rejected: sharing the erasure's copy.
+  without `id` to the same rows compared as a multiset (review: below); a `covers` table that names them to hook output
+  that carries the id of one of its rows that names them, and none of a row that does not, each file of which must reach
+  the zip; and no entry of the zip may name the framework. Rejected: sharing the erasure's copy.
 - **The showcase's attachments are exported by its hook**, which `covers` them for erasure: the person's attachment rows
   without their storage key, and each stored file under `files/attachments/<id>/<filename>`. The new check found the
   hook missing.
+- **After two review rounds and a sweep (2026-12-01), most with the alternative they rejected:**
+    - **Each run stores its copy under a key of its own**, `personal-data/<tenant>/<request>/<uuid>.zip`, written to the
+      request (fenced on the run's claim) before the put, and the put happens only if that write won. Rejected: one key per export, and deleting the whole prefix at the
+      start of a run, under which a run whose lease had run out deleted the winner's fresh copy before its own write
+      missed.
+    - **An end moves the export first, then deletes.** Only the run that holds the claim deletes, and a run cut off
+      between the two leaves the export due for its cleanup. Rejected: delete, then move, under which a stale run
+      deleted the winner's copy and only then found its move missed.
+    - **A blocked export deletes only the copies its run knows of** (the row's key and its own); a cancelled or expired
+      one, everything under its prefix. Asking again lets a new run store a copy under the prefix while the blocking
+      run is still deleting. A blocked export's failed delete is not retried on its own: its copy goes with its cancel,
+      a re-armed run, or an erasure. Rejected: backing off a blocked export on a failed delete, under which the drain
+      cancelled it at the backoff instead of after seven days.
+    - **A blocked export nobody asks for again within seven days is cancelled** (`-export-cancelled`, reason
+      `blocked`). Rejected: leaving it blocked for good.
+    - **Every claim of an export counts as an attempt, in the claim's own update**; the sixth claim of an export still to
+      make blocks it (`export.timeout`), since a run cut off by the server's limit never returns to count its failure.
+      Rejected: a separate fenced `attempts + 1` after the claim, a second write that a run killed between the two
+      never makes.
+    - **A time budget for the build**: `exportBudgetMs` (10 seconds by default; a run dep, not a server setting),
+      checked after the reads, after the hook and before the put; past it the run stores nothing and fails
+      (`export.timeout`), backed off. Rejected: leaving a slow build to the server's limit, which cuts it off with nothing
+      recorded.
+    - **A third erasure check, after `done`**: an erasure open then ends the export `expired`, its copy deleted, nobody
+      told; a check that throws is logged and the export stays done, the person told. Rejected: two checks, under which
+      an erasure that opened between the second check and the move could read the person's exports before this one was
+      done.
+    - **An ended export keeps its subject until its copies are confirmed gone.** `cancelled` and `expired` no longer
+      null an export's subject; a new move option, `forgetSubject`, does, at the final cleanup only. Round 1 had nulled
+      it at `cancelled` too; the sweep reversed that, since a forgotten export is invisible to the person's erasure
+      while a late put may still land. Rejected: a `subjectUserId?: null` field on the move's fields, a type shared with
+      `openPersonalDataRequest`'s input, where it would make `subjectUserId: string` impossible.
+    - **Every ended export has a cleanup run** (a minute after the end, then at each claim's backoff) that deletes the
+      row's key and the prefix, records the end's event if it is missing, and makes the final write (no key, no next
+      run, no subject; outcome `deleted`) once the prefix lists empty and `PERSONAL_DATA_EXPORT_SETTLE_MS` (30 minutes)
+      has passed since the end; before that it answers `pending`. The window outlasts a put by a run that was cut off.
+      Rejected: a new outcome name for "still due", where `pending` already means "stays where it is, runs again".
+    - **An export's end is timed on the run's clock** (a new move option, `completedAt`; the database's clock where it is
+      absent, so erasures are unchanged); an export that expires keeps the instant it was done. Rejected: comparing the
+      database's `completed_at` with the run's `now`, under which the window would depend on the day the tests run.
+    - **The erasure's step 2 throws until every export's copies are confirmed gone.** It reads every export that still
+      names the person, whatever its state, moves an open one to `cancelled` and a done one to `expired` first (each
+      recorded as the erasure's own move), deletes each one's copies, and lists each prefix again; a move that missed or
+      a prefix that is not empty reads them all again, at most five times, then the step fails. Rejected: throwing at
+      once on a non-empty prefix, where a re-read also catches a put that landed between the delete and the list, and
+      an export made done between the read and the write.
+    - **An export reads by the addresses the identity provider has for the person now**, and asking again refreshes
+      them. Rejected: the erasure's addresses (the request's, plus the provider's), under which an address the person no
+      longer holds was still read.
+    - **No other person's identifiers in a copy.** `notifications` exports `org_id`, `kind`, `read_at` and `created_at`,
+      no payload; `activity` drops `subject_id`; a webhook endpoint's URL loses its user, password, query and fragment
+      (one that does not parse, `null`). Rejected: the payload and `subject_id` as first built, which name other people,
+      and the URL as typed, which can carry an incoming hook's token.
+    - **Two hook files whose paths differ only by case fail the build** (`export.build`), and the check refuses an
+      inventory section whose name differs only by case from another's or a framework section's: on a disk that ignores
+      case one unzips over the other. Sections of the very same name still merge.
+    - **The check's export half proves the copy is the person's.** Another tenant's seed person's id or address anywhere
+      in the zip fails; a same-tenant one fails in a row of an inventory or hook section that does not name the
+      subject. An entry without `id` is compared as a multiset of its projected rows, read through the same driver as
+      the export. Each `covers` table that names them needs hook output with the id of one of its rows that names them,
+      and fails one with the id of a row that does not. Rejected: a text scan alone, which stayed green when the
+      showcase's hook returned every person's attachments; and normalising `to_jsonb` timestamps, where reading through
+      the driver makes both sides the same type.
+    - **`sssb doctor` finds `ports.storage` with a small tokenizer** that walks the `ports` block by depth, so a nested
+      object before `storage` no longer misleads it.
+    - **Recorded, not changed.** With storage switched to `none` while a copy exists, the export's end clears the key
+      without deleting the object. `SssbApp` has no prop for `PERSONAL_DATA_EXPORT_MAX_BYTES` (safeinsights/sssb#382).
+      After a backup restore, an export the backup holds can be built for a person erased since, before the replay
+      reopens their erasure, and a copy whose request the restore lost is never deleted (safeinsights/sssb#388).
 
 ## Personal data, the replay after a backup restore (2026-12-01, `feat/data-requests-replay`, safeinsights/sssb#101 S5)
 

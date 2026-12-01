@@ -9,10 +9,12 @@ import { OPEN_PERSONAL_DATA_REQUEST_STATES, type PersonalDataRequestKind } from 
  *
  * EXPLICIT COLUMNS ONLY, and never a secret: no webhook endpoint's `secret`, no service key, no credential's id, no
  * token. What is left out, and why:
+ * - a notification's `payload` and id (its values name other people: who invited them, whose ticket);
  * - an audit event's `detail` (a writer's codes and counts, held to rules a writer can still get wrong, so nothing here
- *   can show it holds no secret) and its credential id;
+ *   can show it holds no secret), its credential id, and its `subject_id` (often another person's id);
  * - a job's `payload`, `result_key` and `error`, and a schedule's `spec` (the app's own shapes, which may hold anything);
- * - a webhook endpoint's `secret`, and its deliveries (what was sent to the endpoint, not about the person);
+ * - a webhook endpoint's `secret`, and its deliveries (what was sent to the endpoint, not about the person); its URL is
+ *   kept without a user and password, a query or a fragment (`endpointUrl`);
  * - an inbound mail's `to_email`, `handler` and `error` (the app's routing, not what the person sent).
  *
  * Each section is keyed by its name in the copy (`sections/<name>.json`), and its rows are plain JSON: an instant is an

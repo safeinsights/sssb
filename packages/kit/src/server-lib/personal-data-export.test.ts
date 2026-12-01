@@ -204,7 +204,10 @@ beforeEach(() => {
     checkFault.failNext = false
 })
 
-/** Every stored object of the export: its copies, under `personal-data/<tenant>/<request>` (any shape of key). */
+/**
+ * Every stored object of the export: its copies, stored at `personal-data/<tenant>/<request>/<uuid>.zip`, matched by the
+ * `personal-data/<tenant>/<request>` prefix alone, so a copy stored at any other key that starts with it counts too.
+ */
 const copiesOf = (requestId: string) =>
     [...store.objects.keys()].filter((key) => key.startsWith(`personal-data/${harbor}/${requestId}`)).sort()
 
