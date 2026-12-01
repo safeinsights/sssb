@@ -980,6 +980,23 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
     recipient. Address your own notifications to the people your app knows (`notifyMember` with a membership you
     build).
 
+**What erasing a person does to their provider account: `accountErasure`** (ADR-0016).
+
+- **`'keep'`** (the default): the account stays. Erasing a person removes them from your tenant's teams and revokes
+  their pending invitations to them, and clears the remembered team SSSB wrote to the account when it is one of your
+  tenant's, but leaves the account itself, its name, its locale and its other metadata. Use it whenever the instance is
+  shared with another product: deleting the account would remove the person from that product too. A kept person who
+  signs in again has no data here; under the provider's organizations they have no team either, and under a fixed org
+  source they are placed in the home org again, as anyone the provider signs in is.
+- **`'delete'`**: an erasure also deletes the account, as its last step, unless the account also belongs to an org
+  outside your tenant's (under a fixed org source, to any provider org at all), which deleting it would take from that
+  org too: then it is kept, as under `'keep'`. Only for an instance your app owns.
+
+The auth port's `findAccount`, `removeFromOrgs` and `deleteAccount` are what an erasure calls for the account, and
+`revokeInvites` for its addresses; each is confined to the tenant it is given, so an account whose tenant claim names
+another tenant is never found, removed or deleted, and only the tenant's own orgs are touched. Only addresses the
+provider has verified count. None of them authorizes anything: the route that starts an erasure does.
+
 **Your routes must authorize reads.** A session's org says where a person is placed, not that they may read there: with
 a fixed org source, every user the provider signs in is placed in your home org. A route that lists the org's data by
 the session's org alone (`orgIdForSlug(db, tenantId, user.orgSlug)` and a query) shows it to all of them. Authorize every

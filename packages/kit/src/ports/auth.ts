@@ -89,6 +89,28 @@ export interface AuthRefusal {
 }
 
 /**
+ * An account as a personal-data request needs it: who it is, and every address the provider has verified for it, so a
+ * request can find what those addresses name (an invitation, an inbound email) as well as what its id names. Addresses
+ * are lower-cased.
+ */
+export interface Account {
+    id: string
+    name: string | null
+    emails: string[]
+}
+
+/** How to find an account: by its id, or by any address it holds (matched case-insensitively). */
+export type AccountLookup = { id: string } | { email: string }
+
+/**
+ * What `deleteAccount` did: `deleted`, the identity provider's account is gone; `kept`, the account stays (the
+ * deployment keeps provider accounts, `AUTH_ACCOUNT_ERASURE=keep`, the default, or the account also belongs to an org
+ * outside the tenant's), and at most the remembered team SSSB wrote to it for this tenant was cleared; `absent`, there
+ * is no such account in this tenant (never was, already deleted, or it belongs to another tenant).
+ */
+export type AccountDeletion = 'deleted' | 'kept' | 'absent'
+
+/**
  * Server-side auth port (ADR-0003). Sized to what the app needs — never to Clerk's API.
  * The custom Mantine auth UI is the ONLY auth UI; both adapters sit behind it.
  */
@@ -128,4 +150,44 @@ export interface AuthPort {
      * page reads it to say why, and to offer an explicit sign-out (`@sssb/kit/components/auth/account-refused`).
      */
     refusal?(): Promise<AuthRefusal | null>
+
+    // ---- Personal-data requests (ADR-0016) ----
+    // The call site is the framework's personal-data service, which erases or exports a person (safeinsights/sssb#101:
+    // the slice after this one). None of these authorizes anything: the route that starts a request decides whether it
+    // may. Each is confined to the tenant it is given, as a session is (`accountMethods` in
+    // ../adapters/configured-auth.ts): an account whose tenant claim names another tenant does not exist for it. The
+    // tenant is a parameter, not the session's, because a request is resumed by the scheduled tick, where there is no
+    // session.
+
+    /**
+     * The account, by id or by any of its addresses, or null when this tenant has none. Only addresses the provider has
+     * verified count: one a person added to their account without proving it is neither returned nor matched. A
+     * banned account is found: it still has data to erase. When two accounts of this tenant hold the address (a
+     * provider that allows it), neither is returned, and the call throws, since erasing the wrong one cannot be undone.
+     */
+    findAccount(tenantSlug: string, lookup: AccountLookup): Promise<Account | null>
+    /**
+     * Revokes every pending invitation to `email` in each of `orgSlugs` (the tenant's orgs: the caller reads them from
+     * its own `organizations` rows, so the revocation never leaves the tenant), reading every page of each org's
+     * invitations. Matches the address case-insensitively; an org the provider does not have is skipped. Returns how
+     * many it revoked. Under a fixed org source there are no invitations: 0.
+     */
+    revokeInvites(email: string, orgSlugs: readonly string[]): Promise<number>
+    /**
+     * Removes the account from each of `orgSlugs` it belongs to, and returns how many. A person kept by the provider
+     * (`AUTH_ACCOUNT_ERASURE=keep`) then has no team of this tenant left. The orgs confine it, so it acts on an account
+     * of this tenant and on one that claims no tenant at all (an invitee whose claim was never written; in a single
+     * tenancy, only for the configured tenant), but never on one that claims another tenant: 0 then, and under a fixed
+     * org source, where membership is implicit.
+     */
+    removeFromOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<number>
+    /**
+     * The provider's half of an erasure, run last. `orgSlugs` are the tenant's orgs, as for `revokeInvites`. Under
+     * `AUTH_ACCOUNT_ERASURE=delete` it deletes the account, unless the account belongs to an org outside `orgSlugs`
+     * (another tenant's, or another product's on a shared instance), which deleting it would take from that org too:
+     * then, and under `keep` (the default), it leaves the account, clears the remembered team SSSB wrote to it when
+     * that is one of `orgSlugs`, and answers `kept`. Under a fixed org source no provider org is the tenant's, so any
+     * provider membership keeps the account. Idempotent: a second call answers `absent` or `kept`.
+     */
+    deleteAccount(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<AccountDeletion>
 }

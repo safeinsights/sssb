@@ -1,6 +1,17 @@
 import { isRestricted } from '../core/roles'
 import type { Locale } from '../core/locale'
-import type { AuthPort, AuthRefusal, AuthUser, CreatedInvite, MemberStanding, Membership, OrgRef } from '../ports/auth'
+import type {
+    Account,
+    AccountDeletion,
+    AccountLookup,
+    AuthPort,
+    AuthRefusal,
+    AuthUser,
+    CreatedInvite,
+    MemberStanding,
+    Membership,
+    OrgRef,
+} from '../ports/auth'
 import { AuthRequiredError, ForbiddenError } from '../ports/errors'
 import { type AuthSettings, fixedOrgProblem } from './auth-tenancy'
 
@@ -21,6 +32,149 @@ export interface ProviderIdentity {
 /** Another account, as `getMember` needs it: its tenant claim, and how to reach it. */
 export type ProviderAccount = Pick<ProviderIdentity, 'tenantClaim' | 'email'> & { name: string | null }
 
+/** An account as the provider holds it, for a personal-data request: its addresses, and the tenant it claims. */
+export interface ProviderAccountRecord {
+    id: string
+    name: string | null
+    /**
+     * Every VERIFIED address on the account; `accountMethods` lower-cases them. An address a person added without
+     * proving it is left out: counted, it would let them pull another person's invitations or inbound mail into their
+     * own erasure or export.
+     */
+    emails: string[]
+    /** As `ProviderIdentity.tenantClaim`. */
+    tenantClaim: string | null | undefined
+}
+
+/**
+ * The provider's raw operations behind a personal-data request, with no tenant in them: `accountMethods` below
+ * confines each to the tenant it is given, once, for both adapters and every auth setting. A banned account is found
+ * (it still has data); `byId` and `deleteAccount` answer an unknown id as absent rather than throwing.
+ */
+export interface ProviderAccounts {
+    byId(userId: string): Promise<ProviderAccountRecord | null>
+    /** Every account holding `email` (already lower-cased), case-insensitively. */
+    byEmail(email: string): Promise<ProviderAccountRecord[]>
+    /** Revoke every pending invitation to `email` (lower-cased) in each org, reading every page; returns the count. */
+    revokeInvites(email: string, orgSlugs: readonly string[]): Promise<number>
+    /** Remove the account from each org it belongs to; returns the count. */
+    removeFromOrgs(userId: string, orgSlugs: readonly string[]): Promise<number>
+    /**
+     * Every org the account belongs to, wherever it is (not only this tenant's), by slug; Clerk's adapter gives an org
+     * without a slug by its id, which matches no slug, so `deleteAccount` counts it as elsewhere.
+     */
+    orgsOf(userId: string): Promise<string[]>
+    /**
+     * Remove what SSSB wrote to the account for this app, leaving the account (the `keep` erasure): the remembered team,
+     * only when it names one of `orgSlugs`, since another SSSB app on the instance writes the same key.
+     */
+    clearAppData(userId: string, orgSlugs: readonly string[]): Promise<void>
+    deleteAccount(userId: string): Promise<'deleted' | 'absent'>
+}
+
+type AccountMethods = Pick<AuthPort, 'findAccount' | 'revokeInvites' | 'removeFromOrgs' | 'deleteAccount'>
+
+/** The address a lookup or a revocation names, as the provider matches it: trimmed and lower-cased. */
+function normalEmail(email: string): string {
+    if (typeof email !== 'string' || email.trim() === '') throw new Error('an address is required')
+    return email.trim().toLowerCase()
+}
+
+/**
+ * The auth port's personal-data methods (ADR-0016) over a provider's raw operations, as the settings place people:
+ * the one place where each is confined to its tenant, so the fake, Clerk and every pairing of settings agree.
+ *
+ * **The tenant.** In a multi tenancy an account belongs to the tenant its claim names, and to no tenant when it names
+ * none; in a single tenancy, to the configured tenant when it names that one or none (the guard sessions get). Any
+ * other account does not exist for the call: `findAccount` answers null, `removeFromOrgs` 0, `deleteAccount` `absent`.
+ * Without this, an operator of one tenant on a shared multi-tenant instance could erase another tenant's person.
+ *
+ * **A fixed org source** has no provider orgs or invitations: `revokeInvites` and `removeFromOrgs` answer 0.
+ *
+ * **`removeFromOrgs` is confined by the orgs it is given**, the tenant's own, so it also reaches an account that claims
+ * no tenant (an invitee whose claim was never written), never one that claims another.
+ *
+ * **`accountErasure`.** `delete` deletes the account, unless it belongs to an org outside the tenant's, which deleting it
+ * would take from that org too; `keep` (the default), and that case, leave it and clear what SSSB wrote to it.
+ */
+export function accountMethods(accounts: ProviderAccounts, settings: AuthSettings): AccountMethods {
+    const fixed = settings.orgSource.kind === 'fixed'
+    const inTenant = (tenantSlug: string, claim: string | null | undefined): boolean => {
+        if (typeof tenantSlug !== 'string' || tenantSlug === '') return false
+        if (settings.tenancy.kind === 'single') {
+            return tenantSlug === settings.tenancy.tenantSlug && (claim === undefined || claim === tenantSlug)
+        }
+        return claim === tenantSlug
+    }
+    const toAccount = (record: ProviderAccountRecord): Account => ({
+        id: record.id,
+        name: record.name,
+        emails: [...new Set(record.emails.map((email) => email.toLowerCase()))],
+    })
+    const accountIn = async (
+        tenantSlug: string,
+        userId: string,
+        admit: (claim: string | null | undefined) => boolean = (claim) => inTenant(tenantSlug, claim),
+    ): Promise<ProviderAccountRecord | null> => {
+        if (typeof userId !== 'string' || userId === '' || typeof tenantSlug !== 'string' || tenantSlug === '') {
+            return null
+        }
+        const record = await accounts.byId(userId)
+        return record && record.id === userId && admit(record.tenantClaim) ? record : null
+    }
+
+    return {
+        async findAccount(tenantSlug: string, lookup: AccountLookup): Promise<Account | null> {
+            if ('id' in lookup) {
+                const record = await accountIn(tenantSlug, lookup.id)
+                return record ? toAccount(record) : null
+            }
+            const email = normalEmail(lookup.email)
+            // Matched again here, never trusted from the provider's filter: a filter that were ever ignored would hand
+            // back somebody else.
+            const found = (await accounts.byEmail(email)).filter(
+                (record) =>
+                    record.emails.some((held) => held.toLowerCase() === email) &&
+                    inTenant(tenantSlug, record.tenantClaim),
+            )
+            if (found.length > 1) {
+                throw new Error('more than one account in this tenant holds that address; find the account by its id')
+            }
+            return found[0] ? toAccount(found[0]) : null
+        },
+
+        async revokeInvites(email: string, orgSlugs: readonly string[]): Promise<number> {
+            if (fixed || orgSlugs.length === 0) return 0
+            return accounts.revokeInvites(normalEmail(email), orgSlugs)
+        },
+
+        async removeFromOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<number> {
+            if (fixed || orgSlugs.length === 0) return 0
+            // An unclaimed account is admitted only for a tenant this deployment serves: any tenant in a multi tenancy
+            // (the orgs passed are that tenant's), the configured one in a single tenancy.
+            const unclaimedOrOurs = (claim: string | null | undefined) =>
+                claim === undefined
+                    ? settings.tenancy.kind === 'multi' || tenantSlug === settings.tenancy.tenantSlug
+                    : inTenant(tenantSlug, claim)
+            if (!(await accountIn(tenantSlug, userId, unclaimedOrOurs))) return 0
+            return accounts.removeFromOrgs(userId, orgSlugs)
+        },
+
+        async deleteAccount(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<AccountDeletion> {
+            if (!(await accountIn(tenantSlug, userId))) return 'absent'
+            // Under a fixed org source the tenant's orgs are not the provider's, so none of the account's provider orgs
+            // is ours: any membership there is another product's, and nothing SSSB wrote names one.
+            const ours = fixed ? [] : orgSlugs
+            if (settings.accountErasure === 'delete') {
+                const elsewhere = (await accounts.orgsOf(userId)).some((slug) => !ours.includes(slug))
+                if (!elsewhere) return accounts.deleteAccount(userId)
+            }
+            await accounts.clearAppData(userId, ours)
+            return 'kept'
+        },
+    }
+}
+
 /** What the auth settings need from an adapter beyond its port: the provider's facts, with no org or role in them. */
 export interface ProviderIdentitySource {
     /** The person signed in on this request, or null. */
@@ -30,6 +184,8 @@ export interface ProviderIdentitySource {
      * person who arrived without a session (an API token, an inbound email), so they are judged as now.
      */
     account(userId: string): Promise<ProviderAccount | null>
+    /** The provider's raw operations for a personal-data request (`accountMethods`). */
+    accounts: ProviderAccounts
 }
 
 /**
@@ -65,7 +221,8 @@ export interface ProviderIdentitySource {
  *   the slug when the row is missing). `setActiveOrg`: the home org
  *   is accepted and changes nothing; any other is refused.
  *
- * `signInPath` and `signOut` are always the adapter's, and `updateProfile` writes through it after the guard.
+ * `signInPath` and `signOut` are always the adapter's, and `updateProfile` writes through it after the guard. The
+ * personal-data methods are `accountMethods` over the source's `accounts`, as they are in each adapter itself.
  */
 export function configuredAuth(
     base: AuthPort,
@@ -198,6 +355,9 @@ export function configuredAuth(
             if (!fixed) return base.setActiveOrg(orgSlug)
             if (orgSlug !== fixed.homeOrgSlug) throw new ForbiddenError(`no membership in org: ${orgSlug}`)
         },
+
+        // Personal-data requests: the provider's operations, confined to the tenant as these settings place people.
+        ...accountMethods(source.accounts, settings),
     }
     return port
 }

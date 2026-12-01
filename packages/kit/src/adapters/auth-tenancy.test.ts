@@ -9,8 +9,19 @@ describe('the auth settings', () => {
             tenancy: { kind: 'multi' },
             orgSource: { kind: 'provider' },
             tenantMetadataKey: 'tenantSlug',
+            accountErasure: 'keep',
         })
         expect(authRequiredEnv({})).toEqual({})
+    })
+
+    it('keep the provider account on an erasure unless AUTH_ACCOUNT_ERASURE says delete', () => {
+        expect(authSettings({}).accountErasure).toBe('keep')
+        expect(authSettings({ AUTH_ACCOUNT_ERASURE: 'delete' }).accountErasure).toBe('delete')
+        expect(() => authSettings({ AUTH_ACCOUNT_ERASURE: 'pseudonymise' })).toThrow(
+            /AUTH_ACCOUNT_ERASURE must be one of keep, delete/,
+        )
+        // It needs nothing else, so the boot check asks for nothing more.
+        expect(authRequiredEnv({ AUTH_ACCOUNT_ERASURE: 'delete' })).toEqual({})
     })
 
     it('read the tenant metadata key from AUTH_TENANT_METADATA_KEY', () => {
@@ -23,6 +34,7 @@ describe('the auth settings', () => {
             tenancy: { kind: 'single', tenantSlug: 'harbor' },
             orgSource: { kind: 'provider' },
             tenantMetadataKey: 'tenantSlug',
+            accountErasure: 'keep',
         })
         expect(authRequiredEnv(env)).toEqual({ AUTH_TENANT_SLUG: 'auth-tenancy' })
     })
@@ -38,6 +50,7 @@ describe('the auth settings', () => {
             tenancy: { kind: 'single', tenantSlug: 'harbor' },
             orgSource: { kind: 'fixed', homeOrgSlug: 'depot', role: 'none' },
             tenantMetadataKey: 'tenantSlug',
+            accountErasure: 'keep',
         })
         expect(authSettings({ ...env, AUTH_DEFAULT_ROLE: 'restricted' }).orgSource).toEqual({
             kind: 'fixed',
