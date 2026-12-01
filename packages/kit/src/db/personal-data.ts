@@ -408,6 +408,43 @@ export async function transitionPersonalDataRequest(
 }
 
 /**
+ * Revives a `cancelled` erase request whose subject another erasure has since nulled, for the replay after a backup
+ * restore (`@sssb/kit/server-lib/personal-data`'s replay) only: its log entry proves it once finished, and the restored
+ * database still holds values the entry names. In one guarded UPDATE it moves the request to `running`, due at
+ * `nextRunAt`, naming `subjectUserId` and `subjectEmails` again with a fresh unlinked token, while it is still
+ * `cancelled` with no subject. Returns the moved request, or null when it is not (another tick revived it first).
+ */
+export async function reviveCancelledErasure(
+    db: DbPort,
+    tenantId: string,
+    id: string,
+    revive: { subjectUserId: string; subjectEmails: readonly string[]; unlinked: string; nextRunAt: Date },
+): Promise<PersonalDataRequest | null> {
+    const row = await db.withTenant(tenantId, (trx) =>
+        trx
+            .updateTable('personal_data_requests')
+            .set({
+                state: 'running',
+                subject_user_id: revive.subjectUserId,
+                subject_emails: [...revive.subjectEmails],
+                unlinked: revive.unlinked,
+                next_run_at: revive.nextRunAt,
+                last_error: null,
+                attempts: 0,
+                updated_at: family.currentTime(),
+            })
+            .where('id', '=', id)
+            .where('tenant_id', '=', tenantId)
+            .where('kind', '=', 'erase')
+            .where('state', '=', 'cancelled')
+            .where('subject_user_id', 'is', null)
+            .returningAll()
+            .executeTakeFirst(),
+    )
+    return row ? toRequest(row) : null
+}
+
+/**
  * Claims a request for one run, so two runs that overlap (two ticks, or a tick and a route) never both work on it: in
  * one guarded UPDATE it moves the next run to `leaseUntil`, only while the request is still in `state` and due at `now`
  * (its next run unset, or at or before `now`). Returns the claimed request, or null when it is not (another run

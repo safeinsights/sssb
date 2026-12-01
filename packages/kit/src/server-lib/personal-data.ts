@@ -29,7 +29,13 @@ import type { AuthPort, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
-import { type ErasureLogDeps, writeErasureLogEntry } from './erasure-log'
+import {
+    type ErasureLogDeps,
+    entrySignedWith,
+    erasureLogObjectKey,
+    readErasureLogEntry,
+    writeErasureLogEntry,
+} from './erasure-log'
 // TYPE-ONLY (erased): the fan-out itself is loaded when a hold is announced to someone (`notifyHold`), so this module
 // loads without the server's adapter registry, which `./notify` reaches (through `./defer`) and which refuses to load
 // outside a server: the conformance suite's `personal-data` check runs the service in every app's unit tests.
@@ -892,7 +898,7 @@ export async function runPersonalDataRequest(
         const stored = request.subjectEmails ?? []
         // A replay after a backup restore of an erasure that finished once (./personal-data-replay.ts): the provider was
         // not restored, so its half (step 3, step 6, the present addresses) was done then and is not done again.
-        const replayed = await replaysLoggedErasure(db, tenantId, request)
+        const replayed = await replaysLoggedErasure(db, tenantId, request, deps.erasureLog, settle)
         const emails = await runAddresses(deps.auth, tenantSlug, userId, stored, replayed)
         if (emails.length !== stored.length || emails.some((email, i) => email !== stored[i])) {
             const narrowed = await update(request.state, { subjectEmails: emails })
@@ -1016,8 +1022,20 @@ export { type ErasureLogDeps, findErasedPseudonyms } from './erasure-log'
  * one the replay converged on, which the person or an operator opened since the restore: that one is theirs, provider
  * half included.
  */
-async function replaysLoggedErasure(db: DbPort, tenantId: string, request: PersonalDataRequest): Promise<boolean> {
+async function replaysLoggedErasure(
+    db: DbPort,
+    tenantId: string,
+    request: PersonalDataRequest,
+    log: ErasureLogDeps | null,
+    settle: boolean,
+): Promise<boolean> {
     if (request.requestedBy === ERASURE_REPLAY_ACTOR) return true
     const details = await auditDetails(db, tenantId, request.id, VERB.replayed)
-    return details.some((detail) => detail['logged'] === request.id)
+    if (details.some((detail) => detail['logged'] === request.id)) return true
+    // A first pass whose entry this key already wrote: a request the restore held from before its run, reached by the
+    // drain before the replay could mark it (the entry is written at the end of the first pass, so a request's own first
+    // pass never finds one). An entry this key did not write is no evidence: the run's `log` step refuses it.
+    if (settle || !log) return false
+    const entry = await readErasureLogEntry(log.storage, erasureLogObjectKey(tenantId, request.id))
+    return entry !== null && entrySignedWith(await log.key(), entry)
 }

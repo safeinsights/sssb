@@ -14,6 +14,7 @@ import {
     getPersonalDataRequest,
     newErasureToken,
     openPersonalDataRequest,
+    reviveCancelledErasure,
     type PersonalDataRequestState,
     transitionPersonalDataRequest,
 } from '../db/personal-data'
@@ -260,15 +261,6 @@ export async function replayEntry(
     const there = await loggedRequests(db, tenantId, [requestId], [entry.pseudonym])
     const own = there.find((row) => row.id === requestId) ?? there.find((row) => row.pseudonym === entry.pseudonym)
     if (own && CURRENT_STATES.includes(own.state)) return 'current'
-    if (own?.state === 'cancelled' && own.subjectUserId === null) {
-        // Cancelled after the restore, and the person erased since by another request (which nulls the subject of
-        // their finished ones): nothing is left to run under it. Closed, so the entry is current and read no more.
-        const closed = await transitionPersonalDataRequest(db, tenantId, own.id, { from: 'cancelled', to: 'done' })
-        if (!closed) return 'current'
-        await recordReplayEvent(db, tenantId, closed, 'replayed', { from: 'cancelled', logged: entry.requestId })
-        return 'reconciled'
-    }
-
     const candidates = await candidatesOf(tenantId)
     let userId = candidates.ids.get(entry.user) ?? null
     const emails = [
@@ -280,17 +272,41 @@ export async function replayEntry(
         ),
     ].sort()
 
-    if (own) return resumeRestored(db, tenantId, own.id, { entry, key, emails, now })
+    const revive = own?.state === 'cancelled' && own.subjectUserId === null
+    if (own && !revive) return resumeRestored(db, tenantId, own.id, { entry, key, emails, now })
 
     const matched = userId !== null || emails.length > 0
     if (userId === null && emails.length > 0) userId = await loggedHolder(db, tenantId, deps, key, entry, emails)
+    // An id no row holds where only addresses matched (the module's comment says why).
+    const subjectUserId = userId ?? `replay-${newErasureToken().slice('erased:'.length)}`
+
+    if (own && revive) {
+        // Cancelled after the restore, and the person erased since by another request (which nulls the subject of
+        // their finished ones). Whatever the restored database still holds that the entry names (an address the person
+        // had then and not since, say) is erased under this request again; with nothing left, it is closed. Either
+        // way the entry is current, and read no more.
+        if (!matched) {
+            const closed = await transitionPersonalDataRequest(db, tenantId, own.id, { from: 'cancelled', to: 'done' })
+            if (!closed) return 'current'
+            await recordReplayEvent(db, tenantId, closed, 'replayed', { from: 'cancelled', logged: entry.requestId })
+            return 'reconciled'
+        }
+        const revived = await reviveCancelledErasure(db, tenantId, own.id, {
+            subjectUserId,
+            subjectEmails: emails,
+            unlinked: newErasureToken(),
+            nextRunAt: now,
+        })
+        if (!revived) return 'current'
+        await recordReplayEvent(db, tenantId, revived, 'replayed', { from: 'cancelled', logged: entry.requestId })
+        return 'resumed'
+    }
     let opened: Awaited<ReturnType<typeof openPersonalDataRequest>>
     try {
         opened = await openPersonalDataRequest(db, tenantId, {
             id: requestId,
             kind: 'erase',
-            // An id no row holds where only addresses matched (the module's comment says why the provider is not asked).
-            subjectUserId: userId ?? `replay-${newErasureToken().slice('erased:'.length)}`,
+            subjectUserId,
             subjectEmails: emails,
             requestedBy: ERASURE_REPLAY_ACTOR,
             state: 'running',
@@ -410,16 +426,21 @@ async function loggedHolder(
 ): Promise<string | null> {
     const tenantSlug = await tenantSlugForId(db, tenantId)
     if (!tenantSlug) return null
+    let failure: unknown = null
     for (const email of emails) {
         let holder: Awaited<ReturnType<typeof deps.auth.findAccount>>
         try {
             holder = await deps.auth.findAccount(tenantSlug, { email })
-        } catch {
+        } catch (error) {
             // Several accounts hold it (the port refuses to choose), or the provider failed: the next address may
-            // still name the kept account, and with none the request names the stand-in id.
+            // still name the kept account.
+            failure = error
             continue
         }
         if (holder && hashErasedId(key, tenantId, holder.id) === entry.user) return holder.id
     }
+    // None named it, and one could not be asked: thrown, so the entry stays stale and a later tick asks again, rather
+    // than settling for the stand-in id for good (the run would then keep none of the kept account's addresses).
+    if (failure !== null) throw failure
     return null
 }
