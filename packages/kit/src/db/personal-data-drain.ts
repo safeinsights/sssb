@@ -25,10 +25,17 @@ import type { PersonalDataRequestState } from './personal-data'
 const DUE_STATES: readonly PersonalDataRequestState[] = ['held', 'running', 'blocked', 'settling']
 
 /**
- * The states the drain starts an export from: one to make, and a done one whose copy is to be deleted. A `blocked`
- * export (its copy was too large) is never retried: it has no next run.
+ * The states the drain starts an export from: one to make; a done one whose copy is to be deleted; a blocked one nobody
+ * asked for again in time, to be cancelled; and a cancelled or expired one whose copies a failed delete left behind.
  */
-const EXPORT_DUE_STATES: readonly PersonalDataRequestState[] = ['requested', 'running', 'done']
+const EXPORT_DUE_STATES: readonly PersonalDataRequestState[] = [
+    'requested',
+    'running',
+    'done',
+    'blocked',
+    'cancelled',
+    'expired',
+]
 
 /** How one run ended, as the drain counts it. `failed`: a step threw, and the request is backed off. */
 export type PersonalDataRunCount = 'ran' | 'failed'

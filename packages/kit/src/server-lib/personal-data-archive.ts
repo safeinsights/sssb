@@ -86,7 +86,7 @@ const escapeHtml = (text: string): string =>
         .replaceAll('"', '&quot;')
         .replaceAll("'", '&#39;')
 
-/** Refuses a hook file's path that could leave `files/`, or that another file already took. */
+/** Refuses a hook file's path that could leave `files/`, or that another file already took (`seen`: lower-cased). */
 function filePathProblem(path: unknown, seen: ReadonlySet<string>): string | null {
     if (typeof path !== 'string' || path === '') return 'a file has no path'
     if (path.startsWith('/')) return 'a file path starts with "/"'
@@ -96,7 +96,8 @@ function filePathProblem(path: unknown, seen: ReadonlySet<string>): string | nul
     if (path.split('/').some((segment) => segment === '..' || segment === '.' || segment === '')) {
         return 'a file path holds a "..", "." or empty segment'
     }
-    if (seen.has(path)) return 'two files share a path'
+    // Ignoring case: on a disk that ignores it (macOS's, Windows'), two such paths unzip as one file.
+    if (seen.has(path.toLowerCase())) return 'two files share a path, or differ only by case'
     return null
 }
 
@@ -187,7 +188,7 @@ export async function buildArchive(input: ArchiveInput): Promise<Uint8Array> {
         if (problem) throw new Error(`SSSB personal data: the export hook's files: ${problem}`)
         if (!(file.body instanceof Uint8Array))
             throw new Error("SSSB personal data: an export hook file's body is not bytes")
-        seen.add(file.path)
+        seen.add(file.path.toLowerCase())
     }
 
     const entries: Zippable = {

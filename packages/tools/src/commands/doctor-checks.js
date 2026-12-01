@@ -988,15 +988,83 @@ function shellSegments(command) {
  */
 export function exportStorage(params) {
     if (params === null) return null
-    const ports = /\bports\s*:\s*\{/.exec(params)
-    if (!ports) return 'unknown'
-    // The first `storage: '<value>'` after `ports: {`, before the block's own closing brace at its indentation.
-    const rest = params.slice(ports.index + ports[0].length)
-    const close = /\n(\s*)\}/.exec(rest)
-    const block = close ? rest.slice(0, close.index) : rest
-    const storage = /^\s*storage\s*:\s*['"]([a-z0-9-]+)['"]/m.exec(block)
-    if (!storage) return 'unknown'
-    return storage[1] === 'none' ? 'none' : 'stored'
+    const tokens = scriptTokens(params)
+    const start = tokens.findIndex(
+        (token, at) => isName(token, 'ports') && tokens[at + 1]?.value === ':' && tokens[at + 2]?.value === '{',
+    )
+    if (start === -1) return 'unknown'
+    // The block's own properties only (depth 1): a nested object's `storage` is not the port's.
+    let depth = 0
+    for (let at = start + 2; at < tokens.length; at += 1) {
+        const token = tokens[at]
+        if (token.type === 'punct' && '{[('.includes(token.value)) depth += 1
+        else if (token.type === 'punct' && '}])'.includes(token.value)) {
+            depth -= 1
+            if (depth === 0) break
+        } else if (
+            depth === 1 &&
+            isName(token, 'storage') &&
+            (tokens[at - 1]?.value === '{' || tokens[at - 1]?.value === ',') &&
+            tokens[at + 1]?.value === ':'
+        ) {
+            const value = tokens[at + 2]
+            if (value?.type !== 'string' || !/^[a-z0-9-]+$/.test(value.value)) return 'unknown'
+            return value.value === 'none' ? 'none' : 'stored'
+        }
+    }
+    return 'unknown'
+}
+
+/**
+ * A property key or name: a bare word, or a quoted one.
+ * @param {{ type: 'word' | 'string' | 'punct', value: string } | undefined} token
+ * @param {string} name
+ * @returns {boolean}
+ */
+const isName = (token, name) => token !== undefined && token.type !== 'punct' && token.value === name
+
+/**
+ * A script's text as words, string literals (their contents) and single punctuation characters, comments and white
+ * space dropped: enough to find a property inside an object literal without loading the TypeScript. A template literal
+ * is read as one string, whatever it interpolates.
+ * @param {string} text
+ * @returns {{ type: 'word' | 'string' | 'punct', value: string }[]}
+ */
+function scriptTokens(text) {
+    /** @type {{ type: 'word' | 'string' | 'punct', value: string }[]} */
+    const tokens = []
+    let at = 0
+    while (at < text.length) {
+        const char = text[at]
+        if (/\s/.test(char)) {
+            at += 1
+        } else if (text.startsWith('//', at)) {
+            const end = text.indexOf('\n', at)
+            at = end === -1 ? text.length : end
+        } else if (text.startsWith('/*', at)) {
+            const end = text.indexOf('*/', at + 2)
+            at = end === -1 ? text.length : end + 2
+        } else if (char === "'" || char === '"' || char === '`') {
+            let value = ''
+            let end = at + 1
+            while (end < text.length && text[end] !== char) {
+                value += text[end] === '\\' ? (text[end + 1] ?? '') : text[end]
+                end += text[end] === '\\' ? 2 : 1
+            }
+            tokens.push({ type: 'string', value })
+            at = end + 1
+        } else {
+            const word = /^[A-Za-z_$][\w$]*/.exec(text.slice(at, at + 256))
+            if (word) {
+                tokens.push({ type: 'word', value: word[0] })
+                at += word[0].length
+            } else {
+                tokens.push({ type: 'punct', value: char })
+                at += 1
+            }
+        }
+    }
+    return tokens
 }
 
 /**

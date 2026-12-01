@@ -47,6 +47,23 @@ const iso = (value: unknown): string | null =>
     value === null || value === undefined ? null : value instanceof Date ? value.toISOString() : String(value)
 
 /**
+ * A webhook endpoint's URL as the copy shows it: without a user and password, a query or a fragment, any of which can
+ * carry a credential (an incoming hook's token). A URL that does not parse is left out (`null`).
+ */
+function endpointUrl(value: string): string | null {
+    try {
+        const url = new URL(value)
+        url.username = ''
+        url.password = ''
+        url.search = ''
+        url.hash = ''
+        return url.toString()
+    } catch {
+        return null
+    }
+}
+
+/**
  * Reads the framework's part of the person's copy in `tenantId`: the notifications sent to them and their notification
  * preferences, the agreements they accepted, the audit events they acted in, the jobs they requested, the schedules and
  * the webhook endpoints they created, and the inbound mail sent from one of `emails` (matched ignoring case).
@@ -67,7 +84,9 @@ export async function readFrameworkExport(
             .execute()
         const notifications = await trx
             .selectFrom('notifications')
-            .select(['id', 'org_id', 'kind', 'payload', 'read_at', 'created_at'])
+            // Never `payload`: a notice's values name other people (who invited them, whose ticket), and the person has the
+            // notice itself. Nor its id, which tells them nothing.
+            .select(['org_id', 'kind', 'read_at', 'created_at'])
             .where('tenant_id', '=', tenantId)
             .where('recipient_user_id', '=', userId)
             .orderBy('created_at', 'asc')
@@ -97,7 +116,8 @@ export async function readFrameworkExport(
             .execute()
         const activity = await trx
             .selectFrom('audit_events')
-            .select(['org_id', 'action', 'subject_type', 'subject_id', 'credential_kind', 'at'])
+            // Never `subject_id`: the id of what they acted on, often another person (an invitee, a member removed).
+            .select(['org_id', 'action', 'subject_type', 'credential_kind', 'at'])
             .where('tenant_id', '=', tenantId)
             .where('actor_user_id', '=', userId)
             .orderBy('at', 'asc')
@@ -152,10 +172,8 @@ export async function readFrameworkExport(
             teams: new Map(orgs.map((org) => [org.id, { slug: org.slug, name: org.name }])),
             sections: {
                 notifications: notifications.map((row) => ({
-                    id: row.id,
                     org_id: row.org_id,
                     kind: row.kind,
-                    payload: row.payload,
                     read_at: iso(row.read_at),
                     created_at: iso(row.created_at),
                 })),
@@ -177,7 +195,6 @@ export async function readFrameworkExport(
                     org_id: row.org_id,
                     action: row.action,
                     subject_type: row.subject_type,
-                    subject_id: row.subject_id,
                     credential_kind: row.credential_kind,
                     at: iso(row.at),
                 })),
@@ -201,7 +218,7 @@ export async function readFrameworkExport(
                 webhookEndpoints: endpoints.map((row) => ({
                     id: row.id,
                     org_id: row.org_id,
-                    url: row.url,
+                    url: endpointUrl(row.url),
                     event_kinds: [...row.event_kinds],
                     enabled: row.enabled,
                     created_at: iso(row.created_at),

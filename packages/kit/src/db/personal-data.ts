@@ -343,8 +343,24 @@ export async function transitionPersonalDataRequest(
                 // back to the person, and nothing runs for the request again.
                 ...(finished ? { unlinked: null } : {}),
                 // An erase forgets the person once done; an export once its copy has expired (while it is done, the
-                // person may download it, and only they may: the row must still say who they are).
+                // person may download it, and only they may: the row must still say who they are), or once cancelled.
                 ...(move.to === 'expired' ? { subject_user_id: null, subject_emails: null } : {}),
+                ...(move.to === 'cancelled'
+                    ? {
+                          subject_user_id: eb
+                              .case()
+                              .when('kind', '=', 'export')
+                              .then(null)
+                              .else(eb.ref('subject_user_id'))
+                              .end(),
+                          subject_emails: eb
+                              .case()
+                              .when('kind', '=', 'export')
+                              .then(null)
+                              .else(eb.ref('subject_emails'))
+                              .end(),
+                      }
+                    : {}),
                 ...(move.to === 'done'
                     ? {
                           subject_user_id: eb
@@ -403,12 +419,22 @@ export async function claimPersonalDataRequest(
     db: DbPort,
     tenantId: string,
     id: string,
-    claim: { state: PersonalDataRequestState; now: Date; leaseUntil: Date },
+    claim: {
+        state: PersonalDataRequestState
+        now: Date
+        leaseUntil: Date
+        /** Counts the claim as an attempt (`attempts + 1`), in the same UPDATE: an export's run, which may never return. */
+        countAttempt?: boolean
+    },
 ): Promise<PersonalDataRequest | null> {
     const row = await db.withTenant(tenantId, (trx) =>
         trx
             .updateTable('personal_data_requests')
-            .set({ next_run_at: claim.leaseUntil, updated_at: family.currentTime() })
+            .set((eb) => ({
+                next_run_at: claim.leaseUntil,
+                updated_at: family.currentTime(),
+                ...(claim.countAttempt === true && { attempts: eb('attempts', '+', 1) }),
+            }))
             .where('id', '=', id)
             .where('state', '=', claim.state)
             .where((eb) => eb.or([eb('next_run_at', 'is', null), eb('next_run_at', '<=', claim.now)]))

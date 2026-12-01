@@ -990,7 +990,14 @@ describe('runPersonalDataRequest', () => {
 
     it("drops the person's exports: cancels an open one, deletes a finished one's copy and expires it", async () => {
         const deleted: string[][] = []
-        const storage = { delete: async (keys: readonly string[]) => void deleted.push([...keys]) } as StoragePort
+        const listed: string[] = []
+        const storage = {
+            delete: async (keys: readonly string[]) => void deleted.push([...keys]),
+            list: async (prefix: string) => {
+                listed.push(prefix)
+                return []
+            },
+        } as unknown as StoragePort
         const [open, finished] = await db
             .insertInto('personal_data_requests')
             .values([
@@ -1009,6 +1016,10 @@ describe('runPersonalDataRequest', () => {
         const { request } = await operatorRequest(person, zero)
         await runPersonalDataRequest(port, harbor, request.id, deps(zero, storage), T0)
         expect(deleted).toEqual([[`exports/${person}.zip`]])
+        // Every object under each export's own prefix is looked for too.
+        expect([...listed].sort()).toEqual(
+            [open!.id, finished!.id].map((id) => `personal-data/${harbor}/${id}/`).sort(),
+        )
         expect(await reread(open!.id)).toMatchObject({ state: 'cancelled' })
         expect(await reread(finished!.id)).toMatchObject({ state: 'expired', artifactKey: null, subjectUserId: null })
     })

@@ -1548,6 +1548,20 @@ describe('exportStorage: whether an app can give a person a copy of their data (
         expect(exportStorage(null)).toBeNull()
     })
 
+    it('reads ports.storage past a nested object in the ports block, and never a storage inside one', () => {
+        const nested = (storage: string) =>
+            `export const params = {\n    ports: {\n        email: {\n            provider: 'ses',\n            storage: 'none',\n        },\n        llm: { kind: 'none', limits: { daily: 1 } },\n${storage}    },\n} as const\n`
+        expect(exportStorage(nested("        storage: 's3',\n"))).toBe('stored')
+        expect(exportStorage(nested("        storage: 'none',\n"))).toBe('none')
+        // Only the nested object's `storage`: not the port's.
+        expect(exportStorage(nested(''))).toBe('unknown')
+        // On one line, and braces in a string or a comment ignored.
+        expect(exportStorage("export const params = { ports: { a: { b: '}' }, storage: 'none' } }\n")).toBe('none')
+        expect(
+            exportStorage("export const params = {\n  ports: {\n    // } not the end\n    storage: 's3',\n  },\n}\n"),
+        ).toBe('stored')
+    })
+
     it("reads this repo's apps as their params say: the starter stores no files, the showcase does", () => {
         const read = (app: string) => readFileSync(path.join(REPO, 'apps', app, 'config', 'params.ts'), 'utf8')
         expect(exportStorage(read('starter'))).toBe('none')

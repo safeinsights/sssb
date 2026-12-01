@@ -93,20 +93,25 @@ describe('runDuePersonalDataRequests', () => {
             await request('harbor', 'requested', PAST, 'export'),
             await request('harbor', 'running', PAST, 'export'),
             await request('lakeside', 'done', T0, 'export'),
+            // A blocked one nobody asked for again (to cancel), and an ended one whose copies are still to delete.
+            await request('harbor', 'blocked', PAST, 'export'),
+            await request('harbor', 'expired', PAST, 'export'),
+            await request('harbor', 'cancelled', PAST, 'export'),
         ]
         await request('harbor', 'held', new Date(T0.getTime() + 1)) // not yet
         await request('harbor', 'requested', PAST) // waits for approval
         await request('harbor', 'paused', PAST) // waits for an operator
         await request('harbor', 'running', null) // no next run: nothing to wait for (the service always sets one)
-        await request('harbor', 'blocked', PAST, 'export') // too large: never retried
+        await request('harbor', 'blocked', new Date(T0.getTime() + 1), 'export') // the person may still ask again
         await request('harbor', 'done', new Date(T0.getTime() + 1), 'export') // its copy is still kept
-        await request('harbor', 'expired', PAST, 'export') // finished
+        await request('harbor', 'expired', null, 'export') // finished, its copies deleted
+        await request('harbor', 'cancelled', null, 'export') // finished, its copies deleted
         const { ran, run } = recorder()
         const result = await runDuePersonalDataRequests(port, T0, run)
         expect(ran.map(([, id]) => id).sort()).toEqual([...due].sort())
         expect(ran.find(([, id]) => id === due[3])![0]).toBe(tenants['lakeside'])
         expect(ran.find(([, id]) => id === due[6])![0]).toBe(tenants['lakeside'])
-        expect(result).toEqual({ ran: 7, failed: 0, deferred: 0, stoppedBy: null })
+        expect(result).toEqual({ ran: 10, failed: 0, deferred: 0, stoppedBy: null })
     })
 
     it('counts a failed run, and a run that throws, without stopping the others', async () => {
