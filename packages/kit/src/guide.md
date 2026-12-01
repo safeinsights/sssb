@@ -148,9 +148,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   the guard's two lines (`const refused = refuseCrossSite(request)`, `if (refused) return refused`) as the first
   statements of your `withPortErrors`, and send `content-type: application/json` on every mutating `fetch`. The
   `authz-mutations` check fails a mutating handler whose first statement (after the simulated-mode 404, if it has one,
-  with no `else`) is neither `return withPortErrors(request, …)` on its own request, its other arguments functions or
-  names, with an imported `withPortErrors` that opens with those two lines, nor those two lines themselves, an
-  authorization exemption notwithstanding: nothing may run before the guard, a parameter's default included.
+  with no `else`) is neither `return withPortErrors(request, …)` on its own request, its other arguments function
+  literals or names, with an imported `withPortErrors` that opens with those two lines, nor those two lines themselves,
+  an authorization exemption notwithstanding: nothing may run before the guard, a parameter's default included.
   A route whose caller is a machine, which sends no cookie, is spared while it passes its gate: under `webhooks/` a
   signature or shared-secret wrapper (Mailgun posts a form), under `service/` `withServiceCaller`; their wrappers map
   errors without the guard. A Server Action is not asked: Next aborts one whose `Origin` names another host, unless
