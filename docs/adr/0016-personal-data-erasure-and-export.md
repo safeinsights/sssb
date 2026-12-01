@@ -74,8 +74,8 @@ Required, with no defaults: the right answer depends on the app. A person may `e
 subject `User`), subject to the policy. The tenant's operators (`manageAll`) approve, pause, resume and cancel. A team
 admin may pause during the hold, nothing more, because one account spans every team of the tenant. Nobody may pause
 an erasure of themselves. The person may cancel a request they started, while it is `requested` or `held`; one an
-operator started is the operators' to cancel. `User` is an administrative subject: a session is needed, never a token or an
-inbound email. Under a fixed org source there are no team admins or operators: the app's own admins act through the
+operator started is the operators' to cancel. `User` is an administrative subject: a session is needed, except that an app may widen `update` (never `erase` or
+`export`) to a token; never an inbound email. Under a fixed org source there are no team admins or operators: the app's own admins act through the
 app's own route, authorizing on the app's own subject.
 
 A request's life: `requested` → `held` (until `hold_until`) → (`paused`) → `running` → `settling` → `done`; or

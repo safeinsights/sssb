@@ -660,7 +660,7 @@ export type PersonalDataRunOutcome =
     | { outcome: 'pending'; state: PersonalDataRequestState }
     /** The first pass is done: `settling`, the settle pass due in 15 minutes. */
     | { outcome: 'settling' }
-    /** The settle pass is done: `done`, the `-erased` event recorded. */
+    /** The settle pass is done: `done`, the `personal-data.erased` event recorded. */
     | { outcome: 'done' }
     /** A step threw: the request stays where it was, with the step's code in `last_error`, backed off. */
     | { outcome: 'failed'; state: PersonalDataRequestState; code: string }
@@ -775,7 +775,7 @@ async function runAddresses(
  * 6. the provider's account (`auth.deleteAccount`), on the first pass only, and last.
  *
  * The first pass ends `settling`, its settle pass due 15 minutes later, which runs steps 2 to 5 again (an export or a
- * write from a request authenticated just before the erasure) and ends `done`, with the `-erased` event. A step that
+ * write from a request authenticated just before the erasure) and ends `done`, with the `personal-data.erased` event. A step that
  * throws leaves the request where it was, attempts + 1, `last_error` the step's code (`step-3.auth`, never the error's
  * message), and its next run backed off (or, for a held request whose hold this run restarted, due at the hold's end).
  * Before the steps, the codes are `storage` (the run-time guard on `deps.storage`), `announce` (repairing the start)
