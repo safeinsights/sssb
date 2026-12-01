@@ -4,7 +4,7 @@ import { NotFoundError } from '@sssb/kit/ports/errors'
 import { jobCompletionToken, WEBHOOK_SECRET_HEADER } from '@sssb/kit/service-auth/webhook'
 import { POST } from './route'
 
-// Real mode, so the route's own verifier (verifyJobCompletionCaller) checks each build's token against the
+// Real mode, so the route's guard (SSSB's withWebhookSecret with jobCompletion) checks each build's token against the
 // deployment's WEBHOOK_SECRET: no mock stands between a token and the job it names (safeinsights/sssb#329).
 const SECRET = 'the-deployments-webhook-secret'
 const h = vi.hoisted(() => ({ record: vi.fn(), notifyJobTerminal: vi.fn(), makeNotifyDeps: vi.fn() }))
