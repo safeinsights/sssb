@@ -151,6 +151,8 @@ async function proveRequestTable({ db, appDb, dbPort, expect, alphaTenantId, dem
         requestedBy: subject,
         state: 'running',
         nextRunAt: new Date('2020-01-01T00:00:00.000Z'),
+        // An export never erases: even holding a pseudonym, it keeps who asked when done.
+        pseudonym: `erased:${randomUUID()}`,
     })
     expect(exportOpened.created).toBe(true)
     expect(JSON.stringify(exportOpened.request.subjectEmails)).toBe('["A@Example.Test","b@example.test"]')
@@ -318,12 +320,12 @@ async function proveErasePerson(context: RlsProofContext) {
             .values({ tenant_id: tenantId, kind: 'tos', title: 'ToS', body_md: 'Be kind.', gating: 'advisory' })
             .returning('id')
             .execute()
-        const accept = (userId: string, metadata: Record<string, string>) => ({
+        const accept = (userId: string, metadata: unknown) => ({
             tenant_id: tenantId,
             agreement_id: agreement!.id,
             agreement_version: 1,
             user_id: userId,
-            metadata,
+            metadata: jsonb(metadata),
         })
         const [acceptance] = await db
             .insertInto('agreement_acceptances')
@@ -487,16 +489,44 @@ async function proveErasePerson(context: RlsProofContext) {
             })
             .returning('id')
             .execute()
-        // Documents nested past the walk's bound: someone else's, naming nobody, which no erasure may trip on; and
-        // the detail of an event the person acted in, which names nobody either and stays as it is.
+        // Documents nested past the walk's bound, at every place the eraser walks one, none naming the person: the
+        // walk must never visit them. Someone else's rows, which only the filter may admit (each statement's WHERE),
+        // and rows of the person's matched by another column, whose document the SET must leave alone.
+        const deep = () => JSON.parse(nested(40)) as unknown
+        await db.insertInto('notifications').values(notif(other.id, deep())).execute()
+        await db.insertInto('agreement_acceptances').values(accept(other.id, deep())).execute()
+        const [deepMetadata] = await db
+            .insertInto('agreement_acceptances')
+            .values(accept(person.id, deep()))
+            .returning('id')
+            .execute()
         await db
-            .insertInto('notifications')
-            .values(notif(other.id, JSON.parse(nested(40))))
+            .insertInto('audit_events')
+            .values(audit(other.id, 'm-6', { deep: deep() as AuditDetail }))
             .execute()
         const [deepDetail] = await db
             .insertInto('audit_events')
-            .values(audit(person.id, 'm-5', { deep: JSON.parse(nested(40)) as AuditDetail }))
+            .values(audit(person.id, 'm-5', { deep: deep() as AuditDetail }))
             .returning('id')
+            .execute()
+        const deepJob = (requestedBy: string | null) => ({
+            tenant_id: tenantId,
+            org_id: orgId,
+            kind: 'digest-email',
+            payload: jsonb(deep()),
+            requested_by: requestedBy,
+        })
+        await db.insertInto('jobs').values(deepJob(null)).execute()
+        const [deepPayload] = await db.insertInto('jobs').values(deepJob(person.id)).returning('id').execute()
+        await db
+            .insertInto('webhook_deliveries')
+            .values({
+                tenant_id: tenantId,
+                endpoint_id: endpoint!.id,
+                event_kind: 'job.status_changed',
+                payload: jsonb(deep()),
+                next_attempt_at: new Date('2026-08-03T13:00:00.000Z'),
+            })
             .execute()
         return {
             own: own!.id,
@@ -512,6 +542,8 @@ async function proveErasePerson(context: RlsProofContext) {
             doneExport: doneExport!.id,
             cancelledErase: cancelledErase!.id,
             deepDetail: deepDetail!.id,
+            deepMetadata: deepMetadata!.id,
+            deepPayload: deepPayload!.id,
             byThem: byThem!.id,
             aboutThem: aboutThem!.id,
             byAddress: byAddress!.id,
@@ -586,9 +618,9 @@ async function proveErasePerson(context: RlsProofContext) {
         JSON.stringify({
             notifications: 1,
             notification_prefs: 1,
-            agreement_acceptances: 2,
+            agreement_acceptances: 3,
             audit_events: 6,
-            jobs: 1,
+            jobs: 2,
             job_schedules: 1,
             webhook_endpoints: 1,
             webhook_deliveries: 1,
@@ -683,6 +715,16 @@ async function proveErasePerson(context: RlsProofContext) {
     const deepDetail = await audit(alpha.deepDetail)
     expect(deepDetail.actor_user_id).toBe(pseudonym)
     expect(JSON.stringify(deepDetail.detail)).toBe(JSON.stringify({ deep: JSON.parse(nested(40)) }))
+    const deepMetadata = await one(
+        db.selectFrom('agreement_acceptances').selectAll().where('id', '=', alpha.deepMetadata).executeTakeFirst(),
+    )
+    expect(deepMetadata.user_id).toBe(pseudonym)
+    expect(JSON.stringify(deepMetadata.metadata)).toBe(nested(40))
+    const deepPayload = await one(
+        db.selectFrom('jobs').selectAll().where('id', '=', alpha.deepPayload).executeTakeFirst(),
+    )
+    expect(deepPayload.requested_by).toBe(unlinked)
+    expect(JSON.stringify(deepPayload.payload)).toBe(nested(40))
     const runningAfter = await request(running)
     expect(runningAfter.requested_by).toBe(pseudonym)
     expect(runningAfter.subject_user_id).toBe(person.id)
@@ -710,6 +752,8 @@ async function proveErasePerson(context: RlsProofContext) {
         `personal_data_requests:${alpha.doneExport}`,
         `personal_data_requests:${alpha.cancelledErase}`,
         `audit_events:${alpha.deepDetail}`,
+        `agreement_acceptances:${alpha.deepMetadata}`,
+        `jobs:${alpha.deepPayload}`,
         `personal_data_requests:${running}`,
         `notification_prefs:${alpha.ownPref}`,
         `notifications:${alpha.naming}`,

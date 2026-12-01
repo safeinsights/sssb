@@ -364,30 +364,20 @@ export async function up(db: Kysely<any>): Promise<void> {
             GET DIAGNOSTICS v_rows = ROW_COUNT;
             v_counts := v_counts || pg_catalog.jsonb_build_object('notifications_redacted', v_rows);
 
-            -- Requests: their finished ones forget them; the one running keeps its subject until it is done.
+            -- Requests: their finished ones forget them (by their id: an address another person shares names that person
+            -- too); the one running keeps its subject until it is done. A done export of theirs loses its subject here,
+            -- so the request service removes its copy before it erases.
             UPDATE public.personal_data_requests SET
-                subject_user_id = CASE WHEN state IN ('done', 'cancelled', 'expired') AND (
-                                           subject_user_id = p_user_id
-                                           OR EXISTS (SELECT 1 FROM pg_catalog.unnest(subject_emails) AS s(address)
-                                                      WHERE pg_catalog.lower(s.address) = ANY (v_emails)))
+                subject_user_id = CASE WHEN state IN ('done', 'cancelled', 'expired') AND subject_user_id = p_user_id
                                        THEN NULL ELSE subject_user_id END,
-                subject_emails = CASE WHEN state IN ('done', 'cancelled', 'expired') AND (
-                                          subject_user_id = p_user_id
-                                          OR EXISTS (SELECT 1 FROM pg_catalog.unnest(subject_emails) AS s(address)
-                                                     WHERE pg_catalog.lower(s.address) = ANY (v_emails)))
+                subject_emails = CASE WHEN state IN ('done', 'cancelled', 'expired') AND subject_user_id = p_user_id
                                       THEN NULL ELSE subject_emails END,
-                unlinked = CASE WHEN state IN ('done', 'cancelled', 'expired') AND (
-                                    subject_user_id = p_user_id
-                                    OR EXISTS (SELECT 1 FROM pg_catalog.unnest(subject_emails) AS s(address)
-                                               WHERE pg_catalog.lower(s.address) = ANY (v_emails)))
+                unlinked = CASE WHEN state IN ('done', 'cancelled', 'expired') AND subject_user_id = p_user_id
                                 THEN NULL ELSE unlinked END,
                 requested_by = CASE WHEN requested_by = p_user_id THEN p_pseudonym ELSE requested_by END
             WHERE tenant_id = v_tenant
               AND (requested_by = p_user_id
-                   OR (state IN ('done', 'cancelled', 'expired') AND (
-                           subject_user_id = p_user_id
-                           OR EXISTS (SELECT 1 FROM pg_catalog.unnest(subject_emails) AS s(address)
-                                      WHERE pg_catalog.lower(s.address) = ANY (v_emails)))));
+                   OR (state IN ('done', 'cancelled', 'expired') AND subject_user_id = p_user_id));
             GET DIAGNOSTICS v_rows = ROW_COUNT;
             v_counts := v_counts || pg_catalog.jsonb_build_object('personal_data_requests', v_rows);
 

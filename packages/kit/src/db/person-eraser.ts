@@ -25,9 +25,11 @@ import { type QueryExecutorProvider, sql } from 'kysely'
  * - idempotent: a second call matches nothing and returns 0.
  *
  * The migration also checks the table against the catalog: it has `tenant_id uuid`, every column exists, a match or a
- * string action targets text (long enough for a replacement), a `null` action a nullable column, a table that forces
- * row-level security has permissive policies covering SELECT and the write for PUBLIC or the migrating role (else a
- * non-superuser owner's eraser would match nothing), and the migrating role can read `personal_data_requests`.
+ * string action targets text (long enough for a replacement), a `null` action a nullable column, and the migrating
+ * role can read `personal_data_requests`. Whether the table's row-level security lets the function's owner make its
+ * write is not read from the catalog: under FORCE, or for an owner that is not the table's, a policy the owner falls
+ * outside of leaves the eraser matching nothing and reporting 0. `provePersonEraser` catches that where it matters, in
+ * the contract tests' non-superuser owner pass. Give the table the tenant policy `FOR ALL` with no `TO`, as SSSB's are.
  *
  * WHAT IT DOES. A row MATCHES the person when any `match` column names them: an `id` column equal to their id, an
  * `email` column equal to one of their addresses ignoring case. On a matching row:
@@ -224,34 +226,6 @@ async function catalogProblems(db: QueryExecutorProvider, spec: PersonEraserSpec
                 )
             }
         }
-    }
-    // Under FORCE row-level security the function's owner (the role running this migration; a non-superuser, as Aurora's
-    // master user is, cannot bypass it) is held to the table's policies even inside the eraser. Its write needs a
-    // permissive policy covering that command and one covering SELECT (an UPDATE or a DELETE with a WHERE reads the
-    // rows it matches), each for PUBLIC or for this role. Without them it matches nothing and reports 0, which reads as
-    // a person with no rows. A table whose RLS is not FORCED binds no owner, and a superuser is bound by none.
-    const command = spec.rows === 'delete' ? 'd' : 'w'
-    const { rows: rls } = await sql<{ forced: boolean; bypasses: boolean; write: boolean; read: boolean }>`
-        SELECT c.relrowsecurity AND c.relforcerowsecurity AS forced,
-               r.rolsuper OR r.rolbypassrls AS bypasses,
-               EXISTS (SELECT 1 FROM pg_catalog.pg_policy p
-                       WHERE p.polrelid = c.oid AND p.polpermissive AND p.polcmd::text IN ('*', ${command})
-                         AND (0 = ANY (p.polroles) OR r.oid = ANY (p.polroles))) AS write,
-               EXISTS (SELECT 1 FROM pg_catalog.pg_policy p
-                       WHERE p.polrelid = c.oid AND p.polpermissive AND p.polcmd::text IN ('*', 'r')
-                         AND (0 = ANY (p.polroles) OR r.oid = ANY (p.polroles))) AS read
-        FROM pg_catalog.pg_class c
-        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        JOIN pg_catalog.pg_roles r ON r.rolname = current_user
-        WHERE n.nspname = 'public' AND c.relname = ${spec.table}
-    `.execute(db)
-    const policy = rls[0]
-    if (policy?.forced === true && policy.bypasses !== true && (policy.write !== true || policy.read !== true)) {
-        problems.push(
-            `\`${spec.table}\` forces row-level security, and has no permissive policy for every role (or for ` +
-                `this one) covering SELECT and ${spec.rows === 'delete' ? 'DELETE' : 'UPDATE'} (FOR ALL, as the ` +
-                `tenant policy is), so its eraser would match nothing`,
-        )
     }
     // The eraser reads the request it runs for: a role that cannot read `personal_data_requests` (a later owner the
     // framework's tables were never granted to) writes a function that fails on every call.
