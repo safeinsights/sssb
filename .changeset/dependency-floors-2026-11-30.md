@@ -20,7 +20,7 @@
 `@sssb/tools`: `postcss` `^8.5.34`. A newly generated workspace's app asks for `@mantine/core` `^9.8.2`, `next-intl`
 `^4.16.2` and `vite` `^8.4.0`, and its infra for `aws-cdk-lib` `^2.278.0` and `aws-cdk` `^2.1149.0`. Sentry 11.20
 installs two more default integrations on Node, `ClickHouse` and `PiAi`; SSSB's privacy baseline keeps only the
-default integrations on its allowlist (Sentry 10's, and two renamed successors), so it drops both and what Sentry
+default integrations on its allowlist (Sentry 10's, and their two 11.x successors), so it drops both and what Sentry
 collects is unchanged.
 
 **To adopt.** Nothing is required. The new floors resolve on the next `pnpm install` after the upgrade; a workspace
