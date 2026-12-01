@@ -57,8 +57,10 @@ async function refusal(work: () => Promise<unknown>): Promise<string> {
 
 /**
  * Every refusal an eraser owes, each in a transaction of its own: no tenant set, a malformed replacement, two equal
- * replacements, an empty id, an id that is itself a replacement, and something that is not an address. Each must throw,
- * and with the reason the eraser gives; `changed` is then read to prove none of them changed anything.
+ * replacements, an empty id, an id that is itself a replacement, a machine actor's id, something that is not an
+ * address, and well-formed arguments that no running erase request names (another person, an address the request
+ * does not list, another pseudonym or unlinked token). Each must throw, with the reason the eraser gives. `valid` must
+ * be named by a running erase request in `tenantId` (`openRunningErasure`); the caller proves nothing changed.
  */
 export async function proveEraserRefusals(
     { appDb, expect }: Pick<RlsProofContext, 'appDb' | 'expect'>,
@@ -99,11 +101,48 @@ export async function proveEraserRefusals(
         ['an id that is a replacement', { ...valid, userId: `erased:${randomUUID()}` }, /must be set/],
         ['a non-address', { ...valid, emails: [...valid.emails, 'not-an-address'] }, /look like one/],
         ['an address with a space', { ...valid, emails: ['a b@example.test'] }, /look like one/],
+        ["a machine actor's id", { ...valid, userId: 'system:proof' }, /no colon/],
+        // Well formed, but no running erase request names it: the eraser is never a free-standing rewrite.
+        ['another person', { ...valid, userId: `proof-stranger-${randomUUID()}` }, /no running erase request/],
+        [
+            'an address the request does not name',
+            { ...valid, emails: [...valid.emails, 'stranger@example.test'] },
+            /no running erase request/,
+        ],
+        ['another pseudonym', { ...valid, pseudonym: `erased:${randomUUID()}` }, /no running erase request/],
+        ['another unlinked token', { ...valid, unlinked: `erased:${randomUUID()}` }, /no running erase request/],
     ]
     for (const [label, input, reason] of cases) {
         const thrown = await refusal(() => call(input))
         expect(`${name} refuses ${label}: ${reason.test(thrown)}`).toBe(`${name} refuses ${label}: true`)
     }
+}
+
+/**
+ * Opens the erase request an eraser runs for, as the request service would before erasing: in `running`, naming the
+ * person, their addresses and both replacements. Seeded as the privileged user; returns its id.
+ */
+export async function openRunningErasure(
+    db: Kysely<DB>,
+    tenantId: string,
+    input: PersonEraserCall,
+    requestedBy = 'proof-operator',
+): Promise<string> {
+    const [row] = await db
+        .insertInto('personal_data_requests')
+        .values({
+            tenant_id: tenantId,
+            kind: 'erase',
+            state: 'running',
+            subject_user_id: input.userId,
+            subject_emails: [...input.emails],
+            pseudonym: input.pseudonym,
+            unlinked: input.unlinked,
+            requested_by: requestedBy,
+        })
+        .returning('id')
+        .execute()
+    return row!.id
 }
 
 /** Every row of `table` in `tenantId`, read as the privileged user, keyed by `id`, each as JSON. */
@@ -143,8 +182,8 @@ async function rowsById(
  * - seeds, as the privileged user, the SAME person (one id, one address) in both proof tenants, a row in the first that
  *   names them in its first match column and someone else in the others (when there are others), and a row of that
  *   other person's;
- * - proves every refusal (no tenant, a bad or upper-case or equal replacement, an empty id, an id that is a replacement,
- *   a non-address) changes nothing;
+ * - opens a running erase request for the person in the first tenant, as the request service does before it erases;
+ * - proves every refusal (`proveEraserRefusals`) changes nothing;
  * - erases the person in the first tenant as `app_user`, giving their address in upper case, and proves the count, each
  *   column `erase` names, that `rows: 'delete'` removed the rows, that every other column is as it was, and that the
  *   other person's rows and the second tenant's are untouched;
@@ -194,6 +233,7 @@ export async function provePersonEraser(
     const pseudonym = `erased:${randomUUID()}`
     const unlinked = `erased:${randomUUID()}`
     const input: PersonEraserCall = { userId: subject.id, emails: [subject.email.toUpperCase()], pseudonym, unlinked }
+    await openRunningErasure(db, alphaTenantId, { ...input, emails: [subject.email] })
 
     const alphaBefore = await rowsOf(db, table, alphaTenantId)
     const demoBefore = await rowsOf(db, table, demoTenantId)

@@ -8,8 +8,10 @@ import { migrations } from './migrations'
 import {
     erasePersonFromTable,
     erasePersonRows,
+    FRAMEWORK_ERASURE_COUNTS,
     newErasureToken,
     OPEN_PERSONAL_DATA_REQUEST_STATES,
+    openPersonalDataRequest,
     PERSONAL_DATA_REQUEST_STATES,
 } from './personal-data'
 import type { DB } from './schema'
@@ -47,6 +49,22 @@ const definition = async (name: string) =>
         )
     ).rows[0]?.def ?? ''
 
+/** The running erase request an eraser needs before it will run. */
+const running = (input: { userId: string; emails: string[]; pseudonym: string; unlinked: string }) =>
+    db
+        .insertInto('personal_data_requests')
+        .values({
+            tenant_id: tenantId,
+            kind: 'erase',
+            state: 'running',
+            subject_user_id: input.userId,
+            subject_emails: input.emails,
+            pseudonym: input.pseudonym,
+            unlinked: input.unlinked,
+            requested_by: 'fixture-operator',
+        })
+        .execute()
+
 const quoted = (definitionText: string) => [...definitionText.matchAll(/'([a-z]+)'/g)].map((match) => match[1])
 
 describe('personal-data requests', () => {
@@ -72,11 +90,46 @@ describe('personal-data requests', () => {
             pseudonym: newErasureToken(),
             unlinked: newErasureToken(),
         }
+        await expect(erasePersonRows(port, tenantId, input)).rejects.toThrow(/no running erase request/)
+        await running(input)
         const counts = await erasePersonRows(port, tenantId, input)
-        expect(Object.values(counts)).toEqual(Array(9).fill(0))
+        expect(Object.values(counts)).toEqual(Array(FRAMEWORK_ERASURE_COUNTS.length).fill(0))
         await expect(erasePersonRows(port, tenantId, { ...input, unlinked: input.pseudonym })).rejects.toThrow(
             /must differ/,
         )
+    })
+
+    it('converges on the winner when another request opens between its read and its insert', async () => {
+        // A port that lets the competing request in right after the helper's first read finds nothing.
+        let raced = false
+        const racing: DbPort = {
+            ...port,
+            withTenant: async (tenant, fn) => {
+                const result = await port.withTenant(tenant, fn)
+                if (!raced) {
+                    raced = true
+                    await db
+                        .insertInto('personal_data_requests')
+                        .values({
+                            tenant_id: tenantId,
+                            kind: 'export',
+                            subject_user_id: 'fixture-racer',
+                            requested_by: 'winner',
+                        })
+                        .execute()
+                }
+                return result
+            },
+        }
+        const { request, created } = await openPersonalDataRequest(racing, tenantId, {
+            kind: 'export',
+            subjectUserId: 'fixture-racer',
+            subjectEmails: [],
+            requestedBy: 'loser',
+        })
+        expect(raced).toBe(true)
+        expect(created).toBe(false)
+        expect(request.requestedBy).toBe('winner')
     })
 
     it("runs an app table's generated eraser by its table", async () => {
@@ -100,6 +153,7 @@ describe('personal-data requests', () => {
             pseudonym: newErasureToken(),
             unlinked: newErasureToken(),
         }
+        await running(input)
         expect(await erasePersonFromTable(port, tenantId, 'docket_watches', input)).toBe(1)
         expect(await erasePersonFromTable(port, tenantId, 'docket_watches', input)).toBe(0)
         await expect(erasePersonFromTable(port, tenantId, 'Docket Watches', input)).rejects.toThrow(

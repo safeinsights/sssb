@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import type { AuditDetail } from './audit'
 import { jsonb } from './jsonb'
-import { proveEraserDefinition, proveEraserRefusals } from './person-eraser-proofs'
+import { openRunningErasure, proveEraserDefinition, proveEraserRefusals } from './person-eraser-proofs'
 import {
     erasePersonRows,
     getPersonalDataRequest,
@@ -193,14 +193,39 @@ async function proveRequestTable({ db, appDb, dbPort, expect, alphaTenantId, dem
     expect((await getPersonalDataRequest(dbPort, demoTenantId, alphaRow!.id)) === null).toBe(true)
 
     // into `done`: the person is nulled, the instant is set, and the open index no longer holds them
+    const donePseudonym = `erased:${randomUUID()}`
     const done = await transitionPersonalDataRequest(dbPort, alphaTenantId, alphaRow!.id, {
         from: 'held',
         to: 'done',
-        fields: { pseudonym: `erased:${randomUUID()}` },
+        fields: { pseudonym: donePseudonym, unlinked: `erased:${randomUUID()}` },
     })
     expect(done?.subjectUserId).toBe(null)
     expect(done?.subjectEmails).toBe(null)
     expect(done?.completedAt !== null).toBe(true)
+    // ...and nothing on it names the person: the unlinked token is gone, and their own request names the pseudonym
+    expect(done?.unlinked).toBe(null)
+    expect(done?.requestedBy).toBe(donePseudonym)
+    expect(done?.pseudonym).toBe(donePseudonym)
+    // two requests can never share a replacement, nor one request use one twice
+    const shared = await thrown(() =>
+        runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx
+                .insertInto('personal_data_requests')
+                .values({ tenant_id: alphaTenantId, kind: 'erase', requested_by: 'x', pseudonym: donePseudonym })
+                .execute(),
+        ),
+    )
+    expect(/personal_data_requests_pseudonym_idx/.test(shared)).toBe(true)
+    const twin = `erased:${randomUUID()}`
+    const same = await thrown(() =>
+        runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx
+                .insertInto('personal_data_requests')
+                .values({ tenant_id: alphaTenantId, kind: 'erase', requested_by: 'x', pseudonym: twin, unlinked: twin })
+                .execute(),
+        ),
+    )
+    expect(/personal_data_requests_replacements_check/.test(same)).toBe(true)
     const reopened = await openPersonalDataRequest(dbPort, alphaTenantId, {
         kind: 'erase',
         subjectUserId: subject,
@@ -268,14 +293,23 @@ async function proveErasePerson(context: RlsProofContext) {
             .values({ tenant_id: tenantId, kind: 'tos', title: 'ToS', body_md: 'Be kind.', gating: 'advisory' })
             .returning('id')
             .execute()
+        const accept = (userId: string, metadata: Record<string, string>) => ({
+            tenant_id: tenantId,
+            agreement_id: agreement!.id,
+            agreement_version: 1,
+            user_id: userId,
+            metadata,
+        })
         const [acceptance] = await db
             .insertInto('agreement_acceptances')
-            .values({ tenant_id: tenantId, agreement_id: agreement!.id, agreement_version: 1, user_id: person.id })
+            .values(accept(person.id, { ua: 'proof', email: person.email }))
             .returning('id')
             .execute()
-        await db
+        // Another person's acceptance whose capture context names them.
+        const [witnessed] = await db
             .insertInto('agreement_acceptances')
-            .values({ tenant_id: tenantId, agreement_id: agreement!.id, agreement_version: 1, user_id: other.id })
+            .values(accept(other.id, { witness: person.id }))
+            .returning('id')
             .execute()
         const audit = (actor: string, subjectId: string | null, detail: AuditDetail | null) => ({
             tenant_id: tenantId,
@@ -314,6 +348,12 @@ async function proveErasePerson(context: RlsProofContext) {
             )
             .returning('id')
             .execute()
+        // An actor recorded by address.
+        const [actorByAddress] = await db
+            .insertInto('audit_events')
+            .values(audit(person.second, 'm-4', null))
+            .returning('id')
+            .execute()
         // Another person's event whose detail holds the person's id only INSIDE a longer string: untouched.
         const [nearMiss] = await db
             .insertInto('audit_events')
@@ -326,7 +366,7 @@ async function proveErasePerson(context: RlsProofContext) {
                 tenant_id: tenantId,
                 org_id: orgId,
                 kind: 'digest-email',
-                payload: jsonb({}),
+                payload: jsonb({ n: 1, to: person.second }),
                 requested_by: person.id,
             })
             .returning('id')
@@ -355,14 +395,26 @@ async function proveErasePerson(context: RlsProofContext) {
             })
             .returning('id')
             .execute()
-        const mail = (from: string) => ({
+        const [delivery] = await db
+            .insertInto('webhook_deliveries')
+            .values({
+                tenant_id: tenantId,
+                endpoint_id: endpoint!.id,
+                event_kind: 'job.status_changed',
+                payload: jsonb({ by: person.id }),
+                next_attempt_at: new Date('2026-08-03T13:00:00.000Z'),
+            })
+            .returning('id')
+            .execute()
+        const mail = (from: string, to = 'support@example.test') => ({
             tenant_id: tenantId,
             org_id: orgId,
             from_email: from,
-            to_email: 'support@example.test',
+            to_email: to,
             subject: 'About my data',
             body_text: 'Words of theirs',
             body_html: '<p>Words of theirs</p>',
+            error: 'refused by the handler',
         })
         const [sent] = await db.insertInto('inbound_emails').values(mail(person.email)).returning('id').execute()
         const [sentSecond] = await db
@@ -371,12 +423,42 @@ async function proveErasePerson(context: RlsProofContext) {
             .returning('id')
             .execute()
         await db.insertInto('inbound_emails').values(mail(other.email)).execute()
+        // Mail someone else sent TO them: their address unlinked, the sender's words kept.
+        const [toThem] = await db
+            .insertInto('inbound_emails')
+            .values(mail(other.email, person.email.toUpperCase()))
+            .returning('id')
+            .execute()
+        // Their earlier requests: a cancelled export that still names them, and a done one they asked for themselves.
+        const [cancelledExport] = await db
+            .insertInto('personal_data_requests')
+            .values({
+                tenant_id: tenantId,
+                kind: 'export',
+                state: 'cancelled',
+                subject_user_id: person.id,
+                subject_emails: [person.email],
+                requested_by: 'proof-operator',
+            })
+            .returning('id')
+            .execute()
+        const [doneExport] = await db
+            .insertInto('personal_data_requests')
+            .values({ tenant_id: tenantId, kind: 'export', state: 'done', requested_by: person.id })
+            .returning('id')
+            .execute()
         return {
             own: own!.id,
             ownPref: ownPref!.id,
             naming: naming!.id,
             plain: plain!.id,
             acceptance: acceptance!.id,
+            witnessed: witnessed!.id,
+            actorByAddress: actorByAddress!.id,
+            delivery: delivery!.id,
+            toThem: toThem!.id,
+            cancelledExport: cancelledExport!.id,
+            doneExport: doneExport!.id,
             byThem: byThem!.id,
             aboutThem: aboutThem!.id,
             byAddress: byAddress!.id,
@@ -405,6 +487,7 @@ async function proveErasePerson(context: RlsProofContext) {
         'inbound_emails',
         'job_status_changes',
         'webhook_deliveries',
+        'personal_data_requests',
     ] as const
     const snapshot = async (tenantId: string) => {
         const rows = new Map<string, string>()
@@ -416,13 +499,29 @@ async function proveErasePerson(context: RlsProofContext) {
         }
         return rows
     }
-    const alphaBefore = await snapshot(alphaTenantId)
-    const demoBefore = await snapshot(demoTenantId)
-
     const pseudonym = `erased:${randomUUID()}`
     const unlinked = `erased:${randomUUID()}`
     // The first address in another case than it was stored in: addresses match ignoring case.
     const input = { userId: person.id, emails: [person.email.toLowerCase(), person.second], pseudonym, unlinked }
+    // The request the eraser runs for, which the person asked for themselves.
+    const running = await openRunningErasure(
+        db,
+        alphaTenantId,
+        { ...input, emails: [person.email, person.second] },
+        person.id,
+    )
+
+    const alphaBefore = await snapshot(alphaTenantId)
+    const demoBefore = await snapshot(demoTenantId)
+
+    // Not while the request is anything but running or settling: held, the erasure waits.
+    await db.updateTable('personal_data_requests').set({ state: 'held' }).where('id', '=', running).execute()
+    const whileHeld = await thrown(() => erasePersonRows(dbPort, alphaTenantId, input))
+    expect(/no running erase request/.test(whileHeld)).toBe(true)
+    await db.updateTable('personal_data_requests').set({ state: 'running' }).where('id', '=', running).execute()
+    // Nor from another tenant, where the same person has no running request.
+    const elsewhere = await thrown(() => erasePersonRows(dbPort, demoTenantId, input))
+    expect(/no running erase request/.test(elsewhere)).toBe(true)
 
     await proveEraserRefusals(context, 'sssb_erase_person', alphaTenantId, input)
     const afterRefusals = await snapshot(alphaTenantId)
@@ -434,13 +533,15 @@ async function proveErasePerson(context: RlsProofContext) {
         JSON.stringify({
             notifications: 1,
             notification_prefs: 1,
-            agreement_acceptances: 1,
-            audit_events: 4,
+            agreement_acceptances: 2,
+            audit_events: 5,
             jobs: 1,
             job_schedules: 1,
             webhook_endpoints: 1,
-            inbound_emails: 2,
+            webhook_deliveries: 1,
+            inbound_emails: 3,
             notifications_redacted: 1,
+            personal_data_requests: 3,
         }),
     )
 
@@ -459,6 +560,12 @@ async function proveErasePerson(context: RlsProofContext) {
         db.selectFrom('agreement_acceptances').selectAll().where('id', '=', alpha.acceptance).executeTakeFirst(),
     )
     expect(acceptance.user_id).toBe(pseudonym)
+    expect(JSON.stringify(acceptance.metadata)).toBe(JSON.stringify({ ua: 'proof', email: pseudonym }))
+    const witnessed = await one(
+        db.selectFrom('agreement_acceptances').selectAll().where('id', '=', alpha.witnessed).executeTakeFirst(),
+    )
+    expect(witnessed.user_id).toBe(other.id)
+    expect(JSON.stringify(witnessed.metadata)).toBe(JSON.stringify({ witness: pseudonym }))
     const audit = async (id: string) =>
         one(db.selectFrom('audit_events').selectAll().where('id', '=', id).executeTakeFirst())
     expect((await audit(alpha.byThem)).actor_user_id).toBe(pseudonym)
@@ -466,6 +573,7 @@ async function proveErasePerson(context: RlsProofContext) {
     expect(aboutThem.subject_id).toBe(pseudonym)
     expect(aboutThem.actor_user_id).toBe(other.id)
     expect((await audit(alpha.byAddress)).subject_id).toBe(pseudonym)
+    expect((await audit(alpha.actorByAddress)).actor_user_id).toBe(pseudonym)
     // inside detail: exact string values at any depth, never a key, never a substring, never another type
     expect(JSON.stringify((await audit(alpha.inDetail)).detail)).toBe(
         JSON.stringify({
@@ -482,6 +590,11 @@ async function proveErasePerson(context: RlsProofContext) {
     // references: the unlinked token
     const job = await one(db.selectFrom('jobs').selectAll().where('id', '=', alpha.job).executeTakeFirst())
     expect(job.requested_by).toBe(unlinked)
+    expect(JSON.stringify(job.payload)).toBe(JSON.stringify({ n: 1, to: unlinked }))
+    const delivery = await one(
+        db.selectFrom('webhook_deliveries').selectAll().where('id', '=', alpha.delivery).executeTakeFirst(),
+    )
+    expect(JSON.stringify(delivery.payload)).toBe(JSON.stringify({ by: unlinked }))
     const schedule = await one(
         db.selectFrom('job_schedules').selectAll().where('id', '=', alpha.schedule).executeTakeFirst(),
     )
@@ -493,11 +606,27 @@ async function proveErasePerson(context: RlsProofContext) {
     // their mail: address unlinked, words blanked, from either address and in either case
     for (const id of [alpha.sent, alpha.sentSecond]) {
         const mail = await one(db.selectFrom('inbound_emails').selectAll().where('id', '=', id).executeTakeFirst())
-        expect(JSON.stringify([mail.from_email, mail.subject, mail.body_text, mail.body_html])).toBe(
-            JSON.stringify([unlinked, '', '', null]),
+        expect(JSON.stringify([mail.from_email, mail.subject, mail.body_text, mail.body_html, mail.error])).toBe(
+            JSON.stringify([unlinked, '', '', null, null]),
         )
         expect(mail.to_email).toBe('support@example.test')
     }
+    const toThem = await one(
+        db.selectFrom('inbound_emails').selectAll().where('id', '=', alpha.toThem).executeTakeFirst(),
+    )
+    expect(JSON.stringify([toThem.from_email, toThem.to_email, toThem.subject, toThem.body_text])).toBe(
+        JSON.stringify([other.email, unlinked, 'About my data', 'Words of theirs']),
+    )
+    // their requests: the finished one forgets them, the one they asked for names the pseudonym, and the running one
+    // keeps its subject until it is done
+    const request = (id: string) =>
+        one(db.selectFrom('personal_data_requests').selectAll().where('id', '=', id).executeTakeFirst())
+    const cancelledExport = await request(alpha.cancelledExport)
+    expect(JSON.stringify([cancelledExport.subject_user_id, cancelledExport.subject_emails])).toBe('[null,null]')
+    expect((await request(alpha.doneExport)).requested_by).toBe(pseudonym)
+    const runningAfter = await request(running)
+    expect(runningAfter.requested_by).toBe(pseudonym)
+    expect(runningAfter.subject_user_id).toBe(person.id)
     // other people's notifications: the values naming them unlinked, the rest as it was
     const naming = await one(
         db.selectFrom('notifications').selectAll().where('id', '=', alpha.naming).executeTakeFirst(),
@@ -514,6 +643,13 @@ async function proveErasePerson(context: RlsProofContext) {
     // Nothing else in the tenant changed: every row not named above is as it was, the other person's above all.
     const changed = new Set([
         `notifications:${alpha.own}`,
+        `agreement_acceptances:${alpha.witnessed}`,
+        `audit_events:${alpha.actorByAddress}`,
+        `webhook_deliveries:${alpha.delivery}`,
+        `inbound_emails:${alpha.toThem}`,
+        `personal_data_requests:${alpha.cancelledExport}`,
+        `personal_data_requests:${alpha.doneExport}`,
+        `personal_data_requests:${running}`,
         `notification_prefs:${alpha.ownPref}`,
         `notifications:${alpha.naming}`,
         `agreement_acceptances:${alpha.acceptance}`,
@@ -540,6 +676,19 @@ async function proveErasePerson(context: RlsProofContext) {
     const second = await erasePersonRows(dbPort, alphaTenantId, input)
     expect(Object.values(second).every((count) => count === 0)).toBe(true)
     expect(JSON.stringify([...(await snapshot(alphaTenantId))])).toBe(JSON.stringify([...alphaAfter]))
+
+    // The walk is bounded: a document nested past 32 levels raises (an erasure that cannot finish says so, where an
+    // unbounded walk would exhaust the stack or the statement's time), and one within the bound is walked to the leaf.
+    const nested = (depth: number) =>
+        JSON.stringify(Array.from({ length: depth }).reduce<unknown>((inner) => [inner], 'x'))
+    const walk = (doc: string) =>
+        sql<{ out: unknown }>`
+            SELECT public.sssb_jsonb_replace_strings(${doc}::jsonb, ARRAY['x'], ARRAY[]::text[], 'y') AS out
+        `.execute(db)
+    const deep = await thrown(() => walk(nested(40)))
+    expect(/nested more than 32 levels/.test(deep)).toBe(true)
+    const within = await walk(nested(30))
+    expect(JSON.stringify(within.rows[0]?.out)).toBe(nested(30).replace('"x"', '"y"'))
 
     // The append-only tables it writes stay append-only for app_user: the eraser is the one way in.
     for (const statement of [

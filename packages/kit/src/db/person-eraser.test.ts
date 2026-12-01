@@ -36,11 +36,6 @@ describe('personEraserSpecProblems', () => {
         ['a framework table, which sssb_erase_person covers', { ...keep, table: 'audit_events' }, /framework's/],
         ['no match column', { ...keep, match: {}, erase: { note: 'blank' } }, /names no column/],
         ['tenant_id as a match column', { ...keep, match: { ...keep.match, tenant_id: 'id' } }, /cannot name a person/],
-        [
-            'a match column read as a variable',
-            { ...keep, match: { p_user: 'id' }, erase: { p_user: 'null' } },
-            /own variables/,
-        ],
         ['a match kind that is not id or email', { ...keep, match: { logged_by: 'name' } }, /'id' or 'email'/],
         [
             'a match column left out of erase',
@@ -73,20 +68,24 @@ describe('personEraserSpecProblems', () => {
         const body = personEraserSql(keep)
         expect(body).toContain('SECURITY DEFINER')
         expect(body).toContain('SET search_path = pg_catalog, pg_temp')
+        expect(body).toContain('#variable_conflict use_variable')
         expect(body).toContain('UPDATE public."depot_logs" SET')
-        expect(body).toContain(`"logged_by" = CASE WHEN "logged_by" = p_user_id THEN p_pseudonym ELSE "logged_by" END`)
         expect(body).toContain(
-            `"logger_email" = CASE WHEN pg_catalog.lower("logger_email") = ANY (v_emails) THEN p_unlinked ELSE "logger_email" END`,
+            `"logged_by" = CASE WHEN "depot_logs"."logged_by" = p_user_id THEN p_pseudonym ELSE "depot_logs"."logged_by" END`,
+        )
+        expect(body).toContain(
+            `"logger_email" = CASE WHEN pg_catalog.lower("depot_logs"."logger_email") = ANY (v_emails) THEN p_unlinked ELSE "depot_logs"."logger_email" END`,
         )
         expect(body).toContain(`"note" = ''`)
         expect(body).toContain(`"note_html" = NULL`)
         expect(body).toContain(
-            'WHERE tenant_id = v_tenant AND ("logged_by" = p_user_id OR pg_catalog.lower("logger_email") = ANY (v_emails))',
+            'WHERE "depot_logs"."tenant_id" = v_tenant AND ("depot_logs"."logged_by" = p_user_id OR pg_catalog.lower("depot_logs"."logger_email") = ANY (v_emails))',
         )
+        expect(body).toContain("r.kind = 'erase' AND r.state IN ('running', 'settling')")
         expect(body).not.toMatch(/\b(I?LIKE|SIMILAR TO)\b|~~/)
         const deleting = personEraserSql({ table: 'depot_marks', match: { marker: 'id' }, rows: 'delete' })
         expect(deleting).toContain(
-            'DELETE FROM public."depot_marks" WHERE tenant_id = v_tenant AND ("marker" = p_user_id)',
+            'DELETE FROM public."depot_marks" WHERE "depot_marks"."tenant_id" = v_tenant AND ("depot_marks"."marker" = p_user_id)',
         )
     })
 })
@@ -121,6 +120,16 @@ describe('createPersonEraser on pglite', () => {
             expect(thrown).toMatch(/no `tenant_id uuid` column/)
             expect(thrown).toMatch(/`logger_email` is `integer`/)
             expect(thrown).toMatch(/`note_html` is NOT NULL/)
+            // A replacement that does not fit, and a table whose policies do not cover the eraser's write.
+            await sql`DROP TABLE depot_logs`.execute(db)
+            await sql`CREATE TABLE depot_logs (id uuid PRIMARY KEY, tenant_id uuid NOT NULL, logged_by varchar(20) NOT NULL,
+                logger_email text NOT NULL, note text NOT NULL, note_html text)`.execute(db)
+            await sql`ALTER TABLE depot_logs ENABLE ROW LEVEL SECURITY`.execute(db)
+            await sql`CREATE POLICY reads ON depot_logs FOR SELECT USING (true)`.execute(db)
+            await sql`CREATE POLICY writes ON depot_logs FOR INSERT WITH CHECK (true)`.execute(db)
+            const narrow = await createPersonEraser(db, keep).catch((error: Error) => error.message)
+            expect(narrow).toMatch(/`logged_by` holds at most 20 characters; a replacement is 43/)
+            expect(narrow).toMatch(/no permissive policy for every role that covers UPDATE/)
             const functions = await sql`SELECT 1 FROM pg_proc WHERE proname = 'sssb_erase_from_depot_logs'`.execute(db)
             expect(functions.rows).toHaveLength(0)
         } finally {
@@ -141,8 +150,11 @@ describe('createPersonEraser on pglite', () => {
                 .values({ slug: 'lakeside', name: 'Lakeside' })
                 .returning('id')
                 .execute()
+            // Columns named as the function's own variables, and as PL/pgSQL's FOUND: every column it reads is
+            // qualified, so none of them is ambiguous.
             await sql`CREATE TABLE depot_logs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
-                logged_by text NOT NULL, logger_email text NOT NULL, note text NOT NULL, note_html text)`.execute(db)
+                logged_by text NOT NULL, logger_email text NOT NULL, note text NOT NULL, note_html text,
+                v_tenant text, v_emails text, p_user_id text, found text)`.execute(db)
             await sql`GRANT SELECT, INSERT ON depot_logs TO app_user`.execute(db)
             await createPersonEraser(db, keep)
             for (const tenant of [harbor!.id, lakeside!.id]) {
@@ -164,10 +176,26 @@ describe('createPersonEraser on pglite', () => {
                 pseudonym: newErasureToken(),
                 unlinked: newErasureToken(),
             }
-            const erased = await runWithTenant(db, harbor!.id, (trx) =>
-                family.callPersonEraser(trx, personEraserName('depot_logs'), input),
-            )
-            expect(erased).toBe(1)
+            const erase = () =>
+                runWithTenant(db, harbor!.id, (trx) =>
+                    family.callPersonEraser(trx, personEraserName('depot_logs'), input),
+                )
+            // No erase request names them yet: refused.
+            await expect(erase()).rejects.toThrow(/no running erase request/)
+            await db
+                .insertInto('personal_data_requests')
+                .values({
+                    tenant_id: harbor!.id,
+                    kind: 'erase',
+                    state: 'running',
+                    subject_user_id: input.userId,
+                    subject_emails: input.emails,
+                    pseudonym: input.pseudonym,
+                    unlinked: input.unlinked,
+                    requested_by: 'fixture-steward',
+                })
+                .execute()
+            expect(await erase()).toBe(1)
             const { rows } = await sql<{
                 tenant_id: string
                 logged_by: string

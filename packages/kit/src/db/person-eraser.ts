@@ -15,9 +15,19 @@ import { type QueryExecutorProvider, sql } from 'kysely'
  * - `search_path` pinned to `pg_catalog, pg_temp`, the table schema-qualified;
  * - it RAISES unless `app.current_tenant` is set, and filters `tenant_id` by that setting explicitly as well as through
  *   the table's policy (a superuser owner skips even FORCED row-level security);
- * - both replacements must be `erased:<uuid>` and differ, the id must be set and not a replacement, every address must
- *   look like one; every comparison is equality (the id exactly, addresses ignoring case);
+ * - both replacements must be `erased:<uuid>` and differ, the id must be set, not a replacement and hold no `:` (a
+ *   machine actor's), every address must look like one; every comparison is equality (the id exactly, addresses
+ *   ignoring case);
+ * - it runs only for an erase request of the tenant in `running` or `settling` (`personal_data_requests`) that names
+ *   this person, these addresses and these replacements;
+ * - every column it reads is qualified by its table, so a column of any name can never be read as one of the
+ *   function's variables;
  * - idempotent: a second call matches nothing and returns 0.
+ *
+ * The migration also checks the table against the catalog: it has `tenant_id uuid`, every column exists, a match or a
+ * string action targets text (long enough for a replacement), a `null` action a nullable column, and a table with
+ * row-level security has a permissive policy for every role that covers the write (else, under FORCE, a non-superuser
+ * owner's eraser would match nothing).
  *
  * WHAT IT DOES. A row MATCHES the person when any `match` column names them: an `id` column equal to their id, an
  * `email` column equal to one of their addresses ignoring case. On a matching row:
@@ -138,7 +148,6 @@ export function personEraserSpecProblems(spec: PersonEraserSpec): string[] {
     for (const [column, how] of match) {
         if (!IDENTIFIER.test(column)) problems.push(`the match column \`${column}\` is not a plain identifier`)
         if (column === 'tenant_id') problems.push('`tenant_id` cannot name a person')
-        if (/^[pv]_/.test(column)) problems.push(`\`${column}\` would be read as one of the eraser's own variables`)
         if (!MATCHES.includes(how))
             problems.push(`the match column \`${column}\` must be 'id' or 'email', not '${how}'`)
     }
@@ -151,7 +160,6 @@ export function personEraserSpecProblems(spec: PersonEraserSpec): string[] {
         for (const [column, action] of erase) {
             if (!IDENTIFIER.test(column)) problems.push(`the erase column \`${column}\` is not a plain identifier`)
             if (column === 'tenant_id' || column === 'id') problems.push(`\`${column}\` cannot be erased`)
-            if (/^[pv]_/.test(column)) problems.push(`\`${column}\` would be read as one of the eraser's own variables`)
             if (!ACTIONS.includes(action)) {
                 problems.push(`the erase column \`${column}\` must be 'pseudonym', 'unlinked', 'blank' or 'null'`)
             }
@@ -172,16 +180,20 @@ export function personEraserSpecProblems(spec: PersonEraserSpec): string[] {
 /** The text types an action that writes a string may target. */
 const TEXT_TYPES = new Set(['text', 'character varying', 'character'])
 
+/** How long a replacement is: `erased:` and a uuid. */
+const REPLACEMENT_LENGTH = 'erased:'.length + 36
+
 interface ColumnRow {
     column_name: string
     data_type: string
     is_nullable: string
+    character_maximum_length: number | string | null
 }
 
 /** What is wrong with `spec` against the table as the catalog has it. */
 async function catalogProblems(db: QueryExecutorProvider, spec: PersonEraserSpec): Promise<string[]> {
     const { rows } = await sql<ColumnRow>`
-        SELECT column_name, data_type, is_nullable FROM information_schema.columns
+        SELECT column_name, data_type, is_nullable, character_maximum_length FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name = ${spec.table}
     `.execute(db)
     if (rows.length === 0) return [`there is no table \`public.${spec.table}\`; create it before its eraser`]
@@ -199,22 +211,51 @@ async function catalogProblems(db: QueryExecutorProvider, spec: PersonEraserSpec
     }
     for (const [column, action] of Object.entries(spec.erase ?? {})) {
         const found = columns.get(column)
+        const length = found?.character_maximum_length
         if (!found) problems.push(`\`${spec.table}\` has no column \`${column}\``)
         else if (action === 'null' && found.is_nullable !== 'YES') {
             problems.push(`\`${column}\` is NOT NULL, so it cannot be erased to 'null'`)
         } else if (action !== 'null' && !TEXT_TYPES.has(found.data_type)) {
             problems.push(`\`${column}\` is \`${found.data_type}\`; '${action}' writes text`)
+        } else if ((action === 'pseudonym' || action === 'unlinked') && length !== null && length !== undefined) {
+            if (Number(length) < REPLACEMENT_LENGTH) {
+                problems.push(
+                    `\`${column}\` holds at most ${length} characters; a replacement is ${REPLACEMENT_LENGTH}`,
+                )
+            }
         }
+    }
+    // Under FORCE row-level security a non-superuser owner (Aurora's master user) is held to the table's policies even
+    // inside the eraser, so the write it makes needs a policy for every role that covers that command. Without one it
+    // matches nothing and reports 0, which reads as a person with no rows.
+    const command = spec.rows === 'delete' ? 'd' : 'w'
+    const { rows: rls } = await sql<{ enabled: boolean; covered: boolean }>`
+        SELECT c.relrowsecurity AS enabled,
+               EXISTS (SELECT 1 FROM pg_catalog.pg_policy p
+                       WHERE p.polrelid = c.oid AND p.polpermissive AND p.polcmd::text IN ('*', ${command})
+                         AND 0 = ANY (p.polroles)) AS covered
+        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relname = ${spec.table}
+    `.execute(db)
+    if (rls[0]?.enabled === true && rls[0]?.covered !== true) {
+        problems.push(
+            `\`${spec.table}\` has row-level security but no permissive policy for every role that covers ` +
+                `${spec.rows === 'delete' ? 'DELETE' : 'UPDATE'} (FOR ALL, as the tenant policy is), so its eraser would match nothing`,
+        )
     }
     return problems
 }
 
-/** A column reference, quoted (the names are plain identifiers, checked first). */
+/** An identifier, quoted (the names are plain identifiers, checked first). */
 const ident = (name: string): string => `"${name}"`
 
-/** The condition under which `column` names the person. */
-function matches(column: string, how: PersonMatch): string {
-    return how === 'id' ? `${ident(column)} = p_user_id` : `pg_catalog.lower(${ident(column)}) = ANY (v_emails)`
+/**
+ * The condition under which `column` names the person. Every column is qualified by its table, so no column name can be
+ * read as one of the function's own variables, nor they as a column (`#variable_conflict use_variable` below).
+ */
+function matches(table: string, column: string, how: PersonMatch): string {
+    const ref = `${ident(table)}.${ident(column)}`
+    return how === 'id' ? `${ref} = p_user_id` : `pg_catalog.lower(${ref}) = ANY (v_emails)`
 }
 
 /** What `action` writes. */
@@ -237,21 +278,23 @@ export function personEraserSql(spec: PersonEraserSpec): string {
     if (problems.length > 0) throw new Error(`SSSB person eraser: ${problems.join('; ')}`)
     const name = personEraserName(spec.table)
     const table = `public.${ident(spec.table)}`
+    const tenant = `${ident(spec.table)}."tenant_id" = v_tenant`
     const anyMatch = Object.entries(spec.match)
-        .map(([column, how]) => matches(column, how))
+        .map(([column, how]) => matches(spec.table, column, how))
         .join(' OR ')
     let statement: string
     if (spec.rows === 'delete') {
-        statement = `DELETE FROM ${table} WHERE tenant_id = v_tenant AND (${anyMatch});`
+        statement = `DELETE FROM ${table} WHERE ${tenant} AND (${anyMatch});`
     } else {
         const assignments = Object.entries(spec.erase).map(([column, action]) => {
             const how = spec.match[column]
             const value = replacement(action)
+            const ref = `${ident(spec.table)}.${ident(column)}`
             return how === undefined
                 ? `${ident(column)} = ${value}`
-                : `${ident(column)} = CASE WHEN ${matches(column, how)} THEN ${value} ELSE ${ident(column)} END`
+                : `${ident(column)} = CASE WHEN ${matches(spec.table, column, how)} THEN ${value} ELSE ${ref} END`
         })
-        statement = `UPDATE ${table} SET ${assignments.join(', ')} WHERE tenant_id = v_tenant AND (${anyMatch});`
+        statement = `UPDATE ${table} SET ${assignments.join(', ')} WHERE ${tenant} AND (${anyMatch});`
     }
     return `
         CREATE OR REPLACE FUNCTION public.${ident(name)}(p_user_id text, p_emails text[], p_pseudonym text, p_unlinked text)
@@ -260,6 +303,7 @@ export function personEraserSql(spec: PersonEraserSpec): string {
         SECURITY DEFINER
         SET search_path = pg_catalog, pg_temp
         AS $fn$
+        #variable_conflict use_variable
         DECLARE
             v_tenant uuid := NULLIF(pg_catalog.current_setting('app.current_tenant', true), '')::uuid;
             v_emails text[];
@@ -278,8 +322,8 @@ export function personEraserSql(spec: PersonEraserSpec): string {
                 RAISE EXCEPTION '${name}: the pseudonym and the unlinked token must differ'
                     USING ERRCODE = 'invalid_parameter_value';
             END IF;
-            IF p_user_id IS NULL OR p_user_id = '' OR p_user_id ~ '^erased:' THEN
-                RAISE EXCEPTION '${name}: the person''s id must be set, and must not be a replacement already written'
+            IF p_user_id IS NULL OR p_user_id = '' OR p_user_id ~ '^erased:' OR pg_catalog.strpos(p_user_id, ':') > 0 THEN
+                RAISE EXCEPTION '${name}: the person''s id must be set, must not be a replacement already written, and must not be a machine actor''s (no colon)'
                     USING ERRCODE = 'invalid_parameter_value';
             END IF;
             IF EXISTS (SELECT 1 FROM pg_catalog.unnest(COALESCE(p_emails, '{}'::text[])) AS e(address)
@@ -289,6 +333,16 @@ export function personEraserSql(spec: PersonEraserSpec): string {
             END IF;
             v_emails := ARRAY(SELECT DISTINCT pg_catalog.lower(e.address)
                               FROM pg_catalog.unnest(COALESCE(p_emails, '{}'::text[])) AS e(address));
+            IF NOT EXISTS (
+                SELECT 1 FROM public.personal_data_requests r
+                WHERE r.tenant_id = v_tenant AND r.kind = 'erase' AND r.state IN ('running', 'settling')
+                  AND r.subject_user_id = p_user_id AND r.pseudonym = p_pseudonym AND r.unlinked = p_unlinked
+                  AND v_emails <@ ARRAY(SELECT pg_catalog.lower(s.address)
+                                        FROM pg_catalog.unnest(COALESCE(r.subject_emails, '{}'::text[])) AS s(address))
+            ) THEN
+                RAISE EXCEPTION '${name}: no running erase request of this tenant names this person, these addresses and these replacements'
+                    USING ERRCODE = 'insufficient_privilege';
+            END IF;
             ${statement}
             GET DIAGNOSTICS v_rows = ROW_COUNT;
             RETURN v_rows;

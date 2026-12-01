@@ -53,8 +53,10 @@ export const FRAMEWORK_ERASURE_COUNTS = [
     'jobs',
     'job_schedules',
     'webhook_endpoints',
+    'webhook_deliveries',
     'inbound_emails',
     'notifications_redacted',
+    'personal_data_requests',
 ] as const
 export type FrameworkErasureCounts = Readonly<Record<(typeof FRAMEWORK_ERASURE_COUNTS)[number], number>>
 
@@ -289,7 +291,10 @@ export async function getPersonalDataRequest(
  * - `updated_at` is always set to the database's clock.
  * - Into `done`, `cancelled` or `expired`, `completed_at` is set unless it already was (an export expiring after it was
  *   done keeps the instant it was done).
- * - Into `done`, the person's id and addresses are nulled: a finished request keeps the pseudonym, never the person.
+ * - Into `done`, the person's id and addresses are nulled, and so is the unlinked token (kept beside the pseudonym, it
+ *   would tie every value it replaced back to the person); `requested_by`, where it is the person's own id, becomes the
+ *   pseudonym. A done request keeps the pseudonym and nothing that names the person. (`sssb_erase_person` does the same
+ *   for the person's other finished requests.)
  */
 export async function transitionPersonalDataRequest(
     db: DbPort,
@@ -310,7 +315,25 @@ export async function transitionPersonalDataRequest(
                 state: move.to,
                 updated_at: family.currentTime(),
                 ...(finished ? { completed_at: eb.fn.coalesce('completed_at', family.currentTime()) } : {}),
-                ...(move.to === 'done' ? { subject_user_id: null, subject_emails: null } : {}),
+                ...(move.to === 'done'
+                    ? {
+                          subject_user_id: null,
+                          subject_emails: null,
+                          unlinked: null,
+                          requested_by: eb
+                              .case()
+                              .when('requested_by', '=', eb.ref('subject_user_id'))
+                              .then(
+                                  eb.fn.coalesce(
+                                      eb.val(move.fields?.pseudonym ?? null),
+                                      eb.ref('pseudonym'),
+                                      eb.ref('requested_by'),
+                                  ),
+                              )
+                              .else(eb.ref('requested_by'))
+                              .end(),
+                      }
+                    : {}),
             }))
             .where('id', '=', id)
             .where('state', 'in', from)
