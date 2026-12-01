@@ -9345,6 +9345,7 @@ NOTHING`, whose inference over a partial index needs the predicate as constants,
 - **Left as they are:** `jobs.payload` and `webhook_deliveries.payload` (the framework's one job kind carries no
   person, an app's kinds are the app's to list in its inventory, and a delivery has already left), and
   `job_status_changes` (status codes). Job rows themselves are kept, so a retry chain's `retry_of` needs no change.
+
 ## The auth port's personal-data methods (2026-12-01, `feat/data-requests-port`, safeinsights/sssb#101 S1)
 
 Slice S1 of the personal-data plan JP approved on 2026-12-01 (ADR-0016): the auth port can find, un-invite, remove and
