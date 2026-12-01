@@ -474,7 +474,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 148 subpaths your app may
+lists the 149 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
 other 99 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
@@ -939,7 +939,8 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
   Nothing signs them out on its own. In real mode the page loads `RealAccountRefused`
   (`@sssb/kit/adapters/real/account-refused-form`, with `import()`), which signs out through Clerk's client: the
   server-side sign-out alone leaves the browser's short-lived session token, so the page would come back refused. Your
-  sign-out route takes JSON only (`refuseNonJson`), so a page on a sibling subdomain cannot sign anyone out.
+  sign-out route runs inside `withPortErrors(request, …)`, whose cross-site guard refuses a request that is not JSON or
+  that a browser marks as sent from another site, so a page on a sibling subdomain cannot sign anyone out.
 
 **Where orgs and roles come from: `orgSource`.**
 

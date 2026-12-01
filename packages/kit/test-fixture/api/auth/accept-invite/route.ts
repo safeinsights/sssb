@@ -1,4 +1,4 @@
-import { acceptInvite } from '../../stand-ins'
+import { acceptInvite, withPortErrors } from '../../stand-ins'
 
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../../dockets/route.ts for what this tree is.
@@ -10,7 +10,9 @@ import { acceptInvite } from '../../stand-ins'
  *
  * `acceptInvite` is imported from ../../stand-ins.ts, for the reason given there.
  */
-export async function POST(): Promise<Response> {
-    const joined = await acceptInvite('fixture-invite')
-    return Response.json({ ok: true, id: joined.id })
+export async function POST(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
+        const joined = await acceptInvite('fixture-invite')
+        return Response.json({ ok: true, id: joined.id })
+    })
 }

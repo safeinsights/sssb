@@ -1,4 +1,5 @@
 import { authorize } from '@sssb/kit/authz/authorize'
+import { refuseCrossSite } from '@sssb/kit/server-lib/cross-site'
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import { listDockets } from '../stand-ins'
 
@@ -35,7 +36,13 @@ export async function GET(): Promise<Response> {
     return Response.json({ dockets: await listDockets('depot') })
 }
 
-export async function POST(): Promise<Response> {
+/**
+ * The guard's DIRECT form: a mutation that calls `refuseCrossSite` itself and returns its refusal, where every other
+ * fixture mutation runs inside the stand-in `withPortErrors(request, …)` whose body calls it (../stand-ins.ts).
+ */
+export async function POST(request: Request): Promise<Response> {
+    const refused = refuseCrossSite(request)
+    if (refused) return refused
     authorize(CALLER, 'depot', 'create', { type: 'Docket', orgId: 'depot' })
     return Response.json({ ok: true })
 }

@@ -288,6 +288,14 @@ export interface HandlerFacts {
     /** The handler opens with the inert `if (!isSimulated)` gate and no parameter runs code (`opensWithSimulated404`). */
     opensWithSimulated404: boolean
     /**
+     * The handler reaches the cross-site guard (`ScanOptions.crossSiteGuard`) on its own path: it calls the guard and uses
+     * what it returns (a call whose result is dropped guards nothing), or calls an imported guard wrapper whose own body,
+     * followed to its declaration, does. A wrapper that cannot be followed (a factory's result, a module the scan cannot
+     * read) does not count. Like a gate, the names are matched, not the module (`gateName`); and like every fact here, it
+     * is may-reach: it does not prove the guard runs before the mutation, nor on every path.
+     */
+    reachesCrossSiteGuard: boolean
+    /**
      * Names from outside the handler that it refers to and that are not inert (`outsideNamesOf`), or null when it
      * does something no name can excuse. Empty exactly when `readsNothing` holds. What a `reads-only` gate reads.
      */
@@ -332,7 +340,21 @@ export interface ScannedRoute {
 export interface ScanOptions {
     /** Module specifiers whose `authorize` export is the choke point. Default: SSSB's. */
     authorizeModules?: readonly string[]
+    /** The cross-site guard and the wrappers that may carry it (`HandlerFacts.reachesCrossSiteGuard`). Default: SSSB's. */
+    crossSiteGuard?: CrossSiteGuardNames
 }
+
+/**
+ * What `HandlerFacts.reachesCrossSiteGuard` looks for: a call to `guard` (`refuseCrossSite`, `@sssb/kit/server-lib/cross-site`)
+ * whose result the code uses, in the handler or in the body of a `wrappers` function it calls (`withPortErrors`, the app's
+ * own, in its `src/app/api/respond.ts`), which the scan follows to its declaration through the imports.
+ */
+export interface CrossSiteGuardNames {
+    guard: string
+    wrappers: readonly string[]
+}
+
+const CROSS_SITE_GUARD: CrossSiteGuardNames = { guard: 'refuseCrossSite', wrappers: ['withPortErrors'] }
 
 /** Every route file under every root, each with its exported handlers analysed. */
 export function scanRoutes(roots: readonly ScanRoot[], options: ScanOptions = {}): ScannedRoute[] {
@@ -351,9 +373,10 @@ export function scanPages(roots: readonly ScanRoot[], options: ScanOptions = {})
 
 function scanFiles(roots: readonly ScanRoot[], options: ScanOptions, page: boolean): ScannedRoute[] {
     const authorizeModules = options.authorizeModules ?? ['@sssb/kit/authz/authorize']
+    const crossSite = options.crossSiteGuard ?? CROSS_SITE_GUARD
     const what = page ? 'page' : 'route'
     return roots.flatMap((root) => {
-        const scanner = new RootScanner(root, authorizeModules)
+        const scanner = new RootScanner(root, authorizeModules, crossSite)
         const unreadable = new Map<string, string>()
         const accept = page ? PAGE_FILE : ROUTE_FILE
         const files = walkFiles(
@@ -725,6 +748,21 @@ export interface ScanPolicy {
     requiredAlongside: Readonly<Record<string, Exemption>>
     /** Appended to the "does not reach authorize" failure. */
     hint?: string | undefined
+    /**
+     * The cross-site guard every mutating route handler must reach (`HandlerFacts.reachesCrossSiteGuard`), whatever its
+     * authorization exemption says, unless its route is a machine caller's under one of `exemptPrefixes` or
+     * `exemptFiles` and passes that entry's gate. Absent: not checked.
+     */
+    mutationGuard?: MutationGuard | undefined
+}
+
+export interface MutationGuard {
+    /** Why a mutation needs the guard: the failure says it. */
+    reason: string
+    /** Routes a machine authenticates, by path prefix, each with the gate that proves it. */
+    exemptPrefixes: Readonly<Record<string, Exemption>>
+    /** The same, by exact path. An exact entry wins over a prefix. */
+    exemptFiles: Readonly<Record<string, Exemption>>
 }
 
 /**
@@ -852,6 +890,10 @@ export function judge(route: ScannedRoute, handler: Handler, policy: ScanPolicy)
         return `${where} cannot be checked: ${handler.refusal}. The scan fails a handler it cannot follow rather than pass it.`
     }
     if (route.page) return judgePage(route, handler.facts, handler.verb, policy, where)
+    // Before any authorization exemption: the guard is about who sent the request, not what it may do, so a route
+    // exempt from authorize(...) for a session's own action (`auth/org/route.ts`, `profile/route.ts`) needs it too.
+    const unguarded = judgeCrossSite(route, handler.verb, handler.facts, policy, where)
+    if (unguarded !== undefined) return unguarded
     // An exemption is an alternative to authorize(...), never a ban on it: a handler under an exempted path that
     // does not pass the gate is judged like any other, so one that authorizes passes.
     const exemption = exemptionFor(policy, route.rel, handler.verb)
@@ -924,6 +966,36 @@ export function judge(route: ScannedRoute, handler: Handler, policy: ScanPolicy)
         )
     }
     return undefined
+}
+
+/** Why a mutating handler fails the policy's cross-site guard (`ScanPolicy.mutationGuard`), or undefined. */
+function judgeCrossSite(
+    route: ScannedRoute,
+    verb: string,
+    facts: HandlerFacts,
+    policy: ScanPolicy,
+    where: string,
+): string | undefined {
+    const guard = policy.mutationGuard
+    if (guard === undefined || isReadVerb(verb) || facts.reachesCrossSiteGuard) return undefined
+    const exact = guard.exemptFiles[route.rel]
+    const prefix = Object.keys(guard.exemptPrefixes).find((p) => route.rel.startsWith(p))
+    const exemption = exact ?? (prefix === undefined ? undefined : guard.exemptPrefixes[prefix])
+    if (exemption !== undefined && gateHolds(exemption.mustMatch, facts, verb)) return undefined
+    const notMachine =
+        exemption === undefined
+            ? ''
+            : ` Its path is a machine caller's (${exemption.reason}), but the handler does not pass that entry's gate: ` +
+              `${describeGate(exemption.mustMatch)}.`
+    return (
+        `${where} is a mutation that does not reach the cross-site guard on its own path: it neither runs inside ` +
+        `\`withPortErrors(request, …)\` (the app's own, in src/app/api/respond.ts, whose body calls refuseCrossSite) nor ` +
+        `calls \`refuseCrossSite(request)\` from @sssb/kit/server-lib/cross-site and returns its refusal. ${guard.reason}` +
+        `${notMachine} Wrap the handler's body in \`withPortErrors(request, async () => …)\`, and if your ` +
+        `withPortErrors does not call refuseCrossSite(request) first and return what it refuses, copy the guard into ` +
+        `it from SSSB's starter (\`src/app/api/respond.ts\`). A call to a look-alike, a wrapper the scan cannot follow ` +
+        `to its declaration, or a refuseCrossSite(request) whose result is dropped does not count.`
+    )
 }
 
 /**
@@ -1049,6 +1121,9 @@ class RootScanner {
     private readonly sources = new Map<string, Source | string>()
     private readonly resolution: ts.CompilerOptions
     private readonly authorizeModules: readonly string[]
+    private readonly crossSite: CrossSiteGuardNames
+    /** Whether a guard wrapper's declaration reaches the guard, by declaration (`wrapperGuards`). */
+    private readonly guardingWrappers = new Map<ts.Node, boolean>()
     private readonly appDir: string
     /** The directory the tsconfig's `paths` are measured from (its `baseUrl`, else its own directory). */
     private readonly pathsBase: string
@@ -1059,8 +1134,13 @@ class RootScanner {
     /** Whether a component, by importing file, specifier and exported name, is one a page may render out of sight. */
     private readonly renderable = new Map<string, boolean>()
 
-    constructor(root: ScanRoot, authorizeModules: readonly string[]) {
+    constructor(
+        root: ScanRoot,
+        authorizeModules: readonly string[],
+        crossSite: CrossSiteGuardNames = CROSS_SITE_GUARD,
+    ) {
         this.authorizeModules = authorizeModules
+        this.crossSite = crossSite
         this.resolution = root.tsconfig ? readCompilerOptions(root.tsconfig) : DEFAULT_RESOLUTION
         this.appDir = path.resolve(root.appDir ?? root.dir)
         this.pathsBase = this.resolution.baseUrl ?? (root.tsconfig ? path.dirname(root.tsconfig) : this.appDir)
@@ -1533,6 +1613,7 @@ class RootScanner {
                 wrappedBy: null,
                 calls: reach.calls,
                 opensWithSimulated404: opensWithSimulated404(node.src, node.fn),
+                reachesCrossSiteGuard: this.reachesGuard(node.src, reach.callSites),
                 outsideNames,
                 outsideSources,
                 outsideRefusal,
@@ -1545,6 +1626,12 @@ class RootScanner {
             wrappedBy: gateName(node.src, node.call.expression) ?? null,
             calls: reach.calls,
             opensWithSimulated404: false,
+            // The wrapper Next calls is a guard wrapper's result (`export const POST = withPortErrors(…)`), or a call
+            // inside a function it is handed reaches the guard.
+            reachesCrossSiteGuard:
+                this.reachesGuard(node.src, reach.callSites) ||
+                (this.crossSite.wrappers.includes(gateName(node.src, node.call.expression) ?? '') &&
+                    this.wrapperGuards(node.src, node.call.expression)),
             // A wrapper is code the scan does not read, run on every request: what it reads is out of sight.
             outsideNames: null,
             outsideSources: null,
@@ -1552,6 +1639,66 @@ class RootScanner {
             readsNothing: false,
         }
     }
+
+    /** Whether `sites` (calls on a handler's path, by gate name) reach the cross-site guard (`reachesCrossSiteGuard`). */
+    private reachesGuard(
+        src: Source,
+        sites: ReadonlyMap<string, ReadonlyArray<ts.CallExpression | ts.NewExpression>>,
+    ): boolean {
+        if (usesResult(sites.get(this.crossSite.guard))) return true
+        return this.crossSite.wrappers.some((wrapper) =>
+            (sites.get(wrapper) ?? []).some((site) => this.wrapperGuards(src, site.expression)),
+        )
+    }
+
+    /**
+     * Whether the guard wrapper `callee` names (an imported function, or a member of a namespace import) is declared,
+     * through the imports and re-exports the scan follows for a handler, as a function whose own body reaches the
+     * guard and uses its result. Its body is walked as a handler's is (one file, no further imports), so a wrapper
+     * that only calls another wrapper that guards does not count: the guard is the wrapper's own call.
+     */
+    private wrapperGuards(src: Source, callee: ts.Expression): boolean {
+        const e = unwrap(callee)
+        let binding: Binding | undefined
+        if (ts.isIdentifier(e)) {
+            const decl = declarationOf(src, e)
+            binding = decl && valueImportOf(decl) ? bindingOfDeclaration(src, decl) : undefined
+        } else if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && ts.isIdentifier(e.name)) {
+            const imported = valueImportOf(declarationOf(src, e.expression))
+            if (imported?.kind === 'namespace')
+                binding = { kind: 'module', src, specifier: imported.module, name: e.name.text }
+        }
+        if (binding === undefined) return false
+        const target = this.handlerOf(binding, new Set())
+        if (!('fn' in target)) return false
+        const known = this.guardingWrappers.get(target.fn)
+        if (known !== undefined) return known
+        // Settled false first, so a wrapper that names itself on its own path cannot count itself.
+        this.guardingWrappers.set(target.fn, false)
+        const inner = new Reach(target.src, this.authorizeModules)
+        inner.invoke(target.fn)
+        const guards = usesResult(inner.callSites.get(this.crossSite.guard))
+        this.guardingWrappers.set(target.fn, guards)
+        return guards
+    }
+}
+
+/**
+ * Whether one of the guard's call `sites` uses what the call returns: the guard answers with a refusal or null, so a
+ * call that is its own statement (`refuseCrossSite(request)`, or `void refuseCrossSite(request)`) refuses nothing.
+ */
+function usesResult(sites: ReadonlyArray<ts.CallExpression | ts.NewExpression> | undefined): boolean {
+    return (sites ?? []).some((site) => {
+        let node: ts.Node = site
+        while (
+            ts.isParenthesizedExpression(node.parent) ||
+            ts.isAsExpression(node.parent) ||
+            ts.isNonNullExpression(node.parent)
+        ) {
+            node = node.parent
+        }
+        return !ts.isExpressionStatement(node.parent) && !ts.isVoidExpression(node.parent)
+    })
 }
 
 /**
@@ -1582,6 +1729,8 @@ const dropped = (outer: Outcome): Outcome => ({ thrown: false, returned: false, 
 /** Walks one handler's path, collecting the calls on it. One instance per handler, never shared. */
 class Reach {
     readonly calls = new Set<string>()
+    /** Each call that `calls` counts, by its gate name: where the cross-site guard and its wrappers are read from. */
+    readonly callSites = new Map<string, Array<ts.CallExpression | ts.NewExpression>>()
     authorize = false
     /** Each function walked, per outcome it was walked under: a cycle stops, a second path that reaches does not. */
     private readonly invoked = new Map<ts.Node, Set<string>>()
@@ -1747,7 +1896,10 @@ class Reach {
         // failure; one in a function that never runs (a same-file no-op, a lazy iterator, a timer, a `.catch`
         // handler) does not.
         const name = gateName(this.src, callee)
-        if (name && outcome.runs) this.calls.add(name)
+        if (name && outcome.runs) {
+            this.calls.add(name)
+            this.callSites.set(name, [...(this.callSites.get(name) ?? []), node])
+        }
         // `authorize` throws synchronously, so its denial reaches the outcome wherever a throw here does.
         if (outcome.thrown && this.isAuthorize(callee)) this.authorize = true
         // The promise this call returns reaches the outcome only when it is awaited or returned on the spot.

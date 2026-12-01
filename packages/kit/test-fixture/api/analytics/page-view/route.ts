@@ -1,4 +1,4 @@
-import { analytics } from '../../stand-ins'
+import { analytics, withPortErrors } from '../../stand-ins'
 
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../../dockets/route.ts for what this tree is.
@@ -10,7 +10,9 @@ import { analytics } from '../../stand-ins'
  *
  * `analytics` is imported from ../../stand-ins.ts, for the reason given there.
  */
-export async function POST(): Promise<Response> {
-    await analytics.capture('page_view', { path: '/fixture' })
-    return new Response(null, { status: 204 })
+export async function POST(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
+        await analytics.capture('page_view', { path: '/fixture' })
+        return new Response(null, { status: 204 })
+    })
 }

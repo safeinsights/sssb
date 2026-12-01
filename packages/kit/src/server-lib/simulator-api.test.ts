@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type {
@@ -111,6 +112,17 @@ describe('dispatch', () => {
             body: JSON.stringify({ person: 'person:fixture-lead', locale: 'en' }),
         })
         expect(response.status).toBe(415)
+        expect(cookieStore.size).toBe(0)
+    })
+
+    test.each(['cross-site', 'same-site'])('a JSON POST a browser marks %s is refused before it runs', async (site) => {
+        const response = await call('viewpoint', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'sec-fetch-site': site },
+            body: JSON.stringify({ person: 'person:fixture-lead', locale: 'en' }),
+        })
+        expect(response.status).toBe(403)
+        expect(await response.json()).toEqual({ error: 'cross-site' })
         expect(cookieStore.size).toBe(0)
     })
 

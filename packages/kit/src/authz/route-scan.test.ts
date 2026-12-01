@@ -2268,6 +2268,7 @@ describe('judging a handler against a policy', () => {
         wrappedBy: null,
         calls: new Set(),
         opensWithSimulated404: false,
+        reachesCrossSiteGuard: true,
         outsideNames: null,
         outsideRefusal: null,
         outsideSources: null,
@@ -3577,6 +3578,7 @@ describe('judging a page against a policy (safeinsights/sssb#221)', () => {
         wrappedBy: null,
         calls: new Set(),
         opensWithSimulated404: false,
+        reachesCrossSiteGuard: true,
         ...reading({ findTenant: 'src/seed.ts' }),
         outsideRefusal: null,
         readsNothing: false,
@@ -3796,6 +3798,7 @@ describe('round-1 review of the page scan (safeinsights/sssb#221)', () => {
             wrappedBy: null,
             calls: new Set(),
             opensWithSimulated404: false,
+            reachesCrossSiteGuard: true,
             outsideNames: new Set(['x']),
             outsideSources: new Map(),
             outsideRefusal: null,
@@ -3922,6 +3925,7 @@ describe('round-1 review of the page scan (safeinsights/sssb#221)', () => {
             wrappedBy: null,
             calls: new Set(),
             opensWithSimulated404: false,
+            reachesCrossSiteGuard: true,
             ...reading({ x: 'src/x.ts' }),
             outsideRefusal: null,
             readsNothing: false,
@@ -4559,5 +4563,172 @@ describe('the page shapes the authorization review found failing (Z1), and a pre
         expect(verdict['GET']).toMatch(
             /must also satisfy: the handler is itself a call to an imported withServiceCaller/,
         )
+    })
+})
+
+/**
+ * The cross-site guard (`HandlerFacts.reachesCrossSiteGuard`, `ScanPolicy.mutationGuard`): every mutation reaches
+ * `refuseCrossSite` and uses its answer, directly or through a `withPortErrors` the scan follows to its declaration.
+ * The case that matters most is an adopter's `withPortErrors` written before the guard existed: the route calls it,
+ * and the scan must still fail the route.
+ */
+describe('the cross-site guard', () => {
+    const KIT_GUARD = "import { refuseCrossSite } from '@sssb/kit/server-lib/cross-site'\n"
+    const GUARDING_RESPOND =
+        KIT_GUARD +
+        'export async function withPortErrors(request: Request, fn: () => Promise<Response>) {\n' +
+        '    const refused = refuseCrossSite(request)\n    if (refused) return refused\n    return fn()\n}\n'
+    const OLD_RESPOND = 'export async function withPortErrors(fn: () => Promise<Response>) { return fn() }\n'
+    const WRAPPED_POST =
+        "import { withPortErrors } from './respond'\n" +
+        'export async function POST(request: Request) { return withPortErrors(request, async () => Response.json({})) }\n'
+
+    function guarded(files: Record<string, string>, verb = 'POST'): boolean {
+        const route = scanTree(files).find((r) => r.rel === 'route.ts')
+        const handler = route?.handlers.find((h) => h.verb === verb)
+        if (!handler) throw new Error(`no ${verb} in the case`)
+        if (handler.refusal !== undefined) throw new Error(handler.refusal)
+        return handler.facts.reachesCrossSiteGuard
+    }
+
+    it('passes a mutation inside withPortErrors(request, …) whose own body calls the guard and uses its answer', () => {
+        expect(guarded({ 'route.ts': WRAPPED_POST, 'respond.ts': GUARDING_RESPOND })).toBe(true)
+    })
+
+    it('fails the same route when withPortErrors is one written before the guard existed', () => {
+        expect(guarded({ 'route.ts': WRAPPED_POST, 'respond.ts': OLD_RESPOND })).toBe(false)
+    })
+
+    it.each([
+        [
+            'drops its answer',
+            `${KIT_GUARD}export async function withPortErrors(request: Request, fn: () => Promise<Response>) { refuseCrossSite(request); return fn() }\n`,
+        ],
+        [
+            'voids its answer',
+            `${KIT_GUARD}export async function withPortErrors(request: Request, fn: () => Promise<Response>) { void refuseCrossSite(request); return fn() }\n`,
+        ],
+        [
+            'calls it in a dead branch',
+            `${KIT_GUARD}export async function withPortErrors(request: Request, fn: () => Promise<Response>) { if (false) { const r = refuseCrossSite(request); if (r) return r } return fn() }\n`,
+        ],
+        [
+            'calls it only in a function nothing calls',
+            `${KIT_GUARD}export async function withPortErrors(request: Request, fn: () => Promise<Response>) { const check = () => refuseCrossSite(request); return fn() }\n`,
+        ],
+        [
+            'calls a local look-alike',
+            'function refuseCrossSite(r: Request) { return null }\nexport async function withPortErrors(request: Request, fn: () => Promise<Response>) { const r = refuseCrossSite(request); if (r) return r; return fn() }\n',
+        ],
+        [
+            "is a factory's result the scan cannot read",
+            `${KIT_GUARD}declare function make(): (r: Request, f: () => Promise<Response>) => Promise<Response>\nexport const withPortErrors = make()\n`,
+        ],
+    ])('fails a wrapper that %s', (_, respond) => {
+        expect(guarded({ 'route.ts': WRAPPED_POST, 'respond.ts': respond })).toBe(false)
+    })
+
+    it('follows the wrapper through a barrel and a namespace import', () => {
+        const barrel = {
+            'lib/index.ts': "export { withPortErrors } from '../respond'\n",
+            'respond.ts': GUARDING_RESPOND,
+        }
+        expect(
+            guarded({
+                ...barrel,
+                'route.ts': WRAPPED_POST.replace("from './respond'", "from './lib'"),
+            }),
+        ).toBe(true)
+        expect(
+            guarded({
+                'respond.ts': GUARDING_RESPOND,
+                'route.ts':
+                    "import * as respond from './respond'\n" +
+                    'export async function POST(request: Request) { return respond.withPortErrors(request, async () => Response.json({})) }\n',
+            }),
+        ).toBe(true)
+    })
+
+    it('passes the direct form only when the answer is used, in the handler or in a helper of its own file', () => {
+        const direct = (body: string) =>
+            guarded({
+                'route.ts': `${KIT_GUARD}export async function POST(request: Request) { ${body} return Response.json({}) }\n`,
+            })
+        expect(direct('const refused = refuseCrossSite(request); if (refused) return refused;')).toBe(true)
+        expect(direct('refuseCrossSite(request);')).toBe(false)
+        expect(
+            guarded({
+                'route.ts':
+                    `${KIT_GUARD}async function withPortErrors(request: Request, fn: () => Promise<Response>) { const r = refuseCrossSite(request); if (r) return r; return fn() }\n` +
+                    'export async function POST(request: Request) { return withPortErrors(request, async () => Response.json({})) }\n',
+            }),
+        ).toBe(true)
+    })
+
+    it('stops on a wrapper that calls itself', () => {
+        const looping =
+            "import { withPortErrors as again } from './respond'\n" +
+            'export async function withPortErrors(request: Request, fn: () => Promise<Response>): Promise<Response> { return again(request, fn) }\n'
+        expect(guarded({ 'route.ts': WRAPPED_POST, 'respond.ts': looping })).toBe(false)
+    })
+
+    describe('judged by the framework policy', () => {
+        const judgeTree = (files: Record<string, string>, rel: string) => {
+            const route = scanTree(files).find((r) => r.rel === rel)
+            if (!route) throw new Error(`no ${rel}`)
+            return Object.fromEntries(route.handlers.map((h) => [h.verb, judge(route, h, FRAMEWORK_POLICY)]))
+        }
+        const AUTHZ = "import { authorize } from '@sssb/kit/authz/authorize'\ndeclare const user: never\n"
+        const CREATE = "authorize(user, 'o', 'create', { type: 'Docket', orgId: 'o' })"
+
+        it('fails an authorized mutation without the guard, every mutating verb, and passes its read', () => {
+            const verdicts = judgeTree(
+                {
+                    'things/route.ts':
+                        AUTHZ +
+                        `export async function GET() { authorize(user, 'o', 'read', { type: 'Docket', orgId: 'o' }); return Response.json({}) }\n` +
+                        ['POST', 'PUT', 'PATCH', 'DELETE']
+                            .map((v) => `export async function ${v}() { ${CREATE}; return Response.json({}) }\n`)
+                            .join(''),
+                },
+                'things/route.ts',
+            )
+            expect(verdicts['GET']).toBeUndefined()
+            for (const verb of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+                expect(verdicts[verb], verb).toMatch(/is a mutation that does not reach the cross-site guard/)
+            }
+        })
+
+        it('fails a session route that authorization exempts (auth/org): the guard is about who sent it', () => {
+            const verdicts = judgeTree(
+                {
+                    'auth/org/route.ts':
+                        "import { auth } from '@sssb/kit/adapters/index'\nexport async function POST() { await auth.setActiveOrg('o'); return Response.json({}) }\n",
+                },
+                'auth/org/route.ts',
+            )
+            expect(verdicts['POST']).toMatch(/does not reach the cross-site guard/)
+        })
+
+        it("passes a machine caller's route only while it passes that path's gate", () => {
+            const hook = (body: string) => judgeTree({ 'webhooks/partner/route.ts': body }, 'webhooks/partner/route.ts')
+            expect(
+                hook(
+                    "import { withWebhookSecret } from '../respond'\nexport const POST = withWebhookSecret(async () => Response.json({}))\n",
+                )['POST'],
+            ).toBeUndefined()
+            expect(hook('export async function POST() { return Response.json({}) }\n')['POST']).toMatch(
+                /Its path is a machine caller's \(a webhook sender[^)]*\), but the handler does not pass that entry's gate/,
+            )
+            const upload = (body: string) => judgeTree({ 'storage-upload/route.ts': body }, 'storage-upload/route.ts')
+            expect(
+                upload(
+                    "import { isSimulated } from '@sssb/kit/adapters/index'\nexport async function PUT() { if (!isSimulated) return new Response(null, { status: 404 }); return new Response(null) }\n",
+                )['PUT'],
+            ).toBeUndefined()
+            expect(upload('export async function PUT() { return new Response(null) }\n')['PUT']).toMatch(
+                /does not reach the cross-site guard/,
+            )
+        })
     })
 })

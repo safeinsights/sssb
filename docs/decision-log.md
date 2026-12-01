@@ -9279,3 +9279,52 @@ its review fix (#311) are reverted on `int-followups`, both merges, newest first
 work is kept, not dropped: it ships in a release of its own, and the history of both PRs stays in this log and in git.
 The revert restores the drain at 0.10.0's `LISTING_SHARE` passes, the migrations index at 0021, `SECURITY.md` and
 the changesets as they were before #263; nothing of the hints is left in `packages/` or `apps/`.
+
+## Every cookie-authenticated mutation passes one cross-site guard (2026-12-01, `fix/cross-site-mutations`)
+
+Security advisory GHSA-v68v-v74w-f9cr, found by the baseline review of v0.10.1. `readJsonObject` parsed a body as JSON
+whatever its `Content-Type`, `refuseNonJson` guarded only the sign-out, dev sign-in and accept-invite routes and two
+Simulator routes, and nothing read `Sec-Fetch-Site`. A page on a sibling subdomain (another product on a shared
+identity-provider instance) could send a `text/plain` POST, with no preflight and with Clerk's `SameSite=Lax`
+`__session` cookie, to about 18 of the showcase's routes and to the starter's `auth/org` and `items`.
+
+- **The guard is the kit's, the call is the app's.** `refuseCrossSite(request)` (`@sssb/kit/server-lib/cross-site`)
+  answers 403 `cross-site` to a mutation (POST, PUT, PATCH, DELETE) whose `Sec-Fetch-Site` is present and neither
+  `same-origin` nor `none`, and 415 `json-only` to a POST, PUT or PATCH whose media type is not exactly
+  `application/json` (a body-less one included). Reads pass. The app's `withPortErrors` takes the request as its first
+  argument and calls it before anything else, so every route written to the guide's pattern inherits it. It lives in
+  the kit because every adopter's `withPortErrors` is a copy of the starter's: the kit holds the rule once, and the
+  scan can name it.
+    - Rejected: the guard in `readJsonObject` only. It misses every body-less mutation (a cancel, a confirm, a DELETE).
+    - Rejected: the guard in `withAuthProxy`. The proxy cannot tell a machine route from a session one, Mailgun posts a
+      form and a Server Action posts `text/plain` through it, and the proxy's matcher is the app's (safeinsights/sssb#335).
+    - Both rules, though either alone stops the reported request: the content type is what holds in a browser that sends
+      no `Sec-Fetch-Site`, and `Sec-Fetch-Site` is what holds if a route ever answers a preflight with credentials.
+    - `refuseNonJson` is gone from both apps; the Simulator's own handler (`simulatorApi`) runs `refuseCrossSite` in place
+      of its JSON check.
+- **Machine routes are spared, by gate.** `webhooks/` (a signature or shared-secret wrapper) and `service/`
+  (`withServiceCaller`) send no cookie, and Mailgun's inbound route posts a form, so the showcase's machine wrappers call
+  `mapPortErrors`, the mapping without the guard. The simulated surfaces (`simulator/`, `storage-upload/route.ts`) are
+  spared while they open with the simulated-mode 404: the Simulator's handler guards itself where the scan cannot see it
+  (it is loaded with `import()`), and the upload endpoint takes a form or a file's bytes, authenticated by HMAC fields.
+- **Checked, not trusted.** The authorization scan's policy gains `mutationGuard` (`MUTATION_GUARD` in
+  `packages/kit/src/authz/route-policy.ts`), judged before any authorization exemption, since the routes it most
+  concerns are exempt ones (`auth/org`, `profile`, `auth/signout`). A mutating handler passes when it calls the guard
+  and uses its answer, or calls a `withPortErrors` that the scan follows through the imports (barrels, namespace
+  imports) to a function whose own body does. The case that decided this: an adopter who upgrades the kit and keeps a
+  `withPortErrors` written before the guard. Their routes all call `withPortErrors`, so a name check alone would pass
+  them; following the wrapper fails every one of them with a message that says to copy the guard in. As elsewhere in
+  the scan, names are matched and not modules, and reach is may-reach: it does not prove the guard runs first.
+- **Not covered.** Server Actions, where Next compares `Origin` with the host. An app route that must take a cross-site
+  form post by design (an OAuth `form_post` callback) has no entry to claim; it would need a signature wrapper under
+  `webhooks/`. A request with no `Sec-Fetch-Site` and a JSON body is let through, which is what a machine caller sends
+  and what no browser can send cross-origin without a preflight.
+- **Proofs.** `server-lib/cross-site.test.ts` (each header and content-type case), both apps' `respond.test.ts`
+  (through `withPortErrors`, the handler not run when refused), `server-lib/simulator-api.test.ts` (cross-site and
+  same-site refused), `authz/route-scan.test.ts` ("the cross-site guard": a pre-guard `withPortErrors`, a dropped or
+  voided answer, a dead branch, an uncalled closure, a look-alike, a factory, a barrel, a namespace import, a cycle, and
+  the policy's verdicts), and `authz/authorized-mutations.test.ts` (every fixture session mutation reaches it; each
+  machine entry backs an unguarded fixture mutation). Stripping the guard from the fixture's stand-in `withPortErrors`
+  turns 11 fixture cases red, and from the starter's turns its `authz-mutations` check red on all four routes. These
+  tests run under `@vitest-environment node`: happy-dom's `Request` drops `Sec-*` headers, so under it a cross-site
+  case passes by not seeing the header.
