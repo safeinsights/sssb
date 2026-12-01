@@ -9568,51 +9568,63 @@ made in building it:
 ## Personal data, the replay after a backup restore (2026-12-01, `feat/data-requests-replay`, safeinsights/sssb#101 S5)
 
 Slice S5 of the plan JP approved on 2026-12-01 (ADR-0016 decision 7; the addendum of this date says what is built).
-Calls made in building it:
+Calls made in building it, several of them changed by three review rounds:
 
 - **The key reaches the server by its secret's ARN.** `SssbApp` creates the secret and sets
   `ERASURE_LOG_KEY_SECRET_ARN`, and the kit reads the value from Secrets Manager when it first needs it, as the tick's
   function reads the webhook secret. A deployment outside `SssbApp` sets `ERASURE_LOG_KEY` itself; the required
   environment names `ERASURE_LOG_KEY`, which the ARN satisfies (`ENV_ALTERNATIVES` in `assertRealEnv`). Rejected: a
-  CloudFormation dynamic reference into `ERASURE_LOG_KEY`, which puts the value in the function's configuration, readable
-  by anyone with `lambda:GetFunctionConfiguration` (what `DATABASE_URL` already does on `pg`); requiring the ARN only,
-  which a store outside AWS cannot give.
+  CloudFormation dynamic reference into `ERASURE_LOG_KEY`, which puts the value in the function's configuration,
+  readable by anyone with `lambda:GetFunctionConfiguration` (what `DATABASE_URL` already does on `pg`); requiring the
+  ARN only, which a store outside AWS cannot give. `@sssb/tools`' secret-grant check refuses the server's read grant on
+  a second secret; widening it is the owner's call, pending.
 - **Required only where the app uses storage.** The key is listed under the storage choices `s3` and `s3-compatible`,
   so a deployment with storage `none` keeps no log and needs no key. A key given directly is refused at boot under 32
-  characters. Rejected: a key every deployment must set, which would mean nothing without a store to keep the log in.
+  characters. Rejected: a key every deployment must set.
 - **The hashes are scoped to the tenant and separated by kind**: `id:<tenant>:<id>` and `email:<tenant>:<address>`.
   Rejected: the plan's `<tenant>:<id>` beside an unscoped address hash, under which one person's entries in two tenants
-  of one deployment would share a digest, and an id that looks like an address could match one.
-- **The entry is written on the settle pass, after every step and before the move to `done`.** A write that fails is
-  the step `log`: the request stays `settling` and is retried. Rejected: writing it on the first pass, which would log
-  an erasure whose settle pass never finished, and a replay could then erase someone who was never fully erased.
-- **A missing request is reopened under the entry's own id**, so the entry is current again and is never read twice,
-  and two ticks that reopen it converge on one row (the primary key). Rejected: a new id found again by the logged
-  pseudonym, which leaves the entry's id missing for good, so every later tick would fetch the entry to learn its
-  pseudonym. The pseudonym is still looked up before opening one, as S2 asked.
-- **A request the restore holds from before its run is moved to `running`**, `cancelled` included, with an
-  `-erasure-replayed` event. Rejected: replaying only missing requests, as the plan put it, which would leave a backup
-  taken during the hold to run its hold again, cancellable by the person, so the restore could bring them back for good.
-  A logged request reached `done`, so it was never cancelled before the backup.
-- **An entry that matches nothing is reopened and closed `done` at once.** Rejected: leaving it stale, which would hash
-  the tenant's person columns on every tick for good.
-- **Where only addresses match, the request names a stand-in id (`replay-<uuid>`)** that no row holds. Rejected: asking
-  the provider which account holds the address now, which may be someone else's, who was never erased.
-- **The replay is the tick's last step, with a window of its own until 20 seconds.** It starts no erasure; the drain's
-  next run does. Rejected: running it before the drain, which would take the erasures' window.
-- **Every tick lists every tenant's log** (one list call per tenant, then a query per 500 ids): a restore is detected
-  within the drain's fairness, with no marker that a restore could roll back. Its cost grows with the erasures ever
-  made; filed as a follow-up.
+  of one deployment would share a digest.
+- **Every entry carries a MAC over its fields, and one that does not verify fails loudly.** Rejected: hashes alone,
+  under which a changed key matches nobody and the replay would close every entry as "the backup predates them" for
+  good, and an object anyone with write access to the bucket put there would move a held erasure on.
+- **The entry is written at the end of the first pass**, once the rows are erased and the provider's half is done, and
+  an entry is never replaced (the settle pass keeps it, after checking its MAC). Rejected: writing it on the settle pass
+  before `done`, as the plan put it, which left 15 minutes in which a restore found no entry; writing it earlier, while
+  the erasure may still be cancelled; rewriting it on every finish, under which a replay that found less of the person
+  narrowed the entry for the next restore.
+- **A missing request is reopened under the entry's own id**, so the entry is current again and read once, and two
+  ticks converge on one row. The pseudonym is still looked up before opening one, as S2 asked. Rejected: a new id found
+  again by the logged pseudonym, which leaves the entry's id missing for good and has every later tick fetch it.
+- **A request the restore holds from before its run is moved to `running`**, `cancelled` included, once it is shown to
+  name the entry's person, with the addresses the entry matched added. Rejected: replaying only missing requests, as the
+  plan put it, which would leave a backup taken during the hold to hold again, cancellable by the person.
+- **The run of a replay leaves the provider alone.** It is known by `requested_by`, by a `-replayed` event naming the
+  request itself, or on a first pass by a signed entry already stored (then marked, `found: 'log'`). Rejected: running
+  the provider's half again, which would remove a person from teams they rejoined since, revoke an invitation sent
+  since, or delete an account the provider kept.
+- **Where only addresses match, the provider is asked whose account holds each**, and its id is used only when it
+  hashes to the logged one; else the request names a stand-in id (`replay-<uuid>`). Rejected: never asking, under
+  which an account the provider kept (`keep`, the default) made the run drop the very addresses it should erase;
+  taking whatever account the provider names, which may be someone the address passed to.
+- **An entry that matches nothing is reopened and closed `done` at once**, and a cancelled request whose subject another
+  erasure has since nulled is revived for what the entry still names, or closed. Rejected: leaving either stale, which
+  hashes the tenant's values and fails every tick for good.
+- **The replay is the tick's last step, with a window of its own until 20 seconds.** It starts no erasure; the next
+  tick's drain does. Rejected: running it before the drain, which gives its listing and its read of a tenant's values,
+  neither of which the deadline can cut short, the erasures' window.
+- **Every tick lists every tenant's log**, so a restore is found with no marker a restore could roll back. Its cost grows
+  with the erasures ever made; filed as a follow-up. The read of a tenant's values is paged, under the Data API's 1 MB
+  response.
 - **`requested_by` of a reopened request is `system:erasure-replay`**, a machine actor's id, so its events name the
   replay. Rejected: the pseudonym, which would make it look self-started.
 - **`erasureLog` is required in `PersonalDataRunDeps`** (`null`: no log), as `storage` and `notify` are, so no caller
   finishes an erasure unlogged by leaving it out. The registry's `erasureLog` is null exactly where storage is `none`.
-- **`findErasedPseudonyms` is exported from `@sssb/kit/server-lib/personal-data`**, not a new subpath. Rejected: a
-  public `erasure-log` module, whose writer no app should call.
+- **`findErasedPseudonyms` is exported from `@sssb/kit/server-lib/personal-data`**, not a new subpath, and fails on an
+  entry its key did not write. Rejected: a public `erasure-log` module, whose writer no app should call.
 - **The Simulator's snapshots leave the log out**: a save does not copy `personal-data-log/` from the fake store, a
-  restore keeps the live one, a reset wipes it with the store. The log's key outlives all three, as the dev secret
-  does. The e2e spec (save, erase, restore, tick) waits for S6's erasure screens.
+  restore keeps the live one (and merges back one a failed wipe set aside), a reset wipes it with the store. The log's
+  key outlives all three, as the dev secret does. The e2e spec (save, erase, restore, tick) waits for S6's erasure
+  screens.
 - **`sssb doctor` does not report storage `none` yet.** Doctor reads no app's `config/params.ts` today (it is
   TypeScript, and doctor is plain JavaScript that loads none), so the report needs a reader of its own; the server says
-  it at boot instead (the registry's `erasureLog`). Filed as a follow-up. Rejected: a text match on `params.ts`, which
-  would misread any params file not written as the starter's is.
+  it at boot instead (the registry's `erasureLog`). Filed as a follow-up. Rejected: a text match on `params.ts`.

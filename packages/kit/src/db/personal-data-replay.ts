@@ -68,9 +68,10 @@ type AnyTables = Kysely<Record<string, Record<string, unknown>>>
 
 /**
  * Every distinct value of the tenant that could name a person, read as `app_user` inside `withTenant` and filtered by the
- * tenant explicitly too (a superuser connection skips row-level security). One query per column; each reads only the
- * distinct values, never the rows. Addresses are lower-cased here, and an array column's elements read one by one, so
- * no query needs an engine function (the database family fence).
+ * tenant explicitly too (a superuser connection skips row-level security). Each column is read in pages of `pageSize`:
+ * a plain column's distinct values, after the last one read; an array column (the request table's addresses) row by
+ * row, after the last id. Addresses are lower-cased here, and an array's elements taken one by one, so no query needs
+ * an engine function (the database family fence).
  */
 export async function personCandidates(
     db: DbPort,

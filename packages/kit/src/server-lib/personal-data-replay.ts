@@ -45,44 +45,61 @@ import { ERASURE_REPLAY_ACTOR, recordReplayEvent } from './personal-data'
 /**
  * THE REPLAY AFTER A BACKUP RESTORE (safeinsights/sssb#101, ADR-0016 decision 7). A restore brings back everyone erased
  * since the backup was taken. The erasure log (./erasure-log.ts) lives in storage, which a database restore does not
- * touch, so it still names each of them; the scheduled tick runs this after the personal-data drain, and erases each of
- * them again through the normal run (`runPersonalDataRequest`, ./personal-data.ts).
+ * touch, so it still names each of them. The scheduled tick runs this last, after the personal-data drain
+ * (./scheduled-tick.ts), and a request it reopens is erased through the normal run (`runPersonalDataRequest`,
+ * ./personal-data.ts) by the next tick's drain.
  *
- * WHAT IS CURRENT. A log entry is written as an erasure finishes, so its request is `done` in a database that has not
- * been restored to before it (or `settling`: the entry is written just before the move to `done`, which may still be
- * retried). An entry whose request is missing from the database, or there in a state before it ran (`requested`,
- * `held`, `paused`, `blocked`), means the database was restored to before the erasure finished.
+ * WHAT IS CURRENT. A request's entry is written at the end of its first pass, once the person's rows are erased, and
+ * kept as it is by the settle pass (`writeErasureLogEntry` never replaces one). So in a database that was not restored to
+ * before it, the entry's request is `running` (between the write and the move to `settling`), `settling` or `done`. An
+ * entry whose request is missing, or there in a state before its run (`requested`, `held`, `paused`, `blocked`, or
+ * `cancelled`, which only someone acting on the restored request can have made it), means the database was restored to
+ * before that erasure ran.
  *
- * WHAT IT DOES, per such entry:
+ * WHAT IT DOES, per such entry. First the entry must be one this deployment wrote: an object that is not an entry, and
+ * one whose MAC does not verify under the key (a changed key, or an object someone else put in the bucket), count as
+ * `failed` with a warning, and are never taken for "nothing to erase". Then:
  *
- * - The request is there, before it ran (the backup caught it during its hold, say): moved to `running` at once, due
- *   now, with a `-replayed` event. The person already had their hold and was erased once, so it is neither held again
- *   nor prechecked, and nobody can cancel it (a `running` request cannot be).
- * - It is missing (and no request holds the entry's pseudonym): the replay hashes every value of the tenant that could
- *   name a person (the framework's person columns, and each inventory entry's `match` columns) under the log's key,
- *   and finds the id and the addresses the entry's hashes are of. It then reopens the request UNDER THE ENTRY'S ID,
- *   `running` and due now, with the logged pseudonym (so the person's evidence rows get the same pseudonym again, and
- *   the operator's lookup still finds them: `findErasedPseudonyms`), a fresh unlinked token, the addresses found, and
- *   `requested_by` the replay (`system:erasure-replay`), and records its `-requested` event. The normal run then erases
- *   them: its next tick, or this one's drain if it comes later. Reopening under the entry's id makes the entry current
- *   again, so it is never read twice, and two ticks that reopen it at once converge on one row.
- * - Only addresses matched, not the id: the request names a stand-in id (`replay-<uuid>`) that matches no row, so only
- *   the rows naming the addresses are erased. The provider is never asked for the account holding an address: it may
- *   be someone else's now, and erasing it would erase someone who was never erased. (The run keeps an address only
- *   while no other account holds it, as for every erasure.)
- * - Nothing matched (the backup is from before the person had any rows): nothing to erase, so the request is reopened
- *   and closed `done` at once, with a `-requested` event that says `matched: false`, which makes the entry current.
- * - A `findAccount` that answers null does not stop it: the provider may have deleted the account. The run treats the
- *   person as having no account (`runAddresses`, `deleteAccount` answering `absent`).
+ * - The request is there, before its run (the backup caught it during its hold, say): it must name the entry's person
+ *   (its subject's id, or one of its addresses, hashes to one the entry holds), and is moved to `running` at once, due
+ *   now, with the addresses the entry matched among the tenant's values added to its own and a `-replayed` event. The
+ *   person already had their hold and was erased once, so it is neither held again nor prechecked, and nobody can
+ *   cancel it. A cancelled one whose person has opened another erasure since is left, and that one is run instead.
+ * - It is there, cancelled, with its subject nulled by another erasure of the person since: whatever the tenant still
+ *   holds that the entry names (an address the person no longer has, say) is erased under it again (revived, with a
+ *   `-replayed` event); with nothing left, it is closed `done`.
+ * - It is missing: the replay hashes every value of the tenant that could name a person (the framework's person
+ *   columns, the request table's own, and each inventory entry's `match` columns) under the log's key, finds the id and
+ *   the addresses the entry's hashes are of, and reopens the request UNDER THE ENTRY'S ID, `running` and due now, with
+ *   the logged pseudonym (the person's evidence rows get the same pseudonym again, and the operator's lookup still finds
+ *   them: `findErasedPseudonyms`), a fresh unlinked token, the addresses found, `requested_by` the replay
+ *   (`system:erasure-replay`) and a `-requested` event. Reopening under the entry's id makes the entry current again,
+ *   and a second tick that reopens it at once finds the id taken and converges on that row.
+ * - Only addresses matched, not the id: the provider is asked whose account holds each address now, and that account's
+ *   id is taken only when it hashes to the id the entry logged (an account the provider kept, `accountErasure: 'keep'`).
+ *   Otherwise the request names a stand-in id (`replay-<uuid>`) that no row holds, and only the rows naming the
+ *   addresses are erased: an address someone else holds now is never theirs to lose, and the run drops it, as every run
+ *   drops an address another account holds. A lookup that fails, with no address resolved, fails the entry (retried).
+ * - Nothing matched (the backup is from before the person had any rows): the request is reopened and closed `done` at
+ *   once, with a `-requested` event that says `matched: false`.
  *
- * WHAT IT NEVER DOES. It acts only on an entry it could read and that names its own tenant and request
- * (`readErasureLogEntry` refuses anything else), only on a value whose keyed hash the entry holds, and only in the
- * entry's tenant: the hashes are scoped to the tenant, and every read filters it. It erases nobody itself.
+ * THE RUN OF A REPLAY leaves the provider alone (no team removal, no invitation revoked, no account deleted, none of the
+ * account's present addresses taken): the provider was not restored, so its half was done when the person was first
+ * erased, and whatever the provider holds now (a membership the person took up again) is not the erased one's. The run
+ * knows a replay by `requested_by`, by a `-replayed` event naming the request itself, or, on a first pass the drain
+ * reaches before the replay, by a signed entry already stored for it (it then records the `-replayed` event itself,
+ * `found: 'log'`).
  *
- * BOUNDED AND FAIR as the tick's drains are (../db/drain-budget.ts): each tenant's log is listed (one list call, then
- * one query per `LOGGED_REQUESTS_CHUNK` ids for which are current), its stale entries are queued, and they run one
- * tenant's in turn until `maxItems` or the deadline. A tenant's values are hashed once per tick, and only when it has a
- * missing entry to match.
+ * WHAT IT NEVER DOES. It acts only on an entry this deployment's key wrote for its own tenant and request, only on values
+ * whose keyed hashes the entry holds, and only in the entry's tenant: the hashes are scoped to the tenant, and every read
+ * filters it. It erases nobody itself.
+ *
+ * BOUNDED AND FAIR as the tick's drains are (../db/drain-budget.ts): each tenant's log is listed (one list call, then one
+ * query per `LOGGED_REQUESTS_CHUNK` ids for which are current), its stale entries are queued (shuffled, then bounded),
+ * and they run one tenant's in turn until `maxItems` or the deadline. A tenant whose listing fails counts as `failed` and
+ * is listed again next tick. A tenant's values are read (in pages, `CANDIDATES_PAGE`) and hashed at most once per tick,
+ * when it has a stale entry. The listing grows with every erasure ever logged, restore or not, and neither it nor one
+ * tenant's read of its values is cut short by the deadline, which is checked between tenants and between entries.
  */
 
 /** Who the replay is, as a request's `requested_by` and its events' actor (./personal-data.ts, where the run reads it). */

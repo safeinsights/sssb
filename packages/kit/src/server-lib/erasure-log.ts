@@ -2,8 +2,9 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { StoragePort } from '../ports/storage'
 
 /**
- * The erasure log (safeinsights/sssb#101, ADR-0016 decision 7): one object in storage per finished erasure, written by
- * the run as part of its finish (`runPersonalDataRequest`, ./personal-data.ts), and read by the replay after a backup
+ * The erasure log (safeinsights/sssb#101, ADR-0016 decision 7): one object in storage per erasure, written by the run
+ * at the end of its first pass, once the person's rows are erased (`runPersonalDataRequest`, ./personal-data.ts), and
+ * read by the replay after a backup
  * restore (./personal-data-replay.ts) and by an operator showing a disputed agreement acceptance
  * (`findErasedPseudonyms`).
  *
@@ -24,7 +25,10 @@ import type { StoragePort } from '../ports/storage'
 /** Where every entry lives: `personal-data-log/<tenantId>/<requestId>.json`. */
 export const ERASURE_LOG_PREFIX = 'personal-data-log/'
 
-/** The shortest key accepted, in characters: a key shorter than a SHA-256 block's half is guessable in principle. */
+/**
+ * The shortest key accepted, in characters: a floor against a short hand-made key (`ERASURE_LOG_KEY` set directly).
+ * `SssbApp` generates 64.
+ */
 export const ERASURE_LOG_KEY_MIN_LENGTH = 32
 
 /** What writing and reading the log needs: the store, and the key, read when first needed. */

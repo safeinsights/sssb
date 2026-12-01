@@ -127,7 +127,7 @@ export const storage: StoragePort = real?.storage ?? fakeStorage
  */
 export const storageInUse: StoragePort | null = real ? (real.storageInUse ? real.storage : null) : fakeStorage
 /**
- * The erasure log (`@sssb/kit/server-lib/personal-data`, ADR-0016 decision 7): the store an erasure's finish writes its
+ * The erasure log (`@sssb/kit/server-lib/personal-data`, ADR-0016 decision 7): the store an erasure's first pass writes its
  * entry to and the tick's replay reads, and the key both hash with (`ERASURE_LOG_KEY` in a deployment, a per-checkout
  * key under `.data/` in a simulated world). Null exactly where the app declared storage `none`: no log is kept, and
  * an erasure is not replayed after a restore (the server says so at boot, `sssb doctor` reports it).

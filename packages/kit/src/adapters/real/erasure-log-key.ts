@@ -23,7 +23,7 @@ function checkErasureLogKey(key: string | undefined | null): string {
  *   environment;
  * - `ERASURE_LOG_KEY_SECRET_ARN`, a Secrets Manager secret whose plain-string value is the key: what `@sssb/cdk`'s
  *   `SssbApp` sets, having created the secret, so the key's value is never in the function's configuration. It is read
- *   when the log is first written or read (an erasure's finish, the tick's replay), then kept for the life of the
+ *   when the log is first written or read (an erasure's first pass, the tick's replay), then kept for the life of the
  *   process; a read that fails is tried again on the next use.
  *
  * Both set: `ERASURE_LOG_KEY` wins, as the one an operator set by hand. Which variables are required is

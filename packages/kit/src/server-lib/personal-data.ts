@@ -96,8 +96,8 @@ export interface PersonalDataRunDeps {
      */
     notify: NotifyDeps | (() => Promise<NotifyDeps>) | null
     /**
-     * The erasure log (./erasure-log.ts): the store and the key the run's finish writes the person's entry with, which
-     * the replay reads after a backup restore (ADR-0016 decision 7). `erasureLog` from `@sssb/kit/adapters/index` gives it,
+     * The erasure log (./erasure-log.ts): the store and the key the run writes the person's entry with at the end of
+     * its first pass, which the replay reads after a backup restore (ADR-0016 decision 7). `erasureLog` from `@sssb/kit/adapters/index` gives it,
      * null exactly where the app declared storage `none`. Required, so no caller ends an erasure unlogged by forgetting
      * it: `null` keeps no log, for a deployment with no storage, a test and the conformance check.
      */
@@ -803,9 +803,11 @@ async function runAddresses(
  * 5. the framework's tables (`erasePersonRows`);
  * 6. the provider's account (`auth.deleteAccount`), on the first pass only, and last.
  *
- * The first pass ends `settling`, its settle pass due 15 minutes later, which runs steps 2 to 5 again (an export or a
- * write from a request authenticated just before the erasure), then writes the person's entry to the erasure log
- * (`deps.erasureLog`, ./erasure-log.ts; step code `log`), and ends `done`, with the `personal-data.erased` event. A step that
+ * The first pass then writes the person's entry to the erasure log (`deps.erasureLog`, ./erasure-log.ts; step code
+ * `log`) and ends `settling`, its settle pass due 15 minutes later, which runs steps 2 to 5 again (an export or a write
+ * from a request authenticated just before the erasure), checks the stored entry is this key's (it never replaces
+ * one), and ends `done`, with the `personal-data.erased` event. A run that replays a logged erasure after a backup
+ * restore (`replaysLoggedErasure`) skips the provider's half, steps 3 and 6 and the account's present addresses. A step that
  * throws leaves the request where it was, attempts + 1, `last_error` the step's code (`step-3.auth`, never the error's
  * message), and its next run backed off (or, for a held request whose hold this run restarted, due at the hold's end).
  * Before the steps, the codes are `storage` (the run-time guard on `deps.storage`), `announce` (repairing the start)
@@ -1024,10 +1026,12 @@ export async function recordReplayEvent(
 export { type ErasureLogDeps, findErasedPseudonyms } from './erasure-log'
 
 /**
- * Whether a run is the replay of a logged erasure: a request the replay reopened (`requested_by` the replay), or one
- * the restore held from before its run, which the replay moved on (a `-replayed` event naming this very request). Not
- * one the replay converged on, which the person or an operator opened since the restore: that one is theirs, provider
- * half included.
+ * Whether a run is the replay of a logged erasure (./personal-data-replay.ts): `marked`, a request the replay reopened
+ * (`requested_by` the replay) or moved on (a `-replayed` event naming this very request); `log`, on a first pass, a
+ * signed entry already stored for it (a request the restore held from before its run, reached by the drain before the
+ * replay, or a first pass retried after its own entry was written, whose provider half had already run: step 6 comes
+ * before the write), which the caller then marks. Not one the replay converged on, another open erasure of the person
+ * (opened since the restore, or held by the backup): that one is theirs, provider half included.
  */
 async function replaysLoggedErasure(
     db: DbPort,

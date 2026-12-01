@@ -596,7 +596,7 @@ describe('the replay after a backup restore', () => {
         expect(await staleEntries(restored.port, log, harbor)).toEqual([])
     })
 
-    it('erases by the addresses alone when only they are left, never asking the provider whose they are now', async () => {
+    it('erases by the addresses alone when only they are left and the provider no longer has the account', async () => {
         const original = await restore(base)
         const store = memoryStore()
         const log = { storage: store.storage, key: async () => KEY }

@@ -223,15 +223,6 @@ export async function findOpenPersonalDataRequest(
     kind: PersonalDataRequestKind,
     subjectUserId: string,
 ): Promise<PersonalDataRequest | null> {
-    return findOpen(db, tenantId, kind, subjectUserId)
-}
-
-async function findOpen(
-    db: DbPort,
-    tenantId: string,
-    kind: PersonalDataRequestKind,
-    subjectUserId: string,
-): Promise<PersonalDataRequest | null> {
     const row = await db.withTenant(tenantId, (trx) =>
         trx
             .selectFrom('personal_data_requests')
@@ -273,7 +264,7 @@ export async function openPersonalDataRequest(
     if (!(OPEN_PERSONAL_DATA_REQUEST_STATES as readonly string[]).includes(state)) {
         throw new Error(`SSSB personal data: a request cannot open as \`${state}\``)
     }
-    const existing = await findOpen(db, tenantId, kind, subjectUserId)
+    const existing = await findOpenPersonalDataRequest(db, tenantId, kind, subjectUserId)
     if (existing) return { request: existing, created: false }
     try {
         const row = await db.withTenant(tenantId, (trx) =>
@@ -296,7 +287,7 @@ export async function openPersonalDataRequest(
         return { request: toRequest(row), created: true }
     } catch (error) {
         if (!String(error instanceof Error ? error.message : error).includes(OPEN_INDEX)) throw error
-        const winner = await findOpen(db, tenantId, kind, subjectUserId)
+        const winner = await findOpenPersonalDataRequest(db, tenantId, kind, subjectUserId)
         if (!winner) throw error
         return { request: winner, created: false }
     }
