@@ -898,7 +898,14 @@ export async function runPersonalDataRequest(
         const stored = request.subjectEmails ?? []
         // A replay after a backup restore of an erasure that finished once (./personal-data-replay.ts): the provider was
         // not restored, so its half (step 3, step 6, the present addresses) was done then and is not done again.
-        const replayed = await replaysLoggedErasure(db, tenantId, request, deps.erasureLog, settle)
+        const replay = await replaysLoggedErasure(db, tenantId, request, deps.erasureLog, settle)
+        // Marked as the replay would have, so its settle pass (which finds the entry its own first pass wrote, and
+        // cannot tell) knows it too.
+        if (replay === 'log')
+            await audit(db, tenantId, request, VERB.replayed, null, {
+                detail: { from: request.state, logged: requestId },
+            })
+        const replayed = replay !== false
         const emails = await runAddresses(deps.auth, tenantSlug, userId, stored, replayed)
         if (emails.length !== stored.length || emails.some((email, i) => email !== stored[i])) {
             const narrowed = await update(request.state, { subjectEmails: emails })
@@ -1028,14 +1035,14 @@ async function replaysLoggedErasure(
     request: PersonalDataRequest,
     log: ErasureLogDeps | null,
     settle: boolean,
-): Promise<boolean> {
-    if (request.requestedBy === ERASURE_REPLAY_ACTOR) return true
+): Promise<'marked' | 'log' | false> {
+    if (request.requestedBy === ERASURE_REPLAY_ACTOR) return 'marked'
     const details = await auditDetails(db, tenantId, request.id, VERB.replayed)
-    if (details.some((detail) => detail['logged'] === request.id)) return true
+    if (details.some((detail) => detail['logged'] === request.id)) return 'marked'
     // A first pass whose entry this key already wrote: a request the restore held from before its run, reached by the
     // drain before the replay could mark it (the entry is written at the end of the first pass, so a request's own first
     // pass never finds one). An entry this key did not write is no evidence: the run's `log` step refuses it.
     if (settle || !log) return false
     const entry = await readErasureLogEntry(log.storage, erasureLogObjectKey(tenantId, request.id))
-    return entry !== null && entrySignedWith(await log.key(), entry)
+    return entry !== null && entrySignedWith(await log.key(), entry) ? 'log' : false
 }
