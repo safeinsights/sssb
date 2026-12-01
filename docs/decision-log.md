@@ -9279,3 +9279,44 @@ its review fix (#311) are reverted on `int-followups`, both merges, newest first
 work is kept, not dropped: it ships in a release of its own, and the history of both PRs stays in this log and in git.
 The revert restores the drain at 0.10.0's `LISTING_SHARE` passes, the migrations index at 0021, `SECURITY.md` and
 the changesets as they were before #263; nothing of the hints is left in `packages/` or `apps/`.
+
+## A job's completion is bound to its job by a per-job token (2026-12-01, `fix/jobs-webhook-per-job-credential`)
+
+safeinsights/sssb#329: `/api/webhooks/jobs` completed or failed whichever tenant's job its body named, and its only
+credential was `WEBHOOK_SECRET`, which every CodeBuild build held and which also fires the cron route.
+
+- **The choice: a per-job HMAC token, not the build-id match.** The runner mints
+  `<tenantId>.<jobId>.<HMAC-SHA256(K, tenantId|jobId)>` for each job it starts and hands it to the build as
+  `JOB_COMPLETION_TOKEN`; the build sends it in `x-sssb-webhook-secret`; `verifyJobCompletionCaller`
+  (`@sssb/kit/service-auth/webhook`, over `service-auth/job-completion.ts`) checks the MAC and returns the job it names,
+  and the route refuses a body naming any other with the same opaque 401.
+    - Rejected, the build-id match (`CODEBUILD_BUILD_ID` equal to the job's `runner_ref`). A build id is no secret: it is
+      in the console, the build's logs, CloudTrail and `ListBuilds`, so with the shared secret still in every build it
+      binds nothing against the caller the issue names. And `runner_ref` is written only after StartBuild returns, and
+      that write may fail (the job then stays `starting`: safeinsights/sssb#251), so a fast or unlucky build's genuine
+      completion would be refused and its job failed as lost an hour later. The token is minted before StartBuild, so
+      it has no such window, and it needs nothing from CodeBuild, so any runner can use it.
+    - `attempt` is not in the MAC: each attempt of a retried kind is a job row with an id of its own, so the job id
+      already binds the token to one attempt.
+- **One secret is enough; no new deployment secret.** The key K is derived from `WEBHOOK_SECRET` under a label of
+  its own (`HMAC(WEBHOOK_SECRET, 'sssb/jobs-webhook/job-completion/v1')`), and the build gets only its token, never the
+  secret. So the secret that fires the cron route is no longer in any build, and the jobs webhook refuses it (it is
+  not a token); HMAC being a PRF, no number of tokens yields the secret or a token for another job. A second secret
+  would have added a cutover step and a required variable (a `required-env` snapshot change) for no further
+  separation: the server holds both either way, and nothing else would. `required-env.json` is unchanged.
+    - Rotating `WEBHOOK_SECRET` invalidates the tokens of builds still running: their webhooks are refused and the
+      runner's sweep fails their jobs as lost, as it does any build that never reported.
+    - The token is a PLAINTEXT override, readable in the CodeBuild console and CloudTrail, as every override already
+      was. Whoever reads it there can report the end of that one job, which its build can anyway.
+- **The showcase's guard keeps its name.** Its `withWebhookSecret` takes an optional `verify` (the shared secret by
+  default), and the jobs route passes `verifyJobCompletionCaller`, so the route is still the guard's call the
+  `webhooks/` exemption reads, with no change to the authorization scan.
+- **Simulated mode.** The fake runner's pending builds (`listPendingBuilds`) each carry a `completionToken` minted
+  under the dev secret, and the partner-desk builder sends it; it no longer fetches the shared secret. The static demo
+  makes no HTTP call and is unchanged.
+- **Proofs.** `service-auth/webhook.test.ts`: a token names its job in both modes; the shared secret, a token under
+  another secret, one with its ids swapped for another job's or tenant's, and malformed ones are refused.
+  The showcase's `webhooks/jobs/route.test.ts` runs the real verifier: a build's own token applies, another job of its
+  tenant, a job of another tenant and the shared secret each get 401 and record nothing (removing the route's binding
+  check turns two of them red). `adapters/real/jobs.test.ts`: each build gets its own job's token and no override
+  holds the secret. The service-flow e2e completes a held job with its build's token and is refused with the secret.

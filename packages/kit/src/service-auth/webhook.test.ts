@@ -2,7 +2,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import { devWebhookSecret } from '../adapters/fake/service-auth'
 import { AuthRequiredError } from '../ports/errors'
-import { verifyWebhookCaller, withWebhookSecret } from './webhook'
+import { jobCompletionToken } from './job-completion'
+import { verifyJobCompletionCaller, verifyWebhookCaller, withWebhookSecret } from './webhook'
 
 // isSimulated is the one thing from '../adapters/index' webhook.ts touches — mock it (real import trips
 // server-only in a test env) and make it mutable so the env-secret branch is exercisable too.
@@ -93,6 +94,59 @@ describe('verifyWebhookCaller (real mode, env secret)', () => {
         state.fake = false
         delete process.env['WEBHOOK_SECRET']
         expect(() => verifyWebhookCaller(req('anything'))).toThrow(AuthRequiredError)
+    })
+})
+
+describe('verifyJobCompletionCaller: a completion is bound to its job (safeinsights/sssb#329)', () => {
+    const job = { tenantId: '00000000-0000-4000-8000-0000000000aa', jobId: '00000000-0000-4000-8000-0000000000bb' }
+    const via = (credential: string) =>
+        new Request('http://localhost/api/webhooks/jobs', {
+            method: 'POST',
+            headers: { 'x-sssb-webhook-secret': credential },
+        })
+
+    test('a token minted under the dev secret names its job (simulated mode)', () => {
+        expect(verifyJobCompletionCaller(via(jobCompletionToken(devWebhookSecret(), job)))).toEqual(job)
+    })
+    test('a token minted under WEBHOOK_SECRET names its job (real mode), in Authorization too', () => {
+        state.fake = false
+        process.env['WEBHOOK_SECRET'] = 'real-secret'
+        const token = jobCompletionToken('real-secret', job)
+        expect(verifyJobCompletionCaller(via(token))).toEqual(job)
+        const bearer = new Request('http://localhost/api/webhooks/jobs', {
+            method: 'POST',
+            headers: { authorization: `Bearer ${token}` },
+        })
+        expect(verifyJobCompletionCaller(bearer)).toEqual(job)
+    })
+    test('the shared secret itself, which the cron route takes, is refused', () => {
+        expect(() => verifyJobCompletionCaller(via(devWebhookSecret()))).toThrow(AuthRequiredError)
+        state.fake = false
+        process.env['WEBHOOK_SECRET'] = 'real-secret'
+        expect(() => verifyJobCompletionCaller(via('real-secret'))).toThrow(AuthRequiredError)
+    })
+    test('a token minted under another secret (a rotated one) is refused', () => {
+        expect(() => verifyJobCompletionCaller(via(jobCompletionToken('some-other-secret', job)))).toThrow(
+            AuthRequiredError,
+        )
+    })
+    test("a token whose ids were swapped for another job's is refused", () => {
+        const [, , mac] = jobCompletionToken(devWebhookSecret(), job).split('.')
+        const other = `${job.tenantId}.00000000-0000-4000-8000-0000000000cc.${mac}`
+        expect(() => verifyJobCompletionCaller(via(other))).toThrow(AuthRequiredError)
+        const otherTenant = `00000000-0000-4000-8000-0000000000dd.${job.jobId}.${mac}`
+        expect(() => verifyJobCompletionCaller(via(otherTenant))).toThrow(AuthRequiredError)
+    })
+    test('a malformed or missing credential, or an unset secret in real mode, is refused', () => {
+        const token = jobCompletionToken(devWebhookSecret(), job)
+        for (const bad of ['', 'a.b', `${token}.x`, `${token}x`, `${token.slice(0, -1)}=`]) {
+            expect(() => verifyJobCompletionCaller(via(bad)), bad).toThrow(AuthRequiredError)
+        }
+        expect(() => verifyJobCompletionCaller(new Request('http://localhost/', { method: 'POST' }))).toThrow(
+            AuthRequiredError,
+        )
+        state.fake = false
+        expect(() => verifyJobCompletionCaller(via(jobCompletionToken('', job)))).toThrow(AuthRequiredError)
     })
 })
 

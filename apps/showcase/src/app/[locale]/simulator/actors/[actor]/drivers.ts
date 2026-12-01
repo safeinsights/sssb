@@ -120,44 +120,29 @@ export function createServiceDriver({ log, t }: DriverDeps): ServiceDriver {
     }
 }
 
-export function createBuilderDriver({ log, t }: DriverDeps): BuilderDriver {
-    let secret: string | null = null
+export function createBuilderDriver({ log }: DriverDeps): BuilderDriver {
+    // Each pending build arrives with its own completion token, as a CodeBuild build gets its JOB_COMPLETION_TOKEN:
+    // good for that build's job alone (safeinsights/sssb#329). The shared webhook secret is the cron route's, and
+    // the jobs webhook refuses it.
+    const tokens = new Map<string, string>()
 
-    async function fetchSecret(refresh: boolean): Promise<void> {
-        const res = await fetch('/api/simulator/webhook-secret')
-        if (!res.ok) throw new Error(`webhook-secret → ${res.status}`)
-        secret = ((await res.json()) as { secret: string }).secret
-        log(
-            refresh
-                ? {
-                      line: 'GET /api/simulator/webhook-secret → 200 (refresh)',
-                      note: t('actorNoteCredentialsRefreshed'),
-                  }
-                : { line: 'GET /api/simulator/webhook-secret → 200' },
-        )
-    }
-
-    async function webhookPost(body: Record<string, unknown>, retried = false): Promise<Response> {
-        if (!secret) await fetchSecret(false)
-        const res = await fetch('/api/webhooks/jobs', {
+    async function webhookPost(build: PendingBuildLike, body: Record<string, unknown>): Promise<Response> {
+        return fetch('/api/webhooks/jobs', {
             method: 'POST',
-            // The secret's own header (`@sssb/kit/service-auth/webhook`'s WEBHOOK_SECRET_HEADER), as a deployed caller sends it.
-            headers: { ...json, 'x-sssb-webhook-secret': secret ?? '' },
+            // The credential's own header (`@sssb/kit/service-auth/webhook`'s WEBHOOK_SECRET_HEADER), as a deployed
+            // build sends it.
+            headers: { ...json, 'x-sssb-webhook-secret': tokens.get(build.jobId) ?? '' },
             body: JSON.stringify(body),
         })
-        if (res.status === 401 && !retried) {
-            secret = null
-            await fetchSecret(true)
-            return webhookPost(body, true)
-        }
-        return res
     }
 
     return {
         async listBuilds() {
             const res = await fetch('/api/simulator/actors/builds')
             if (!res.ok) throw new Error(`builds → ${res.status}`)
-            const { builds } = (await res.json()) as { builds: PendingBuildLike[] }
+            const { builds } = (await res.json()) as { builds: (PendingBuildLike & { completionToken: string })[] }
+            tokens.clear()
+            for (const build of builds) tokens.set(build.jobId, build.completionToken)
             return builds
         },
         async deliver(build) {
@@ -174,7 +159,7 @@ export function createBuilderDriver({ log, t }: DriverDeps): BuilderDriver {
             const body = reportedFailure
                 ? { jobId: build.jobId, tenantId: build.tenantId, status: 'failed', error: artifact.error }
                 : { jobId: build.jobId, tenantId: build.tenantId, status: 'completed', resultKey: artifact.resultKey }
-            const res = await webhookPost(body)
+            const res = await webhookPost(build, body)
             if (res.status === 200) {
                 const { idempotent } = (await res.json()) as { idempotent?: boolean }
                 // A newly-applied failure narrates as 'failed'; a redelivery is idempotent either way.

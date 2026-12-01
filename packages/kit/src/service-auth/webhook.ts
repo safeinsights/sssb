@@ -3,7 +3,11 @@ import { isSimulated } from '../adapters/index'
 import { devWebhookSecret } from '../adapters/fake/service-auth'
 import { AuthRequiredError } from '../ports/errors'
 import { presentedCredential } from './credential'
+import { type JobCompletionTarget, readJobCompletionToken } from './job-completion'
 import { serverSecretEnvName } from './secret-env'
+
+/** Mints the per-job token `verifyJobCompletionCaller` takes, for a runner or a simulated build of an app's own. */
+export { jobCompletionToken } from './job-completion'
 
 /**
  * The header a webhook caller sends the shared secret in: `x-sssb-webhook-secret: <secret>`. Send this one, not
@@ -62,6 +66,24 @@ export function verifyWebhookCaller(request: Request, options?: WebhookSecretOpt
     if (presented.length !== expectedBuf.length || !timingSafeEqual(presented, expectedBuf)) {
         throw new AuthRequiredError()
     }
+}
+
+/**
+ * Verifies a job-completion webhook's caller (/api/webhooks/jobs, a CodeBuild build's final POST) and returns the one
+ * job it may report the end of (safeinsights/sssb#329). The credential, read as `verifyWebhookCaller` reads one, is the
+ * per-job token the runner handed the build (./job-completion.ts), checked against a key derived from the shared
+ * webhook secret: `WEBHOOK_SECRET` in real mode, the per-checkout dev secret in simulated mode. The shared secret
+ * itself is no such token, so the cron route's credential is refused here. A missing, malformed or wrong token, or an
+ * unset secret, throws the same opaque AuthRequiredError. The route then refuses a body naming any other job.
+ */
+export function verifyJobCompletionCaller(request: Request): JobCompletionTarget {
+    const credential = presentedCredential(request, WEBHOOK_SECRET_HEADER)
+    if (!credential) throw new AuthRequiredError()
+    const secret = expectedSecret(DEFAULT_WEBHOOK_SECRET_ENV)
+    if (!secret) throw new AuthRequiredError()
+    const target = readJobCompletionToken(secret, credential)
+    if (!target) throw new AuthRequiredError()
+    return target
 }
 
 /**

@@ -2,6 +2,7 @@ import { auth, db } from '@sssb/kit/adapters/index'
 import { recordWebhookCompletion } from '@sssb/kit/db/jobs'
 import { notifyJobTerminal } from '@sssb/kit/server-lib/notify'
 import { makeNotifyDeps } from '@sssb/kit/server-lib/notify-deps'
+import { verifyJobCompletionCaller } from '@sssb/kit/service-auth/webhook'
 import { isUuid, readJsonObject } from '../../respond'
 import { withWebhookSecret } from '../respond'
 
@@ -10,12 +11,18 @@ import { withWebhookSecret } from '../respond'
  * — no zod, validation stays explicit at this trust boundary. Idempotent by construction: a
  * redelivery of an already-terminal job returns 200 with `idempotent: true` rather than erroring;
  * an unknown job is a 404 (NotFoundError → withPortErrors); a genuinely illegal transition is a 409.
- * Auth is the shared webhook secret, checked by withWebhookSecret before this handler runs.
+ * Auth is the build's per-job completion token (the runner's `JOB_COMPLETION_TOKEN`), checked by withWebhookSecret
+ * through `verifyJobCompletionCaller` before this handler runs, never the shared secret, which the cron route takes
+ * and no build holds. The token names the one job its build was started for: a body naming any other job, in this
+ * tenant or another, is refused with the same opaque 401 as a wrong token (safeinsights/sssb#329).
  */
-export const POST = withWebhookSecret(async ({ request }) => {
+export const POST = withWebhookSecret(async ({ request, caller }) => {
     const invalid = () => Response.json({ error: 'invalid-payload' }, { status: 400 })
     const { jobId, tenantId, status, resultKey, error } = await readJsonObject(request)
     if (typeof jobId !== 'string' || typeof tenantId !== 'string') return invalid()
+    if (jobId !== caller.jobId || tenantId !== caller.tenantId) {
+        return Response.json({ error: 'unauthorized' }, { status: 401 })
+    }
     if (status !== 'completed' && status !== 'failed') return invalid()
     if (resultKey !== undefined && typeof resultKey !== 'string') return invalid()
     if (error !== undefined && typeof error !== 'string') return invalid()
@@ -36,4 +43,4 @@ export const POST = withWebhookSecret(async ({ request }) => {
         await notifyJobTerminal(await makeNotifyDeps(), auth, { tenantId, jobId, status })
     }
     return Response.json({ ok: true, idempotent: outcome === 'idempotent' })
-})
+}, verifyJobCompletionCaller)
