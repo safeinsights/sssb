@@ -841,6 +841,8 @@ export const personalDataCheck: CheckImpl = (() => {
             "each tables entry is a sound eraser spec over the table's own columns, matches the eraser its migration generated, and its export names real columns":
                 async () => {
                     const { inventory, columns, eraserProblems } = await ready()
+                    // The rule the export reads a section's name by (its file is named by it).
+                    const { EXPORT_SECTION } = await import('../../db/personal-data-inventory')
                     const problems: string[] = [...eraserProblems]
                     for (const entry of inventory.tables.map(entryOf)) {
                         const { spec } = entry
@@ -883,9 +885,18 @@ export const personalDataCheck: CheckImpl = (() => {
                                 )
                             }
                         }
-                        if (entry.exportColumns !== null) {
-                            if (typeof entry.exportSection !== 'string' || entry.exportSection.trim() === '') {
-                                problems.push(`\`${spec.table}\`: export.section must name a section`)
+                        if (entry.exportColumns === null) {
+                            problems.push(
+                                `\`${spec.table}\`: \`export\` is required: a table that names a person goes into their copy`,
+                            )
+                        } else {
+                            if (typeof entry.exportSection !== 'string' || !EXPORT_SECTION.test(entry.exportSection)) {
+                                problems.push(
+                                    `\`${spec.table}\`: export.section must be a name (${EXPORT_SECTION.source}): it names the section's file`,
+                                )
+                            }
+                            if (entry.exportColumns.length === 0) {
+                                problems.push(`\`${spec.table}\`: export.columns names no column`)
                             }
                             for (const column of entry.exportColumns) {
                                 if (!own.has(column))

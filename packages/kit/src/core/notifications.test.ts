@@ -17,7 +17,12 @@ import {
 
 describe('notification registry', () => {
     it('has the framework kinds and three channels', () => {
-        expect(FRAMEWORK_NOTIFICATION_KINDS).toEqual(['org.invited', 'job.completed', 'personal-data.erasure-held'])
+        expect(FRAMEWORK_NOTIFICATION_KINDS).toEqual([
+            'org.invited',
+            'job.completed',
+            'personal-data.erasure-held',
+            'personal-data.export-ready',
+        ])
         expect(NOTIFICATION_CHANNELS).toEqual(['in_app', 'email', 'sms'])
     })
 
@@ -96,6 +101,15 @@ describe('notificationCopy (framework kinds)', () => {
         expect(copy.titleKey).toBe('titlePersonalDataErasureHeld')
         expect(copy.namespace).toBe('notifications')
         expect(copy.values).toEqual({ email: 'x@y.z', holdUntil: '2026-12-15' })
+        expect(copy.actionKey).toBeUndefined()
+    })
+
+    it('maps personal-data.export-ready to its keys and a link label, naming the day the copy goes', () => {
+        const copy = notificationCopy('personal-data.export-ready', { requestId: 'r1', expiresAt: '2026-12-08' })
+        expect(copy.titleKey).toBe('titlePersonalDataExportReady')
+        expect(copy.actionKey).toBe('actionPersonalDataExportReady')
+        expect(copy.namespace).toBe('notifications')
+        expect(copy.values).toEqual({ expiresAt: '2026-12-08' })
     })
 })
 

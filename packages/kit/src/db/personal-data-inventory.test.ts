@@ -318,7 +318,7 @@ describe('eraseInventoryTables', () => {
                             match: { created_by_user_id: 'id' },
                             erase: { body: 'blank' },
                             rows: 'keep',
-                            export: null,
+                            export: { section: 'dockets', columns: ['id'] },
                         },
                     ],
                 },
@@ -354,7 +354,7 @@ describe('eraseInventoryTables', () => {
                     erase: { created_by_user_id: 'unlinked' },
                     rows: 'keep',
                     eraser: 'generated',
-                    export: null,
+                    export: { section: 'dockets', columns: ['id'] },
                 },
             ],
         } satisfies AppPersonalData

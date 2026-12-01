@@ -83,23 +83,30 @@ function recorder(failing: readonly string[] = [], throwing: readonly string[] =
 }
 
 describe('runDuePersonalDataRequests', () => {
-    it('starts every due erase request of every tenant, and nothing else', async () => {
+    it('starts every due erase and export request of every tenant, and nothing else', async () => {
         const due = [
             await request('harbor', 'held', PAST),
             await request('harbor', 'running', PAST),
             await request('harbor', 'blocked', T0),
             await request('lakeside', 'settling', PAST),
+            // An export to make, one whose run failed, and a done one whose copy's time is up.
+            await request('harbor', 'requested', PAST, 'export'),
+            await request('harbor', 'running', PAST, 'export'),
+            await request('lakeside', 'done', T0, 'export'),
         ]
         await request('harbor', 'held', new Date(T0.getTime() + 1)) // not yet
         await request('harbor', 'requested', PAST) // waits for approval
         await request('harbor', 'paused', PAST) // waits for an operator
-        await request('harbor', 'running', PAST, 'export') // not this drain's
         await request('harbor', 'running', null) // no next run: nothing to wait for (the service always sets one)
+        await request('harbor', 'blocked', PAST, 'export') // too large: never retried
+        await request('harbor', 'done', new Date(T0.getTime() + 1), 'export') // its copy is still kept
+        await request('harbor', 'expired', PAST, 'export') // finished
         const { ran, run } = recorder()
         const result = await runDuePersonalDataRequests(port, T0, run)
         expect(ran.map(([, id]) => id).sort()).toEqual([...due].sort())
         expect(ran.find(([, id]) => id === due[3])![0]).toBe(tenants['lakeside'])
-        expect(result).toEqual({ ran: 4, failed: 0, deferred: 0, stoppedBy: null })
+        expect(ran.find(([, id]) => id === due[6])![0]).toBe(tenants['lakeside'])
+        expect(result).toEqual({ ran: 7, failed: 0, deferred: 0, stoppedBy: null })
     })
 
     it('counts a failed run, and a run that throws, without stopping the others', async () => {

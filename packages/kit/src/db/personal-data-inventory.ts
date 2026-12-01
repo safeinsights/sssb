@@ -167,7 +167,7 @@ function matches(
     table: string,
     column: string,
     how: PersonMatch,
-    input: PersonErasureInput,
+    input: { userId: string },
     emails: readonly string[],
 ) {
     const ref = eb.ref(`${table}.${column}`)
@@ -177,7 +177,7 @@ function matches(
 }
 
 /** Every condition under which a row of the table names the person, OR-ed; `false` when none can. */
-function anyMatch(eb: LooseBuilder, spec: PersonEraserSpec, input: PersonErasureInput, emails: readonly string[]) {
+function anyMatch(eb: LooseBuilder, spec: PersonEraserSpec, input: { userId: string }, emails: readonly string[]) {
     const conditions = Object.entries(spec.match)
         .map(([column, how]) => matches(eb, spec.table, column, how, input, emails))
         .filter((condition) => condition !== null)
@@ -244,4 +244,82 @@ async function eraseFromTable(
         .where((eb) => anyMatch(eb, spec, input, emails))
         .executeTakeFirst()
     return Number(result.numUpdatedRows)
+}
+
+/** A section name: what a section's file is named by (`sections/<section>.json`) and its labels are keyed by. */
+export const EXPORT_SECTION = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+
+/** One inventory entry's part of a person's copy: its section, and the rows that name the person, its columns only. */
+export interface InventoryExport {
+    table: string
+    section: string
+    rows: Record<string, unknown>[]
+}
+
+/**
+ * THE INVENTORY'S READER for a person's copy of their data: for each entry, its `export.columns` of every row of its
+ * table that names the person, matched as the executor matches (an `id` column equal to their id, an `email` column equal
+ * to one of their addresses ignoring case), in the inventory's order. Read as `app_user` in ONE `withTenant`, so every
+ * table is read at one moment, each statement filtering `tenant_id` explicitly as the executor's do.
+ *
+ * It refuses, before it reads, an entry the executor would refuse (`personEraserSpecProblems`), one with no `export`, a
+ * section that is not a name (`EXPORT_SECTION`), and an export column that is not a plain identifier, or none.
+ */
+export async function readInventoryExport(
+    db: DbPort,
+    tenantId: string,
+    person: { userId: string; emails: readonly string[] },
+    inventory: AnyAppPersonalData = personalData,
+): Promise<InventoryExport[]> {
+    const entries = inventory.tables.map((entry) => ({ ...specOf(entry), part: exportPartOf(entry) }))
+    const problems = entryProblems(entries)
+    for (const { spec, part } of entries) {
+        if (part === null) {
+            problems.push(
+                `inventory entry \`${spec.table}\`: \`export\` is required (a table that names a person goes into their copy)`,
+            )
+            continue
+        }
+        if (typeof part.section !== 'string' || !EXPORT_SECTION.test(part.section)) {
+            problems.push(`inventory entry \`${spec.table}\`: export.section must be a name (${EXPORT_SECTION.source})`)
+        }
+        if (part.columns.length === 0)
+            problems.push(`inventory entry \`${spec.table}\`: export.columns names no column`)
+        for (const column of part.columns) {
+            if (!/^[a-z_][a-z0-9_]*$/.test(column)) {
+                problems.push(
+                    `inventory entry \`${spec.table}\`: the export column \`${column}\` is not a plain identifier`,
+                )
+            }
+        }
+    }
+    if (typeof person.userId !== 'string' || person.userId === '' || person.userId.includes(':')) {
+        problems.push("the person's id must be set, and must not be a replacement or a machine actor's (no colon)")
+    }
+    if (problems.length > 0) throw new Error(`SSSB personal data: ${problems.join('; ')}`)
+    if (entries.length === 0) return []
+    const emails = [...new Set(person.emails.map((address) => address.toLowerCase()))]
+    return db.withTenant(tenantId, async (trx) => {
+        const loose = trx as unknown as Loose
+        const out: InventoryExport[] = []
+        for (const { spec, part } of entries) {
+            if (part === null) continue
+            const rows = (await loose
+                .selectFrom(spec.table)
+                .select(part.columns.map((column) => `${spec.table}.${column}`))
+                .where(`${spec.table}.tenant_id`, '=', tenantId)
+                .where((eb) => anyMatch(eb, spec, person, emails))
+                .execute()) as Record<string, unknown>[]
+            out.push({ table: spec.table, section: part.section, rows })
+        }
+        return out
+    })
+}
+
+/** An entry's export part, its columns read as plain names; null when it has none. */
+function exportPartOf(entry: AnyAppPersonalData['tables'][number]): { section: string; columns: string[] } | null {
+    const loose = (entry as unknown as { export?: { section?: unknown; columns?: unknown } | null }).export
+    if (loose === null || loose === undefined || typeof loose !== 'object') return null
+    const columns = Array.isArray(loose.columns) ? loose.columns.map(String) : []
+    return { section: loose.section as string, columns }
 }

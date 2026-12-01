@@ -36,6 +36,7 @@ const ACTIONS = [
     'pause',
     'resume',
     'cancel',
+    'download',
 ] as const
 
 /**
@@ -261,6 +262,30 @@ describe('defineAbilitiesFor', () => {
             expect(operator.can('cancel', request('held', { requestedBy: 'user-op' }))).toBe(true)
         })
 
+        test('only the person a copy is about may download it: never an operator, a team admin or anyone else', () => {
+            // The state is the service's to judge (`downloadExport`): the rule is about who.
+            const person = defineAbilitiesFor(actor({ role: 'member', userId: 'user-9' }))
+            for (const state of STATES) expect(person.can('download', request(state)), state).toBe(true)
+            expect(person.can('download', request('done', { ownerId: 'user-1' })), "another's").toBe(false)
+            expect(person.can('download', { type: 'PersonalDataRequest', requestState: 'done' }), 'no owner').toBe(
+                false,
+            )
+            // Standing is not asked: a fixed org source's `none` still owns their copy.
+            const placed = defineAbilitiesFor(actor({ role: 'none', userId: 'user-9' }))
+            expect(placed.can('download', request('done')), 'no standing').toBe(true)
+            // The operators may ask for anyone's copy (`export` on the User) and do anything else to a request, but never
+            // download one that is not their own, in any org: the rule is decided before manageAll.
+            const operator = defineAbilitiesFor(actor({ role: 'admin', manageAll: true, activeOrgId: ORG_B }))
+            expect(operator.can('export', { type: 'User', ownerId: 'user-9' })).toBe(true)
+            for (const state of STATES)
+                expect(operator.can('download', request(state)), `operator ${state}`).toBe(false)
+            expect(operator.can('download', request('done', { orgId: ORG_B })), 'operator, own org').toBe(false)
+            expect(operator.can('download', request('done', { ownerId: 'user-1' })), 'their own').toBe(true)
+            for (const role of ['admin', 'staff'] as const) {
+                expect(defineAbilitiesFor(actor({ role })).can('download', request('done')), role).toBe(false)
+            }
+        })
+
         test('the operators (manageAll) may approve, pause, resume and cancel in any state', () => {
             const operator = defineAbilitiesFor(actor({ role: 'admin', manageAll: true, activeOrgId: ORG_B }))
             for (const action of ['approve', 'pause', 'resume', 'cancel'] as const) {
@@ -443,6 +468,19 @@ describe('defineAbilitiesFor', () => {
             const viaSession = defineAbilitiesFor(actor({ role: 'admin' }))
             expect(viaSession.can('pause', teammates)).toBe(true)
             expect(viaSession.can('cancel', held)).toBe(true)
+            // A copy of their data: through a session, never a token or an email, widened or not.
+            const done = { ...held, requestState: 'done' } as const
+            expect(viaSession.can('download', done)).toBe(true)
+            expect(viaBadge.can('download', done)).toBe(false)
+            expect(
+                defineAbilitiesFor(actor({ role: 'admin', credential: { kind: 'inbound-email', id: 'e' } })).can(
+                    'download',
+                    done,
+                ),
+            ).toBe(false)
+            expect(defineAbilitiesFor(actor({ role: 'admin', credential: undefined })).can('download', done)).toBe(
+                false,
+            )
         })
 
         test("never wields manageAll, whatever the actor says: it is a STATED session's power, enforced here", () => {

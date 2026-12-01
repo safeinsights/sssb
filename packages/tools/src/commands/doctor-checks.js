@@ -980,6 +980,26 @@ function shellSegments(command) {
 }
 
 /**
+ * What an app's `config/params.ts` declares for `ports.storage`, read from its text (doctor loads no TypeScript): `none`,
+ * where a person cannot be given a copy of their data (`requestExport` refuses, safeinsights/sssb#101); `stored`, any
+ * other store; `unknown`, a params file in which no `storage: '<value>'` is found inside `ports`; null, no params file.
+ * @param {string | null} params the text of the app's config/params.ts, null when it has none
+ * @returns {'none' | 'stored' | 'unknown' | null}
+ */
+export function exportStorage(params) {
+    if (params === null) return null
+    const ports = /\bports\s*:\s*\{/.exec(params)
+    if (!ports) return 'unknown'
+    // The first `storage: '<value>'` after `ports: {`, before the block's own closing brace at its indentation.
+    const rest = params.slice(ports.index + ports[0].length)
+    const close = /\n(\s*)\}/.exec(rest)
+    const block = close ? rest.slice(0, close.index) : rest
+    const storage = /^\s*storage\s*:\s*['"]([a-z0-9-]+)['"]/m.exec(block)
+    if (!storage) return 'unknown'
+    return storage[1] === 'none' ? 'none' : 'stored'
+}
+
+/**
  * The framework's cutover rows (`@sssb/kit/cutover/rows.json`) the workspace's own checklist never mentions, by their
  * backticked item name. A row marked `scope: 'sssb'` (`release-app`) belongs to SSSB's own repository only, is no
  * adopter's to record, and is set apart instead.

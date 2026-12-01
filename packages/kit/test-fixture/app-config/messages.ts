@@ -9,9 +9,10 @@ import type { MessageTree } from '@sssb/kit/i18n/messages'
  *
  * `appNotifications` is not decoration: @sssb/kit/core/notifications.ts declares that an APP-registered
  * notification kind's copy lives in that namespace of the APP's catalog, so registering `docket.flagged`
- * in ./notifications.ts obliges this half to carry its four keys.
+ * in ./notifications.ts obliges this half to carry its four keys. `personalDataSections` labels the sections of a
+ * person's copy of their data that ./personal-data.ts names (`personalDataSections.<section>.title` and `.description`).
  */
-export const APP_NAMESPACES = ['appNotifications', 'fixture'] as const
+export const APP_NAMESPACES = ['appNotifications', 'fixture', 'personalDataSections'] as const
 
 /**
  * The fixture's catalog for one locale. Framework code (the next-intl request config, the parity tests)

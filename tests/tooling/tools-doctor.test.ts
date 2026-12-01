@@ -17,6 +17,7 @@ import {
     aliasRoutes,
     cutoverReport,
     githubRepositoryOf,
+    exportStorage,
     importerSeamProblems,
     isInRepoKit,
     kitImporters,
@@ -1531,6 +1532,26 @@ describe('cutoverReport', () => {
             sssbOnly: ['release-app'],
         })
         expect(cutoverReport(rows, null).unmentioned).toEqual(['auth-dev', 'errors', 'look-alike'])
+    })
+})
+
+describe('exportStorage: whether an app can give a person a copy of their data (reported, never failed)', () => {
+    it("reads ports.storage from params.ts's text: none, any store, not said, and no file", () => {
+        const params = (storage: string) =>
+            `export const params = {\n    aws: { region: 'x' },\n    ports: {\n        llm: 'none' as 'anthropic' | 'none',\n${storage}    },\n    mailgun: { storage: 'none' },\n} as const\n`
+        expect(exportStorage(params("        storage: 'none' as 's3' | 's3-compatible' | 'none',\n"))).toBe('none')
+        expect(exportStorage(params("        // a comment\n        storage: 's3' as 's3' | 'none',\n"))).toBe('stored')
+        expect(exportStorage(params("        storage: 's3-compatible',\n"))).toBe('stored')
+        // Another block's `storage` is not the port's.
+        expect(exportStorage(params(''))).toBe('unknown')
+        expect(exportStorage('export const params = {}\n')).toBe('unknown')
+        expect(exportStorage(null)).toBeNull()
+    })
+
+    it("reads this repo's apps as their params say: the starter stores no files, the showcase does", () => {
+        const read = (app: string) => readFileSync(path.join(REPO, 'apps', app, 'config', 'params.ts'), 'utf8')
+        expect(exportStorage(read('starter'))).toBe('none')
+        expect(exportStorage(read('showcase'))).toBe('stored')
     })
 })
 

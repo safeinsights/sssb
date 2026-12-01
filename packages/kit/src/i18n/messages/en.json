@@ -371,6 +371,7 @@
         "kindOrgInvited": "Team invitation sent",
         "kindJobCompleted": "Job finished",
         "kindPersonalDataErasureHeld": "Erasure scheduled",
+        "kindPersonalDataExportReady": "Copy of your data ready",
         "channelInApp": "In-app",
         "channelEmail": "Email",
         "channelSms": "SMS",
@@ -392,6 +393,11 @@
         "bodyPersonalDataErasureHeld": "The account {email} is scheduled to be erased on {holdUntil}. Until then it can still be paused or cancelled.",
         "subjectPersonalDataErasureHeld": "An account is scheduled to be erased on {holdUntil}",
         "smsPersonalDataErasureHeld": "{email} is scheduled to be erased on {holdUntil}.",
+        "titlePersonalDataExportReady": "A copy of your data is ready",
+        "bodyPersonalDataExportReady": "A copy of your data is ready to download until {expiresAt}. Open your profile to download it.",
+        "subjectPersonalDataExportReady": "A copy of your data is ready",
+        "smsPersonalDataExportReady": "A copy of your data is ready to download from your profile until {expiresAt}.",
+        "actionPersonalDataExportReady": "Open your profile",
         "emailFooter": "You can manage notification preferences in your profile."
     },
     "agreements": {
@@ -403,5 +409,53 @@
         "acceptancesTitle": "Agreements you've accepted",
         "acceptancesEmpty": "You haven't accepted any agreements yet.",
         "acceptanceMeta": "v{version} · accepted {date}"
+    },
+    "personalData": {
+        "sections": {
+            "notifications": {
+                "title": "Notifications",
+                "description": "The notifications sent to you in the app."
+            },
+            "notificationPreferences": {
+                "title": "Notification preferences",
+                "description": "How you chose to be told of each kind of event, where you changed it."
+            },
+            "agreements": {
+                "title": "Agreements",
+                "description": "The terms you accepted, which version, and when."
+            },
+            "activity": {
+                "title": "Activity",
+                "description": "The recorded actions you took: what you did, to what, and when."
+            },
+            "jobs": {
+                "title": "Jobs",
+                "description": "The jobs you started, and how each one ended."
+            },
+            "schedules": {
+                "title": "Schedules",
+                "description": "The scheduled jobs you set up."
+            },
+            "webhookEndpoints": {
+                "title": "Webhook endpoints",
+                "description": "The addresses you registered to receive events, without their signing secrets."
+            },
+            "inboundMail": {
+                "title": "Mail you sent in",
+                "description": "The email you sent to the app's addresses."
+            }
+        },
+        "readme": {
+            "title": "A copy of your data",
+            "intro": "This archive holds a copy of the data the app keeps about you.",
+            "made": "Made on {date} (UTC).",
+            "format": "Every file but this one is JSON. Times are in UTC.",
+            "accountHeading": "Your account",
+            "account": "your name and the email addresses on your account.",
+            "sectionsHeading": "What each file holds",
+            "teams": "In each file, a record that belongs to a team is listed under that team.",
+            "filesHeading": "Files",
+            "files": "files that are yours."
+        }
     }
 }

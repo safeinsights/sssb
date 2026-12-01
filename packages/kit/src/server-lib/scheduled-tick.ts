@@ -1,5 +1,6 @@
 import { worldNow } from '../adapters/fake/clock'
-import { auth, db, isSimulated, jobs, storageInUse } from '../adapters/index'
+import { publicOrigin } from '../adapters/edge-headers'
+import { auth, db, isSimulated, jobs, personalDataExportMaxBytes, storageInUse } from '../adapters/index'
 import {
     DEFAULT_DRAIN_MAX_ITEMS,
     DELIVERIES_WINDOW_MS,
@@ -36,7 +37,7 @@ import { dispatchWebhook } from './webhook-dispatch'
  *
  * The same tick runs due personal-data erasures (safeinsights/sssb#101): a held one whose hold is over, a failed or
  * blocked one whose backoff has run out, and a settling one's settle pass (`runPersonalDataRequest`,
- * ./personal-data.ts).
+ * ./personal-data.ts); and due exports: a copy of a person's data to make, and one whose 7 days are up to delete.
  *
  * A tick is BOUNDED (safeinsights/sssb#97): each drain starts at most a set number of rows and none after its window,
  * taking each tenant's due rows in turn so one tenant's backlog or slow endpoint cannot starve the rest
@@ -189,8 +190,15 @@ export async function runScheduledTick(
                 db,
                 tenantId,
                 requestId,
-                // The fan-out's dependencies are built only for a hold whose announcement never went out.
-                { auth, storage: storageInUse, notify: async () => (await import('./notify-deps')).makeNotifyDeps() },
+                // The fan-out's dependencies are built only when a notice is to go out. An export's size bound and the
+                // origin its email links on are the server's (`PUBLIC_ORIGIN`: the tick has no request to read one from).
+                {
+                    auth,
+                    storage: storageInUse,
+                    notify: async () => (await import('./notify-deps')).makeNotifyDeps(),
+                    exportMaxBytes: personalDataExportMaxBytes,
+                    publicOrigin: () => publicOrigin(),
+                },
                 now,
             )
             return run.outcome === 'failed' ? 'failed' : 'ran'

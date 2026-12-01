@@ -40,10 +40,21 @@ import { canManageOrg, hasStanding, isRole, type Role } from './roles'
 /**
  * What an actor may do. The first five are every subject's; the rest are the personal-data verbs
  * (safeinsights/sssb#101, ADR-0016): `erase` and `export` a `User` (a person themselves, or an operator), and
- * `approve`, `pause`, `resume` and `cancel` a `PersonalDataRequest`.
+ * `approve`, `pause`, `resume`, `cancel` and `download` a `PersonalDataRequest`.
  */
 export type AbilityAction =
-    'create' | 'read' | 'update' | 'delete' | 'manage' | 'erase' | 'export' | 'approve' | 'pause' | 'resume' | 'cancel'
+    | 'create'
+    | 'read'
+    | 'update'
+    | 'delete'
+    | 'manage'
+    | 'erase'
+    | 'export'
+    | 'approve'
+    | 'pause'
+    | 'resume'
+    | 'cancel'
+    | 'download'
 
 /**
  * The framework's base subjects. 'JobSchedule', 'WebhookDelivery' and 'InboundEmail' have no per-actor
@@ -335,6 +346,9 @@ const NO_STANDING_ORG = '\u0000no-standing'
  *               approve, resume, and anything else = manageAll only. The subject's `orgId` is a team the person
  *               belongs to, which the request service's `pauseRequest` checks for a team admin (the rule cannot):
  *               a team admin pauses an erasure of one of their own members, as that team.
+ *               download = the person it is about (subject.ownerId === actor.userId) through a stated session, and
+ *               NOBODY ELSE, an operator included: it is decided before manageAll, which never reaches it, and no
+ *               `nonSessionAdministration` widening does either. A copy of a person's data is theirs alone.
  * - AgreementAcceptance: create|read = self only (subject.ownerId === actor.userId) — accept for myself.
  * - Notification / NotificationPref: self only (subject.ownerId === actor.userId).
  * - WebhookEndpoint: read = sameOrg; create|update|delete = canManageOrg && sameOrg (org-admin only).
@@ -401,6 +415,13 @@ export function defineAbilitiesFor(actor: Actor): Ability {
     const ruleActor: AbilityActor = standing ? person : { ...person, activeOrgId: NO_STANDING_ORG }
 
     function can(action: AbilityAction, subject: AbilitySubject): boolean {
+        // A copy of a person's data goes to that person, through a session, and to nobody else: decided BEFORE the
+        // staff-org superpower, so an operator who may ask for someone's copy (manageAll) can never download it, and
+        // before any widening, so no token or email can either. Standing is not asked: a person without one (a fixed
+        // org source's `none`) still owns their copy.
+        if (subject.type === 'PersonalDataRequest' && action === 'download') {
+            return session && typeof subject.ownerId === 'string' && subject.ownerId === person.userId
+        }
         // The staff-org superpower. manageAll precedes
         // the restricted checks: a restricted staff-org member would gain full authoring. Staff-org
         // membership is assumed non-restricted (nothing enforces it); if a restricted operator ever

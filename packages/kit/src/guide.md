@@ -131,7 +131,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - An entry says which columns name the person (`match`: `id` or `email`), what each column of a kept row becomes
   (`erase`: `pseudonym`, which the operator can find again, for evidence; `unlinked`, a token nothing finds again;
   `blank`; `null`), whether the rows are kept or deleted (`rows`), and what goes into the person's copy of their data
-  (`export`: an explicit column list, or `null`). Keep records and cut the person out of them; delete only rows that
+  (`export`, required: a section and an explicit column list, never a secret). Keep records and cut the person out of them; delete only rows that
   are purely the person's own.
 - The framework carries the entries out as `app_user` inside `withTenant`, so `app_user` needs the UPDATE on every
   `erase` column, or the DELETE. A table that refuses those by design (append-only) gets an eraser that its migration
