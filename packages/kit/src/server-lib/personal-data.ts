@@ -26,12 +26,25 @@ import {
 } from '../db/personal-data'
 import { openRequestOf, readFrameworkExport } from '../db/personal-data-export'
 import { eraseInventoryTables, readInventoryExport } from '../db/personal-data-inventory'
-import { auditedRequestOrg, exportsOfPerson, tenantOrgs, tenantSlugForId } from '../db/personal-data-lookups'
+import {
+    auditDetails,
+    auditedRequestOrg,
+    exportsOfPerson,
+    tenantOrgs,
+    tenantSlugForId,
+} from '../db/personal-data-lookups'
 import type { AuthPort, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
 import { buildArchive } from './personal-data-archive'
+import {
+    type ErasureLogDeps,
+    entrySignedWith,
+    erasureLogObjectKey,
+    readErasureLogEntry,
+    writeErasureLogEntry,
+} from './erasure-log'
 // TYPE-ONLY (erased): the fan-out itself is loaded when a hold is announced to someone (`notifyHold`), so this module
 // loads without the server's adapter registry, which `./notify` reaches (through `./defer`) and which refuses to load
 // outside a server: the conformance suite's `personal-data` check runs the service in every app's unit tests.
@@ -109,6 +122,13 @@ export interface PersonalDataRunDeps {
      * says a copy is ready. Absent, or throwing (no `PUBLIC_ORIGIN` outside a request), the email goes without it.
      */
     publicOrigin?: (() => string) | undefined
+    /**
+     * The erasure log (./erasure-log.ts): the store and the key the run writes the person's entry with at the end of
+     * its first pass, which the replay reads after a backup restore (ADR-0016 decision 7). `erasureLog` from `@sssb/kit/adapters/index` gives it,
+     * null exactly where the app declared storage `none`. Required, so no caller ends an erasure unlogged by forgetting
+     * it: `null` keeps no log, for a deployment with no storage, a test and the conformance check.
+     */
+    erasureLog: ErasureLogDeps | null
 }
 
 /** What a request function needs. */
@@ -133,6 +153,7 @@ const VERB = {
     resumed: 'personal-data.erasure-resumed',
     erased: 'personal-data.erased',
     cancelled: 'personal-data.erasure-cancelled',
+    replayed: 'personal-data.erasure-replayed',
 } as const
 
 /** The audit verbs of an export's life. */
@@ -145,6 +166,8 @@ const EXPORT_VERB = {
 } as const
 
 type Verb = (typeof VERB)[keyof typeof VERB] | (typeof EXPORT_VERB)[keyof typeof EXPORT_VERB]
+/** Who the replay after a backup restore is, as a request's `requested_by` and its events' actor. */
+export const ERASURE_REPLAY_ACTOR = 'system:erasure-replay'
 
 /** A code the request table accepts (`pause_reason`, `last_error`). */
 const CODE = /^[a-z0-9._-]{1,64}$/
@@ -902,6 +925,7 @@ type StepCode =
     | 'step-4.hook'
     | 'step-5.framework'
     | 'step-6.account'
+    | 'log'
     | 'finish'
 
 /**
@@ -915,12 +939,16 @@ async function runAddresses(
     tenantSlug: string,
     userId: string,
     stored: readonly string[],
+    replayed: boolean,
 ): Promise<string[]> {
     const kept: string[] = []
     for (const email of stored) {
         const holder = await auth.findAccount(tenantSlug, { email })
         if (holder === null || holder.id === userId) kept.push(email)
     }
+    // A replay erases what the restore brought back of the person, by the addresses the log and the restored request
+    // name: the provider's present addresses for the account are not the erased person's to take.
+    if (replayed) return [...new Set(kept.map((email) => email.toLowerCase()))]
     const account = await auth.findAccount(tenantSlug, { id: userId })
     return [...new Set([...kept, ...(account?.emails ?? [])].map((email) => email.toLowerCase()))]
 }
@@ -960,8 +988,11 @@ async function runAddresses(
  * 5. the framework's tables (`erasePersonRows`);
  * 6. the provider's account (`auth.deleteAccount`), on the first pass only, and last.
  *
- * The first pass ends `settling`, its settle pass due 15 minutes later, which runs steps 2 to 5 again (an export or a
- * write from a request authenticated just before the erasure) and ends `done`, with the `personal-data.erased` event. A step that
+ * The first pass then writes the person's entry to the erasure log (`deps.erasureLog`, ./erasure-log.ts; step code
+ * `log`) and ends `settling`, its settle pass due 15 minutes later, which runs steps 2 to 5 again (an export or a write
+ * from a request authenticated just before the erasure), checks the stored entry is this key's (it never replaces
+ * one), and ends `done`, with the `personal-data.erased` event. A run that replays a logged erasure after a backup
+ * restore (`replaysLoggedErasure`) skips the provider's half, steps 3 and 6 and the account's present addresses. A step that
  * throws leaves the request where it was, attempts + 1, `last_error` the step's code (`step-3.auth`, never the error's
  * message), and its next run backed off (or, for a held request whose hold this run restarted, due at the hold's end).
  * Before the steps, the codes are `storage` (the run-time guard on `deps.storage`), `announce` (repairing the start)
@@ -1018,6 +1049,9 @@ export async function runPersonalDataRequest(
         // Checked at run time too: a caller outside the type checker that leaves `storage` out must not have the app's
         // hooks told there is no storage, and leave the person's files behind.
         if (deps.storage === undefined) throw new Error('SSSB personal data: `storage` is required (null: none)')
+        if (deps.erasureLog === undefined) {
+            throw new Error('SSSB personal data: `erasureLog` is required (null: no log)')
+        }
         step = 'announce'
         if (request.state === 'held' && !(await recorded(db, tenantId, requestId, VERB.held))) {
             if (inGrace(holdStart(request, inventory), now)) {
@@ -1050,7 +1084,17 @@ export async function runPersonalDataRequest(
             throw new Error('SSSB personal data: the request has no subject or no replacements')
         }
         const stored = request.subjectEmails ?? []
-        const emails = await runAddresses(deps.auth, tenantSlug, userId, stored)
+        // A replay after a backup restore of an erasure that finished once (./personal-data-replay.ts): the provider was
+        // not restored, so its half (step 3, step 6, the present addresses) was done then and is not done again.
+        const replay = await replaysLoggedErasure(db, tenantId, request, deps.erasureLog, settle)
+        // Marked as the replay would have, so its settle pass (which finds the entry its own first pass wrote, and
+        // cannot tell) knows it too.
+        if (replay === 'log')
+            await audit(db, tenantId, request, VERB.replayed, null, {
+                detail: { from: request.state, logged: requestId, found: 'log' },
+            })
+        const replayed = replay !== false
+        const emails = await runAddresses(deps.auth, tenantSlug, userId, stored, replayed)
         if (emails.length !== stored.length || emails.some((email, i) => email !== stored[i])) {
             const narrowed = await update(request.state, { subjectEmails: emails })
             if (!narrowed) return { outcome: 'skipped', state: request.state }
@@ -1084,8 +1128,10 @@ export async function runPersonalDataRequest(
 
         step = 'step-3.auth'
         const orgSlugs = (await tenantOrgs(db, tenantId)).map((org) => org.slug)
-        await deps.auth.removeFromOrgs(tenantSlug, userId, orgSlugs)
-        for (const email of emails) await deps.auth.revokeInvites(email, orgSlugs)
+        if (!replayed) {
+            await deps.auth.removeFromOrgs(tenantSlug, userId, orgSlugs)
+            for (const email of emails) await deps.auth.revokeInvites(email, orgSlugs)
+        }
 
         step = 'step-4.inventory'
         await eraseInventoryTables(db, tenantId, input, inventory)
@@ -1100,13 +1146,28 @@ export async function runPersonalDataRequest(
 
         if (!settle) {
             step = 'step-6.account'
-            await deps.auth.deleteAccount(tenantSlug, userId, orgSlugs)
+            if (!replayed) await deps.auth.deleteAccount(tenantSlug, userId, orgSlugs)
+            // The log entry the replay acts on after a backup restore, written once the person's rows are erased and
+            // before the request moves on: a restore in the 15 minutes before the settle pass must find it. Never earlier,
+            // when an erasure may still be cancelled: an entry for one that never ran would have the replay erase someone
+            // who was never erased. A write that fails leaves the request where it is, to be retried.
+            step = 'log'
+            if (deps.erasureLog) {
+                await writeErasureLogEntry(deps.erasureLog, { tenantId, requestId, userId, emails, pseudonym, now })
+            }
             step = 'finish'
             const settling = await update('settling', {
                 lastError: null,
                 nextRunAt: new Date(now.getTime() + PERSONAL_DATA_SETTLE_MS),
             })
             return settling ? { outcome: 'settling' } : { outcome: 'skipped', state: request.state }
+        }
+
+        // Again before `done`, which keeps the entry the first pass wrote (`writeErasureLogEntry` never replaces one): this
+        // finishes a request whose first pass ran before the log existed, and checks the stored entry is this key's.
+        step = 'log'
+        if (deps.erasureLog) {
+            await writeErasureLogEntry(deps.erasureLog, { tenantId, requestId, userId, emails, pseudonym, now })
         }
 
         step = 'finish'
@@ -1749,4 +1810,48 @@ async function runExportRequest(
         }
         return { outcome: 'failed', state: request.state, code: step }
     }
+}
+
+/**
+ * Records an event of the replay after a backup restore (./personal-data-replay.ts) on a request it opened or moved on:
+ * `-requested` for one it opened, `-replayed` for one it found already there in a state before its erasure finished. The
+ * actor is the request's starter, as for the tick's events (`auditActor`); the org that of its `-requested` event, else
+ * the operator org or the tenant's first.
+ */
+export async function recordReplayEvent(
+    db: DbPort,
+    tenantId: string,
+    request: PersonalDataRequest,
+    event: 'requested' | 'replayed',
+    detail: Record<string, string | number | boolean>,
+): Promise<void> {
+    await audit(db, tenantId, request, VERB[event], null, { detail })
+}
+
+export { type ErasureLogDeps, findErasedPseudonyms } from './erasure-log'
+
+/**
+ * Whether a run is the replay of a logged erasure (./personal-data-replay.ts): `marked`, a request the replay reopened
+ * (`requested_by` the replay) or moved on (a `-replayed` event naming this very request); `log`, on a first pass, a
+ * signed entry already stored for it (a request the restore held from before its run, reached by the drain before the
+ * replay, or a first pass retried after its own entry was written, whose provider half had already run: step 6 comes
+ * before the write), which the caller then marks. Not one the replay converged on, another open erasure of the person
+ * (opened since the restore, or held by the backup): that one is theirs, provider half included.
+ */
+async function replaysLoggedErasure(
+    db: DbPort,
+    tenantId: string,
+    request: PersonalDataRequest,
+    log: ErasureLogDeps | null,
+    settle: boolean,
+): Promise<'marked' | 'log' | false> {
+    if (request.requestedBy === ERASURE_REPLAY_ACTOR) return 'marked'
+    const details = await auditDetails(db, tenantId, request.id, VERB.replayed)
+    if (details.some((detail) => detail['logged'] === request.id)) return 'marked'
+    // A first pass whose entry this key already wrote: a request the restore held from before its run, reached by the
+    // drain before the replay could mark it (the entry is written at the end of the first pass, so a request's own first
+    // pass never finds one). An entry this key did not write is no evidence: the run's `log` step refuses it.
+    if (settle || !log) return false
+    const entry = await readErasureLogEntry(log.storage, erasureLogObjectKey(tenantId, request.id))
+    return entry !== null && entrySignedWith(await log.key(), entry) ? 'log' : false
 }

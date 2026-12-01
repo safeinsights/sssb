@@ -730,7 +730,7 @@ async function eraseOne(prepared: Prepared, person: SeedPerson): Promise<Erasure
         // This erasure's own store, kept to see what the erasure left in it.
         const store = new Map(prepared.stored)
         // Nobody is notified: the check is about what the erasure leaves, not who hears of it.
-        const deps = { auth: seedAuth(prepared.people), storage: memoryStorage(store), notify: null }
+        const deps = { auth: seedAuth(prepared.people), storage: memoryStorage(store), notify: null, erasureLog: null }
         let now = new Date()
         let pseudonym: string | null = null
         try {
@@ -950,7 +950,13 @@ async function exportOne(prepared: Prepared, person: SeedPerson): Promise<string
                 },
             }),
         }
-        const deps = { auth: seedAuth(prepared.people), storage: memoryStorage(store), notify: null, inventory }
+        const deps = {
+            auth: seedAuth(prepared.people),
+            storage: memoryStorage(store),
+            notify: null,
+            erasureLog: null,
+            inventory,
+        }
         let now = new Date()
         const runs: string[] = []
         let current: PersonalDataRequest

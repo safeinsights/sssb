@@ -217,7 +217,7 @@ function columnsOf(fields: PersonalDataRequestFields): FieldColumns {
 const OPEN_INDEX = 'personal_data_requests_open_idx'
 
 /** The person's open request of `kind` in the tenant, if there is one. */
-async function findOpen(
+export async function findOpenPersonalDataRequest(
     db: DbPort,
     tenantId: string,
     kind: PersonalDataRequestKind,
@@ -245,6 +245,11 @@ export async function openPersonalDataRequest(
     db: DbPort,
     tenantId: string,
     input: {
+        /**
+         * The request's id: the database's own unless given. Only the replay after a backup restore gives one, reopening
+         * the request a log entry names under that entry's id (`@sssb/kit/server-lib/personal-data`'s replay).
+         */
+        id?: string | undefined
         kind: PersonalDataRequestKind
         subjectUserId: string
         subjectEmails: readonly string[]
@@ -255,17 +260,18 @@ export async function openPersonalDataRequest(
         createdAt?: Date | undefined
     } & PersonalDataRequestFields,
 ): Promise<{ request: PersonalDataRequest; created: boolean }> {
-    const { kind, subjectUserId, subjectEmails, requestedBy, state = 'requested', createdAt, ...fields } = input
+    const { id, kind, subjectUserId, subjectEmails, requestedBy, state = 'requested', createdAt, ...fields } = input
     if (!(OPEN_PERSONAL_DATA_REQUEST_STATES as readonly string[]).includes(state)) {
         throw new Error(`SSSB personal data: a request cannot open as \`${state}\``)
     }
-    const existing = await findOpen(db, tenantId, kind, subjectUserId)
+    const existing = await findOpenPersonalDataRequest(db, tenantId, kind, subjectUserId)
     if (existing) return { request: existing, created: false }
     try {
         const row = await db.withTenant(tenantId, (trx) =>
             trx
                 .insertInto('personal_data_requests')
                 .values({
+                    ...(id !== undefined && { id }),
                     tenant_id: tenantId,
                     kind,
                     state,
@@ -281,7 +287,7 @@ export async function openPersonalDataRequest(
         return { request: toRequest(row), created: true }
     } catch (error) {
         if (!String(error instanceof Error ? error.message : error).includes(OPEN_INDEX)) throw error
-        const winner = await findOpen(db, tenantId, kind, subjectUserId)
+        const winner = await findOpenPersonalDataRequest(db, tenantId, kind, subjectUserId)
         if (!winner) throw error
         return { request: winner, created: false }
     }
@@ -419,6 +425,43 @@ export async function transitionPersonalDataRequest(
                     ? qb.where('next_run_at', 'is', null)
                     : qb.where('next_run_at', '=', move.ifNextRunAt),
             )
+            .returningAll()
+            .executeTakeFirst(),
+    )
+    return row ? toRequest(row) : null
+}
+
+/**
+ * Revives a `cancelled` erase request whose subject another erasure has since nulled, for the replay after a backup
+ * restore (`@sssb/kit/server-lib/personal-data`'s replay) only: its log entry proves it once finished, and the restored
+ * database still holds values the entry names. In one guarded UPDATE it moves the request to `running`, due at
+ * `nextRunAt`, naming `subjectUserId` and `subjectEmails` again with a fresh unlinked token, while it is still
+ * `cancelled` with no subject. Returns the moved request, or null when it is not (another tick revived it first).
+ */
+export async function reviveCancelledErasure(
+    db: DbPort,
+    tenantId: string,
+    id: string,
+    revive: { subjectUserId: string; subjectEmails: readonly string[]; unlinked: string; nextRunAt: Date },
+): Promise<PersonalDataRequest | null> {
+    const row = await db.withTenant(tenantId, (trx) =>
+        trx
+            .updateTable('personal_data_requests')
+            .set({
+                state: 'running',
+                subject_user_id: revive.subjectUserId,
+                subject_emails: [...revive.subjectEmails],
+                unlinked: revive.unlinked,
+                next_run_at: revive.nextRunAt,
+                last_error: null,
+                attempts: 0,
+                updated_at: family.currentTime(),
+            })
+            .where('id', '=', id)
+            .where('tenant_id', '=', tenantId)
+            .where('kind', '=', 'erase')
+            .where('state', '=', 'cancelled')
+            .where('subject_user_id', 'is', null)
             .returningAll()
             .executeTakeFirst(),
     )

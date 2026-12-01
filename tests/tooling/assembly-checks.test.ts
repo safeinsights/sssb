@@ -92,7 +92,9 @@ describe('dataApiShapeProblems', () => {
             goodStatements[0]!,
             { Effect: 'Allow', Action: 'secretsmanager:*', Resource: ref('Other') },
         ])
-        expect(dataApiShapeProblems(t)).toContain('every Secrets Manager grant names the cluster’s own secret alone')
+        expect(dataApiShapeProblems(t)).toContain(
+            'every Secrets Manager grant names the cluster’s own secret, or reads the erasure log’s key, alone',
+        )
     })
 })
 
@@ -152,7 +154,7 @@ describe('a grant carried by another IAM resource type', () => {
         'is read in %s, for Secrets Manager',
         (_, extra) => {
             expect(secretGrantProblems(template(goodStatements, extra))).toEqual([
-                'every Secrets Manager grant names the cluster’s own secret alone',
+                'every Secrets Manager grant names the cluster’s own secret, or reads the erasure log’s key, alone',
             ])
         },
     )
@@ -200,7 +202,7 @@ describe('a grant carried by another IAM resource type', () => {
         const widened = { 'Fn::Join': ['', [ref('Secret'), '?']] }
         const statement = { Effect: 'Allow', Action: 'secretsmanager:GetSecretValue', Resource: widened }
         expect(secretGrantProblems(template([goodStatements[0]!, statement]))).toEqual([
-            'every Secrets Manager grant names the cluster’s own secret alone',
+            'every Secrets Manager grant names the cluster’s own secret, or reads the erasure log’s key, alone',
         ])
     })
 })
@@ -302,7 +304,9 @@ describe('secretGrantProblems', () => {
         })
         // Readable, so not "unreadable" — but its wildcard grant is read and fails the secret check.
         const problems = secretGrantProblems(t)
-        expect(problems).toEqual(['every Secrets Manager grant names the cluster’s own secret alone'])
+        expect(problems).toEqual([
+            'every Secrets Manager grant names the cluster’s own secret, or reads the erasure log’s key, alone',
+        ])
     })
 
     it('reads a role’s inline policies', () => {
@@ -418,5 +422,64 @@ describe('lambdaBundles', () => {
             F: { Type: 'AWS::S3::Bucket' },
         }
         expect(Object.fromEntries(lambdaBundles(resources, dir))).toEqual({ A: 'code of aaa', B: 'code of bbb' })
+    })
+})
+
+// The owner's decision of 2026-12-01: beside the cluster's own secret, the only Secrets Manager grant allowed is read on
+// the erasure log's key, the secret the server's ERASURE_LOG_KEY_SECRET_ARN names (ADR-0016 decision 7).
+describe("the erasure log's key", () => {
+    const MESSAGE = 'every Secrets Manager grant names the cluster’s own secret, or reads the erasure log’s key, alone'
+    const READ = ['secretsmanager:GetSecretValue', 'secretsmanager:DescribeSecret']
+    const withKey = (statements: Statement[], arn: unknown = ref('Key'), extra: Resources = {}) =>
+        template([...goodStatements, ...statements], {
+            Key: { Type: 'AWS::SecretsManager::Secret' },
+            Other: { Type: 'AWS::SecretsManager::Secret' },
+            Server: {
+                Type: 'AWS::Lambda::Function',
+                Properties: { Environment: { Variables: { ERASURE_LOG_KEY_SECRET_ARN: arn } } },
+            },
+            ...extra,
+        })
+
+    it('may be read by the secret the server names, alone or beside the cluster’s secret in one statement', () => {
+        expect(secretGrantProblems(withKey([{ Effect: 'Allow', Action: READ, Resource: ref('Key') }]))).toEqual([])
+        expect(
+            secretGrantProblems(withKey([{ Effect: 'Allow', Action: READ, Resource: [ref('Secret'), ref('Key')] }])),
+        ).toEqual([])
+    })
+
+    it.each([
+        ['another secret, read', { Effect: 'Allow', Action: READ, Resource: ref('Other') }],
+        ['another secret beside the key', { Effect: 'Allow', Action: READ, Resource: [ref('Key'), ref('Other')] }],
+        ['a write to the key', { Effect: 'Allow', Action: 'secretsmanager:PutSecretValue', Resource: ref('Key') }],
+        ['every action on the key', { Effect: 'Allow', Action: 'secretsmanager:*', Resource: ref('Key') }],
+        ['a NotAction on the key', { Effect: 'Allow', NotAction: 'secretsmanager:DeleteSecret', Resource: ref('Key') }],
+        ['a wildcard resource', { Effect: 'Allow', Action: READ, Resource: '*' }],
+    ])('refuses %s', (_, statement) => {
+        expect(secretGrantProblems(withKey([statement]))).toContain(MESSAGE)
+    })
+
+    it('is no key when no function names it by Ref, or the name is not a secret', () => {
+        const read = [{ Effect: 'Allow', Action: READ, Resource: ref('Key') }]
+        expect(secretGrantProblems(withKey(read, 'arn:aws:secretsmanager:us-east-1:1:secret:k'))).toContain(MESSAGE)
+        expect(secretGrantProblems(withKey(read, { Ref: 'Key', Extra: 1 }))).toContain(MESSAGE)
+        expect(secretGrantProblems(withKey(read, ref('Key'), { Key: { Type: 'AWS::S3::Bucket' } }))).toContain(MESSAGE)
+    })
+
+    it('refuses a resource policy on the key that lets in anyone but the stack’s own functions', () => {
+        const problems = secretGrantProblems(
+            withKey([{ Effect: 'Allow', Action: READ, Resource: ref('Key') }], ref('Key'), {
+                KeyPolicy: {
+                    Type: 'AWS::SecretsManager::ResourcePolicy',
+                    Properties: {
+                        SecretId: ref('Key'),
+                        ResourcePolicy: {
+                            Statement: [{ Effect: 'Allow', Principal: '*', Action: READ, Resource: '*' }],
+                        },
+                    },
+                },
+            }),
+        )
+        expect(problems.some((problem) => problem.includes('resource policy'))).toBe(true)
     })
 })

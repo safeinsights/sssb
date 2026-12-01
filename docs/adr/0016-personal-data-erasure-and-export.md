@@ -186,6 +186,54 @@ Built in slices on `int-data-requests`: the auth port (decision 3); the database
 the inventory, policy and erasure service (decisions 1, 2 and 5); then export (6), the replay (7) and the surfaces (8,
 9). Until a slice lands, the tree and the doctrine docs describe what is built.
 
+## Addendum 2026-12-01: the replay as built (safeinsights/sssb#101 S5)
+
+Decision 7 as it is built, with what it left open:
+
+- **The log.** At the end of an erasure's first pass, once the person's rows are erased and the provider's half is
+  done, and before the request moves to `settling`, the run writes `personal-data-log/<tenant id>/<request id>.json`
+  (`@sssb/kit/server-lib/personal-data`, through the registry's `erasureLog`): HMAC-SHA256 under `ERASURE_LOG_KEY` of
+  `id:<tenant id>:<id>` and of `email:<tenant id>:<address>` for each address, lower-cased; the evidence pseudonym; the
+  day; and a MAC under the same key over all of it. The hashes are scoped to the tenant and separated by kind. An entry
+  is never replaced: the settle pass, and a replayed request's runs, keep the one stored, after checking its MAC. A
+  write that fails, or a stored entry another key wrote, leaves the request where it is with the code `log`, retried;
+  nothing is logged while an erasure may still be cancelled. With storage `none` no log is kept; the server says so at
+  boot.
+- **The key.** `SssbApp` creates a Secrets Manager secret wherever the app uses storage, kept with the database's
+  removal policy and pinned among the stateful logical ids, and gives the server its ARN (`ERASURE_LOG_KEY_SECRET_ARN`),
+  which the server reads at run time; the key's value is never in the function's configuration. A deployment outside
+  `SssbApp` sets `ERASURE_LOG_KEY`, at least 32 characters. The required environment names `ERASURE_LOG_KEY`, which
+  the ARN satisfies. `@sssb/tools`' secret-grant check allows the server's read on that one secret beside the cluster's own, and
+  nothing more (the owner's decision of 2026-12-01, in the decision log).
+- **The replay** runs in the tick after the personal-data drain, in a window of its own (until 20 seconds), bounded and
+  fair across tenants as the drains are. An entry counts only if its MAC verifies under the deployment's key: one that
+  does not (a changed key, an object someone else wrote) or is not an entry fails loudly, and is never taken for
+  "nothing to erase". An entry is stale when its request is missing, or is there in a state before its run
+  (`requested`, `held`, `paused`, `blocked`, or `cancelled`, which only someone acting on the restored request can
+  have made it). A request that is there must name the entry's person, and is moved to `running` with the addresses
+  the entry matched added and an `-erasure-replayed` event: the hold has been had and the person erased once, so it is
+  not held, prechecked or cancellable again. A missing one is reopened under the entry's own id, `running`, with the
+  logged pseudonym, a fresh unlinked token and `requested_by` `system:erasure-replay`, for the id and the addresses
+  whose keyed hashes the entry holds among the tenant's person columns (the framework's, the request table's own, and
+  each inventory entry's `match` columns, read in pages). Where only addresses match, the provider is asked whose
+  account holds each, and its id is used only if it hashes to the logged one (an account the provider kept); else the
+  request names a stand-in id that no row holds. An entry that matches nothing is reopened and closed `done` at once.
+- **The run of a replay leaves the provider alone**: no team removal, invitation revoked or account deleted, and none
+  of the account's present addresses. The provider was not restored, so its half was done at the first erasure, and
+  what it holds now (a membership the person took up again) is not the erased one's.
+- **Finding an acceptance again** is `findErasedPseudonyms(log, tenantId, email)`: the pseudonyms of the tenant's
+  logged erasures of a person who held the address. It reads every entry of the tenant, fails on one its key did not
+  write, and authorizes nothing: an operator's route authorizes first.
+- **Proofs.** On pglite: a dump, an erasure, the dump loaded, a tick: the person is erased again under the same
+  pseudonym and `expectPersonErased` finds nothing. On real Postgres: `CREATE DATABASE … TEMPLATE`, the same, through
+  the `pg` driver and through the Data API driver's emulator. The Simulator's snapshots leave the log out, as a
+  database restore leaves object storage; a reset wipes it. A live drill is the cutover row `erasure-restore-drill`.
+- **Left open.** Each tick lists every tenant's log (one list call per tenant, then a query per 500 ids), so its cost
+  grows with the erasures ever made, not only after a restore, and neither the listing nor a tenant's read of its
+  values is cut short by the deadline. A value that names the person only inside a JSON document is not a candidate.
+  An address two accounts of the tenant hold keeps its entry stale, with a warning each tick, until the provider can
+  say whose it is.
+
 ## Addendum (2026-12-01): the export as built
 
 Decision 6 is built as written, with these specifics.

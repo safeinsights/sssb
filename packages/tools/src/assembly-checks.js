@@ -326,16 +326,69 @@ function clusterOf(all) {
     return found
 }
 
+/** The actions a grant on the erasure log's key may hold: CDK's `grantRead`, and nothing that writes it. */
+const ERASURE_LOG_KEY_READ = ['secretsmanager:GetSecretValue', 'secretsmanager:DescribeSecret']
+
+/**
+ * The erasure log's key (@sssb/kit's `adapters/real/erasure-log-key.ts`, ADR-0016 decision 7), by logical id: each
+ * `AWS::SecretsManager::Secret` a Lambda function's `ERASURE_LOG_KEY_SECRET_ARN` names, as exactly `{ Ref: <id> }`,
+ * which `SssbApp` creates and gives the server. Empty where no function names one (an app with storage `none`). The
+ * owner's decision of 2026-12-01 (docs/decision-log.md in SSSB's repository): read on this secret is the one Secrets
+ * Manager grant allowed beside the cluster's own.
+ * @param {Resources} all
+ * @returns {string[]}
+ */
+function erasureLogKeyIds(all) {
+    /** @type {Set<string>} */
+    const named = new Set()
+    for (const r of Object.values(all)) {
+        if (r.Type !== 'AWS::Lambda::Function') continue
+        const env = /** @type {{ Variables?: Record<string, unknown> } | undefined} */ (r.Properties?.Environment)
+        const value = env?.Variables?.['ERASURE_LOG_KEY_SECRET_ARN']
+        if (value === null || typeof value !== 'object' || Object.keys(value).length !== 1) continue
+        const id = /** @type {{ Ref?: unknown }} */ (value).Ref
+        if (typeof id === 'string' && all[id]?.Type === 'AWS::SecretsManager::Secret') named.add(id)
+    }
+    return [...named]
+}
+
+/**
+ * Whether a statement grants only what the deployment may: every resource it names is the cluster's secret or the
+ * erasure log's key, by name and never a wildcard (`namesOnly`), and one that names the key holds read actions alone
+ * (no `NotAction`, no wildcard action, nothing that writes, rotates or deletes it).
+ * @param {Statement} statement
+ * @param {string[]} secretIds
+ * @param {string[]} keyIds
+ * @returns {boolean}
+ */
+function grantsOnlyOwnSecrets(statement, secretIds, keyIds) {
+    if (!namesOnly(statement, [...secretIds, ...keyIds])) return false
+    const granted = Array.isArray(statement.Resource) ? statement.Resource : [statement.Resource ?? '*']
+    const namesKey = granted.some((resource) => keyIds.some((id) => JSON.stringify(resource).includes(`"Ref":"${id}"`)))
+    if (!namesKey) return true
+    if (statement.NotAction !== undefined) return false
+    const actions = Array.isArray(statement.Action) ? statement.Action : [statement.Action]
+    return actions.every((action) => typeof action === 'string' && ERASURE_LOG_KEY_READ.includes(action))
+}
+
 /** @type {import('./assembly-checks.d.ts').secretGrantProblems} */
 export function secretGrantProblems(resources) {
     const [clusterId] = clusterOf(resources)
     /** @type {string[]} */
     const problems = []
-    // The database secret is read by name, on every shape: never a wildcard, never another secret.
+    // The database secret is read by name, on every shape, and beside it only the erasure log's key, read only: never a
+    // wildcard, never another secret.
     const secretIds = databaseSecretIds(resources, clusterId)
+    const keyIds = erasureLogKeyIds(resources)
     const secretGrants = grantsOf(resources, 'secretsmanager')
-    if (!(secretIds.length > 0 && secretGrants.length > 0 && secretGrants.every((s) => namesOnly(s, secretIds)))) {
-        problems.push('every Secrets Manager grant names the cluster’s own secret alone')
+    if (!(
+        secretIds.length > 0 &&
+        secretGrants.length > 0 &&
+        secretGrants.every((s) => grantsOnlyOwnSecrets(s, secretIds, keyIds))
+    )) {
+        problems.push(
+            'every Secrets Manager grant names the cluster’s own secret, or reads the erasure log’s key, alone',
+        )
     }
     const unreadable = unreadablePolicies(resources)
     if (unreadable.length > 0) {
@@ -343,7 +396,7 @@ export function secretGrantProblems(resources) {
             `no role, user or group attaches an AWS-managed policy the check cannot read: ${unreadable.join('; ')}`,
         )
     }
-    const open = secretResourcePolicies(resources, secretIds)
+    const open = secretResourcePolicies(resources, [...secretIds, ...keyIds])
     if (open.length > 0) {
         problems.push(
             `no resource policy on the cluster’s secret lets in any principal but the stack’s own functions’ roles: ${open.join('; ')}`,

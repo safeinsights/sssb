@@ -36,6 +36,7 @@ vi.mock('../adapters/index', async () => {
         storage: fakeStorage,
         storageInUse: fakeStorage,
         personalDataExportMaxBytes: undefined,
+        erasureLog: { storage: fakeStorage, key: async () => 'k'.repeat(48) },
         get isSimulated() {
             return state.simulated
         },
@@ -350,6 +351,33 @@ describe('runScheduledTick', () => {
         const result = await runScheduledTick()
         expect(result.personalData).toEqual({ ran: 1, failed: 0, deferred: 0, stoppedBy: null })
         expect(await erasureState(id), 'the first pass ran; the settle pass is 15 minutes away').toBe('settling')
+    })
+
+    test('replays the erasure log after the personal-data drain, in a window of its own (safeinsights/sssb#101)', async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        // Past a 4-second replay window, the replay starts nothing; within its default window it lists every tenant's
+        // log (none here) and replays nothing.
+        let readings = 0
+        const clock = () => (readings++ === 0 ? 0 : 5_000)
+        const late = await runScheduledTick({ budget: { erasureReplayWindowMs: 4_000 }, clock })
+        expect(late.erasureReplay).toEqual({
+            reopened: 0,
+            resumed: 0,
+            reconciled: 0,
+            skipped: 0,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: 'time',
+        })
+        expect((await runScheduledTick()).erasureReplay).toEqual({
+            reopened: 0,
+            resumed: 0,
+            reconciled: 0,
+            skipped: 0,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: null,
+        })
     })
 
     test('announces a held erasure whose hold was never announced, and holds it again, rather than erasing (safeinsights/sssb#101)', async () => {

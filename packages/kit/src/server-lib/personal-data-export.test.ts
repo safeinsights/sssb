@@ -234,6 +234,7 @@ function deps(
         db: port,
         auth: auth.auth,
         storage: store.storage,
+        erasureLog: null,
         inventory: personalData,
         notify: {
             db: port,

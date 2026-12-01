@@ -142,6 +142,13 @@ export declare class SssbApp extends Construct {
     readonly assetsBucket: cdk.aws_s3.Bucket
     /** The app's object storage, the `storage` port's bucket: none unless `params.ports.storage` is `s3` or left out. */
     readonly storageBucket: cdk.aws_s3.Bucket | undefined
+    /**
+     * The secret holding the erasure log's HMAC key, which the server reads through `ERASURE_LOG_KEY_SECRET_ARN`: none
+     * when `params.ports.storage` is `none`. A generated plain string, never rotated, and kept with the database's
+     * removal policy: a lost or rotated key makes every earlier erasure log entry unmatchable, so a restore could bring
+     * erased people back. Not given to the Migrator.
+     */
+    readonly erasureLogKey: cdk.aws_secretsmanager.ISecret | undefined
     readonly databaseTransport: DatabaseTransport
     /** The scheduled tick's function, when `scheduledTick` is given. */
     readonly scheduledTick: cdk.aws_lambda.Function | undefined
