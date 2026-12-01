@@ -9345,3 +9345,45 @@ NOTHING`, whose inference over a partial index needs the predicate as constants,
 - **Left as they are:** `jobs.payload` and `webhook_deliveries.payload` (the framework's one job kind carries no
   person, an app's kinds are the app's to list in its inventory, and a delivery has already left), and
   `job_status_changes` (status codes). Job rows themselves are kept, so a retry chain's `retry_of` needs no change.
+## The auth port's personal-data methods (2026-12-01, `feat/data-requests-port`, safeinsights/sssb#101 S1)
+
+Slice S1 of the personal-data plan JP approved on 2026-12-01 (ADR-0016): the auth port can find, un-invite, remove and
+delete an account. Calls made in building it:
+
+- **The tenant is a parameter, and the confinement is written once.** `findAccount`, `removeFromOrgs` and
+  `deleteAccount` take the tenant; `accountMethods` (`packages/kit/src/adapters/configured-auth.ts`) confines each over
+  the provider's raw operations (`ProviderAccounts`), and both adapters and the configured port are built from it.
+  Rejected: each adapter checking the tenant itself, which is how the two would come to disagree; and the session's
+  tenant, which a request resumed by the scheduled tick does not have.
+- **`deleteAccount` answers `kept` under `keep`.** The setting is read where the port is built, so the service calls
+  the port the same way under either setting and records what happened. Rejected: the service reading
+  `AUTH_ACCOUNT_ERASURE` itself and skipping the call, which puts an auth setting outside the auth adapters.
+- **`keep` clears the remembered team only, not the locale.** The plan named both. The locale in Clerk's public
+  metadata is the person's own preference on an instance other products (another SSSB app included) may read.
+  `unsafeMetadata.currentOrgSlug` is cleared only when it names one of this tenant's teams, since another SSSB app on
+  the instance writes the same key. Rejected: clearing the locale, which would change the person's language in another
+  product.
+- **An address on two accounts of the tenant throws.** Erasing the wrong person cannot be undone, so `findAccount` by
+  address refuses to choose and the caller finds the account by its id. Another tenant's holder of the address is not
+  counted. Rejected: returning the first match.
+- **A banned account is found and deleted.** `getMember` reads a banned account as no one; a personal-data request
+  must still reach its data.
+- **The provider's filters are not trusted.** `findAccount` matches the address against the account's own addresses
+  again, and `removeFromOrgs` matches the membership on the user id, as `getMember` does.
+- **The fake keeps an overlay, `.data/auth/erasure.json`.** A seed person is static, so a deleted one is tombstoned and
+  an org a kept one left is recorded; `listAllPeople` applies both. A kept person removed from every org reads as
+  Clerk's adapter reads a person with no membership: no active org, the role `guest`. Under `auth/`, so Snapshots and
+  a world reset cover it.
+- **`AUTH_ACCOUNT_ERASURE` is optional, defaulting to `keep`.** `SssbApp` sets it only when `params.auth.accountErasure`
+  is given, as it does the metadata key, and the boot check requires nothing more, so the required-environment
+  snapshot is unchanged. The plan's first draft required it under a fixed org source; JP's decision that erasure is
+  local by default made the safe value the default.
+- **After review, the provider account is deleted only when the tenant's teams are all it holds.** `deleteAccount` takes
+  the tenant's orgs; under `delete`, an account that is also a member of an org outside them (another tenant's, or
+  another product's on a shared instance) is kept, and the call answers `kept`. Under a fixed org source the tenant's
+  orgs are not the provider's, so any provider membership counts as elsewhere. `removeFromOrgs` also reaches an account
+  with no tenant claim on the tenant's own orgs (an invitee whose claim was never written), never one claiming another
+  tenant. Only verified addresses count, since Clerk lets a person add an address to their own account unproven.
+  Both rest on an org slug naming one tenant's org on the instance, which migration 0018's insert policy keeps for
+  orgs the app creates; orgs an operator writes as the owner, as the seeder does, are theirs to keep apart. Rejected:
+  deleting regardless, which takes the person out of every other org on the instance.

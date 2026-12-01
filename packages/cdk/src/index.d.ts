@@ -37,6 +37,9 @@ export interface OptionalPorts {
  * - `orgSource: 'fixed'`, which needs `tenancy: 'single'`, is for an app that uses the identity provider without its
  *   organizations: every user it signs in is placed in `homeOrgSlug` with `defaultRole` (`'none'` when left out, which grants nothing a membership would;
  *   or `'restricted'`). On a provider instance shared with another product, its users all sign in.
+ * - `accountErasure` (ADR-0016): what erasing a person does to their identity-provider account. `'keep'` (the default)
+ *   leaves it and removes only this app's footprint; `'delete'` deletes it (unless it also belongs to an org outside
+ *   the tenant's), for an app that owns its instance. Never `'delete'` on an instance shared with another product.
  */
 export type AuthTenancyParams = (
     | { readonly tenancy?: 'multi'; readonly orgSource?: 'provider' }
@@ -48,7 +51,7 @@ export type AuthTenancyParams = (
           readonly homeOrgSlug: string
           readonly defaultRole?: 'none' | 'restricted'
       }
-) & { readonly tenantMetadataKey?: string }
+) & { readonly tenantMetadataKey?: string; readonly accountErasure?: 'keep' | 'delete' }
 
 /** The scheduled tick: what runs the app's scheduled work (its cron route) in the deployment. */
 export interface ScheduledTickProps {

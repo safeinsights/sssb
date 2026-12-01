@@ -38,12 +38,20 @@ export default async function SignInPage({
     if (isSimulated) {
         body = (
             <PickerGlue
-                people={listAllPeople().map((p) => ({
-                    id: p.id,
-                    name: p.name,
-                    role: p.memberships[0].role,
-                    tenantName: findTenant(p.tenantSlug)?.name ?? p.tenantSlug,
-                }))}
+                // A person with no membership (one an erasure took off every team) has no role to sign in as, so the
+                // picker leaves them out, as the starter's does.
+                people={listAllPeople().flatMap((p) => {
+                    const membership = p.memberships[0]
+                    if (!membership) return []
+                    return [
+                        {
+                            id: p.id,
+                            name: p.name,
+                            role: membership.role,
+                            tenantName: findTenant(p.tenantSlug)?.name ?? p.tenantSlug,
+                        },
+                    ]
+                })}
                 returnTo={target}
             />
         )
