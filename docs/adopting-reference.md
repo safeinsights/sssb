@@ -476,7 +476,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 148 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 99 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 100 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -797,11 +797,17 @@ imported under that name: `export const POST = withWebhookSecret(…)`, `withSta
 runs.
 
 - **A shared secret** (`withWebhookSecret`, `@sssb/kit/service-auth/webhook`): the caller sends the secret in
-  `x-sssb-webhook-secret`. Real mode reads it from `WEBHOOK_SECRET`, which every deployment sets (the cron route and the
-  jobs webhook use it). A sender that already holds a secret deployed under another name keeps it:
+  `x-sssb-webhook-secret`. Real mode reads it from `WEBHOOK_SECRET`, which every deployment sets (the cron route uses
+  it). A sender that already holds a secret deployed under another name keeps it:
   `withWebhookSecret(handler, { secretEnv: 'PARTNER_HOOK_SECRET' })`. That name is yours to set on the server and to
   list in your cutover checklist; `sssb check-real-env` and the server's startup check know only `WEBHOOK_SECRET`, so
   an unset name of your own is not reported, and the route refuses every request until it is set.
+- **A CodeBuild build reporting its job's end** (`jobs: 'codebuild'`): the build holds no shared secret. The runner
+  hands it `JOB_COMPLETION_TOKEN`, a token good for its own job alone, which it sends in `x-sssb-webhook-secret`.
+  `withWebhookSecret(handler, { jobCompletion: true })` checks the token, and that the JSON body names its job
+  (`jobId`, `tenantId`), and answers anything else with the opaque 401, `WEBHOOK_SECRET` itself included; SSSB's
+  showcase route is `apps/showcase/src/app/api/webhooks/jobs/route.ts`. Remove `WEBHOOK_SECRET` from the build
+  project's environment: the build needs only its token.
 - **A signed sender** that follows [Standard Webhooks](https://www.standardwebhooks.com) (Svix and the services that
   send through it sign this way): `withStandardWebhookSignature(handler, { secretEnv: 'PARTNER_WEBHOOK_SECRET' })`
   (`@sssb/kit/service-auth/standard-webhooks`). The variable holds the `whsec_…` secret the sender gives you (a key

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { jobCompletionToken } from '../../service-auth/job-completion'
 import { makeTestTmpDir } from '../../testing/tmp-dir'
 
 /**
@@ -7,6 +8,9 @@ import { makeTestTmpDir } from '../../testing/tmp-dir'
  * against a real project (cutover row `job-runner`): what only a deployment shows is the server role's permission to
  * call BatchGetBuilds, the statuses and end times CodeBuild really reports, and how long a real webhook takes.
  */
+
+/** The deployment's shared webhook secret, which each build's completion token is minted under. */
+const SECRET = 'the-deployments-webhook-secret'
 
 /** The fake CodeBuild: StartBuild returns the next id (or none); BatchGetBuilds answers from `builds`. */
 const codebuild = vi.hoisted(() => ({
@@ -119,7 +123,7 @@ async function runner() {
     const { failLostJob } = await import('../fail-lost-job')
     const notified: string[] = []
     const notify = async (input: { jobId: string }) => void notified.push(input.jobId)
-    const jobs = createRealJobs('proj', 'us-east-1', fakeDb, (input) => failLostJob(fakeDb, notify, input))
+    const jobs = createRealJobs('proj', 'us-east-1', fakeDb, SECRET, (input) => failLostJob(fakeDb, notify, input))
     return { jobs, notified }
 }
 
@@ -165,6 +169,11 @@ describe('the CodeBuild jobs runner: starting a build', () => {
                     { name: 'JOB_PAYLOAD', value: '{"a":1}', type: 'PLAINTEXT' },
                     { name: 'JOB_ATTEMPT', value: '1', type: 'PLAINTEXT' },
                     { name: 'JOB_FIRST_ID', value: id, type: 'PLAINTEXT' },
+                    {
+                        name: 'JOB_COMPLETION_TOKEN',
+                        value: jobCompletionToken(SECRET, { tenantId: (await world()).tenantId, jobId: id }),
+                        type: 'PLAINTEXT',
+                    },
                 ],
             },
         ])
@@ -174,7 +183,7 @@ describe('the CodeBuild jobs runner: starting a build', () => {
     test("a retry's build is told which attempt it is and the first attempt's id (safeinsights/sssb#135)", async () => {
         const { createRealJobs } = await import('./jobs')
         const { fakeDb, tenantId } = await world()
-        await createRealJobs('proj', 'us-east-1', fakeDb).start({
+        await createRealJobs('proj', 'us-east-1', fakeDb, SECRET).start({
             id: '00000000-0000-4000-8000-000000000003',
             kind: 'export-dockets',
             tenantId,
@@ -191,12 +200,34 @@ describe('the CodeBuild jobs runner: starting a build', () => {
             type: 'PLAINTEXT',
         })
         expect(overrides).toContainEqual({ name: 'JOB_ORG_ID', value: '', type: 'PLAINTEXT' })
+        // Each attempt is a job of its own, so its token names this attempt's id, not the first's.
+        expect(overrides).toContainEqual({
+            name: 'JOB_COMPLETION_TOKEN',
+            value: jobCompletionToken(SECRET, { tenantId, jobId: '00000000-0000-4000-8000-000000000003' }),
+            type: 'PLAINTEXT',
+        })
+    })
+
+    test("a build is handed its own job's completion token, never the shared secret (safeinsights/sssb#329)", async () => {
+        const { createRealJobs } = await import('./jobs')
+        const { fakeDb, tenantId } = await world()
+        await createRealJobs('proj', 'us-east-1', fakeDb, SECRET).start({
+            id: '00000000-0000-4000-8000-000000000004',
+            kind: 'export-dockets',
+            tenantId,
+            orgId: null,
+            payload: {},
+        })
+        const overrides = codebuild.started[0]!.environmentVariablesOverride
+        expect(overrides.some((o) => o.value.includes(SECRET))).toBe(false)
+        const token = overrides.find((o) => o.name === 'JOB_COMPLETION_TOKEN')?.value
+        expect(token?.startsWith(`${tenantId}.00000000-0000-4000-8000-000000000004.`)).toBe(true)
     })
 
     test('a runner built without failLost (a caller building the real ports itself) has no sweep', async () => {
         const { createRealJobs } = await import('./jobs')
         const { fakeDb } = await world()
-        expect(createRealJobs('proj', 'us-east-1', fakeDb).sweep).toBeUndefined()
+        expect(createRealJobs('proj', 'us-east-1', fakeDb, SECRET).sweep).toBeUndefined()
     })
 })
 
@@ -569,7 +600,7 @@ describe('the CodeBuild jobs runner: the sweep for lost builds (safeinsights/sss
         const { recordJobStatus, recordWebhookCompletion } = await import('../../db/jobs')
         const { InvalidTransitionError } = await import('../../core/state-machine')
         // failLost as the registry's, but the build's webhook arrives just before it writes.
-        const jobs = createRealJobs('proj', 'us-east-1', fakeDb, async ({ jobId, error, now }) => {
+        const jobs = createRealJobs('proj', 'us-east-1', fakeDb, SECRET, async ({ jobId, error, now }) => {
             await recordWebhookCompletion(fakeDb, { tenantId, jobId, status: 'completed' })
             try {
                 await recordJobStatus(fakeDb, tenantId, jobId, 'failed', { error, now })

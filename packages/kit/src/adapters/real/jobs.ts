@@ -7,6 +7,7 @@ import {
 import { shuffled } from '../../db/drain-budget'
 import type { DbPort } from '../../ports/db'
 import type { JobsPort, SubmittedJob } from '../../ports/jobs'
+import { JOB_COMPLETION_TOKEN_ENV, jobCompletionToken } from '../../service-auth/job-completion'
 
 /**
  * Fails one job the sweep judged lost, and notifies its end: true when it was failed, false when it had reached an end
@@ -52,17 +53,20 @@ const ENDED = new Set(['SUCCEEDED', 'FAILED', 'FAULT', 'STOPPED', 'TIMED_OUT'])
 /**
  * AUTHORED — CUTOVER (`job-runner`): typechecked against @aws-sdk/client-codebuild, never run
  * against a real project. Starting the build is ALL `start` does — the job stays 'queued' until
- * the build's FINAL step POSTs /api/webhooks/jobs with `x-sssb-webhook-secret: $WEBHOOK_SECRET` (never `Authorization`, which
- * the deployment's CloudFront replaces with its own signature) and
+ * the build's FINAL step POSTs /api/webhooks/jobs with `x-sssb-webhook-secret: $JOB_COMPLETION_TOKEN` (never
+ * `Authorization`, which the deployment's CloudFront replaces with its own signature) and
  * `{ jobId, tenantId, status: 'completed' | 'failed', resultKey?, error? }`, which records the
  * terminal transition via packages/kit/src/db/jobs.recordWebhookCompletion (idempotent under redelivery). The
  * build receives its context through environment overrides, mirroring a handler's `JobContext`: JOB_ID, JOB_KIND,
  * JOB_TENANT_ID, which the webhook echoes back as `tenantId` so the completion is scoped to the right tenant without the
  * build having to look it up, JOB_ORG_ID (empty for a job with no org), JOB_PAYLOAD, and JOB_ATTEMPT and JOB_FIRST_ID, a
  * handler's `ctx.attempt` and `ctx.firstJobId` (safeinsights/sssb#135): a kind that retries gets a new job, so a new
- * build, for each attempt, armed by the failed build's `failed` webhook. Every override is PLAINTEXT, readable in the
- * CodeBuild console and in CloudTrail, so a job's payload must never carry a secret or personal data: pass an id the
- * build reads with its own access instead.
+ * build, for each attempt, armed by the failed build's `failed` webhook. And JOB_COMPLETION_TOKEN, the build's
+ * credential for that webhook (safeinsights/sssb#329, ../../service-auth/job-completion.ts): minted from the shared
+ * webhook secret for this job alone, so the route refuses it for any other job, and the runner never hands the build the secret
+ * itself (the cron route's). Every override is PLAINTEXT, readable in the CodeBuild console and in CloudTrail: the
+ * token there lets its reader report the end of that one job, no other. So a job's payload must never carry a secret
+ * or personal data: pass an id the build reads with its own access instead.
  *
  * LOST BUILDS (safeinsights/sssb#231). The runner records the build behind the job in `jobs.runner_ref`: `starting` from
  * the row's own first write (this port's `startingRef`, which `submitJob`, a schedule's spawn and a retry's claim write
@@ -93,9 +97,15 @@ const ENDED = new Set(['SUCCEEDED', 'FAILED', 'FAULT', 'STOPPED', 'TIMED_OUT'])
  * time spent reading never throws away a loss already found. A call already under way when the deadline passes runs to
  * its end (safeinsights/sssb#267).
  */
-export function createRealJobs(project: string, region: string, db: DbPort, failLost?: FailLostJob): JobsPort {
+export function createRealJobs(
+    project: string,
+    region: string,
+    db: DbPort,
+    webhookSecret: string,
+    failLost?: FailLostJob,
+): JobsPort {
     const client = new CodeBuildClient({ region })
-    const startBuild = startBuildFor(project)
+    const startBuild = startBuildFor(project, webhookSecret)
 
     const setRef = (tenantId: string, jobId: string, ref: string) =>
         db.withTenant(tenantId, (trx) =>
@@ -252,8 +262,11 @@ function markMayHaveStarted(error: unknown): Error {
     return Object.assign(marked, { mayHaveStarted: true })
 }
 
-/** The StartBuild call for `job`: the project, and the job's context as the build's environment. */
-function startBuildFor(project: string) {
+/**
+ * The StartBuild call for `job`: the project, the job's context as the build's environment, and the token that lets
+ * the build report this job's end (minted under `webhookSecret`), never the secret.
+ */
+function startBuildFor(project: string, webhookSecret: string) {
     return (job: SubmittedJob) =>
         new StartBuildCommand({
             projectName: project,
@@ -265,6 +278,11 @@ function startBuildFor(project: string) {
                 { name: 'JOB_PAYLOAD', value: JSON.stringify(job.payload ?? {}), type: 'PLAINTEXT' },
                 { name: 'JOB_ATTEMPT', value: String(job.attempt ?? 1), type: 'PLAINTEXT' },
                 { name: 'JOB_FIRST_ID', value: job.firstJobId ?? job.id, type: 'PLAINTEXT' },
+                {
+                    name: JOB_COMPLETION_TOKEN_ENV,
+                    value: jobCompletionToken(webhookSecret, { tenantId: job.tenantId, jobId: job.id }),
+                    type: 'PLAINTEXT',
+                },
             ],
         })
 }
