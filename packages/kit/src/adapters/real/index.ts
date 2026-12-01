@@ -46,7 +46,7 @@ const REQUIRED_ENV: Record<string, string> = {
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'auth-dev',
     CLERK_SECRET_KEY: 'auth-dev',
     // The shared secret the cron route (the scheduled tick) verifies (`withWebhookSecret`), and the key the CodeBuild
-    // runner's per-job completion tokens are derived from (../../service-auth/job-completion.ts): a build never holds it.
+    // runner's per-job completion tokens are derived from (../../service-auth/job-completion.ts): the runner hands a build its token, not this.
     WEBHOOK_SECRET: 'job-runner',
 }
 

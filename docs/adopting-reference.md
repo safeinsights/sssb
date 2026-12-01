@@ -804,9 +804,10 @@ runs.
   an unset name of your own is not reported, and the route refuses every request until it is set.
 - **A CodeBuild build reporting its job's end** (`jobs: 'codebuild'`): the build holds no shared secret. The runner
   hands it `JOB_COMPLETION_TOKEN`, a token good for its own job alone, which it sends in `x-sssb-webhook-secret`.
-  `verifyJobCompletionCaller(request)` (`@sssb/kit/service-auth/webhook`) checks it and returns the
-  `{ tenantId, jobId }` it names, or throws `AuthRequiredError`; your route refuses a body naming any other job, as
-  SSSB's showcase does in `apps/showcase/src/app/api/webhooks/jobs/route.ts`. `WEBHOOK_SECRET` itself is no such token.
+  `withWebhookSecret(handler, { jobCompletion: true })` checks the token, and that the JSON body names its job
+  (`jobId`, `tenantId`), and answers anything else with the opaque 401, `WEBHOOK_SECRET` itself included; SSSB's
+  showcase route is `apps/showcase/src/app/api/webhooks/jobs/route.ts`. Remove `WEBHOOK_SECRET` from the build
+  project's environment: the build needs only its token.
 - **A signed sender** that follows [Standard Webhooks](https://www.standardwebhooks.com) (Svix and the services that
   send through it sign this way): `withStandardWebhookSignature(handler, { secretEnv: 'PARTNER_WEBHOOK_SECRET' })`
   (`@sssb/kit/service-auth/standard-webhooks`). The variable holds the `whsec_…` secret the sender gives you (a key

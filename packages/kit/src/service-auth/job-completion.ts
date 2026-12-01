@@ -3,10 +3,11 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 /**
  * The per-job credential a CodeBuild build reports its job's end with (safeinsights/sssb#329). The runner mints one
  * for each job it starts and hands it to the build as the `JOB_COMPLETION_TOKEN` environment override; the build sends
- * it back in `x-sssb-webhook-secret` when it POSTs /api/webhooks/jobs, and the route (`verifyJobCompletionCaller`,
- * ./webhook.ts) completes or fails only the job the token names. The deployment-wide secret itself never reaches a
- * build, so a build cannot fire the cron route, and a build started for one job cannot complete another, in its own
- * tenant or any other.
+ * it back in `x-sssb-webhook-secret` when it POSTs /api/webhooks/jobs, and the route's guard
+ * (`withWebhookSecret(…, { jobCompletion: true })`, ./webhook.ts) admits only a body naming the job the token names.
+ * The runner hands a build its token, never the deployment-wide secret, so a build (whose project environment no
+ * longer carries `WEBHOOK_SECRET`) cannot fire the cron route, and a build started for one job cannot complete
+ * another, in its own tenant or any other.
  *
  * A token is `<tenantId>.<jobId>.<mac>`: the ids it is good for, in the clear, and an HMAC-SHA256 over them, base64url.
  * Its key is derived from the deployment's shared webhook secret (`WEBHOOK_SECRET` in real mode, the per-checkout dev

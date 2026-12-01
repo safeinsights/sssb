@@ -97,7 +97,7 @@ describe('POST /api/webhooks/jobs: a completion is bound to the job its build wa
 })
 
 describe('POST /api/webhooks/jobs', () => {
-    test('400 on a malformed payload', async () => {
+    test("400 on a malformed payload that names the token's job; 401 for one naming none", async () => {
         // A body naming no job names none the token is for: refused before the handler, as any other job is.
         expect((await post({ tenantId: 'e0000000-0000-4000-8000-000000000001', status: 'completed' })).status).toBe(401)
         expect(

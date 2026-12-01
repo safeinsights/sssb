@@ -12,7 +12,7 @@ import { isUuid, readJsonObject, withPortErrors } from '../../respond'
  * an unknown job is a 404 (NotFoundError → withPortErrors); a genuinely illegal transition is a 409.
  * Auth is the build's per-job completion token (the runner's `JOB_COMPLETION_TOKEN`), checked by SSSB's
  * `withWebhookSecret(…, { jobCompletion: true })` before this handler runs, never the shared secret, which the cron
- * route takes and no build holds. The token names the one job its build was started for: a body naming any other job,
+ * route takes and the runner hands no build. The token names the one job its build was started for: a body naming any other job,
  * in this tenant or another, or none, is refused there with the same opaque 401 as a wrong token
  * (safeinsights/sssb#329). Port errors are mapped inside it (withPortErrors), as the app's own webhook guard does.
  */

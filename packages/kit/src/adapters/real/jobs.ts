@@ -63,7 +63,7 @@ const ENDED = new Set(['SUCCEEDED', 'FAILED', 'FAULT', 'STOPPED', 'TIMED_OUT'])
  * handler's `ctx.attempt` and `ctx.firstJobId` (safeinsights/sssb#135): a kind that retries gets a new job, so a new
  * build, for each attempt, armed by the failed build's `failed` webhook. And JOB_COMPLETION_TOKEN, the build's
  * credential for that webhook (safeinsights/sssb#329, ../../service-auth/job-completion.ts): minted from the shared
- * webhook secret for this job alone, so the route refuses it for any other job, and the build never holds the secret
+ * webhook secret for this job alone, so the route refuses it for any other job, and the runner never hands the build the secret
  * itself (the cron route's). Every override is PLAINTEXT, readable in the CodeBuild console and in CloudTrail: the
  * token there lets its reader report the end of that one job, no other. So a job's payload must never carry a secret
  * or personal data: pass an id the build reads with its own access instead.
