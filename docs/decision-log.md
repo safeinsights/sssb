@@ -9305,6 +9305,7 @@ choices the issues left open.
   arguments, and a same-file helper taking the user inside an object. Each is a false red with a way through
   (resolve the caller with the session, pass the user as its own argument); following them would need the scan to
   read another module or track object fields.
+
 ## Missing role data reads as `none`, and `''` is no org (2026-12-01, `fix/clerk-role-fails-closed`)
 
 safeinsights/sssb#332. The Clerk adapter read a membership with no role, or one SSSB does not know, as `guest`, and an
