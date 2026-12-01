@@ -291,12 +291,22 @@ export async function replayEntry(
             await recordReplayEvent(db, tenantId, closed, 'replayed', { from: 'cancelled', logged: entry.requestId })
             return 'reconciled'
         }
-        const revived = await reviveCancelledErasure(db, tenantId, own.id, {
-            subjectUserId,
-            subjectEmails: emails,
-            unlinked: newErasureToken(),
-            nextRunAt: now,
-        })
+        const reviveAs = (subject: string) =>
+            reviveCancelledErasure(db, tenantId, own.id, {
+                subjectUserId: subject,
+                subjectEmails: emails,
+                unlinked: newErasureToken(),
+                nextRunAt: now,
+            })
+        let revived: Awaited<ReturnType<typeof reviveAs>>
+        try {
+            revived = await reviveAs(subjectUserId)
+        } catch (error) {
+            // The person has another erasure open (the open index admits one per subject), which erases them by their
+            // id: this one takes the addresses alone, under a stand-in.
+            if (userId === null) throw error
+            revived = await reviveAs(`replay-${newErasureToken().slice('erased:'.length)}`)
+        }
         if (!revived) return 'current'
         await recordReplayEvent(db, tenantId, revived, 'replayed', { from: 'cancelled', logged: entry.requestId })
         return 'resumed'

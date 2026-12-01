@@ -903,7 +903,7 @@ export async function runPersonalDataRequest(
         // cannot tell) knows it too.
         if (replay === 'log')
             await audit(db, tenantId, request, VERB.replayed, null, {
-                detail: { from: request.state, logged: requestId },
+                detail: { from: request.state, logged: requestId, found: 'log' },
             })
         const replayed = replay !== false
         const emails = await runAddresses(deps.auth, tenantSlug, userId, stored, replayed)
