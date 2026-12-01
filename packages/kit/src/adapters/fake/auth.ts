@@ -19,7 +19,12 @@ import type {
 } from '../../ports/auth'
 import { AuthRequiredError, ForbiddenError } from '../../ports/errors'
 import { authSettings } from '../auth-tenancy'
-import { accountMethods, type ProviderAccountRecord, type ProviderAccounts, type ProviderIdentitySource } from '../configured-auth'
+import {
+    accountMethods,
+    type ProviderAccountRecord,
+    type ProviderAccounts,
+    type ProviderIdentitySource,
+} from '../configured-auth'
 import { writeFileAtomicSync, writeJsonAtomic } from './atomic-write'
 import { forgetActiveOrg, readSimulatorState, updatePersonState, writeViewpointCookie } from './simulator'
 import { dataDir } from './data-dir'
@@ -115,7 +120,9 @@ export function listAllPeople(): SeedPerson[] {
         .filter((person) => !deleted.includes(person.id))
         .map((person) => {
             const left = leftOrgs[person.id]
-            return left ? { ...person, memberships: person.memberships.filter((m) => !left.includes(m.orgSlug)) } : person
+            return left
+                ? { ...person, memberships: person.memberships.filter((m) => !left.includes(m.orgSlug)) }
+                : person
         })
 }
 
@@ -399,7 +406,9 @@ export const fakeAccounts: ProviderAccounts = {
     },
     async revokeInvites(email, orgSlugs) {
         const all = readInvites()
-        const kept = all.filter((invite) => !(orgSlugs.includes(invite.orgSlug) && invite.email.toLowerCase() === email))
+        const kept = all.filter(
+            (invite) => !(orgSlugs.includes(invite.orgSlug) && invite.email.toLowerCase() === email),
+        )
         if (kept.length !== all.length) await writeJsonAtomic(invitesFile(), kept)
         return all.length - kept.length
     },

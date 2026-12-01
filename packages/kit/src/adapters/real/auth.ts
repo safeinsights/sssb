@@ -15,7 +15,12 @@ import type {
 } from '../../ports/auth'
 import { AuthRequiredError, ForbiddenError } from '../../ports/errors'
 import { authSettings } from '../auth-tenancy'
-import { accountMethods, type ProviderAccountRecord, type ProviderAccounts, type ProviderIdentitySource } from '../configured-auth'
+import {
+    accountMethods,
+    type ProviderAccountRecord,
+    type ProviderAccounts,
+    type ProviderIdentitySource,
+} from '../configured-auth'
 import { assertClerkKeylessClosed } from './clerk-keyless'
 
 /**
@@ -525,7 +530,8 @@ export const realAuth: AuthPort = {
 
     findAccount: (tenantSlug, lookup) => clerkAccountMethods().findAccount(tenantSlug, lookup),
     revokeInvites: (email, orgSlugs) => clerkAccountMethods().revokeInvites(email, orgSlugs),
-    removeFromOrgs: (tenantSlug, userId, orgSlugs) => clerkAccountMethods().removeFromOrgs(tenantSlug, userId, orgSlugs),
+    removeFromOrgs: (tenantSlug, userId, orgSlugs) =>
+        clerkAccountMethods().removeFromOrgs(tenantSlug, userId, orgSlugs),
     deleteAccount: (tenantSlug, userId) => clerkAccountMethods().deleteAccount(tenantSlug, userId),
 }
 

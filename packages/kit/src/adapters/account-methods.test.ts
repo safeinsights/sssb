@@ -49,7 +49,7 @@ vi.mock('@clerk/nextjs/errors', () => ({
 }))
 
 vi.mock('@clerk/nextjs/server', () => {
-    const paged = <T,>(rows: T[], { limit = 10, offset = 0 }: { limit?: number; offset?: number }) => ({
+    const paged = <T>(rows: T[], { limit = 10, offset = 0 }: { limit?: number; offset?: number }) => ({
         data: rows.slice(offset, offset + limit),
         totalCount: rows.length,
     })
@@ -443,7 +443,11 @@ describe('accountMethods', () => {
             standIn([SHARED, CLAIMED, OTHER]),
             settings({ tenancy: { kind: 'single', tenantSlug: 'harbor' } }),
         )
-        expect(await methods.findAccount('harbor', { id: 'u1' })).toEqual({ id: 'u1', name: 'U', emails: ['u@example.test'] })
+        expect(await methods.findAccount('harbor', { id: 'u1' })).toEqual({
+            id: 'u1',
+            name: 'U',
+            emails: ['u@example.test'],
+        })
         expect(await methods.findAccount('harbor', { id: 'u2' })).not.toBeNull()
         expect(await methods.findAccount('harbor', { id: 'u3' })).toBeNull()
         // A call for any other tenant finds nothing, even an account with no claim.
@@ -483,7 +487,9 @@ describe('accountMethods', () => {
     it('refuses to choose between two accounts of the tenant on one address', async () => {
         const twin: ProviderAccountRecord = { ...CLAIMED, id: 'u4' }
         const methods = accountMethods(standIn([CLAIMED, twin]), settings({}))
-        await expect(methods.findAccount('harbor', { email: 'v@example.test' })).rejects.toThrow(/more than one account/)
+        await expect(methods.findAccount('harbor', { email: 'v@example.test' })).rejects.toThrow(
+            /more than one account/,
+        )
     })
 
     it("does not count another tenant's holder of the address as a second account", async () => {

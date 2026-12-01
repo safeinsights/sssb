@@ -840,7 +840,9 @@ describe('the synth assertions fail', () => {
         )
         expect(withAuth({ tennancy: 'single' })).toThrow(/params\.auth has no tennancy/)
         expect(withAuth({ tenantMetadataKey: 'a.b' })).toThrow(/plain identifier/)
-        expect(withAuth({ accountErasure: 'pseudonymise' })).toThrow(/params\.auth\.accountErasure must be keep or delete/)
+        expect(withAuth({ accountErasure: 'pseudonymise' })).toThrow(
+            /params\.auth\.accountErasure must be keep or delete/,
+        )
         expect(withAuth({ accountErasure: 'delete' })).not.toThrow()
         expect(withAuth({ tenancy: 'single', tenantSlug: 'harbor' })).not.toThrow()
         expect(withAuth({ ...single, orgSource: 'fixed', homeOrgSlug: 'depot' })).not.toThrow()
