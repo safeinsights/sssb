@@ -219,6 +219,38 @@ interface AgreementAcceptancesTable {
     metadata: Generated<unknown>
 }
 
+interface PersonalDataRequestsTable {
+    id: Generated<string>
+    tenant_id: string
+    /** `erase` | `export` (CHECK, 0023). TENANT-scoped, no org_id: a person spans the tenant's teams. */
+    kind: string
+    /** `requested` | `held` | `paused` | `running` | `settling` | `done` | `cancelled` | `blocked` | `expired` (CHECK). */
+    state: Generated<string>
+    /** The identity provider's id of the person; NULL once the request is done. */
+    subject_user_id: string | null
+    /** The person's addresses (`text[]`); NULL once the request is done. */
+    subject_emails: string[] | null
+    /** The findable evidence pseudonym, `erased:<uuid>`; set on an erase. */
+    pseudonym: string | null
+    /** The random token nothing finds again, `erased:<uuid>`; set on an erase. */
+    unlinked: string | null
+    /** Who asked: an actor id (the person, an operator, a service caller). */
+    requested_by: string
+    /** A short code (CHECK: `[a-z0-9._-]{1,64}`), never free text. */
+    pause_reason: string | null
+    /** A short code (CHECK: `[a-z0-9._-]{1,64}`), never free text. */
+    last_error: string | null
+    attempts: Generated<number>
+    hold_until: Date | string | null
+    next_run_at: Date | string | null
+    /** An export's archive in storage. */
+    artifact_key: string | null
+    expires_at: Date | string | null
+    created_at: Generated<string>
+    updated_at: Generated<string>
+    completed_at: Date | string | null
+}
+
 interface ServiceKeysTable {
     id: Generated<string>
     tenant_id: string
@@ -246,4 +278,5 @@ export interface DB extends AppTables {
     inbound_emails: InboundEmailsTable
     agreements: AgreementsTable
     agreement_acceptances: AgreementAcceptancesTable
+    personal_data_requests: PersonalDataRequestsTable
 }
