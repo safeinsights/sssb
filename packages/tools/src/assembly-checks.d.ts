@@ -44,7 +44,8 @@ export declare function failClosedEnvironmentProblems(env: Record<string, unknow
 
 /**
  * Problems with Secrets Manager and managed-policy grants: every Secrets Manager grant names only the
- * cluster's own secret, no role, user or group attaches an AWS-managed policy the check cannot read, and no
+ * cluster's own secret, or reads (`GetSecretValue`, `DescribeSecret` and nothing else) the erasure log's key, the
+ * secret a Lambda function's `ERASURE_LOG_KEY_SECRET_ARN` names by `Ref` (the owner's decision of 2026-12-01), no role, user or group attaches an AWS-managed policy the check cannot read, and no
  * `AWS::IAM::*` resource is of a type the check does not read. Grants are read from `AWS::IAM::Policy`,
  * `ManagedPolicy`, `RolePolicy`, `UserPolicy` and `GroupPolicy`, and from a `Role`'s, `User`'s or `Group`'s inline
  * `Policies`; the IAM types that grant nothing (an instance profile, an identity provider, a service-linked role,
