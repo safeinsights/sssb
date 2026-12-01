@@ -143,3 +143,10 @@ export interface AppPersonalData<Tables = AppTables> {
     /** The app's own part of a copy (S4). */
     readonly export?: (context: PersonalDataHookContext) => Promise<PersonalDataExportContribution>
 }
+
+/**
+ * Any app's inventory, its tables read by name: what the framework's own modules take. An app's `AppPersonalData`
+ * (typed against its `AppTables`) is assignable to it, and it stays usable when the app has no tables at all, where
+ * `AppPersonalData`'s entry type is `never` (`sssb remove-items` leaves such an app).
+ */
+export type AnyAppPersonalData = AppPersonalData<Readonly<Record<string, Readonly<Record<string, unknown>>>>>

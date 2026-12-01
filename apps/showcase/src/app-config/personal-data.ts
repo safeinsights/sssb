@@ -46,37 +46,54 @@ export const personalData: AppPersonalData = {
 }
 
 /**
+ * How long an upload target lives (seconds): the storage adapters' own, not exported by either (`UPLOAD_EXPIRES_SECONDS`
+ * in packages/kit/src/adapters/real/s3-storage.ts, `UPLOAD_TARGET_TTL_SECONDS` in packages/kit/src/adapters/fake/storage.ts,
+ * both 900), mirrored here, since this module must not load a storage adapter. POST /api/attachments mints the target
+ * BEFORE it writes the pending row, so a row older than this has a target that can no longer be used.
+ */
+const UPLOAD_TARGET_LIFETIME_MS = 900 * 1000
+
+/**
  * The person's attachments. Idempotent, as the hook must be: every run, the settle pass too, finds what is left.
  *
- * Files before rows: a row deleted first would leave its file with no row to find it by, for good. A storage `none`
- * app has no files, so then only the rows go. A confirmed attachment keeps its file, and its uploader becomes the
- * evidence pseudonym.
+ * Files before rows: a row deleted first would leave its file with no row to find it by, for good. A pending upload's
+ * file is deleted on every pass; its row goes only once the upload target is past its lifetime. A younger one could
+ * still be used to upload the file after this deletes it, so its row is kept (its uploader pseudonymised, like every
+ * row of the person's) for the settle pass, 15 minutes later, to delete the file again and then the row. A storage
+ * `none` app has no files, so then only the rows go, by the same rule. A confirmed attachment keeps its file, and its
+ * uploader becomes the evidence pseudonym.
  */
-async function eraseAttachments({ subject, db, storage }: PersonalDataHookContext): Promise<'done'> {
+async function eraseAttachments({ subject, db, storage, now }: PersonalDataHookContext): Promise<'done'> {
     const { tenantId, userId, pseudonym } = subject
+    // The person's, or kept by an earlier pass and since pseudonymised.
     const pending = await db.withTenant(tenantId, (trx) =>
         trx
             .selectFrom('attachments')
-            .select(['id', 'storage_key'])
+            .select(['id', 'storage_key', 'created_at'])
             .where('tenant_id', '=', tenantId)
-            .where('uploaded_by_user_id', '=', userId)
+            .where('uploaded_by_user_id', 'in', [userId, pseudonym])
             .where('status', '=', 'pending')
             .execute(),
     )
     if (pending.length > 0) {
         if (storage) await storage.delete(pending.map((row) => row.storage_key))
-        await db.withTenant(tenantId, (trx) =>
-            trx
-                .deleteFrom('attachments')
-                .where('tenant_id', '=', tenantId)
-                .where(
-                    'id',
-                    'in',
-                    pending.map((row) => row.id),
-                )
-                .where('status', '=', 'pending')
-                .execute(),
+        const lapsed = pending.filter(
+            (row) => new Date(row.created_at).getTime() <= now.getTime() - UPLOAD_TARGET_LIFETIME_MS,
         )
+        if (lapsed.length > 0) {
+            await db.withTenant(tenantId, (trx) =>
+                trx
+                    .deleteFrom('attachments')
+                    .where('tenant_id', '=', tenantId)
+                    .where(
+                        'id',
+                        'in',
+                        lapsed.map((row) => row.id),
+                    )
+                    .where('status', '=', 'pending')
+                    .execute(),
+            )
+        }
     }
     await db.withTenant(tenantId, (trx) =>
         trx

@@ -1,7 +1,7 @@
 import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
 import type { Credential } from '../core/abilities'
-import type { AppPersonalData, PersonalDataHookContext, PersonalDataSubject } from '../core/personal-data'
+import type { AnyAppPersonalData, PersonalDataHookContext, PersonalDataSubject } from '../core/personal-data'
 import { canManageOrg, hasStanding } from '../core/roles'
 import { backoffDelayMs } from '../core/webhook-events'
 import { recordAuditEvent } from '../db/audit'
@@ -69,14 +69,14 @@ export interface PersonalDataRunDeps {
      */
     storage?: StoragePort | null | undefined
     /** The app's inventory; the seam's `personalData` (`@sssb/app-config/personal-data`) unless a test passes one. */
-    inventory?: AppPersonalData | undefined
+    inventory?: AnyAppPersonalData | undefined
     /**
      * The notification fan-out's dependencies (`makeNotifyDeps()` from `@sssb/kit/server-lib/notify-deps`), for the
      * notices sent when an erasure is held, or a function that builds them when a notice is to go out (the tick's: a
-     * run announces a hold only when the request's own announcement never went out). Null or absent: nobody is
-     * notified (a test, the conformance check).
+     * run announces a hold only when the request's own announcement never went out). Required, so no caller leaves the
+     * notices out by forgetting them: `null` says nobody is notified, and is for a test and the conformance check only.
      */
-    notify?: NotifyDeps | (() => Promise<NotifyDeps>) | null | undefined
+    notify: NotifyDeps | (() => Promise<NotifyDeps>) | null
 }
 
 /** What a request function needs. */
@@ -111,10 +111,10 @@ export const PERSONAL_DATA_SETTLE_MS = 15 * 60_000
 
 const DAY_MS = 86_400_000
 
-const inventoryOf = (deps: PersonalDataRunDeps): AppPersonalData => deps.inventory ?? personalData
+const inventoryOf = (deps: PersonalDataRunDeps): AnyAppPersonalData => deps.inventory ?? personalData
 
 /** The hold's end for an approval at `now`: `holdDays` whole days later. */
-function holdEnd(inventory: AppPersonalData, now: Date): Date {
+function holdEnd(inventory: AnyAppPersonalData, now: Date): Date {
     const { holdDays } = inventory.policy
     if (!Number.isInteger(holdDays) || holdDays < 0) {
         throw new Error(
@@ -233,8 +233,8 @@ async function audit(
  * only; under `none`, nobody. The operators are the active members of the tenant's operator org (`staffOrgSlug`) with
  * standing, who wield `manageAll` acting there (`abilityActorFromUser`). Neither the person nor whoever made the move is
  * told, and each recipient once, in the first of the orgs (by slug) that names them. The notice names the person by
- * the address the recipient already sees: theirs in that org's member list, or, for an operator when the person is not
- * in the operator org, the request's first address.
+ * the address the recipient already sees when the erasure erases it: theirs in that org's member list if the request
+ * holds it, else (and for an operator when the person is not in the operator org) the request's first address.
  *
  * NOT best-effort: a failure (listing the members, or a notice the fan-out could not deliver) throws, so the `-held`
  * event, written after this, is never recorded for a hold nobody was told about, and the caller's retry announces it
@@ -248,21 +248,30 @@ async function notifyHold(
     holdUntil: Date,
     actorUserId: string | null,
 ): Promise<number> {
+    // Checked at run time too: a caller outside the type checker that leaves `notify` out must not get a hold marked
+    // announced that nobody was told about.
+    if (deps.notify === undefined) throw new Error('SSSB personal data: `notify` is required (null: nobody is told)')
     const policy = inventoryOf(deps).policy.notifyDuringHold
     const subjectId = request.subjectUserId
     if (policy === 'none' || !deps.notify || subjectId === null) return 0
+    const erased = request.subjectEmails ?? []
+    const orgs = (await tenantOrgs(db, tenantId)).filter((org) => org.slug === staffOrgSlug || policy === 'team-admins')
+    // Every team at once (the tick's window is not spent one provider call after another); the first failure throws.
+    const lists = await Promise.all(orgs.map((org) => deps.auth.listMembers(org.slug)))
     const recipients = new Map<string, { orgId: string; member: Membership; email: string }>()
-    for (const org of await tenantOrgs(db, tenantId)) {
+    for (const [i, org] of orgs.entries()) {
         const operators = org.slug === staffOrgSlug
-        if (!operators && policy !== 'team-admins') continue
-        const members = await deps.auth.listMembers(org.slug)
+        const members = lists[i] ?? []
         const subject = members.find((m) => m.status === 'active' && m.id === subjectId)
         const active = members.filter((m) => m.status === 'active' && m.id !== subjectId && m.id !== actorUserId)
         const chosen = [
             ...(policy === 'team-admins' && subject ? active.filter((m) => canManageOrg(m.role)) : []),
             ...(operators ? active.filter((m) => hasStanding(m.role)) : []),
         ]
-        const email = subject?.email ?? request.subjectEmails?.[0] ?? ''
+        // Only an address the erasure erases: the member list's identifier may be one it does not hold (a username, a
+        // phone, a primary address changed since), which the notice would then keep after the person is gone.
+        const listed = subject?.email.toLowerCase()
+        const email = listed !== undefined && erased.includes(listed) ? listed : (erased[0] ?? '')
         for (const member of chosen) {
             if (!recipients.has(member.id)) recipients.set(member.id, { orgId: org.id, member, email })
         }
@@ -373,10 +382,16 @@ export async function requestErasure(
         unlinked: newErasureToken(),
         ...(holdUntil && { holdUntil, nextRunAt: holdUntil }),
     })
-    if (created || !(await recorded(deps.db, input.tenantId, request.id, VERB.requested))) {
+    if (created) {
         await audit(deps.db, input.tenantId, request, VERB.requested, input.actor, {
             orgId: input.orgId,
             detail: { by: input.by },
+        })
+    } else if (!(await recorded(deps.db, input.tenantId, request.id, VERB.requested))) {
+        // The start an earlier call made and failed to record: by whoever started the request, not by this caller.
+        await audit(deps.db, input.tenantId, request, VERB.requested, null, {
+            orgId: input.orgId,
+            detail: { by: selfStarted(request) ? 'self' : 'operator' },
         })
     }
     if (request.state === 'held' && (created || !(await recorded(deps.db, input.tenantId, request.id, VERB.held)))) {
@@ -433,9 +448,12 @@ export async function pauseRequest(
     input: PersonalDataMoveInput & { reason: string } & PauseBy,
 ): Promise<PersonalDataRequest> {
     if (!CODE.test(input.reason)) throw new ForbiddenError('a pause reason is a short code: a-z, 0-9, ".", "_", "-"')
+    const current = await eraseRequest(deps.db, input.tenantId, input.requestId)
+    if (current.subjectUserId !== null && current.subjectUserId === input.actor.userId) {
+        throw new ForbiddenError('nobody may pause the erasure of themselves')
+    }
     let from: readonly PersonalDataRequestState[] = ['requested', 'held']
     if (input.by === 'team-admin') {
-        const current = await eraseRequest(deps.db, input.tenantId, input.requestId)
         if (current.state !== 'held') throw new ForbiddenError('a team admin may pause only a held erasure')
         const org = (await tenantOrgs(deps.db, input.tenantId)).find((candidate) => candidate.id === input.orgId)
         if (!org) throw new ForbiddenError("the org is not one of the tenant's")

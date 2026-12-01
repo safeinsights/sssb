@@ -462,7 +462,10 @@ export const realAuth: AuthPort = {
 
     async listMembers(orgSlug: string): Promise<Membership[]> {
         const client = await guardedClient()
-        const organizationId = await organizationIdForSlug(orgSlug)
+        // A team Clerk has no org for has no members, as an unknown org has none in the fake adapter: a tenant org
+        // without its Clerk org must not fail whoever lists the tenant's teams (a personal-data erasure's hold notices).
+        const organizationId = await organizationIdOrNull(orgSlug)
+        if (!organizationId) return []
         const [members, invitations] = await Promise.all([
             allPages((page) => client.organizations.getOrganizationMembershipList({ organizationId, ...page })),
             allPages((page) =>

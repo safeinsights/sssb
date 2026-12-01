@@ -394,6 +394,21 @@ describe('notifications during the hold', () => {
         expect(await recipients(quiet.request.id)).toEqual([])
     })
 
+    it("lists the teams' members at once, not one team after another", async () => {
+        const list = auth.auth.listMembers
+        let open = 0
+        let most = 0
+        auth.auth.listMembers = async (orgSlug: string) => {
+            open += 1
+            most = Math.max(most, open)
+            await new Promise((resolve) => setTimeout(resolve, 5))
+            open -= 1
+            return list(orgSlug)
+        }
+        await operatorRequest(person)
+        expect(most).toBe(3)
+    })
+
     it('never tells the person about themselves', async () => {
         auth.roster['depot']!.push(member('fixture-gone-admin', 'admin'))
         auth.accounts.set('fixture-gone-admin', { id: 'fixture-gone-admin', name: null, emails: ['ga@example.test'] })
@@ -518,6 +533,32 @@ describe('the moves', () => {
         expect((await asAdmin(request.id, orgs['depot']!)).state).toBe('paused')
         // The operators pause a requested one.
         const paused = await pauseRequest(deps(), { ...input(self.id), by: 'operator', reason: 'check' })
+        expect(paused.state).toBe('paused')
+    })
+
+    it('nobody pauses an erasure of themselves: not as a team admin, not as an operator', async () => {
+        auth.roster['depot'] = auth.roster['depot']!.map((m) => (m.id === person ? { ...m, role: 'admin' } : m))
+        const { request } = await operatorRequest(person)
+        const asSelf = { userId: person, credential: { kind: 'session' as const, id: null } }
+        await expect(
+            pauseRequest(deps(), {
+                ...input(request.id, asSelf),
+                by: 'team-admin',
+                orgId: orgs['depot']!,
+                reason: 'mine',
+            }),
+        ).rejects.toThrow(ForbiddenError)
+        await expect(
+            pauseRequest(deps(), { ...input(request.id, asSelf), by: 'operator', reason: 'mine' }),
+        ).rejects.toThrow(ForbiddenError)
+        expect((await reread(request.id)).state).toBe('held')
+        // Another admin of the team still may.
+        const paused = await pauseRequest(deps(), {
+            ...input(request.id, { userId: 'fixture-lead' }),
+            by: 'team-admin',
+            orgId: orgs['depot']!,
+            reason: 'handover',
+        })
         expect(paused.state).toBe('paused')
     })
 
@@ -958,6 +999,57 @@ describe('the start of an erasure is announced and recorded', () => {
         expect(await heldNotices(retry.request.id)).toHaveLength(3)
     })
 
+    it("an operator converging on the person's own request whose -requested write failed records it as the person's", async () => {
+        auditFault.failAt.add(1)
+        await expect(
+            requestErasure(deps(), {
+                tenantId: harbor,
+                orgId: orgs['depot']!,
+                actor: { userId: person, credential: { kind: 'session', id: null } },
+                by: 'self',
+                subjectUserId: person,
+                now: T0,
+            }),
+        ).rejects.toThrow('connection reset')
+        const { request, created } = await operatorRequest(person)
+        expect(created).toBe(false)
+        expect(await auditRows(request.id)).toEqual([
+            {
+                action: 'personal-data.erasure-requested',
+                actor_user_id: request.pseudonym,
+                org_id: orgs['steward'],
+                credential_kind: null,
+                detail: { by: 'self' },
+            },
+        ])
+    })
+
+    it('a caller that leaves out notify is refused before the hold is marked announced', async () => {
+        const { db: given, auth: provider, storage, inventory } = deps()
+        // @ts-expect-error `notify` is required: null says nobody is told, on purpose (a test, the conformance check).
+        const forgot: PersonalDataDeps = { db: given, auth: provider, storage, inventory }
+        await expect(
+            requestErasure(forgot, {
+                tenantId: harbor,
+                orgId: orgs['steward']!,
+                actor: OPERATOR,
+                by: 'operator',
+                subjectUserId: person,
+                now: T0,
+            }),
+        ).rejects.toThrow(/notify/)
+        const [open] = await db
+            .selectFrom('personal_data_requests')
+            .select('id')
+            .where('subject_user_id', '=', person)
+            .execute()
+        expect(await actions(open!.id)).toEqual(['personal-data.erasure-requested'])
+        // The run refuses alike: the hold stays unannounced.
+        const outcome = await runPersonalDataRequest(port, harbor, open!.id, forgot, at(3 * DAY_MS))
+        expect(outcome).toMatchObject({ outcome: 'failed', code: 'announce' })
+        expect(await actions(open!.id)).toEqual(['personal-data.erasure-requested'])
+    })
+
     it('approving a request already held but never announced announces it, rather than answering 409', async () => {
         const { request } = await requestErasure(deps(), {
             tenantId: harbor,
@@ -1025,9 +1117,15 @@ describe('the start of an erasure is announced and recorded', () => {
     })
 })
 
-describe('the hold notice names the address the recipient already sees', () => {
+describe('the hold notice names the address the recipient already sees, and only one the erasure erases', () => {
     it("a team admin's: the person's address in that team's member list; an operator's: theirs in the operator org, else the request's", async () => {
-        auth.roster['annex']!.push({ ...member(person, 'member'), email: 'annex-alias@example.test' })
+        auth.accounts.set(person, {
+            id: person,
+            name: null,
+            emails: [`p${counter}@example.test`, 'annex-alias@example.test'],
+        })
+        // depot lists an identifier the erasure does not hold (`${person}@example.test`); annex one it does, in capitals.
+        auth.roster['annex']!.push({ ...member(person, 'member'), email: 'Annex-Alias@Example.test' })
         const { request } = await operatorRequest(person)
         const byRecipient = Object.fromEntries(
             (await heldNotices(request.id)).map((row) => [
@@ -1036,17 +1134,35 @@ describe('the hold notice names the address the recipient already sees', () => {
             ]),
         )
         expect(byRecipient).toEqual({
-            'fixture-hand': `${person}@example.test`,
+            'fixture-hand': `p${counter}@example.test`,
             'fixture-lead': 'annex-alias@example.test',
             'fixture-desk': `p${counter}@example.test`,
         })
 
-        const other = await newPerson()
+        const other = await newPerson([`p${counter + 1}@example.test`, 'desk-view@example.test'])
         auth.roster['steward']!.push({ ...member(other, 'member'), email: 'desk-view@example.test' })
         const operators = await operatorRequest(other, withPolicy({ notifyDuringHold: 'operators' }))
         expect((await heldNotices(operators.request.id)).map((row) => row.payload)).toEqual([
             expect.objectContaining({ email: 'desk-view@example.test' }),
         ])
+    })
+
+    it('a member list that shows a username: no notice names it, then or once the person is erased', async () => {
+        const zero = withPolicy({ holdDays: 0 })
+        auth.roster['depot'] = auth.roster['depot']!.map((m) => (m.id === person ? { ...m, email: 'gone-handle' } : m))
+        const { request } = await operatorRequest(person, zero)
+        const naming = async (text: string) =>
+            (await db.selectFrom('notifications').select('payload').execute()).filter((row) =>
+                JSON.stringify(row.payload).includes(text),
+            )
+        expect(await heldNotices(request.id)).toHaveLength(3)
+        expect(await naming('gone-handle')).toEqual([])
+        expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).outcome).toBe('settling')
+        expect(
+            (await runPersonalDataRequest(port, harbor, request.id, deps(zero), at(PERSONAL_DATA_SETTLE_MS))).outcome,
+        ).toBe('done')
+        expect(await naming('gone-handle')).toEqual([])
+        expect(await naming(`p${counter}@example.test`)).toEqual([])
     })
 })
 

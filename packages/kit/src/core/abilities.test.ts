@@ -213,6 +213,16 @@ describe('defineAbilitiesFor', () => {
             }
         })
 
+        test('a team admin may not pause an erasure of themselves, whoever started it', () => {
+            for (const role of ['admin', 'staff'] as const) {
+                const ability = defineAbilitiesFor(actor({ role, userId: 'user-9' }))
+                expect(ability.can('pause', request('held')), `${role}, self-started`).toBe(false)
+                expect(ability.can('pause', request('held', { requestedBy: 'user-op' })), `${role}, operator`).toBe(
+                    false,
+                )
+            }
+        })
+
         test('a member who is not an org manager may not pause', () => {
             for (const role of ['member', 'guest', 'restricted'] as const) {
                 expect(defineAbilitiesFor(actor({ role })).can('pause', request('held')), role).toBe(false)
@@ -425,11 +435,13 @@ describe('defineAbilitiesFor', () => {
                 requestedBy: 'user-1',
                 requestState: 'held',
             } as const
+            // Their own to cancel; a team member's to pause (nobody pauses their own).
+            const teammates = { ...held, ownerId: 'user-2', requestedBy: 'user-2' } as const
             const viaBadge = defineAbilitiesFor(actor({ role: 'admin', credential: badge }))
-            expect(viaBadge.can('pause', held)).toBe(false)
+            expect(viaBadge.can('pause', teammates)).toBe(false)
             expect(viaBadge.can('cancel', held)).toBe(false)
             const viaSession = defineAbilitiesFor(actor({ role: 'admin' }))
-            expect(viaSession.can('pause', held)).toBe(true)
+            expect(viaSession.can('pause', teammates)).toBe(true)
             expect(viaSession.can('cancel', held)).toBe(true)
         })
 

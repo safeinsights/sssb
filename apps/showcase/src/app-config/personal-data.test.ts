@@ -32,7 +32,12 @@ async function setUp() {
         pseudonym: 'erased:00000000-0000-4000-8000-00000000000a',
         unlinked: 'erased:00000000-0000-4000-8000-00000000000b',
     }
-    const attach = async (uploadedBy: string, status: 'pending' | 'ready') => {
+    // Created a quarter of an hour and a minute ago unless said otherwise: older than an upload target lives.
+    const attach = async (
+        uploadedBy: string,
+        status: 'pending' | 'ready',
+        createdAt = new Date(Date.now() - 960_000),
+    ) => {
         const row = await fakeDb.withTenant(tenantId, (trx) =>
             trx
                 .insertInto('attachments')
@@ -45,6 +50,7 @@ async function setUp() {
                     storage_key: `attachments/${tenantId}/${uploadedBy}-${status}-${serial}/notes.txt`,
                     status,
                     uploaded_by_user_id: uploadedBy,
+                    created_at: createdAt.toISOString(),
                 })
                 .returning(['id', 'storage_key'])
                 .executeTakeFirstOrThrow(),
@@ -102,6 +108,25 @@ describe("the desk's erase hook (attachments)", () => {
             'storage down',
         )
         expect(await row(pending.id)).toEqual({ status: 'pending', uploaded_by_user_id: subject.userId })
+    })
+
+    test('a pending upload younger than its upload target keeps its row until a later pass: the file goes each time', async () => {
+        const { personalData } = await import('./personal-data')
+        const { db, subject, attach, row } = await setUp()
+        const now = new Date()
+        // Its target, minted just before the row was written, can still be used for 14 more minutes.
+        const young = await attach(subject.userId, 'pending', new Date(now.getTime() - 60_000))
+        const { storage, deleted } = storageSpy()
+
+        expect(await personalData.erase!({ subject, db, storage, now })).toBe('done')
+        expect(deleted).toEqual([young.key])
+        expect(await row(young.id)).toEqual({ status: 'pending', uploaded_by_user_id: subject.pseudonym })
+
+        // The settle pass, 15 minutes later: the target has lapsed, so a file uploaded meanwhile goes, then the row.
+        const settle = new Date(now.getTime() + 15 * 60_000)
+        expect(await personalData.erase!({ subject, db, storage, now: settle })).toBe('done')
+        expect(deleted).toEqual([young.key, young.key])
+        expect(await row(young.id)).toBeUndefined()
     })
 
     test('an app without storage has no files: only the rows go', async () => {

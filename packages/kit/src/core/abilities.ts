@@ -447,7 +447,12 @@ export function defineAbilitiesFor(actor: Actor): Ability {
                 // more. The person may cancel their own before it runs, if they started it: an erasure an operator started
                 // is the operators' to cancel. Approving and resuming are the operators'.
                 if (action === 'pause') {
-                    return canManageOrg(person.role) && personSameOrg(subject) && subject.requestState === 'held'
+                    return (
+                        canManageOrg(person.role) &&
+                        personSameOrg(subject) &&
+                        subject.requestState === 'held' &&
+                        subject.ownerId !== person.userId
+                    )
                 }
                 if (action === 'cancel') {
                     return (

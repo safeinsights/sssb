@@ -1,6 +1,6 @@
 import type { ExpressionBuilder, Transaction } from 'kysely'
 import { personalData } from '@sssb/app-config/personal-data'
-import type { AppPersonalData, PersonEraseAction, PersonMatch } from '../core/personal-data'
+import type { AnyAppPersonalData, PersonEraseAction, PersonMatch } from '../core/personal-data'
 import type { DbPort } from '../ports/db'
 import { personEraserSpecProblems, type PersonEraserSpec } from './person-eraser'
 import { erasePersonFromTable, type PersonErasureInput } from './personal-data'
@@ -42,7 +42,7 @@ export async function eraseInventoryTables(
     db: DbPort,
     tenantId: string,
     input: PersonErasureInput,
-    inventory: AppPersonalData = personalData,
+    inventory: AnyAppPersonalData = personalData,
 ): Promise<Readonly<Record<string, number>>> {
     const entries = inventory.tables.map(specOf)
     const problems = [...inputProblems(input), ...entryProblems(entries)]
@@ -72,7 +72,7 @@ interface InventoryEntry {
     generated: boolean
 }
 
-function specOf(entry: AppPersonalData['tables'][number]): InventoryEntry {
+function specOf(entry: AnyAppPersonalData['tables'][number]): InventoryEntry {
     // The entry's columns are typed against the app's schema; the spec takes them as plain names.
     const loose = entry as unknown as {
         table: string

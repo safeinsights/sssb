@@ -1,7 +1,7 @@
 import { Kysely, type QueryExecutorProvider, type RawBuilder, sql } from 'kysely'
 import { expect } from 'vitest'
 import { openPglite, PGliteDialect } from '../../adapters/fake/pglite-dialect'
-import type { AppPersonalData, PersonEraseAction, PersonMatch } from '../../core/personal-data'
+import type { AnyAppPersonalData, PersonEraseAction, PersonMatch } from '../../core/personal-data'
 import { family } from '../../db/family'
 import { familySuite } from '../../db/family-suite'
 import {
@@ -86,7 +86,7 @@ interface Entry {
     exportSection: unknown
 }
 
-function entryOf(entry: AppPersonalData['tables'][number]): Entry {
+function entryOf(entry: AnyAppPersonalData['tables'][number]): Entry {
     const loose = entry as unknown as {
         table: string
         match?: Record<string, PersonMatch>
@@ -118,7 +118,7 @@ interface ColumnInfo {
 
 /** What the migrated, seeded database told the static tests, and the dump the dynamic ones copy. */
 interface Prepared {
-    inventory: AppPersonalData
+    inventory: AnyAppPersonalData
     /** The tables in `public` the app's migrations create (those not there after the framework's alone). */
     appTables: string[]
     frameworkTables: Set<string>
@@ -712,12 +712,13 @@ async function eraseOne(prepared: Prepared, person: SeedPerson): Promise<Erasure
         const port = portOver(db)
         // This erasure's own store, kept to see what the erasure left in it.
         const store = new Map(prepared.stored)
-        const deps = { auth: seedAuth(prepared.people), storage: memoryStorage(store) }
+        // Nobody is notified: the check is about what the erasure leaves, not who hears of it.
+        const deps = { auth: seedAuth(prepared.people), storage: memoryStorage(store), notify: null }
         let now = new Date()
         let pseudonym: string | null = null
         try {
             const { request } = await requestErasure(
-                { ...deps, db: port, notify: null },
+                { ...deps, db: port },
                 {
                     tenantId: tenant.id,
                     orgId: tenant.orgId,
