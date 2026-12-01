@@ -4846,6 +4846,62 @@ describe('whose actor an authorize call is handed', () => {
             body: `const user = chain(3) as never; ${DELETE_ITEM}`,
             expect: 'open',
         },
+        // Round 1 of the branch's review: writes the first cut of `let` tracking missed, and its false reds.
+        {
+            name: 'a let rewritten by a shorthand destructuring assignment',
+            body: `let user = await auth.requireUser(); ({ user } = await request.json()); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'a let rewritten through a type assertion',
+            body: `let user = await auth.requireUser(); (user as unknown) = (await request.json()).user; ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'a let rewritten in a target whose default is the session',
+            body: `let user = await auth.requireUser(); [user = await auth.requireUser()] = [(await request.json()).user]; ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'a var declared twice, the second from the body',
+            body: `var user = await auth.requireUser(); if (request) { var user = (await request.json()).user } ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed a module-level let the handler sets from the body",
+            prelude: "import { loadUser } from '@/lib/users'\nlet lastId = ''\n",
+            body: `lastId = (await request.json()).id; const user = await loadUser(lastId); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed cookies through a namespace import of next/headers",
+            prelude: "import * as nh from 'next/headers'\nimport { loadUser } from '@/lib/users'\n",
+            body: `const user = await loadUser((await nh.cookies()).get('uid')?.value); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "requireUser on an object of the file's own",
+            prelude: 'const session = { requireUser: async () => null as never }\n',
+            body: `const user = await session.requireUser(); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'the same resolved user in both arms of a ternary',
+            prelude: "import { abilityActorFromUser } from '@sssb/kit/authz/authorize'\n",
+            body: "const user = await auth.requireUser(); authorize(request ? abilityActorFromUser(user, 'a') : abilityActorFromUser(user, 'b'), 'delete', { type: 'Item', orgId: 'a' })",
+            expect: 'authorized',
+        },
+        {
+            name: 'a let given the same resolved user twice',
+            body: `const me = await auth.requireUser(); let user = me; try { user = me } catch {} ${DELETE_ITEM}`,
+            expect: 'authorized',
+        },
+        {
+            name: 'a function of this file applied to its own result',
+            prelude: 'function a(u: never): never { return u }\n',
+            body: `const user = a(a(await auth.requireUser())); ${DELETE_ITEM}`,
+            expect: 'authorized',
+        },
         // Refused: anything a list, a promise or the request hands a callback, and a value built in place.
         {
             name: 'each element of a list from the request',
@@ -4894,6 +4950,32 @@ describe('whose actor an authorize call is handed', () => {
                 'route.ts': `${KIT}import { withPortErrors } from '../respond'\nexport const POST = withPortErrors(async (request: never) => { authorize(request, 'update', { type: 'Job', orgId: 'depot' }); return new Response() })\n`,
             }),
             { POST: 'open' },
+        )
+    })
+
+    it("takes only withServiceCaller's actor and identity for the caller, never its request or params", () => {
+        const service = (handler: string) =>
+            verdicts({
+                'route.ts': `${KIT}import { withServiceCaller } from '../respond'\nexport const POST = withServiceCaller(${handler})\n`,
+            })
+        const job = "'update', { type: 'Job', orgId: 'depot' }"
+        expectVerdicts(
+            service(`async (ctx: never) => { authorize((ctx as any).actor, ${job}); return new Response() }`),
+            {
+                POST: 'authorized',
+            },
+        )
+        expectVerdicts(
+            service(`async ({ params }: never) => { authorize((await params).user, ${job}); return new Response() }`),
+            {
+                POST: 'open',
+            },
+        )
+        expectVerdicts(
+            service(`async (ctx: never) => { authorize((ctx as any).request.headers, ${job}); return new Response() }`),
+            {
+                POST: 'open',
+            },
         )
     })
 

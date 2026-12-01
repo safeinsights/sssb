@@ -2043,13 +2043,21 @@ class Reach {
             if (key !== undefined) return `\`${this.snippet(e)}\` is picked by \`${key}\`, which the request supplied`
             return this.actorRefusal(e.expression, seen)
         }
-        if (ts.isPropertyAccessExpression(e)) return this.actorRefusal(e.expression, seen)
+        if (ts.isPropertyAccessExpression(e)) {
+            // `ctx.actor` on the parameter of the function `withServiceCaller` calls.
+            const receiver = unwrap(e.expression)
+            if (SERVICE_FIELDS.has(e.name.text) && ts.isIdentifier(receiver) && this.isServiceContext(receiver)) {
+                return undefined
+            }
+            return this.actorRefusal(e.expression, seen)
+        }
         if (ts.isCallExpression(e)) return this.resolverRefusal(e, seen)
+        // Each arm on a path of its own: `seen` guards a cycle, not a name used twice.
         if (ts.isConditionalExpression(e)) {
-            return this.actorRefusal(e.whenTrue, seen) ?? this.actorRefusal(e.whenFalse, seen)
+            return this.actorRefusal(e.whenTrue, new Set(seen)) ?? this.actorRefusal(e.whenFalse, new Set(seen))
         }
         if (ts.isBinaryExpression(e) && isShortCircuit(e.operatorToken.kind)) {
-            return this.actorRefusal(e.left, seen) ?? this.actorRefusal(e.right, seen)
+            return this.actorRefusal(e.left, new Set(seen)) ?? this.actorRefusal(e.right, new Set(seen))
         }
         if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.CommaToken) {
             return this.actorRefusal(e.right, seen)
@@ -2065,7 +2073,7 @@ class Reach {
         // A module's binding: bound when the module loads, never from a request.
         if (isImportBinding(decl)) return undefined
         const parameter = parameterOf(decl)
-        if (parameter !== undefined) return this.parameterRefusal(parameter, name)
+        if (parameter !== undefined) return this.parameterRefusal(parameter, name, decl)
         const owner = enclosingFunction(decl)
         const symbol = this.src.checker.getSymbolAtLocation(id)
         const reassigned = symbol !== undefined && this.src.reassigned.has(symbol)
@@ -2096,14 +2104,14 @@ class Reach {
         if (values === undefined) return `${name} is assigned in a way the scan does not follow`
         if (values.length === 0) return `${name} is bound with no value of its own (a loop's element, say)`
         for (const value of values) {
-            const why = this.actorRefusal(value, seen)
+            const why = this.actorRefusal(value, new Set(seen))
             if (why !== undefined) return why
         }
         return undefined
     }
 
     /** Why a parameter, used as an actor, is not one the handler resolved for its request, or undefined when it is. */
-    private parameterRefusal(parameter: ts.ParameterDeclaration, name: string): string | undefined {
+    private parameterRefusal(parameter: ts.ParameterDeclaration, name: string, decl: ts.Node): string | undefined {
         if (this.bound.has(parameter)) {
             const why = this.bound.get(parameter)
             if (why === undefined) return undefined
@@ -2119,7 +2127,14 @@ class Reach {
             // `withServiceCaller` builds the `actor` it hands its function from the key it verified, and is trusted as
             // the gate `service/` requires is. Any other route wrapper may hand on the request (`withPortErrors`'s
             // `request`, Next's `params`). An action's wrapper passes on the client's arguments, and a page's its props.
-            if (this.kind === 'route' && this.serviceHanded.has(fn)) return undefined
+            if (this.kind === 'route' && this.serviceHanded.has(fn)) {
+                // Its `actor` and `identity`, destructured; not its `request` or `params`, which the client writes.
+                if (isServiceField(decl, parameter)) return undefined
+                return (
+                    `${name} is a parameter of the function \`withServiceCaller\` calls: only its \`actor\` and ` +
+                    `\`identity\` are the caller`
+                )
+            }
             if (this.kind === 'route') {
                 return (
                     `${name} is a parameter of the function a wrapper calls, which may hand on the request: only ` +
@@ -2156,7 +2171,7 @@ class Reach {
             const receiver = unwrap(callee.expression)
             if (
                 ts.isIdentifier(receiver) &&
-                this.isModuleBinding(receiver) &&
+                this.isSessionReceiver(receiver) &&
                 call.arguments.every((argument) => this.clientInput(argument, new Set()) === undefined)
             ) {
                 return undefined
@@ -2213,9 +2228,10 @@ class Reach {
         seen.add(fn)
         const body = fn.body
         let why: string | undefined
-        this.resolving.add(fn)
         try {
+            // The call's arguments are judged first (`a(a(me))` is two calls, not a cycle), then its body.
             this.withBindings(fn, call.arguments, () => {
+                this.resolving.add(fn)
                 if (!ts.isBlock(body)) {
                     why = this.actorRefusal(body, seen)
                     return
@@ -2236,7 +2252,7 @@ class Reach {
                     return
                 }
                 for (const value of returns) {
-                    why = this.actorRefusal(value, seen)
+                    why = this.actorRefusal(value, new Set(seen))
                     if (why !== undefined) return
                 }
             })
@@ -2282,14 +2298,14 @@ class Reach {
         if (isImportBinding(decl)) {
             // The request's own headers and cookies, the one way a Server Action reads its request.
             const imported = valueImportOf(decl)
-            return (
-                imported?.kind === 'named' && imported.module === 'next/headers' && REQUEST_READERS.has(imported.name)
-            )
+            if (imported?.module !== 'next/headers') return false
+            return imported.kind === 'namespace' || REQUEST_READERS.has(imported.name)
         }
         const parameter = parameterOf(decl)
         if (parameter !== undefined) return !(this.bound.has(parameter) && this.bound.get(parameter) === undefined)
         const owner = enclosingFunction(decl)
-        if (owner === undefined) return false
+        // Module scope: bound when the module loads, unless the file assigns it (another request may have).
+        if (owner === undefined) return symbol !== undefined && this.src.reassigned.has(symbol)
         if (!this.invoked.has(owner) && !this.resolving.has(owner)) return true
         if (seen.has(decl)) return false
         seen.add(decl)
@@ -2305,14 +2321,32 @@ class Reach {
         return values.some((value) => this.clientInput(value, seen) !== undefined)
     }
 
-    /** A name bound at module scope (an import, a module-level declaration, an ambient `declare`) the file never assigns. */
-    private isModuleBinding(id: ts.Identifier): boolean {
+    /** A name that is the whole parameter of a function `withServiceCaller` is handed in a route (`ctx`). */
+    private isServiceContext(id: ts.Identifier): boolean {
+        const decl = declarationOf(this.src, id)
+        return (
+            this.kind === 'route' &&
+            decl !== undefined &&
+            ts.isParameter(decl) &&
+            ts.isIdentifier(decl.name) &&
+            this.serviceHanded.has(decl.parent)
+        )
+    }
+
+    /**
+     * The `auth` a session method is called on: an import (SSSB's adapters, or an app's re-export), or an ambient
+     * `declare` at module scope. Not an object of the file's own, whose `requireUser` could return anything.
+     */
+    private isSessionReceiver(id: ts.Identifier): boolean {
         const decl = declarationOf(this.src, id)
         if (decl === undefined) return false
         if (isImportBinding(decl)) return true
-        if (parameterOf(decl) !== undefined || enclosingFunction(decl) !== undefined) return false
-        const symbol = this.src.checker.getSymbolAtLocation(id)
-        return symbol === undefined || !this.src.reassigned.has(symbol)
+        return (
+            ts.isVariableDeclaration(decl) &&
+            decl.initializer === undefined &&
+            enclosingFunction(decl) === undefined &&
+            (ts.getCombinedModifierFlags(decl) & ts.ModifierFlags.Ambient) !== 0
+        )
     }
 
     /** A function, as a failure names it. */
@@ -2401,6 +2435,16 @@ const SESSION_METHODS: ReadonlySet<string> = new Set(['requireUser', 'getCurrent
 /** SSSB's actor builders whose actor is the user or verified identity they are first handed, by exported name. */
 const FIRST_ARGUMENT_BUILDERS: ReadonlySet<string> = new Set(['abilityActorFromUser', 'abilityActorFromService'])
 
+/** What the function `withServiceCaller` calls is handed of its caller: the machine it verified, and its identity. */
+const SERVICE_FIELDS: ReadonlySet<string> = new Set(['actor', 'identity'])
+
+/** A name destructured as one of SERVICE_FIELDS, at the top of the parameter (`({ actor }) => …`). */
+function isServiceField(decl: ts.Node, parameter: ts.ParameterDeclaration): boolean {
+    if (!ts.isBindingElement(decl) || decl.parent !== parameter.name || decl.dotDotDotToken !== undefined) return false
+    const key = decl.propertyName ?? decl.name
+    return ts.isIdentifier(key) && SERVICE_FIELDS.has(key.text)
+}
+
 /** What `next/headers` reads of the request. */
 const REQUEST_READERS: ReadonlySet<string> = new Set(['headers', 'cookies'])
 
@@ -2420,8 +2464,9 @@ function defaultsOf(decl: ts.Node): ts.Expression[] {
 /**
  * Every value a local is bound to: its initializer (narrowed to its own element of an awaited `Promise.all([…])`
  * it is destructured from by position), and, when the file assigns it, the right side of each `=`, `??=`, `||=` or
- * `&&=` to it in its function. Undefined when it is written some other way (`++`, a destructuring target, a loop's
- * variable): the scan does not follow that.
+ * `&&=` to it in its function, through parentheses and type assertions (`(user as T) = …`). Undefined when it is
+ * written any other way (`++`, a compound assignment, a destructuring target, a default inside one, a loop's
+ * variable) or declared more than once (`var user = …; var user = …`): the scan does not follow that.
  */
 function boundValues(
     src: Source,
@@ -2432,21 +2477,25 @@ function boundValues(
 ): ts.Expression[] | undefined {
     const values: ts.Expression[] = []
     if (variable.initializer !== undefined) values.push(positionalElement(src, decl, variable) ?? variable.initializer)
+    const name = (decl as ts.NamedDeclaration).name
+    const symbol = name !== undefined && ts.isIdentifier(name) ? src.checker.getSymbolAtLocation(name) : undefined
+    if (symbol === undefined) return reassigned ? undefined : values
+    if ((symbol.declarations?.length ?? 0) > 1) return undefined
     if (!reassigned) return values
-    const symbol = ts.isIdentifier(variable.name) ? src.checker.getSymbolAtLocation(variable.name) : undefined
-    if (symbol === undefined) return undefined
     let unreadable = false
     const visit = (node: ts.Node): void => {
         if (unreadable) return
-        if (ts.isIdentifier(node) && node !== variable.name && src.checker.getSymbolAtLocation(node) === symbol) {
-            const parent = node.parent
+        if (ts.isIdentifier(node) && node !== name && referenceSymbol(src, node) === symbol) {
+            const target = throughTypeWrappers(node)
+            const parent = target.parent
             if (
                 ts.isBinaryExpression(parent) &&
-                parent.left === node &&
-                SIMPLE_ASSIGNMENTS.has(parent.operatorToken.kind)
+                parent.left === target &&
+                SIMPLE_ASSIGNMENTS.has(parent.operatorToken.kind) &&
+                !isWritten(targetRoot(parent))
             ) {
                 values.push(parent.right)
-            } else if (isWriteTarget(node)) unreadable = true
+            } else if (isWritten(targetRoot(node))) unreadable = true
         }
         ts.forEachChild(node, visit)
     }
@@ -2461,20 +2510,57 @@ const SIMPLE_ASSIGNMENTS: ReadonlySet<ts.SyntaxKind> = new Set([
     ts.SyntaxKind.AmpersandAmpersandEqualsToken,
 ])
 
-/** Whether a reference is written other than by a simple assignment: `++`, a compound one, or inside a target. */
-function isWriteTarget(id: ts.Identifier): boolean {
-    let node: ts.Node = id
+/** The symbol a reference names: for a shorthand property (`({ user } = …)`), the variable's, not the property's. */
+function referenceSymbol(src: Source, id: ts.Identifier): ts.Symbol | undefined {
+    return ts.isShorthandPropertyAssignment(id.parent)
+        ? src.checker.getShorthandAssignmentValueSymbol(id.parent)
+        : src.checker.getSymbolAtLocation(id)
+}
+
+/** `node`, climbed through the parentheses and type-only wrappers around it (`(user as T)`, `user!`). */
+function throughTypeWrappers(node: ts.Node): ts.Node {
+    let at = node
     while (
-        ts.isParenthesizedExpression(node.parent) ||
-        ts.isArrayLiteralExpression(node.parent) ||
-        ts.isObjectLiteralExpression(node.parent) ||
-        ts.isPropertyAssignment(node.parent) ||
-        ts.isShorthandPropertyAssignment(node.parent) ||
-        ts.isSpreadElement(node.parent) ||
-        ts.isSpreadAssignment(node.parent)
+        ts.isParenthesizedExpression(at.parent) ||
+        ts.isAsExpression(at.parent) ||
+        ts.isSatisfiesExpression(at.parent) ||
+        ts.isNonNullExpression(at.parent) ||
+        ts.isTypeAssertionExpression(at.parent)
     ) {
-        node = node.parent
+        at = at.parent
     }
+    return at
+}
+
+/**
+ * The outermost expression `node` sits in as part of a possible assignment target: climbed through type wrappers,
+ * array and object literals, their properties and spreads, and a default inside a target (`[user = x] = …`).
+ */
+function targetRoot(node: ts.Node): ts.Node {
+    let at = throughTypeWrappers(node)
+    for (;;) {
+        const parent = at.parent
+        if (
+            ts.isArrayLiteralExpression(parent) ||
+            ts.isObjectLiteralExpression(parent) ||
+            ts.isPropertyAssignment(parent) ||
+            ts.isShorthandPropertyAssignment(parent) ||
+            ts.isSpreadElement(parent) ||
+            ts.isSpreadAssignment(parent) ||
+            (ts.isBinaryExpression(parent) &&
+                parent.left === at &&
+                parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+                (ts.isArrayLiteralExpression(parent.parent) ||
+                    ts.isPropertyAssignment(parent.parent) ||
+                    ts.isShorthandPropertyAssignment(parent.parent)))
+        ) {
+            at = throughTypeWrappers(parent)
+        } else return at
+    }
+}
+
+/** Whether an expression is written: the left of an assignment, a loop's variable, or `++`/`--`'s operand. */
+function isWritten(node: ts.Node): boolean {
     const parent = node.parent
     if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) {
         return parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken
