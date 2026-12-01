@@ -10,7 +10,8 @@
 
 **What changed.** Three new subpaths. `@sssb/kit/db/person-eraser` generates, from an app migration, a narrow
 `SECURITY DEFINER` function that erases a person from one of the app's own tables, under the same rules as the
-framework's eraser: tenant-confined, equality matches only, `app_user` alone may run it. `@sssb/kit/db/person-eraser-proofs`
+framework's eraser: tenant-confined, equality matches only, `app_user` alone may run it, and only for a running erase
+request. `@sssb/kit/db/person-eraser-proofs`
 proves it from the app's `rls-proofs.ts`. `@sssb/kit/db/personal-data` runs the erasers and keeps personal-data
 requests.
 
@@ -35,8 +36,11 @@ export async function up(db: Kysely<any>) {
 
 and in `src/app-config/db/rls-proofs.ts`,
 `await provePersonEraser(context, ledgerEntriesEraser, { row: ({ orgId }) => ({ org_id: orgId, memo: 'a memo' }) })`
-with `provePersonEraser` from `@sssb/kit/db/person-eraser-proofs`. Nothing runs the eraser until the request service
-arrives in a later release.
+with `provePersonEraser` from `@sssb/kit/db/person-eraser-proofs`. The eraser runs only for a running erase request
+that names the person and its replacements (the proof opens one for itself); nothing runs it until the request service
+arrives in a later release. If your table forces row-level security, give it a permissive policy covering SELECT and
+the eraser's write (UPDATE, or DELETE for `rows: 'delete'`) for every role, as the tenant policy `FOR ALL` is: the
+migration refuses one whose eraser would match nothing.
 
 **Now deletable.** A hand-written `SECURITY DEFINER` function that lets the application role rewrite or delete a
 person's rows in an append-only table.

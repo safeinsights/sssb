@@ -9286,65 +9286,91 @@ Slice S2 of safeinsights/sssb#101 (erasing a person, and giving them a copy of t
 `personal_data_requests` table and `sssb_erase_person`; `@sssb/kit/db/personal-data` calls them; an app generates an
 eraser for one of its own append-only tables with `@sssb/kit/db/person-eraser` and proves it with
 `@sssb/kit/db/person-eraser-proofs`. ADR-0004's addendum of the same date says why a `SECURITY DEFINER` function and
-what bounds it. The calls made on the way:
+what bounds it. Three review rounds (two Opus, two Fable reviewers in all) reshaped it; the calls as they stand:
 
 - **The number is 0023.** 0022 was the due hints' migration, withdrawn from 0.11.0 to ship on its own (2026-11-28,
   above), so its number stays theirs.
-- **The eraser takes the brief's four arguments, and refuses more than the brief asked.** Besides a missing tenant and
-  a malformed or repeated replacement, it refuses an empty id, an id that is itself `erased:…` (calling it with a
-  pseudonym already written would swap the evidence's pseudonym for one the replay log does not hold), and an address
-  without the shape `local@domain` (an "address" such as `revoked` would turn the JSON walk into a way to rewrite a
-  refusal code in every audit detail of the tenant). Rejected: binding a call to an open `erase` row of
-  `personal_data_requests` (read the person from the row instead of the arguments). `app_user` may insert such a row
-  itself, so it bounds nothing, and the replay after a restore and the conformance check's dynamic half would each have
-  to write one first.
+- **Every eraser runs only for a running erase request.** It refuses unless a `personal_data_requests` row of the
+  tenant, kind `erase`, in `running` or `settling`, names this person's id, every address passed, and both
+  replacements. Each replacement is unique in the tenant, and the two differ. It also refuses an empty id, an id that
+  is itself `erased:…` (which would swap a pseudonym already written for one the replay log does not hold), an id with a
+  `:` (a machine actor's, such as `system:inbound-email`), and an address without the shape `local@domain`.
+    - **What it bounds, and what not.** Review showed (and probed) that `app_user` can insert such a row itself, call the
+      eraser with any colon-free value as the "person", and rewrite the row afterwards. So the binding guards against a
+      misdirected call (the wrong tenant, a held or paused request, another person's tokens, a forgotten request), and
+      makes the legitimate path leave a record; it does not stop server code that sets out to rewrite the trail. Neither
+      does any other grant `app_user` holds: it may already insert audit rows. ADR-0004's addendum says so.
+    - Rejected: a trigger that freezes a request's kind, subject and replacements once set (the row's lifecycle nulls
+      them on purpose, and a trigger that tells legitimate nulling from a disguise is a second state machine in SQL);
+      a separate database role for the request service (a new role in every deployment's cutover, and the request
+      service still runs inside the same server code); and no binding at all (the first version), which let any caller
+      aim the function at any string.
 - **Two lists of JSON targets, exact and case-folded.** The walk (`sssb_jsonb_replace_strings`) compares the person's
   id exactly and their addresses ignoring case. Rejected: one case-folded list. An identity provider's ids are
   case-sensitive (two people's ids may differ only in case), so folding them could erase another person's reference.
-- **More than the brief's list is cut:** an audit row's `subject_id` equal to one of their addresses gets the pseudonym
-  too, and the person's id inside another person's notification payload gets the unlinked token, as their addresses
-  do. Rejected: addresses only there, which leaves the person findable by id in someone else's bell.
-- **A cheap filter before the walk.** The walk is PL/pgSQL, row by row; the audit and notification UPDATEs first skip
-  any document whose text cannot contain a target (`strpos` over the lower-cased jsonb text, with each target escaped
-  as jsonb escapes it). The filter only skips; the walk decides.
+- **More than the brief's list is reached,** each found by review: an audit row's actor or subject equal to one of their
+  addresses; any string value in `agreement_acceptances.metadata`, `jobs.payload` and `webhook_deliveries.payload`
+  equal to the id or an address (the job and delivery rows themselves are kept); an inbound email TO their address
+  (that address unlinked, the sender's words kept) and the `error` on mail they sent; the person's id inside another
+  person's notification; and their own earlier requests (below). Not reached: free text (`job_status_changes.message`,
+  `jobs.error`, another sender's mail, a string that merely contains the id or an address). Equality is what keeps the
+  eraser off what is not the person's.
+- **The walk is guarded and bounded.** A cheap filter (`strpos` over the lower-cased jsonb text, each target escaped as
+  jsonb escapes it) runs first, and the walk only on a document that can hold a target. Each use puts the two in one
+  `CASE`: written as two ANDed conditions, the planner turned the filter into a semi-join and ran the walk on every row
+  first (review, from `EXPLAIN`). The walk raises past 32 levels of nesting rather than recurse without bound (a
+  150-level document hung pglite). So a document nested that deep blocks only the erasure of a person it names, and
+  the walk never visits it otherwise.
 - **`sssb_jsonb_replace_strings` stays executable by PUBLIC.** It is IMMUTABLE and reads and writes nothing, so
   revoking it would bound nothing. `sssb_erase_person` and every generated eraser are revoked from PUBLIC.
+- **A request forgets the person as it finishes.** Every finished state nulls the unlinked token, which beside the
+  pseudonym would tie every value it replaced back to the person. An erase into `done` nulls the subject, and its
+  `requested_by`, where that is the person's own id, becomes the pseudonym. An export keeps its subject while `done`,
+  because only the subject may download the copy, and loses it into `expired`. The eraser itself nulls the subject and
+  the unlinked token on the person's other finished requests, and rewrites `requested_by` equal to their id to the
+  pseudonym on every request. The running request keeps its subject: the settle pass runs the eraser again.
 - **Converging on the open request:** read the open row, else insert, and on a violation of
   `personal_data_requests_open_idx` read the winner's. Rejected: `INSERT … ON CONFLICT (…) WHERE state IN (…) DO
 NOTHING`, whose inference over a partial index needs the predicate as constants, which a bound parameter is not on
   every transport, and which would put engine SQL in a data module (`tests/lint/db-family-fence.test.ts`).
-- **The family owns the call.** `family.callPersonEraser(trx, name, input)` (./family.ts) runs an eraser by name, which
-  it checks against `sssb_erase_` plus lower-case letters, digits and underscores before any SQL is sent; the data
-  module writes no SQL of its own.
-- **`blocked` counts as open**, so a request an app's precheck held back still holds the person's one slot, and a
-  second request converges on it. **Into `done`**, the helper nulls the subject's id and addresses; **into any
-  finished state** it sets `completed_at` unless set (an export that expires after it was done keeps the instant it was
-  done). `pause_reason` and `last_error` are held to codes by a CHECK (`[a-z0-9._-]{1,64}`), so neither can carry a
-  sentence naming someone.
+- **The family owns the call.** `family.callPersonEraser(trx, name, input)` (`packages/kit/src/db/family.ts`) runs an
+  eraser by name, which it checks against `sssb_erase_` plus lower-case letters, digits and underscores before any SQL
+  is sent; the data module writes no SQL of its own.
+- **`blocked` counts as open**, so a request an app's precheck held back still holds the person's one slot.
+  `pause_reason` and `last_error` are held to codes by a CHECK (`[a-z0-9._-]{1,64}`), so neither can carry a sentence
+  naming someone.
 - **The due index is `(state, next_run_at)`,** as the brief and the webhook deliveries' `(status, next_attempt_at)`.
   Row-level security adds the tenant to every read.
 - **What a generated eraser does with a row.** A row matches when any `match` column names the person. A match column
   is replaced only where it names them: a row that names them in one column and someone else in another keeps the
   other person. Any other column `erase` names (their words) is replaced on every matching row. `rows: 'keep'` must
-  name every match column in `erase`, or the kept row would still name them; `rows: 'delete'` takes no `erase`. The
-  spec is checked twice: by shape (`personEraserSpecProblems`), and against the catalog when the migration runs (the
-  table exists with `tenant_id uuid`, every column exists, a match or a string action targets text, a `null` action a
-  nullable column). A framework table is refused (`sssb_erase_person` covers it), and so is a column that the
-  function's own variables would shadow (`p_…`, `v_…`).
+  name every match column in `erase`, or the kept row would still name them; `rows: 'delete'` takes no `erase`. Every
+  column the function reads is qualified by its table, under `#variable_conflict use_variable`, so a column of any
+  name (`found`, `v_tenant`) is never mistaken for one of its variables.
+- **A generated eraser is checked twice:** by shape (`personEraserSpecProblems`; a framework table is refused, since
+  `sssb_erase_person` covers it), and against the catalog when the migration runs: the table has `tenant_id uuid`,
+  every column exists, a match or a string action targets text long enough for a replacement, a `null` action a
+  nullable column, a table that forces row-level security has permissive policies covering SELECT and the write for
+  PUBLIC or the migrating role (unless that role is a superuser or bypasses RLS), and the migrating role can read
+  `personal_data_requests`. Each would otherwise give an eraser that fails, or matches nothing, only when it is
+  called. The policy check reads permissive policies by role and command; a restrictive policy, or one granted to a
+  role the owner only inherits, is left to the owner pass of the app's contract tests, where `provePersonEraser` runs.
 - **The generated eraser is named `sssb_erase_from_<table>`.** Rejected: `sssb_erase_<table>`, which for a table named
   `person` would sit one letter from the framework's function. A table name may be at most 47 characters, so the
   function's name fits Postgres's 63.
 - **Three subpaths:** `@sssb/kit/db/personal-data` (the runtime: `erasePersonRows`, `erasePersonFromTable`, the
   request helpers), `@sssb/kit/db/person-eraser` (the migration helper), `@sssb/kit/db/person-eraser-proofs` (the proof
-  helper). Beside `@sssb/kit/db/rls-proofs`, which an app's proofs already import. Rejected: one module, which would
-  load proof code into every migration that generates an eraser; and putting the proof helper under `testing/`, whose
-  modules run under Vitest, where an app's `rls-proofs.ts` is a seam module the contract runner loads.
+  helpers, `provePersonEraser` and `openRunningErasure`). Beside `@sssb/kit/db/rls-proofs`, which an app's proofs
+  already import. Rejected: one module, which would load proof code into every migration that generates an eraser;
+  and putting the proof helper under `testing/`, whose modules run under Vitest, where an app's `rls-proofs.ts` is a
+  seam module the contract runner loads.
 - **The proof helper needs an `id` column** on the table, to tell its rows apart; it says so when one is missing.
 - **The framework's proof section is its own module,** `db/personal-data-proofs.ts`, which `frameworkRlsProofs` calls
-  last. Rejected: appending some 500 lines to a 1,300-line `rls-proofs.ts`.
-- **Left as they are:** `jobs.payload` and `webhook_deliveries.payload` (the framework's one job kind carries no
-  person, an app's kinds are the app's to list in its inventory, and a delivery has already left), and
-  `job_status_changes` (status codes). Job rows themselves are kept, so a retry chain's `retry_of` needs no change.
+  last. Rejected: appending some 700 lines to a 1,300-line `rls-proofs.ts`.
+- **For the slices after this one.** S3's request service must cancel the person's open exports before it erases (an
+  export still open keeps its subject), open the erase request in `running` with both replacements before calling
+  either eraser, and keep it `running` or `settling` until the settle pass is done. S5's replay must look for a request
+  that already holds the logged pseudonym before it opens one, since the pseudonym is unique in the tenant.
 
 ## The auth port's personal-data methods (2026-12-01, `feat/data-requests-port`, safeinsights/sssb#101 S1)
 

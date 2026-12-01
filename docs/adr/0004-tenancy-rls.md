@@ -309,22 +309,26 @@ the privilege for exactly the statements it contains.
   well as through the policies. The explicit filter is what confines it where the owner is a superuser (pglite's, a
   local Postgres's, CI's default pass), which skips even FORCED row-level security. Where the owner is not a superuser
   (Aurora's master user, the contract suite's owner pass), FORCE applies to the function too.
-- It writes only replacements of the form `erased:<uuid>`, two of them, which must differ; it refuses an empty id, an
-  id that is itself a replacement (so a pseudonym already written cannot be swapped for another, which would cut the
-  evidence off from the replay log), and an address that does not look like one (so the walk over JSON cannot be aimed
-  at a code in an audit detail).
+- It runs only for an erase request of the tenant, in `running` or `settling`, that names this person, every address
+  passed and both replacements. The replacements are `erased:<uuid>`, differ, and are each unique in the tenant. It
+  refuses an id that is empty, is itself a replacement (so a pseudonym already written cannot be swapped for another,
+  which would cut the evidence off from the replay log), or holds a `:` (a machine actor's id), and an address that
+  does not look like one.
 - Every comparison is equality: the id exactly, an address ignoring case. A JSON string value is replaced only when it
   equals a target, never when it contains one, and a key never.
 - It is idempotent: what it writes no longer matches, so a second call changes nothing.
 
-**What it does not bound.** `app_user` may call it for any person of the tenant it is scoped to. Deciding who may be
-erased is authorization, the request service's and its routes', as every other write is; the database cannot tell a
-legitimate erasure from a malicious one any more than it can a legitimate update. The damage such a call can do is
-bounded by the list above: in one tenant, it replaces one person's id and addresses with fresh tokens and deletes
-their own notifications and preferences.
+**What it does not bound.** `app_user` holds INSERT and UPDATE on `personal_data_requests`, so server code that sets
+out to can open a request for any colon-free value of its tenant, run the eraser, and then rewrite the request. The
+binding guards against a misdirected call (the wrong tenant, a held or paused request, another person's tokens, no
+request at all) and makes the legitimate path leave a record; it is not a wall against the application itself, any
+more than the append-only grants are against `app_user` inserting a false audit row. Deciding who may be erased is
+authorization, the request service's and its routes', as every other write is. What such a call can do is bounded by
+the list above: in one tenant, it replaces exact occurrences of one value with fresh `erased:<uuid>` tokens and deletes
+that value's own notifications and preferences.
 
 The proofs (`packages/kit/src/db/personal-data-proofs.ts`, and `@sssb/kit/db/person-eraser-proofs` for an app's)
 run in the isolation suite on pglite, on real Postgres through both drivers and in the non-superuser owner pass. They
-read each function's definition from the catalog, seed the same person in both proof tenants and erase in one, and
-prove `app_user` is still refused a direct UPDATE or DELETE of every append-only table the function writes.
-`docs/decision-log.md` (2026-12-01) records the alternatives.
+read each function's definition from the catalog, prove every refusal, seed the same person in both proof tenants and
+erase in one, and prove `app_user` is still refused a direct UPDATE or DELETE of every append-only table the function
+writes. `docs/decision-log.md` (2026-12-01) records the alternatives.
