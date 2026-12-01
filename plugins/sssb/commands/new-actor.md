@@ -85,8 +85,8 @@ That is its own piece of work and not this command's. Once the app has it:
   (`https://github.com/safeinsights/sssb/tree/<ref>/apps/showcase/src/app/[locale]/simulator/actors/[actor]`: a page,
   an actor host and the drivers; `bundle-analyzer` is a service-token job runner, `partner-desk` a completion-webhook
   deliverer). Its drivers call `/api/simulator/service-token`, `/api/simulator/actors/artifact`,
-  `/api/simulator/actors/builds`, `/api/simulator/actors/held` and `/api/simulator/webhook-secret`, so those routes
-  come with it. Pick the driver by id exhaustively here too.
+  `/api/simulator/actors/builds` (each pending build with its own completion token) and `/api/simulator/actors/held`,
+  so those routes come with it. Pick the driver by id exhaustively here too.
 - **Org coupling**: an actor that impersonates a service bound to an org takes that slug from app config (the
   reference's `analyzerOrgSlug`), and it must match an org in the app's seed (`src/seed/index.ts`). Over
   `/api/service/*` it is a MACHINE actor (`abilityActorFromService`, handed to handlers as `ctx.actor`): a mutating
