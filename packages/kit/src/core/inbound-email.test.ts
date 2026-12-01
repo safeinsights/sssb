@@ -194,6 +194,17 @@ describe('isSenderAuthenticated: a passing DKIM signature by the From domain its
         expect(isSenderAuthenticated(from, dkimPass === null ? null : { dkimPass })).toBe(expected)
     })
 
+    it('reads a long run of tabs and spaces in linear time', () => {
+        const started = performance.now()
+        expect(isSenderAuthenticated(`${'\t'.repeat(100_000)}x ada@example.test`, { dkimPass: ['example.test'] })).toBe(
+            false,
+        )
+        expect(isSenderAuthenticated(`  ada@example.test${' \t'.repeat(50_000)}`, { dkimPass: ['example.test'] })).toBe(
+            true,
+        )
+        expect(performance.now() - started).toBeLessThan(1000)
+    })
+
     it("the simulated world's verdict is signed by the From domain, and by nothing for a malformed From", () => {
         expect(simulatedSenderVerdict('"Ada" <Ada@Example.Test>')).toEqual({ dkimPass: ['example.test'] })
         expect(simulatedSenderVerdict('not an address')).toEqual({ dkimPass: [] })

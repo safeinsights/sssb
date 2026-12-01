@@ -167,8 +167,17 @@ export function isSenderAuthenticated(from: string, verdict: SenderVerdict | nul
  * tests' cases of these; only removing both lets them through.) The display-name rule and the closing `>` do the same
  * for decoy text that puts another `<…>` where one reader looks and the other does not.
  */
+/** `text` without leading and trailing spaces and tabs, in one linear pass each way (a regex anchored at the end is not). */
+function trimSpacesAndTabs(text: string): string {
+    let start = 0
+    let end = text.length
+    while (start < end && (text[start] === ' ' || text[start] === '\t')) start++
+    while (end > start && (text[end - 1] === ' ' || text[end - 1] === '\t')) end--
+    return text.slice(start, end)
+}
+
 function plainFromAddress(from: string): string {
-    const value = from.replace(/^[ \t]+|[ \t]+$/g, '')
+    const value = trimSpacesAndTabs(from)
     const open = value.lastIndexOf('<')
     const spec = open < 0 ? value : value.endsWith('>') ? value.slice(open + 1, -1) : ''
     if (!/^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~.]+@[A-Za-z0-9.-]+$/.test(spec)) return ''
