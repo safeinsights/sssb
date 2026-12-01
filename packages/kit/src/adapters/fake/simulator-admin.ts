@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { presets } from '@sssb/app-config/presets'
 import { isReservedWorldStartName, WORLD_START_NAME_PATTERN } from '../../core/presets'
@@ -7,6 +7,7 @@ import { ForbiddenError, NotFoundError } from '../../ports/errors'
 import { writeFileAtomicSync, writeJsonAtomicSync } from './atomic-write'
 import { dataDir } from './data-dir'
 import { closeFakeDb } from './db'
+import { ERASURE_LOG_KEY_FILE } from './erasure-log-key'
 
 /**
  * Snapshots: world reset + named snapshots (simulated-mode-only, NOT a port). Every fake adapter already
@@ -27,6 +28,30 @@ import { closeFakeDb } from './db'
 
 const LIVE_DIRS = ['auth', 'emails', 'llm-requests', 'analytics', 'pglite', 'storage', 'simulator', 'webhooks', 'sms']
 const DEV_SECRET_FILE = 'dev-secret'
+/** The files of `auth` that outlive a reset and a restore: the sessions' signing secret and the erasure log's key. */
+const KEPT_AUTH_FILES = [DEV_SECRET_FILE, ERASURE_LOG_KEY_FILE]
+
+/**
+ * The erasure log, inside the fake store (`personal-data-log/` keys, ../../server-lib/erasure-log.ts). A deployment's
+ * log is in object storage, which a database restore does not touch, so a snapshot neither saves it nor restores it:
+ * a restore keeps the log as it is, and the tick's replay then erases again everyone the restored world brought back
+ * (safeinsights/sssb#101). A reset is a new world, not a restore, so it wipes the log with the rest of the store.
+ */
+const ERASURE_LOG_DIR = 'personal-data-log'
+
+function erasureLogPath(): string {
+    return path.join(liveDirPath('storage'), ERASURE_LOG_DIR)
+}
+
+/** Whether `file` is `dir` or inside it. */
+function within(dir: string, file: string): boolean {
+    return file === dir || file.startsWith(dir + path.sep)
+}
+
+/** Whether a path copied from the live store is the erasure log or inside it. */
+function inErasureLog(file: string): boolean {
+    return within(erasureLogPath(), file)
+}
 
 function root(): string {
     return dataDir()
@@ -57,27 +82,38 @@ function assertSavableSnapshotName(name: string): void {
     if (isReservedWorldStartName(name, presets)) throw new ForbiddenError(`reserved snapshot name: ${name}`)
 }
 
-function devSecretPath(): string {
-    return path.join(liveDirPath('auth'), DEV_SECRET_FILE)
-}
-
 /**
- * Wipes every LIVE_DIR except the seed people's session-signing secret — read it into memory
- * before the wipe and re-write it after, so sessions signed for seed people survive a reset or
- * restore. A session pointing at a wiped DYNAMIC person (Bob) simply fails to resolve to a user
- * on the next request (→ signin), which is the correct outcome, not a bug to route around.
+ * Wipes every LIVE_DIR except the seed people's session-signing secret and the erasure log's key — read them into
+ * memory before the wipe and re-write them after, so sessions signed for seed people survive a reset or restore, and so
+ * does the key the erasure log is matched with. A session pointing at a wiped DYNAMIC person (Bob) simply fails to
+ * resolve to a user on the next request (→ signin), which is the correct outcome, not a bug to route around. With
+ * `keepErasureLog` (a restore), the erasure log is moved aside and put back too.
  */
-function wipeLiveDirsPreservingDevSecret(): void {
-    const secretFile = devSecretPath()
-    const secret = existsSync(secretFile) ? readFileSync(secretFile, 'utf8') : null
+function wipeLiveDirsPreservingDevSecret(options: { keepErasureLog?: boolean } = {}): void {
+    const kept = KEPT_AUTH_FILES.flatMap((name) => {
+        const file = path.join(liveDirPath('auth'), name)
+        return existsSync(file) ? [{ file, body: readFileSync(file, 'utf8') }] : []
+    })
+    const aside = path.join(root(), `.${ERASURE_LOG_DIR}-kept`)
+    // A wipe that failed after setting the log aside left it there: it is the only copy of what it holds, so it goes
+    // back first, merged with any entry written since (which stands: an entry is never replaced).
+    if (existsSync(aside)) {
+        mkdirSync(erasureLogPath(), { recursive: true })
+        cpSync(aside, erasureLogPath(), { recursive: true, force: false })
+    }
+    rmSync(aside, { force: true, recursive: true })
+    const keepLog = options.keepErasureLog === true && existsSync(erasureLogPath())
+    if (keepLog) renameSync(erasureLogPath(), aside)
 
     for (const dir of LIVE_DIRS) {
         rmSync(liveDirPath(dir), { force: true, recursive: true })
     }
 
-    if (secret !== null) {
-        mkdirSync(liveDirPath('auth'), { recursive: true })
-        writeFileAtomicSync(devSecretPath(), secret, { mode: 0o600 })
+    if (kept.length > 0) mkdirSync(liveDirPath('auth'), { recursive: true })
+    for (const { file, body } of kept) writeFileAtomicSync(file, body, { mode: 0o600 })
+    if (keepLog) {
+        mkdirSync(liveDirPath('storage'), { recursive: true })
+        renameSync(aside, erasureLogPath())
     }
 }
 
@@ -170,7 +206,11 @@ export async function saveSnapshot(name: string): Promise<void> {
         for (const dir of LIVE_DIRS) {
             const src = liveDirPath(dir)
             if (existsSync(/*turbopackIgnore: true*/ src)) {
-                cpSync(src, path.join(/*turbopackIgnore: true*/ dest, dir), { recursive: true })
+                // Never the erasure log: object storage is not part of a database's backup.
+                cpSync(src, path.join(/*turbopackIgnore: true*/ dest, dir), {
+                    recursive: true,
+                    filter: (file) => !inErasureLog(file),
+                })
             }
         }
         const meta: SnapshotMeta = { at: new Date().toISOString() }
@@ -190,7 +230,8 @@ export async function deleteSnapshot(name: string): Promise<void> {
 }
 
 /** Restores a named snapshot: validates it exists, closes pglite, wipes LIVE_DIRS (preserving the
- *  dev-secret like reset does), then copies each saved directory back. */
+ *  dev-secret and the erasure log's key like reset does, and the erasure log itself, which a restore
+ *  of a database never touches), then copies each saved directory back. */
 export async function restoreSnapshot(name: string): Promise<void> {
     assertValidSnapshotName(name)
     return serialize(async () => {
@@ -198,10 +239,17 @@ export async function restoreSnapshot(name: string): Promise<void> {
         if (!existsSync(src)) throw new NotFoundError(`unknown snapshot: ${name}`)
 
         await closeFakeDb()
-        wipeLiveDirsPreservingDevSecret()
+        wipeLiveDirsPreservingDevSecret({ keepErasureLog: true })
         for (const dir of LIVE_DIRS) {
             const dirSrc = path.join(/*turbopackIgnore: true*/ src, dir)
-            if (existsSync(/*turbopackIgnore: true*/ dirSrc)) cpSync(dirSrc, liveDirPath(dir), { recursive: true })
+            if (existsSync(/*turbopackIgnore: true*/ dirSrc)) {
+                // A snapshot saved before the erasure log was kept out of snapshots may still hold one: the live log
+                // stands.
+                cpSync(dirSrc, liveDirPath(dir), {
+                    recursive: true,
+                    filter: (file) => dir !== 'storage' || !within(path.join(dirSrc, ERASURE_LOG_DIR), file),
+                })
+            }
         }
     })
 }

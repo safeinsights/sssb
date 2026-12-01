@@ -29,6 +29,7 @@ type FrameworkAuditAction =
     | 'personal-data.erasure-resumed'
     | 'personal-data.erased'
     | 'personal-data.erasure-cancelled'
+    | 'personal-data.erasure-replayed'
 
 /** The full audit-action union: framework verbs + the app's registered verbs. */
 type AuditAction = FrameworkAuditAction | AppAuditAction

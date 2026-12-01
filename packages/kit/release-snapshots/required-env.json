@@ -6,6 +6,7 @@
         "CLERK_SECRET_KEY",
         "DATABASE_URL",
         "EMAIL_FROM",
+        "ERASURE_LOG_KEY",
         "JOBS_CODEBUILD_PROJECT",
         "MAILGUN_API_KEY",
         "MAILGUN_DOMAIN",
@@ -22,6 +23,7 @@
         "DATABASE_NAME",
         "DATABASE_SECRET_ARN",
         "EMAIL_FROM",
+        "ERASURE_LOG_KEY",
         "JOBS_CODEBUILD_PROJECT",
         "MAILGUN_API_KEY",
         "MAILGUN_DOMAIN",
@@ -49,8 +51,9 @@
             "none": []
         },
         "STORAGE_PROVIDER": {
-            "s3": ["AWS_REGION", "STORAGE_BUCKET"],
+            "s3": ["AWS_REGION", "ERASURE_LOG_KEY", "STORAGE_BUCKET"],
             "s3-compatible": [
+                "ERASURE_LOG_KEY",
                 "STORAGE_ACCESS_KEY_ID",
                 "STORAGE_BUCKET",
                 "STORAGE_ENDPOINT",

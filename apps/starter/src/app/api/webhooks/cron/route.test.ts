@@ -17,6 +17,8 @@ vi.mock('@sssb/kit/adapters/index', async () => {
             },
         },
         isSimulated: true,
+        // No erasure log here: the tick's replay after a backup restore has its own tests in the kit.
+        erasureLog: null,
     }
 })
 
