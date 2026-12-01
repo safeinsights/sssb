@@ -1,4 +1,4 @@
-import type { AppPersonalData, PersonalDataHookContext } from '@sssb/kit/core/personal-data'
+import type { AppPersonalData, PersonalDataHookContext, PersonalDataHookOutcome } from '@sssb/kit/core/personal-data'
 
 /**
  * The desk's PERSONAL-DATA INVENTORY (the seam side of packages/kit/src/core/personal-data.ts, ADR-0016): every table
@@ -59,11 +59,18 @@ const UPLOAD_TARGET_LIFETIME_MS = 900 * 1000
  * Files before rows: a row deleted first would leave its file with no row to find it by, for good. A pending upload's
  * file is deleted on every pass; its row goes only once the upload target is past its lifetime. A younger one could
  * still be used to upload the file after this deletes it, so its row is kept (its uploader pseudonymised, like every
- * row of the person's) for the settle pass, 15 minutes later, to delete the file again and then the row. A storage
- * `none` app has no files, so then only the rows go, by the same rule. A confirmed attachment keeps its file, and its
- * uploader becomes the evidence pseudonym.
+ * row of the person's) for a later pass to delete the file again and then the row: on the settle pass the hook answers
+ * `pending` while it keeps such a row, so the erasure ends only once no upload of the person's can still land. A
+ * storage `none` app has no files, so then only the rows go, by the same rule. A confirmed attachment keeps its file,
+ * and its uploader becomes the evidence pseudonym.
  */
-async function eraseAttachments({ subject, db, storage, now }: PersonalDataHookContext): Promise<'done'> {
+async function eraseAttachments({
+    subject,
+    db,
+    storage,
+    now,
+    pass,
+}: PersonalDataHookContext): Promise<PersonalDataHookOutcome> {
     const { tenantId, userId, pseudonym } = subject
     // The person's, or kept by an earlier pass and since pseudonymised.
     const pending = await db.withTenant(tenantId, (trx) =>
@@ -75,11 +82,11 @@ async function eraseAttachments({ subject, db, storage, now }: PersonalDataHookC
             .where('status', '=', 'pending')
             .execute(),
     )
+    const lapsed = pending.filter(
+        (row) => new Date(row.created_at).getTime() <= now.getTime() - UPLOAD_TARGET_LIFETIME_MS,
+    )
     if (pending.length > 0) {
         if (storage) await storage.delete(pending.map((row) => row.storage_key))
-        const lapsed = pending.filter(
-            (row) => new Date(row.created_at).getTime() <= now.getTime() - UPLOAD_TARGET_LIFETIME_MS,
-        )
         if (lapsed.length > 0) {
             await db.withTenant(tenantId, (trx) =>
                 trx
@@ -103,5 +110,7 @@ async function eraseAttachments({ subject, db, storage, now }: PersonalDataHookC
             .where('uploaded_by_user_id', '=', userId)
             .execute(),
     )
-    return 'done'
+    // A kept row's target can still be used: the erasure is not done until it lapses (the first pass goes on to the
+    // account, and the settle pass comes back for it).
+    return pass === 'settle' && lapsed.length < pending.length ? 'pending' : 'done'
 }

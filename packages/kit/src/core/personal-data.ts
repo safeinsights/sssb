@@ -99,6 +99,12 @@ export interface PersonalDataHookContext {
     readonly storage: StoragePort | null
     /** The request's run time. */
     readonly now: Date
+    /**
+     * Which pass of the erasure this is: `first` (the precheck, and the erase hook until the account is deleted), or
+     * `settle`, the pass 15 minutes after it that ends the erasure. A hook that answers `pending` on the settle pass
+     * holds the erasure open until it can finish (something it waits for may still land in that time).
+     */
+    readonly pass: 'first' | 'settle'
 }
 
 /** `precheck`'s answer: go on, or not yet, with a short code (`^[a-z0-9._-]{1,64}$`) that is recorded on the request. */
@@ -137,7 +143,7 @@ export interface AppPersonalData<Tables = AppTables> {
     readonly precheck?: (context: PersonalDataHookContext) => Promise<PersonalDataPrecheck>
     /**
      * The app's own part (storage objects, outside tools, what `covers` names). Idempotent: every run calls it again,
-     * the settle pass too. `pending` leaves the request running, to be resumed later.
+     * the settle pass too. `pending` leaves the request where it is (running, or settling), to be resumed later.
      */
     readonly erase?: (context: PersonalDataHookContext) => Promise<PersonalDataHookOutcome>
     /** The app's own part of a copy (S4). */

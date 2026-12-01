@@ -120,6 +120,8 @@ async function insertErasure(holdUntil: Date, announced = true, subject = 'fixtu
             pseudonym: newErasureToken(),
             unlinked: newErasureToken(),
             requested_by: 'fixture-steward',
+            // Opened a day before its hold ends: past the grace in which a missing `-held` may still be on its way.
+            created_at: new Date(holdUntil.getTime() - 86_400_000).toISOString(),
             hold_until: holdUntil,
             next_run_at: holdUntil,
         })

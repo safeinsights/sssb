@@ -87,7 +87,7 @@ describe("the desk's erase hook (attachments)", () => {
         const colleagues = await attach('user-staying', 'pending')
         const { storage, deleted } = storageSpy()
 
-        expect(await personalData.erase!({ subject, db, storage, now: new Date() })).toBe('done')
+        expect(await personalData.erase!({ subject, db, storage, now: new Date(), pass: 'first' })).toBe('done')
 
         expect(deleted).toEqual([pending.key])
         expect(await row(pending.id)).toBeUndefined()
@@ -95,7 +95,7 @@ describe("the desk's erase hook (attachments)", () => {
         expect(await row(colleagues.id)).toEqual({ status: 'pending', uploaded_by_user_id: 'user-staying' })
 
         // Idempotent: the settle pass finds nothing left, and deletes no file.
-        expect(await personalData.erase!({ subject, db, storage, now: new Date() })).toBe('done')
+        expect(await personalData.erase!({ subject, db, storage, now: new Date(), pass: 'settle' })).toBe('done')
         expect(deleted).toEqual([pending.key])
     })
 
@@ -104,9 +104,9 @@ describe("the desk's erase hook (attachments)", () => {
         const { db, subject, attach, row } = await setUp()
         const pending = await attach(subject.userId, 'pending')
         const failing = { delete: () => Promise.reject(new Error('storage down')) } as unknown as StoragePort
-        await expect(personalData.erase!({ subject, db, storage: failing, now: new Date() })).rejects.toThrow(
-            'storage down',
-        )
+        await expect(
+            personalData.erase!({ subject, db, storage: failing, now: new Date(), pass: 'first' }),
+        ).rejects.toThrow('storage down')
         expect(await row(pending.id)).toEqual({ status: 'pending', uploaded_by_user_id: subject.userId })
     })
 
@@ -118,22 +118,42 @@ describe("the desk's erase hook (attachments)", () => {
         const young = await attach(subject.userId, 'pending', new Date(now.getTime() - 60_000))
         const { storage, deleted } = storageSpy()
 
-        expect(await personalData.erase!({ subject, db, storage, now })).toBe('done')
+        expect(await personalData.erase!({ subject, db, storage, now, pass: 'first' })).toBe('done')
         expect(deleted).toEqual([young.key])
         expect(await row(young.id)).toEqual({ status: 'pending', uploaded_by_user_id: subject.pseudonym })
 
         // The settle pass, 15 minutes later: the target has lapsed, so a file uploaded meanwhile goes, then the row.
         const settle = new Date(now.getTime() + 15 * 60_000)
-        expect(await personalData.erase!({ subject, db, storage, now: settle })).toBe('done')
+        expect(await personalData.erase!({ subject, db, storage, now: settle, pass: 'settle' })).toBe('done')
         expect(deleted).toEqual([young.key, young.key])
         expect(await row(young.id)).toBeUndefined()
+    })
+
+    test('on the settle pass, a pending upload still younger than its target holds the erasure open (pending) until it lapses', async () => {
+        const { personalData } = await import('./personal-data')
+        const { db, subject, attach, row } = await setUp()
+        const first = new Date()
+        const { storage, deleted } = storageSpy()
+        expect(await personalData.erase!({ subject, db, storage, now: first, pass: 'first' })).toBe('done')
+        // A target minted between the passes, its row written ten minutes after the first pass.
+        const late = await attach(subject.userId, 'pending', new Date(first.getTime() + 10 * 60_000))
+        const settle = new Date(first.getTime() + 15 * 60_000)
+        expect(await personalData.erase!({ subject, db, storage, now: settle, pass: 'settle' })).toBe('pending')
+        expect(deleted).toEqual([late.key])
+        expect(await row(late.id)).toEqual({ status: 'pending', uploaded_by_user_id: subject.pseudonym })
+
+        // Resumed once the target has lapsed: the file goes again, then the row, and the hook is done.
+        const resumed = new Date(first.getTime() + 26 * 60_000)
+        expect(await personalData.erase!({ subject, db, storage, now: resumed, pass: 'settle' })).toBe('done')
+        expect(deleted).toEqual([late.key, late.key])
+        expect(await row(late.id)).toBeUndefined()
     })
 
     test('an app without storage has no files: only the rows go', async () => {
         const { personalData } = await import('./personal-data')
         const { db, subject, attach, row } = await setUp()
         const pending = await attach(subject.userId, 'pending')
-        expect(await personalData.erase!({ subject, db, storage: null, now: new Date() })).toBe('done')
+        expect(await personalData.erase!({ subject, db, storage: null, now: new Date(), pass: 'first' })).toBe('done')
         expect(await row(pending.id)).toBeUndefined()
     })
 })

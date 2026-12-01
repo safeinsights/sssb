@@ -15,9 +15,11 @@ import type { StoragePort } from '../ports/storage'
 import {
     approveRequest,
     cancelRequest,
+    PERSONAL_DATA_ANNOUNCE_GRACE_MS,
     PERSONAL_DATA_SETTLE_MS,
     type PersonalDataActor,
     type PersonalDataDeps,
+    type PersonalDataRunDeps,
     pauseRequest,
     requestErasure,
     resumeRequest,
@@ -237,15 +239,24 @@ async function heldNotices(requestId: string) {
     return rows.filter((row) => (row.payload as { requestId?: string }).requestId === requestId)
 }
 
-const operatorRequest = (subjectUserId: string, inventory?: AppPersonalData, orgId = orgs['steward']!) =>
+const operatorRequest = (
+    subjectUserId: string,
+    inventory?: AppPersonalData,
+    orgId = orgs['steward']!,
+    now = T0,
+    actor: PersonalDataActor = OPERATOR,
+) =>
     requestErasure(deps(inventory), {
         tenantId: harbor,
         orgId,
-        actor: OPERATOR,
+        actor,
         by: 'operator',
         subjectUserId,
-        now: T0,
+        now,
     })
+
+/** Past the grace in which a converging call takes the request for one a concurrent call is still starting. */
+const PAST_GRACE = at(PERSONAL_DATA_ANNOUNCE_GRACE_MS + 1000)
 
 const reread = async (id: string): Promise<PersonalDataRequest> => (await getPersonalDataRequest(port, harbor, id))!
 
@@ -360,6 +371,27 @@ describe('requestErasure', () => {
         ])
         expect(await heldNotices(first.request.id)).toHaveLength(3)
     })
+    it('two operators starting the same erasure at once: one -requested, one -held, one notice per recipient', async () => {
+        const list = auth.auth.listMembers
+        // Each list takes a moment, so the second start converges while the first is still announcing the hold.
+        auth.auth.listMembers = async (orgSlug: string) => {
+            await new Promise((resolve) => setTimeout(resolve, 5))
+            return list(orgSlug)
+        }
+        const second = { userId: 'fixture-steward-2', credential: { kind: 'session' as const, id: null } }
+        const [a, b] = await Promise.all([
+            operatorRequest(person),
+            operatorRequest(person, undefined, undefined, T0, second),
+        ])
+        expect(b.request.id).toBe(a.request.id)
+        expect([a.created, b.created].sort()).toEqual([false, true])
+        expect((await auditRows(a.request.id)).map((row) => row.action)).toEqual([
+            'personal-data.erasure-requested',
+            'personal-data.erasure-held',
+        ])
+        const told = (await heldNotices(a.request.id)).map((row) => row.recipient_user_id).sort()
+        expect(told).toEqual(['fixture-desk', 'fixture-hand', 'fixture-lead'])
+    })
 })
 
 describe('notifications during the hold', () => {
@@ -394,19 +426,60 @@ describe('notifications during the hold', () => {
         expect(await recipients(quiet.request.id)).toEqual([])
     })
 
-    it("lists the teams' members at once, not one team after another", async () => {
-        const list = auth.auth.listMembers
+    it("lists the teams' members at most 4 at a time, each recipient named by the first of their orgs by slug", async () => {
+        const quay = await db
+            .insertInto('tenants')
+            .values({ slug: 'quay', name: 'Quay' })
+            .returning('id')
+            .executeTakeFirstOrThrow()
+        const slugs = Array.from({ length: 12 }, (_, i) => `quay-${String(i).padStart(2, '0')}`)
+        const quayOrgs: Record<string, string> = {}
+        for (const slug of slugs) {
+            const org = await db
+                .insertInto('organizations')
+                .values({ tenant_id: quay.id, slug, name: slug })
+                .returning('id')
+                .executeTakeFirstOrThrow()
+            quayOrgs[slug] = org.id
+        }
+        const gone = member('fixture-quay-gone', 'member')
+        // An admin of two of the person's teams: told once, by the first of them by slug.
+        const lead = member('fixture-quay-lead', 'admin')
         let open = 0
         let most = 0
-        auth.auth.listMembers = async (orgSlug: string) => {
-            open += 1
-            most = Math.max(most, open)
-            await new Promise((resolve) => setTimeout(resolve, 5))
-            open -= 1
-            return list(orgSlug)
+        const listed: string[] = []
+        const provider = {
+            ...auth.auth,
+            findAccount: async (tenantSlug: string, lookup: { id: string } | { email: string }) =>
+                tenantSlug === 'quay' && 'id' in lookup && lookup.id === gone.id
+                    ? { id: gone.id, name: null, emails: [gone.email] }
+                    : null,
+            listMembers: async (orgSlug: string) => {
+                open += 1
+                most = Math.max(most, open)
+                listed.push(orgSlug)
+                // The later the slug, the sooner its list comes back.
+                await new Promise((resolve) => setTimeout(resolve, 2 * (12 - slugs.indexOf(orgSlug))))
+                open -= 1
+                return orgSlug === 'quay-03' || orgSlug === 'quay-07' ? [gone, lead] : [gone]
+            },
         }
-        await operatorRequest(person)
-        expect(most).toBe(3)
+        const { request } = await requestErasure(
+            { ...deps(), auth: provider },
+            {
+                tenantId: quay.id,
+                orgId: quayOrgs['quay-00']!,
+                actor: OPERATOR,
+                by: 'operator',
+                subjectUserId: gone.id,
+                now: T0,
+            },
+        )
+        expect([...listed].sort()).toEqual(slugs)
+        expect(most).toBe(4)
+        expect((await heldNotices(request.id)).map((row) => [row.recipient_user_id, row.org_id])).toEqual([
+            ['fixture-quay-lead', quayOrgs['quay-03']],
+        ])
     })
 
     it('never tells the person about themselves', async () => {
@@ -447,6 +520,29 @@ describe('the moves', () => {
         await expect(approveRequest(deps(), input('00000000-0000-4000-8000-000000000000'))).rejects.toThrow(
             NotFoundError,
         )
+    })
+
+    it("an operator's start approves the person's pending request: held from now, announced, recorded as the operator", async () => {
+        const request = await selfRequest()
+        const { request: started, created } = await operatorRequest(person, undefined, undefined, at(DAY_MS))
+        expect(created).toBe(false)
+        expect(started.id).toBe(request.id)
+        expect(started.state).toBe('held')
+        expect(started.holdUntil).toBe(at(4 * DAY_MS).toISOString())
+        expect(started.nextRunAt).toBe(started.holdUntil)
+        expect((await auditRows(request.id)).map((row) => [row.action, row.actor_user_id, row.org_id])).toEqual([
+            ['personal-data.erasure-requested', request.pseudonym, orgs['annex']],
+            ['personal-data.erasure-held', 'fixture-steward', orgs['annex']],
+        ])
+        expect((await heldNotices(request.id)).map((row) => row.recipient_user_id).sort()).toEqual([
+            'fixture-desk',
+            'fixture-hand',
+            'fixture-lead',
+        ])
+        // Started: another operator's start converges on it and changes nothing.
+        const again = await operatorRequest(person, undefined, undefined, at(2 * DAY_MS))
+        expect(again.request).toEqual(started)
+        expect(await heldNotices(request.id)).toHaveLength(3)
     })
 
     it('pauses with a reason code, and resumes where it was: held with its hold kept, or requested', async () => {
@@ -690,6 +786,43 @@ describe('runPersonalDataRequest', () => {
             ['personal-data.erasure-held', request.pseudonym, orgs['annex']],
             ['personal-data.erased', request.pseudonym, orgs['annex']],
         ])
+    })
+
+    it('tells the hooks which pass they run in', async () => {
+        const seen: string[] = []
+        const inventory = withPolicy(
+            { holdDays: 0 },
+            {
+                precheck: async ({ pass }) => {
+                    seen.push(`precheck:${pass}`)
+                    return { ok: true }
+                },
+                erase: async ({ pass }) => {
+                    seen.push(`erase:${pass}`)
+                    return 'done'
+                },
+            },
+        )
+        const { request } = await operatorRequest(person, inventory)
+        expect((await runPersonalDataRequest(port, harbor, request.id, deps(inventory), T0)).outcome).toBe('settling')
+        expect(
+            (await runPersonalDataRequest(port, harbor, request.id, deps(inventory), at(PERSONAL_DATA_SETTLE_MS)))
+                .outcome,
+        ).toBe('done')
+        expect(seen).toEqual(['precheck:first', 'erase:first', 'erase:settle'])
+    })
+
+    it('refuses a run whose caller leaves out storage, before anything is erased', async () => {
+        const { request } = await operatorRequest(person, zero)
+        const { auth: provider, inventory, notify } = deps(zero)
+        // @ts-expect-error `storage` is required: null says the app declared storage `none`.
+        const forgot: PersonalDataRunDeps = { auth: provider, inventory, notify }
+        expect(await runPersonalDataRequest(port, harbor, request.id, forgot, T0)).toMatchObject({
+            outcome: 'failed',
+            code: 'storage',
+        })
+        expect(await dockets(person)).toHaveLength(1)
+        expect(auth.calls.filter((call) => call !== 'find')).toEqual([])
     })
 
     it('blocks while the precheck says not yet, retries after the backoff, and goes on once it passes', async () => {
@@ -967,12 +1100,12 @@ describe('the start of an erasure is announced and recorded', () => {
     it('an audit write that fails on -requested: the retry converges and records both events, and the notices go out', async () => {
         auditFault.failAt.add(1)
         await expect(operatorRequest(person)).rejects.toThrow('connection reset')
-        const retry = await operatorRequest(person)
+        const retry = await operatorRequest(person, undefined, undefined, PAST_GRACE)
         expect(retry.created).toBe(false)
         expect(await actions(retry.request.id)).toEqual(REQUESTED_HELD)
         expect(await heldNotices(retry.request.id)).toHaveLength(3)
         // A third ask finds both events and changes nothing.
-        await operatorRequest(person)
+        await operatorRequest(person, undefined, undefined, PAST_GRACE)
         expect(await actions(retry.request.id)).toEqual(REQUESTED_HELD)
         expect(await heldNotices(retry.request.id)).toHaveLength(3)
     })
@@ -980,7 +1113,12 @@ describe('the start of an erasure is announced and recorded', () => {
     it('an audit write that fails on -held: the retry announces again (told twice, accepted) and records it once', async () => {
         auditFault.failAt.add(2)
         await expect(operatorRequest(person)).rejects.toThrow('connection reset')
-        const retry = await operatorRequest(person)
+        // Within the grace, a converging call cannot tell a failed start from one still in flight: it changes nothing.
+        const early = await operatorRequest(person, undefined, undefined, at(PERSONAL_DATA_ANNOUNCE_GRACE_MS))
+        expect(early.created).toBe(false)
+        expect(await actions(early.request.id)).toEqual(['personal-data.erasure-requested'])
+        expect(await heldNotices(early.request.id)).toHaveLength(3)
+        const retry = await operatorRequest(person, undefined, undefined, PAST_GRACE)
         expect(await actions(retry.request.id)).toEqual(REQUESTED_HELD)
         expect(await heldNotices(retry.request.id)).toHaveLength(6)
     })
@@ -994,7 +1132,7 @@ describe('the start of an erasure is announced and recorded', () => {
             .where('subject_user_id', '=', person)
             .execute()
         expect(await actions(open!.id)).toEqual(['personal-data.erasure-requested'])
-        const retry = await operatorRequest(person)
+        const retry = await operatorRequest(person, undefined, undefined, PAST_GRACE)
         expect(await actions(retry.request.id)).toEqual(REQUESTED_HELD)
         expect(await heldNotices(retry.request.id)).toHaveLength(3)
     })
@@ -1011,8 +1149,9 @@ describe('the start of an erasure is announced and recorded', () => {
                 now: T0,
             }),
         ).rejects.toThrow('connection reset')
-        const { request, created } = await operatorRequest(person)
+        const { request, created } = await operatorRequest(person, undefined, undefined, PAST_GRACE)
         expect(created).toBe(false)
+        // The operator's start also approves it (`-held`, as the operator), in the org the -requested event names.
         expect(await auditRows(request.id)).toEqual([
             {
                 action: 'personal-data.erasure-requested',
@@ -1020,6 +1159,13 @@ describe('the start of an erasure is announced and recorded', () => {
                 org_id: orgs['steward'],
                 credential_kind: null,
                 detail: { by: 'self' },
+            },
+            {
+                action: 'personal-data.erasure-held',
+                actor_user_id: 'fixture-steward',
+                org_id: orgs['steward'],
+                credential_kind: 'session',
+                detail: null,
             },
         ])
     })
@@ -1098,6 +1244,27 @@ describe('the start of an erasure is announced and recorded', () => {
         expect((await runPersonalDataRequest(port, harbor, id, deps(), at(5 * DAY_MS))).outcome).toBe('skipped')
         expect(await dockets(person)).toHaveLength(1)
         expect((await runPersonalDataRequest(port, harbor, id, deps(), at(6 * DAY_MS))).outcome).toBe('settling')
+    })
+
+    it('a run inside the grace does not announce a hold whose start may still be in flight, and leaves it due', async () => {
+        const zero = withPolicy({ holdDays: 0 })
+        auditFault.failAt.add(2)
+        await expect(operatorRequest(person, zero)).rejects.toThrow('connection reset')
+        const [open] = await db
+            .selectFrom('personal_data_requests')
+            .select('id')
+            .where('subject_user_id', '=', person)
+            .execute()
+        const id = open!.id
+        expect(await runPersonalDataRequest(port, harbor, id, deps(zero), at(30_000))).toEqual({
+            outcome: 'skipped',
+            state: 'held',
+        })
+        expect(await actions(id)).toEqual(['personal-data.erasure-requested'])
+        expect(await heldNotices(id)).toHaveLength(3)
+        expect((await reread(id)).nextRunAt).toBe(T0.toISOString())
+        expect(await runPersonalDataRequest(port, harbor, id, deps(zero), PAST_GRACE)).toEqual({ outcome: 'announced' })
+        expect(await actions(id)).toEqual(REQUESTED_HELD)
     })
 
     it("under notifyDuringHold 'none' the run's announcement sends nothing and still records -held", async () => {

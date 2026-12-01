@@ -251,9 +251,11 @@ export async function openPersonalDataRequest(
         requestedBy: string
         /** `requested` unless given; never a finished state. */
         state?: (typeof OPEN_PERSONAL_DATA_REQUEST_STATES)[number]
+        /** When it opened: the caller's clock (the request's own time), else the database's. */
+        createdAt?: Date | undefined
     } & PersonalDataRequestFields,
 ): Promise<{ request: PersonalDataRequest; created: boolean }> {
-    const { kind, subjectUserId, subjectEmails, requestedBy, state = 'requested', ...fields } = input
+    const { kind, subjectUserId, subjectEmails, requestedBy, state = 'requested', createdAt, ...fields } = input
     if (!(OPEN_PERSONAL_DATA_REQUEST_STATES as readonly string[]).includes(state)) {
         throw new Error(`SSSB personal data: a request cannot open as \`${state}\``)
     }
@@ -270,6 +272,7 @@ export async function openPersonalDataRequest(
                     subject_user_id: subjectUserId,
                     subject_emails: [...subjectEmails],
                     requested_by: requestedBy,
+                    ...(createdAt && { created_at: createdAt.toISOString() }),
                     ...columnsOf(fields),
                 })
                 .returningAll()
