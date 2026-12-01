@@ -4942,6 +4942,43 @@ describe('whose actor an authorize call is handed', () => {
                 "\nauthorize(u24, 'depot', 'delete', { type: 'Item', orgId: 'depot' })",
             expect: 'open',
         },
+        // Round 3: request input reached through a module-level function, class or require(), and two budgets.
+        {
+            name: "an app's helper handed what a module-level function reads of the headers",
+            prelude:
+                "import { headers } from 'next/headers'\nimport { currentUser } from '@/lib/session'\nfunction token() { return headers() }\n",
+            body: `const user = await currentUser(await token()); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed what a module-level class reads of the cookies",
+            prelude:
+                "import { cookies } from 'next/headers'\nimport { currentUser } from '@/lib/session'\nclass R { static c() { return cookies() } }\n",
+            body: `const user = await currentUser(await R.c()); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed next/headers loaded with require()",
+            prelude:
+                "import { currentUser } from '@/lib/session'\ndeclare const require: (m: string) => { headers(): unknown }\n",
+            body: `const user = await currentUser(await require('next/headers').headers()); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed a module-level function's result that reads nothing",
+            prelude: "import { currentUser } from '@/lib/session'\nfunction realm() { return 'desk' }\n",
+            body: `const user = await currentUser(realm()); ${DELETE_ITEM}`,
+            expect: 'authorized',
+        },
+        {
+            name: "an app's helper handed the end of a chain of 3000 locals (refused, no stack overflow)",
+            prelude: "import { currentUser } from '@/lib/session'\n",
+            body:
+                "const l0 = 'x'\n" +
+                Array.from({ length: 3000 }, (_, i) => `const l${i + 1} = l${i}`).join('\n') +
+                `\nconst user = await currentUser(l3000); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
         // Refused: anything a list, a promise or the request hands a callback, and a value built in place.
         {
             name: 'each element of a list from the request',
@@ -4982,6 +5019,23 @@ describe('whose actor an authorize call is handed', () => {
         )
         expect(facts.reachesAuthorize).toBe(true)
         expect(facts.actorRefusals).toEqual([expect.stringMatching(/handed to another function, which calls it/)])
+    })
+
+    it('walks a chain of same-file helpers handing each other their parameters swapped in bounded time', () => {
+        const depth = 20
+        const helpers = Array.from({ length: depth }, (_, i) =>
+            i === depth - 1
+                ? `function f${i}(x: never, y: never) { authorize(x, 'depot', 'delete', { type: 'Item', orgId: 'depot' }); return y }`
+                : `function f${i}(x: never, y: never) { f${i + 1}(x, y); f${i + 1}(y, x) }`,
+        ).join('\n')
+        const started = Date.now()
+        expectVerdicts(
+            verdicts({
+                'route.ts': `${KIT}${helpers}\nexport async function POST() { f0(await auth.requireUser(), null as never) }\n`,
+            }),
+            { POST: 'authorized' },
+        )
+        expect(Date.now() - started).toBeLessThan(3000)
     })
 
     it("refuses another wrapper's parameter, which may be the request", () => {

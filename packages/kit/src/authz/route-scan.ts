@@ -1680,6 +1680,8 @@ class Reach {
     /** How deep `actorRefusal` is, and how many steps the actor being judged has taken (ACTOR_DEPTH, ACTOR_STEPS). */
     private depth = 0
     private steps = 0
+    /** How deep `clientInput` is (ACTOR_DEPTH). */
+    private inputDepth = 0
     /** Functions of this file whose `return`s are being judged as an actor (`resolverRefusal`): their locals are in scope. */
     private readonly resolving = new Set<ts.Node>()
 
@@ -1709,7 +1711,9 @@ class Reach {
         const bindings = [...this.bound].map(([p, why]) => `${p.pos}:${why === undefined ? 1 : 0}`).join(',')
         const key = `${outcome.thrown}/${outcome.returned}/${outcome.runs}/${bindings}`
         const seen = this.invoked.get(fn) ?? new Set<string>()
-        if (seen.has(key)) return
+        // A function is walked under at most MAX_WALKS outcomes and bindings: past that, a call into it counts for
+        // nothing (fails closed), so helpers that hand each other their parameters swapped cannot walk 2^depth times.
+        if (seen.has(key) || seen.size >= MAX_WALKS) return
         seen.add(key)
         this.invoked.set(fn, seen)
         // Calling a generator runs none of its body; it only makes an iterator.
@@ -2298,6 +2302,17 @@ class Reach {
      * none: imports, module-level names and globals bring in nothing of the request.
      */
     private clientInput(node: ts.Node, seen: Set<ts.Node>): string | undefined {
+        // Past ACTOR_DEPTH nested bindings, the scan cannot follow it: taken for input, so the helper's result is refused.
+        if (this.inputDepth >= ACTOR_DEPTH) return 'a binding nested deeper than the scan follows'
+        this.inputDepth++
+        try {
+            return this.firstInput(node, seen)
+        } finally {
+            this.inputDepth--
+        }
+    }
+
+    private firstInput(node: ts.Node, seen: Set<ts.Node>): string | undefined {
         let found: string | undefined
         const visit = (n: ts.Node): void => {
             if (found !== undefined || ts.isTypeNode(n)) return
@@ -2317,6 +2332,16 @@ class Reach {
                     found = 'import(…)'
                     return
                 }
+            }
+            // `require(…)`, the global one: a module loaded where it is used, `next/headers` among them.
+            if (
+                ts.isCallExpression(n) &&
+                ts.isIdentifier(n.expression) &&
+                n.expression.text === 'require' &&
+                isGlobalDeclaration(declarationOf(this.src, n.expression))
+            ) {
+                found = 'require(…)'
+                return
             }
             if (ts.isIdentifier(n) && isReference(n) && this.suppliesInput(n, seen)) {
                 found = n.text
@@ -2350,6 +2375,11 @@ class Reach {
         if (owner !== undefined && !this.invoked.has(owner) && !this.resolving.has(owner)) return true
         if (seen.has(decl)) return false
         seen.add(decl)
+        // A function or class of the file reads what it names (`function who() { return body.id }`, a module-level
+        // `function token() { return headers() }`).
+        if (ts.isFunctionDeclaration(decl) || ts.isClassDeclaration(decl)) {
+            return reassigned || this.clientInput(decl, seen) !== undefined
+        }
         // Module scope: bound when the module loads, unless the file assigns it (another request may have) or binds
         // it to what reads the request (`const h = headers`).
         if (owner === undefined) {
@@ -2357,9 +2387,6 @@ class Reach {
             const variable = variableOf(decl)
             return variable?.initializer !== undefined && this.clientInput(variable.initializer, seen) !== undefined
         }
-        // A function or class of the handler's own reads what it closes over (`function who() { return body.id }`).
-        if (ts.isFunctionDeclaration(decl) || ts.isClassDeclaration(decl))
-            return this.clientInput(decl, seen) !== undefined
         const variable = variableOf(decl)
         if (variable === undefined) return true
         if (defaultsOf(decl).some((fallback) => this.clientInput(fallback, seen) !== undefined)) return true
@@ -2492,6 +2519,9 @@ const FIRST_ARGUMENT_BUILDERS: ReadonlySet<string> = new Set(['abilityActorFromU
 /** How deep, and how many steps in all, the scan follows one actor before it refuses it as out of its sight. */
 const ACTOR_DEPTH = 200
 const ACTOR_STEPS = 20_000
+
+/** How many outcome-and-binding combinations one function is walked under (`Reach.invoke`). */
+const MAX_WALKS = 64
 
 /** What the function `withServiceCaller` calls is handed of its caller: the machine it verified, and its identity. */
 const SERVICE_FIELDS: ReadonlySet<string> = new Set(['actor', 'identity'])
@@ -2672,6 +2702,15 @@ function isImportBinding(decl: ts.Declaration | undefined): boolean {
             ts.isImportClause(decl) ||
             ts.isNamespaceImport(decl) ||
             ts.isImportEqualsDeclaration(decl))
+    )
+}
+
+/** A global's declaration: none in reach, one in a declaration file (Node's types), or an ambient `declare`. */
+function isGlobalDeclaration(decl: ts.Declaration | undefined): boolean {
+    return (
+        decl === undefined ||
+        decl.getSourceFile().isDeclarationFile ||
+        (ts.getCombinedModifierFlags(decl) & ts.ModifierFlags.Ambient) !== 0
     )
 }
 
