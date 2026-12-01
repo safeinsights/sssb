@@ -13,5 +13,19 @@
         "presetBusySummary": "Una invitación pendiente, un expediente nuevo y trabajos retenidos.",
         "presetBusyLeadTitle": "Puerto ajetreado, como el jefe",
         "presetBusyLeadSummary": "El puerto ajetreado, con la sesión del jefe del depósito."
+    },
+    "personalDataSections": {
+        "dockets": {
+            "title": "Expedientes",
+            "description": "Los expedientes que creaste."
+        },
+        "docketStamps": {
+            "title": "Sellos de expediente",
+            "description": "Los sellos que pusiste en expedientes."
+        },
+        "docketWatches": {
+            "title": "Expedientes seguidos",
+            "description": "Los expedientes que sigues."
+        }
     }
 }

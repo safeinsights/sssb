@@ -133,6 +133,7 @@ beforeEach(() => {
         CLERK_AUTHORIZED_PARTIES: undefined,
         PUBLIC_ORIGIN: undefined,
         SSSB_EDGE: undefined,
+        PERSONAL_DATA_EXPORT_MAX_BYTES: undefined,
     })
 })
 
@@ -356,6 +357,16 @@ describe('the auth settings (AUTH_TENANCY, AUTH_ORG_SOURCE)', () => {
         stubEnv({ AWS_LAMBDA_FUNCTION_NAME: 'app-server' })
         expect(() => assertRealEnv()).not.toThrow()
         stubEnv({ PUBLIC_ORIGIN: undefined, SSSB_EDGE: undefined, AWS_LAMBDA_FUNCTION_NAME: undefined })
+        expect(() => assertRealEnv()).not.toThrow()
+    })
+
+    it('a malformed PERSONAL_DATA_EXPORT_MAX_BYTES fails the preflight, naming personal-data-export-size; it is optional', async () => {
+        const { assertRealEnv } = await import('./index')
+        stubEnv({ ...PG, PERSONAL_DATA_EXPORT_MAX_BYTES: '25MB' })
+        expect(() => assertRealEnv()).toThrow(/personal-data-export-size.*PERSONAL_DATA_EXPORT_MAX_BYTES "25MB"/s)
+        stubEnv({ PERSONAL_DATA_EXPORT_MAX_BYTES: '52428800' })
+        expect(() => assertRealEnv()).not.toThrow()
+        stubEnv({ PERSONAL_DATA_EXPORT_MAX_BYTES: undefined })
         expect(() => assertRealEnv()).not.toThrow()
     })
 })

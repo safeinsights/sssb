@@ -11,9 +11,9 @@ import { Kysely, sql } from 'kysely'
  * - `kind`: `erase` | `export`; `state`: the request's life (CHECKs below). A request is OPEN until it is `done`,
  *   `cancelled` or `expired`, and the partial unique index `personal_data_requests_open_idx` holds one open request per
  *   person and kind, which concurrent requests converge on (`@sssb/kit/db/personal-data`).
- * - `subject_user_id` and `subject_emails` name the person. The request helpers null them when an erase is done or an
- *   export has expired (`transitionPersonalDataRequest`), and `sssb_erase_person` on the person's other finished
- *   requests.
+ * - `subject_user_id` and `subject_emails` name the person. The request helpers null them when an erase is done, and
+ *   when an ended export's copies are confirmed gone (`transitionPersonalDataRequest`), and `sssb_erase_person` on the
+ *   person's other finished requests.
  * - `pseudonym` (the evidence pseudonym, findable again through the replay log) and `unlinked` (the random token nothing
  *   finds again) are what an erasure writes in the person's place. Each is unique in the tenant, and they differ, so
  *   two requests never share one; the helpers null `unlinked` in every finished state, so the row does not tie the
@@ -85,7 +85,7 @@ export async function up(db: Kysely<any>): Promise<void> {
         .addColumn('tenant_id', 'uuid', (col) => col.notNull().references('tenants.id'))
         .addColumn('kind', 'text', (col) => col.notNull())
         .addColumn('state', 'text', (col) => col.notNull().defaultTo('requested'))
-        // The person, by the identity provider's id and their addresses; NULLED once an erase is done or an export expired.
+        // The person, by the identity provider's id and their addresses; NULLED once an erase is done, or once an ended export's copies are confirmed gone.
         .addColumn('subject_user_id', 'text')
         .addColumn('subject_emails', sql`text[]`)
         // Set on an erase: the findable evidence pseudonym and the unlinked token, each `erased:<uuid>`.

@@ -1,5 +1,5 @@
 import type { DbPort } from '../ports/db'
-import { OPEN_PERSONAL_DATA_REQUEST_STATES, type PersonalDataRequestState } from './personal-data'
+import type { PersonalDataRequestState } from './personal-data'
 
 /**
  * The reads the personal-data request service needs beside `./personal-data.ts` (safeinsights/sssb#101): which tenant a
@@ -30,11 +30,11 @@ export async function tenantOrgs(db: DbPort, tenantId: string): Promise<{ id: st
     )
 }
 
-/** The states an erasure drops an export from: every open one, and `done` (its copy is still stored). */
-const DROPPABLE_EXPORT_STATES: readonly PersonalDataRequestState[] = [...OPEN_PERSONAL_DATA_REQUEST_STATES, 'done']
-
-/** The person's export requests that an erasure must drop: the open ones and the done ones, with their copies' keys. */
-export async function exportsToDrop(
+/**
+ * Every export request that still names the person, whatever its state, with its copy's key: an erasure deletes the
+ * copies of each, and drops the open and done ones.
+ */
+export async function exportsOfPerson(
     db: DbPort,
     tenantId: string,
     subjectUserId: string,
@@ -46,8 +46,8 @@ export async function exportsToDrop(
             .where('tenant_id', '=', tenantId)
             .where('kind', '=', 'export')
             .where('subject_user_id', '=', subjectUserId)
-            .where('state', 'in', DROPPABLE_EXPORT_STATES)
             .orderBy('created_at', 'asc')
+            .orderBy('id', 'asc')
             .execute(),
     )
     return rows.map((row) => ({

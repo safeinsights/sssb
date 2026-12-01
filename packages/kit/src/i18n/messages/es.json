@@ -371,6 +371,7 @@
         "kindOrgInvited": "Invitación al equipo enviada",
         "kindJobCompleted": "Trabajo finalizado",
         "kindPersonalDataErasureHeld": "Borrado programado",
+        "kindPersonalDataExportReady": "Copia de tus datos lista",
         "channelInApp": "En la app",
         "channelEmail": "Correo",
         "channelSms": "SMS",
@@ -392,6 +393,11 @@
         "bodyPersonalDataErasureHeld": "La cuenta {email} se borrará el {holdUntil}. Hasta entonces aún se puede pausar o cancelar.",
         "subjectPersonalDataErasureHeld": "Una cuenta se borrará el {holdUntil}",
         "smsPersonalDataErasureHeld": "{email} se borrará el {holdUntil}.",
+        "titlePersonalDataExportReady": "Tu copia de tus datos está lista",
+        "bodyPersonalDataExportReady": "Una copia de tus datos está lista para descargar hasta el {expiresAt}. Abre tu perfil para descargarla.",
+        "subjectPersonalDataExportReady": "Tu copia de tus datos está lista",
+        "smsPersonalDataExportReady": "Una copia de tus datos está lista para descargar desde tu perfil hasta el {expiresAt}.",
+        "actionPersonalDataExportReady": "Abrir tu perfil",
         "emailFooter": "Puedes gestionar las preferencias de notificación en tu perfil."
     },
     "agreements": {
@@ -403,5 +409,53 @@
         "acceptancesTitle": "Acuerdos que has aceptado",
         "acceptancesEmpty": "Aún no has aceptado ningún acuerdo.",
         "acceptanceMeta": "v{version} · aceptado {date}"
+    },
+    "personalData": {
+        "sections": {
+            "notifications": {
+                "title": "Notificaciones",
+                "description": "Las notificaciones que te envió la aplicación."
+            },
+            "notificationPreferences": {
+                "title": "Preferencias de notificación",
+                "description": "Cómo elegiste recibir cada tipo de aviso, donde lo cambiaste."
+            },
+            "agreements": {
+                "title": "Acuerdos",
+                "description": "Los términos que aceptaste, qué versión y cuándo."
+            },
+            "activity": {
+                "title": "Actividad",
+                "description": "Las acciones registradas que hiciste: qué hiciste, sobre qué tipo de cosa y cuándo."
+            },
+            "jobs": {
+                "title": "Trabajos",
+                "description": "Los trabajos que iniciaste y cómo terminó cada uno."
+            },
+            "schedules": {
+                "title": "Programaciones",
+                "description": "Los trabajos programados que configuraste."
+            },
+            "webhookEndpoints": {
+                "title": "Endpoints de webhook",
+                "description": "Las direcciones que registraste para recibir eventos, sin sus secretos de firma."
+            },
+            "inboundMail": {
+                "title": "Correo que enviaste",
+                "description": "El correo que enviaste a las direcciones de la aplicación."
+            }
+        },
+        "readme": {
+            "title": "Una copia de tus datos",
+            "intro": "Este archivo contiene una copia de los datos que la aplicación guarda sobre ti.",
+            "made": "Creada el {date} (UTC).",
+            "format": "Todos los archivos, salvo este, son JSON. Las horas están en UTC.",
+            "accountHeading": "Tu cuenta",
+            "account": "tu nombre y las direcciones de correo de tu cuenta.",
+            "sectionsHeading": "Qué contiene cada archivo",
+            "teams": "En cada archivo, un registro que pertenece a un equipo aparece bajo ese equipo.",
+            "filesHeading": "Archivos",
+            "files": "archivos que son tuyos."
+        }
     }
 }

@@ -1,4 +1,10 @@
-import type { AppPersonalData, PersonalDataHookContext, PersonalDataHookOutcome } from '@sssb/kit/core/personal-data'
+import type {
+    AppPersonalData,
+    PersonalDataExportContribution,
+    PersonalDataExportFile,
+    PersonalDataHookContext,
+    PersonalDataHookOutcome,
+} from '@sssb/kit/core/personal-data'
 
 /**
  * The desk's PERSONAL-DATA INVENTORY (the seam side of packages/kit/src/core/personal-data.ts, ADR-0016): every table
@@ -12,7 +18,8 @@ import type { AppPersonalData, PersonalDataHookContext, PersonalDataHookOutcome 
  *   eraser is needed.
  * - `attachments` are rows tied to stored files, so the `erase` hook covers them: the person's own unconfirmed
  *   (`pending`) uploads are theirs alone, and go, file and row; a confirmed one is the team's record and stays, its
- *   uploader pseudonymised. Migration 1005 grants `app_user` the DELETE that takes.
+ *   uploader pseudonymised. Migration 1005 grants `app_user` the DELETE that takes. The `export` hook puts the
+ *   person's uploads in their copy of their data: the rows in the `attachments` section, and each stored file.
  * - The policy: a person's own request waits for an operator's approval (work accounts), holds for seven days, and the
  *   person's team admins and the operators are told, so a team can pause it to take over the person's work first.
  *
@@ -43,6 +50,7 @@ export const personalData: AppPersonalData = {
     noPersonalData: [],
     covers: ['attachments'],
     erase: eraseAttachments,
+    export: exportAttachments,
 }
 
 /**
@@ -113,4 +121,68 @@ async function eraseAttachments({
     // A kept row's target can still be used: the erasure is not done until it lapses (the first pass goes on to the
     // account, and the settle pass comes back for it).
     return pass === 'settle' && lapsed.length < pending.length ? 'pending' : 'done'
+}
+
+/** A stored file's name as one path segment of the copy: no slash, backslash or control character, never `.` or `..`. */
+function segment(name: string): string {
+    // eslint-disable-next-line no-control-regex
+    const safe = name.replace(/[/\\\u0000-\u001f\u007f]/g, '_')
+    return safe === '' || safe === '.' || safe === '..' ? 'file' : safe
+}
+
+/**
+ * The person's attachments, for their copy of their data: every row they uploaded (pending or confirmed), its storage
+ * key left out, in the `attachments` section, and each one's stored file at `attachments/<id>/<filename>` (a file the
+ * storage no longer has is left out). Reads only. A storage `none` app has no files, so then only the rows.
+ */
+async function exportAttachments({
+    subject,
+    db,
+    storage,
+}: PersonalDataHookContext): Promise<PersonalDataExportContribution> {
+    const { tenantId, userId } = subject
+    const rows = await db.withTenant(tenantId, (trx) =>
+        trx
+            .selectFrom('attachments')
+            .select([
+                'id',
+                'org_id',
+                'kind',
+                'filename',
+                'content_type',
+                'size_bytes',
+                'status',
+                'created_at',
+                'storage_key',
+            ])
+            .where('tenant_id', '=', tenantId)
+            .where('uploaded_by_user_id', '=', userId)
+            .orderBy('created_at')
+            .orderBy('id')
+            .execute(),
+    )
+    const files: PersonalDataExportFile[] = []
+    if (storage) {
+        for (const row of rows) {
+            const object = await storage.get(row.storage_key)
+            if (object)
+                files.push({
+                    path: `attachments/${row.id}/${segment(row.filename)}`,
+                    contentType: row.content_type,
+                    body: object.body,
+                })
+        }
+    }
+    // The storage key stays out: it is the app's, not the person's.
+    const section = rows.map((row) => ({
+        id: row.id,
+        org_id: row.org_id,
+        kind: row.kind,
+        filename: row.filename,
+        content_type: row.content_type,
+        size_bytes: row.size_bytes,
+        status: row.status,
+        created_at: row.created_at,
+    }))
+    return { sections: { attachments: section }, files }
 }

@@ -143,6 +143,12 @@ export const llm: LlmPort = real?.llm ?? fakeLlm
 export const email: EmailPort = real?.email ?? fakeEmail
 export const analytics: AnalyticsPort = real?.analytics ?? fakeAnalytics
 export const jobs: JobsPort = real?.jobs ?? fakeJobs
+/**
+ * The largest copy of a person's data the scheduled tick makes, in bytes: the real server's
+ * `PERSONAL_DATA_EXPORT_MAX_BYTES` (./real/personal-data-settings.ts), and undefined (the request service's default)
+ * where it is unset and in a simulated world.
+ */
+export const personalDataExportMaxBytes: number | undefined = real?.personalDataExportMaxBytes
 
 /**
  * The in-process job runner (real mode, `JOBS_RUNNER=in-process`), built here rather than by the real ports

@@ -5,7 +5,7 @@ import type { StoragePort } from '../ports/storage'
 
 /**
  * The personal-data inventory's contract (safeinsights/sssb#101, ADR-0016): what an app declares in its required seam
- * module `@sssb/app-config/personal-data`, and what the framework's erasure (and, later, export) reads from it. PURE
+ * module `@sssb/app-config/personal-data`, and what the framework's erasure and export read from it. PURE
  * TypeScript: every import here is a type.
  *
  * One inventory drives both erasure and export, so the two can never drift apart, and it is required: a missing
@@ -42,14 +42,16 @@ export interface PersonalDataPolicy {
 export type ColumnOf<Tables, T extends keyof Tables> = keyof Tables[T] & string
 
 /**
- * What a table contributes to a person's copy of their data (S4 reads it). `section` names the section, labelled from
- * the app's catalog; `columns` is an explicit list, so a secret is never exported by accident. `null`: the table's rows
- * are erased but not exported, a deliberate choice.
+ * What a table contributes to a person's copy of their data. Required: a table that names a person goes into their
+ * copy. `section` names the section (`sections/<section>.json` in the copy, `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`), labelled
+ * from the app's catalog (`personalDataSections.<section>.title` and `.description`); entries, and the export hook's
+ * sections, that name one section are merged into it. `columns` is an explicit list, so a secret, a token's hash or a
+ * sealed value is never exported by accident: never list one.
  */
-export type PersonalDataExportPart<Tables, T extends keyof Tables> = {
+export type PersonalDataExportPart<Column extends string = string> = {
     readonly section: string
-    readonly columns: readonly ColumnOf<Tables, T>[]
-} | null
+    readonly columns: readonly Column[]
+}
 
 /**
  * One app table that names a person. `match`, `erase` and `rows` have the shape of `PersonEraserSpec`
@@ -65,7 +67,7 @@ export type PersonalDataTableEntry<Tables = AppTables> = {
               readonly erase: Readonly<Partial<Record<ColumnOf<Tables, T>, PersonEraseAction>>>
               readonly rows: 'keep'
               readonly eraser?: 'generated'
-              readonly export: PersonalDataExportPart<Tables, T>
+              readonly export: PersonalDataExportPart<ColumnOf<Tables, T>>
           }
         | {
               readonly table: T
@@ -73,7 +75,7 @@ export type PersonalDataTableEntry<Tables = AppTables> = {
               readonly erase?: undefined
               readonly rows: 'delete'
               readonly eraser?: 'generated'
-              readonly export: PersonalDataExportPart<Tables, T>
+              readonly export: PersonalDataExportPart<ColumnOf<Tables, T>>
           }
 }[keyof Tables & string]
 
@@ -116,14 +118,21 @@ export type PersonalDataPrecheck = { readonly ok: true } | { readonly ok: false;
 /** The erase hook's answer: its part is done, or it is not finished yet and the request is resumed later. */
 export type PersonalDataHookOutcome = 'done' | 'pending'
 
-/** A file the export hook adds to a person's copy (S4). */
+/**
+ * A file the export hook adds to a person's copy, stored at `files/<path>`. The path is relative: no `..`, `.` or empty
+ * segment, no leading `/`, no backslash or control character, and each path once, ignoring case.
+ */
 export interface PersonalDataExportFile {
     readonly path: string
     readonly contentType: string
     readonly body: Uint8Array
 }
 
-/** What the export hook adds (S4 implements the export; only the type is fixed here). */
+/**
+ * What the export hook adds to a person's copy: rows by section name (merged with the inventory's sections of that name;
+ * a row with an `org_id` naming one of the tenant's teams is filed under that team), and files. Plain JSON values in the
+ * rows (an instant as a `Date` or an ISO string; bytes become base64). Never a secret, a token's hash or a sealed value.
+ */
 export interface PersonalDataExportContribution {
     readonly sections?: Readonly<Record<string, readonly Readonly<Record<string, unknown>>[]>>
     readonly files?: readonly PersonalDataExportFile[]
@@ -149,7 +158,11 @@ export interface AppPersonalData<Tables = AppTables> {
      * the settle pass too. `pending` leaves the request where it is (running, or settling), to be resumed later.
      */
     readonly erase?: (context: PersonalDataHookContext) => Promise<PersonalDataHookOutcome>
-    /** The app's own part of a copy (S4). */
+    /**
+     * The app's own part of a person's copy of their data (stored objects, say). Must not write. It is handed the
+     * person's id and addresses; an export has no replacements, so `subject.pseudonym` and `subject.unlinked` are `''`,
+     * and `pass` is `first`.
+     */
     readonly export?: (context: PersonalDataHookContext) => Promise<PersonalDataExportContribution>
 }
 
@@ -159,3 +172,11 @@ export interface AppPersonalData<Tables = AppTables> {
  * `AppPersonalData`'s entry type is `never` (`sssb remove-items` leaves such an app).
  */
 export type AnyAppPersonalData = AppPersonalData<Readonly<Record<string, Readonly<Record<string, unknown>>>>>
+
+/**
+ * The page a person finds their copies on, for a locale (`/en/profile`): where the email that says a copy is ready links
+ * to, never the stored object. The app serves its "your data" section there.
+ */
+export function personalDataPagePath(locale: string): string {
+    return `/${locale}/profile`
+}

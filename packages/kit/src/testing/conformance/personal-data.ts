@@ -1,7 +1,12 @@
 import { Kysely, type QueryExecutorProvider, type RawBuilder, sql } from 'kysely'
 import { expect } from 'vitest'
 import { openPglite, PGliteDialect } from '../../adapters/fake/pglite-dialect'
-import type { AnyAppPersonalData, PersonEraseAction, PersonMatch } from '../../core/personal-data'
+import type {
+    AnyAppPersonalData,
+    PersonalDataExportContribution,
+    PersonEraseAction,
+    PersonMatch,
+} from '../../core/personal-data'
 import { family } from '../../db/family'
 import { familySuite } from '../../db/family-suite'
 import {
@@ -10,6 +15,7 @@ import {
     personEraserSql,
     type PersonEraserSpec,
 } from '../../db/person-eraser'
+import type { PersonalDataRequest } from '../../db/personal-data'
 import type { DB } from '../../db/schema'
 import type { Account, Membership } from '../../ports/auth'
 import type { DbPort } from '../../ports/db'
@@ -53,6 +59,15 @@ import type { CheckImpl } from './types'
  *   row deleted) or as the framework's eraser says (`sssb_erase_person`, migration 0023), and never lost another
  *   person's id or address that a changed column also held (a ticket created by one and assigned to the other loses
  *   only the erased person).
+ *
+ * EXPORT. Each seed person's copy of their data is made too, on a fresh copy of its own (an export leaves a request, its
+ * events and a stored copy behind, which an erasure would then expire, so the erasure tests never start from it):
+ * `requestExport` as an operator, the run until the export is `done`, and the stored zip read back (`exportOne`). The
+ * copy holds each inventory table's rows that name them in its entry's section, exactly those, with only its
+ * `export.columns`; for each `covers` table that names them, export hook output carrying one of those rows' ids, and
+ * for every `covers` table none carrying the id of a row that does not name them; no other seed person's identifiers
+ * in an inventory or hook section's row that does not name them (and none at all, anywhere, of another tenant's);
+ * `account.json`; and never the framework's name.
  */
 
 /** The operator the check erases as. Not a seed person: the service takes an already-authorized actor. */
@@ -60,6 +75,9 @@ const OPERATOR = 'sssb-conformance-operator'
 
 /** How many runs an erasure gets before the check gives up on it reaching `done`. */
 const MAX_RUNS = 12
+
+/** Where the app keeps its inventory, for the messages. */
+const HOME = 'src/app-config/personal-data.ts'
 
 const SELF_ERASE = ['immediate', 'request', 'none']
 const NOTIFY = ['team-admins', 'operators', 'none']
@@ -760,6 +778,386 @@ async function eraseOne(prepared: Prepared, person: SeedPerson): Promise<Erasure
     }
 }
 
+/** What the copy must never hold: the framework's name, in a file's name or its contents. */
+const FRAMEWORK_NAME = /sssb/i
+
+/** One section file of a copy: rows filed by team, and the rest (`personal-data-archive.ts`'s `sectionFile`). */
+interface SectionFile {
+    teams?: { rows?: unknown[] }[]
+    rows?: unknown[]
+}
+
+/** Every row a section file holds, its teams' and the rest. */
+function sectionRows(file: SectionFile): Record<string, unknown>[] {
+    return [...(file.teams ?? []).flatMap((team) => team.rows ?? []), ...(file.rows ?? [])].filter(
+        (row): row is Record<string, unknown> => typeof row === 'object' && row !== null && !Array.isArray(row),
+    )
+}
+
+/** Every row of `public.<table>`, every tenant's, its values as the driver reads them (as the export's reader does). */
+async function rowsOf(db: Kysely<DB>, table: string): Promise<Record<string, unknown>[]> {
+    const { rows } = await sql<Record<string, unknown>>`SELECT * FROM ${sql.id('public', table)}`.execute(db)
+    return rows
+}
+
+/**
+ * A value as the copy writes it (`personal-data-archive.ts`'s `plain`): an instant as an ISO-8601 string, bytes as
+ * base64, a bigint as its digits; and an object's keys in order, so two equal values compare equal as text.
+ */
+function plainValue(value: unknown): unknown {
+    if (value === null || value === undefined) return null
+    if (typeof value === 'bigint') return value.toString()
+    if (typeof value === 'number') return Number.isFinite(value) ? value : String(value)
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString()
+    if (value instanceof Uint8Array) return Buffer.from(value).toString('base64')
+    if (Array.isArray(value)) return value.map(plainValue)
+    if (typeof value === 'object') {
+        return Object.fromEntries(
+            Object.entries(value as Record<string, unknown>)
+                .filter(([, item]) => item !== undefined)
+                .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+                .map(([key, item]) => [key, plainValue(item)]),
+        )
+    }
+    return value
+}
+
+/** A row projected to `columns`, as text: what a multiset of rows is counted by. */
+const projected = (row: Record<string, unknown>, columns: readonly string[]): string =>
+    JSON.stringify(columns.map((column) => plainValue(row[column])))
+
+/** How many of each value `items` holds. */
+function tally(items: readonly string[]): Map<string, number> {
+    const counts = new Map<string, number>()
+    for (const item of items) counts.set(item, (counts.get(item) ?? 0) + 1)
+    return counts
+}
+
+/** What `a` holds more of than `b`, each as many times as the difference. */
+function surplus(a: Map<string, number>, b: Map<string, number>): string[] {
+    return [...a].flatMap(([item, count]) => Array<string>(Math.max(0, count - (b.get(item) ?? 0))).fill(item))
+}
+
+/** Whether a file's path holds `id` as one of its segments' words (`attachments/<id>/name.pdf`). */
+const pathHolds = (path: string, id: string): boolean => path.split(/[^A-Za-z0-9_-]+/).includes(id)
+
+/** Whether two column lists hold the same names, in any order. */
+const sameColumns = (a: readonly string[], b: readonly string[]): boolean =>
+    a.length === b.length && b.every((column) => a.includes(column))
+/** Whether a row's keys are exactly `columns`. */
+const sameKeys = (row: Record<string, unknown>, columns: readonly string[]): boolean =>
+    sameColumns(Object.keys(row), columns)
+
+const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
+/** `n rows name` / `1 row names`. */
+const rowsName = (count: number) => `${plural(count, 'row')} ${count === 1 ? 'names' : 'name'}`
+/** Runs for a message, a repeated outcome once with its count: `failed (export.read) ×12`. */
+function runsLine(runs: readonly string[]): string {
+    const groups: { run: string; count: number }[] = []
+    for (const run of runs) {
+        const last = groups.at(-1)
+        if (last?.run === run) last.count += 1
+        else groups.push({ run, count: 1 })
+    }
+    return groups.map(({ run, count }) => (count === 1 ? run : `${run} ×${count}`)).join(', ')
+}
+/** Ids for a message: the first few, and how many more. */
+const someIds = (ids: readonly string[]) =>
+    ids.length <= 5 ? ids.join(', ') : `${ids.slice(0, 5).join(', ')} and ${ids.length - 5} more`
+
+/**
+ * One seed person's copy of their data, made on a FRESH copy of the seeded database before anything is erased (the
+ * export leaves an export request, its events and a stored copy behind, which an erasure then expires; the erasure
+ * tests start from an untouched copy of their own). Returns every way the copy falls short:
+ *
+ * - each inventory table's rows that name the person (a `match` column naming them, as the executor decides it: an id
+ *   exactly, an address ignoring case, in their tenant) are in their entry's section, exactly those (matched by the
+ *   exported `id` where the entry exports one, else compared row by row, as a multiset, on `export.columns`), each with
+ *   the entry's `export.columns` as its only keys; no row of the table that does not name them is;
+ * - for each `covers` table holding their id or one of their addresses (the catalog scan), the export hook's output
+ *   carries an identifier of one of the rows that name them (a section row with that row's `id`, or a file whose path
+ *   holds it); for every `covers` table, it carries none of a row that does not; each of its sections and files is in
+ *   the zip;
+ * - no other seed person's id or address is anywhere in the copy if that person is of another tenant; of their own
+ *   tenant, none is in a row of an inventory or hook section that does not name them (their own rows may name a
+ *   colleague: an assignee, a reviewer);
+ * - `account.json` is there, and no file's name or contents names the framework.
+ */
+async function exportOne(prepared: Prepared, person: SeedPerson): Promise<string[]> {
+    const { requestExport, runPersonalDataRequest } = await import('../../server-lib/personal-data')
+    const { getPersonalDataRequest } = await import('../../db/personal-data')
+    const { FRAMEWORK_EXPORT_SECTIONS } = await import('../../db/personal-data-export')
+    const { strFromU8, unzipSync } = await import('fflate')
+    const tenant = prepared.tenants.get(person.tenantSlug)
+    if (!tenant || tenant.orgId === null)
+        return [`the seed put no tenant \`${person.tenantSlug}\` with an org in the database`]
+    const account: ErasedAccount = { id: person.id, emails: [person.email] }
+    const holds = personFinder(account)
+    const { client, db } = pglite(prepared.dump)
+    try {
+        // What names them, read before the export, as the owner (row-level security does not filter it).
+        const entries = prepared.inventory.tables
+            .map(entryOf)
+            .filter((entry) => prepared.appTables.includes(entry.spec.table))
+        const expected: { entry: Entry; ids: Set<string>; count: number; others: Set<string>; rows: string[] }[] = []
+        for (const entry of entries) {
+            const ids = new Set<string>()
+            const others = new Set<string>()
+            const rows: string[] = []
+            let count = 0
+            for (const row of await rowsOf(db, entry.spec.table)) {
+                const names =
+                    row['tenant_id'] === tenant.id &&
+                    Object.entries(entry.spec.match).some(([column, how]) => matchNames(row[column], how, account))
+                if (names) {
+                    count += 1
+                    rows.push(projected(row, entry.exportColumns ?? []))
+                }
+                if (row['id'] !== undefined && row['id'] !== null) (names ? ids : others).add(String(row['id']))
+            }
+            expected.push({ entry, ids, count, others, rows })
+        }
+        const text = await textColumns(db)
+        // Each covers table, whether it names them, and the ids of its rows that do and of those that do not.
+        const covered: { table: string; named: boolean; ids: Set<string>; others: Set<string> }[] = []
+        for (const table of prepared.inventory.covers) {
+            if (!prepared.appTables.includes(table)) continue
+            const columns = text.filter((column) => column.schema === 'public' && column.table === table)
+            const ids = new Set<string>()
+            const others = new Set<string>()
+            let named = false
+            for (const row of await rowsOf(db, table)) {
+                const names =
+                    (row['tenant_id'] === undefined || row['tenant_id'] === tenant.id) &&
+                    columns.some((column) => holds(asText(row[column.column])).length > 0)
+                named ||= names
+                if (row['id'] !== undefined && row['id'] !== null) (names ? ids : others).add(String(row['id']))
+            }
+            covered.push({ table, named, ids, others })
+        }
+
+        // The export, through the real service, as an operator; the hook's contribution seen on its way to the copy.
+        const port = portOver(db)
+        const store = new Map(prepared.stored)
+        // What the hook handed the run, if it ran.
+        const seen: { contribution: PersonalDataExportContribution | null } = { contribution: null }
+        const hook = prepared.inventory.export
+        const inventory: AnyAppPersonalData = {
+            ...prepared.inventory,
+            ...(hook && {
+                export: async (context) => {
+                    const made = await hook(context)
+                    seen.contribution = made
+                    return made
+                },
+            }),
+        }
+        const deps = {
+            auth: seedAuth(prepared.people),
+            storage: memoryStorage(store),
+            notify: null,
+            erasureLog: null,
+            inventory,
+        }
+        let now = new Date()
+        const runs: string[] = []
+        let current: PersonalDataRequest
+        try {
+            ;({ request: current } = await requestExport(
+                { ...deps, db: port },
+                {
+                    tenantId: tenant.id,
+                    orgId: tenant.orgId,
+                    actor: { userId: OPERATOR },
+                    by: 'operator',
+                    subjectUserId: person.id,
+                    now,
+                },
+            ))
+            for (let run = 0; run < MAX_RUNS && current.state !== 'done'; run += 1) {
+                now = new Date(
+                    Math.max(now.getTime(), current.nextRunAt === null ? 0 : Date.parse(current.nextRunAt)) + 1,
+                )
+                const outcome = await runPersonalDataRequest(port, tenant.id, current.id, deps, now)
+                runs.push('code' in outcome ? `${outcome.outcome} (${outcome.code})` : outcome.outcome)
+                const read = await getPersonalDataRequest(port, tenant.id, current.id)
+                if (!read) break
+                current = read
+            }
+        } catch (error) {
+            return [`the export failed: ${error instanceof Error ? error.message : String(error)}`]
+        }
+        const stored = current.artifactKey === null ? undefined : store.get(current.artifactKey)
+        if (current.state !== 'done' || !stored) {
+            return [
+                `the export ended ${current.state}${stored ? '' : ', with no stored copy'}` +
+                    (runs.length > 0 ? ` (runs: ${runsLine(runs)})` : ''),
+            ]
+        }
+
+        const files = unzipSync(stored.body)
+        const problems: string[] = []
+        const section = (name: string): Record<string, unknown>[] | null => {
+            const file = files[`sections/${name}.json`]
+            return file ? sectionRows(JSON.parse(strFromU8(file)) as SectionFile) : null
+        }
+        for (const { entry, ids, count, others } of expected) {
+            const { table } = entry.spec
+            const name = String(entry.exportSection)
+            const columns = entry.exportColumns ?? []
+            const where = `\`${table}\` → section \`${name}\``
+            const rows = section(name)
+            if (rows === null) {
+                if (count > 0)
+                    problems.push(`${where}: ${rowsName(count)} them, but the copy has no sections/${name}.json`)
+                continue
+            }
+            if (columns.includes('id')) {
+                const found = rows.filter((row) => ids.has(String(row['id'])))
+                const got = new Set(found.map((row) => String(row['id'])))
+                const missing = [...ids].filter((id) => !got.has(id))
+                if (missing.length > 0 || found.length !== ids.size) {
+                    problems.push(
+                        `${where}: ${rowsName(ids.size)} them, the section holds ${found.length}` +
+                            (missing.length > 0 ? ` (missing id ${someIds(missing)})` : ''),
+                    )
+                }
+                const strangers = rows.filter((row) => others.has(String(row['id'])))
+                if (strangers.length > 0) {
+                    problems.push(
+                        `${where}: the section holds ${plural(strangers.length, 'row')} of the table that ` +
+                            `${strangers.length === 1 ? 'does' : 'do'} not name them (id ${someIds(strangers.map((row) => String(row['id'])))})`,
+                    )
+                }
+                for (const row of found) {
+                    if (!sameKeys(row, columns)) {
+                        problems.push(
+                            `${where}: row ${String(row['id'])} has the keys ${Object.keys(row).join(', ')}, not export.columns ` +
+                                `(${columns.join(', ')})`,
+                        )
+                    }
+                }
+            } else {
+                // No id to match by: the rows shaped as this entry's (and any other entry's of the section and shape),
+                // compared value by value, as a multiset, with the rows that name them.
+                const shaped = tally(rows.filter((row) => sameKeys(row, columns)).map((row) => projected(row, columns)))
+                const owed = tally(
+                    expected
+                        .filter(
+                            (other) =>
+                                other.entry.exportSection === entry.exportSection &&
+                                sameColumns(other.entry.exportColumns ?? [], columns),
+                        )
+                        .flatMap((other) => other.rows),
+                )
+                const missing = surplus(owed, shaped)
+                const strange = surplus(shaped, owed)
+                if (missing.length > 0 || strange.length > 0) {
+                    problems.push(
+                        `${where}: the rows with export.columns (${columns.join(', ')}) as their keys are not the ` +
+                            `${rowsName(count)} them` +
+                            (missing.length > 0 ? `; missing ${someIds(missing)}` : '') +
+                            (strange.length > 0 ? `; not theirs ${someIds(strange)}` : ''),
+                    )
+                }
+            }
+        }
+        const made = seen.contribution
+        const hooked = Object.entries(made?.sections ?? {}).filter(([, rows]) => rows.length > 0)
+        const added = made?.files ?? []
+        const hookIds = new Set(
+            hooked.flatMap(([, rows]) =>
+                rows.flatMap((row) => (row['id'] === undefined || row['id'] === null ? [] : [String(row['id'])])),
+            ),
+        )
+        const carries = (id: string) => hookIds.has(id) || added.some((file) => pathHolds(file.path, id))
+        for (const { table, named, ids, others } of covered) {
+            // Whether or not the table names them: none of another person's rows.
+            const strange = [...others].filter(carries)
+            if (strange.length > 0) {
+                problems.push(
+                    `\`${table}\` (covers): the export hook put in their copy ${plural(strange.length, 'row')} ` +
+                        `that ${strange.length === 1 ? 'does' : 'do'} not name them (id ${someIds(strange)})`,
+                )
+            }
+            if (!named) continue
+            if (hooked.length === 0 && added.length === 0) {
+                problems.push(
+                    `\`${table}\` (covers) holds rows that name them, but ${hook ? 'the export hook added no section rows and no file to their copy' : 'the inventory has no export hook'}: ` +
+                        `${HOME}'s \`export\` must put in the copy what the erase hook takes care of`,
+                )
+                continue
+            }
+            if (ids.size > 0 && ![...ids].some(carries)) {
+                problems.push(
+                    `\`${table}\` (covers): ${rowsName(ids.size)} them (id ${someIds([...ids])}), but no section row or ` +
+                        "file path of the export hook's carries one of their ids",
+                )
+            }
+        }
+        for (const [name] of hooked) {
+            if (!files[`sections/${name}.json`])
+                problems.push(`the export hook's section \`${name}\` is not in the copy`)
+        }
+        for (const file of added) {
+            if (!files[`files/${file.path}`])
+                problems.push(`the export hook's file \`${file.path}\` is not in the copy`)
+        }
+
+        // Another seed person's identifiers: of another tenant, nowhere; of theirs, only in a row that names them.
+        const framework: readonly string[] = FRAMEWORK_EXPORT_SECTIONS
+        const ownSections = new Set(
+            [...entries.map((entry) => String(entry.exportSection)), ...hooked.map(([name]) => name)].filter(
+                (name) => !framework.includes(name),
+            ),
+        )
+        const namingIds = new Set([
+            ...expected.flatMap(({ ids }) => [...ids]),
+            ...covered.flatMap(({ ids }) => [...ids]),
+        ])
+        const namesThem = (row: Record<string, unknown>) =>
+            (row['id'] !== undefined && row['id'] !== null && namingIds.has(String(row['id']))) ||
+            holds(JSON.stringify(row)).length > 0
+        const texts = Object.entries(files).map(([name, body]) => ({ name, text: strFromU8(body, true) }))
+        for (const other of prepared.people) {
+            if (other.id === person.id) continue
+            const find = personFinder({ id: other.id, emails: [other.email] })
+            if (other.tenantSlug !== person.tenantSlug) {
+                for (const { name, text: body } of texts) {
+                    if (find(name).length > 0 || find(body).length > 0) {
+                        problems.push(`the copy's \`${name}\` holds another tenant's person (${other.id})`)
+                    }
+                }
+                continue
+            }
+            for (const name of ownSections) {
+                const strangers = (section(name) ?? []).filter(
+                    (row) => find(JSON.stringify(row)).length > 0 && !namesThem(row),
+                )
+                if (strangers.length > 0) {
+                    problems.push(
+                        `section \`${name}\`: ${plural(strangers.length, 'row')} ${strangers.length === 1 ? 'holds' : 'hold'} ` +
+                            `${other.id} and ${strangers.length === 1 ? 'does' : 'do'} not name them`,
+                    )
+                }
+            }
+        }
+
+        if (!files['account.json']) problems.push('the copy has no account.json')
+        for (const { name, text: body } of texts) {
+            if (FRAMEWORK_NAME.test(name) || FRAMEWORK_NAME.test(body)) {
+                problems.push(
+                    `the copy's \`${name}\` names the framework (${FRAMEWORK_NAME.source}): it is the person's, about the app`,
+                )
+            }
+        }
+        return problems
+    } finally {
+        await db.destroy()
+        await client.close()
+    }
+}
+
 /** Every problem `lines` holds, as one message, or none. */
 const listed = (heading: string, lines: readonly string[]) =>
     lines.length === 0
@@ -777,7 +1175,6 @@ export const personalDataCheck: CheckImpl = (() => {
             for (const person of world.people) results.push(await eraseOne(world, person))
             return results
         })())
-    const HOME = 'src/app-config/personal-data.ts'
     return {
         // A fresh database for each file that registers the check, even where one worker runs several.
         setup: () => {
@@ -791,6 +1188,7 @@ export const personalDataCheck: CheckImpl = (() => {
             'erasing each seed person through the request service, as an operator, ends done': 120_000,
             "after each erasure no text or json column of the person's tenant, and no stored object, holds their id or any of their addresses, and the files of their deleted rows are gone": 120_000,
             "each erasure leaves every other person's rows as they were, and changes the person's own only as the inventory and the framework say": 120_000,
+            "each seed person's copy holds exactly the app rows that name them, the hook's part for the tables it covers, and no other seed person's identifiers": 120_000,
         },
         tests: {
             "every table the app's migrations create is in exactly one of tables, noPersonalData and covers, and every name listed is an app table":
@@ -841,6 +1239,8 @@ export const personalDataCheck: CheckImpl = (() => {
             "each tables entry is a sound eraser spec over the table's own columns, matches the eraser its migration generated, and its export names real columns":
                 async () => {
                     const { inventory, columns, eraserProblems } = await ready()
+                    // The rule the export reads a section's name by (its file is named by it).
+                    const { EXPORT_SECTION } = await import('../../db/personal-data-inventory')
                     const problems: string[] = [...eraserProblems]
                     for (const entry of inventory.tables.map(entryOf)) {
                         const { spec } = entry
@@ -883,14 +1283,45 @@ export const personalDataCheck: CheckImpl = (() => {
                                 )
                             }
                         }
-                        if (entry.exportColumns !== null) {
-                            if (typeof entry.exportSection !== 'string' || entry.exportSection.trim() === '') {
-                                problems.push(`\`${spec.table}\`: export.section must name a section`)
+                        if (entry.exportColumns === null) {
+                            problems.push(
+                                `\`${spec.table}\`: \`export\` is required: a table that names a person goes into their copy`,
+                            )
+                        } else {
+                            if (typeof entry.exportSection !== 'string' || !EXPORT_SECTION.test(entry.exportSection)) {
+                                problems.push(
+                                    `\`${spec.table}\`: export.section must be a name (${EXPORT_SECTION.source}): it names the section's file`,
+                                )
+                            }
+                            if (entry.exportColumns.length === 0) {
+                                problems.push(`\`${spec.table}\`: export.columns names no column`)
                             }
                             for (const column of entry.exportColumns) {
                                 if (!own.has(column))
                                     problems.push(`\`${spec.table}\`: export names no column \`${column}\``)
                             }
+                        }
+                    }
+                    // Sections that differ only by case: two files on a disk that keeps case, one where it is ignored
+                    // (macOS's, Windows'), so the person unzips one section over the other.
+                    const { FRAMEWORK_EXPORT_SECTIONS } = await import('../../db/personal-data-export')
+                    const sections = new Map<string, { section: string; owner: string }>(
+                        FRAMEWORK_EXPORT_SECTIONS.map((section) => [
+                            section.toLowerCase(),
+                            { section, owner: "the framework's" },
+                        ]),
+                    )
+                    for (const entry of inventory.tables.map(entryOf)) {
+                        if (typeof entry.exportSection !== 'string') continue
+                        const owner = `\`${entry.spec.table}\`'s`
+                        const taken = sections.get(entry.exportSection.toLowerCase())
+                        if (taken && taken.section !== entry.exportSection) {
+                            problems.push(
+                                `\`${entry.spec.table}\`: export.section \`${entry.exportSection}\` and ${taken.owner} ` +
+                                    `\`${taken.section}\` differ only by case: name them alike, or apart`,
+                            )
+                        } else if (!taken) {
+                            sections.set(entry.exportSection.toLowerCase(), { section: entry.exportSection, owner })
                         }
                     }
                     expect(problems, listed(`the personal-data inventory's tables (${HOME})`, problems)).toEqual([])
@@ -955,6 +1386,15 @@ export const personalDataCheck: CheckImpl = (() => {
                         erasure.changes.map((change) => `erasing ${erasure.person}: ${change}`),
                     )
                     expect(problems, listed('rows an erasure changed that it should not have', problems)).toEqual([])
+                },
+            "each seed person's copy holds exactly the app rows that name them, the hook's part for the tables it covers, and no other seed person's identifiers":
+                async () => {
+                    const world = await ready()
+                    const problems: string[] = []
+                    for (const person of world.people) {
+                        for (const problem of await exportOne(world, person)) problems.push(`${person.id}: ${problem}`)
+                    }
+                    expect(problems, listed("copies of a person's data that fall short", problems)).toEqual([])
                 },
         },
     }

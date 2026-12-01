@@ -239,7 +239,8 @@ async function proveRequestTable({ db, appDb, dbPort, expect, alphaTenantId, dem
     })
     expect(reopened.created).toBe(true)
 
-    // An export keeps its subject while done (only they may download the copy) and forgets them once expired; any
+    // An export keeps its subject while done (only they may download the copy) and once expired (an erasure of the
+    // person must still find copies that may remain), and forgets them only where its final cleanup says so; any
     // finished request loses its unlinked token.
     const exportDone = await transitionPersonalDataRequest(dbPort, alphaTenantId, exportOpened.request.id, {
         from: 'running',
@@ -251,8 +252,15 @@ async function proveRequestTable({ db, appDb, dbPort, expect, alphaTenantId, dem
         from: 'done',
         to: 'expired',
     })
-    expect(JSON.stringify([exportExpired?.subjectUserId, exportExpired?.subjectEmails])).toBe('[null,null]')
+    expect(exportExpired?.subjectUserId).toBe(subject)
     expect(exportExpired?.completedAt).toBe(exportDone?.completedAt)
+    const exportForgotten = await transitionPersonalDataRequest(dbPort, alphaTenantId, exportOpened.request.id, {
+        from: 'expired',
+        to: 'expired',
+        forgetSubject: true,
+    })
+    expect(JSON.stringify([exportForgotten?.subjectUserId, exportForgotten?.subjectEmails])).toBe('[null,null]')
+    expect(exportForgotten?.completedAt).toBe(exportDone?.completedAt)
     const cancelled = await transitionPersonalDataRequest(dbPort, alphaTenantId, reopened.request.id, {
         from: 'requested',
         to: 'cancelled',

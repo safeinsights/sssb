@@ -1,5 +1,6 @@
 import { worldNow } from '../adapters/fake/clock'
-import { auth, db, erasureLog, isSimulated, jobs, storageInUse } from '../adapters/index'
+import { publicOrigin } from '../adapters/edge-headers'
+import { auth, db, erasureLog, isSimulated, jobs, personalDataExportMaxBytes, storageInUse } from '../adapters/index'
 import {
     DEFAULT_DRAIN_MAX_ITEMS,
     DELIVERIES_WINDOW_MS,
@@ -38,7 +39,8 @@ import { dispatchWebhook } from './webhook-dispatch'
  *
  * The same tick runs due personal-data erasures (safeinsights/sssb#101): a held one whose hold is over, a failed or
  * blocked one whose backoff has run out, and a settling one's settle pass (`runPersonalDataRequest`,
- * ./personal-data.ts).
+ * ./personal-data.ts); and due exports: a copy of a person's data to make (or to try again after a backoff), one whose
+ * 7 days are up to delete, a blocked one nobody asked for again in 7 days to cancel, and an ended one's cleanup run.
  *
  * Last, where an erasure log is kept (storage is not `none`), it replays the log after a backup restore
  * (`runErasureReplay`, ./personal-data-replay.ts): everyone the restore brought back gets an erasure due at once.
@@ -198,7 +200,8 @@ export async function runScheduledTick(
         clock,
         ...(options.random && { random: options.random }),
     })
-    // An erasure waits days in its hold, so it takes what the deliveries leave of its window (../db/drain-budget.ts).
+    // An erasure waits days in its hold, and an export one tick leaves a later tick runs, so this drain takes what the
+    // deliveries leave of its window (../db/drain-budget.ts).
     const personalData = await runDuePersonalDataRequests(
         db,
         now,
@@ -207,12 +210,15 @@ export async function runScheduledTick(
                 db,
                 tenantId,
                 requestId,
-                // The fan-out's dependencies are built only for a hold whose announcement never went out.
+                // The fan-out's dependencies are built only when a notice is to go out. An export's size bound and the
+                // origin its email links on are the server's (`PUBLIC_ORIGIN`: the tick has no request to read one from).
                 {
                     auth,
                     storage: storageInUse,
                     erasureLog,
                     notify: async () => (await import('./notify-deps')).makeNotifyDeps(),
+                    exportMaxBytes: personalDataExportMaxBytes,
+                    publicOrigin: () => publicOrigin(),
                 },
                 now,
             )

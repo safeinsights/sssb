@@ -226,9 +226,9 @@ interface PersonalDataRequestsTable {
     kind: string
     /** `requested` | `held` | `paused` | `running` | `settling` | `done` | `cancelled` | `blocked` | `expired` (CHECK). */
     state: Generated<string>
-    /** The identity provider's id of the person; NULL once an erase is done or an export has expired. */
+    /** The identity provider's id of the person; NULL once an erase is done, or an ended export's copies are gone. */
     subject_user_id: string | null
-    /** The person's addresses (`text[]`); NULL once an erase is done or an export has expired. */
+    /** The person's addresses (`text[]`); NULL once an erase is done, or an ended export's copies are gone. */
     subject_emails: string[] | null
     /** The findable evidence pseudonym, `erased:<uuid>`; set on an erase. */
     pseudonym: string | null

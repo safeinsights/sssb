@@ -35,6 +35,7 @@ vi.mock('../adapters/index', async () => {
         email: fakeEmail,
         storage: fakeStorage,
         storageInUse: fakeStorage,
+        personalDataExportMaxBytes: undefined,
         erasureLog: { storage: fakeStorage, key: async () => 'k'.repeat(48) },
         get isSimulated() {
             return state.simulated

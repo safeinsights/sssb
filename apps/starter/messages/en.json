@@ -18,5 +18,11 @@
         "addButton": "Add item",
         "readOnlyHint": "You have read-only access to items in this team.",
         "loadMore": "Show older items"
+    },
+    "personalDataSections": {
+        "items": {
+            "title": "Items",
+            "description": "The items you added."
+        }
     }
 }

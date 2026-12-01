@@ -36,9 +36,16 @@ export function isNotificationChannel(value: string): value is NotificationChann
  * - `personal-data.erasure-held` — a person's erasure is held before it runs (safeinsights/sssb#101); addressed, as
  *   the app's `notifyDuringHold` says, to the admins of each of the person's teams and the tenant's operators, or to
  *   the operators only. Its payload names the person by address only, which their erasure replaces.
+ * - `personal-data.export-ready` — a person's copy of their data is ready (safeinsights/sssb#101); addressed to that
+ *   person alone. Its email links to the page the person downloads it from (`personalDataPagePath`), never the copy.
  * App kinds register through the seam (src/app-config/notifications.ts).
  */
-export const FRAMEWORK_NOTIFICATION_KINDS = ['org.invited', 'job.completed', 'personal-data.erasure-held'] as const
+export const FRAMEWORK_NOTIFICATION_KINDS = [
+    'org.invited',
+    'job.completed',
+    'personal-data.erasure-held',
+    'personal-data.export-ready',
+] as const
 type FrameworkNotificationKind = (typeof FRAMEWORK_NOTIFICATION_KINDS)[number]
 
 /** The full kind union: framework base + the app's registered kinds. */
@@ -65,6 +72,8 @@ interface FrameworkNotificationPayloadMap {
      * `YYYY-MM-DD` (UTC).
      */
     'personal-data.erasure-held': { requestId: string; email: string; holdUntil: string }
+    /** `expiresAt`: the last day the copy can be downloaded, `YYYY-MM-DD` (UTC). */
+    'personal-data.export-ready': { requestId: string; expiresAt: string }
 }
 
 /** The composed payload map (framework + app), so NotificationPayload covers every registered kind. */
@@ -86,6 +95,11 @@ export interface NotificationCopy {
     smsKey: string
     subjectKey: string
     values: Record<string, string>
+    /**
+     * The label of the email's one link, for a kind whose email links somewhere (`personal-data.export-ready`); the
+     * producer passes the link's URL. Absent: the email has no link.
+     */
+    actionKey?: string
     /** Set by notificationCopy; absent from what the seam returns. Callers resolve `${namespace}.${key}`. */
     namespace?: string
 }
@@ -196,6 +210,17 @@ function copyKeys(kind: NotificationKind, payload: NotificationPayload): Notific
                 smsKey: 'smsPersonalDataErasureHeld',
                 subjectKey: 'subjectPersonalDataErasureHeld',
                 values: { email: p.email, holdUntil: p.holdUntil },
+            }
+        }
+        case 'personal-data.export-ready': {
+            const p = payload as FrameworkNotificationPayloadMap['personal-data.export-ready']
+            return {
+                titleKey: 'titlePersonalDataExportReady',
+                bodyKey: 'bodyPersonalDataExportReady',
+                smsKey: 'smsPersonalDataExportReady',
+                subjectKey: 'subjectPersonalDataExportReady',
+                actionKey: 'actionPersonalDataExportReady',
+                values: { expiresAt: p.expiresAt },
             }
         }
         default:

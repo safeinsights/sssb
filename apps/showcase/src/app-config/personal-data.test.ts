@@ -157,3 +157,45 @@ describe("the desk's erase hook (attachments)", () => {
         expect(await row(pending.id)).toBeUndefined()
     })
 })
+
+describe("the desk's export hook (attachments)", () => {
+    test("hands over the person's attachments, without their storage keys, and each stored file", async () => {
+        const { personalData } = await import('./personal-data')
+        const { db, subject, attach } = await setUp()
+        const ready = await attach(subject.userId, 'ready')
+        const pending = await attach(subject.userId, 'pending')
+        await attach('user-staying', 'ready')
+        const bodies = new Map([[ready.key, new TextEncoder().encode('the notes')]])
+        const storage = {
+            get: vi.fn(async (key: string) => {
+                const body = bodies.get(key)
+                return body ? { body, contentType: 'text/plain' } : null
+            }),
+        } as unknown as StoragePort
+        const exportSubject = { ...subject, pseudonym: '', unlinked: '' }
+
+        const made = await personalData.export!({ subject: exportSubject, db, storage, now: new Date(), pass: 'first' })
+
+        const rows = made.sections?.['attachments'] ?? []
+        expect(rows.map((row) => row['id']).sort()).toEqual([ready.id, pending.id].sort())
+        for (const row of rows) {
+            expect(Object.keys(row).sort()).toEqual(
+                ['content_type', 'created_at', 'filename', 'id', 'kind', 'org_id', 'size_bytes', 'status'].sort(),
+            )
+        }
+        // The pending upload's file never landed: only the stored one is handed over.
+        expect(made.files?.map((file) => file.path)).toEqual([`attachments/${ready.id}/notes.txt`])
+        expect(new TextDecoder().decode(made.files?.[0]?.body)).toBe('the notes')
+
+        // Storage `none`: the rows alone.
+        const bare = await personalData.export!({
+            subject: exportSubject,
+            db,
+            storage: null,
+            now: new Date(),
+            pass: 'first',
+        })
+        expect(bare.sections?.['attachments']).toHaveLength(2)
+        expect(bare.files).toEqual([])
+    })
+})

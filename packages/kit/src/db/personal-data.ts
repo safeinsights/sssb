@@ -120,9 +120,9 @@ export interface PersonalDataRequest {
     id: string
     kind: PersonalDataRequestKind
     state: PersonalDataRequestState
-    /** NULL once an erase is done or an export has expired. */
+    /** NULL once an erase is done, or an ended export's copies are confirmed gone. */
     subjectUserId: string | null
-    /** NULL once an erase is done or an export has expired. */
+    /** NULL once an erase is done, or an ended export's copies are confirmed gone. */
     subjectEmails: string[] | null
     pseudonym: string | null
     unlinked: string | null
@@ -317,8 +317,10 @@ export async function getPersonalDataRequest(
  *   replaced back to the person.
  * - An ERASE into `done` nulls the person's id and addresses, and its `requested_by`, where that is the person's own id,
  *   becomes the pseudonym: a done erase keeps the pseudonym and nothing that names the person.
- * - An EXPORT keeps its subject while `done` (only the subject may download the copy, so the row must say who they are)
- *   and loses it into `expired`.
+ * - An EXPORT keeps its subject in every state, `cancelled` and `expired` too: while `done` only the subject may download
+ *   the copy, and once ended the row must still say whose copies may remain, so an erasure of the person finds it. It
+ *   loses it only where the caller says so (`forgetSubject`): the export's final cleanup, once its copies are confirmed
+ *   gone.
  * - `sssb_erase_person` nulls the subject and the unlinked token on the person's other finished requests.
  */
 export async function transitionPersonalDataRequest(
@@ -332,6 +334,13 @@ export async function transitionPersonalDataRequest(
          * (`claimPersonalDataRequest`), so a run whose lease ran out and was claimed again by another writes nothing.
          */
         ifNextRunAt?: Date | null
+        /**
+         * Into `done`, `cancelled` or `expired`: when it finished, the caller's clock (the run's own time), else the
+         * database's. A `completed_at` already set is kept either way.
+         */
+        completedAt?: Date | undefined
+        /** Nulls the subject's id and addresses: an export's final cleanup, once its copies are confirmed gone. */
+        forgetSubject?: boolean | undefined
     },
 ): Promise<PersonalDataRequest | null> {
     const from = typeof move.from === 'string' ? [move.from] : [...move.from]
@@ -344,13 +353,36 @@ export async function transitionPersonalDataRequest(
                 ...columnsOf(move.fields ?? {}),
                 state: move.to,
                 updated_at: family.currentTime(),
-                ...(finished ? { completed_at: eb.fn.coalesce('completed_at', family.currentTime()) } : {}),
+                ...(finished
+                    ? {
+                          completed_at: eb.fn.coalesce(
+                              'completed_at',
+                              move.completedAt === undefined ? family.currentTime() : eb.val(move.completedAt),
+                          ),
+                      }
+                    : {}),
                 // Finished: the unlinked token goes. Kept beside the pseudonym, it would tie every value it replaced
                 // back to the person, and nothing runs for the request again.
                 ...(finished ? { unlinked: null } : {}),
-                // An erase forgets the person once done; an export once its copy has expired (while it is done, the
-                // person may download it, and only they may: the row must still say who they are).
-                ...(move.to === 'expired' ? { subject_user_id: null, subject_emails: null } : {}),
+                // An erase forgets the person once done. An export keeps them until its final cleanup says so
+                // (`forgetSubject`): while it is done the person may download it, and only they may; once ended, the row
+                // is how an erasure of the person finds copies that may remain.
+                ...(move.to === 'expired'
+                    ? {
+                          subject_user_id: eb
+                              .case()
+                              .when('kind', '=', 'export')
+                              .then(eb.ref('subject_user_id'))
+                              .else(null)
+                              .end(),
+                          subject_emails: eb
+                              .case()
+                              .when('kind', '=', 'export')
+                              .then(eb.ref('subject_emails'))
+                              .else(null)
+                              .end(),
+                      }
+                    : {}),
                 ...(move.to === 'done'
                     ? {
                           subject_user_id: eb
@@ -384,6 +416,7 @@ export async function transitionPersonalDataRequest(
                               .end(),
                       }
                     : {}),
+                ...(move.forgetSubject === true ? { subject_user_id: null, subject_emails: null } : {}),
             }))
             .where('id', '=', id)
             .where('state', 'in', from)
@@ -446,12 +479,22 @@ export async function claimPersonalDataRequest(
     db: DbPort,
     tenantId: string,
     id: string,
-    claim: { state: PersonalDataRequestState; now: Date; leaseUntil: Date },
+    claim: {
+        state: PersonalDataRequestState
+        now: Date
+        leaseUntil: Date
+        /** Counts the claim as an attempt (`attempts + 1`), in the same UPDATE: an export's run, which may never return. */
+        countAttempt?: boolean
+    },
 ): Promise<PersonalDataRequest | null> {
     const row = await db.withTenant(tenantId, (trx) =>
         trx
             .updateTable('personal_data_requests')
-            .set({ next_run_at: claim.leaseUntil, updated_at: family.currentTime() })
+            .set((eb) => ({
+                next_run_at: claim.leaseUntil,
+                updated_at: family.currentTime(),
+                ...(claim.countAttempt === true && { attempts: eb('attempts', '+', 1) }),
+            }))
             .where('id', '=', id)
             .where('state', '=', claim.state)
             .where((eb) => eb.or([eb('next_run_at', 'is', null), eb('next_run_at', '<=', claim.now)]))

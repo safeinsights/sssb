@@ -131,7 +131,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - An entry says which columns name the person (`match`: `id` or `email`), what each column of a kept row becomes
   (`erase`: `pseudonym`, which the operator can find again, for evidence; `unlinked`, a token nothing finds again;
   `blank`; `null`), whether the rows are kept or deleted (`rows`), and what goes into the person's copy of their data
-  (`export`: an explicit column list, or `null`). Keep records and cut the person out of them; delete only rows that
+  (`export`, required: a section and an explicit column list, never a secret). Keep records and cut the person out of them; delete only rows that
   are purely the person's own.
 - The framework carries the entries out as `app_user` inside `withTenant`, so `app_user` needs the UPDATE on every
   `erase` column, or the DELETE. A table that refuses those by design (append-only) gets an eraser that its migration
@@ -158,6 +158,21 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - To show a person a disputed agreement acceptance after their erasure, an operator's route (authorized with
   `manageAll`) passes the address they give to `findErasedPseudonyms` from `@sssb/kit/server-lib/personal-data`, with
   `erasureLog` from `@sssb/kit/adapters/index`; the acceptances kept under each pseudonym it returns are theirs.
+- A person's copy of their data is built from the same inventory: each entry's `export` columns of the rows that name
+  them, filed under its `section`, plus whatever the `export` hook returns (`sections`, and `files` under `files/`).
+  List columns, never `*`, and never a secret: a password or its hash, a token or its hash, an API key, a signing
+  secret, a sealed or encrypted value, or a URL that carries one. The hook follows the same rule for what it reads
+  from storage or another system. Give each section a title and a description in both catalogs under the app's
+  `personalDataSections` namespace (`personalDataSections.<section>.title`); the copy's `README.html` shows them in the
+  person's language where the deployment knows it, else in the default locale (a real deployment does not know it). A
+  copy is built only where the app uses storage.
+- A route asks for a copy with `requestExport` after `authorize(user, orgId, 'export', { type: 'User', ownerId })`,
+  `ownerId` being the person whose copy it is: `user.id` for the person's own (`by: 'self'`), anyone's for an operator
+  (`by: 'operator'`). It hands out a copy with `downloadExport` only after
+  `authorize(user, orgId, 'download', { type: 'PersonalDataRequest', ownerId: request.subjectUserId })`, `request` being
+  the export read with `getPersonalDataRequest` (`@sssb/kit/db/personal-data`); that admits the person alone, never an
+  operator. The service gives every other caller of `downloadExport` the same not-found answer. The scheduled tick
+  makes the copy, tells the person, and deletes it seven days later.
 - `expectPersonErased` (`@sssb/kit/testing`) asserts in the app's own tests that no text or json column of the tenant
   still holds a person's id or an address.
   The check's dynamic part erases each seed person and proves only what the seed holds: give the seed rows in a listed

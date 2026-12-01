@@ -25,6 +25,7 @@ import {
 } from './database-transport'
 import { noAnalytics } from './no-analytics'
 import { optionalPortsEnv, portChoice } from './optional-ports'
+import { exportMaxBytesSetting } from './personal-data-settings'
 import { assertEndpoint, parseForcePathStyle, parseUploadTarget } from './storage-settings'
 import { ERASURE_LOG_KEY_SECRET_ARN_ENV, erasureLogKeyProblem, realErasureLogKey } from './erasure-log-key'
 
@@ -40,6 +41,8 @@ interface RealPorts {
     email: EmailPort
     analytics: AnalyticsPort
     jobs: JobsPort
+    /** The largest copy of a person's data the tick makes (`PERSONAL_DATA_EXPORT_MAX_BYTES`); undefined: the default. */
+    personalDataExportMaxBytes: number | undefined
 }
 
 /**
@@ -147,6 +150,12 @@ export function assertRealEnv(): void {
         assertEdgeSettings(process.env)
     } catch (error) {
         throw new CutoverPendingError(['domains-and-certs'], (error as Error).message)
+    }
+    // The export's size bound, optional (./personal-data-settings.ts): a malformed one is refused here, at boot.
+    try {
+        exportMaxBytesSetting(process.env)
+    } catch (error) {
+        throw new CutoverPendingError(['personal-data-export-size'], (error as Error).message)
     }
 }
 
@@ -302,6 +311,7 @@ export async function createRealPorts(hooks: RealPortsHooks = {}): Promise<RealP
         email,
         jobs,
         analytics,
+        personalDataExportMaxBytes: exportMaxBytesSetting(env),
     }
 }
 
