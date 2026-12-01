@@ -14,15 +14,12 @@ import { withWebhookSecret } from '../respond'
  * Auth is the build's per-job completion token (the runner's `JOB_COMPLETION_TOKEN`), checked by withWebhookSecret
  * through `verifyJobCompletionCaller` before this handler runs, never the shared secret, which the cron route takes
  * and no build holds. The token names the one job its build was started for: a body naming any other job, in this
- * tenant or another, is refused with the same opaque 401 as a wrong token (safeinsights/sssb#329).
+ * tenant or another, or none, is refused there with the same opaque 401 as a wrong token (safeinsights/sssb#329).
  */
-export const POST = withWebhookSecret(async ({ request, caller }) => {
+export const POST = withWebhookSecret(async ({ request }) => {
     const invalid = () => Response.json({ error: 'invalid-payload' }, { status: 400 })
     const { jobId, tenantId, status, resultKey, error } = await readJsonObject(request)
     if (typeof jobId !== 'string' || typeof tenantId !== 'string') return invalid()
-    if (jobId !== caller.jobId || tenantId !== caller.tenantId) {
-        return Response.json({ error: 'unauthorized' }, { status: 401 })
-    }
     if (status !== 'completed' && status !== 'failed') return invalid()
     if (resultKey !== undefined && typeof resultKey !== 'string') return invalid()
     if (error !== undefined && typeof error !== 'string') return invalid()

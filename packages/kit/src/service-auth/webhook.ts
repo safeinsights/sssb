@@ -28,6 +28,13 @@ export interface WebhookSecretOptions {
      * Simulated mode ignores it and uses the per-checkout dev secret, as it does for the default.
      */
     secretEnv?: string
+    /**
+     * The route is a job-completion webhook (/api/webhooks/jobs, a CodeBuild build's final POST): the caller presents
+     * its job's completion token, not the shared secret, and the body must name that job
+     * (`verifyJobCompletionCaller`, safeinsights/sssb#329). The token is derived from `WEBHOOK_SECRET`, so it cannot be
+     * combined with `secretEnv`.
+     */
+    jobCompletion?: boolean
 }
 
 /** The env var a caller's options name, checked (./secret-env.ts). */
@@ -73,16 +80,28 @@ export function verifyWebhookCaller(request: Request, options?: WebhookSecretOpt
  * job it may report the end of (safeinsights/sssb#329). The credential, read as `verifyWebhookCaller` reads one, is the
  * per-job token the runner handed the build (./job-completion.ts), checked against a key derived from the shared
  * webhook secret: `WEBHOOK_SECRET` in real mode, the per-checkout dev secret in simulated mode. The shared secret
- * itself is no such token, so the cron route's credential is refused here. A missing, malformed or wrong token, or an
- * unset secret, throws the same opaque AuthRequiredError. The route then refuses a body naming any other job.
+ * itself is no such token, so the cron route's credential is refused here. The JSON body (read from a clone, so the
+ * handler still reads the request) must name exactly that job, as string `jobId` and `tenantId`: a body naming any
+ * other job, or none, is refused too. Each refusal (a missing, malformed or wrong token, an unset secret, a body that
+ * names another job or does not parse) throws the same opaque AuthRequiredError.
  */
-export function verifyJobCompletionCaller(request: Request): JobCompletionTarget {
+export async function verifyJobCompletionCaller(request: Request): Promise<JobCompletionTarget> {
     const credential = presentedCredential(request, WEBHOOK_SECRET_HEADER)
     if (!credential) throw new AuthRequiredError()
     const secret = expectedSecret(DEFAULT_WEBHOOK_SECRET_ENV)
     if (!secret) throw new AuthRequiredError()
     const target = readJobCompletionToken(secret, credential)
     if (!target) throw new AuthRequiredError()
+    let body: unknown
+    try {
+        body = await request.clone().json()
+    } catch {
+        throw new AuthRequiredError()
+    }
+    const named = (body ?? {}) as { jobId?: unknown; tenantId?: unknown }
+    if (typeof body !== 'object' || named.jobId !== target.jobId || named.tenantId !== target.tenantId) {
+        throw new AuthRequiredError()
+    }
     return target
 }
 
@@ -97,7 +116,9 @@ export function verifyJobCompletionCaller(request: Request): JobCompletionTarget
  * bare re-export of a handler that checks the secret somewhere out of the scan's sight. An app that wants port
  * errors mapped (a 409 for a lost state-machine race, say) wraps its own mapper inside, or uses its own guard
  * of the same name; this one deliberately maps nothing. `options.secretEnv` names the variable real mode reads the
- * secret from (WebhookSecretOptions), `WEBHOOK_SECRET` when absent.
+ * secret from (WebhookSecretOptions), `WEBHOOK_SECRET` when absent. `options.jobCompletion` makes it the
+ * job-completion webhook's guard instead: the caller presents its job's completion token, and the body must name that
+ * job (`verifyJobCompletionCaller`).
  */
 export function withWebhookSecret(
     handler: (request: Request) => Promise<Response>,
@@ -106,9 +127,16 @@ export function withWebhookSecret(
     // Checked here, when the route module loads, so a mistyped name fails at once and on every request, rather than
     // as a 401 that looks like a wrong secret.
     const secretOptions = { secretEnv: webhookSecretEnv(options) }
+    const jobCompletion = options?.jobCompletion === true
+    if (jobCompletion && options?.secretEnv !== undefined) {
+        throw new TypeError(
+            'withWebhookSecret: jobCompletion takes no secretEnv (its tokens derive from WEBHOOK_SECRET)',
+        )
+    }
     return async (request) => {
         try {
-            verifyWebhookCaller(request, secretOptions)
+            if (jobCompletion) await verifyJobCompletionCaller(request)
+            else verifyWebhookCaller(request, secretOptions)
         } catch (error) {
             if (error instanceof AuthRequiredError) return Response.json({ error: 'unauthorized' }, { status: 401 })
             throw error

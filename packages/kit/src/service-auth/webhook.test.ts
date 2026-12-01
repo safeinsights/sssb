@@ -99,54 +99,122 @@ describe('verifyWebhookCaller (real mode, env secret)', () => {
 
 describe('verifyJobCompletionCaller: a completion is bound to its job (safeinsights/sssb#329)', () => {
     const job = { tenantId: '00000000-0000-4000-8000-0000000000aa', jobId: '00000000-0000-4000-8000-0000000000bb' }
-    const via = (credential: string) =>
+    const via = (
+        credential: string,
+        body: unknown = { ...job, status: 'completed' },
+        header = 'x-sssb-webhook-secret',
+    ) =>
         new Request('http://localhost/api/webhooks/jobs', {
             method: 'POST',
-            headers: { 'x-sssb-webhook-secret': credential },
+            headers: { [header]: header === 'authorization' ? `Bearer ${credential}` : credential },
+            body: typeof body === 'string' ? body : JSON.stringify(body),
         })
+    const refused = (request: Request) => expect(verifyJobCompletionCaller(request)).rejects.toThrow(AuthRequiredError)
 
-    test('a token minted under the dev secret names its job (simulated mode)', () => {
-        expect(verifyJobCompletionCaller(via(jobCompletionToken(devWebhookSecret(), job)))).toEqual(job)
+    test('a token minted under the dev secret, with a body naming its job, names its job (simulated mode)', async () => {
+        await expect(verifyJobCompletionCaller(via(jobCompletionToken(devWebhookSecret(), job)))).resolves.toEqual(job)
     })
-    test('a token minted under WEBHOOK_SECRET names its job (real mode), in Authorization too', () => {
+    test('a token minted under WEBHOOK_SECRET names its job (real mode), in Authorization too', async () => {
         state.fake = false
         process.env['WEBHOOK_SECRET'] = 'real-secret'
         const token = jobCompletionToken('real-secret', job)
-        expect(verifyJobCompletionCaller(via(token))).toEqual(job)
-        const bearer = new Request('http://localhost/api/webhooks/jobs', {
-            method: 'POST',
-            headers: { authorization: `Bearer ${token}` },
-        })
-        expect(verifyJobCompletionCaller(bearer)).toEqual(job)
+        await expect(verifyJobCompletionCaller(via(token))).resolves.toEqual(job)
+        await expect(verifyJobCompletionCaller(via(token, undefined, 'authorization'))).resolves.toEqual(job)
     })
-    test('the shared secret itself, which the cron route takes, is refused', () => {
-        expect(() => verifyJobCompletionCaller(via(devWebhookSecret()))).toThrow(AuthRequiredError)
+    test('the handler can still read the body the check read', async () => {
+        const request = via(jobCompletionToken(devWebhookSecret(), job))
+        await verifyJobCompletionCaller(request)
+        expect(await request.json()).toEqual({ ...job, status: 'completed' })
+    })
+    test("a body naming another job of the token's tenant, a job of another tenant, or no job, is refused", async () => {
+        const token = jobCompletionToken(devWebhookSecret(), job)
+        await refused(via(token, { ...job, jobId: '00000000-0000-4000-8000-0000000000cc' }))
+        await refused(via(token, { ...job, tenantId: '00000000-0000-4000-8000-0000000000dd' }))
+        await refused(via(token, { tenantId: '00000000-0000-4000-8000-0000000000dd', jobId: job.jobId }))
+        await refused(via(token, { status: 'completed' }))
+        await refused(via(token, null))
+        await refused(via(token, [job.tenantId, job.jobId]))
+        await refused(via(token, '{'))
+    })
+    test('the shared secret itself, which the cron route takes, is refused', async () => {
+        await refused(via(devWebhookSecret()))
         state.fake = false
         process.env['WEBHOOK_SECRET'] = 'real-secret'
-        expect(() => verifyJobCompletionCaller(via('real-secret'))).toThrow(AuthRequiredError)
+        await refused(via('real-secret'))
     })
-    test('a token minted under another secret (a rotated one) is refused', () => {
-        expect(() => verifyJobCompletionCaller(via(jobCompletionToken('some-other-secret', job)))).toThrow(
-            AuthRequiredError,
-        )
+    test('a token minted under another secret (a rotated one) is refused', async () => {
+        await refused(via(jobCompletionToken('some-other-secret', job)))
     })
-    test("a token whose ids were swapped for another job's is refused", () => {
+    test("a token whose ids were swapped for another job's is refused, whatever the body names", async () => {
         const [, , mac] = jobCompletionToken(devWebhookSecret(), job).split('.')
-        const other = `${job.tenantId}.00000000-0000-4000-8000-0000000000cc.${mac}`
-        expect(() => verifyJobCompletionCaller(via(other))).toThrow(AuthRequiredError)
-        const otherTenant = `00000000-0000-4000-8000-0000000000dd.${job.jobId}.${mac}`
-        expect(() => verifyJobCompletionCaller(via(otherTenant))).toThrow(AuthRequiredError)
+        const otherJob = { tenantId: job.tenantId, jobId: '00000000-0000-4000-8000-0000000000cc' }
+        await refused(via(`${otherJob.tenantId}.${otherJob.jobId}.${mac}`, otherJob))
+        const otherTenant = { tenantId: '00000000-0000-4000-8000-0000000000dd', jobId: job.jobId }
+        await refused(via(`${otherTenant.tenantId}.${otherTenant.jobId}.${mac}`, otherTenant))
     })
-    test('a malformed or missing credential, or an unset secret in real mode, is refused', () => {
+    test('a MAC spelled other than canonically is refused, though it decodes to the same bytes', async () => {
         const token = jobCompletionToken(devWebhookSecret(), job)
-        for (const bad of ['', 'a.b', `${token}.x`, `${token}x`, `${token.slice(0, -1)}=`]) {
-            expect(() => verifyJobCompletionCaller(via(bad)), bad).toThrow(AuthRequiredError)
-        }
-        expect(() => verifyJobCompletionCaller(new Request('http://localhost/', { method: 'POST' }))).toThrow(
-            AuthRequiredError,
+        // A 32-byte MAC is 43 base64url characters; the last carries 2 unused bits, so flipping its lowest bit
+        // changes the spelling and not the decoded bytes.
+        const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+        const last = alphabet[alphabet.indexOf(token.at(-1)!) ^ 1]!
+        const respelled = `${token.slice(0, -1)}${last}`
+        expect(Buffer.from(respelled.split('.')[2]!, 'base64url')).toEqual(
+            Buffer.from(token.split('.')[2]!, 'base64url'),
         )
+        await refused(via(respelled))
+        // A stray character the decoder skips is another spelling too.
+        await refused(via(`${token.slice(0, -5)}!${token.slice(-5)}`))
+    })
+    test('a malformed or missing credential, or an unset secret in real mode, is refused', async () => {
+        const token = jobCompletionToken(devWebhookSecret(), job)
+        for (const bad of ['', 'a.b', `${token}.x`, `${token}x`, `${token.slice(0, -1)}=`]) await refused(via(bad))
+        await refused(new Request('http://localhost/', { method: 'POST', body: JSON.stringify(job) }))
         state.fake = false
-        expect(() => verifyJobCompletionCaller(via(jobCompletionToken('', job)))).toThrow(AuthRequiredError)
+        await refused(via(jobCompletionToken('', job)))
+    })
+})
+
+describe('withWebhookSecret({ jobCompletion: true }): the job-completion webhook guard', () => {
+    const job = { tenantId: '00000000-0000-4000-8000-0000000000aa', jobId: '00000000-0000-4000-8000-0000000000bb' }
+    const post = (credential: string, body: unknown) =>
+        new Request('http://localhost/api/webhooks/jobs', {
+            method: 'POST',
+            headers: { 'x-sssb-webhook-secret': credential },
+            body: JSON.stringify(body),
+        })
+
+    test("runs the handler for the build's own job, and answers anything else with the opaque 401", async () => {
+        const seen: unknown[] = []
+        const guarded = withWebhookSecret(
+            async (request) => {
+                seen.push(await request.json())
+                return Response.json({ ok: true })
+            },
+            { jobCompletion: true },
+        )
+        const token = jobCompletionToken(devWebhookSecret(), job)
+        expect((await guarded(post(token, job))).status).toBe(200)
+        expect(seen).toEqual([job])
+        for (const request of [
+            post(token, { ...job, jobId: '00000000-0000-4000-8000-0000000000cc' }),
+            post(token, { ...job, tenantId: '00000000-0000-4000-8000-0000000000dd' }),
+            post(devWebhookSecret(), job),
+        ]) {
+            const response = await guarded(request)
+            expect(response.status).toBe(401)
+            expect(await response.json()).toEqual({ error: 'unauthorized' })
+        }
+        expect(seen).toHaveLength(1)
+    })
+    test('without the option, a job token is not the shared secret (the cron route refuses it)', async () => {
+        const guarded = withWebhookSecret(async () => Response.json({ ok: true }))
+        expect((await guarded(post(jobCompletionToken(devWebhookSecret(), job), job))).status).toBe(401)
+    })
+    test('refuses secretEnv beside it when the route loads', () => {
+        expect(() =>
+            withWebhookSecret(async () => new Response(), { jobCompletion: true, secretEnv: 'PARTNER_HOOK_SECRET' }),
+        ).toThrow(TypeError)
     })
 })
 

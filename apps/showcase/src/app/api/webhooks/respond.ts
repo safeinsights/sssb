@@ -11,19 +11,19 @@ import { withPortErrors } from '../respond'
  *
  * The credential is the shared webhook secret (`verifyWebhookCaller`) unless the route names another check as
  * `verify`, whose result the handler gets as `caller`: the jobs webhook passes `verifyJobCompletionCaller`, so a
- * build's per-job token is checked here, and the handler learns which job it may report (safeinsights/sssb#329).
+ * build's per-job token, and that the body names its job, are checked here (safeinsights/sssb#329).
  *
  * Like /api/service/*, these routes ship in REAL builds; never add `export const runtime = 'edge'`
  * (node:crypto for the constant-time secret compare).
  */
 export function withWebhookSecret<P = Record<string, string>, C = void>(
     handler: (ctx: { request: Request; params: P; caller: C }) => Promise<Response>,
-    verify: (request: Request) => C = verifyWebhookCaller as (request: Request) => C,
+    verify: (request: Request) => C | Promise<C> = verifyWebhookCaller as (request: Request) => C,
 ): (request: Request, context: { params: Promise<P> }) => Promise<Response> {
     return async (request, context) => {
         let caller: C
         try {
-            caller = verify(request)
+            caller = await verify(request)
         } catch (error) {
             if (error instanceof AuthRequiredError) return Response.json({ error: 'unauthorized' }, { status: 401 })
             throw error

@@ -99,7 +99,8 @@ describe('POST /api/webhooks/jobs: a completion is bound to the job its build wa
 
 describe('POST /api/webhooks/jobs', () => {
     test('400 on a malformed payload', async () => {
-        expect((await post({ tenantId: 'e0000000-0000-4000-8000-000000000001', status: 'completed' })).status).toBe(400) // no jobId
+        // A body naming no job names none the token is for: refused before the handler, as any other job is.
+        expect((await post({ tenantId: 'e0000000-0000-4000-8000-000000000001', status: 'completed' })).status).toBe(401)
         expect(
             (
                 await post({
@@ -172,13 +173,13 @@ describe('POST /api/webhooks/jobs', () => {
 })
 
 describe('ids that cannot be rows, or a malformed body', () => {
-    test('a body that does not parse is a 400', async () => {
+    test('a body that does not parse names no job: the opaque 401', async () => {
         const request = new Request('http://localhost/api/webhooks/jobs', {
             method: 'POST',
             headers: { [WEBHOOK_SECRET_HEADER]: ownToken() },
             body: '{',
         })
-        expect((await POST(request, { params: Promise.resolve<Record<string, string>>({}) })).status).toBe(400)
+        expect((await POST(request, { params: Promise.resolve<Record<string, string>>({}) })).status).toBe(401)
     })
 
     test('a job id or tenant id that is not a uuid is the documented 404 for an unknown job, never a 500', async () => {
