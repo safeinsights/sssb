@@ -1016,12 +1016,15 @@ describe('runPersonalDataRequest', () => {
         const { request } = await operatorRequest(person, zero)
         await runPersonalDataRequest(port, harbor, request.id, deps(zero, storage), T0)
         expect(deleted).toEqual([[`exports/${person}.zip`]])
-        // Every object under each export's own prefix is looked for too.
-        expect([...listed].sort()).toEqual(
+        // Every object under each export's own prefix is looked for too, and each prefix listed again after the delete.
+        expect([...new Set(listed)].sort()).toEqual(
             [open!.id, finished!.id].map((id) => `personal-data/${harbor}/${id}/`).sort(),
         )
+        expect(listed).toHaveLength(4)
         expect(await reread(open!.id)).toMatchObject({ state: 'cancelled' })
-        expect(await reread(finished!.id)).toMatchObject({ state: 'expired', artifactKey: null, subjectUserId: null })
+        // The key is the export's cleanup's to clear; step 5 forgot the person on both.
+        expect(await reread(finished!.id)).toMatchObject({ state: 'expired', subjectUserId: null })
+        expect(await reread(open!.id)).toMatchObject({ subjectUserId: null })
     })
 
     it('ignores an export request, and a request that does not exist', async () => {

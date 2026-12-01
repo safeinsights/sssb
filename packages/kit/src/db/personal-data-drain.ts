@@ -26,7 +26,8 @@ const DUE_STATES: readonly PersonalDataRequestState[] = ['held', 'running', 'blo
 
 /**
  * The states the drain starts an export from: one to make; a done one whose copy is to be deleted; a blocked one nobody
- * asked for again in time, to be cancelled; and a cancelled or expired one whose copies a failed delete left behind.
+ * asked for again in time, to be cancelled; and a cancelled or expired one, due for its cleanup run until that has
+ * confirmed its copies gone.
  */
 const EXPORT_DUE_STATES: readonly PersonalDataRequestState[] = [
     'requested',
