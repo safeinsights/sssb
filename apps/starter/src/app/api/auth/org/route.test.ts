@@ -7,7 +7,13 @@ const h = vi.hoisted(() => ({ setActiveOrg: vi.fn(), requireUser: vi.fn() }))
 vi.mock('@sssb/kit/adapters/index', () => ({ auth: { setActiveOrg: h.setActiveOrg, requireUser: h.requireUser } }))
 
 function post(body: string): Promise<Response> {
-    return POST(new Request('http://localhost/api/auth/org', { method: 'POST', body }))
+    return POST(
+        new Request('http://localhost/api/auth/org', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body,
+        }),
+    )
 }
 
 beforeEach(() => {

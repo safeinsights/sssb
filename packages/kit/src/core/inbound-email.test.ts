@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
     formatInboundRecipient,
+    isSenderAuthenticated,
     normalizeEmailAddress,
     normalizeInboundBody,
     parseInboundRecipient,
+    simulatedSenderVerdict,
 } from './inbound-email'
 
 describe('normalizeEmailAddress', () => {
@@ -125,4 +127,86 @@ it('a long run of escaped quotes that never closes is read in linear time', () =
     expect(normalizeEmailAddress(hostile)).toBe('')
     expect(normalizeEmailAddress(`${'"'.repeat(200_001)} <ada@x.test>`)).toBe('ada@x.test')
     expect(performance.now() - started).toBeLessThan(1000)
+})
+
+describe('isSenderAuthenticated: a passing DKIM signature by the From domain itself', () => {
+    it.each([
+        ['the From domain itself', 'ada@example.test', ['example.test'], true],
+        ['a quoted display name', '"Keeper, Ada" <Ada@Example.Test>', ['example.test'], true],
+        ['a parent of the From domain', 'ada@mail.example.test', ['example.test'], false],
+        ['any one of several passing signatures', 'ada@example.test', ['esp.test', 'example.test'], true],
+        ['case and a trailing dot', 'ada@example.test', ['Example.Test.'], true],
+        ['no verdict', 'ada@example.test', null, false],
+        ['no passing signature', 'ada@example.test', [], false],
+        ['another domain', 'ada@example.test', ['forger.test'], false],
+        ['a look-alike suffix', 'ada@example.test', ['ample.test'], false],
+        ['a subdomain of the From domain', 'ada@example.test', ['mail.example.test'], false],
+        ['a bare top-level domain, even as the From domain', 'ada@test', ['test'], false],
+        ['an empty label, even in the From domain', 'ada@.test', ['.test'], false],
+        ['no From address', '', ['example.test'], false],
+        [
+            'a decoy address in a quoted phrase after the real one',
+            '<Kate@example.test> "<kate@example.test>"',
+            ['example.test'],
+            false,
+        ],
+        ['a decoy with no closing bracket', 'Kate <Kate@example.test> "<kate@example.test"', ['example.test'], false],
+        [
+            'a quoted decoy after a quoted local part',
+            '<vic"x"tim@example.test> "<victim@example.test>"',
+            ['example.test'],
+            false,
+        ],
+        ['a decoy inside the brackets', '<"<victim@example.test>"victim@example.test>', ['example.test'], false],
+        ['a decoy inside a quoted local part', '<vic"<victim@example.test>"tim@example.test>', ['example.test'], false],
+        ['a no-break space inside the brackets', '< victim@example.test>', ['example.test'], false],
+        ['a byte-order mark before a bare address', '﻿victim@example.test', ['example.test'], false],
+        ['a comment after the address', 'victim@example.test (Victim)', ['example.test'], false],
+        ['a second mailbox before the bracketed one', 'eve@example.test, <ada@example.test>', ['example.test'], false],
+        ['a bare mailbox as the display name', 'eve@example.test <ada@example.test>', ['example.test'], false],
+        ['a group before the bracketed one', 'g: eve@example.test;, <ada@example.test>', ['example.test'], false],
+        ['a comment hiding a quoted decoy', '(") <eve@example.test> (") <ada@example.test>', ['example.test'], false],
+        ['an unclosed quote in the display name', 'eve@example.test "<ada@example.test>', ['example.test'], false],
+        ['an encoded-word display name', '=?utf-8?q?Ada_K?= <ada@example.test>', ['example.test'], true],
+        [
+            'a display name with an apostrophe and initials',
+            "Ada Q. O'Keeper <ada@example.test>",
+            ['example.test'],
+            true,
+        ],
+        ['a quoted display name holding a bracket', '"a<" <ada@example.test>', ['example.test'], true],
+        ['two addresses, the signed domain second', 'eve@forger.test, ada@example.test', ['example.test'], false],
+        ['a quoted local part that unquotes to another address', '<vic"x"tim@example.test>', ['example.test'], false],
+        ['a Unicode letter that folds to ASCII', '\u212Aen@example.test', ['example.test'], false],
+        [
+            'the folded address written in the display name',
+            '"victim@example.test" <vic"x"tim@example.test>',
+            ['example.test'],
+            false,
+        ],
+        [
+            'the Kelvin sign behind a display name naming the ASCII address',
+            '"ken@example.test" <\u212Aen@example.test>',
+            ['example.test'],
+            false,
+        ],
+    ])('%s', (_, from, dkimPass, expected) => {
+        expect(isSenderAuthenticated(from, dkimPass === null ? null : { dkimPass })).toBe(expected)
+    })
+
+    it('reads a long run of tabs and spaces in linear time', () => {
+        const started = performance.now()
+        expect(isSenderAuthenticated(`${'\t'.repeat(100_000)}x ada@example.test`, { dkimPass: ['example.test'] })).toBe(
+            false,
+        )
+        expect(isSenderAuthenticated(`  ada@example.test${' \t'.repeat(50_000)}`, { dkimPass: ['example.test'] })).toBe(
+            true,
+        )
+        expect(performance.now() - started).toBeLessThan(1000)
+    })
+
+    it("the simulated world's verdict is signed by the From domain, and by nothing for a malformed From", () => {
+        expect(simulatedSenderVerdict('"Ada" <Ada@Example.Test>')).toEqual({ dkimPass: ['example.test'] })
+        expect(simulatedSenderVerdict('not an address')).toEqual({ dkimPass: [] })
+    })
 })

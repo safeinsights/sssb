@@ -33,7 +33,7 @@ import type { MailItem } from '../components/simulator/mail-app'
 import type { SmsMessageRow } from '../components/simulator/messages-app'
 import type { Person } from '../components/simulator/people-app'
 import type { FeatureFlag, Snapshot, SnapshotAgreement } from '../components/simulator/snapshots-app'
-import { DEMO_INBOUND_DOMAIN, formatInboundRecipient } from '../core/inbound-email'
+import { DEMO_INBOUND_DOMAIN, formatInboundRecipient, simulatedSenderVerdict } from '../core/inbound-email'
 import { LOCALES } from '../core/locale'
 import { WORLD_START_NAME_PATTERN } from '../core/presets'
 import { sameOriginPath } from '../core/same-origin-path'
@@ -48,6 +48,7 @@ import { inboundHandlers } from '../inbound-email/handlers'
 import { intakeInboundEmail } from '../inbound-email/intake'
 import { scrubEvent } from '../observability/scrub'
 import { AuthRequiredError, ForbiddenError, NotFoundError } from '../ports/errors'
+import { refuseCrossSite } from './cross-site'
 import { applyDemoPreset } from './demo-presets'
 import { dispatchWebhook } from './webhook-dispatch'
 
@@ -71,11 +72,15 @@ import { dispatchWebhook } from './webhook-dispatch'
  * check, so in a real build it answers 404 however it is reached. Inside a simulated world it is a mode gate, never a
  * role gate: every path works signed out, so switching to a low-privilege person can never strand the operator.
  *
- * Every POST must say `content-type: application/json`. These calls sign a browser in as anyone (as the app's own
- * dev sign-in route does) and empty the mail catch-store, and a page on another origin can send a simple POST
- * (text/plain, no preflight) to a developer's localhost or to a hosted simulated demo; asking for JSON makes such a
- * request preflight, and the preflight fails because nothing here sends `Access-Control-Allow-Origin`. The host always
- * sends JSON.
+ * Every POST passes the cross-site guard (`refuseCrossSite`, ./cross-site.ts) first: it must say
+ * `content-type: application/json`, and a browser's `Sec-Fetch-Site`, when sent, must be `same-origin` or `none`. These
+ * calls sign a browser in as anyone (as the app's own dev sign-in route does) and empty the mail catch-store, and a
+ * page on another origin can send a simple POST (text/plain, no preflight) to a developer's localhost or to a hosted
+ * simulated demo; asking for JSON makes such a request preflight, and the preflight fails because nothing here sends
+ * `Access-Control-Allow-Origin`. The host always sends JSON. The authorization scan cannot see this guard (the app's
+ * route loads this module with `import()`), so the cross-site guard's `simulator/[...path]/route.ts` entry
+ * (`MUTATION_GUARD` in @sssb/kit/authz/route-policy) exempts that one route file from it while it opens with the
+ * simulated-mode 404.
  */
 
 /** Next's context for a `[...path]` route: the segments after `/api/simulator/`. */
@@ -211,7 +216,8 @@ export async function simulatorApi(request: Request, context: SimulatorRouteCont
     if (!handler) {
         return new Response(null, { status: 405, headers: { allow: Object.keys(route).join(', ') } })
     }
-    if (method === 'POST' && !isJson(request)) return Response.json({ error: 'json-only' }, { status: 415 })
+    const refused = refuseCrossSite(request)
+    if (refused) return refused
     try {
         return await handler(request)
     } catch (error) {
@@ -220,10 +226,6 @@ export async function simulatorApi(request: Request, context: SimulatorRouteCont
         if (error instanceof NotFoundError) return Response.json({ error: 'not found' }, { status: 404 })
         throw error
     }
-}
-
-function isJson(request: Request): boolean {
-    return request.headers.get('content-type')?.toLowerCase().startsWith('application/json') ?? false
 }
 
 /** The body as a plain object, or null when it is not one (absent, not JSON, an array, a scalar). */
@@ -568,6 +570,8 @@ async function inboundCompose(request: Request): Promise<Response> {
     const outcome = await intakeInboundEmail(db, auth, {
         to: formatInboundRecipient(orgSlug, handler, DEMO_INBOUND_DOMAIN),
         from,
+        // The simulated world's mail is signed by its sender's domain: the same intake, verdict and all.
+        senderVerdict: simulatedSenderVerdict(from),
         subject: typeof subject === 'string' ? subject : '',
         bodyText: typeof text === 'string' ? text : '',
     })

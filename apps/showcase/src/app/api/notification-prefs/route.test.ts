@@ -37,7 +37,7 @@ describe('GET /api/notification-prefs', () => {
     ])('%s reads their own preferences, by their own id', async (_, user) => {
         h.requireUser.mockResolvedValue(user)
 
-        const response = await GET()
+        const response = await GET(new Request('http://localhost/api/x'))
 
         expect(response.status).toBe(200)
         expect(await response.json()).toEqual({ prefs: [] })

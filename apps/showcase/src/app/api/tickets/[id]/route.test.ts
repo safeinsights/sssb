@@ -284,9 +284,16 @@ describe('a path id that cannot be a ticket, or a malformed body', () => {
     test('PATCH answers 400 for a body that does not parse to an object', async () => {
         const id = TICKET.id
         for (const body of ['{', 'null', '[1]']) {
-            const response = await PATCH(new Request(`http://localhost/api/tickets/${id}`, { method: 'PATCH', body }), {
-                params: Promise.resolve({ id }),
-            })
+            const response = await PATCH(
+                new Request(`http://localhost/api/tickets/${id}`, {
+                    method: 'PATCH',
+                    headers: { 'content-type': 'application/json' },
+                    body,
+                }),
+                {
+                    params: Promise.resolve({ id }),
+                },
+            )
             expect(response.status).toBe(400)
         }
         expect(h.updateTicket).not.toHaveBeenCalled()

@@ -43,7 +43,7 @@ import ts from 'typescript'
  *   `'x' ?? …`, an optional call on a receiver a constant makes nullish (`hook?.(…)` with `const hook = null`), or a
  *   `const` bound to such a literal. Constants are literals, `!`, `void` and parentheses;
  *   nothing else is evaluated;
- * - in a function literal passed as an argument (`withPortErrors(async () => { … })`), which the call is
+ * - in a function literal passed as an argument (`withPortErrors(request, async () => { … })`), which the call is
  *   ASSUMED to invoke and to carry its failure in the call's own result. That is the wrapper idiom every route
  *   uses, and the one trust this module extends: it cannot read an imported wrapper to see whether it really
  *   calls its argument. It extends none to a callee whose code is in this file (`isSameFile`): a function is not
@@ -339,6 +339,15 @@ export interface HandlerFacts {
     /** The handler opens with the inert `if (!isSimulated)` gate and no parameter runs code (`opensWithSimulated404`). */
     opensWithSimulated404: boolean
     /**
+     * The handler opens with the cross-site guard (`ScanOptions.crossSiteGuard`, `RootScanner.opensWithGuard`): its
+     * first statement, after an opening simulated-mode 404 with no `else`, is the guard's idiom on its own first
+     * parameter (`const refused = refuseCrossSite(request)` then `if (refused) return refused`), or
+     * `return withPortErrors(request, …)` on that parameter, whose other arguments are function literals or names,
+     * where that imported wrapper opens with the idiom on its own first parameter. No parameter of the handler or the
+     * wrapper may run code (a default). Names are matched, not modules (`gateName`).
+     */
+    reachesCrossSiteGuard: boolean
+    /**
      * Names from outside the handler that it refers to and that are not inert (`outsideNamesOf`), or null when it
      * does something no name can excuse. Empty exactly when `readsNothing` holds. What a `reads-only` gate reads.
      */
@@ -383,7 +392,21 @@ export interface ScannedRoute {
 export interface ScanOptions {
     /** Module specifiers whose `authorize` export is the choke point. Default: SSSB's. */
     authorizeModules?: readonly string[]
+    /** The cross-site guard and the wrappers that may carry it (`HandlerFacts.reachesCrossSiteGuard`). Default: SSSB's. */
+    crossSiteGuard?: CrossSiteGuardNames
 }
+
+/**
+ * The names `HandlerFacts.reachesCrossSiteGuard` reads: the guard (`refuseCrossSite`, `@sssb/kit/server-lib/cross-site`)
+ * and the wrappers that may carry it (`withPortErrors`, the app's own, in its `src/app/api/respond.ts`), which the scan
+ * follows to their declaration through the imports.
+ */
+export interface CrossSiteGuardNames {
+    guard: string
+    wrappers: readonly string[]
+}
+
+const CROSS_SITE_GUARD: CrossSiteGuardNames = { guard: 'refuseCrossSite', wrappers: ['withPortErrors'] }
 
 /** Every route file under every root, each with its exported handlers analysed. */
 export function scanRoutes(roots: readonly ScanRoot[], options: ScanOptions = {}): ScannedRoute[] {
@@ -402,9 +425,10 @@ export function scanPages(roots: readonly ScanRoot[], options: ScanOptions = {})
 
 function scanFiles(roots: readonly ScanRoot[], options: ScanOptions, page: boolean): ScannedRoute[] {
     const authorizeModules = options.authorizeModules ?? ['@sssb/kit/authz/authorize']
+    const crossSite = options.crossSiteGuard ?? CROSS_SITE_GUARD
     const what = page ? 'page' : 'route'
     return roots.flatMap((root) => {
-        const scanner = new RootScanner(root, authorizeModules)
+        const scanner = new RootScanner(root, authorizeModules, crossSite)
         const unreadable = new Map<string, string>()
         const accept = page ? PAGE_FILE : ROUTE_FILE
         const files = walkFiles(
@@ -796,6 +820,21 @@ export interface ScanPolicy {
     requiredAlongside: Readonly<Record<string, Exemption>>
     /** Appended to the "does not reach authorize" failure. */
     hint?: string | undefined
+    /**
+     * The cross-site guard every mutating route handler must open with (`HandlerFacts.reachesCrossSiteGuard`), whatever
+     * its authorization exemption says, unless its route is a machine caller's under one of `exemptPrefixes` or
+     * `exemptFiles` and passes that entry's gate. Absent: not checked.
+     */
+    mutationGuard?: MutationGuard | undefined
+}
+
+export interface MutationGuard {
+    /** Why a mutation needs the guard: the failure says it. */
+    reason: string
+    /** Routes a machine authenticates, by path prefix, each with the gate that proves it. */
+    exemptPrefixes: Readonly<Record<string, Exemption>>
+    /** The same, by exact path. An exact entry wins over a prefix. */
+    exemptFiles: Readonly<Record<string, Exemption>>
 }
 
 /**
@@ -923,6 +962,10 @@ export function judge(route: ScannedRoute, handler: Handler, policy: ScanPolicy)
         return `${where} cannot be checked: ${handler.refusal}. The scan fails a handler it cannot follow rather than pass it.`
     }
     if (route.page) return judgePage(route, handler.facts, handler.verb, policy, where)
+    // Before any authorization exemption: the guard is about who sent the request, not what it may do, so a route
+    // exempt from authorize(...) for a session's own action (`auth/org/route.ts`, `profile/route.ts`) needs it too.
+    const unguarded = judgeCrossSite(route, handler.verb, handler.facts, policy, where)
+    if (unguarded !== undefined) return unguarded
     // An exemption is an alternative to authorize(...), never a ban on it: a handler under an exempted path that
     // does not pass the gate is judged like any other, so one that authorizes passes.
     const exemption = exemptionFor(policy, route.rel, handler.verb)
@@ -998,6 +1041,39 @@ export function judge(route: ScannedRoute, handler: Handler, policy: ScanPolicy)
         )
     }
     return undefined
+}
+
+/** Why a mutating handler fails the policy's cross-site guard (`ScanPolicy.mutationGuard`), or undefined. */
+function judgeCrossSite(
+    route: ScannedRoute,
+    verb: string,
+    facts: HandlerFacts,
+    policy: ScanPolicy,
+    where: string,
+): string | undefined {
+    const guard = policy.mutationGuard
+    if (guard === undefined || isReadVerb(verb) || facts.reachesCrossSiteGuard) return undefined
+    const exact = guard.exemptFiles[route.rel]
+    const prefix = Object.keys(guard.exemptPrefixes).find((p) => route.rel.startsWith(p))
+    const exemption = exact ?? (prefix === undefined ? undefined : guard.exemptPrefixes[prefix])
+    if (exemption !== undefined && gateHolds(exemption.mustMatch, facts, verb)) return undefined
+    const notMachine =
+        exemption === undefined
+            ? ''
+            : ` Its path is a machine caller's (${exemption.reason}), but the handler does not pass that entry's gate: ` +
+              `${describeGate(exemption.mustMatch)}.`
+    return (
+        `${where} is a mutation that does not open with the cross-site guard. Its first statement (after an opening ` +
+        `simulated-mode 404 with no else) must be \`return withPortErrors(request, async () => …)\`, passing the ` +
+        `handler's own first parameter, where withPortErrors is imported (the app's, from its ` +
+        `src/app/api/respond.ts) and itself opens with the guard on its first parameter, or the guard itself: ` +
+        `\`const refused = refuseCrossSite(request)\` then \`if (refused) return refused\` (refuseCrossSite from ` +
+        `@sssb/kit/server-lib/cross-site). ${guard.reason}` +
+        `${notMachine} If your withPortErrors was written before the guard, copy the guard's two lines in as its first ` +
+        `statements, as SSSB's starter has them. Nothing may run before the guard: a body read, a write, a branch that ` +
+        `returns early, a Request built anew, a parameter default, an argument to the wrapper other than a function or a ` +
+        `name, or a refusal that is logged or dropped does not count.`
+    )
 }
 
 /**
@@ -1125,6 +1201,9 @@ class RootScanner {
     private readonly sources = new Map<string, Source | string>()
     private readonly resolution: ts.CompilerOptions
     private readonly authorizeModules: readonly string[]
+    private readonly crossSite: CrossSiteGuardNames
+    /** Whether a guard wrapper's declaration reaches the guard, by declaration (`wrapperGuards`). */
+    private readonly guardingWrappers = new Map<ts.Node, boolean>()
     private readonly appDir: string
     /** The directory the tsconfig's `paths` are measured from (its `baseUrl`, else its own directory). */
     private readonly pathsBase: string
@@ -1135,8 +1214,13 @@ class RootScanner {
     /** Whether a component, by importing file, specifier and exported name, is one a page may render out of sight. */
     private readonly renderable = new Map<string, boolean>()
 
-    constructor(root: ScanRoot, authorizeModules: readonly string[]) {
+    constructor(
+        root: ScanRoot,
+        authorizeModules: readonly string[],
+        crossSite: CrossSiteGuardNames = CROSS_SITE_GUARD,
+    ) {
         this.authorizeModules = authorizeModules
+        this.crossSite = crossSite
         this.resolution = root.tsconfig ? readCompilerOptions(root.tsconfig) : DEFAULT_RESOLUTION
         this.appDir = path.resolve(root.appDir ?? root.dir)
         this.pathsBase = this.resolution.baseUrl ?? (root.tsconfig ? path.dirname(root.tsconfig) : this.appDir)
@@ -1614,6 +1698,7 @@ class RootScanner {
                 wrappedBy: null,
                 calls: reach.calls,
                 opensWithSimulated404: opensWithSimulated404(node.src, node.fn),
+                reachesCrossSiteGuard: this.opensWithGuard(node.src, node.fn),
                 outsideNames,
                 outsideSources,
                 outsideRefusal,
@@ -1627,6 +1712,9 @@ class RootScanner {
             wrappedBy: gateName(node.src, node.call.expression) ?? null,
             calls: reach.calls,
             opensWithSimulated404: false,
+            // A wrapper's result (`export const POST = withX(…)`) is not a shape the guard rule reads: the request the
+            // function it returns receives is out of sight, so such a mutation passes only as a machine route's.
+            reachesCrossSiteGuard: false,
             // A wrapper is code the scan does not read, run on every request: what it reads is out of sight.
             outsideNames: null,
             outsideSources: null,
@@ -1634,6 +1722,159 @@ class RootScanner {
             readsNothing: false,
         }
     }
+
+    /**
+     * Whether a handler opens with the cross-site guard (`HandlerFacts.reachesCrossSiteGuard`). After a directive
+     * prologue and an opening simulated-mode 404 (`opensWithSimulated404`), its FIRST statement is either the guard's
+     * idiom on the handler's own first parameter (`guardIdiomAt`), or `return withPortErrors(request, …)` (optionally
+     * `return await …`) whose first argument is that parameter, whose other arguments are function literals or names,
+     * and whose callee is an imported guard wrapper that itself opens with the idiom on its first parameter
+     * (`wrapperGuards`). An arrow function whose body is the wrapper's call counts as returning it. Anything before it
+     * (a mutation, a body read, a branch that returns early, an `else` on the 404, a parameter default), a request
+     * built anew, a dropped or merely logged refusal, fails: what passes is the one shape that refuses before anything
+     * runs.
+     */
+    private opensWithGuard(src: Source, fn: ts.FunctionLikeDeclaration): boolean {
+        const request = firstParameter(fn)
+        if (!request || !fn.body || !fn.parameters.every(runsNothing)) return false
+        if (!ts.isBlock(fn.body)) return this.isGuardedReturn(src, fn.body, request)
+        const statements = withoutPrologue(fn.body.statements)
+        // The 404 is skipped only bare: an `else` on it would run, in simulated mode, before the guard.
+        const opener = statements[0]
+        const at = opensWithSimulated404(src, fn) && opener && ts.isIfStatement(opener) && !opener.elseStatement ? 1 : 0
+        const first = statements[at]
+        if (first === undefined) return false
+        if (guardIdiomAt(src, statements, at, request, this.crossSite.guard)) return true
+        return (
+            ts.isReturnStatement(first) &&
+            first.expression !== undefined &&
+            this.isGuardedReturn(src, first.expression, request)
+        )
+    }
+
+    /** Whether `returned` is a guard wrapper's call (under an optional `await`) on `request`, the wrapper opening with the guard. */
+    private isGuardedReturn(src: Source, returned: ts.Expression, request: ts.ParameterDeclaration): boolean {
+        let e = unwrap(returned)
+        if (ts.isAwaitExpression(e)) e = unwrap(e.expression)
+        if (!ts.isCallExpression(e)) return false
+        if (!this.crossSite.wrappers.includes(gateName(src, e.expression) ?? '')) return false
+        const [argument, ...rest] = e.arguments
+        // Every argument is evaluated before the wrapper runs, so the others may be only what runs nothing when
+        // evaluated: a function literal (it runs later, inside the wrapper, after the guard) or a name.
+        const inert = rest.every((a) => {
+            const u = unwrap(a)
+            return isFunctionLiteral(u) || ts.isIdentifier(u)
+        })
+        return (
+            argument !== undefined &&
+            inert &&
+            isParameterReference(src, argument, request) &&
+            this.wrapperGuards(src, e.expression)
+        )
+    }
+
+    /**
+     * Whether the guard wrapper `callee` names (an imported function, or a member of a namespace import) is declared,
+     * through the imports and re-exports the scan follows for a handler, as a function that opens with the guard's idiom
+     * on its own first parameter (`guardIdiomAt`): the guard refuses before the wrapper runs anything it was handed.
+     */
+    private wrapperGuards(src: Source, callee: ts.Expression): boolean {
+        const e = unwrap(callee)
+        let binding: Binding | undefined
+        if (ts.isIdentifier(e)) {
+            const decl = declarationOf(src, e)
+            binding = decl && valueImportOf(decl) ? bindingOfDeclaration(src, decl) : undefined
+        } else if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && ts.isIdentifier(e.name)) {
+            const imported = valueImportOf(declarationOf(src, e.expression))
+            if (imported?.kind === 'namespace') {
+                binding = { kind: 'module', src, specifier: imported.module, name: e.name.text }
+            }
+        }
+        if (binding === undefined) return false
+        const target = this.handlerOf(binding, new Set())
+        if (!('fn' in target)) return false
+        const known = this.guardingWrappers.get(target.fn)
+        if (known !== undefined) return known
+        const request = firstParameter(target.fn)
+        const body = target.fn.body
+        const guards =
+            request !== undefined &&
+            target.fn.parameters.every(runsNothing) &&
+            body !== undefined &&
+            ts.isBlock(body) &&
+            guardIdiomAt(target.src, withoutPrologue(body.statements), 0, request, this.crossSite.guard)
+        this.guardingWrappers.set(target.fn, guards)
+        return guards
+    }
+}
+
+/** A function's first parameter, when it is a plain identifier with no default (a default runs code before the guard). */
+function firstParameter(fn: ts.FunctionLikeDeclaration): ts.ParameterDeclaration | undefined {
+    const [first] = fn.parameters
+    return first && ts.isIdentifier(first.name) && !first.initializer && !first.dotDotDotToken ? first : undefined
+}
+
+/** `statements` past a directive prologue (`'use strict'`), which runs nothing. */
+function withoutPrologue(statements: ts.NodeArray<ts.Statement>): readonly ts.Statement[] {
+    const first = statements.findIndex((s) => !(ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression)))
+    return first < 0 ? [] : statements.slice(first)
+}
+
+/** Whether `e` is a reference to the parameter `request` itself. */
+function isParameterReference(src: Source, e: ts.Expression, request: ts.ParameterDeclaration): boolean {
+    const id = unwrap(e)
+    return ts.isIdentifier(id) && declarationOf(src, id) === request
+}
+
+/** `refused`, `refused !== null` or `refused != null`: the tests that let a refusal through to the `return`. */
+function isRefusalTest(condition: ts.Expression, names: (e: ts.Expression) => boolean): boolean {
+    const e = unwrap(condition)
+    if (names(e)) return true
+    if (!ts.isBinaryExpression(e)) return false
+    const op = e.operatorToken.kind
+    if (op !== ts.SyntaxKind.ExclamationEqualsEqualsToken && op !== ts.SyntaxKind.ExclamationEqualsToken) return false
+    return names(e.left) && unwrap(e.right).kind === ts.SyntaxKind.NullKeyword
+}
+
+/**
+ * Whether `statements[at]` and the statement after it are the guard's idiom on `request`, the shape the app guide and
+ * SSSB's starter write:
+ *
+ *     const refused = refuseCrossSite(request)
+ *     if (refused) return refused
+ *
+ * A `const` holding the guard's answer for `request` itself (no other Request), then an `if` on that name, with no
+ * `else`, whose branch is `return <that name>` alone (or in a block). A refusal that is logged, thrown and caught,
+ * awaited as a statement or dropped is not the idiom.
+ */
+function guardIdiomAt(
+    src: Source,
+    statements: readonly ts.Statement[],
+    at: number,
+    request: ts.ParameterDeclaration,
+    guard: string,
+): boolean {
+    const declared = statements[at]
+    const check = statements[at + 1]
+    if (!declared || !check || !ts.isVariableStatement(declared) || !ts.isIfStatement(check)) return false
+    if (!(declared.declarationList.flags & ts.NodeFlags.Const)) return false
+    const [decl, ...more] = declared.declarationList.declarations
+    if (!decl || more.length > 0 || !ts.isIdentifier(decl.name) || !decl.initializer) return false
+    const call = unwrap(decl.initializer)
+    if (!ts.isCallExpression(call) || gateName(src, call.expression) !== guard) return false
+    const [argument, ...extra] = call.arguments
+    if (argument === undefined || extra.length > 0 || !isParameterReference(src, argument, request)) return false
+    const names = (e: ts.Expression) => {
+        const id = unwrap(e)
+        return ts.isIdentifier(id) && declarationOf(src, id) === decl
+    }
+    if (check.elseStatement || !isRefusalTest(check.expression, names)) return false
+    let branch = check.thenStatement
+    if (ts.isBlock(branch)) {
+        if (branch.statements.length !== 1) return false
+        branch = branch.statements[0]!
+    }
+    return ts.isReturnStatement(branch) && branch.expression !== undefined && names(branch.expression)
 }
 
 /**

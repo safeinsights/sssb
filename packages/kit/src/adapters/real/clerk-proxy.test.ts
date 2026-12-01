@@ -215,6 +215,18 @@ describe('withClerk', () => {
         expect(h.options).toEqual([{ authorizedParties }, { jwtKey: pem, authorizedParties }, { jwtKey: pem }])
     })
 
+    test('refuses to load with CLERK_AUTHORIZED_PARTIES unset under NODE_ENV=production, and loads under next dev', () => {
+        vi.stubEnv('CLERK_AUTHORIZED_PARTIES', undefined)
+        vi.stubEnv('NODE_ENV', 'production')
+        expect(() => withClerk(() => undefined)).toThrow(/CLERK_AUTHORIZED_PARTIES is unset under NODE_ENV=production/)
+        vi.stubEnv('CLERK_AUTHORIZED_PARTIES', 'https://app.example.org')
+        withClerk(() => undefined)
+        vi.stubEnv('CLERK_AUTHORIZED_PARTIES', undefined)
+        vi.stubEnv('NODE_ENV', 'development')
+        withClerk(() => undefined)
+        expect(h.options).toEqual([{ authorizedParties: ['https://app.example.org'] }, {}])
+    })
+
     test('refuses a malformed CLERK_AUTHORIZED_PARTIES when it loads, rather than turn the check off', () => {
         vi.stubEnv('CLERK_AUTHORIZED_PARTIES', '')
         expect(() => withClerk(() => undefined)).toThrow(/CLERK_AUTHORIZED_PARTIES: "" is empty/)

@@ -9,7 +9,7 @@ import { withPortErrors } from '../../respond'
  * reports its job's end with that job's own token, which /api/simulator/actors/builds hands out
  * (safeinsights/sssb#329). Simulated-mode only — the real secret lives in the environment.
  */
-export async function GET(): Promise<Response> {
+export async function GET(request: Request): Promise<Response> {
     if (!isSimulated) return new Response(null, { status: 404 })
-    return withPortErrors(async () => Response.json({ secret: devWebhookSecret() }))
+    return withPortErrors(request, async () => Response.json({ secret: devWebhookSecret() }))
 }

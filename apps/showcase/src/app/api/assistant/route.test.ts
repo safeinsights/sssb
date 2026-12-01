@@ -37,7 +37,13 @@ const USER: AuthUser = {
 }
 
 function ask(body: string): Promise<Response> {
-    return POST(new Request('http://localhost/api/assistant', { method: 'POST', body }))
+    return POST(
+        new Request('http://localhost/api/assistant', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body,
+        }),
+    )
 }
 
 beforeEach(() => {

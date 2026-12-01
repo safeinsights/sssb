@@ -57,13 +57,14 @@ export function abilityActorFromUser(user: AuthUser, activeOrgId: string): Abili
 
 /**
  * Build the PERSON actor for someone who reached the app with a credential other than a session: an
- * inbound email from their address, a personal API token they minted. The caller's verifier has
- * already established WHO (`userId`) and WHERE (`org`, the org the credential is bound to), and only
- * as firmly as that credential can: a token row is cryptographic, while an email sender rests on the
- * mail provider's SPF/DKIM checks (the residual the inbound-email handlers record). This reads the
- * person's standing there through the auth port. It takes no role, so a role can be neither cached in
- * the credential nor derived from it, and it reads on every call, so a person who has been removed or
- * demoted is judged by what they are now.
+ * inbound email from their address, a personal API token they minted. The caller's verifier has already
+ * established WHO (`userId`) and WHERE (`org`, the org the credential is bound to), and only as firmly
+ * as that credential can: a token row is cryptographic, while an email sender rests on the mail
+ * provider's DKIM verdict, which intake accepts only when it was made by exactly the domain of a plain
+ * From address (`ctx.fromEmail` is null otherwise, @sssb/kit/inbound-email/intake), so on the sender's
+ * mail domain. This reads the person's standing there through the auth port. It takes no role, so a
+ * role can be neither cached in the credential nor derived from it, and it reads on every call, so a
+ * person who has been removed or demoted is judged by what they are now.
  *
  * `org` must be ONE organizations row's id and slug (`OrgIdentity`): the standing is read by slug, the way
  * the auth port names orgs, and applied to the id every sameOrg check compares. Get it from

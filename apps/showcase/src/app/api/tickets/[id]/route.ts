@@ -25,7 +25,7 @@ import { readJsonObject, requireUuidParam, withPortErrors } from '../../respond'
  * the same named operation the `ticket.assign` demo-preset step calls.
  */
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const { id } = await context.params
         const user = await auth.requireUser()
         requireUuidParam(id)
@@ -87,8 +87,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     })
 }
 
-export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }): Promise<Response> {
-    return withPortErrors(async () => {
+export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }): Promise<Response> {
+    return withPortErrors(request, async () => {
         const { id } = await context.params
         const user = await auth.requireUser()
         requireUuidParam(id)

@@ -13,6 +13,7 @@ function post(body?: string): Promise<Response> {
     return POST(
         new Request('http://localhost/api/notifications/read', {
             method: 'POST',
+            headers: { 'content-type': 'application/json' },
             ...(body === undefined ? {} : { body }),
         }),
     )

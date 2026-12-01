@@ -474,7 +474,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 148 subpaths your app may
+lists the 149 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
 other 100 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
@@ -945,7 +945,8 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
   Nothing signs them out on its own. In real mode the page loads `RealAccountRefused`
   (`@sssb/kit/adapters/real/account-refused-form`, with `import()`), which signs out through Clerk's client: the
   server-side sign-out alone leaves the browser's short-lived session token, so the page would come back refused. Your
-  sign-out route takes JSON only (`refuseNonJson`), so a page on a sibling subdomain cannot sign anyone out.
+  sign-out route runs inside `withPortErrors(request, …)`, whose cross-site guard refuses a request that is not JSON or
+  that a browser marks as sent from another site, so a page on a sibling subdomain cannot sign anyone out.
 
 **Where orgs and roles come from: `orgSource`.**
 
@@ -1005,8 +1006,9 @@ notification preferences are stored there.
 
 **Name the origins whose session tokens your app accepts: `CLERK_AUTHORIZED_PARTIES`.** Every Clerk session token
 carries the origin it was minted for (its `azp` claim: the `Origin` of the browser request that obtained it, per Clerk's
-session-token reference). Unset, your app accepts any token the instance signed, so a product sharing the instance,
-which holds its own users' tokens, could present them here. Set the server's `CLERK_AUTHORIZED_PARTIES` to your app's
+session-token reference). Unset, your app would accept any token the instance signed, so a product sharing the instance, which holds its own users' tokens, could present them here; so under `NODE_ENV=production`, which a `next build` inlines into what it builds, it is required
+(cutover row `auth-dev`): a real-mode `next build` fails while it collects page data (the layouts load the adapter registry, which runs `assertRealEnv`), and a server built without it starts but answers every page and `/api` request with a 500 that names it in its log. Only `next dev` runs without it, with a notice from `sssb check-real-env`; a job
+program or an operations script that builds the real ports under `NODE_ENV=production` needs it too. Set the server's `CLERK_AUTHORIZED_PARTIES` to your app's
 own origins, comma-separated (`https://app.example.org,https://staging.example.org`), and Clerk's middleware signs out a
 request whose token names any other origin, or none. It does not change who can sign in: a user of the other product who
 signs in on your app gets a token for your origin. It is per environment, so it lives in the environment, beside
