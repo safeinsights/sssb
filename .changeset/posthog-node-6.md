@@ -17,10 +17,10 @@ token in an `Authorization: Bearer phc_…` header, not in the body; feature fla
 key (`phx_…`) given as the project key now disables the client, which then sends nothing. PostHog drops an event whose
 name or distinct id is over 200 UTF-8 bytes.
 
-**To adopt.** Nothing, if your deployment's PostHog `host` (`params.posthog.host`) is PostHog's own or its managed
+**To adopt.** Nothing, if the host your deployment's server sends to (`POSTHOG_HOST`) is PostHog's own or its managed
 reverse proxy. If it is a reverse proxy of your own, before you deploy this release make it forward
 `/i/v1/analytics/events`, pass `Authorization` through when it starts with `Bearer phc_`, and pass every `PostHog-*`
 header, `Content-Type`, `Content-Encoding` and `User-Agent` through unchanged: posthog-node's `MIGRATION.md`,
 "Prepare your proxy", has the full list. Without that, PostHog refuses the events and they are lost (each failed batch
-logs one `[PostHog]` warning); pages and flag reads are unaffected. Check that the key your deployment sets is the
-project key (`phc_…`).
+logs one `[PostHog]` warning); pages and flag reads are unaffected. Check that the key your deployment sets
+(`POSTHOG_KEY`) is the project key (`phc_…`).
