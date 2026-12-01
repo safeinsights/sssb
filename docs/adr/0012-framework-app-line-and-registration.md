@@ -1281,3 +1281,19 @@ failure now names the ways through, inline or a module the entry lists.
 call) was checked before the reads-nothing pass, so an inline-headers CORS `OPTIONS` under `api/service/` failed with
 no way through. A read that names nothing but inert values reads no data, so the wrapper that builds the actor it would
 authorize adds nothing: the pass now comes first. Every other read there, and every mutation, still needs the wrapper.
+
+## Addendum (2026-12-01): no exemption for a model-calling route
+
+safeinsights/sssb#362. The framework's exemption map exempted every `assistant/route.ts` whose handler reached
+`llm.complete`, `llm.stream` or `llm.runToolLoop`, as "a stateless LLM call" whose read tools stay in the caller's own
+active org. Since reads are judged (the 2026-11-27 addendum), that reason is the one the guide rejects: the session's
+org says where a person is placed, not that they may read there, and the role `none` is placed with no standing. A
+route at that path that handed the org's rows to the model passed with no `authorize`, in any app, because the entry
+is matched by path in every root. Its gate, an `llm.*` call, proved the route was the model-calling kind and said
+nothing about whether it read.
+
+The entry is removed, not narrowed. A model call over org data is an org-scoped read, authorized as any read is
+(`authorize(user, orgId, 'read', subject)`), and a model call that reads nothing org-scoped passes as any read that
+reads nothing does, or authorizes. The showcase's assistant route already authorized its read; the fixture's
+`assistant/route.ts` now does too, and stays as the scan's model-calling read. The `calls` kind above is no longer
+used by an assistant entry.

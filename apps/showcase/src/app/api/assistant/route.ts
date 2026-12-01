@@ -32,8 +32,8 @@ const MAX_QUESTION_LENGTH = 2000
  * single token streams, because pass 1 has already finished); every line after it is a `{delta}`.
  * Chosen over SSE because there is nothing to reconnect to and no event taxonomy to invent.
  *
- * Authorize-exempt: like GET /api/tickets it only READS the caller's own active-team data under their
- * own session and persists nothing — see the framework's exemption map in @sssb/kit's authz/route-policy.ts.
+ * Authorized as a read, as GET /api/tickets is: the tools read the active team's tickets, and being placed in a team
+ * is not standing in it (safeinsights/sssb#362 removed the framework's exemption for this path).
  */
 export async function POST(request: Request): Promise<Response> {
     return withPortErrors(async () => {
