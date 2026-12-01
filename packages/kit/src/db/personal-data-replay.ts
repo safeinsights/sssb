@@ -1,4 +1,4 @@
-import { sql } from 'kysely'
+import type { Kysely } from 'kysely'
 import type { AnyAppPersonalData, PersonMatch } from '../core/personal-data'
 import type { DbPort } from '../ports/db'
 import type { PersonalDataRequestState } from './personal-data'
@@ -60,10 +60,14 @@ export interface PersonCandidates {
     emails: ReadonlySet<string>
 }
 
+/** Any table of the tenant, by name: the columns `PERSON_COLUMNS` and the inventory name are read untyped. */
+type AnyTables = Kysely<Record<string, Record<string, unknown>>>
+
 /**
  * Every distinct value of the tenant that could name a person, read as `app_user` inside `withTenant` and filtered by the
  * tenant explicitly too (a superuser connection skips row-level security). One query per column; each reads only the
- * distinct values, never the rows.
+ * distinct values, never the rows. Addresses are lower-cased here, and an array column's elements read one by one, so
+ * no query needs an engine function (the database family fence).
  */
 export async function personCandidates(
     db: DbPort,
@@ -73,18 +77,23 @@ export async function personCandidates(
     const ids = new Set<string>()
     const emails = new Set<string>()
     await db.withTenant(tenantId, async (trx) => {
+        const any = trx as unknown as AnyTables
         for (const { table, column, match, array } of columns) {
-            const value = array ? sql`pg_catalog.unnest(${sql.ref(column)})` : sql.ref(column)
-            const read = match === 'email' ? sql`pg_catalog.lower(${value})` : value
-            const result = await sql<{ v: string | null }>`
-                SELECT DISTINCT ${read} AS v FROM ${sql.table(table)}
-                WHERE tenant_id = ${tenantId} AND ${sql.ref(column)} IS NOT NULL
-            `.execute(trx)
-            for (const row of result.rows) {
-                const v = row.v
-                if (typeof v !== 'string' || v === '') continue
-                if (match === 'id' && PERSON_ID.test(v)) ids.add(v)
-                if (match === 'email' && ADDRESS.test(v)) emails.add(v)
+            const rows = await any
+                .selectFrom(table)
+                .select((eb) => eb.ref(column).as('v'))
+                .distinct()
+                .where('tenant_id', '=', tenantId)
+                .where(column, 'is not', null)
+                .execute()
+            for (const row of rows) {
+                const values: unknown[] = array ? (Array.isArray(row['v']) ? row['v'] : []) : [row['v']]
+                for (const value of values) {
+                    if (typeof value !== 'string' || value === '') continue
+                    if (match === 'id' && PERSON_ID.test(value)) ids.add(value)
+                    const lowered = value.toLowerCase()
+                    if (match === 'email' && ADDRESS.test(lowered)) emails.add(lowered)
+                }
             }
         }
     })
