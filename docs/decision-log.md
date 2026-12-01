@@ -9279,3 +9279,29 @@ its review fix (#311) are reverted on `int-followups`, both merges, newest first
 work is kept, not dropped: it ships in a release of its own, and the history of both PRs stays in this log and in git.
 The revert restores the drain at 0.10.0's `LISTING_SHARE` passes, the migrations index at 0021, `SECURITY.md` and
 the changesets as they were before #263; nothing of the hints is left in `packages/` or `apps/`.
+
+## The authorization scan judges whose actor `authorize` is handed (2026-12-01, `fix/authz-scan-false-greens`)
+
+safeinsights/sssb#362 and #364. The rule and its limits are ADR-0012's two addenda of 2026-12-01; these are the
+choices the issues left open.
+
+- **The assistant exemption is removed, not narrowed.** Rejected: keeping `assistant/route.ts` with a gate that also
+  refuses a handler naming `db` or a domain helper. Such a gate guesses "reads org data" from names, which the scan
+  refused to do for reads in #103; an assistant route is judged as any read is.
+- **An imported helper's result counts as the caller** (`const user = await currentUser()`), when it is handed nothing
+  of the request. Rejected: refusing every helper, which would fail the usual way an app wraps the session, and
+  accepting every helper, which passes `parse(await request.json())`. Its limit: a helper that returns whatever it
+  finds is out of sight.
+- **A module-level value counts.** Rejected: the brief's "bound inside the handler" read strictly, which refuses a fixed
+  machine actor (`const SYSTEM = machineActor({ … })`) and the fixture's module-level callers, though neither can be the
+  client's or another request's. A module-level `let` or `var` the file assigns is refused.
+- **Only `withServiceCaller`'s parameter is trusted among wrappers.** Rejected: trusting every imported route wrapper's
+  parameters, which passed `withPortErrors(async (request) => authorize(request.user, …))`. An app wrapper that builds
+  an actor has no way through yet; its handler resolves the caller itself.
+- **SSSB's builders split.** `abilityActorFromUser` and `abilityActorFromService` are judged by their first argument;
+  `abilityActorFromCredential` and `machineActor` take request-shaped input, so they are judged as a helper is, by
+  everything they are handed. Rejected: one rule for every `abilityActorFrom*`, which passed a client `userId`.
+- **Refused, knowingly:** a helper handed the request (a bearer-token reader), an action wrapper passing on client
+  arguments, and a same-file helper taking the user inside an object. Each is a false red with a way through
+  (resolve the caller with the session, pass the user as its own argument); following them would need the scan to
+  read another module or track object fields.
