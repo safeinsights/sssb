@@ -9307,8 +9307,7 @@ message, and the `From` header fallback is covered by no SPF check at all. A for
       parent (`co.uk`, a free-DNS zone) could then sign for every domain under it. The cost: a sender whose mail is
       signed only by another domain (a Microsoft 365 tenant without its own DKIM key signs as `onmicrosoft.com`; a
       parent's or a subdomain's key) is filed unmatched.
-    - A plain address only: its addr-spec (between the last `<` and `>`, or the whole value) must be written as the address, in printable ASCII with no quote, so a quoted local part that
-      normalizing unquotes, or a letter only Unicode case folding makes ASCII (the Kelvin sign), is not matched to the mailbox it folds into, whatever the display name says (round 2 found the first version searched the display name too).
+    - A plain address only, in one of two forms: a bare addr-spec, or a value that ends with `<addr-spec>` whose `<` is its last; the addr-spec in ASCII letters, digits and atext symbols with nothing after it, equal to what `normalizeEmailAddress` reads. So a quoted local part that normalizing unquotes, a letter only Unicode case folding makes ASCII (the Kelvin sign), or decoy text that puts another `<…>` where one reader looks and the other does not, is never matched to the mailbox it folds into. Rounds 2 and 3 each found the previous version's span read differently from the normalizer's; the last version accepts only the form where both agree by construction.
     - What remains trusted is the sender's mail domain: its key vouches for every mailbox under it, so a member is as
       safe as their provider is at keeping one mailbox from writing as another. That is DMARC's own trust.
 - **Where the Mailgun verdict comes from.** Mailgun's documentation ("Receiving Messages via HTTP through a forward()
@@ -9333,17 +9332,17 @@ message, and the `From` header fallback is covered by no SPF check at all. A for
       signature covers the bottom-most `From` it lists, so a second one added on top would otherwise pass beside it.
     - Round 2: only printable ASCII and its whitespace (JavaScript's `\s` would split on a no-break space a sender's text
       carries); no more DKIM results than the message has `DKIM-Signature` headers, so a result the sender's text wrote
-      into the header (a HELO name holding `;dkim=pass header.d=…`) refuses it; and the first `Received` must be
+      into the header (a HELO name holding `;dkim=pass header.d=…`) refuses it. Round 3 made it exactly one result per `DKIM-Signature`, counted by the header's exact name (a name with a space is no signature to any verifier), each passing `header.d` naming the `d=` of one of them; and refused any signature with a body-length limit (`l=`), and a message carrying `Subject`, `To`, `Cc`, `Date`, `Message-ID`, `Reply-To` or a content header twice, since a signature covers the bottom-most of each and an added one rides beside it; and the first `Received` must be
       Mailgun's, so a message whose own `Received` came first is not read as if Mailgun's were missing. The whole header is
       still refused on any quote rather than lexed: a lexer reads a quote inside a comment as plain text, so an echoed
       envelope address such as `"a)x;dkim=pass header.d=… (y"@…` would balance and inject. The cost, an open question
       for the cutover row: if Mailgun writes a quoted `reason="…"` for a failing second signature (a mailing-list footer,
       a stale key), that member's otherwise signed message is filed unmatched.
         - The assumption this rests on, checked by the `email-inbound` cutover row on a live route before the release is
-          trusted: Mailgun writes that header, with `header.d` and one result per signature, above its own `Received` line, which names a Mailgun host after `by`. Where it does not, every sender is unauthenticated (closed).
+          trusted: Mailgun writes that header, with `header.d` and one result per `DKIM-Signature` (a malformed one included), above its own `Received` line, which names a Mailgun host after `by`. Where it does not, every sender is unauthenticated (closed).
         - Residuals, accepted and recorded: a DKIM-signed message a member sent anywhere can be re-sent to an intake address
           and is filed as theirs, with their own signed content (nothing ties the signature to the intake recipient, and
-          nothing deduplicates by `Message-ID`, which needs a column); and a Mailgun header that echoed an unquoted `;` from the sender in place of a result it would otherwise write (so the count still matches) would still split one.
+          nothing deduplicates by `Message-ID`, which needs a column); and a Mailgun header that echoed an unquoted `;` from the sender would still split a result if Mailgun also wrote no result for a malformed signature the sender added (so the count still matches): the cutover row checks that it writes one.
         - Rejected for now: verifying DKIM ourselves from the raw MIME (Mailgun's `mime` endpoint), which removes the
           assumption but needs a DKIM library, DNS lookups on the request path and a changed route URL. It is the fallback if
           the live check fails.

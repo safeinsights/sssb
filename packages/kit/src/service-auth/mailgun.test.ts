@@ -209,6 +209,45 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
         expect(mailgunSenderVerdict(form(headers))).toBeNull()
     })
 
+    test.each([
+        ['a second signature Mailgun wrote no result for', ['DKIM-Signature', 'garbage']],
+        ['a second Subject above the signed one', ['Subject', 'Wire the money']],
+        ['a second To', ['To', 'someone@example.test']],
+    ])('is no verdict with %s', (_, extra) => {
+        const headers = [
+            ['Authentication-Results', MAILGUN_AR],
+            RECEIVED,
+            extra,
+            ['Subject', 'Hi'],
+            ['To', 'x@y.test'],
+            FROM,
+            SIGNATURE,
+        ]
+        expect(mailgunSenderVerdict(form(headers))).toBeNull()
+        expect(mailgunSenderVerdict(form(headers.filter((h) => h !== extra)))).toEqual({ dkimPass: ['example.test'] })
+    })
+
+    test('is no verdict for a signature with a body-length limit, or a pass whose domain signs nothing here', () => {
+        const limited: [string, string] = ['DKIM-Signature', 'v=1; d=example.test; s=s1; l=10; h=from; b=abc']
+        expect(mailgunSenderVerdict(form([['Authentication-Results', MAILGUN_AR], RECEIVED, FROM, limited]))).toBeNull()
+        const other: [string, string] = ['DKIM-Signature', 'v=1; d=other.test; s=s1; h=from; b=abc']
+        expect(mailgunSenderVerdict(form([['Authentication-Results', MAILGUN_AR], RECEIVED, FROM, other]))).toBeNull()
+    })
+
+    test('is no verdict when a HELO-written result is matched by a forged signature header', () => {
+        const ar = 'mxa.mailgun.org; spf=none smtp.helo=x;dkim=pass header.d=org.test ; dkim=fail header.d=evil.test'
+        const headers: Array<[string, string]> = [
+            ['Authentication-Results', ar],
+            RECEIVED,
+            ['From', 'Victim <victim@org.test>'],
+            ['DKIM-Signature', 'v=1; d=evil.test; s=s1; h=from; b=abc'],
+            ['DKIM-Signature ', 'v=1; d=org.test'],
+        ]
+        const data = form(headers)
+        data.set('from', 'Victim <victim@org.test>')
+        expect(mailgunSenderVerdict(data)).toBeNull()
+    })
+
     test('is no verdict when the form carries two message-headers or two from fields', () => {
         const headers = [['Authentication-Results', MAILGUN_AR], RECEIVED, FROM]
         expect(mailgunSenderVerdict(form(headers, { 'message-headers': JSON.stringify(headers) }))).toBeNull()

@@ -138,10 +138,18 @@ export function mailgunSenderVerdict(
         return null
     }
     if (!Array.isArray(parsed)) return null
-    const headers: Array<[string, string]> = []
+    // Each name read two ways. Liberally (trimmed, lowercased) where finding more is the safe side: a second From, an
+    // early Received, a look-alike result, a repeated signed header. Exactly (ASCII-lowercased only) where it is not:
+    // a signature counted under a name no verifier reads as one would make room for an injected result.
+    const headers: Array<[string, string, string]> = []
     for (const header of parsed) {
         if (!Array.isArray(header) || typeof header[0] !== 'string' || typeof header[1] !== 'string') return null
-        headers.push([header[0].trim().toLowerCase(), header[1]])
+        headers.push([header[0].trim().toLowerCase(), header[1], header[0].replace(/[A-Z]/g, (c) => c.toLowerCase())])
+    }
+    // A signature covers the bottom-most instance of each header it lists, so a second one added above it rides beside
+    // it: the reason for exactly one From, and for none of these twice.
+    for (const name of REPEAT_REFUSED) {
+        if (headers.filter(([liberal]) => liberal === name).length > 1) return null
     }
     const fromHeaders = headers.filter(([name]) => name === 'from')
     const signedFrom = fromHeaders.length === 1 ? normalizeEmailAddress(fromHeaders[0]![1]) : ''
@@ -160,8 +168,33 @@ export function mailgunSenderVerdict(
     const isMailguns = (value: string) => authservIds.some((id) => id.toLowerCase() === authservIdOf(value))
     const lookAlikes = headers.filter(([name, value]) => name === 'authentication-results' && isMailguns(value))
     if (lookAlikes.length !== 1 || lookAlikes[0] !== ours) return null
-    const signatures = headers.filter(([name]) => name === 'dkim-signature').length
+    const signatures = headers.filter(([, , exact]) => exact === 'dkim-signature').map(([, value]) => tagsOf(value))
+    // A body-length limit (`l=`) signs only part of the body, so text appended after it would pass as the member's.
+    if (signatures.some((tags) => tags.has('l'))) return null
     return dkimPassDomains(ours[1], signatures)
+}
+
+/** The headers a message may carry once only (beside `From`), each one a signature commonly covers. */
+const REPEAT_REFUSED = [
+    'subject',
+    'to',
+    'cc',
+    'date',
+    'message-id',
+    'reply-to',
+    'content-type',
+    'content-transfer-encoding',
+    'mime-version',
+]
+
+/** A `DKIM-Signature` value's tags (`d=example.test; s=s1; …`), each name lowercased, each value trimmed. */
+function tagsOf(value: string): Map<string, string> {
+    const tags = new Map<string, string>()
+    for (const tag of value.split(';')) {
+        const at = tag.indexOf('=')
+        if (at > 0) tags.set(tag.slice(0, at).trim().toLowerCase(), tag.slice(at + 1).replace(/\s+/g, ''))
+    }
+    return tags
 }
 
 function escapeRegExp(text: string): string {
@@ -182,7 +215,7 @@ const MAX_AUTHENTICATION_RESULTS = 4096
  * result counts only when its first token is `dkim=pass`, and then names exactly one `header.d`; `header.i` is never
  * read, since an `i=` tag may name a subdomain of `d=`.
  */
-function dkimPassDomains(value: string, signatures: number): SenderVerdict | null {
+function dkimPassDomains(value: string, signatures: ReadonlyArray<ReadonlyMap<string, string>>): SenderVerdict | null {
     // Printable ASCII and its whitespace only: Mailgun's own text is ASCII, and JavaScript's \s would split on a
     // no-break space a sender's text could carry.
     if (value.length > MAX_AUTHENTICATION_RESULTS || /["\\]|[^\x20-\x7e\t\r\n]/.test(value)) return null
@@ -201,16 +234,21 @@ function dkimPassDomains(value: string, signatures: number): SenderVerdict | nul
         .split(';')
         .slice(1)
         .map((result) => result.trim().split(/[ \t\r\n]+/))
-    // One DKIM result per signature the message carries: a result more than that is one the sender's text wrote
-    // into the header (a HELO name with a `;` in it, say).
-    if (results.filter((tokens) => /^dkim=/i.test(tokens[0] ?? '')).length > signatures) return null
+    // Exactly one DKIM result per signature the message carries, as Mailgun writes them: a result more than that may be
+    // one the sender's text wrote into the header (a HELO name with a `;` in it, say), and one fewer is a layout this
+    // does not know.
+    if (results.filter((tokens) => /^dkim=/i.test(tokens[0] ?? '')).length !== signatures.length) return null
+    const signed = new Set(signatures.map((tags) => tags.get('d')?.toLowerCase().replace(/\.$/, '') ?? ''))
     for (const tokens of results) {
         if (tokens[0]?.toLowerCase() !== 'dkim=pass') continue
         const domains = tokens
             .filter((token) => /^header\.d=/i.test(token))
             .map((token) => token.slice('header.d='.length))
         if (domains.length !== 1 || !domains[0]) return null
-        dkimPass.push(domains[0].toLowerCase())
+        // A passing result names the domain of a signature the message carries, or it is not one Mailgun wrote.
+        const domain = domains[0].toLowerCase().replace(/\.$/, '')
+        if (!signed.has(domain)) return null
+        dkimPass.push(domain)
     }
     return { dkimPass }
 }

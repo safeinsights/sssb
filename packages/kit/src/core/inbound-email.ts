@@ -154,20 +154,22 @@ export function isSenderAuthenticated(from: string, verdict: SenderVerdict | nul
 }
 
 /**
- * The address a `From` header names, normalized (`normalizeEmailAddress`), only when its addr-spec is written there as
- * it is: the text between the last `<` and its `>` (or the whole value when it has no brackets), trimmed, is printable
- * ASCII with no `"` or backslash, and equals the address once ASCII letters are lowercased. Else ''. So a quoted local
- * part that `normalizeEmailAddress` unquotes (`vic"x"tim@…` to `victim@…`), or a letter that only Unicode case folding
- * makes ASCII (the Kelvin sign to `k`), is never matched to the address it folds into, even with that address written
- * in the display name: another mailbox at the same domain could have written it.
+ * The address a `From` header names, normalized (`normalizeEmailAddress`), only in one of two plain forms; else ''. The
+ * value, with spaces and tabs trimmed (no other whitespace), is either a bare addr-spec, or ends with `<addr-spec>`
+ * whose `<` is the last one in the value. The addr-spec is ASCII letters, digits and the RFC 5322 atext symbols, with
+ * one `@` and a domain of letters, digits, dots and hyphens: no quote, bracket, comment or other whitespace, and nothing
+ * after it. And it must equal, once ASCII letters are lowercased, what `normalizeEmailAddress` reads from the whole
+ * value. So a quoted local part that normalizing unquotes (`vic"x"tim@…`), a letter only Unicode case folding makes
+ * ASCII (the Kelvin sign), or decoy text that puts another `<…>` where one reader looks and the other does not, is
+ * never matched to the address it folds into: another mailbox at the same domain could have written it.
  */
 function plainFromAddress(from: string): string {
+    const value = from.replace(/^[ \t]+|[ \t]+$/g, '')
+    const open = value.lastIndexOf('<')
+    const spec = open < 0 ? value : value.endsWith('>') ? value.slice(open + 1, -1) : ''
+    if (!/^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~.]+@[A-Za-z0-9.-]+$/.test(spec)) return ''
     const address = normalizeEmailAddress(from)
-    if (!address) return ''
-    const open = from.lastIndexOf('<')
-    const written = (open < 0 ? from : from.slice(open + 1, from.indexOf('>', open))).trim()
-    if (!/^[\x21-\x7e]+$/.test(written) || /["\\]/.test(written)) return ''
-    return written.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) === address ? address : ''
+    return address !== '' && spec.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) === address ? address : ''
 }
 
 /**
