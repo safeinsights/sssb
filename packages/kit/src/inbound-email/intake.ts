@@ -42,9 +42,10 @@ import { inboundHandlers } from './handlers'
  *
  * SENDER AUTHENTICATION. The provider's webhook signature proves only that the provider posted the message. Who wrote
  * it rests on the provider's DKIM verdict (`IntakeInput.senderVerdict`): the handler's `ctx.fromEmail`, the one address
- * it may match a person by, is the `From` address only when a passing DKIM signature's domain aligns with it
- * (`isSenderAuthenticated`, @sssb/kit/core/inbound-email), and null otherwise. `ctx.claimedFrom` is what the message
- * says, for a record or a reply, never for identity. The row keeps the claimed address.
+ * it may match a person by, is the `From` address only when the header names one plain address and a passing DKIM
+ * signature's domain is exactly its domain (`isSenderAuthenticated`, @sssb/kit/core/inbound-email), and null otherwise.
+ * `ctx.claimedFrom` is what the message says, for a record or a reply, never for identity. The row keeps the claimed
+ * address.
  *
  * AUDIT. Every STORED row records an `inbound-email.received` event (subject 'InboundEmail'); an app's
  * handler additionally records its own domain verb, so what it produced appears in the audit trail exactly as
@@ -110,8 +111,9 @@ async function auditReceived(
 
 export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: IntakeInput): Promise<IntakeOutcome> {
     const claimedFrom = normalizeEmailAddress(input.from) || input.from.trim().toLowerCase()
-    // Only a plain address can be authenticated (`plainFromAddress`): not two addresses, a malformed one, or one that
-    // normalizing rewrote. Authenticated, it is the address normalized, which is `claimedFrom`.
+    // Only a plain address can be authenticated (`plainFromAddress`): not two addresses, a malformed one, a display
+    // name that is not plain, or one that normalizing reads otherwise than by lowercasing it. Authenticated, it is the
+    // address normalized, which is `claimedFrom`.
     const senderAuthenticated = isSenderAuthenticated(input.from, input.senderVerdict)
     const toEmail = normalizeEmailAddress(input.to) || input.to.trim().toLowerCase()
     const subject = input.subject ?? ''

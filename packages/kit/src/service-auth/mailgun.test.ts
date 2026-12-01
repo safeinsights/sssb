@@ -152,10 +152,10 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
         ['message-headers that are not a list', { from: 'x' }],
         ['a header that is not a pair of strings', [['Authentication-Results', MAILGUN_AR], RECEIVED, FROM, ['X', 1]]],
         ['no Authentication-Results', [RECEIVED, FROM]],
-        ['no Received line to place it above', [['Authentication-Results', MAILGUN_AR], FROM]],
+        ['no Received line to place it above', [['Authentication-Results', MAILGUN_AR], FROM, SIGNATURE]],
         [
             'one only below the Received line (a sender can write that)',
-            [RECEIVED, ['Authentication-Results', MAILGUN_AR], FROM],
+            [RECEIVED, ['Authentication-Results', MAILGUN_AR], FROM, SIGNATURE],
         ],
         [
             "another server's first, then one naming Mailgun",
@@ -164,6 +164,7 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
                 ['Authentication-Results', MAILGUN_AR],
                 RECEIVED,
                 FROM,
+                SIGNATURE,
             ],
         ],
         [
@@ -173,6 +174,7 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
                 RECEIVED,
                 ['Authentication-Results', 'mxb.mailgun.org; dkim=fail'],
                 FROM,
+                SIGNATURE,
             ],
         ],
         [
@@ -181,6 +183,7 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
                 ['Authentication-Results', 'mx.forger.test mxa.mailgun.org; dkim=pass header.d=example.test'],
                 RECEIVED,
                 FROM,
+                SIGNATURE,
             ],
         ],
         ['no From header', [['Authentication-Results', MAILGUN_AR], RECEIVED]],
@@ -199,11 +202,12 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
                 RECEIVED,
                 ['From', 'ada@example.test'],
                 ['From', 'eve@example.test'],
+                SIGNATURE,
             ],
         ],
         [
             'a From header that is not the from field',
-            [['Authentication-Results', MAILGUN_AR], RECEIVED, ['From', 'eve@example.test']],
+            [['Authentication-Results', MAILGUN_AR], RECEIVED, ['From', 'eve@example.test'], SIGNATURE],
         ],
     ])('is no verdict with %s', (_, headers) => {
         expect(mailgunSenderVerdict(form(headers))).toBeNull()
@@ -249,7 +253,7 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
     })
 
     test('is no verdict when the form carries two message-headers or two from fields', () => {
-        const headers = [['Authentication-Results', MAILGUN_AR], RECEIVED, FROM]
+        const headers = [['Authentication-Results', MAILGUN_AR], RECEIVED, FROM, SIGNATURE]
         expect(mailgunSenderVerdict(form(headers, { 'message-headers': JSON.stringify(headers) }))).toBeNull()
         expect(mailgunSenderVerdict(form(headers, { from: 'Ada <ada@example.test>' }))).toBeNull()
     })
@@ -268,9 +272,9 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
             'mxa.mailgun.org; dkim=pass header.i="x header.d=org.test"@evil.test header.d=evil.test',
         ],
         ['a quoted-pair', String.raw`mxa.mailgun.org; dkim=pass header.d=example.test header.i=a\;b@example.test`],
-        ['an unbalanced comment', 'mxa.mailgun.org; dkim=pass (x header.d=example.test'],
+        ['an unbalanced comment', 'mxa.mailgun.org; dkim=pass header.d=example.test (x'],
         ['a stray closing parenthesis', 'mxa.mailgun.org; dkim=pass x) header.d=example.test'],
-        ['a passing result with two header.d', 'mxa.mailgun.org; dkim=pass header.d=evil.test header.d=example.test'],
+        ['a passing result with two header.d', 'mxa.mailgun.org; dkim=pass header.d=example.test header.d=evil.test'],
         ['a passing result with no header.d', 'mxa.mailgun.org; dkim=pass header.i=@example.test'],
         ['a header over 4096 characters', `mxa.mailgun.org; dkim=pass header.d=example.test (${'x'.repeat(4100)})`],
         ['deep nesting', `mxa.mailgun.org; dkim=pass header.d=example.test ${'('.repeat(40_000)}`],

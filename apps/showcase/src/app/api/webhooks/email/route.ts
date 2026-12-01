@@ -15,9 +15,10 @@ import { withMailgunSignature } from '../respond'
  *
  * WHO SENT IT. The signature proves Mailgun posted this, not who wrote the message. The author is
  * authenticated only by Mailgun's DKIM verdict on it (`mailgunSenderVerdict`, read from the headers Mailgun
- * forwards) aligned with the `From` address, which intake checks: without it the handler gets no `fromEmail`
- * and matches no member. `sender`, the SMTP envelope's MAIL FROM, is not used: no signature covers it, so a
- * signed message can be replayed under any envelope sender.
+ * forwards): intake checks that the `From` names one plain address and that a passing signature was made by
+ * exactly its domain. Without that the handler gets no `fromEmail` and matches no member. `sender`, the SMTP
+ * envelope's MAIL FROM, is not used: no signature covers it, so a signed message can be replayed under any
+ * envelope sender.
  *
  * ALWAYS 200 after verification (poison-safe): intake catches handler failures internally and records
  * them, so a verified-but-unhandleable message returns 200 and Mailgun never retries it. Only an

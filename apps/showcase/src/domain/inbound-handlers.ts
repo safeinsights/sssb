@@ -26,12 +26,12 @@ import type { TicketStatus } from '@/domain/tickets'
  * attributes unmatched senders to a system actor instead, which is a one-line change here (return a
  * synthetic actor id rather than 'unmatched') plus whatever rate limiting its abuse model needs.
  *
- * WHO SENT IT. A sender is matched only when intake authenticated it: `ctx.fromEmail` is null unless Mailgun
- * verified a DKIM signature whose domain aligns with the From address (@sssb/kit/inbound-email/intake), and an
- * unauthenticated message is filed 'unmatched' before any member is looked up. `ctx.claimedFrom` is what the
- * message says and is never matched. What remains trusted is the sender's mail domain: its DKIM key vouches for
- * every address under it, so a member is as safe as their mail provider is at keeping one mailbox from writing as
- * another (see the decision log).
+ * WHO SENT IT. A sender is matched only when intake authenticated it: `ctx.fromEmail` is null unless the From header
+ * names one plain address and Mailgun verified a DKIM signature made by exactly its domain
+ * (@sssb/kit/inbound-email/intake), and an unauthenticated message is filed 'unmatched' before any member is looked up.
+ * `ctx.claimedFrom` is what the message says and is never matched. What remains trusted is the sender's mail domain:
+ * its DKIM key vouches for every address under it, so a member is as safe as their mail provider is at keeping one
+ * mailbox from writing as another (docs/decision-log.md, "Correction: the inbound sender was never authenticated").
  */
 
 /**
@@ -42,8 +42,8 @@ import type { TicketStatus } from '@/domain/tickets'
  */
 function ticketFromEmail(status: TicketStatus, auditAction: 'ticket.created') {
     return async (ctx: InboundContext): Promise<InboundHandlerResult> => {
-        // Only an authenticated sender is matched: `fromEmail` is null unless the provider verified a DKIM signature
-        // aligned with the From address, which anyone can otherwise write.
+        // Only an authenticated sender is matched: `fromEmail` is null unless the From header names one plain address
+        // and the provider verified a DKIM signature by exactly its domain. Anyone can write any From header.
         if (ctx.fromEmail === null) {
             return { status: 'unmatched', reason: `sender ${ctx.claimedFrom} is not authenticated` }
         }

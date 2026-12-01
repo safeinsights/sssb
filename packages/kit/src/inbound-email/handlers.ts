@@ -25,14 +25,18 @@ export interface InboundContext {
      *  id with another's slug. */
     org: OrgIdentity
     /**
-     * The sender's address, normalized (lowercased, display name stripped), ONLY when the mail provider verified a DKIM
-     * signature aligned with the `From` address's domain (`senderAuthenticated`); null otherwise. The one address to
+     * The sender's address, normalized (lowercased, display name stripped), ONLY when the `From` header names one plain
+     * address and the mail provider verified a DKIM signature made by exactly its domain (`senderAuthenticated`,
+     * `isSenderAuthenticated` in @sssb/kit/core/inbound-email); null otherwise. The one address to
      * match a person by: anyone can write any `From` header, and a provider's webhook signature does not vouch for it.
      */
     fromEmail: string | null
-    /** The `From` address as the message claims it, normalized, authenticated or not: for a record, never for identity. */
+    /**
+     * The `From` address as the message claims it, normalized (or, when no address can be read from it, the raw value
+     * trimmed and lowercased), authenticated or not: for a record, never for identity.
+     */
     claimedFrom: string
-    /** The provider verified a DKIM signature aligned with the `From` domain (@sssb/kit/core/inbound-email). */
+    /** Whether `fromEmail` is set: one plain `From` address, and a passing DKIM signature by exactly its domain. */
     senderAuthenticated: boolean
     subject: string
     /** Normalized plain-text body (quoted reply chain stripped — packages/kit/src/core/inbound-email.ts). */

@@ -140,11 +140,12 @@ export interface SenderVerdict {
 /**
  * Whether a message whose `From` header is `from` is authenticated by `verdict`: the header names one plain address
  * (`plainFromAddress`), and some DKIM signature the provider verified as passing was made by exactly that address's
- * domain. The `From` address, never the envelope sender: a signature covers the `From` header, while the envelope is not
- * signed, so a signed message can be replayed under any envelope sender. Exact, stricter than DMARC's relaxed
- * alignment, which needs the public-suffix list to apply safely in either direction: a parent's signature would let
- * whoever can publish a key at a shared parent (`co.uk`, a free-DNS zone) sign for every domain under it, and a
- * subdomain's would trust whoever runs it. Default closed: no verdict, no passing signature, or no plain address is false.
+ * domain. The `From` address, never the envelope sender: a signature covers the `From` header, while the envelope is
+ * not signed, so a signed message can be replayed under any envelope sender. Exact (`canonicalDomain` on both sides),
+ * as DMARC's strict alignment, not its relaxed one, which needs the public-suffix list to apply safely in either
+ * direction: a parent's signature would let whoever can publish a key at a shared parent (`co.uk`, a free-DNS zone)
+ * sign for every domain under it, and a subdomain's would trust whoever runs it. Default closed: no verdict, no passing
+ * signature, no plain address, or a `From` domain `canonicalDomain` refuses is false.
  */
 export function isSenderAuthenticated(from: string, verdict: SenderVerdict | null | undefined): boolean {
     const address = plainFromAddress(from)
@@ -156,20 +157,23 @@ export function isSenderAuthenticated(from: string, verdict: SenderVerdict | nul
 /**
  * The address a `From` header names, normalized (`normalizeEmailAddress`), only in one of two plain forms; else ''. The
  * value, with spaces and tabs trimmed (no other whitespace), is either a bare addr-spec, or ends with `<addr-spec>`
- * whose `<` is the last one in the value, after a display name of atext, dots and spaces outside its quoted strings. The addr-spec is ASCII letters, digits and the RFC 5322 atext symbols, with
- * one `@` and a domain of letters, digits, dots and hyphens: no quote, bracket, comment or other whitespace, and nothing
- * after it. And it must equal, once ASCII letters are lowercased, what `normalizeEmailAddress` reads from the whole
- * value. So a quoted local part that normalizing unquotes (`vic"x"tim@…`), a letter only Unicode case folding makes
- * ASCII (the Kelvin sign), or decoy text that puts another `<…>` where one reader looks and the other does not, is
- * never matched to the address it folds into: another mailbox at the same domain could have written it.
+ * whose `<` is the last one in the value, after a display name of atext, dots, spaces, tabs, CRs and LFs outside its
+ * quoted strings. The addr-spec is ASCII letters, digits, dots and the RFC 5322 atext symbols, with one `@` and a
+ * domain of letters, digits, dots and hyphens: no quote, bracket, comment or other whitespace, and nothing after it.
+ * And it must equal, once ASCII letters are lowercased, what `normalizeEmailAddress` reads from the whole value.
+ * Between them, the ASCII addr-spec and that equality keep a quoted local part that normalizing unquotes
+ * (`vic"x"tim@…`) or a letter only Unicode case folding makes ASCII (the Kelvin sign) from ever being matched to the
+ * address it folds into: another mailbox at the same domain could have written it. (Each check alone refuses the
+ * tests' cases of these; only removing both lets them through.) The display-name rule and the closing `>` do the same
+ * for decoy text that puts another `<…>` where one reader looks and the other does not.
  */
 function plainFromAddress(from: string): string {
     const value = from.replace(/^[ \t]+|[ \t]+$/g, '')
     const open = value.lastIndexOf('<')
     const spec = open < 0 ? value : value.endsWith('>') ? value.slice(open + 1, -1) : ''
     if (!/^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~.]+@[A-Za-z0-9.-]+$/.test(spec)) return ''
-    // Before the `<`, a display name only: atext, dots and spaces outside its quoted strings, so no second mailbox, list
-    // separator, group or comment can sit there for another reader to take as the sender.
+    // Before the `<`, a display name only: atext, dots and whitespace outside its quoted strings, so no second mailbox,
+    // list separator, group or comment can sit there for another reader to take as the sender.
     const name = open < 0 ? '' : withoutQuotedStrings(value.slice(0, open))
     if (!/^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~. \t\r\n]*$/.test(name)) return ''
     const address = normalizeEmailAddress(from)
@@ -177,15 +181,19 @@ function plainFromAddress(from: string): string {
 }
 
 /**
- * The verdict for a message of the SIMULATED world (the Simulator's compose, a demo preset's email, the static demo):
- * signed by its `From` domain, as a real member's mail from a domain that signs its own. Never for a real message.
+ * The verdict for a message of the SIMULATED world (the Simulator's compose, a demo preset's email; the static demo's
+ * twin of intake takes no verdict): signed by its `From` domain, as a real member's mail from a domain that signs its
+ * own. Never for a real message.
  */
 export function simulatedSenderVerdict(from: string): SenderVerdict {
     const address = normalizeEmailAddress(from)
     return { dkimPass: address ? [address.slice(address.indexOf('@') + 1)] : [] }
 }
 
-/** A domain as alignment compares it, lowercased with no trailing dot; '' unless it has two or more labels. */
+/**
+ * A domain as alignment compares it, trimmed, lowercased and with no trailing dot; '' unless it has two or more labels,
+ * each one or more ASCII letters, digits or hyphens.
+ */
 function canonicalDomain(raw: string): string {
     const domain = raw.trim().toLowerCase().replace(/\.$/, '')
     const labels = domain.split('.')

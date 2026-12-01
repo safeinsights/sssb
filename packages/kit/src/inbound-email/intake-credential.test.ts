@@ -2,7 +2,10 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import { DEMO_INBOUND_DOMAIN, formatInboundRecipient } from '../core/inbound-email'
 
-/** The provider's verdict on a message signed by the seed's own mail domain, which every sender here uses. */
+/**
+ * A verdict signed by `example.test`, not this message's domain: the synthetic handler reads no sender, so it changes
+ * nothing here.
+ */
 const SIGNED = { dkimPass: ['example.test'] }
 
 // The intake records on its `inbound-email.received` row exactly the credential the HANDLER reports, and

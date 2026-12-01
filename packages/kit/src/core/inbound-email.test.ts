@@ -141,8 +141,8 @@ describe('isSenderAuthenticated: a passing DKIM signature by the From domain its
         ['another domain', 'ada@example.test', ['forger.test'], false],
         ['a look-alike suffix', 'ada@example.test', ['ample.test'], false],
         ['a subdomain of the From domain', 'ada@example.test', ['mail.example.test'], false],
-        ['a bare top-level domain', 'ada@example.test', ['test'], false],
-        ['an empty label', 'ada@example.test', ['.test'], false],
+        ['a bare top-level domain, even as the From domain', 'ada@test', ['test'], false],
+        ['an empty label, even in the From domain', 'ada@.test', ['.test'], false],
         ['no From address', '', ['example.test'], false],
         [
             'a decoy address in a quoted phrase after the real one',

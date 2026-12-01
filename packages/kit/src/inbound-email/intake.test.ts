@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import { DEMO_INBOUND_DOMAIN, formatInboundRecipient } from '../core/inbound-email'
 
-/** The provider's verdict on a message signed by the seed's own mail domain, which every sender here uses. */
+/** The provider's verdict on a message signed by the seed's own mail domain, `example.test`. */
 const SIGNED = { dkimPass: ['example.test'] }
 
 // Point fake-adapter state at a throwaway dir BEFORE importing pglite-backed modules (the webhooks.test
@@ -167,7 +167,7 @@ describe('intakeInboundEmail', () => {
             // on the inbound row and never reaches the append-only trail.
             detail: { outcome: 'unmatched', cause: 'declined' },
         })
-        expect(outcome.reason).toContain('stranger@nowhere.test')
+        expect(outcome.reason).toBe('sender stranger@nowhere.test is not a member of depot')
         const trail = await fakeDb.withTenant(tenantId, (trx) =>
             trx.selectFrom('audit_events').selectAll().where('subject_id', '=', outcome.id!).execute(),
         )
@@ -396,9 +396,10 @@ describe('intakeInboundEmail', () => {
 })
 
 /**
- * Sender authentication (GHSA-5p5j-5gj9-42q8): a member is matched only when the provider verified a DKIM signature
- * aligned with the From address. Each case is a seed admin's own address, which would open a docket if it were
- * authenticated (the first case above), and each is filed 'unmatched' before the member is looked up.
+ * Sender authentication (GHSA-5p5j-5gj9-42q8): a member is matched only when the From header names one plain address
+ * and the provider verified a DKIM signature made by exactly its domain. Each case is a seed admin's own address, which
+ * would open a docket if it were authenticated (the first case above), and each is filed 'unmatched' before the member
+ * is looked up.
  */
 describe('intakeInboundEmail: an unauthenticated sender is no member', () => {
     async function docketsIn(orgId: string, tenantId: string): Promise<number> {

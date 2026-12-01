@@ -17,8 +17,8 @@ import { insertDocket } from './dockets'
  * unauthorized sender does not open a docket; the message is filed 'unmatched'.
  */
 export const supportHandler = async (ctx: InboundContext): Promise<InboundHandlerResult> => {
-    // Only an authenticated sender is matched: `fromEmail` is null unless the provider verified a DKIM signature
-    // aligned with the From address, which anyone can otherwise write.
+    // Only an authenticated sender is matched: `fromEmail` is null unless the From header names one plain address
+    // and the provider verified a DKIM signature by exactly its domain. Anyone can write any From header.
     if (ctx.fromEmail === null) {
         return { status: 'unmatched', reason: `sender ${ctx.claimedFrom} is not authenticated` }
     }
