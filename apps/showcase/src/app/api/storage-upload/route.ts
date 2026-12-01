@@ -30,7 +30,9 @@ import { ATTACHMENT_MAX_BYTES } from '@/domain/attachments'
  *   - body shorter or longer than it declared → 400
  *   - success                                 → 200 with no body (S3's PutObject)
  * A browser PUT from another origin needs a preflight (a PUT is never a simple request), and the signed query is
- * the only authority this handler takes, so it needs no JSON-only guard.
+ * the only authority this handler takes, so it needs no cross-site guard (`refuseCrossSite`): the authorization scan's
+ * `storage-upload/route.ts` entry (`MUTATION_GUARD`, @sssb/kit/authz/route-policy) spares this file while it opens with
+ * the simulated-mode 404.
  */
 export async function POST(request: Request): Promise<Response> {
     if (!isSimulated) return Response.json({ error: 'not found' }, { status: 404 })

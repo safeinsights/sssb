@@ -163,9 +163,11 @@ describe('every API route handler is authorized', () => {
         }
     }
 
-    it("every fixture mutation outside the guard's machine entries reaches the cross-site guard, both ways", () => {
-        // Non-vacuity for MUTATION_GUARD: the fixture's session mutations reach it through the stand-in withPortErrors,
-        // whose body the scan follows (../../test-fixture/api/stand-ins.ts), and dockets POST calls it directly.
+    it("every fixture mutation outside the guard's machine entries opens with the cross-site guard, both ways", () => {
+        // Non-vacuity for MUTATION_GUARD: the fixture's session mutations open with it through the stand-in
+        // withPortErrors, whose declaration the scan follows (../../test-fixture/api/stand-ins.ts), and dockets POST
+        // opens with the guard's idiom itself, so its own calls include refuseCrossSite, which a wrapped mutation's do
+        // not.
         const guardExempt = (rel: string) =>
             Object.hasOwn(MUTATION_GUARD.exemptFiles, rel) ||
             Object.keys(MUTATION_GUARD.exemptPrefixes).some((prefix) => rel.startsWith(prefix))
@@ -178,10 +180,11 @@ describe('every API route handler is authorized', () => {
         for (const { route, handler } of sessionMutations) {
             expect(handler.facts?.reachesCrossSiteGuard, `${route.rel} ${handler.verb}`).toBe(true)
         }
-        const direct = fixture.find((route) => route.rel === 'dockets/route.ts')
-        expect(direct?.handlers.find((handler) => handler.verb === 'POST')?.facts?.calls.has('refuseCrossSite')).toBe(
-            true,
-        )
+        const direct = fixture
+            .find((route) => route.rel === 'dockets/route.ts')
+            ?.handlers.find((handler) => handler.verb === 'POST')?.facts
+        expect(direct?.reachesCrossSiteGuard).toBe(true)
+        expect(direct?.calls.has('refuseCrossSite')).toBe(true)
     })
 
     it("each of the guard's machine entries is backed by a fixture mutation that passes its gate without the guard", () => {

@@ -149,12 +149,14 @@ const NON_SESSION_HINT =
     'personal API token) via abilityActorFromCredential. The `service/` exemption was retired (ADR-0012 addendum, 2026-11-16).'
 
 /**
- * THE CROSS-SITE GUARD every mutating route handler (POST, PUT, PATCH, DELETE) reaches
- * (`@sssb/kit/server-lib/cross-site`'s `refuseCrossSite`, which the app's `withPortErrors(request, …)` calls first),
- * checked before and apart from authorization: a route exempt from `authorize(...)` because it acts on the session's
- * own person (`auth/org/route.ts`, `profile/route.ts`, `auth/signout/route.ts`) is exactly what a page on a sibling
- * subdomain would make a browser send. Not a page or a Server Action: Next refuses a Server Action whose `Origin` is
- * not the host it was served from.
+ * THE CROSS-SITE GUARD every mutating route handler (POST, PUT, PATCH, DELETE) opens with
+ * (`@sssb/kit/server-lib/cross-site`'s `refuseCrossSite`, which the app's `withPortErrors(request, …)` calls first;
+ * the shape is `HandlerFacts.reachesCrossSiteGuard`'s, ./route-scan.ts), checked before and apart from authorization: a
+ * route exempt from `authorize(...)` because it acts on the session's own person (`auth/org/route.ts`,
+ * `profile/route.ts`, `auth/signout/route.ts`) is exactly what a page on a sibling subdomain would make a browser send.
+ * Not a page or a Server Action: Next aborts a Server Action whose `Origin` names a host other than the request's
+ * (`x-forwarded-host` or `Host`) unless `serverActions.allowedOrigins` lists it, and lets one with no `Origin` through
+ * with a warning (next/dist/server/app-render/action-handler.js); a browser sends `Origin` on a cross-origin POST.
  *
  * A route whose caller is a machine, which sends no session cookie, does not take it, and is exempt only while it
  * passes the gate that makes it a machine's: the `webhooks/` wrappers verify a signature or a shared secret (and

@@ -4567,10 +4567,10 @@ describe('the page shapes the authorization review found failing (Z1), and a pre
 })
 
 /**
- * The cross-site guard (`HandlerFacts.reachesCrossSiteGuard`, `ScanPolicy.mutationGuard`): every mutation reaches
- * `refuseCrossSite` and uses its answer, directly or through a `withPortErrors` the scan follows to its declaration.
- * The case that matters most is an adopter's `withPortErrors` written before the guard existed: the route calls it,
- * and the scan must still fail the route.
+ * The cross-site guard (`HandlerFacts.reachesCrossSiteGuard`, `ScanPolicy.mutationGuard`): every mutation's first
+ * statement is the guard's idiom on its own request, or `return withPortErrors(request, …)` whose declaration, which
+ * the scan follows through the imports, opens with that idiom. The case that matters most is an adopter's
+ * `withPortErrors` written before the guard existed: the route calls it, and the scan must still fail the route.
  */
 describe('the cross-site guard', () => {
     const KIT_GUARD = "import { refuseCrossSite } from '@sssb/kit/server-lib/cross-site'\n"
@@ -4591,7 +4591,7 @@ describe('the cross-site guard', () => {
         return handler.facts.reachesCrossSiteGuard
     }
 
-    it('passes a mutation inside withPortErrors(request, …) whose own body calls the guard and uses its answer', () => {
+    it('passes a mutation that returns withPortErrors(request, …) whose declaration opens with the guard', () => {
         expect(guarded({ 'route.ts': WRAPPED_POST, 'respond.ts': GUARDING_RESPOND })).toBe(true)
     })
 

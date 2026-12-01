@@ -10,21 +10,25 @@
  * Two rules, either of which refuses:
  *
  * - `Sec-Fetch-Site` present and neither `same-origin` nor `none` (`same-site` and `cross-site` are another origin):
- *   403 `{ error: 'cross-site' }`, for POST, PUT, PATCH and DELETE. Every current browser sends the header to an HTTPS
- *   origin or localhost; a machine caller (a webhook sender, a service caller, curl) sends none, and is not refused by
+ *   403 `{ error: 'cross-site' }`, for POST, PUT, PATCH and DELETE. A browser sends the header only to a potentially
+ *   trustworthy origin (HTTPS, or localhost), and every major browser has sent it since March 2023 (MDN,
+ *   "Sec-Fetch-Site"); a machine caller (a webhook sender, a service caller, curl) sends none, and is not refused by
  *   this rule.
  * - A POST, PUT or PATCH whose `Content-Type` is not `application/json` (parameters such as `charset` allowed): 415
- *   `{ error: 'json-only' }`. A browser preflights any other content type cross-origin, and the preflight fails because
- *   no route of an SSSB app sends `Access-Control-Allow-Origin` with credentials. This is what holds for a browser that
- *   sends no `Sec-Fetch-Site`. A body-less POST says `application/json` too.
+ *   `{ error: 'json-only' }`. A browser preflights any other content type cross-origin, and the preflight fails while
+ *   no route answers it with `Access-Control-Allow-Origin` and credentials, as none of SSSB's apps' routes does. This
+ *   is what holds for a browser that sends no `Sec-Fetch-Site`. A body-less POST says `application/json` too.
  *
  * A read (GET, HEAD, OPTIONS) passes: it must change nothing, and a cross-site navigation to a page is legitimate. A
  * DELETE needs no content type: a browser preflights it cross-origin whatever it carries.
  *
  * Where it runs: the app's `withPortErrors(request, fn)` (in `src/app/api/respond.ts`) calls it before anything else,
  * so every route written to the app guide's pattern inherits it, and the conformance suite's `authz-mutations` check
- * fails a mutating handler that does not reach it (`@sssb/kit/authz/route-policy`, `MUTATION_GUARD`). Routes a machine
- * authenticates (`webhooks/`, `service/`) do not take it: their callers send no cookie, and Mailgun posts a form.
+ * fails a mutating handler that does not open with it, directly or as `return withPortErrors(request, …)`
+ * (`@sssb/kit/authz/route-policy`, `MUTATION_GUARD`). Routes a machine authenticates (`webhooks/`, `service/`) do not
+ * take it: their callers send no cookie, and Mailgun posts a form. The check also spares two simulated-mode files:
+ * `storage-upload`, which takes a form or a file's bytes, and the Simulator's catch-all, whose handler
+ * (./simulator-api.ts) runs the guard where the scan cannot see it.
  */
 export function refuseCrossSite(request: Request): Response | null {
     const method = request.method.toUpperCase()

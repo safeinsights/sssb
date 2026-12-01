@@ -37,8 +37,9 @@ export async function GET(): Promise<Response> {
 }
 
 /**
- * The guard's DIRECT form: a mutation that calls `refuseCrossSite` itself and returns its refusal, where every other
- * fixture mutation runs inside the stand-in `withPortErrors(request, …)` whose body calls it (../stand-ins.ts).
+ * The guard's DIRECT form: a mutation that opens with `refuseCrossSite` itself and returns its refusal, where every
+ * other fixture mutation the guard asks for returns the stand-in `withPortErrors(request, …)`, which opens with it
+ * (../stand-ins.ts).
  */
 export async function POST(request: Request): Promise<Response> {
     const refused = refuseCrossSite(request)

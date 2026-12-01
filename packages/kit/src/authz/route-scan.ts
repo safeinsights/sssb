@@ -43,7 +43,7 @@ import ts from 'typescript'
  *   `'x' ?? …`, an optional call on a receiver a constant makes nullish (`hook?.(…)` with `const hook = null`), or a
  *   `const` bound to such a literal. Constants are literals, `!`, `void` and parentheses;
  *   nothing else is evaluated;
- * - in a function literal passed as an argument (`withPortErrors(async () => { … })`), which the call is
+ * - in a function literal passed as an argument (`withPortErrors(request, async () => { … })`), which the call is
  *   ASSUMED to invoke and to carry its failure in the call's own result. That is the wrapper idiom every route
  *   uses, and the one trust this module extends: it cannot read an imported wrapper to see whether it really
  *   calls its argument. It extends none to a callee whose code is in this file (`isSameFile`): a function is not
@@ -288,10 +288,12 @@ export interface HandlerFacts {
     /** The handler opens with the inert `if (!isSimulated)` gate and no parameter runs code (`opensWithSimulated404`). */
     opensWithSimulated404: boolean
     /**
-     * The handler opens with the cross-site guard (`ScanOptions.crossSiteGuard`, `RootScanner.opensWithGuard`): its first
-     * statement, after an opening simulated-mode 404, is the guard's idiom on its own request (`const refused =
-     * refuseCrossSite(request)` then `if (refused) return refused`), or `return withPortErrors(request, …)` where that
-     * imported wrapper opens with the idiom on its first parameter. Names are matched, not modules (`gateName`).
+     * The handler opens with the cross-site guard (`ScanOptions.crossSiteGuard`, `RootScanner.opensWithGuard`): its
+     * first statement, after an opening simulated-mode 404 with no `else`, is the guard's idiom on its own first
+     * parameter (`const refused = refuseCrossSite(request)` then `if (refused) return refused`), or
+     * `return withPortErrors(request, …)` on that parameter, whose other arguments are function literals or names,
+     * where that imported wrapper opens with the idiom on its own first parameter. No parameter of the handler or the
+     * wrapper may run code (a default). Names are matched, not modules (`gateName`).
      */
     reachesCrossSiteGuard: boolean
     /**
@@ -748,8 +750,8 @@ export interface ScanPolicy {
     /** Appended to the "does not reach authorize" failure. */
     hint?: string | undefined
     /**
-     * The cross-site guard every mutating route handler must reach (`HandlerFacts.reachesCrossSiteGuard`), whatever its
-     * authorization exemption says, unless its route is a machine caller's under one of `exemptPrefixes` or
+     * The cross-site guard every mutating route handler must open with (`HandlerFacts.reachesCrossSiteGuard`), whatever
+     * its authorization exemption says, unless its route is a machine caller's under one of `exemptPrefixes` or
      * `exemptFiles` and passes that entry's gate. Absent: not checked.
      */
     mutationGuard?: MutationGuard | undefined
@@ -988,10 +990,11 @@ function judgeCrossSite(
               `${describeGate(exemption.mustMatch)}.`
     return (
         `${where} is a mutation that does not open with the cross-site guard. Its first statement (after an opening ` +
-        `simulated-mode 404) must be \`return withPortErrors(request, async () => …)\`, passing the handler's own first ` +
-        `parameter, where withPortErrors is imported from the app's src/app/api/respond.ts and itself opens with the ` +
-        `guard on its first parameter, or the guard itself: \`const refused = refuseCrossSite(request)\` then ` +
-        `\`if (refused) return refused\` (refuseCrossSite from @sssb/kit/server-lib/cross-site). ${guard.reason}` +
+        `simulated-mode 404 with no else) must be \`return withPortErrors(request, async () => …)\`, passing the ` +
+        `handler's own first parameter, where withPortErrors is imported (the app's, from its ` +
+        `src/app/api/respond.ts) and itself opens with the guard on its first parameter, or the guard itself: ` +
+        `\`const refused = refuseCrossSite(request)\` then \`if (refused) return refused\` (refuseCrossSite from ` +
+        `@sssb/kit/server-lib/cross-site). ${guard.reason}` +
         `${notMachine} If your withPortErrors was written before the guard, copy the guard's two lines in as its first ` +
         `statements, as SSSB's starter has them. Nothing may run before the guard: a body read, a write, a branch that ` +
         `returns early, a Request built anew, a parameter default, an argument to the wrapper other than a function or a ` +
@@ -1642,10 +1645,12 @@ class RootScanner {
      * Whether a handler opens with the cross-site guard (`HandlerFacts.reachesCrossSiteGuard`). After a directive
      * prologue and an opening simulated-mode 404 (`opensWithSimulated404`), its FIRST statement is either the guard's
      * idiom on the handler's own first parameter (`guardIdiomAt`), or `return withPortErrors(request, …)` (optionally
-     * `return await …`) whose first argument is that parameter and whose callee is an imported guard wrapper that itself
-     * opens with the idiom on its first parameter (`wrapperGuards`). An arrow function whose body is the wrapper's call
-     * counts as returning it. Anything before it (a mutation, a body read, a branch that returns early), a request built
-     * anew, a dropped or merely logged refusal, fails: what passes is the one shape that refuses before anything runs.
+     * `return await …`) whose first argument is that parameter, whose other arguments are function literals or names,
+     * and whose callee is an imported guard wrapper that itself opens with the idiom on its first parameter
+     * (`wrapperGuards`). An arrow function whose body is the wrapper's call counts as returning it. Anything before it
+     * (a mutation, a body read, a branch that returns early, an `else` on the 404, a parameter default), a request
+     * built anew, a dropped or merely logged refusal, fails: what passes is the one shape that refuses before anything
+     * runs.
      */
     private opensWithGuard(src: Source, fn: ts.FunctionLikeDeclaration): boolean {
         const request = firstParameter(fn)

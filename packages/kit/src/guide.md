@@ -147,12 +147,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   the guard a page on a sibling subdomain could send a plain-text POST, with no preflight, that runs as the person. Keep
   the guard's two lines (`const refused = refuseCrossSite(request)`, `if (refused) return refused`) as the first
   statements of your `withPortErrors`, and send `content-type: application/json` on every mutating `fetch`. The
-  `authz-mutations` check fails a mutating handler whose first statement (after the simulated-mode 404, if it has one)
-  is neither `return withPortErrors(request, …)` on its own request, with a `withPortErrors` that opens with those two
-  lines, nor those two lines themselves, an authorization exemption notwithstanding: nothing may run before the guard.
+  `authz-mutations` check fails a mutating handler whose first statement (after the simulated-mode 404, if it has one,
+  with no `else`) is neither `return withPortErrors(request, …)` on its own request, its other arguments functions or
+  names, with an imported `withPortErrors` that opens with those two lines, nor those two lines themselves, an
+  authorization exemption notwithstanding: nothing may run before the guard, a parameter's default included.
   A route whose caller is a machine, which sends no cookie, is spared while it passes its gate: under `webhooks/` a
-  signature wrapper (Mailgun posts a form), under `service/` `withServiceCaller`; their wrappers map errors
-  without the guard. A Server Action is not asked: Next refuses one whose `Origin` is not its own host.
+  signature or shared-secret wrapper (Mailgun posts a form), under `service/` `withServiceCaller`; their wrappers map
+  errors without the guard. A Server Action is not asked: Next aborts one whose `Origin` names another host, unless
+  `serverActions.allowedOrigins` lists it.
 - A person who may not act gets the same answer, status and body, whether or not a thing the request names exists:
   a row by its id in the path, an org by a slug in the body, anything a lookup keyed by request input finds. So no such
   lookup answers before `authorize` when the session alone can decide: authorize on the active org the session
@@ -291,8 +293,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   imports SSSB's handler after it; that first line is what exempts the route from `authorize(...)`, and SSSB's handler
   runs the cross-site guard itself. A simulated-only POST route of your own (a dev sign-in, a Simulator route you add)
   returns `withPortErrors(request, …)` right after that first line, so the guard refuses what a page on another site
-  sends to a developer's machine without a preflight. The check asks this of every route under
-  `src/app/api/simulator/` but the catch-all, whose guard is in SSSB's handler.
+  sends to a developer's machine without a preflight. The check asks this of every mutation under
+  `src/app/api/simulator/` but the catch-all's, whose guard is in SSSB's handler.
 - In a linked git worktree the app's ports are derived per checkout, so parallel sessions never adopt each other's dev
   server; `pnpm exec sssb port`, run from the app, prints its port. An app declares its port slot in its package.json,
   `"sssb": { "port": { "name": "ledger", "default": 3800 } }`, and reads its override from `LEDGER_PORT`; its scripts and

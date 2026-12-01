@@ -87,8 +87,9 @@ export const withServiceCaller =
 /**
  * The app's error-mapping wrapper, reduced to what the scan reads in it: the cross-site guard first, its refusal
  * returned, as the apps' `withPortErrors(request, fn)` in their `src/app/api/respond.ts` does. The scan follows a
- * mutation's call of it here, to this declaration, and finds the guard's call (`@sssb/kit/authz/route-policy`,
- * `MUTATION_GUARD`). The guard itself is the real one: it is a pure function of the request.
+ * mutation's `return withPortErrors(request, …)` here, to this declaration, and finds it opening with the guard's idiom
+ * (`@sssb/kit/authz/route-policy`, `MUTATION_GUARD`). The guard itself is the real one: it is a pure function of the
+ * request.
  */
 export async function withPortErrors(request: Request, fn: () => Promise<Response>): Promise<Response> {
     const refused = refuseCrossSite(request)

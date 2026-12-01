@@ -14,11 +14,13 @@ The new `refuseCrossSite(request)` (`@sssb/kit/server-lib/cross-site`) answers 4
 PUT, PATCH or DELETE whose `Sec-Fetch-Site` is present and is neither `same-origin` nor `none`. It answers 415
 `{ error: 'json-only' }` to a POST, PUT or PATCH that is not `application/json`, a body-less one included. The
 conformance suite's `authz-mutations` check now fails a mutating route handler that does not open with the guard,
-whatever its authorization exemption. Its first statement, after the simulated-mode 404 if it has one, must be
-`return withPortErrors(request, …)` on its own request, with a `withPortErrors` whose first two statements are the guard
-(below), or those two statements themselves. Routes under `webhooks/` that are a signature wrapper's result, routes
-under `service/` wrapped in `withServiceCaller`, and the simulated `simulator/[...path]` and `storage-upload` routes
-that open with the simulated-mode 404 are spared. The Simulator's
+whatever its authorization exemption. Its first statement, after the simulated-mode 404 if it has one (with no `else`),
+must be `return withPortErrors(request, …)` (or `return await …`) on its own first parameter, whose other arguments are
+function literals or names, with an imported `withPortErrors` whose first two statements are the guard on its own first
+parameter (below), or those two statements themselves. No parameter of the handler or of `withPortErrors` may have a
+default. Routes under `webhooks/` that are a signature or shared-secret wrapper's result, routes under `service/`
+wrapped in `withServiceCaller`, and the simulated `simulator/[...path]` and `storage-upload` routes that open with the
+simulated-mode 404 are spared. The Simulator's
 own handler (`@sssb/kit/server-lib/simulator-api`) now runs the guard.
 
 **To adopt.** In `src/app/api/respond.ts`, give `withPortErrors` the request and run the guard first:

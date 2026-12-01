@@ -9310,28 +9310,35 @@ identity-provider instance) could send a `text/plain` POST, with no preflight an
   fields.
 - **Checked, not trusted.** The authorization scan's policy gains `mutationGuard` (`MUTATION_GUARD` in
   `packages/kit/src/authz/route-policy.ts`), judged before any authorization exemption, since the routes it most
-  concerns are exempt ones (`auth/org`, `profile`, `auth/signout`). The rule is positional, unlike the rest of the scan's
-  may-reach facts: a mutating handler's first statement, after an opening simulated-mode 404, is the guard's idiom on
-  its own first parameter (`const refused = refuseCrossSite(request)`, `if (refused) return refused`), or
-  `return withPortErrors(request, …)` on that parameter, where the scan follows the imported `withPortErrors` (barrels,
-  namespace imports) to a function that itself opens with the idiom on its first parameter. The case that decided the
-  following: an adopter who upgrades the kit and keeps a `withPortErrors` written before the guard, whose routes all
-  call it, so a name check alone would pass them. The first version accepted any call whose result was used anywhere
-  on the path; round 1 of review showed that a write before the wrapper, an early-return branch, a refusal that is
-  logged or swallowed, or a Request built anew all passed it, so the rule became one shape at one position. Names are
-  matched and not modules, as elsewhere in the scan. The `simulator/` prefix entry became the single file
-  `simulator/[...path]/route.ts`, the one route whose guard (inside `simulatorApi`, loaded with `import()`) the scan
-  cannot see; a Simulator route of the app's own takes the guard like any mutation.
-- **Not covered.** Server Actions, where Next compares `Origin` with the host. An app route that must take a cross-site
-  form post by design (an OAuth `form_post` callback) has no entry to claim; it would need a signature wrapper under
-  `webhooks/`. A request with no `Sec-Fetch-Site` and a JSON body is let through, which is what a machine caller sends
-  and what no browser can send cross-origin without a preflight.
+  concerns are exempt ones (`auth/org`, `profile`, `auth/signout`). The rule is positional, unlike the rest of the
+  scan's may-reach facts: a mutating handler's first statement, after an opening simulated-mode 404 with no `else`, is
+  the guard's idiom on its own first parameter (`const refused = refuseCrossSite(request)`,
+  `if (refused) return refused`), or `return withPortErrors(request, …)` on that parameter, its other arguments function
+  literals or names, where the scan follows the imported `withPortErrors` (barrels, namespace imports) to a function
+  that itself opens with the idiom on its first parameter; no parameter of either may run code. The case that decided
+  the following: an adopter who upgrades the kit and keeps a `withPortErrors` written before the guard, whose routes all
+  call it, so a name check alone would pass them. The first version accepted any call whose result was used anywhere on
+  the path; round 1 of review showed that a write before the wrapper, an early-return branch, a refusal that is logged
+  or swallowed, or a Request built anew all passed it, so the rule became one shape at one position. Round 2 found code
+  that still ran before the guard in that shape (the wrapper call's other arguments, an `else` on the 404, a later
+  parameter's default), each now refused. Names are matched and not modules, as elsewhere in the scan. The `simulator/`
+  prefix entry became the single file `simulator/[...path]/route.ts`, the one route whose guard (inside `simulatorApi`,
+  loaded with `import()`) the scan cannot see; a Simulator route of the app's own takes the guard like any mutation.
+- **Not covered.** Server Actions, where Next aborts one whose `Origin` names a host other than the request's, unless
+  `serverActions.allowedOrigins` lists it, and lets one with no `Origin` through with a warning
+  (`next/dist/server/app-render/action-handler.js`, Next 16.4.6); a browser sends `Origin` on a cross-origin POST. An
+  app route that must take a cross-site form post by design (an OAuth `form_post` callback) has no entry to claim (an
+  app's exemptions do not reach `mutationGuard`, `policyWithApp` in `packages/kit/src/authz/app-exemptions.ts`); it
+  would need a signature wrapper under `webhooks/`. A request with no `Sec-Fetch-Site` and a JSON body is let through,
+  which is what a machine caller sends and what no browser can send cross-origin without a preflight.
 - **Proofs.** `server-lib/cross-site.test.ts` (each header and content-type case), both apps' `respond.test.ts`
   (through `withPortErrors`, the handler not run when refused), `server-lib/simulator-api.test.ts` (cross-site and
   same-site refused), `authz/route-scan.test.ts` ("the cross-site guard": a pre-guard `withPortErrors`, a dropped or
   voided answer, a dead branch, an uncalled closure, a look-alike, a factory, a barrel, a namespace import, a cycle, and
-  the policy's verdicts), and `authz/authorized-mutations.test.ts` (every fixture session mutation reaches it; each
-  machine entry backs an unguarded fixture mutation). Stripping the guard from the fixture's stand-in `withPortErrors`
-  turns 11 fixture cases red, and from the starter's turns its `authz-mutations` check red on all four routes. These
-  tests run under `@vitest-environment node`: happy-dom's `Request` drops `Sec-*` headers, so under it a cross-site
-  case passes by not seeing the header.
+  the policy's verdicts), and `authz/authorized-mutations.test.ts` (every fixture session mutation opens with it; each
+  machine entry backs an unguarded fixture mutation). Stripping the guard's two lines from the fixture's stand-in
+  `withPortErrors` turns 12 tests of `authorized-mutations.test.ts` red (the 11 fixture mutations that return it, and
+  the non-vacuity check), and from the starter's turns its `authz-mutations` check red, naming all four of its
+  mutating routes (`auth/dev-signin`, `auth/org`, `auth/signout`, `items`). These tests run under
+  `@vitest-environment node`: happy-dom's `Request` drops `Sec-*` headers, so under it the guard lets a cross-site
+  request through (without the directive, the starter's `respond.test.ts` has three cases red).

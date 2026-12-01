@@ -73,13 +73,14 @@ import { dispatchWebhook } from './webhook-dispatch'
  * role gate: every path works signed out, so switching to a low-privilege person can never strand the operator.
  *
  * Every POST passes the cross-site guard (`refuseCrossSite`, ./cross-site.ts) first: it must say
- * `content-type: application/json`, and a browser's `Sec-Fetch-Site` must be `same-origin` or `none`. These calls sign
- * a browser in as anyone (as the app's own dev sign-in route does) and empty the mail catch-store, and a page on another
- * origin can send a simple POST (text/plain, no preflight) to a developer's localhost or to a hosted simulated demo;
- * asking for JSON makes such a request preflight, and the preflight fails because nothing here sends
+ * `content-type: application/json`, and a browser's `Sec-Fetch-Site`, when sent, must be `same-origin` or `none`. These
+ * calls sign a browser in as anyone (as the app's own dev sign-in route does) and empty the mail catch-store, and a
+ * page on another origin can send a simple POST (text/plain, no preflight) to a developer's localhost or to a hosted
+ * simulated demo; asking for JSON makes such a request preflight, and the preflight fails because nothing here sends
  * `Access-Control-Allow-Origin`. The host always sends JSON. The authorization scan cannot see this guard (the app's
- * route loads this module with `import()`), so its `simulator/` entry exempts the route from it while the route opens
- * with the simulated-mode 404.
+ * route loads this module with `import()`), so the cross-site guard's `simulator/[...path]/route.ts` entry
+ * (`MUTATION_GUARD` in @sssb/kit/authz/route-policy) exempts that one route file from it while it opens with the
+ * simulated-mode 404.
  */
 
 /** Next's context for a `[...path]` route: the segments after `/api/simulator/`. */
