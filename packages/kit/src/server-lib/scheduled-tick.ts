@@ -288,8 +288,9 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
 
 /**
  * The tick's wake: one small read of `tenants` (the table every drain lists first), through the transport's wait for a
- * database that is resuming, given up on after `giveUpMs` (wall-clock milliseconds). Any failure is a `DatabaseUnavailableError`: a read that small failing says only
- * that the database cannot be used now. A wake given up on may still settle later, and nothing waits for it.
+ * database that is resuming, given up on after `giveUpMs` (wall-clock milliseconds). Any failure is a
+ * `DatabaseUnavailableError`: a read that small failing says only that the database cannot be used now. A wake given up
+ * on may still settle later, and nothing waits for it.
  */
 async function wakeDatabase(database: DbPort, giveUpMs: number): Promise<void> {
     const started = Date.now()

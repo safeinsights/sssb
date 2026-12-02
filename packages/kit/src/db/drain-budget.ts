@@ -68,8 +68,9 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
 /*
  * The default windows in which each drain may START work. They are sized to the server's 30-second limit (@sssb/cdk's
  * `SssbApp`, the server function's `timeout` in `packages/cdk/src/sssb-app.js` in SSSB's repository; the tick runs
- * inside the cron route's request): the jobs port's sweep first (`SWEEP_WINDOW_MS`, its first 2 seconds, safeinsights/sssb#252), then schedules, then job
- * retries, then deliveries, so schedules may start work until 6 seconds, retries until 10 and deliveries until 16. A
+ * inside the cron route's request): the jobs port's sweep first (`SWEEP_WINDOW_MS`, its first 2 seconds,
+ * safeinsights/sssb#252), then schedules, then job retries, then deliveries, so schedules may start work until 6
+ * seconds, retries until 10 and deliveries until 16. A
  * delivery started at 16 seconds may take the POST's 10 (`WEBHOOK_TIMEOUT_MS`, ../server-lib/webhook-dispatch.ts) plus
  * its claim, record and audit transactions, which leaves about four seconds for those, the drain's other queries (its
  * listing stops halfway, `LISTING_SHARE`), and the response. Giving each drain a window of its own means none can spend
