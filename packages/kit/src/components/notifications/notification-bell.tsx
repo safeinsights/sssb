@@ -1,6 +1,6 @@
 'use client'
 
-import { Box, Menu, ScrollArea, Stack, Text, UnstyledButton } from '@mantine/core'
+import { Anchor, Box, Menu, ScrollArea, Stack, Text, UnstyledButton } from '@mantine/core'
 import { useLocale, useTranslations } from 'next-intl'
 import {
     FRAMEWORK_NOTIFICATION_NAMESPACE,
@@ -26,15 +26,20 @@ export interface NotificationItem {
  * the badge clears on open — the recorded mark-all-on-open decision). Copy is rendered from each item's
  * kind + payload via the SHARED core `notificationCopy` mapper, so the list, the emails, and the SMS can
  * never drift. Reused verbatim by the static-demo twin.
+ *
+ * `hrefFor` lets the glue make an item a link (a notice that points at a screen): when it returns a string the
+ * item's text is wrapped in an `<a href>`; the bell itself stays router-agnostic and does not navigate.
  */
 export function NotificationBell({
     items,
     unread,
     onOpen,
+    hrefFor,
 }: {
     items: NotificationItem[]
     unread: number
     onOpen: () => void
+    hrefFor?: (item: NotificationItem) => string | null
 }) {
     const t = useTranslations('notifications')
     // Root translator too: an APP-registered kind's copy lives in the app catalog, and the namespace to
@@ -87,6 +92,17 @@ export function NotificationBell({
                             {items.map((item) => {
                                 const copy = notificationCopy(item.kind, item.payload)
                                 const ns = copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE
+                                const href = hrefFor?.(item) ?? null
+                                const text = (
+                                    <>
+                                        <Text size="sm" fw={item.readAt === null ? 700 : 500}>
+                                            {tRoot(`${ns}.${copy.titleKey}`, copy.values)}
+                                        </Text>
+                                        <Text size="xs" c="gray.7">
+                                            {tRoot(`${ns}.${copy.bodyKey}`, copy.values)}
+                                        </Text>
+                                    </>
+                                )
                                 return (
                                     <Box
                                         key={item.id}
@@ -99,12 +115,19 @@ export function NotificationBell({
                                                 item.readAt === null ? 'var(--mantine-color-blue-0)' : undefined,
                                         }}
                                     >
-                                        <Text size="sm" fw={item.readAt === null ? 700 : 500}>
-                                            {tRoot(`${ns}.${copy.titleKey}`, copy.values)}
-                                        </Text>
-                                        <Text size="xs" c="gray.7">
-                                            {tRoot(`${ns}.${copy.bodyKey}`, copy.values)}
-                                        </Text>
+                                        {href === null ? (
+                                            text
+                                        ) : (
+                                            <Anchor
+                                                href={href}
+                                                c="inherit"
+                                                underline="hover"
+                                                display="block"
+                                                data-testid="notification-link"
+                                            >
+                                                {text}
+                                            </Anchor>
+                                        )}
                                         <Text size="xs" c="gray.5">
                                             {formatWhen(item.createdAt, locale)}
                                         </Text>

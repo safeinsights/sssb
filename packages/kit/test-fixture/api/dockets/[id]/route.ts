@@ -1,5 +1,6 @@
 import { authorize } from '@sssb/kit/authz/authorize'
 import type { AuthUser } from '@sssb/kit/ports/auth'
+import { withPortErrors } from '../../stand-ins'
 
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../route.ts for what this tree is.
@@ -27,12 +28,16 @@ function authorizeDocket(action: 'update' | 'delete'): void {
     authorize(STEWARD, 'annex', action, { type: 'Docket', orgId: 'annex' })
 }
 
-export async function PATCH(): Promise<Response> {
-    authorize(STEWARD, 'annex', 'update', { type: 'Docket', orgId: 'annex' })
-    return Response.json({ ok: true })
+export async function PATCH(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
+        authorize(STEWARD, 'annex', 'update', { type: 'Docket', orgId: 'annex' })
+        return Response.json({ ok: true })
+    })
 }
 
-export async function DELETE(): Promise<Response> {
-    authorizeDocket('delete')
-    return new Response(null, { status: 204 })
+export async function DELETE(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
+        authorizeDocket('delete')
+        return new Response(null, { status: 204 })
+    })
 }

@@ -697,13 +697,21 @@ export async function resumeRequest(
  */
 export async function cancelRequest(
     deps: PersonalDataDeps,
-    input: PersonalDataMoveInput,
+    input: PersonalDataMoveInput & {
+        /**
+         * Cancels only if the request is still in one of these states: a route passes the state its `authorize` judged
+         * (the person may cancel a request that is `requested` or `held`, not one an operator paused a moment later).
+         * Absent, any state a request can be cancelled from.
+         */
+        from?: readonly PersonalDataRequestState[]
+    },
 ): Promise<PersonalDataRequest> {
+    const cancellable: readonly PersonalDataRequestState[] = ['requested', 'held', 'paused', 'blocked']
     const moved = await move(
         deps.db,
         input.tenantId,
         input.requestId,
-        ['requested', 'held', 'paused', 'blocked'],
+        input.from ? cancellable.filter((state) => input.from?.includes(state)) : cancellable,
         'cancelled',
         { nextRunAt: null },
     )

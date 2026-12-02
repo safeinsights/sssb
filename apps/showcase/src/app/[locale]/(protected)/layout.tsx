@@ -9,7 +9,7 @@ import {
     type PendingAgreement,
     pendingAgreementForGateId,
 } from '@sssb/kit/core/agreements'
-import { authorize } from '@sssb/kit/authz/authorize'
+import { authorize, canInActiveOrg } from '@sssb/kit/authz/authorize'
 import { advisoryGates, evaluateGates, firstBlockingGate } from '@sssb/kit/core/gates'
 import { listAgreementsForTenant, readAcceptancesForUser } from '@sssb/kit/db/agreements'
 import { tenantIdForSlug } from '@sssb/kit/db/tenant-lookup'
@@ -84,6 +84,7 @@ export default async function ProtectedLayout({
                 activeSlug={user.orgSlug}
                 tenantName={tenantName}
                 locale={locale}
+                operator={canInActiveOrg(user, 'approve', 'PersonalDataRequest')}
             />
             <PageViewTracker />
             {demoBanner && <DemoBanner />}

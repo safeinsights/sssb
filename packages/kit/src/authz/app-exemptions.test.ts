@@ -11,10 +11,15 @@ import { APP_EXEMPTIONS_FILE, appExemptionsFrom, scanApp } from './app-exemption
  */
 
 const AUTHORIZE = "import { authorize } from '@sssb/kit/authz/authorize'\ndeclare const user: never\n"
-const AUTHORIZED_POST = `${AUTHORIZE}export async function POST() { authorize(user, 'depot', 'create', { type: 'Docket', orgId: 'depot' }); return Response.json({}) }\n`
-const PINGING_POST =
-    "import { partner } from '../../../../partner'\nexport async function POST() { await partner.ping(); return Response.json({}) }\n"
-const OPEN_POST = 'export async function POST() { return Response.json({ open: true }) }\n'
+/**
+ * The cross-site guard every mutation reaches (`@sssb/kit/authz/route-policy`, `MUTATION_GUARD`), in its direct form, so
+ * that the cases below judge authorization: a mutation without it fails on the guard before its authorization is read.
+ */
+const GUARD = "import { refuseCrossSite } from '@sssb/kit/server-lib/cross-site'\n"
+const GUARDED = 'const refused = refuseCrossSite(request); if (refused) return refused;'
+const AUTHORIZED_POST = `${AUTHORIZE}${GUARD}export async function POST(request: Request) { ${GUARDED} authorize(user, 'depot', 'create', { type: 'Docket', orgId: 'depot' }); return Response.json({}) }\n`
+const PINGING_POST = `import { partner } from '../../../../partner'\n${GUARD}export async function POST(request: Request) { ${GUARDED} await partner.ping(); return Response.json({}) }\n`
+const OPEN_POST = `${GUARD}export async function POST(request: Request) { ${GUARDED} return Response.json({ open: true }) }\n`
 
 /** A scratch app: route files by path under `src/app`, and an optional exemptions module source. */
 function app(routes: Record<string, string>, exemptions?: string): string {

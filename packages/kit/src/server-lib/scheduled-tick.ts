@@ -9,6 +9,7 @@ import {
     RETRIES_WINDOW_MS,
     SCHEDULES_WINDOW_MS,
     SWEEP_WINDOW_MS,
+    type DrainBudget,
     resolveDrainBudget,
 } from '../db/drain-budget'
 import { runDueRetries } from '../db/jobs'
@@ -200,8 +201,39 @@ export async function runScheduledTick(
         clock,
         ...(options.random && { random: options.random }),
     })
-    // An erasure waits days in its hold, and an export one tick leaves a later tick runs, so this drain takes what the
-    // deliveries leave of its window (../db/drain-budget.ts).
+    // An erasure waits days in its hold, and an export one tick leaves a later tick runs, so the drain takes what the
+    // deliveries leave of its window (../db/drain-budget.ts). Then the replay after a backup restore, in what the drains
+    // leave of its own window: a request it reopens is due at once, for the next tick's drain. After the drain, so its
+    // listing (which grows with the log) never takes the erasures' window.
+    const { personalData, erasureReplay } = await runPersonalDataWork(now, {
+        personalData: {
+            maxItems: budget.maxPersonalData,
+            deadline: startedAt + budget.personalDataWindowMs,
+            clock,
+            ...(options.random && { random: options.random }),
+        },
+        replay: {
+            maxItems: budget.maxErasureReplay,
+            deadline: startedAt + budget.erasureReplayWindowMs,
+            clock,
+            ...(options.random && { random: options.random }),
+        },
+    })
+    return { spawned, failed, deferred, stoppedBy, retries, deliveries, personalData, erasureReplay }
+}
+
+/**
+ * The personal-data half of a tick (safeinsights/sssb#101): the due erasures and exports run, then the erasure log's
+ * replay after a backup restore. The scheduled tick calls it with its windows; the Simulator's clock and run-due
+ * controls call it with none, as they run no server limit (`../server-lib/simulator-api.ts`).
+ */
+export async function runPersonalDataWork(
+    now: Date,
+    budgets: { personalData?: DrainBudget; replay?: DrainBudget } = {},
+): Promise<{
+    personalData: Awaited<ReturnType<typeof runDuePersonalDataRequests>>
+    erasureReplay: ErasureReplayResult | null
+}> {
     const personalData = await runDuePersonalDataRequests(
         db,
         now,
@@ -224,30 +256,10 @@ export async function runScheduledTick(
             )
             return run.outcome === 'failed' ? 'failed' : 'ran'
         },
-        {
-            maxItems: budget.maxPersonalData,
-            deadline: startedAt + budget.personalDataWindowMs,
-            clock,
-            ...(options.random && { random: options.random }),
-        },
+        budgets.personalData,
     )
-    // Then the replay after a backup restore, in what the drains leave of its own window: a request it reopens is due at
-    // once, for the next tick's drain. After the drain, so its listing (which grows with the log) never takes the
-    // erasures' window.
-    const erasureReplay = erasureLog
-        ? await runErasureReplay(
-              db,
-              now,
-              { erasureLog, auth },
-              {
-                  maxItems: budget.maxErasureReplay,
-                  deadline: startedAt + budget.erasureReplayWindowMs,
-                  clock,
-                  ...(options.random && { random: options.random }),
-              },
-          )
-        : null
-    return { spawned, failed, deferred, stoppedBy, retries, deliveries, personalData, erasureReplay }
+    const erasureReplay = erasureLog ? await runErasureReplay(db, now, { erasureLog, auth }, budgets.replay) : null
+    return { personalData, erasureReplay }
 }
 
 /**

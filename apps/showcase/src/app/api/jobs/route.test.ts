@@ -55,7 +55,7 @@ describe('GET /api/jobs (list)', () => {
         ])
         h.getSignedDownloadUrl.mockResolvedValue('/api/storage/results/job-1')
 
-        const response = await GET()
+        const response = await GET(new Request('http://localhost/api/x'))
 
         expect(response.status).toBe(200)
         expect(await response.json()).toEqual({
@@ -75,7 +75,7 @@ describe('GET /api/jobs (list)', () => {
     test('a restricted member may still READ (Job read = sameOrg; only create is gated on restricted)', async () => {
         h.requireUser.mockResolvedValue(user({ role: 'restricted', restricted: true }))
 
-        const response = await GET()
+        const response = await GET(new Request('http://localhost/api/x'))
 
         expect(response.status).toBe(200)
         expect(await response.json()).toEqual({ jobs: [] })
@@ -84,7 +84,7 @@ describe('GET /api/jobs (list)', () => {
     test('403 for a person with the role none: no standing in the org, so no org-scoped read', async () => {
         h.requireUser.mockResolvedValue(user({ role: 'none', restricted: true }))
 
-        expect((await GET()).status).toBe(403)
+        expect((await GET(new Request('http://localhost/api/x'))).status).toBe(403)
         expect(h.listJobs).not.toHaveBeenCalled()
     })
 })
@@ -92,7 +92,13 @@ describe('GET /api/jobs (list)', () => {
 describe('POST /api/jobs (submit)', () => {
     const KIND = 'export-tickets'
     const submit = (kind: string) =>
-        POST(new Request('http://h/api/jobs', { method: 'POST', body: JSON.stringify({ kind }) }))
+        POST(
+            new Request('http://h/api/jobs', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ kind }),
+            }),
+        )
 
     test('records who submitted the job, so its end can reach them when the team has no admin', async () => {
         const response = await submit(KIND)

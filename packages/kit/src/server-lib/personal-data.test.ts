@@ -697,6 +697,22 @@ describe('the moves', () => {
             PreconditionFailedError,
         )
     })
+
+    it('cancels only from the states a caller names: a request moved on meanwhile is a lost race, not cancelled', async () => {
+        const request = await selfRequest()
+        await pauseRequest(deps(), { ...input(request.id), by: 'operator', reason: 'dispute' })
+        // The caller judged it `held`; an operator paused it before the move.
+        await expect(
+            cancelRequest(deps(), { ...input(request.id, { userId: person }), from: ['requested', 'held'] }),
+        ).rejects.toThrow(PreconditionFailedError)
+        expect((await reread(request.id)).state).toBe('paused')
+        // Named states the request is in cancel it; a state nothing can be cancelled from names no state at all.
+        expect((await cancelRequest(deps(), { ...input(request.id), from: ['paused'] })).state).toBe('cancelled')
+        const again = await selfRequest()
+        await expect(cancelRequest(deps(), { ...input(again.id), from: ['running'] })).rejects.toThrow(
+            PreconditionFailedError,
+        )
+    })
 })
 
 describe('runPersonalDataRequest', () => {

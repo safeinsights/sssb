@@ -530,3 +530,51 @@ export async function listDuePersonalDataRequests(
     )
     return rows.map(toRequest)
 }
+
+/**
+ * The person's own requests in the tenant, newest first, at most `limit` (default 20): the profile's "Your data" section
+ * reads the open erasure and the latest copy from them. An erasure that is `done` has forgotten its subject, so the
+ * person's finished erasures are not among them; their finished exports are, until the export's cleanup forgets them.
+ */
+export async function listPersonalDataRequestsOfPerson(
+    db: DbPort,
+    tenantId: string,
+    subjectUserId: string,
+    limit = 20,
+): Promise<PersonalDataRequest[]> {
+    const rows = await db.withTenant(tenantId, (trx) =>
+        trx
+            .selectFrom('personal_data_requests')
+            .selectAll()
+            .where('tenant_id', '=', tenantId)
+            .where('subject_user_id', '=', subjectUserId)
+            .orderBy('created_at', 'desc')
+            .orderBy('id', 'desc')
+            .limit(Math.max(1, Math.min(limit, 100)))
+            .execute(),
+    )
+    return rows.map(toRequest)
+}
+
+/**
+ * The tenant's OPEN requests of both kinds, oldest first, at most `limit` (default 100): what an operator's list shows.
+ * The tenant is filtered explicitly as well as by the table's policy.
+ */
+export async function listOpenPersonalDataRequests(
+    db: DbPort,
+    tenantId: string,
+    limit = 100,
+): Promise<PersonalDataRequest[]> {
+    const rows = await db.withTenant(tenantId, (trx) =>
+        trx
+            .selectFrom('personal_data_requests')
+            .selectAll()
+            .where('tenant_id', '=', tenantId)
+            .where('state', 'in', OPEN_PERSONAL_DATA_REQUEST_STATES)
+            .orderBy('created_at', 'asc')
+            .orderBy('id', 'asc')
+            .limit(Math.max(1, Math.min(limit, 500)))
+            .execute(),
+    )
+    return rows.map(toRequest)
+}

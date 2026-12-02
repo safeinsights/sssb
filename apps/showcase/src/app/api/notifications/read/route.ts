@@ -12,7 +12,7 @@ import { isUuid, withPortErrors } from '../../respond'
  * all on open — see the decision log). Returns how many rows flipped.
  */
 export async function POST(request: Request): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         authorize(user, user.orgSlug, 'update', { type: 'Notification', ownerId: user.id })
         const tenantId = await resolveTenantId(user)

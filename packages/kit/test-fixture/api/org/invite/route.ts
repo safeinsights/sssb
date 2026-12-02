@@ -1,5 +1,6 @@
 import { authorize } from '@sssb/kit/authz/authorize'
 import type { AuthUser } from '@sssb/kit/ports/auth'
+import { withPortErrors } from '../../stand-ins'
 
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../../dockets/route.ts for what this tree is.
@@ -18,7 +19,9 @@ const CALLER: AuthUser = {
     restricted: false,
 }
 
-export async function POST(): Promise<Response> {
-    authorize(CALLER, 'depot', 'create', { type: 'Membership', orgId: 'depot' })
-    return Response.json({ ok: true })
+export async function POST(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
+        authorize(CALLER, 'depot', 'create', { type: 'Membership', orgId: 'depot' })
+        return Response.json({ ok: true })
+    })
 }

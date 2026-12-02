@@ -1,8 +1,9 @@
 {
-    "$comment": "The environment variables a real deployment must set (assertRealEnv), per DATABASE_TRANSPORT with every optional port at its default, under 'ports' what each choice of an optional port's switch requires, and under 'auth' what each choice of AUTH_TENANCY and AUTH_ORG_SOURCE requires, from packages/kit/src/adapters/real/index.test.ts. A new one breaks every deployment that lacks it: change this file only with a 'minor' changeset (ADR-0014 part 10; .github/scripts/require-changeset.sh).",
+    "$comment": "The environment variables a real deployment must set (assertRealEnv, under NODE_ENV=production), per DATABASE_TRANSPORT with every optional port at its default, under 'ports' what each choice of an optional port's switch requires, and under 'auth' what each choice of AUTH_TENANCY and AUTH_ORG_SOURCE requires, from packages/kit/src/adapters/real/index.test.ts. A new one breaks every deployment that lacks it: change this file only with a 'minor' changeset (ADR-0014 part 10; .github/scripts/require-changeset.sh).",
     "pg": [
         "ANTHROPIC_API_KEY",
         "AWS_REGION",
+        "CLERK_AUTHORIZED_PARTIES",
         "CLERK_SECRET_KEY",
         "DATABASE_URL",
         "EMAIL_FROM",
@@ -18,6 +19,7 @@
     "data-api": [
         "ANTHROPIC_API_KEY",
         "AWS_REGION",
+        "CLERK_AUTHORIZED_PARTIES",
         "CLERK_SECRET_KEY",
         "DATABASE_CLUSTER_ARN",
         "DATABASE_NAME",

@@ -138,7 +138,11 @@ describe('a path id that cannot be an escalation, or a malformed body', () => {
         expect((await post({ decision: 'accept' }, 'nope')).status).toBe(404)
         const id = REQUEST.id
         const response = await POST(
-            new Request(`http://localhost/api/escalations/${id}/respond`, { method: 'POST', body: '{' }),
+            new Request(`http://localhost/api/escalations/${id}/respond`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: '{',
+            }),
             {
                 params: Promise.resolve({ id }),
             },

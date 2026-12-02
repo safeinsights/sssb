@@ -1,4 +1,4 @@
-import { llm } from '../stand-ins'
+import { llm, withPortErrors } from '../stand-ins'
 
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../dockets/route.ts for what this tree is.
@@ -14,7 +14,9 @@ import { llm } from '../stand-ins'
  *
  * `llm` is imported from ../stand-ins.ts, for the reason given there.
  */
-export async function POST(): Promise<Response> {
-    const { text } = await llm.complete({ purpose: 'fixture-echo', messages: [{ role: 'user', content: 'ping' }] })
-    return Response.json({ text })
+export async function POST(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
+        const { text } = await llm.complete({ purpose: 'fixture-echo', messages: [{ role: 'user', content: 'ping' }] })
+        return Response.json({ text })
+    })
 }

@@ -17,10 +17,16 @@ import { insertDocket } from './dockets'
  * unauthorized sender does not open a docket; the message is filed 'unmatched'.
  */
 export const supportHandler = async (ctx: InboundContext): Promise<InboundHandlerResult> => {
+    // Only an authenticated sender is matched: `fromEmail` is null unless the From header names one plain address
+    // and the provider verified a DKIM signature by exactly its domain. Anyone can write any From header.
+    if (ctx.fromEmail === null) {
+        return { status: 'unmatched', reason: `sender ${ctx.claimedFrom} is not authenticated` }
+    }
+    const fromEmail = ctx.fromEmail
     const members = await ctx.auth.listMembers(ctx.orgSlug)
-    const sender = members.find((m) => m.status === 'active' && m.email.toLowerCase() === ctx.fromEmail)
+    const sender = members.find((m) => m.status === 'active' && m.email.toLowerCase() === fromEmail)
     if (!sender) {
-        return { status: 'unmatched', reason: `sender ${ctx.fromEmail} is not a member of ${ctx.orgSlug}` }
+        return { status: 'unmatched', reason: `sender ${fromEmail} is not a member of ${ctx.orgSlug}` }
     }
 
     const actor = await abilityActorFromCredential(ctx.auth, {
@@ -29,10 +35,10 @@ export const supportHandler = async (ctx: InboundContext): Promise<InboundHandle
         credential: { kind: 'inbound-email', id: ctx.emailId },
     })
     if (!actor) {
-        return { status: 'unmatched', reason: `sender ${ctx.fromEmail} is not a member of ${ctx.orgSlug}` }
+        return { status: 'unmatched', reason: `sender ${fromEmail} is not a member of ${ctx.orgSlug}` }
     }
     if (!defineAbilitiesFor(actor).can('create', { type: 'Docket', orgId: ctx.orgId })) {
-        return { status: 'unmatched', reason: `sender ${ctx.fromEmail} may not open dockets in ${ctx.orgSlug}` }
+        return { status: 'unmatched', reason: `sender ${fromEmail} may not open dockets in ${ctx.orgSlug}` }
     }
 
     const label = ctx.subject.trim()

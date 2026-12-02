@@ -26,10 +26,12 @@ import type { TicketStatus } from '@/domain/tickets'
  * attributes unmatched senders to a system actor instead, which is a one-line change here (return a
  * synthetic actor id rather than 'unmatched') plus whatever rate limiting its abuse model needs.
  *
- * RESIDUAL TRUST. The matched attribution is only as trustworthy as Mailgun's upstream SPF/DKIM
- * alignment on the envelope sender the route hands us: a message that PASSES Mailgun's checks with a
- * forged member address would be attributed to that member. The template accepts this residual (it is
- * the same trust every reply-by-email product carries) and records it here and in the decision log.
+ * WHO SENT IT. A sender is matched only when intake authenticated it: `ctx.fromEmail` is null unless the From header
+ * names one plain address and Mailgun verified a DKIM signature made by exactly its domain
+ * (@sssb/kit/inbound-email/intake), and an unauthenticated message is filed 'unmatched' before any member is looked up.
+ * `ctx.claimedFrom` is what the message says and is never matched. What remains trusted is the sender's mail domain:
+ * its DKIM key vouches for every address under it, so a member is as safe as their mail provider is at keeping one
+ * mailbox from writing as another (docs/decision-log.md, "Correction: the inbound sender was never authenticated").
  */
 
 /**
@@ -40,10 +42,16 @@ import type { TicketStatus } from '@/domain/tickets'
  */
 function ticketFromEmail(status: TicketStatus, auditAction: 'ticket.created') {
     return async (ctx: InboundContext): Promise<InboundHandlerResult> => {
+        // Only an authenticated sender is matched: `fromEmail` is null unless the From header names one plain address
+        // and the provider verified a DKIM signature by exactly its domain. Anyone can write any From header.
+        if (ctx.fromEmail === null) {
+            return { status: 'unmatched', reason: `sender ${ctx.claimedFrom} is not authenticated` }
+        }
+        const fromEmail = ctx.fromEmail
         const members = await ctx.auth.listMembers(ctx.orgSlug)
-        const sender = members.find((m) => m.status === 'active' && m.email.toLowerCase() === ctx.fromEmail)
+        const sender = members.find((m) => m.status === 'active' && m.email.toLowerCase() === fromEmail)
         if (!sender) {
-            return { status: 'unmatched', reason: `sender ${ctx.fromEmail} is not a member of ${ctx.orgSlug}` }
+            return { status: 'unmatched', reason: `sender ${fromEmail} is not a member of ${ctx.orgSlug}` }
         }
         const actor = await abilityActorFromCredential(ctx.auth, {
             userId: sender.id,
@@ -51,10 +59,10 @@ function ticketFromEmail(status: TicketStatus, auditAction: 'ticket.created') {
             credential: { kind: 'inbound-email', id: ctx.emailId },
         })
         if (!actor) {
-            return { status: 'unmatched', reason: `sender ${ctx.fromEmail} is not a member of ${ctx.orgSlug}` }
+            return { status: 'unmatched', reason: `sender ${fromEmail} is not a member of ${ctx.orgSlug}` }
         }
         if (!defineAbilitiesFor(actor).can('create', { type: 'Ticket', orgId: ctx.orgId })) {
-            return { status: 'unmatched', reason: `sender ${ctx.fromEmail} may not open tickets in ${ctx.orgSlug}` }
+            return { status: 'unmatched', reason: `sender ${fromEmail} may not open tickets in ${ctx.orgSlug}` }
         }
 
         // Subject line becomes the ticket subject; the normalized body becomes its body. A one-line

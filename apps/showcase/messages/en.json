@@ -23,7 +23,8 @@
     },
     "nav": {
         "dashboard": "Desk",
-        "org": "Team"
+        "org": "Team",
+        "personalData": "Personal data"
     },
     "tickets": {
         "title": "Ticket queue",

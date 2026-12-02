@@ -23,7 +23,8 @@
     },
     "nav": {
         "dashboard": "Mesa",
-        "org": "Equipo"
+        "org": "Equipo",
+        "personalData": "Datos personales"
     },
     "tickets": {
         "title": "Cola de tickets",
