@@ -44,13 +44,20 @@ export function base32Encode(bytes: Uint8Array): string {
     return out
 }
 
+const EQUALS_SIGN = 0x3d
+
 /**
  * The bytes a base32 text names: case-insensitive, with spaces (a secret is shown in groups) and trailing `=` padding
  * ignored. `null` for any other character, and for a text that names no bytes at all.
  */
 export function base32Decode(text: string): Uint8Array | null {
+    const spaceless = text.replace(/\s+/g, '')
+    // Trailing padding, stripped by walking back from the end: a regex anchored at the end (`/=+$/`) retries from every
+    // `=` of a long run that does not end the text, which is quadratic in the length of untrusted input.
+    let end = spaceless.length
+    while (end > 0 && spaceless.charCodeAt(end - 1) === EQUALS_SIGN) end--
+    const cleaned = spaceless.slice(0, end)
     // The alphabet is checked BEFORE case is folded: Unicode upper-casing turns some other characters ('ß') into letters.
-    const cleaned = text.replace(/\s+/g, '').replace(/=+$/, '')
     if (!/^[A-Za-z2-7]*$/.test(cleaned)) return null
     const out: number[] = []
     let buffer = 0

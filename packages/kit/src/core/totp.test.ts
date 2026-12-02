@@ -140,6 +140,22 @@ describe('base32 (RFC 4648)', () => {
         expect(base32Decode('====')).toBeNull()
     })
 
+    it('strips trailing padding however long, and refuses padding that does not end the text', () => {
+        expect(base32Decode(`MZXW6YTBOI${'='.repeat(1000)}`)).toEqual(ascii('foobar'))
+        expect(base32Decode('MZXW6YTBOI= =\n=')).toEqual(ascii('foobar'))
+        expect(base32Decode('MZXW6YTBOI=A')).toBeNull()
+    })
+
+    it('answers in linear time on a long run of padding that does not end the text', () => {
+        // A regex anchored at the end took time quadratic in this run; the loop takes one pass.
+        const hostile = `${'='.repeat(50_000)}x`
+        const started = performance.now()
+        expect(base32Decode(hostile)).toBeNull()
+        expect(base32Decode(`${'='.repeat(50_000)}A`)).toBeNull()
+        // The old regex took about a second per call at this length; the loop, well under a millisecond.
+        expect(performance.now() - started).toBeLessThan(1000)
+    })
+
     it('round-trips every length of bytes', () => {
         for (let length = 1; length <= 64; length++) {
             const bytes = Uint8Array.from({ length }, (_, i) => (i * 37 + length * 11) & 0xff)
