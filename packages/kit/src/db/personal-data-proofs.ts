@@ -102,13 +102,14 @@ async function proveRequestTable({ db, appDb, dbPort, expect, alphaTenantId, dem
     )
     expect(/permission denied/.test(deleted)).toBe(true)
 
-    // the CHECKs: a kind, a state, and codes that cannot carry free text
+    // the CHECKs: a kind, a state, codes that cannot carry free text, and an account outcome that is one of three (0025)
     for (const [label, values] of [
         ['kind', { kind: 'forget' }],
         ['state', { state: 'gone' }],
         ['pause_reason', { pause_reason: 'Handing over: ask Alex at alex@example.test' }],
         ['last_error', { last_error: 'x'.repeat(65) }],
         ['attempts', { attempts: -1 }],
+        ['account_outcome', { account_outcome: 'deleted for alex@example.test' }],
     ] as const) {
         const refused = await thrown(() =>
             runWithTenant(appDb, alphaTenantId, (trx) =>

@@ -55,11 +55,8 @@ export interface ProviderAccounts {
     byId(userId: string): Promise<ProviderAccountRecord | null>
     /** Every account holding `email` (already lower-cased), case-insensitively. */
     byEmail(email: string): Promise<ProviderAccountRecord[]>
-    /**
-     * Revoke every pending invitation to any of `emails` (lower-cased, at least one) in each org, reading every page of
-     * each org's invitations once for all of them; returns the count.
-     */
-    revokeInvites(emails: readonly string[], orgSlugs: readonly string[]): Promise<number>
+    /** Revoke every pending invitation to `email` (lower-cased) in each org, reading every page; returns the count. */
+    revokeInvites(email: string, orgSlugs: readonly string[]): Promise<number>
     /** Remove the account from each org it belongs to; returns the count. */
     removeFromOrgs(userId: string, orgSlugs: readonly string[]): Promise<number>
     /**
@@ -101,8 +98,8 @@ function normalEmail(email: string): string {
  * an account that claims no tenant (an invitee whose claim was never written), never one that claims another.
  *
  * **`accountErasure`.** `delete` deletes the account, unless it belongs to an org outside the tenant's, which deleting it
- * would take from that org too, or (a single tenancy) it claims no tenant, which on a shared instance may be another
- * product's user; `keep` (the default), and those cases, leave it and clear what SSSB wrote to it.
+ * would take from that org too, or (a fixed org source) its claim does not name the tenant, which on a shared instance
+ * may be another product's user; `keep` (the default), and those cases, leave it and clear what SSSB wrote to it.
  */
 export function accountMethods(accounts: ProviderAccounts, settings: AuthSettings): AccountMethods {
     const fixed = settings.orgSource.kind === 'fixed'
@@ -156,11 +153,9 @@ export function accountMethods(accounts: ProviderAccounts, settings: AuthSetting
             return found[0] ? toAccount(found[0]) : null
         },
 
-        async revokeInvites(email: string | readonly string[], orgSlugs: readonly string[]): Promise<number> {
-            // Checked before the fixed source's 0, as before: an empty address is a caller's mistake wherever it lands.
-            const emails = [...new Set([email].flat().map(normalEmail))]
-            if (fixed || orgSlugs.length === 0 || emails.length === 0) return 0
-            return accounts.revokeInvites(emails, orgSlugs)
+        async revokeInvites(email: string, orgSlugs: readonly string[]): Promise<number> {
+            if (fixed || orgSlugs.length === 0) return 0
+            return accounts.revokeInvites(normalEmail(email), orgSlugs)
         },
 
         async removeFromOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<number> {
@@ -182,9 +177,11 @@ export function accountMethods(accounts: ProviderAccounts, settings: AuthSetting
             // Under a fixed org source the tenant's orgs are not the provider's, so none of the account's provider orgs
             // is ours: any membership there is another product's, and nothing SSSB wrote names one.
             const ours = fixed ? [] : orgSlugs
-            // Deleted only when its claim names the tenant: a single tenancy also admits an account that claims none,
-            // which on an instance shared with another product may be that product's user too (safeinsights/sssb#101).
-            if (settings.accountErasure === 'delete' && record.tenantClaim === tenantSlug) {
+            // Under a fixed org source, deleted only when its claim names the tenant: with no provider org of the
+            // tenant's to place it by, an account a single tenancy admits for claiming none may be another product's
+            // user on a shared instance. Under the provider's org source, its orgs place it: deleted unless one is
+            // outside the tenant's, claimed or not (safeinsights/sssb#101, A-4, as ruled on 2026-12-01).
+            if (settings.accountErasure === 'delete' && (!fixed || record.tenantClaim === tenantSlug)) {
                 const elsewhere = (await accounts.orgsOf(userId)).some((slug) => !ours.includes(slug))
                 if (!elsewhere) return accounts.deleteAccount(userId)
             }

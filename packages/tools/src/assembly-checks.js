@@ -352,20 +352,37 @@ const ERASURE_LOG_KEY_READ = ['secretsmanager:GetSecretValue', 'secretsmanager:D
 /**
  * The server function, as `SssbApp` builds it under its `Default` id: the ONE Lambda function whose logical id starts
  * with `Server` (CDK's provider functions aside, as `lambdaFunction` finds it), with the role it runs as, when that role
- * is an `AWS::IAM::Role` of the stack that no other function runs as. Undefined otherwise (none, two, a role shared or
- * not the stack's): then nothing is the erasure log's key, and a grant on it fails.
+ * is an `AWS::IAM::Role` of the stack that nothing else runs as. Anything else that names the role, outside the IAM
+ * resources that grant to it, may run as it (a CodeBuild project's `ServiceRole`, a state machine's `RoleArn`, an
+ * instance profile's `Roles`), and so may another function whose `Role` is not exactly a `Fn::GetAtt` of a role of the
+ * stack (a `Fn::Sub` or `Fn::Join` of the server's, an ARN the check cannot place). Otherwise `why` says what was
+ * found: then nothing is the erasure log's key, and a grant on it fails.
  * @param {Resources} all
- * @returns {{ fn: Resource, roleId: string } | undefined}
+ * @returns {{ server: { fn: Resource, roleId: string } } | { why: string }}
  */
 function serverOf(all) {
     const functions = Object.entries(all).filter(([, r]) => r.Type === 'AWS::Lambda::Function')
     const servers = functions.filter(([id]) => id.startsWith('Server') && !id.includes('Provider'))
-    if (servers.length !== 1) return undefined
+    if (servers.length === 0) return { why: 'no Lambda function’s logical id starts with Server' }
+    if (servers.length > 1) {
+        return {
+            why: `several Lambda functions’ logical ids start with Server: ${servers.map(([id]) => id).join(', ')}`,
+        }
+    }
     const [serverId, fn] = /** @type {[string, Resource]} */ (servers[0])
     const roleId = roleOf(all, fn)
-    if (roleId === undefined) return undefined
-    if (functions.some(([id, r]) => id !== serverId && roleOf(all, r) === roleId)) return undefined
-    return { fn, roleId }
+    if (roleId === undefined) return { why: `${serverId}’s Role is not a Fn::GetAtt of a role of the stack` }
+    const named = new RegExp(`(^|[^A-Za-z0-9])${roleId}([^A-Za-z0-9]|$)`)
+    const sharing = Object.entries(all)
+        .filter(([id, r]) => {
+            if (id === serverId || id === roleId) return false
+            if (r.Type === 'AWS::Lambda::Function') return roleOf(all, r) === undefined || roleOf(all, r) === roleId
+            if (POLICY_TYPES.has(r.Type) || PRINCIPAL_TYPES.has(r.Type)) return false
+            return named.test(JSON.stringify(r.Properties ?? {}))
+        })
+        .map(([id, r]) => `${id} (${r.Type})`)
+    if (sharing.length > 0) return { why: `may run as the server’s role ${roleId}: ${sharing.join(', ')}` }
+    return { server: { fn, roleId } }
 }
 
 /**
@@ -377,11 +394,10 @@ function serverOf(all) {
  * owner's decision of 2026-12-01 (docs/decision-log.md in SSSB's repository): the server's read on this secret is the one
  * Secrets Manager grant allowed beside the cluster's own.
  * @param {Resources} all
+ * @param {{ fn: Resource, roleId: string }} server
  * @returns {{ keyId: string, roleId: string } | undefined}
  */
-function erasureLogKeyOf(all) {
-    const server = serverOf(all)
-    if (server === undefined) return undefined
+function erasureLogKeyOf(all, server) {
     const env = /** @type {{ Variables?: Record<string, unknown> } | undefined} */ (server.fn.Properties?.Environment)
     const value = env?.Variables?.['ERASURE_LOG_KEY_SECRET_ARN']
     if (value === null || typeof value !== 'object' || Object.keys(value).length !== 1) return undefined
@@ -394,6 +410,27 @@ function erasureLogKeyOf(all) {
         return undefined
     }
     return { keyId, roleId: server.roleId }
+}
+
+/**
+ * Each resource policy that may be on the erasure log's key, as `<id>`: any `AWS::SecretsManager::ResourcePolicy` whose
+ * `SecretId` is not exactly `{ Ref: <id> }` of another secret of the stack. Whoever it lets in, even a role one of the
+ * stack's own functions runs as, it grants the key with no IAM statement for the checks to read, and only the server
+ * may hold the key.
+ * @param {Resources} all
+ * @param {string} keyId
+ * @returns {string[]}
+ */
+function keyResourcePolicies(all, keyId) {
+    return Object.entries(all)
+        .filter(([, r]) => r.Type === 'AWS::SecretsManager::ResourcePolicy')
+        .filter(([, r]) => {
+            const secretId = r.Properties?.SecretId
+            if (secretId === null || typeof secretId !== 'object' || Object.keys(secretId).length !== 1) return true
+            const ref = /** @type {{ Ref?: unknown }} */ (secretId).Ref
+            return typeof ref !== 'string' || ref === keyId || all[ref]?.Type !== 'AWS::SecretsManager::Secret'
+        })
+        .map(([id]) => id)
 }
 
 /**
@@ -449,8 +486,8 @@ export function secretGrantProblems(resources) {
     // The database secret is read by name, on every shape, and beside it only the erasure log's key, read only and by
     // the server alone: never a wildcard, never another secret.
     const secretIds = databaseSecretIds(resources, clusterId)
-    const key = erasureLogKeyOf(resources)
-    const keyIds = key === undefined ? [] : [key.keyId]
+    const found = serverOf(resources)
+    const key = 'server' in found ? erasureLogKeyOf(resources, found.server) : undefined
     const secretGrants = placedGrantsOf(resources, 'secretsmanager')
     if (!(
         secretIds.length > 0 &&
@@ -460,6 +497,21 @@ export function secretGrantProblems(resources) {
         problems.push(
             'every Secrets Manager grant names the cluster’s own secret, or reads the erasure log’s key, alone',
         )
+        // Where a function names a key but no single server could be told apart, say why: the grant alone reads as a
+        // wrong statement.
+        const namesKey = Object.values(resources).some(
+            (r) =>
+                r.Type === 'AWS::Lambda::Function' &&
+                /** @type {{ Variables?: Record<string, unknown> } | undefined} */ (r.Properties?.Environment)
+                    ?.Variables?.['ERASURE_LOG_KEY_SECRET_ARN'] !== undefined,
+        )
+        if ('why' in found && namesKey) {
+            problems.push(`the erasure log’s key is read by one server function, on a role of its own: ${found.why}`)
+        }
+    }
+    if (key !== undefined) {
+        const onKey = keyResourcePolicies(resources, key.keyId)
+        if (onKey.length > 0) problems.push(`no resource policy is on the erasure log’s key: ${onKey.join('; ')}`)
     }
     const unreadable = unreadablePolicies(resources)
     if (unreadable.length > 0) {
@@ -467,7 +519,7 @@ export function secretGrantProblems(resources) {
             `no role, user or group attaches an AWS-managed policy the check cannot read: ${unreadable.join('; ')}`,
         )
     }
-    const open = secretResourcePolicies(resources, [...secretIds, ...keyIds])
+    const open = secretResourcePolicies(resources, secretIds)
     if (open.length > 0) {
         problems.push(
             `no resource policy on the cluster’s secret lets in any principal but the stack’s own functions’ roles: ${open.join('; ')}`,

@@ -249,6 +249,8 @@ interface PersonalDataRequestsTable {
     created_at: Generated<string>
     updated_at: Generated<string>
     completed_at: Date | string | null
+    /** An erasure's account, as its first pass's `deleteAccount` left it: `deleted` | `kept` | `absent` (CHECK, 0025). */
+    account_outcome: string | null
 }
 
 interface ServiceKeysTable {

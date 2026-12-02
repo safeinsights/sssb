@@ -20,6 +20,7 @@ import * as m0020 from './0020_job_runner_ref'
 import * as m0021 from './0021_schedule_failures'
 import * as m0023 from './0023_personal_data'
 import * as m0024 from './0024_erase_held_notices'
+import * as m0025 from './0025_erasure_account_outcome'
 
 /**
  * Static migration registry (no filesystem scanning — bundles cleanly into the Lambda migrator and
@@ -58,6 +59,7 @@ export const frameworkMigrations: Record<string, Migration> = {
     '0021_schedule_failures': m0021,
     '0023_personal_data': m0023,
     '0024_erase_held_notices': m0024,
+    '0025_erasure_account_outcome': m0025,
 }
 
 export const migrations: Record<string, Migration> = { ...frameworkMigrations, ...appMigrations }

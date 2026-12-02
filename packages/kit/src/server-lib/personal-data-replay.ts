@@ -88,11 +88,12 @@ import { ERASURE_REPLAY_ACTOR, type ErasureLogVerdicts, recordReplayEvent } from
  *
  * THE RUN OF A REPLAY leaves the provider alone (no team removal, no invitation revoked, no account deleted, none of the
  * account's present addresses taken): the provider was not restored, so its half was done when the person was first
- * erased, and whatever the provider holds now (a membership the person took up again) is not the erased one's. It keeps
- * every address the entry holds the hash of, even one another account holds now (an account deleted under
+ * erased, and whatever the provider holds now (a membership the person took up again) is not the erased one's. Its first
+ * pass keeps every address the entry holds the hash of, even one another account holds now (an account deleted under
  * `accountErasure: 'delete'`, its address registered since by someone else): in a restored database every row naming it
  * predates the erasure, so it is the erased person's (safeinsights/sssb#101, A-2). Rows written since the restore by
- * the address's new holder, before the replay runs, are erased with them. The run
+ * the address's new holder, before that first pass, are erased with them; its settle pass asks the provider again, as
+ * any does. The first pass of another open erasure of the person that the replay converged on keeps them alike. The run
  * knows a replay by `requested_by`, by a `-replayed` event naming the request itself, or, on a first pass the drain
  * reaches before the replay, by a signed entry already stored for it (it then records the `-replayed` event itself,
  * `found: 'log'`).

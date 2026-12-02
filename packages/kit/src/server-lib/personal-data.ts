@@ -135,10 +135,12 @@ export interface PersonalDataRunDeps {
     /**
      * The instant (epoch milliseconds, `Date.now`'s) after which an erasure's run starts no further step, and no further
      * identity-provider call within step 3: the tick passes its start plus `PERSONAL_DATA_ERASE_DEADLINE_MS`
-     * (../db/drain-budget.ts), so a slow provider leaves the replay and the exports their windows. Checked before each
-     * of steps 2 to 6; past it the run releases the request where it is (`running` or `settling`), due at once, with
-     * no attempt spent and `last_error` `erase.deadline` (outcome `skipped`, reason `erase.deadline`). The step or call
-     * in flight is never cut short. Absent, no deadline.
+     * (../db/drain-budget.ts), so a slow provider leaves the replay and the exports their windows. Checked before the
+     * repair of an unannounced hold, before the person's addresses are read and between their lookups, and before each
+     * of steps 2 to 6; past it the run releases the request where it is (`held`, `running` or `settling`), due at
+     * once, with no attempt spent and `last_error` `erase.deadline` (outcome `skipped`, reason `erase.deadline`); a run
+     * released again straight after a release keeps its attempt and backs off as a failure does. The step or call in
+     * flight is never cut short. Absent, no deadline.
      */
     eraseDeadline?: number | undefined
     /**
@@ -784,8 +786,9 @@ export type PersonalDataRunOutcome =
            * `export.replay`: an export to make that waits for its tenant's erasure log to be replayed, in full and with
            * a second of the tick left for its build: nothing of the person read, no attempt spent, still due, and
            * `last_error` `export.replay` on its row. `erase.deadline`: an erasure whose run reached its `eraseDeadline`
-           * between steps, released where it was (`running` or `settling`), no attempt spent, due at once,
-           * `last_error` `erase.deadline`. The tick counts either `deferred`.
+           * between steps, released where it was, no attempt spent, due at once (or, released again straight after a
+           * release, its attempt kept and backed off), `last_error` `erase.deadline`. The tick counts either
+           * `deferred`.
            */
           reason?: 'export.replay' | 'erase.deadline'
       }
@@ -1005,34 +1008,35 @@ type StepCode =
 
 /**
  * The person's addresses for a run: those the request holds, less any another account now holds (the provider finds a
- * different account by it: erasing it would touch someone else), plus any the provider still has verified for the
- * person. A lookup that throws fails the run, to be retried: the port throws both when several accounts hold an address
- * and when the provider is unreachable, and dropping an address on a passing error would leave the rows it names.
+ * different account by it: erasing it would touch someone else), plus (`present`) any the provider still has verified
+ * for the person. A lookup that throws fails the run, to be retried: the port throws both when several accounts hold an
+ * address and when the provider is unreachable, and dropping an address on a passing error would leave the rows it
+ * names. The deadline is checked before each lookup.
  *
- * A REPLAY (`replay` given) keeps, without asking the provider, every stored address its log entry holds the hash of
- * (`replay.logged`, under the deployment's key): in a restored database every row naming such an address predates the
- * erasure that logged it, so it is the erased person's, whoever has registered the address since (an account deleted
- * under `accountErasure: 'delete'`, its address taken up by someone else: safeinsights/sssb#101, A-2). Any other stored
- * address (one the entry does not hold, or every one where the entry cannot be read) is judged as above. A replay takes
- * none of the account's present addresses: they are not the erased person's.
+ * `logged` keeps a stored address without asking the provider: one the log entry of a restored erasure holds the hash
+ * of, on a pass whose rows predate that erasure (`keptLoggedAddresses`, safeinsights/sssb#101, A-2). A replay takes
+ * none of the account's present addresses (`present` false): they are not the erased person's.
  */
 async function runAddresses(
     auth: PersonalDataAuth,
     tenantSlug: string,
     userId: string,
     stored: readonly string[],
-    replay: { logged: (email: string) => boolean } | null,
+    options: { logged: (email: string) => boolean; present: boolean; beforeDeadline: () => void },
 ): Promise<string[]> {
+    const { logged, present, beforeDeadline } = options
     const kept: string[] = []
     for (const email of stored) {
-        if (replay?.logged(email)) {
+        if (logged(email)) {
             kept.push(email)
             continue
         }
+        beforeDeadline()
         const holder = await auth.findAccount(tenantSlug, { email })
         if (holder === null || holder.id === userId) kept.push(email)
     }
-    if (replay) return [...new Set(kept.map((email) => email.toLowerCase()))]
+    if (!present) return [...new Set(kept.map((email) => email.toLowerCase()))]
+    beforeDeadline()
     const account = await auth.findAccount(tenantSlug, { id: userId })
     return [...new Set([...kept, ...(account?.emails ?? [])].map((email) => email.toLowerCase()))]
 }
@@ -1081,8 +1085,8 @@ const ERASE_DEADLINE = 'erase.deadline'
  *    export that still names them deleted; the step throws until their prefixes list empty, so an erasure never
  *    reaches step 5 while a copy of the person's data is stored;
  * 3. the person removed from the tenant's orgs they belong to (`auth.memberOrgs`, then `auth.removeFromOrgs`), and every
- *    invitation to any of their addresses revoked in each of the tenant's orgs (`auth.revokeInvites`, an org per call,
- *    `MEMBER_LISTS_AT_ONCE` at once), the orgs read from the tenant's own `organizations` rows;
+ *    invitation to each of their addresses revoked in every one of the tenant's orgs (`auth.revokeInvites`, an address
+ *    per call, `MEMBER_LISTS_AT_ONCE` at once), the orgs read from the tenant's own `organizations` rows;
  * 4. the inventory's tables (`eraseInventoryTables`), then the app's `erase` hook (`pending` → resumed after a
  *    backoff, the request unchanged);
  * 5. the framework's tables (`erasePersonRows`);
@@ -1092,13 +1096,14 @@ const ERASE_DEADLINE = 'erase.deadline'
  * `log`) and ends `settling`, its settle pass due 15 minutes later, which runs steps 2 to 5 again (an export or a write
  * from a request authenticated just before the erasure), checks the stored entry is this key's (it never replaces
  * one), and ends `done`, with the `personal-data.erased` event. A run that replays a logged erasure after a backup
- * restore (`replaysLoggedErasure`) skips the provider's half, steps 3 and 6 and the account's present addresses, and keeps
- * every stored address its entry holds the hash of (`runAddresses`). A step that
+ * restore (`replaysLoggedErasure`) skips the provider's half, steps 3 and 6 and the account's present addresses, and on
+ * its first pass keeps every stored address its entry holds the hash of (`keptLoggedAddresses`). A step that
  * throws leaves the request where it was, the attempt counted, `last_error` the step's code (`step-3.auth`, never the
  * error's message), and its next run backed off (or, for a held request whose hold this run restarted, due at the hold's
- * end). With `eraseDeadline` given, the run checks it before each of steps 2 to 6 and between step 3's provider calls:
- * past it, it releases the request where it is, due at once, the attempt given back, `last_error` `erase.deadline`
- * (`skipped`, reason `erase.deadline`).
+ * end). With `eraseDeadline` given, the run checks it before the repair of an unannounced hold, before and between the
+ * lookups of the person's addresses, before each of steps 2 to 6 and between step 3's provider calls: past it, it
+ * releases the request where it is, due at once, the attempt given back, `last_error` `erase.deadline` (`skipped`,
+ * reason `erase.deadline`); a release straight after a release keeps the attempt and backs off as a failure does.
  * Before the steps, the codes are `storage` (the run-time guard on `deps.storage`), `announce` (repairing the start)
  * and `subject` (reading the person and their addresses). The person's addresses are those the request holds, less any
  * another account now holds, plus any the provider still has verified for them; the request is updated to that list
@@ -1176,6 +1181,7 @@ export async function runPersonalDataRequest(
                 await update('held', { ...spared, nextRunAt: request.holdUntil ?? now })
                 return { outcome: 'skipped', state: request.state }
             }
+            beforeDeadline()
             await recordMissingStart(db, tenantId, request)
             const holdUntil = holdEnd(inventory, now)
             // Whoever started the request is not told, as the one who makes a move never is.
@@ -1193,6 +1199,7 @@ export async function runPersonalDataRequest(
             await recordMissingStart(db, tenantId, request)
         }
 
+        beforeDeadline()
         step = 'subject'
 
         const tenantSlug = await tenantSlugForId(db, tenantId)
@@ -1211,13 +1218,11 @@ export async function runPersonalDataRequest(
                 detail: { from: request.state, logged: requestId, found: 'log' },
             })
         const replayed = replay !== null
-        const emails = await runAddresses(
-            deps.auth,
-            tenantSlug,
-            userId,
-            stored,
-            replay && { logged: await loggedAddresses(tenantId, replay.entry, deps.erasureLog) },
-        )
+        const emails = await runAddresses(deps.auth, tenantSlug, userId, stored, {
+            logged: await keptLoggedAddresses(db, tenantId, request, replay, deps.erasureLog, settle),
+            present: !replayed,
+            beforeDeadline,
+        })
         if (emails.length !== stored.length || emails.some((email, i) => email !== stored[i])) {
             const narrowed = await update(request.state, { subjectEmails: emails })
             if (!narrowed) return { outcome: 'skipped', state: request.state }
@@ -1255,19 +1260,20 @@ export async function runPersonalDataRequest(
         const orgSlugs = (await tenantOrgs(db, tenantId)).map((org) => org.slug)
         if (!replayed) {
             // Off the tenant's teams the person is in, asked of the provider once (not a membership list per team of
-            // the tenant); then every invitation to any of their addresses, a team per call (its invitations read once
-            // for every address), a few teams at once; the deadline checked between calls, none cut short.
+            // the tenant); then every invitation to each of their addresses, an address per call (the port's
+            // `revokeInvites` takes one) over every team of the tenant, a few addresses at once; the deadline checked
+            // between calls, none cut short.
             const theirs = await deps.auth.memberOrgs(tenantSlug, userId, orgSlugs)
             beforeDeadline()
             if (theirs.length > 0) {
                 await deps.auth.removeFromOrgs(tenantSlug, userId, theirs)
                 beforeDeadline()
             }
-            if (emails.length > 0) {
+            if (orgSlugs.length > 0) {
                 await mapBounded(
-                    orgSlugs,
+                    emails,
                     MEMBER_LISTS_AT_ONCE,
-                    (slug) => deps.auth.revokeInvites(emails, [slug]),
+                    (email) => deps.auth.revokeInvites(email, orgSlugs),
                     beforeDeadline,
                 )
             }
@@ -1289,7 +1295,16 @@ export async function runPersonalDataRequest(
         if (!settle) {
             beforeDeadline()
             step = 'step-6.account'
-            if (!replayed) await deps.auth.deleteAccount(tenantSlug, userId, orgSlugs)
+            if (!replayed) {
+                const account = await deps.auth.deleteAccount(tenantSlug, userId, orgSlugs)
+                // Kept for the settle pass's `-erased` event, as the first call answered: a first pass retried after
+                // the account went (its log write failed, say) finds it `absent`, which is not what became of it.
+                if (request.accountOutcome === null) {
+                    const marked = await update(request.state, { accountOutcome: account })
+                    if (!marked) return { outcome: 'skipped', state: request.state }
+                    request = marked
+                }
+            }
             // The log entry the replay acts on after a backup restore, written once the person's rows are erased and
             // before the request moves on: a restore in the 15 minutes before the settle pass must find it. Never earlier,
             // when an erasure may still be cancelled: an entry for one that never ran would have the replay erase someone
@@ -1320,15 +1335,28 @@ export async function runPersonalDataRequest(
         step = 'finish'
         // Recorded before the move: a move that then fails runs the settle pass again and records it twice, which is
         // better than a done erasure with no event. Recorded as the request still names its subject (`auditActor`).
-        await audit(db, tenantId, request, VERB.erased, null)
+        // With what became of the account on the first pass (`deleted`, `kept`, `absent`), where this request's own
+        // first pass reached it: not on a replay of a request restored from before then.
+        await audit(db, tenantId, request, VERB.erased, null, {
+            ...(request.accountOutcome !== null && { detail: { account: request.accountOutcome } }),
+        })
         const done = await update('done', { ...spared, lastError: null, nextRunAt: null })
         return done ? { outcome: 'done' } : { outcome: 'skipped', state: request.state }
     } catch (error) {
         if (error instanceof EraseDeadlinePassed) {
-            // Released where it is, due at once for a later tick, the attempt given back: running out of the tick is not
-            // the request's failure. Every step is idempotent, so the next run goes on from step 2.
+            // Released where it is, due at once for a later tick, the attempt given back: running out of the tick once
+            // is not the request's failure. Every step is idempotent, so the next run goes on where this one stopped. A
+            // run released again straight after a release (its `last_error` still `erase.deadline`) keeps its attempt
+            // and backs off as a failure does: a request that never fits in a tick shows, and stops taking every tick's
+            // erase window.
+            const again = claimed.lastError === ERASE_DEADLINE
             try {
-                const released = await update(request.state, { ...spared, nextRunAt: now, lastError: ERASE_DEADLINE })
+                const released = await update(
+                    request.state,
+                    again
+                        ? { ...failure, lastError: ERASE_DEADLINE }
+                        : { ...spared, nextRunAt: now, lastError: ERASE_DEADLINE },
+                )
                 return released
                     ? { outcome: 'skipped', state: request.state, reason: ERASE_DEADLINE }
                     : { outcome: 'skipped', state: request.state }
@@ -2188,16 +2216,40 @@ async function replaysLoggedErasure(
 }
 
 /**
- * Whether an address is one a replayed request's log entry holds the hash of, under the deployment's key (`runAddresses`
- * keeps those, safeinsights/sssb#101 A-2); none where no signed entry was read.
+ * Which stored addresses a run keeps without asking the provider (`runAddresses`, safeinsights/sssb#101 A-2): those a
+ * log entry signed with the deployment's key holds the hash of, and only on the FIRST pass of a request the replay after
+ * a backup restore opened or resumed (its own entry, `marked`), or converged on (another open erasure of the person:
+ * the entries its `-replayed` events name, `logged`). There every row naming such an address predates the erasure the
+ * entry logged, so it is the erased person's, whoever has registered the address since (an account deleted under
+ * `accountErasure: 'delete'`, its address taken up by someone else). Never on a settle pass (a row written since the
+ * first pass may be the new holder's), nor on a first pass that found its own entry (`log`: a request the restore held,
+ * or a first pass retried after its entry was written, which cannot be told apart). None where no signed entry is read.
  */
-async function loggedAddresses(
+async function keptLoggedAddresses(
+    db: DbPort,
     tenantId: string,
-    entry: ErasureLogEntry | null,
+    request: PersonalDataRequest,
+    replay: { found: 'marked' | 'log'; entry: ErasureLogEntry | null } | null,
     log: ErasureLogDeps | null | undefined,
+    settle: boolean,
 ): Promise<(email: string) => boolean> {
-    if (!entry || !log) return () => false
+    if (settle || !log || replay?.found === 'log') return () => false
+    const entries: ErasureLogEntry[] = []
+    if (replay) {
+        if (replay.entry) entries.push(replay.entry)
+    } else {
+        const converged = new Set(
+            (await auditDetails(db, tenantId, request.id, VERB.replayed))
+                .map((detail) => detail['logged'])
+                .filter((id): id is string => typeof id === 'string' && id !== request.id),
+        )
+        for (const id of converged) {
+            const entry = await readErasureLogEntry(log.storage, erasureLogObjectKey(tenantId, id))
+            if (entry !== null && entrySignedWith(await log.key(), entry)) entries.push(entry)
+        }
+    }
+    if (entries.length === 0) return () => false
     const key = await log.key()
-    const hashes = new Set(entry.emails)
+    const hashes = new Set(entries.flatMap((entry) => entry.emails))
     return (email) => hashes.has(hashErasedAddress(key, tenantId, email))
 }

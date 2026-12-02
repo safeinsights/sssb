@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable, Updateable } from 'kysely'
+import type { AccountDeletion } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { family, type PersonEraserCall } from './family'
 import { toIso } from './jobs'
@@ -137,6 +138,8 @@ export interface PersonalDataRequest {
     createdAt: string
     updatedAt: string
     completedAt: string | null
+    /** An erasure's account, as its first pass's `deleteAccount` left it; null until then, and on an export. */
+    accountOutcome: AccountDeletion | null
 }
 
 const isoOrNull = (value: unknown): string | null => (value === null || value === undefined ? null : toIso(value))
@@ -161,6 +164,7 @@ function toRequest(row: Selectable<DB['personal_data_requests']>): PersonalDataR
         createdAt: toIso(row.created_at),
         updatedAt: toIso(row.updated_at),
         completedAt: isoOrNull(row.completed_at),
+        accountOutcome: row.account_outcome as AccountDeletion | null,
     }
 }
 
@@ -181,6 +185,7 @@ export interface PersonalDataRequestFields {
     nextRunAt?: Date | string | null
     artifactKey?: string | null
     expiresAt?: Date | string | null
+    accountOutcome?: AccountDeletion | null
 }
 
 /** The columns `PersonalDataRequestFields` sets. */
@@ -196,6 +201,7 @@ type FieldColumns = Pick<
     | 'next_run_at'
     | 'artifact_key'
     | 'expires_at'
+    | 'account_outcome'
 >
 
 function columnsOf(fields: PersonalDataRequestFields): FieldColumns {
@@ -210,6 +216,7 @@ function columnsOf(fields: PersonalDataRequestFields): FieldColumns {
     if (fields.nextRunAt !== undefined) columns.next_run_at = fields.nextRunAt
     if (fields.artifactKey !== undefined) columns.artifact_key = fields.artifactKey
     if (fields.expiresAt !== undefined) columns.expires_at = fields.expiresAt
+    if (fields.accountOutcome !== undefined) columns.account_outcome = fields.accountOutcome
     return columns
 }
 

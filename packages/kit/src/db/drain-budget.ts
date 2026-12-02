@@ -120,8 +120,8 @@ export const PERSONAL_DATA_WINDOW_MS = 18_000
  * identity-provider call within step 3 (safeinsights/sssb#101): 19 seconds, a second before the replay's window closes,
  * so a provider slower than the tick cannot take the replay's and the exports' windows, nor run the tick into the
  * server's 30 seconds (the tick passes it as the runs' `eraseDeadline`, ../server-lib/personal-data.ts). Past it the run
- * releases the request (`last_error` `erase.deadline`, no attempt spent, due at once), and a later tick goes on from
- * step 2, every step being idempotent. What it does not bound is the step or call already started when it passes.
+ * releases the request (`last_error` `erase.deadline`, no attempt spent, due at once; a release straight after a
+ * release keeps its attempt and backs off), and a later tick goes on where it stopped, every step being idempotent. What it does not bound is the step or call already started when it passes.
  */
 export const PERSONAL_DATA_ERASE_DEADLINE_MS = 19_000
 /**

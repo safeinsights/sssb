@@ -25,6 +25,7 @@ function request(over: Partial<PersonalDataRequest>): PersonalDataRequest {
         createdAt: '2026-12-02T00:00:00.000Z',
         updatedAt: '2026-12-02T00:00:00.000Z',
         completedAt: null,
+        accountOutcome: null,
         ...over,
     }
 }

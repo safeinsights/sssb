@@ -13,7 +13,7 @@ import {
     type PersonalDataRequest,
 } from '../db/personal-data'
 import type { DB } from '../db/schema'
-import type { Account, Membership } from '../ports/auth'
+import type { Account, AccountDeletion, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
@@ -134,8 +134,11 @@ function recordingAuth() {
     const roster: Record<string, Membership[]> = structuredClone(ROSTER)
     // Who holds an address now, when it is not (or no longer) the person's: an account's id, or `ambiguous`.
     const holders = new Map<string, string>()
+    // What `deleteAccount` answers, in turn (the last one once they run out).
+    const deletions: AccountDeletion[] = ['deleted']
     return {
         calls,
+        deletions,
         accounts,
         failures,
         step3,
@@ -163,8 +166,8 @@ function recordingAuth() {
                         : [],
                 )
             },
-            async revokeInvites(emails: string | readonly string[], orgSlugs: readonly string[]) {
-                calls.push(`revoke:${[emails].flat().join(',')}@${orgSlugs.join(',')}`)
+            async revokeInvites(email: string, orgSlugs: readonly string[]) {
+                calls.push(`revoke:${email}@${orgSlugs.join(',')}`)
                 return slow(() => 0)
             },
             async removeFromOrgs(_tenantSlug: string, _userId: string, orgSlugs: readonly string[]) {
@@ -179,7 +182,7 @@ function recordingAuth() {
             async deleteAccount(_tenantSlug: string, userId: string) {
                 calls.push('delete')
                 for (const check of onDelete) await check(userId)
-                return 'deleted' as const
+                return deletions.length > 1 ? deletions.shift()! : deletions[0]!
             },
             async listMembers(orgSlug: string) {
                 if (failures.listMembers > 0) {
@@ -780,8 +783,8 @@ describe('runPersonalDataRequest', () => {
         expect(settling.state).toBe('settling')
         expect(settling.nextRunAt).toBe(at(PERSONAL_DATA_SETTLE_MS).toISOString())
         const firstPass = auth.calls.filter((call) => call !== 'find')
-        // Off the teams the person is in (depot), and every invitation to them revoked, one team at a time.
-        const revoked = (email: string) => ['annex', 'depot', 'steward'].map((slug) => `revoke:${email}@${slug}`)
+        // Off the teams the person is in (depot), and every invitation to them revoked, an address per call over every team.
+        const revoked = (email: string) => [`revoke:${email}@annex,depot,steward`]
         expect(firstPass).toEqual(['member-orgs', 'remove:depot', ...revoked(`p${counter}@example.test`), 'delete'])
         // Not due yet: nothing runs.
         expect((await runPersonalDataRequest(port, harbor, request.id, deps(inventory), at(60_000))).outcome).toBe(
@@ -841,6 +844,20 @@ describe('runPersonalDataRequest', () => {
             ['personal-data.erased', request.pseudonym, orgs['annex']],
         ])
     })
+
+    it.each(['deleted', 'kept', 'absent'] as const)(
+        'records in the -erased event what became of the account: %s',
+        async (answer) => {
+            auth.deletions.splice(0, auth.deletions.length, answer)
+            const { request } = await operatorRequest(person, zero)
+            expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).outcome).toBe('settling')
+            expect((await reread(request.id)).accountOutcome).toBe(answer)
+            const settle = at(PERSONAL_DATA_SETTLE_MS)
+            expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), settle)).outcome).toBe('done')
+            const erased = (await auditRows(request.id)).filter((row) => row.action === 'personal-data.erased')
+            expect(erased.map((row) => row.detail)).toEqual([{ account: answer }])
+        },
+    )
 
     it('tells the hooks which pass they run in', async () => {
         const seen: string[] = []
@@ -1033,8 +1050,9 @@ describe('runPersonalDataRequest', () => {
         expect(await reread(request.id)).toMatchObject({ state: 'settling', attempts: 0 })
     })
 
-    it('releases a run past its deadline between steps, spending no attempt, and the next run finishes it', async () => {
+    it('releases a run past its deadline before it reads the person, spending no attempt, and the next run finishes it', async () => {
         const { request } = await operatorRequest(person, zero)
+        auth.calls.length = 0
         expect(
             await runPersonalDataRequest(
                 port,
@@ -1043,18 +1061,73 @@ describe('runPersonalDataRequest', () => {
                 { ...deps(zero), eraseDeadline: Date.now() - 1 },
                 T0,
             ),
-        ).toEqual({ outcome: 'skipped', state: 'running', reason: 'erase.deadline' })
+        ).toEqual({ outcome: 'skipped', state: 'held', reason: 'erase.deadline' })
         expect(await reread(request.id)).toMatchObject({
-            state: 'running',
+            state: 'held',
             attempts: 0,
             lastError: 'erase.deadline',
             nextRunAt: T0.toISOString(),
         })
-        // Released before step 2: the provider untouched, nothing erased.
-        expect(auth.calls.filter((call) => call !== 'find')).toEqual([])
+        // Released before the person's addresses are read: the provider not asked anything, nothing erased.
+        expect(auth.calls).toEqual([])
         expect(await dockets(person)).toHaveLength(1)
         expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).outcome).toBe('settling')
         expect(await reread(request.id)).toMatchObject({ state: 'settling', attempts: 0, lastError: null })
+    })
+
+    it('releases a run past its deadline while it reads the person’s addresses, starting no lookup after it', async () => {
+        const stored = [`p${counter}@example.test`, 'two@example.test', 'three@example.test']
+        auth.accounts.set(person, { id: person, name: null, emails: stored })
+        const { request } = await operatorRequest(person, zero)
+        const find = auth.auth.findAccount.bind(auth.auth)
+        const deadline = Date.now() + 50
+        let late = 0
+        auth.auth.findAccount = async (tenantSlug, lookup) => {
+            if (Date.now() >= deadline) late += 1
+            await new Promise((resolve) => setTimeout(resolve, 200))
+            return find(tenantSlug, lookup)
+        }
+        const outcome = await runPersonalDataRequest(
+            port,
+            harbor,
+            request.id,
+            { ...deps(zero), eraseDeadline: deadline },
+            T0,
+        )
+        expect(outcome).toEqual({ outcome: 'skipped', state: 'held', reason: 'erase.deadline' })
+        expect(late).toBe(0)
+        expect(await reread(request.id)).toMatchObject({
+            subjectEmails: stored,
+            attempts: 0,
+            lastError: 'erase.deadline',
+        })
+        auth.auth.findAccount = find
+        expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).outcome).toBe('settling')
+    })
+
+    it('counts a second release in a row as a failure: the attempt kept, backed off, still erase.deadline', async () => {
+        const { request } = await operatorRequest(person, zero)
+        const late = { ...deps(zero), eraseDeadline: Date.now() - 1 }
+        expect(await runPersonalDataRequest(port, harbor, request.id, late, T0)).toMatchObject({
+            reason: 'erase.deadline',
+        })
+        expect(await reread(request.id)).toMatchObject({ attempts: 0, nextRunAt: T0.toISOString() })
+        expect(await runPersonalDataRequest(port, harbor, request.id, late, T0)).toMatchObject({
+            reason: 'erase.deadline',
+        })
+        expect(await reread(request.id)).toMatchObject({
+            attempts: 1,
+            lastError: 'erase.deadline',
+            nextRunAt: at(60_000).toISOString(),
+        })
+        expect(await runPersonalDataRequest(port, harbor, request.id, late, T0)).toEqual({
+            outcome: 'skipped',
+            state: 'held',
+        })
+        expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), at(60_000))).outcome).toBe(
+            'settling',
+        )
+        expect(await reread(request.id)).toMatchObject({ state: 'settling', lastError: null })
     })
 
     it('releases a run whose provider is slower than its deadline in step 3, starting no further call', async () => {
@@ -1076,7 +1149,7 @@ describe('runPersonalDataRequest', () => {
         expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).outcome).toBe('settling')
     })
 
-    it('takes the person off only the teams they are in, and revokes invitations a few teams at a time, for every address at once', async () => {
+    it('takes the person off only the teams they are in, and revokes invitations a few addresses at a time, each over every team', async () => {
         const extra = Array.from({ length: 6 }, (_, i) => `fixture-yard-${i}`)
         const added = await db
             .insertInto('organizations')
@@ -1084,22 +1157,20 @@ describe('runPersonalDataRequest', () => {
             .returning('id')
             .execute()
         try {
-            auth.accounts.set(person, {
-                id: person,
-                name: null,
-                emails: [`p${counter}@example.test`, 'two@example.test'],
-            })
+            const addresses = [
+                `p${counter}@example.test`,
+                ...Array.from({ length: 5 }, (_, i) => `alias-${i}@example.test`),
+            ]
+            auth.accounts.set(person, { id: person, name: null, emails: addresses })
             const { request } = await operatorRequest(person, zero)
             auth.step3.delayMs = 20
             expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).outcome).toBe('settling')
             const step3 = auth.calls.filter((call) => call.startsWith('remove:') || call.startsWith('revoke:'))
             expect(step3.filter((call) => call.startsWith('remove:'))).toEqual(['remove:depot'])
-            // One call per team, each for both addresses: the provider lists a team's invitations once.
+            // One call per address (the port's `revokeInvites` takes one), each over every team of the tenant.
+            const teams = ['annex', 'depot', ...extra, 'steward'].sort().join(',')
             const revocations = step3.filter((call) => call.startsWith('revoke:'))
-            expect(revocations).toHaveLength(9)
-            expect(
-                revocations.every((call) => call.startsWith(`revoke:p${counter}@example.test,two@example.test@`)),
-            ).toBe(true)
+            expect(revocations.sort()).toEqual(addresses.map((email) => `revoke:${email}@${teams}`).sort())
             expect(auth.step3.mostInFlight).toBe(4)
         } finally {
             await db
@@ -1129,7 +1200,7 @@ describe('runPersonalDataRequest', () => {
             .execute()
         await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)
         expect((await reread(request.id)).subjectEmails).toEqual([`p${counter}@example.test`, late])
-        expect(auth.calls).toContain(`revoke:p${counter}@example.test,${late}@depot`)
+        expect(auth.calls).toContain(`revoke:${late}@annex,depot,steward`)
         const payloads = (
             await db
                 .selectFrom('notifications')
@@ -1647,6 +1718,33 @@ describe('the start of an erasure is announced and recorded', () => {
         expect(await actions(id)).toEqual(['personal-data.erasure-requested'])
         expect(await heldNotices(id)).toHaveLength(3)
         expect((await reread(id)).nextRunAt).toBe(T0.toISOString())
+        expect(await runPersonalDataRequest(port, harbor, id, deps(zero), PAST_GRACE)).toEqual({ outcome: 'announced' })
+        expect(await actions(id)).toEqual(REQUESTED_HELD)
+    })
+
+    it('a run past its erase deadline does not repair an unannounced hold: released, due at once, to be repaired next', async () => {
+        const zero = withPolicy({ holdDays: 0 })
+        auditFault.failAt.add(2)
+        await expect(operatorRequest(person, zero)).rejects.toThrow('connection reset')
+        const [open] = await db
+            .selectFrom('personal_data_requests')
+            .select('id')
+            .where('subject_user_id', '=', person)
+            .execute()
+        const id = open!.id
+        const notices = (await heldNotices(id)).length
+        expect(
+            await runPersonalDataRequest(
+                port,
+                harbor,
+                id,
+                { ...deps(zero), eraseDeadline: Date.now() - 1 },
+                PAST_GRACE,
+            ),
+        ).toEqual({ outcome: 'skipped', state: 'held', reason: 'erase.deadline' })
+        expect(await actions(id)).toEqual(['personal-data.erasure-requested'])
+        expect(await heldNotices(id)).toHaveLength(notices)
+        expect(await reread(id)).toMatchObject({ attempts: 0, lastError: 'erase.deadline' })
         expect(await runPersonalDataRequest(port, harbor, id, deps(zero), PAST_GRACE)).toEqual({ outcome: 'announced' })
         expect(await actions(id)).toEqual(REQUESTED_HELD)
     })

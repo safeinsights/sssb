@@ -32,12 +32,15 @@ const DEV_SECRET_FILE = 'dev-secret'
 const KEPT_AUTH_FILES = [DEV_SECRET_FILE, ERASURE_LOG_KEY_FILE]
 /**
  * The files of `auth` that outlive a restore, and not a reset: the fake identity provider's erasure overlay (the
- * `erasure.json` ./auth.ts keeps, what erasures did to the accounts: deleted, or removed from their teams). A
- * deployment's identity provider is not in a database's backup, so a restore leaves it as it is, and the tick's replay
- * rightly does not take the provider's half of an erasure again (safeinsights/sssb#398). Like the erasure log beside it,
- * a snapshot neither saves it nor restores it. A reset is a new world, and wipes it.
+ * `erasure.json` ./auth.ts keeps, what erasures did to the accounts: deleted, or removed from their teams), and its
+ * pending invitations (`invites.json`, which an erasure's `revokeInvites` takes the person's out of). A deployment's
+ * identity provider is not in a database's backup, so a restore leaves it as it is, and the tick's replay rightly does
+ * not take the provider's half of an erasure again (safeinsights/sssb#398). Like the erasure log beside it, a snapshot
+ * neither saves them nor restores them. A reset is a new world, and wipes them. The fake's people (`people.json`) and
+ * their profile edits still come back with a restore: a snapshot is the Simulator's checkpoint of a world, and an
+ * erased person's account stays out of every list through the overlay's `deleted`.
  */
-const RESTORE_KEPT_AUTH_FILES = ['erasure.json']
+const RESTORE_KEPT_AUTH_FILES = ['erasure.json', 'invites.json']
 
 /**
  * The erasure log, inside the fake store (`personal-data-log/` keys, ../../server-lib/erasure-log.ts). A deployment's
@@ -100,8 +103,8 @@ function assertSavableSnapshotName(name: string): void {
  * memory before the wipe and re-write them after, so sessions signed for seed people survive a reset or restore, and so
  * does the key the erasure log is matched with. A session pointing at a wiped DYNAMIC person (Bob) simply fails to
  * resolve to a user on the next request (→ signin), which is the correct outcome, not a bug to route around. With
- * `restoring` (a restore), what a database restore does not touch is kept too: the fake provider's erasure overlay
- * (RESTORE_KEPT_AUTH_FILES), and the erasure log, which is moved aside and put back.
+ * `restoring` (a restore), what a database restore does not touch is kept too: the fake provider's erasure overlay and
+ * its invitations (RESTORE_KEPT_AUTH_FILES), and the erasure log, which is moved aside and put back.
  */
 function wipeLiveDirsPreservingDevSecret(options: { restoring?: boolean } = {}): void {
     const keptNames = options.restoring === true ? [...KEPT_AUTH_FILES, ...RESTORE_KEPT_AUTH_FILES] : KEPT_AUTH_FILES

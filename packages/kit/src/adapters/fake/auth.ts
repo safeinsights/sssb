@@ -25,7 +25,7 @@ import {
     type ProviderAccounts,
     type ProviderIdentitySource,
 } from '../configured-auth'
-import { writeFileAtomicSync, writeJsonAtomic } from './atomic-write'
+import { writeFileAtomicSync, writeJsonAtomic, writeJsonAtomicSync } from './atomic-write'
 import { forgetActiveOrg, forgetPerson, readSimulatorState, updatePersonState, writeViewpointCookie } from './simulator'
 import { dataDir } from './data-dir'
 
@@ -401,12 +401,14 @@ const fakeAccounts: ProviderAccounts = {
             .filter((person) => person.email.toLowerCase() === email)
             .map(accountRecord)
     },
-    async revokeInvites(emails, orgSlugs) {
+    async revokeInvites(email, orgSlugs) {
         const all = readInvites()
         const kept = all.filter(
-            (invite) => !(orgSlugs.includes(invite.orgSlug) && emails.includes(invite.email.toLowerCase())),
+            (invite) => !(orgSlugs.includes(invite.orgSlug) && invite.email.toLowerCase() === email),
         )
-        if (kept.length !== all.length) await writeJsonAtomic(invitesFile(), kept)
+        // Read and written with no await between: the erasure's run revokes a few addresses at once, and two calls
+        // interleaved on the one file would each write back the invitation the other revoked.
+        if (kept.length !== all.length) writeJsonAtomicSync(invitesFile(), kept)
         return all.length - kept.length
     },
     async removeFromOrgs(userId, orgSlugs) {

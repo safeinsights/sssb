@@ -552,4 +552,78 @@ describe("the erasure log's key", () => {
         )
         expect(problems.some((problem) => problem.includes('resource policy'))).toBe(true)
     })
+
+    // A resource policy on the key grants with no IAM statement at all, and the stack's other functions' roles are no
+    // more entitled to the key than anyone else's: any resource policy on it is refused (review round 1, P1 and P1b).
+    const KEY_POLICY = 'no resource policy is on the erasure log’s key'
+    const keyPolicy = (secretId: unknown, action: unknown) => ({
+        Type: 'AWS::SecretsManager::ResourcePolicy',
+        Properties: {
+            SecretId: secretId,
+            ResourcePolicy: {
+                Statement: [
+                    { Effect: 'Allow', Principal: { AWS: roleOf('MigratorRole') }, Action: action, Resource: '*' },
+                ],
+            },
+        },
+    })
+    it.each([
+        ['a read by the Migrator’s role', ref('Key'), 'secretsmanager:GetSecretValue'],
+        ['every action by the Migrator’s role', ref('Key'), 'secretsmanager:*'],
+        [
+            'a policy on a secret it cannot tell is another',
+            { 'Fn::GetAtt': ['Key', 'Id'] },
+            'secretsmanager:GetSecretValue',
+        ],
+    ])('refuses any resource policy on the key: %s', (_, secretId, action) => {
+        const problems = secretGrantProblems(withKey([readKey], ref('Key'), { KeyPolicy: keyPolicy(secretId, action) }))
+        expect(problems.filter((problem) => problem.startsWith(KEY_POLICY))).toEqual([`${KEY_POLICY}: KeyPolicy`])
+    })
+
+    it('leaves a resource policy on the cluster’s secret to its own check when there is a key', () => {
+        const t = withKey([readKey], ref('Key'), {
+            SecretPolicy: keyPolicy(ref('Secret'), 'secretsmanager:GetSecretValue'),
+        })
+        expect(secretGrantProblems(t)).toEqual([])
+    })
+
+    // Anything else that runs as the server's role reads the key as the server does (review round 1, P2, P2b, P4).
+    it.each([
+        ['a function whose role is the server’s, by Fn::Sub', { 'Fn::Sub': '${ServerRole.Arn}' }],
+        ['a function whose role is the server’s, by Fn::Join', { 'Fn::Join': ['', [roleOf('ServerRole')]] }],
+        ['a function whose role is an ARN the check cannot place', 'arn:aws:iam::1:role/somebody'],
+    ])('refuses the key beside %s', (_, role) => {
+        const worker = { Type: 'AWS::Lambda::Function', Properties: { Role: role } }
+        const problems = secretGrantProblems(withKey([readKey], ref('Key'), { WorkerFn: worker }))
+        expect(problems).toContain(MESSAGE)
+        expect(problems.some((problem) => problem.includes('WorkerFn'))).toBe(true)
+    })
+
+    it.each([
+        ['a CodeBuild project', 'AWS::CodeBuild::Project', { ServiceRole: roleOf('ServerRole') }],
+        [
+            'a state machine, by Fn::Sub',
+            'AWS::StepFunctions::StateMachine',
+            { RoleArn: { 'Fn::Sub': '${ServerRole.Arn}' } },
+        ],
+        ['an instance profile', 'AWS::IAM::InstanceProfile', { Roles: [ref('ServerRole')] }],
+    ])('refuses the key when %s runs as the server’s role', (_, type, properties) => {
+        const t = withKey([readKey], ref('Key'), { Runner: { Type: type, Properties: properties } })
+        const problems = secretGrantProblems(t)
+        expect(problems).toContain(MESSAGE)
+        expect(problems.some((problem) => problem.includes(`Runner (${type})`))).toBe(true)
+    })
+
+    it('says so when it finds no single server function', () => {
+        const unnamed = withKey([readKey])
+        unnamed['AppFn'] = unnamed['ServerFn']!
+        delete unnamed['ServerFn']
+        const none = secretGrantProblems(unnamed)
+        expect(none).toContain(MESSAGE)
+        expect(none.some((problem) => problem.includes('no Lambda function’s logical id starts with Server'))).toBe(
+            true,
+        )
+        const two = secretGrantProblems(withKey([readKey], ref('Key'), { ServerTwoFn: fn('ServerTwoRole') }))
+        expect(two.some((problem) => problem.includes('ServerFn, ServerTwoFn'))).toBe(true)
+    })
 })
