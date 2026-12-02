@@ -76,7 +76,7 @@ export function cronEvent({ secret, host, requestId, now }) {
  * `Retry-After`, while the database the first attempt woke is still awake. Two server invocations of at most 30 seconds
  * each, and the wait, fit in the function's timeout (`../../scheduled-tick.js`).
  */
-export const TICK_ATTEMPTS = 2
+const TICK_ATTEMPTS = 2
 
 /** The longest wait between attempts, whatever `Retry-After` says. */
 export const MAX_RETRY_AFTER_SECONDS = 10
