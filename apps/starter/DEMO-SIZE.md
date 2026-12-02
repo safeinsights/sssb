@@ -22,7 +22,11 @@ no app's number, so this file is where the history lives.
 
 ## Changes
 
-None yet.
+Raised 2026-12-02, 840000 → 910000, for the "Your data" card and the personal-data screens. The starter's demo grew 43284
+bytes, 787159 to 830443: the profile's "Your data" section, the in-memory twin of erasing a person and of making their
+copy (a `fflate` zip is about 9 KB of it), and the operators' screens that the demo mounts for an operator. The number
+keeps its rule, room to grow to the size of SSSB's showcase rounded up: that demo measures 908454, so 910000 leaves
+79557 bytes (8.7%) over the starter, and it still sits below the unpruned starter, so the pruning stopping still turns it red.
 
 ## How it started (SSSB's history for the starter)
 

@@ -10012,3 +10012,10 @@ Slice S6, the last of the plan JP approved on 2026-12-01 (ADR-0016 decision 8). 
 - **The e2e proves the routes' refusals, not the signed link's.** The simulated store serves any key without a session, so
   the spec asserts the route's 303 for the subject and its 404 for an operator, not that a stranger's fetch of the link
   fails.
+- **The demo budgets are raised for the personal-data twin, in their own commit** (2026-12-02): the showcase's, 860000 →
+  935000, and the starter's, 840000 → 910000. The showcase's demo measured 867396 on this branch before the twin, already
+  7396 over its 860000 (the budget gate is red on a merge of `main` into `int-data-requests`), and the twin added 41058
+  bytes, to 908454: the profile's "Your data" card, the in-memory rules of erasing and of the copy (`fflate`'s zip is about
+  9 KB), and the operators' and held-notice screens. The new number keeps the rule (about 3% over what it measures, 935000
+  leaves 26546 bytes). The starter's grew 43284 to 830443 and keeps its own rule (room to grow to the showcase's size,
+  rounded up): 910000. The build is one inlined file with no code splitting, so the twin cannot be loaded lazily.
