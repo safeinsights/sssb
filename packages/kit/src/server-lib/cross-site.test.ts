@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, test } from 'vitest'
-import { refuseCrossSite } from './cross-site'
+import { refuseCrossSite, refuseCrossSiteAcceptingForms } from './cross-site'
 
 function request(method: string, headers: Record<string, string> = {}): Request {
     return new Request('https://app.example.test/api/things', { method, headers })
@@ -70,5 +70,54 @@ describe('refuseCrossSite', () => {
             const headers = { 'sec-fetch-site': 'cross-site', 'content-type': 'text/plain' }
             expect(await refusal(refuseCrossSite(request(method, headers))), method).toBeNull()
         }
+    })
+})
+
+describe('refuseCrossSiteAcceptingForms (a simulated-only route that takes a form)', () => {
+    test.each([
+        ['a form', 'application/x-www-form-urlencoded'],
+        ['multipart', 'multipart/form-data; boundary=x'],
+        ['JSON', 'application/json; charset=utf-8'],
+    ])('a POST, PUT or PATCH sent as %s from the same origin passes', async (_, type) => {
+        for (const method of ['POST', 'PUT', 'PATCH']) {
+            const headers = { 'content-type': type, 'sec-fetch-site': 'same-origin' }
+            expect(await refusal(refuseCrossSiteAcceptingForms(request(method, headers))), method).toBeNull()
+        }
+    })
+
+    test.each(['cross-site', 'same-site'])(
+        'keeps the cross-site rule: a form with Sec-Fetch-Site %s is 403',
+        async (site) => {
+            for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+                const headers = { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': site }
+                expect(await refusal(refuseCrossSiteAcceptingForms(request(method, headers))), method).toEqual([
+                    403,
+                    { error: 'cross-site' },
+                ])
+            }
+        },
+    )
+
+    test.each([
+        ['text/plain', 'text/plain;charset=UTF-8'],
+        ['a look-alike', 'application/x-www-form-urlencoded-ish'],
+        ['no content type', undefined],
+    ])('refuses %s with 415', async (_, type) => {
+        const headers: Record<string, string> = type === undefined ? {} : { 'content-type': type }
+        expect(await refusal(refuseCrossSiteAcceptingForms(request('POST', headers)))).toEqual([
+            415,
+            { error: 'json-or-form-only' },
+        ])
+    })
+
+    test('a read passes', async () => {
+        const headers = { 'sec-fetch-site': 'cross-site', 'content-type': 'text/plain' }
+        expect(await refusal(refuseCrossSiteAcceptingForms(request('GET', headers)))).toBeNull()
+    })
+
+    test('a form with no Sec-Fetch-Site passes (the case the relaxation gives up), and a DELETE needs no type', async () => {
+        const form = { 'content-type': 'application/x-www-form-urlencoded' }
+        expect(await refusal(refuseCrossSiteAcceptingForms(request('POST', form)))).toBeNull()
+        expect(await refusal(refuseCrossSiteAcceptingForms(request('DELETE')))).toBeNull()
     })
 })

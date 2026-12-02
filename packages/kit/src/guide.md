@@ -141,10 +141,26 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   neither does a `.then(...)` chained after it.
 - The actor `authorize(...)` is handed is the caller the handler resolved for its own request, or the call does not
   count: `const user = await auth.requireUser()` (or `auth.getCurrentUser()`) in the handler, `abilityActorFromUser`
-  over such a user, a service route's `withServiceCaller` `actor`, a helper imported from another module that is handed
-  nothing of the request (`await currentUser()`; no parameter, body, `headers()` or `cookies()`), or a module-level
-  value. Never a parameter of the handler or of another wrapper's function, a value read from the request
-  (`(await request.json()).user`), or one captured from an enclosing function.
+  over such a user, a service route's `withServiceCaller` `actor`, the `actor` of `requirePersonCaller` (the next rule),
+  a helper imported from another module that is handed nothing of the request (`await currentUser()`; no parameter,
+  body, `headers()` or `cookies()`), or a module-level value. Never a parameter of the handler or of another wrapper's
+  function, a value read from the request (`(await request.json()).user`), or one captured from an enclosing function.
+- A route a person may call with a token of your own in a header (a command-line tool's personal API token) as well as
+  with the session resolves the caller with `requirePersonCaller(request, verifier)` from
+  `@sssb/kit/server-lib/person-caller`, inside `withPortErrors`, and authorizes its `actor`:
+  `const { actor, tenantId, org } = await requirePersonCaller(request, cliTokens)`, then
+  `authorize(actor, action, subject)`. The verifier (`PersonCredentialVerifier`, `{ header, verify }`) lives in a
+  module of its own and is imported by name (or as a namespace import's member, never a property of an imported
+  object); one written in the route fails the check. Its `header` is `x-` and
+  lowercase letters, digits and hyphens, never `Authorization`, which the distribution replaces; `verify(token)` returns
+  the person, tenant, org and credential (`kind` one of your `AppPersonCredentialKind`s, `id` the token row's), or null.
+  With the header present the token decides: one that does not verify, or a person no longer a member, is a 401, never
+  the session. Without it, the session is read. Revoke a person's tokens when they leave a tenant: their standing is
+  re-read by org, never which tenant their account names. The cross-site guard still runs first, so a token caller sends a JSON
+  body on a POST, PUT or PATCH. Never resolve a token in a helper of your own: one that reads the header through
+  `headers()` inside itself passes the check unseen, which is the shape this rule replaces. A login trade (a route that
+  turns a one-time code a signed-in person approved into a token) acts as nobody: name it in `authz-exemptions.mjs`
+  with a `calls` gate on the function that redeems the code.
 - The check proves that a handler can reach `authorize(...)`, not that every path through it does, nor that it
   comes before the mutation. Call it before the mutation and before any `try` (except one whose `catch` always
   rethrows, as in the next rule), on a path every request takes: after `auth.requireUser()` and the lookups that give it the org, never
@@ -326,7 +342,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   runs the cross-site guard itself. A simulated-only POST route of your own (a dev sign-in, a Simulator route you add)
   returns `withPortErrors(request, …)` right after that first line, so the guard refuses what a page on another site
   sends to a developer's machine without a preflight. The check asks this of every mutation under
-  `src/app/api/simulator/` but the catch-all's, whose guard is in SSSB's handler.
+  `src/app/api/simulator/` but the catch-all's, whose guard is in SSSB's handler. A simulated-only stand-in for
+  something a browser posts a form to (an edge gate's password form) opens instead with the 404, then
+  `const refused = refuseCrossSiteAcceptingForms(request)` and `if (refused) return refused` (from
+  `@sssb/kit/server-lib/cross-site`): the same 403 to another site, and a form or multipart body let through; read the
+  body with `request.formData()`, never `request.json()`, which a page can reach with a JSON body labelled a form. The check
+  accepts that guard only right after the 404, so it never reaches a real build; put the route under
+  `src/app/api/simulator/`, where the 404 also exempts it from `authorize(...)`. A simulated build can be hosted, which
+  is why the cross-site rule stays.
 - In a linked git worktree the app's ports are derived per checkout, so parallel sessions never adopt each other's dev
   server; `pnpm exec sssb port`, run from the app, prints its port. An app declares its port slot in its package.json,
   `"sssb": { "port": { "name": "ledger", "default": 3800 } }`, and reads its override from `LEDGER_PORT`; its scripts and
