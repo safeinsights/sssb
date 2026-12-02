@@ -290,6 +290,13 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   carry it (the provider's member list does not say, and one call per member would): decide a grant from the person's own
   session or standing, never from a member list. Seed a person with `emailVerified: false` (`SeedPerson`) to see the
   refusing path in a simulated world.
+- A person's second factor is `user.secondFactor` (`AuthUser`). Read it with `hasSecondFactor(user)` from
+  `@sssb/kit/core/second-factor`, which reads an absent field as no factor and never counts backup codes alone. Setting
+  one up, removing it and renewing backup codes go through a `SecondFactorClient` (`@sssb/kit/ports/second-factor`),
+  which acts only on the signed-in person and asks for a fresh proof before a removal or a renewal. The security page
+  (`src/app/[locale]/(protected)/security/page.tsx`) reads only the session and passes `user.secondFactor` through to
+  the screen, importing nothing else for it, so it needs no `authorize`. SSSB does not require a factor: an app that
+  wants one for everyone, or for a role, checks `hasSecondFactor(user)` in its own layout.
 
 ## UI
 
