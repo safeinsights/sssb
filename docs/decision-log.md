@@ -9769,8 +9769,8 @@ uses to set up, remove and renew their second factor. It is presentation only. I
 real, simulated and static-demo clients, and the pages that mount it, are other slices'.
 
 - **The shape.** `SecurityScreen` (`@sssb/kit/components/auth/security-screen`, the one new `exports` entry) is the
-  overview (authenticator app, text message, backup codes) and moves between five views: setup, confirm, remove, backup
-  codes, and back. Its parts are internal modules beside it: `AuthenticatorSetup` (a QR code of the key's URI, the secret
+  overview (authenticator app, text message, backup codes) and moves between it and four views: setup, confirm, remove
+  and backup codes. Its parts are internal modules beside it: `AuthenticatorSetup` (a QR code of the key's URI, the secret
   in groups of four with a copy button, a six-digit field that takes focus), `BackupCodesPanel`, `ConfirmIdentityStep`,
   and a `CopyButton`. A person is never asked for proof by the screen's own rule: it shows `ConfirmIdentityStep` for
   exactly what a `confirm` outcome's `needs` names (a password, a code with a switch between the app and a backup code)

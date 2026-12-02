@@ -138,7 +138,9 @@ export function SecurityScreen({
     /**
      * Carries an outcome on. `done` and a refusal on the first answer go to `then`; a `confirm` shows the step, whose
      * every answer comes back here: done goes to `then`, another `confirm` is a new step, and a refusal stays on the
-     * step with its reason (the person tries again or cancels).
+     * step with its reason (the person tries again or cancels). A `confirm` asking for anything but a password and a
+     * code, or arriving after the screen was left, is cancelled and never shown (`then.refused('failed')` while the
+     * screen is still here).
      */
     function settle<T>(
         outcome: SecondFactorOutcome<T> | SecondFactorChallenge<T>,
