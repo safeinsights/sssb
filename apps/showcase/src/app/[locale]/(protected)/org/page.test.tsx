@@ -21,6 +21,7 @@ function user(overrides: Partial<AuthUser> = {}): AuthUser {
         id: 'user-dana',
         name: 'Dana Okoye',
         email: 'dana.okoye@example.test',
+        emailVerified: true,
         role: 'member',
         locale: 'en',
         tenantSlug: 'northwind',

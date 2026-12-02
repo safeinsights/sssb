@@ -17,6 +17,7 @@ const STEWARD: AuthUser = {
     id: 'fixture-steward',
     name: 'Ines Steward',
     email: 'ines.steward@example.test',
+    emailVerified: true,
     role: 'member',
     locale: 'es',
     tenantSlug: 'harbor',
