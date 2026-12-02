@@ -22,12 +22,16 @@ no app's number, so this file is where the history lives.
 
 ## Changes
 
-2026-12-02, 840000 → 920000, for the security screen. The demo's second-factor screen, its QR code and the
-sign-in step grew the starter's demo to 837465 bytes, 2535 under the old number (0.3%), which is no room for an app's
-own screen. The number is again room to grow the starter to the size of SSSB's showcase's demo (915114 bytes),
-rounded up. It leaves 82535 bytes (8.9%).
+None yet: this app's own changes go here.
 
 ## How it started (SSSB's history for the starter)
+
+Raised 2026-12-02, 840000 → 920000, for the security screen. The demo's second-factor screen, its QR code and the
+sign-in step grew the starter's demo to 837465 bytes, 2535 under the old number (0.3%), which is no room for an
+app's own screen. The number is again room to grow the starter to the size of SSSB's showcase's demo (915114 bytes),
+rounded up. It leaves 82535 bytes (8.9%). Built with the Mantine pruning taken out (on 2026-12-02, after the release
+review's fixes), the demo is 982538 bytes, and `check:demo-size` exits 1 on it, so the number still sits below the
+unpruned starter; the pruned build was then 837321 bytes.
 
 Raised 2026-11-17, 820000 → 840000, for React 19.3. React's own code grew the starter's demo 29331 bytes, from
 727778 to 757109, and the showcase's by 29332, to 833906. The number above is room to grow the starter to the
