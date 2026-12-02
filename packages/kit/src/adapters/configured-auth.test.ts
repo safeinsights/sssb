@@ -22,6 +22,7 @@ const NOBODY_SPECIAL: ProviderIdentity = {
     id: 'user_shared',
     name: 'Someone From Elsewhere',
     email: 'someone@example.test',
+    emailVerified: true,
     locale: 'en',
     tenantClaim: undefined,
 }
@@ -30,6 +31,7 @@ const PROVIDER_USER: AuthUser = {
     id: 'user_shared',
     name: 'Someone From Elsewhere',
     email: 'someone@example.test',
+    emailVerified: true,
     locale: 'en',
     role: 'member',
     tenantSlug: '',
@@ -64,7 +66,12 @@ function setup(
         current: vi.fn(async () => identity),
         account: vi.fn(async (userId: string): Promise<ProviderAccount | null> =>
             Object.hasOwn(accounts, userId)
-                ? { tenantClaim: accounts[userId], name: `Name ${userId}`, email: `${userId}@example.test` }
+                ? {
+                      tenantClaim: accounts[userId],
+                      name: `Name ${userId}`,
+                      email: `${userId}@example.test`,
+                      emailVerified: true,
+                  }
                 : null,
         ),
     }
@@ -87,6 +94,12 @@ describe('a single tenancy over the provider organizations: only the tenant chan
     it("places the provider's user, with their own org and role, in the configured tenant", async () => {
         const { auth } = setup(settings)
         expect(await auth.getCurrentUser()).toEqual({ ...PROVIDER_USER, tenantSlug: 'harbor' })
+    })
+
+    it("keeps the provider's word on the primary address: the adapter's user, untouched but for the tenant", async () => {
+        const { auth, base } = setup(settings)
+        vi.mocked(base.getCurrentUser).mockResolvedValueOnce({ ...PROVIDER_USER, emailVerified: false })
+        expect(await auth.getCurrentUser()).toMatchObject({ emailVerified: false, tenantSlug: 'harbor' })
     })
 
     it("lists the provider's members, invites through it, and lists and switches the provider's orgs", async () => {
@@ -206,10 +219,25 @@ describe('a fixed org source: everyone in the home org, with the configured role
             restricted: true,
             name: 'Name user_a',
             email: 'user_a@example.test',
+            emailVerified: true,
         })
         expect(await auth.getMember('annex', 'user_a')).toBeNull()
         expect(await auth.getMember('depot', 'user_gone')).toBeNull()
         expect(base.getMember).not.toHaveBeenCalled()
+    })
+
+    it("carries the provider's word on the primary address, verified or not, to the user and to a credential", async () => {
+        const unverified = setup(settings, { ...NOBODY_SPECIAL, emailVerified: false }, { user_a: undefined })
+        expect(await unverified.auth.getCurrentUser()).toMatchObject({ emailVerified: false })
+        vi.mocked(unverified.source.account).mockResolvedValueOnce({
+            tenantClaim: undefined,
+            name: 'A',
+            email: 'a@example.test',
+            emailVerified: false,
+        })
+        expect(await unverified.auth.getMember('depot', 'user_a')).toMatchObject({ emailVerified: false })
+        const verified = setup(settings)
+        expect(await verified.auth.getCurrentUser()).toMatchObject({ emailVerified: true })
     })
 
     it('lists no members and invites no one: membership is implicit', async () => {
