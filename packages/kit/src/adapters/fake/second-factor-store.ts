@@ -27,8 +27,9 @@ import { dataDir } from './data-dir'
  *
  * EVERY WRITER TAKES A PERSON ID, and only `../../server-lib/simulated-second-factor.ts` (with the session's own id) and
  * the fake sign-in (./auth.ts, with the person being signed in) call them: nothing here decides who may act. Each
- * change is one read-check-write through `writeJsonAtomic`, run one at a time in this process (`serialised`), so two
- * requests cannot both consume one code. A simulated world is one dev server, one process: a second process writing
+ * change is one read-check-write through `writeJsonAtomic`, run one at a time in this process (`serialised`, one queue
+ * on `globalThis` for every copy of this module), so two requests cannot both consume one code. The Simulator's
+ * People-tab readout (`currentAuthenticatorCode`) only reads. A simulated world is one dev server, one process: a second process writing
  * the same data directory is outside what this guards. Time is the wall clock (`Date.now()`), never the Simulator's
  * world clock: the codes are an authenticator app's, and the app on a phone does not follow the world clock.
  */
@@ -103,8 +104,9 @@ export function secondFactorStateFor(personId: string): SecondFactorState {
  * Whether signing `personId` in must ask for a second factor, and which factors it can take: the authenticator, and
  * backup codes while any are left. Fail-closed, and wider than `secondFactorStateFor` on purpose: an entry that holds a
  * `secret` of ANY value, or that is not an object at all, is asked, so a broken file can only keep a person out, never
- * let them past the step. Such a person can prove nothing (`checkProof` refuses every code against a secret it cannot
- * read) until the world is reset. `null` when no second factor is asked.
+ * let them past the step. Such a person can prove nothing (`checkProof` refuses every code, backup codes included,
+ * while the secret or the replay floor cannot be read), so `backup` is offered only when both can. `null` when no
+ * second factor is asked.
  */
 export function signInChallengeFor(personId: string): { factors: ('authenticator' | 'backup')[] } | null {
     const raw = rawEntry(readSecondFactorStore(), personId)
@@ -314,8 +316,8 @@ function proofStep(
 /**
  * Takes a code from `personId`, who has an authenticator: an authenticator code above the last step accepted (which
  * then moves up to it), or an unused backup code (which is then spent). Refuses `too-many-attempts` while the person is
- * locked out, without looking at the code; `invalid-code` for a wrong one, which counts towards the lockout; `failed`
- * for a person with no authenticator.
+ * locked out, without looking at the code; `invalid-code` for a wrong one, which counts towards the lockout; `failed`,
+ * uncounted, for a person with no authenticator, or one whose secret or replay floor this store cannot read.
  */
 export function checkProof(personId: string, proof: SecondFactorProof, now: number = Date.now()): Promise<ProofResult> {
     return withEntry(personId, (entry) => proofStep(entry, proof, now))

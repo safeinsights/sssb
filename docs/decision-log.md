@@ -9793,7 +9793,8 @@ and the calls this slice made itself, each with what was rejected.
 - **The wall clock, not the world clock.** Codes and lockouts use `Date.now()`: the codes are an authenticator app's,
   and the app on a phone (or a Playwright spec's `totpCode`) does not follow the Simulator's clock. Rejected:
   `worldNow()`, under which advancing the world clock would make every phone's code wrong.
-- **One change at a time per process.** Every writer is one read-check-write inside `serialised`, a promise queue, then
+- **One change at a time per process.** Every writer is one read-check-write inside `serialised`, a promise queue kept
+  on `globalThis` (so the app's dev sign-in route and the Simulator's catch-all, and every hot reload, share one), then
   `writeJsonAtomic`; two requests cannot both consume one code (tested with four at once, under the lockout's limit). A simulated world is one dev
   server; two processes on one data directory are not guarded. Rejected: a lock file, for a case no simulated world has.
 - **A broken store keeps people out, never lets them in.** Whether sign-in asks for a code is decided by
@@ -9807,8 +9808,9 @@ and the calls this slice made itself, each with what was rejected.
   id; only `code`, `proof.code` and `proof.kind` are read. A test per route sends a body naming another person
   (`personId`, `userId`, `email`) and checks the other person's record is untouched, and each route is 404 when not
   simulated. A refusal is answered with a 4xx as well (422 a wrong code, 429 locked out, 409 anything else) so a log
-  shows it; the client reads the body. Rejected: an `authorize(...)` call, whose `User` rule grants a person with the
-  role `none` nothing under a fixed org source (the plan's reasoning).
+  shows it; the client reads the body. Rejected: an `authorize(...)` call on the `User` subject, which is self-only
+  (`packages/kit/src/core/abilities.ts`, and `abilities-none.test.ts` lets the role `none` update its own): asked
+  whether the caller may update their own, it can only answer yes, so it would check nothing the structure does not.
 - **The simulated client** (`@sssb/kit/adapters/fake/second-factor-client`, its one new `exports` entry) uses `fetch`
   alone, sends `content-type: application/json` on every POST, and reads an answer it does not recognise, a network
   failure or a 5xx as `refused` `failed`. A removal or renewal that the server answers `done` before any proof was asked
@@ -9817,12 +9819,12 @@ and the calls this slice made itself, each with what was rejected.
   `needs-second-factor` with the factors (the authenticator, and `backup` while codes remain), or `refused`, and writes
   a session only on `complete`. A proof for a person with no factor is not looked at.
 - **The bypass is a kit-internal function, not an argument.** The Simulator's "become this person" and a demo preset's
-  viewpoint call `signInAsWorldControl` (`adapters/fake/world-sign-in.ts`), which has no `exports` entry, so no app
-  route can reach it; the session writing both sign-ins share moved to `adapters/fake/session.ts`, internal too.
+  viewpoint call `signInAsWorldControl` (`adapters/fake/world-sign-in.ts`), which has no `exports` entry, so an app
+  route reaches it only by replaying a demo preset (`applyDemoPreset`), which signs in that preset's viewpoint alone; the session writing both sign-ins share moved to `adapters/fake/session.ts`, internal too.
   Rejected: a `skipSecondFactor` flag on the exported `devSignIn`, which any app route could pass.
 - **A route written before the second step refuses by writing no session.** An app whose dev sign-in route still calls
   `devSignIn(personId)` and answers 200 whatever comes back leaves an enrolled person unsigned: the old picker
-  navigates, and the page sends them back to sign-in. The new route answers a non-2xx for anything but `complete`, so
+  navigates, and the person arrives still signed out. The new route answers a non-2xx for anything but `complete`, so
   an old picker against it shows a refusal. Rejected: throwing from `devSignIn` when no proof is given, which makes the
   old route answer 403 but leaves the new route no way to learn the factors without a second function or a sentinel
   argument; the outcome (no session) is the same.
@@ -9841,3 +9843,17 @@ and the calls this slice made itself, each with what was rejected.
   signs the operator in as anyone with no code. `PeopleApp` takes the code from an `authenticatorCode` callback its host
   supplies, so the static demo can supply its own later. Rejected: putting the code in the `summary` poll, which would
   send every enrolled person's code to every Simulator poll whether or not the People tab is open.
+- **A code that cannot be one is a wrong code.** The Simulator's routes give the store an empty code for an empty one or
+  one past 64 characters, so it is refused `invalid-code` after the store's own checks (no factor, locked out) and
+  counts towards the lockout like any wrong code; a body whose code is not a string is a 400. Rejected: a 400 for both,
+  which the client reads as `failed`, not "wrong code"; and a 422 at the route before the store, which told a
+  locked-out person to try again.
+- **One pick at a time.** While a pick's sign-in is in flight the picker's other people are disabled, and a late answer
+  to an earlier pick is dropped: the glue's sign-in may still land, so a second pick could sign in one person while the
+  step asks for another's code.
+- **Accepted, from review.** The lockout does not grow (five guesses every five minutes, about 0.4% a day against one
+  person's codes); anyone at the picker can keep a person locked out, since the counter is the person's and a simulated
+  world has no first factor; and a session written before a person set up a factor outlives it (sessions are stateless
+  and last seven days). Each is a simulated world's, whose operator can already sign in as anyone, so none is worth
+  its machinery here; the real identity provider enforces its own. A world reset racing a store write is
+  safeinsights/sssb#415.

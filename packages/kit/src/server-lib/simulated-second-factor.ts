@@ -23,10 +23,10 @@ import type { SecondFactorProof } from '../ports/second-factor'
  *   (or a refusal when the change cannot start); with `{ proof: { code, kind? } }`, the change, once the code is taken.
  *
  * EACH ROUTE ACTS ON THE SIGNED-IN PERSON AND NOBODY ELSE: the person is `auth.requireUser()`'s (401 signed out), and
- * nothing in the body or the query names an account; only `code`, `proof.code` and `proof.kind` are read. That is the
- * structural self-only guarantee the profile route has, rather than `authorize(...)`, whose `User` rule grants a person
- * with the role `none` nothing under a fixed org source. The catch-all puts every route here behind the simulated-mode
- * 404 and the cross-site guard. An outcome is the port's (`SecondFactorOutcome`) without its functions: the client
+ * nothing in the body or the query names an account; only `code`, `proof.code` and `proof.kind` are read. That is a
+ * structural self-only guarantee, as the profile route's is, rather than `authorize(...)`: the `User` subject is
+ * self-only (`../core/abilities.ts`), so asking whether the caller may update their own could only answer yes. The
+ * catch-all puts every route here behind the simulated-mode 404 and the cross-site guard. An outcome is the port's (`SecondFactorOutcome`) without its functions: the client
  * puts them back. A refusal answers with a 4xx status as well, so a log shows it.
  */
 

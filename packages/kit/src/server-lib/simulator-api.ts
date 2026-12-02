@@ -58,8 +58,8 @@ import { dispatchWebhook } from './webhook-dispatch'
 /**
  * The Simulator panel's server side, as one handler an app mounts at `src/app/api/simulator/[...path]/route.ts`
  * (`@sssb/kit/components/simulator/simulator-host` is the client that calls it). It serves the tabs a new app uses
- * first: People (`summary`, `viewpoint`, and `second-factor/code`, a person's current authenticator code), Mail (`mail`, `mail/clear`, `mail/seen`) and Jobs with the world clock
- * (`jobs`, `jobs/run-pending`, `schedules`, `clock`, `schedules/run-due`); and Snapshots, the world's knobs: a reset
+ * first: People (`summary`, `viewpoint`, and `second-factor/code`, a person's current authenticator code), Mail
+ * (`mail`, `mail/clear`, `mail/seen`) and Jobs with the world clock (`jobs`, `jobs/run-pending`, `schedules`, `clock`, `schedules/run-due`); and Snapshots, the world's knobs: a reset
  * (`reset`), named snapshots (`snapshots`, `snapshots/restore`, `snapshots/delete`), the feature flags (`flags`), the
  * access-gate agreements (`agreements`, `agreements/bump`) and the app's demo presets (`presets`), which with a reset
  * and a restore are also how a tour starts its world; and the subsystems' tabs, which watch what the world did:

@@ -126,6 +126,24 @@ describe('simulatedSecondFactorClient', () => {
         expect(await first.confirm({ code: '111111' })).toEqual({ status: 'done', value: { backupCodes: ['n1'] } })
     })
 
+    test('one confirm continuation can be called again after a refusal, and posts each time until it is done', async () => {
+        let tries = 0
+        const sent = stubFetch((request) => {
+            if (!(request.body as { proof?: unknown }).proof) return json({ status: 'confirm', needs: ['code'] })
+            tries += 1
+            if (tries < 3) return json({ status: 'refused', reason: 'invalid-code' }, 422)
+            if (tries === 3) return json({ status: 'refused', reason: 'too-many-attempts' }, 429)
+            return json({ status: 'done' })
+        })
+        const first = await simulatedSecondFactorClient().removeAuthenticator()
+        if (first.status !== 'confirm') throw new Error('expected a confirm')
+        expect(await first.confirm({ code: '000000' })).toEqual({ status: 'refused', reason: 'invalid-code' })
+        expect(await first.confirm({ code: '000001' })).toEqual({ status: 'refused', reason: 'invalid-code' })
+        expect(await first.confirm({ code: '000002' })).toEqual({ status: 'refused', reason: 'too-many-attempts' })
+        expect(await first.confirm({ code: '123456' })).toEqual({ status: 'done', value: undefined })
+        expect(sent.filter((request) => (request.body as { proof?: unknown }).proof)).toHaveLength(4)
+    })
+
     test('never reports a sensitive change done before a proof was asked for', async () => {
         stubFetch(() => json({ status: 'done', value: { backupCodes: ['x'] } }))
         const client = simulatedSecondFactorClient()

@@ -83,7 +83,7 @@ function AuthenticatorCode({
  *  label plus an "invited" badge; they're still selectable (as a viewpoint, not a sign-in).
  *
  *  A person with an authenticator app shows the code it would give now, from `authenticatorCode`, which the host
- *  supplies (the server host asks the Simulator's `second-factor/code`; the static demo, its world), so the sign-in's
+ *  supplies (the server host asks the Simulator's `second-factor/code`; the static demo's host supplies none yet), so the sign-in's
  *  second step can be walked without a phone. Without it, no code is shown. Pass a stable function (`useCallback`):
  *  a new one asks again at once. */
 export function PeopleApp({

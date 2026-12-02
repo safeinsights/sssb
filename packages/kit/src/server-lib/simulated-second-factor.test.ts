@@ -232,6 +232,30 @@ describe('removing and renewing', () => {
         expect(await checkProof('fixture-hand', { code: hand.backupCodes[0]! })).toEqual({ ok: true })
     })
 
+    test('retries through one continuation count each wrong code: the client sees the lockout, then a right code is refused', async () => {
+        await signInAs('fixture-lead')
+        const { backupCodes } = await enrolThroughRoutes()
+        const { simulatedSecondFactorClient } = await import('../adapters/fake/second-factor-client')
+        vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) =>
+            call(url.replace('/api/simulator/', ''), init.body ? JSON.parse(init.body as string) : undefined),
+        )
+        try {
+            const first = await simulatedSecondFactorClient().regenerateBackupCodes()
+            if (first.status !== 'confirm') throw new Error('expected a confirm')
+            for (let i = 0; i < 5; i++) {
+                expect(await first.confirm({ code: '000000' })).toEqual({ status: 'refused', reason: 'invalid-code' })
+            }
+            // Normalised as the security screen hands it over: a right backup code, refused while locked out.
+            const typed = backupCodes[0]!
+            expect(await first.confirm({ code: typed, kind: 'backup' })).toEqual({
+                status: 'refused',
+                reason: 'too-many-attempts',
+            })
+        } finally {
+            vi.unstubAllGlobals()
+        }
+    })
+
     test('a person with nothing set up is refused at once, never asked for a code', async () => {
         await signInAs('fixture-lead')
         for (const route of ['second-factor/remove', 'second-factor/backup-codes']) {

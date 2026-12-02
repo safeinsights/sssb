@@ -57,7 +57,8 @@ function challengeFactors(outcome: unknown): Factors | null {
  * and the picker shows the second step (`SecondFactorStep`) for that person, as the real form does after a password.
  * Its code goes to `onVerify(personId, kind, code)`: `true` keeps the step's spinner while the page navigates, `false`
  * (or a rejection) says the code did not work, and `'too-many-attempts'` returns to the list and says the person must
- * wait. The step's back button returns to the list. Without `onVerify`, a challenge is a refused sign-in.
+ * wait. The step's back button returns to the list. Without `onVerify`, a challenge is a refused sign-in. One person
+ * is picked at a time: while a pick is in flight the other people cannot be picked, since its sign-in may still land.
  */
 export function PeoplePicker({
     people,
