@@ -524,20 +524,21 @@ exception cannot quietly widen, and cannot outlive the file it names; one that o
 stopped using the raw client) is still yours to delete. Every other module stays banned. ESLint reads the
 file when it loads its config, so restart your editor's ESLint server after you edit it.
 
-**`sssb/no-raw-request-origin` takes an entry for a module that is not a route handler.** The rule sends every read of
-the visitor's origin or address through `publicOrigin(request)` and `clientAddress(request)`
-(`@sssb/kit/adapters/edge-headers`), because the request's own `Host` and `url` name the server's bind address behind
-`SssbApp`. Some code has a different need: an app's dev-only proxy that reads `Host` under `pnpm dev` to send
-`<name>.localhost` page hosts to a simulated route. `publicOrigin` cannot stand in there, since it answers with the
-app's own origin. Name that module, one file under `src`, under `'sssb/no-raw-request-origin'` with a reason. The
-entry takes the whole rule off for that file (the `Host` read and a URL built on `request.url` alike), so the file
-should build no URL a visitor follows. Entries follow the same rules as above, with one more: **a route handler is
-refused**, any file named `route.*` in your app's route tree, whatever its extension, and the config load fails naming it. A handler is where
-a host reaches a stored link or a decision, which the rule is there to stop, so use `publicOrigin` and `clientAddress`
-in it; read a header in a helper only when that helper is itself a named entry. `sssb check-fences` lints the named
-file and a sibling beside it, so an entry that exempts more than its file, or that a later block of yours leaves
-reporting anyway, is reported. A listed module that reads `getDb()` stays banned by the other rule: an entry under one
-rule exempts nothing from the other.
+**`sssb/no-raw-request-origin` takes an entry for the app's proxy.** The rule sends every read of the visitor's origin
+or address through `publicOrigin(request)` and `clientAddress(request)` (`@sssb/kit/adapters/edge-headers`), because
+the request's own `Host` and `url` name the server's bind address behind `SssbApp`. One module has a different need:
+an app's dev-only proxy that reads `Host` under `pnpm dev` to send `<name>.localhost` page hosts to a simulated route.
+`publicOrigin` cannot stand in there, since it answers with the app's own origin. Name it, `proxy.ts` or `middleware.ts` (any
+of the usual extensions) at the root of your app's `src`, under `'sssb/no-raw-request-origin'` with a reason. The entry takes the whole rule off for that
+file (the `Host` read and a URL built on `request.url` alike), so the file should build no URL a visitor follows.
+Entries follow the same rules as above, and more: the config load refuses any other file, and says so. A route
+handler (any file named `route.*`) is where a host reaches a stored link or a decision, which the rule is there to
+stop; a helper a handler imports would carry the raw read into it. So use `publicOrigin` and `clientAddress` there,
+and keep the raw read in the proxy, which nothing imports. An empty or `.` segment in the path is refused
+for either rule, since the file system and ESLint's matcher read it as the path without it. `sssb check-fences`
+lints the named file and a sibling beside it, so an entry that exempts more than its file, or that a later block of
+yours leaves reporting anyway, is reported. A listed module that reads `getDb()` stays banned by the other rule: an
+entry under one rule exempts nothing from the other.
 
 **A vendor SDK your app owns an adapter for** (`docs/recipes/app-owned-adapter.md`) is added to the vendor ban by
 your app, not by editing SSSB's list: name it in your app's `package.json`, `"sssb": { "vendors": ["stripe",

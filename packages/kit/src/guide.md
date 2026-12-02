@@ -54,8 +54,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   writes. `sssb/no-raw-request-origin` flags a direct read. The one module that truly must read the raw `Host` (an app's
   dev proxy, say, sending `<name>.localhost` page hosts to a simulated route, which builds no URL a visitor follows) is
   a named entry, with its reason, under `'sssb/no-raw-request-origin'` in the app's `lint-exceptions.mjs`, as for the
-  raw database handle. The entry names one existing file under `src`, never a glob, a directory or a route handler
-  (`src/app/**/route.*`): a handler uses `publicOrigin` and `clientAddress`, and the config load refuses its entry.
+  raw database handle. Only the proxy may be named here (`src/proxy.*`, or `src/middleware.*`), as one existing file,
+  never a glob or a directory: a route handler, or a helper one could import, uses `publicOrigin` and `clientAddress`,
+  and the config load refuses its entry.
 - Declare which of SSSB's optional ports the app uses in `config/params.ts`'s `ports` (`llm`, `email`, `inboundEmail`,
   `jobs`, `storage`). A port the app does not use is `none`, never configured with placeholder values.
 - A job handler never reads the seed (`@sssb/app-config/seed`), which a deployment does not have: it finds people with
