@@ -155,6 +155,7 @@ export function SimulatorPanel({
     viewpoint,
     signedIn,
     onSelect,
+    authenticatorCode,
     onRefresh,
     onExpandedChange,
     onTabChange,
@@ -176,6 +177,8 @@ export function SimulatorPanel({
     viewpoint: string | null
     signedIn: boolean
     onSelect: (key: string) => void
+    /** The current code of a person's authenticator app, for the People tab's readout (`PeopleApp`); stable. */
+    authenticatorCode?: ((key: string) => Promise<string | null>) | undefined
     onRefresh?: () => void
     onExpandedChange?: (expanded: boolean) => void
     /** Emits a core id OR an extra-tab id (a plain string) — the host narrows it if it cares. */
@@ -637,7 +640,12 @@ export function SimulatorPanel({
                         <Text size="xs" c="gray.5" mb="sm">
                             {signedIn ? t('peopleHint') : t('signedOutHint')}
                         </Text>
-                        <PeopleApp people={people} viewpoint={viewpoint} onSelect={onSelect} />
+                        <PeopleApp
+                            people={people}
+                            viewpoint={viewpoint}
+                            onSelect={onSelect}
+                            authenticatorCode={authenticatorCode}
+                        />
                     </>
                 ) : null}
                 {showing('mail') && mail ? (
