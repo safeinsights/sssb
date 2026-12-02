@@ -43,7 +43,8 @@ import { WEBHOOK_SIGNATURE_HEADER } from '../core/webhook-signing'
 import { listInboundForWorld } from '../db/inbound-email'
 import { runDueRetries } from '../db/jobs'
 import { listOrgsForWorld } from '../db/org-lookup'
-import { notifyRetryEnd } from './scheduled-tick'
+import { runPersonalDataTick } from './personal-data-tick'
+import { notifyRetryEnd, tickPersonalDataDeps } from './scheduled-tick'
 import { listSchedulesForWorld, runDueSchedules } from '../db/schedules'
 import { listDeliveriesForWorld, listEndpointsForWorld, runDueDeliveries } from '../db/webhooks'
 import { inboundHandlers } from '../inbound-email/handlers'
@@ -411,15 +412,28 @@ async function schedules(): Promise<Response> {
 }
 
 /**
- * Due schedules, due job retries and due webhook deliveries, run at the world's "now": what moving the clock past a
- * schedule's next run, or past a retry's backoff, makes happen at once.
+ * Due schedules, due job retries and due webhook deliveries, then the due erasures and copies and the replay after a
+ * restore, run at the world's "now": what moving the clock past a schedule's next run, a retry's backoff or an
+ * erasure's hold makes happen at once.
  */
 async function runDueAtWorldNow() {
     const now = worldNow()
     const { spawned, failed } = await runDueSchedules(db, jobs, now)
     const retries = await runDueRetries(db, jobs, now, undefined, notifyRetryEnd)
     const deliveries = await runDueDeliveries(db, now, dispatchWebhook)
-    return { spawned, failed, retries, deliveries }
+    // Due erasures, the replay after a restore, then due copies, through the one function the scheduled tick runs, so a
+    // simulated world keeps the tick's order (safeinsights/sssb#388): moving the clock past a hold is what lets a demo show
+    // a person erased (safeinsights/sssb#101).
+    const personal = await runPersonalDataTick(db, now, tickPersonalDataDeps())
+    return {
+        spawned,
+        failed,
+        retries,
+        deliveries,
+        personalData: personal.erasures,
+        erasureReplay: personal.erasureReplay,
+        personalDataExports: personal.exports,
+    }
 }
 
 /** POST `clock` `{ action: 'advance', deltaMs }` or `{ action: 'reset' }`, then runs what is due. */

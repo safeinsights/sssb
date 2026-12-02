@@ -2,7 +2,8 @@
  * The FRAMEWORK's reserved i18n namespaces — the top-level keys of the framework catalog
  * (`./messages/*.json`) that the framework owns: shell chrome, auth, profile, org, events, errors,
  * banner, simulator, invite acceptance, email templates, the job-status timeline, and the layered
- * subsystems (agreements, messages/sms, notifications, webhooks). The app's namespaces register through
+ * subsystems (agreements, messages/sms, notifications, webhooks), and a person's copy of their data (`personalData`:
+ * its README and the framework's sections; an app's own sections are labelled in its `personalDataSections`). The app's namespaces register through
  * the seam (src/app-config/messages.ts APP_NAMESPACES) and live in the host's `messages/*.json`.
  *
  * FRAMEWORK and APP namespaces are DISJOINT and together partition the merged catalog — enforced by
@@ -29,4 +30,8 @@ export const FRAMEWORK_NAMESPACES = [
     'notifications',
     'webhooks',
     'jobTimeline',
+    'personalData',
+    'yourData',
+    'personalDataRequests',
+    'heldNotice',
 ] as const

@@ -286,3 +286,49 @@ slug (one policy per command; the `SELECT` policy is `USING (true)`), enabled bu
 forced, so the owner's seeding path is unchanged. The coverage check's exemption entry declares those three writes,
 and the check proves them tenant-scoped from the catalog. Who may write which team of their own tenant stays an
 authorization decision, as the body says of teams. `docs/decision-log.md` (2026-11-27) records the alternatives.
+
+## Addendum — 2026-12-01: one privileged door, for erasing a person
+
+Erasing a person (safeinsights/sssb#101) keeps the records and cuts the person out of them, and three of the tables
+that name a person refuse `app_user` the write on purpose: `audit_events` and `agreement_acceptances` take no UPDATE,
+`notifications` no DELETE. Migration 0023 adds `sssb_erase_person(p_user_id, p_emails, p_pseudonym, p_unlinked)`, a
+`SECURITY DEFINER` function owned by the role that ran the migrations, and the one way `app_user` changes those rows.
+An app's own append-only tables get the same kind of function from `createPersonEraser`
+(`@sssb/kit/db/person-eraser`), `sssb_erase_from_<table>`, under the same rules.
+
+**Why a definer function.** Granting `app_user` UPDATE or DELETE would let any route rewrite the trail, and running
+the erasure on the owner's own connection would hand the whole erasure path the owner's DDL rights. The function holds
+the privilege for exactly the statements it contains.
+
+**What bounds it.**
+
+- EXECUTE is revoked from PUBLIC and granted to `app_user` alone, and the function refuses to run with no tenant set.
+- `search_path` is pinned to `pg_catalog, pg_temp`, and every table and function it names is schema-qualified, so
+  nothing a caller creates can stand in for one.
+- It raises unless `app.current_tenant` is set, and every statement filters `tenant_id` by that setting explicitly as
+  well as through the policies. The explicit filter is what confines it where the owner is a superuser (pglite's, a
+  local Postgres's, CI's default pass), which skips even FORCED row-level security. Where the owner is not a superuser
+  (Aurora's master user, the contract suite's owner pass), FORCE applies to the function too.
+- It runs only for an erase request of the tenant, in `running` or `settling`, that names this person, every address
+  passed and both replacements. The replacements are `erased:<uuid>`, differ, and are each unique in the tenant. It
+  refuses an id that is empty, is itself a replacement (so a pseudonym already written cannot be swapped for another,
+  which would cut the evidence off from the replay log), or holds a `:` (a machine actor's id), and an address that
+  does not look like one.
+- Every comparison is equality: the id exactly, an address ignoring case. A JSON string value is replaced only when it
+  equals a target, never when it contains one, and a key never.
+- It is idempotent: what it writes no longer matches, so a second call changes nothing.
+
+**What it does not bound.** `app_user` holds INSERT and UPDATE on `personal_data_requests`, so server code that sets
+out to can open a request for any colon-free value of its tenant, run the eraser, and then rewrite the request. The
+binding guards against a misdirected call (the wrong tenant, a held or paused request, another person's tokens, no
+request at all) and makes the legitimate path leave a record; it is not a wall against the application itself, any
+more than the append-only grants are against `app_user` inserting a false audit row. Deciding who may be erased is
+authorization, the request service's and its routes', as every other write is. What such a call can do is bounded by
+the list above: in one tenant, it replaces exact occurrences of one value with fresh `erased:<uuid>` tokens and deletes
+that value's own notifications and preferences.
+
+The proofs (`packages/kit/src/db/personal-data-proofs.ts`, and `@sssb/kit/db/person-eraser-proofs` for an app's)
+run in the isolation suite on pglite, on real Postgres through both drivers and in the non-superuser owner pass. They
+read each function's definition from the catalog, prove every refusal, seed the same person in both proof tenants and
+erase in one, and prove `app_user` is still refused a direct UPDATE or DELETE of every append-only table the function
+writes. `docs/decision-log.md` (2026-12-01) records the alternatives.

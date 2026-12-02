@@ -44,8 +44,15 @@ export declare function failClosedEnvironmentProblems(env: Record<string, unknow
 
 /**
  * Problems with Secrets Manager and managed-policy grants: every Secrets Manager grant names only the
- * cluster's own secret, no role, user or group attaches an AWS-managed policy the check cannot read, and no
- * `AWS::IAM::*` resource is of a type the check does not read. Grants are read from `AWS::IAM::Policy`,
+ * cluster's own secret, or reads (`GetSecretValue`, `DescribeSecret` and nothing else) the erasure log's key (the
+ * owner's decision of 2026-12-01), no role, user or group attaches an AWS-managed policy the check cannot read, and no
+ * `AWS::IAM::*` resource is of a type the check does not read. The erasure log's key is the secret the SERVER's
+ * `ERASURE_LOG_KEY_SECRET_ARN` names by `Ref`, generated in the stack (`GenerateSecretString`, no `SecretString`); the
+ * server is the one Lambda function whose environment names that variable and sets `SSSB_EDGE` (as `SssbApp` builds it,
+ * under any construct id; a function that names the variable without it is never the server), running as a role of the
+ * stack that no other function, and no resource of a type that may run code, names. A grant on the key counts only in an `AWS::IAM::Policy` attached to
+ * that role alone (no other role, user or group) or in that role's inline policies: the Migrator's, or another function's
+ * variable naming another secret, is a problem, and so is every grant on the key when any of that does not hold. Grants are read from `AWS::IAM::Policy`,
  * `ManagedPolicy`, `RolePolicy`, `UserPolicy` and `GroupPolicy`, and from a `Role`'s, `User`'s or `Group`'s inline
  * `Policies`; the IAM types that grant nothing (an instance profile, an identity provider, a service-linked role,
  * an access key, a certificate, an MFA device, a user-to-group addition) pass. A `*` or `?` in a granted resource

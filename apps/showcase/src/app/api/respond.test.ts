@@ -1,7 +1,7 @@
 // @vitest-environment node
 // happy-dom (the default here) drops the forbidden `sec-*` request headers the guard reads.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DatabaseUnavailableError, LlmUnavailableError } from '@sssb/kit/ports/errors'
+import { DatabaseUnavailableError, LlmUnavailableError, PreconditionFailedError } from '@sssb/kit/ports/errors'
 import { withPortErrors } from './respond'
 
 afterEach(() => void vi.restoreAllMocks())
@@ -78,5 +78,13 @@ describe('withPortErrors', () => {
         expect(response.headers.get('retry-after')).toBe('7')
         expect(await response.json()).toEqual({ error: 'llm-unavailable', reason: 'rate-limited' })
         expect(warn).toHaveBeenCalledWith('llm unavailable (rate-limited): llm rate-limited (HTTP 429)')
+    })
+
+    it('answers a request found in another state than it needs with a 409, and no detail of it', async () => {
+        const response = await withPortErrors(request('POST', { 'content-type': 'application/json' }), () =>
+            Promise.reject(new PreconditionFailedError('the request is running, so it cannot be cancelled')),
+        )
+        expect(response.status).toBe(409)
+        expect(await response.json()).toEqual({ error: 'conflict' })
     })
 })

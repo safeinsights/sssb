@@ -1,5 +1,58 @@
 # @sssb/create
 
+## 0.15.0
+
+### Patch Changes
+
+- 0037343: ### The starter's profile page, and its personal-data routes
+
+    **Kind.** scaffold
+
+    **Action.** optional
+
+    **What changed.** A generated app has a profile page (`/<locale>/profile`, linked from the user menu) with a "Your data"
+    card, and the routes behind it under `src/app/api/personal-data/`: the person's own view, asking for a copy, downloading
+    it, asking to be erased with their address typed in full, and cancelling an erasure they started. `respond.ts` answers a
+    request found in another state than it needs (`PreconditionFailedError`) with 409, and gains `requireUuidParam`.
+
+    **To adopt.** An app generated before this release copies `src/app/api/personal-data/`, the profile page under
+    `src/app/[locale]/(protected)/profile/`, `src/components/profile-screen.tsx` and the two additions to
+    `src/app/api/respond.ts` from SSSB's repository at your release, and links the page from its user menu (`onProfile`, or
+    `profileHref` on `RealUserMenu`). The copy's ready email links to that page, and needs `PUBLIC_ORIGIN` set on the server to
+    carry a link.
+
+    **Now deletable.** A hand-written profile page that only offered erasure or a copy of a person's data.
+
+- 6ae3252: ### The starter labels the sections of a person's copy
+
+    **Kind.** scaffold
+
+    **Action.** optional
+
+    **What changed.** A generated app's catalogs have a `personalDataSections` namespace with the title and description of
+    its Items section, which a person's copy of their data shows.
+
+    **To adopt.** An app generated before this release adds the namespace for its own sections (the seam changeset says
+    how).
+
+- 4530aa2: ### The starter's personal-data inventory
+
+    **Kind.** scaffold
+
+    **Action.** optional
+
+    **What changed.** A generated app now has `src/app-config/personal-data.ts`, the inventory the new required seam module
+    asks for: a person may erase themselves after a 14-day hold (with no notices, as the app has no operator screen), and may ask for a copy of their
+    data; Items' creator becomes an unlinked token. `sssb remove-items` empties its `tables` with the Items slice.
+
+    **To adopt.** An app generated before this release writes the module itself (the seam changeset says how). To start
+    from the starter's, copy `src/app-config/personal-data.ts` from SSSB's repository at your release and classify your
+    own tables in it.
+
+## 0.14.0
+
+No changes in this release.
+
 ## 0.13.0
 
 ### Minor Changes

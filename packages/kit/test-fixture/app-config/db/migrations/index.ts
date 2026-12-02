@@ -3,6 +3,7 @@ import * as m1001 from './1001_dockets'
 import * as m1002 from './1002_dockets_due_on'
 import * as m1003 from './1003_dockets_last_touched_at'
 import * as m1004 from './1004_fixture_docket_clerk'
+import * as m1005 from './1005_docket_stamps'
 
 /**
  * The APP's migrations (the seam side of @sssb/kit/db/migrations, ADR-0012). Numbering convention: framework
@@ -19,6 +20,7 @@ export const appMigrations: Record<string, Migration> = {
     '1002_dockets_due_on': m1002,
     '1003_dockets_last_touched_at': m1003,
     '1004_fixture_docket_clerk': m1004,
+    '1005_docket_stamps': m1005,
 }
 
 /**

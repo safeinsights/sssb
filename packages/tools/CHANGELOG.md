@@ -1,5 +1,144 @@
 # @sssb/tools
 
+## 0.15.0
+
+### Minor Changes
+
+- d219103: ### The deployment check accepts the erasure log's key only on the server's own role
+
+    **Kind.** seam
+
+    **Action.** required
+
+    **What changed.** `@sssb/tools`' deployment check (`secretGrantProblems`, run by `sssb ci synth`) accepts a read of the
+    erasure log's key only for the secret the server function's `ERASURE_LOG_KEY_SECRET_ARN` names, only in a policy attached
+    to the server's own role alone (or that role's inline policy), and only when that secret is created in the stack with a
+    generated value. The server is the one Lambda function whose environment names `ERASURE_LOG_KEY_SECRET_ARN` and sets
+    `SSSB_EDGE`, as `SssbApp` builds it under any construct id; a function that names the variable without `SSSB_EDGE` is
+    never taken for it. Its role must be one no other function runs as, and that no resource of a type that may run code
+    names anywhere in its properties: every type is read but a few known to run none (bucket, topic, queue and secret
+    policies, a KMS key, an alarm, a dashboard, a log group, the IAM policies). A grant to the Migrator or another function,
+    a secret named by another function's variable, an imported secret, or any Secrets Manager resource policy on the key
+    now fails it, and when no single server can be told apart a second problem says why. Some shapes still pass it (a
+    trust policy letting another role assume the server's, a rotation of the key, a dynamic reference to it, `Fn::If` or a
+    nested stack carrying its ARN): safeinsights/sssb#406.
+
+    **To adopt.** Nothing on `SssbApp`. A stack of your own that keeps the key fails the check if it grants it elsewhere, if its server
+    function does not set `SSSB_EDGE` beside `ERASURE_LOG_KEY_SECRET_ARN`, or if any resource of a type that may run code
+    (a CodeBuild project, a state machine, a schedule's target, a type the check does not know) names the server's role:
+    grant the read on the server's role alone, and give anything else a role of its own.
+
+- c646159: ### An erasure log in storage, its key, and the replay after a backup restore
+
+    **Kind.** operator
+
+    **Action.** required
+
+    **What changed.** Every finished erasure now writes an entry to storage at
+    `personal-data-log/<tenant id>/<request id>.json`, holding keyed hashes of the person's id and addresses (under the new
+    secret `ERASURE_LOG_KEY`), the evidence pseudonym and the day, and nothing in the clear. The scheduled tick reads the log
+    and erases again anyone a database restore brought back, under the same pseudonym (its answer gains `erasureReplay`).
+    `findErasedPseudonyms` (`@sssb/kit/server-lib/personal-data`) finds the pseudonym of a disputed agreement acceptance
+    from the address a person gives. A real deployment that uses storage now requires the key; `SssbApp` creates it in
+    Secrets Manager and gives the server its ARN, `ERASURE_LOG_KEY_SECRET_ARN`, and `@sssb/tools`' deployment check
+    (`secretGrantProblems`) now allows the server's read on that one secret beside the cluster's own, and nothing more.
+
+    **To adopt.** On `SssbApp`, deploy the stack (`cdk deploy`) before the new server code: it creates the secret and sets
+    the variable. Elsewhere, set `ERASURE_LOG_KEY` on the server to a random string of at least 32 characters, from a
+    secret store, and keep it: an erasure logged under a lost or rotated key is never replayed after a restore. Every process that boots the real
+    registry with storage needs the key, or the ARN and the right to read it: the server, and a CodeBuild job runner too;
+    `@sssb/tools`' deployment check accepts the read on the server's role alone, so a stack whose runner is given the key
+    fails it until safeinsights/sssb#405 is settled.
+    With `params.ports.storage` `none`, nothing is required and no log is kept. Then work through the cutover rows
+    `erasure-log-key` and `erasure-restore-drill`, and say in your privacy notice how long database backups are kept.
+
+- 6ae3252: ### A copy of a person's data
+
+    **Kind.** seam
+
+    **Action.** required
+
+    **What changed.** A person can be given a copy of their data. `requestExport` and `downloadExport` join
+    `@sssb/kit/server-lib/personal-data`; the scheduled tick builds the copy (a zip of JSON sections, the app hook's files
+    and a README), stores it, tells the person by a new notification, `personal-data.export-ready`, and deletes it after
+    seven days. A copy is made only where the app uses storage: under storage `none`, `requestExport` refuses and
+    `sssb doctor` (`@sssb/tools`) reports that export is unavailable. Every entry in an app's personal-data inventory says
+    what it exports: `export` is required, with no `null`. The conformance suite's `personal-data` check builds each seed person's
+    copy and fails one that misses a row that names them, holds a row that does not, or holds another seed person's id or
+    address outside the rows that name them. A new ability action, `download`, admits only the person whose copy it is,
+    never an operator.
+
+    **To adopt.** Give every entry of `src/app-config/personal-data.ts` an `export` with a section and an explicit column
+    list, never a secret:
+
+    ```ts
+    export: { section: 'items', columns: ['id', 'org_id', 'title', 'created_at'] },
+    ```
+
+    and give each section a title and a description in both catalogs, under your app's own namespace
+    `personalDataSections`:
+
+    ```json
+    "personalDataSections": { "items": { "title": "Items", "description": "The items you created." } }
+    ```
+
+    adding `personalDataSections` to your app's namespace list. Name no two sections alike but for case, and none like one
+    of the framework's (`notifications`, `activity` and the rest) but for case. If your `export` hook returns sections or
+    files, hold them to the same rule; its file paths are relative, each once, ignoring case. Read the guide's "Personal data" section for the routes.
+
+    **Now deletable.** A hand-written script that gathers a person's rows into a file for a data-access request.
+
+### Patch Changes
+
+- 0037343: ### The starter's profile page, and its personal-data routes
+
+    **Kind.** scaffold
+
+    **Action.** optional
+
+    **What changed.** A generated app has a profile page (`/<locale>/profile`, linked from the user menu) with a "Your data"
+    card, and the routes behind it under `src/app/api/personal-data/`: the person's own view, asking for a copy, downloading
+    it, asking to be erased with their address typed in full, and cancelling an erasure they started. `respond.ts` answers a
+    request found in another state than it needs (`PreconditionFailedError`) with 409, and gains `requireUuidParam`.
+
+    **To adopt.** An app generated before this release copies `src/app/api/personal-data/`, the profile page under
+    `src/app/[locale]/(protected)/profile/`, `src/components/profile-screen.tsx` and the two additions to
+    `src/app/api/respond.ts` from SSSB's repository at your release, and links the page from its user menu (`onProfile`, or
+    `profileHref` on `RealUserMenu`). The copy's ready email links to that page, and needs `PUBLIC_ORIGIN` set on the server to
+    carry a link.
+
+    **Now deletable.** A hand-written profile page that only offered erasure or a copy of a person's data.
+
+- 6ae3252: ### The starter labels the sections of a person's copy
+
+    **Kind.** scaffold
+
+    **Action.** optional
+
+    **What changed.** A generated app's catalogs have a `personalDataSections` namespace with the title and description of
+    its Items section, which a person's copy of their data shows.
+
+    **To adopt.** An app generated before this release adds the namespace for its own sections (the seam changeset says
+    how).
+
+- 4530aa2: ### The starter's personal-data inventory
+
+    **Kind.** scaffold
+
+    **Action.** optional
+
+    **What changed.** A generated app now has `src/app-config/personal-data.ts`, the inventory the new required seam module
+    asks for: a person may erase themselves after a 14-day hold (with no notices, as the app has no operator screen), and may ask for a copy of their
+    data; Items' creator becomes an unlinked token. `sssb remove-items` empties its `tables` with the Items slice.
+
+    **To adopt.** An app generated before this release writes the module itself (the seam changeset says how). To start
+    from the starter's, copy `src/app-config/personal-data.ts` from SSSB's repository at your release and classify your
+    own tables in it.
+
+## 0.14.0
+
+No changes in this release.
+
 ## 0.13.0
 
 No changes in this release.

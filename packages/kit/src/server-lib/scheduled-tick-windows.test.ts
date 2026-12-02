@@ -51,6 +51,21 @@ vi.mock('../db/webhooks', async (importOriginal) => ({
         return { delivered: 0, failed: 0, dead: 0, deferred: 0, stoppedBy: null }
     },
 }))
+// The personal-data work, after the deliveries: each of its three parts records the deadline it is handed.
+vi.mock('./personal-data-tick', () => ({
+    runPersonalDataTick: async (
+        _db: unknown,
+        _now: unknown,
+        _deps: unknown,
+        budgets: { erasures: DrainBudget; replay: DrainBudget; exports: DrainBudget },
+    ) => {
+        seen.deadlines['erasures'] = budgets.erasures.deadline
+        seen.deadlines['replay'] = budgets.replay.deadline
+        seen.deadlines['exports'] = budgets.exports.deadline
+        const none = { ran: 0, failed: 0, deferred: 0, stoppedBy: null }
+        return { erasures: none, erasureReplay: null, exports: none }
+    },
+}))
 
 const tmp = makeTestTmpDir('app-scheduled-tick-windows-')
 beforeAll(() => {
@@ -83,6 +98,12 @@ async function freshTick(): Promise<void> {
 const SERVER_LIMIT_MS = 30_000
 const DELIVERY_TAIL_MS = 14_000 // the POST's 10 seconds, and its claim, record and audit transactions
 const START_TAIL_MS = 12_000 // a spawn's or a retry's transactions, the runner's start call, a failed retry's notification
+/**
+ * The personal-data work's windows (safeinsights/sssb#101, #388), counted from the request's start whatever the wake
+ * took: what follows their starts is bounded from the start too (an erasure's run starts no step after 19 seconds, an
+ * export's copy ends by 27), so it fits in the server's limit after any wake.
+ */
+const PERSONAL = { erasures: 18_000, replay: 20_000, exports: 21_000 }
 
 async function tickAfterWake(wakeMs: number, budget?: Record<string, number>): Promise<Record<string, number>> {
     const { runScheduledTick, ScheduledTickIncompleteError } = await import('./scheduled-tick')
@@ -97,7 +118,13 @@ async function tickAfterWake(wakeMs: number, budget?: Record<string, number>): P
 
 describe("the tick's windows after its wake (#361)", () => {
     test('on a database that answers at once they are the windows they always were: 2, 6, 10 and 16 seconds', async () => {
-        expect(await tickAfterWake(0)).toEqual({ sweep: 2_000, schedules: 6_000, retries: 10_000, deliveries: 16_000 })
+        expect(await tickAfterWake(0)).toEqual({
+            sweep: 2_000,
+            schedules: 6_000,
+            retries: 10_000,
+            deliveries: 16_000,
+            ...PERSONAL,
+        })
     })
 
     test('they count from the wake, keeping their lengths, until the last start', async () => {
@@ -106,12 +133,14 @@ describe("the tick's windows after its wake (#361)", () => {
             schedules: 11_000,
             retries: 15_000,
             deliveries: 16_000,
+            ...PERSONAL,
         })
         expect(await tickAfterWake(14_000)).toEqual({
             sweep: 16_000,
             schedules: 18_000,
             retries: 18_000,
             deliveries: 16_000,
+            ...PERSONAL,
         })
     })
 
@@ -126,6 +155,12 @@ describe("the tick's windows after its wake (#361)", () => {
             // Never shorter than on a database that answers at once.
             expect(deadlines[drain]!, drain).toBeGreaterThanOrEqual({ schedules: 6_000, retries: 10_000 }[drain])
         }
+        // The personal-data work keeps its windows from the request's start, in its order.
+        expect({
+            erasures: deadlines['erasures'],
+            replay: deadlines['replay'],
+            exports: deadlines['exports'],
+        }).toEqual(PERSONAL)
         // The sweep runs only while its window is open, and is handed it.
         if (deadlines['sweep'] !== undefined) {
             expect(deadlines['sweep'] + START_TAIL_MS).toBeLessThanOrEqual(SERVER_LIMIT_MS)
@@ -140,12 +175,14 @@ describe("the tick's windows after its wake (#361)", () => {
             schedules: 6_000,
             retries: 10_000,
             deliveries: 40_000,
+            ...PERSONAL,
         })
         expect(await tickAfterWake(38_000, budget)).toEqual({
             sweep: 40_000,
             schedules: 42_000,
             retries: 42_000,
             deliveries: 40_000,
+            ...PERSONAL,
         })
     })
 
@@ -156,6 +193,7 @@ describe("the tick's windows after its wake (#361)", () => {
             schedules: 6_000,
             retries: 10_000,
             deliveries: Number.POSITIVE_INFINITY,
+            ...PERSONAL,
         })
     })
 })

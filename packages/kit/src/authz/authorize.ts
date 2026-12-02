@@ -72,8 +72,8 @@ export function abilityActorFromUser(user: AuthUser, activeOrgId: string): Abili
  * two values, and never from the request.
  *
  * Returns null when the person is no longer an active member of that org: their credential is dead. A
- * route that uses this should answer 401 (throw `AuthRequiredError`); the inbound-email handlers, its
- * only callers in this repo, file the message 'unmatched'. The actor never wields `manageAll`, even acting in the staff org; that power
+ * route that uses this should answer 401 (throw `AuthRequiredError`), as `requirePersonCaller`
+ * (@sssb/kit/server-lib/person-caller) does; the inbound-email handlers file the message 'unmatched'. The actor never wields `manageAll`, even acting in the staff org; that power
  * belongs to a session, and @sssb/kit/core/abilities enforces it whatever this field says.
  *
  * @throws Error (a programming error, never a 403) when handed a `session` credential: a session's

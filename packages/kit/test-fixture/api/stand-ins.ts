@@ -3,6 +3,7 @@ import type { AuthPort } from '@sssb/kit/ports/auth'
 import type { LlmPort } from '@sssb/kit/ports/llm'
 import type { StoragePort } from '@sssb/kit/ports/storage'
 import { refuseCrossSite } from '@sssb/kit/server-lib/cross-site'
+import type { PersonCredentialVerifier } from '@sssb/kit/server-lib/person-caller'
 import type { ServiceIdentity } from '@sssb/kit/service-auth/verify'
 
 /**
@@ -58,6 +59,14 @@ export const readSimulatedWorld = async (): Promise<{ orgs: string[] }> => ({ or
  * own entry point (@sssb/kit/adapters/fake/auth), which real mode replaces with the provider's hosted ticket flow.
  */
 export const acceptInvite = async (inviteId: string): Promise<{ id: string }> => ({ id: inviteId })
+
+/**
+ * The fixture's person-credential verifier: a `fixture-badge` (the fixture's `AppPersonCredentialKind`) in the
+ * `x-fixture-badge` header, as an app's verifier sits in a module of its own and is imported by name (the scan refuses
+ * one written in the route). It verifies no badge: an app's looks the token up by its hash, in constant time, and
+ * returns the person, tenant and org the row binds it to.
+ */
+export const badgeTokens: PersonCredentialVerifier = { header: 'x-fixture-badge', verify: async () => null }
 
 /** Returns the handler Next would call, as the apps' wrapper does. */
 export const withWebhookSecret =

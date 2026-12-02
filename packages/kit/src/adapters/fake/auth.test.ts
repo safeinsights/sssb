@@ -273,6 +273,24 @@ describe('emailVerified', () => {
         expect(await fakeIdentitySource.account('fixture-unconfirmed')).toMatchObject({ emailVerified: false })
     })
 
+    test("a personal-data request finds a person the seed marks unverified by id only, as Clerk's adapter does", async () => {
+        await addUnverifiedPerson()
+        const { fakeAuth, fakeIdentitySource } = await import('./auth')
+        // Clerk's account record keeps only verified addresses, so an address nobody proved finds no one, and the
+        // account found by id carries none: the erasure and the export never take it as the person's.
+        expect(await fakeAuth.findAccount('harbor', { email: 'unconfirmed@example.test' })).toBeNull()
+        expect(await fakeAuth.findAccount('harbor', { id: 'fixture-unconfirmed' })).toMatchObject({
+            id: 'fixture-unconfirmed',
+            emails: [],
+        })
+        // A verified seed person is still found by address.
+        const lead = (await fakeIdentitySource.account('fixture-lead'))!.email!
+        expect(await fakeAuth.findAccount('harbor', { email: lead })).toMatchObject({
+            id: 'fixture-lead',
+            emails: [lead.toLowerCase()],
+        })
+    })
+
     test('is true for a person who accepted an invitation: the ticket proves they control the address', async () => {
         const { fakeAuth, acceptInvite } = await import('./auth')
         const invite = await fakeAuth.createInvite({
@@ -438,5 +456,55 @@ describe('devSignIn — the second factor', () => {
         await signInAsWorldControl('fixture-lead')
         expect(await signedIn()).toBe('fixture-lead')
         await expect(signInAsWorldControl('nobody')).rejects.toThrow(/unknown person/)
+    })
+})
+
+// An erasure that deletes the account (`AUTH_ACCOUNT_ERASURE=delete`) leaves nothing of the person with the fake
+// provider: their second factor, its backup-code hashes and its lockout go with the account, as a real provider's
+// record of them would. An erasure that keeps the account leaves the account's factor as it is.
+describe('deleting an account', () => {
+    async function enrolledNewcomer(email: string) {
+        const { mkdirSync, writeFileSync, existsSync, readFileSync } = await import('node:fs')
+        const { dataDir } = await import('./data-dir')
+        const { fakeAuth, acceptInvite } = await import('./auth')
+        const invite = await fakeAuth.createInvite({
+            email,
+            role: 'member',
+            orgSlug: 'depot',
+            acceptPageUrl: 'http://localhost:3000/en/accept-invite',
+        })
+        const { id } = await acceptInvite(invite.id, { name: 'Newcomer' })
+        mkdirSync(dataDir('auth'), { recursive: true })
+        const file = `${dataDir('auth')}/second-factor.json`
+        const store = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>) : {}
+        writeFileSync(file, JSON.stringify({ ...store, [id]: { secret: 'JBSWY3DPEHPK3PXP', backupCodeHashes: ['h'] } }))
+        return id
+    }
+
+    test('forgets the second factor when the erasure deletes the account', async () => {
+        vi.stubEnv('AUTH_ACCOUNT_ERASURE', 'delete')
+        try {
+            const id = await enrolledNewcomer('deleted-newcomer@example.test')
+            const { fakeAuth } = await import('./auth')
+            const { readSecondFactorStore } = await import('./second-factor-store')
+            expect(Object.hasOwn(readSecondFactorStore(), id)).toBe(true)
+            await fakeAuth.deleteAccount('harbor', id, ['depot'])
+            expect(Object.hasOwn(readSecondFactorStore(), id)).toBe(false)
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
+    test('leaves the second factor with an account the erasure keeps', async () => {
+        vi.stubEnv('AUTH_ACCOUNT_ERASURE', 'keep')
+        try {
+            const id = await enrolledNewcomer('kept-newcomer@example.test')
+            const { fakeAuth } = await import('./auth')
+            const { readSecondFactorStore } = await import('./second-factor-store')
+            await fakeAuth.deleteAccount('harbor', id, ['depot'])
+            expect(Object.hasOwn(readSecondFactorStore(), id)).toBe(true)
+        } finally {
+            vi.unstubAllEnvs()
+        }
     })
 })

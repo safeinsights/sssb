@@ -11,7 +11,7 @@ import { Kysely, sql } from 'kysely'
  * mints a presigned upload target; the browser uploads directly to storage; the confirm step verifies
  * the object landed, records its true `size_bytes`, and flips `status` to `ready` (the only UPDATE).
  * So the grant set is SELECT, INSERT, UPDATE — no DELETE this slice (no delete route yet; a future
- * one adds the grant alongside it). GET lists only `ready` rows, so a browser never sees a dead link.
+ * one adds the grant alongside it: 1005, for erasure). GET lists only `ready` rows, so a browser never sees a dead link.
  */
 export async function up(db: Kysely<any>): Promise<void> {
     await db.schema
@@ -41,7 +41,7 @@ export async function up(db: Kysely<any>): Promise<void> {
     await db.schema.createIndex('attachments_org_id_idx').on('attachments').column('org_id').execute()
 
     // SELECT, INSERT, UPDATE — NO DELETE this slice (mint inserts, confirm updates status; there's no
-    // delete route yet). The RLS proof suite asserts the grant set (UPDATE succeeds, DELETE denied).
+    // delete route yet). 1005 grants DELETE, for erasure; the RLS proofs assert the grant set.
     await sql`GRANT SELECT, INSERT, UPDATE ON attachments TO app_user`.execute(db)
     await sql`ALTER TABLE attachments ENABLE ROW LEVEL SECURITY`.execute(db)
     await sql`ALTER TABLE attachments FORCE ROW LEVEL SECURITY`.execute(db)

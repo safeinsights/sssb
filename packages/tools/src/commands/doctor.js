@@ -38,7 +38,8 @@
 // package.json scripts pass to vitest (doctor proves what each configuration would run, never what a CI step's own
 // command line adds); which script runs each app's contract config (doctor lists the contract checks, it never runs
 // them); `dedupePeerDependents: false` missing from pnpm-workspace.yaml (advice); framework cutover rows the
-// workspace's checklist never mentions; an app, or an app's seam package, that the root's knip JSON config (`knip.json`, `knip.jsonc`, `.knip.json` or
+// workspace's checklist never mentions; an app whose `config/params.ts` declares `ports.storage` `none`, where export (a
+// copy of a person's data) is unavailable; an app, or an app's seam package, that the root's knip JSON config (`knip.json`, `knip.jsonc`, `.knip.json` or
 // `.knip.jsonc`) gives no workspace, and a root `@sssb/create` that knip would call unused; and the commits the workspace pins SSSB's reusable workflow and the plugin's
 // marketplace at (`.github/workflows/*.yml`, `.claude/settings.json`), against the release commit the installed
 // @sssb/kit stamps into its package (`dist/release.json`), naming both commits where they differ; and the adopter's own
@@ -57,6 +58,7 @@ import {
     areaOf,
     cutoverReport,
     discoverWorkspace,
+    exportStorage,
     githubRepositoryOf,
     importerSeamProblems,
     kitPeers,
@@ -219,6 +221,7 @@ export async function doctorFor(chosen) {
         pins(root, kitDir, version, inRepo),
         dedupeAdvice(root, inRepo),
         cutover(root, appDir),
+        ...apps.flatMap((app) => exportAvailability(root, app)),
         ...knip(root, apps, workspace.packages),
         ...settings(root, kitDir),
     ]
@@ -1011,6 +1014,34 @@ function knip(root, apps, packages) {
                 `add it to the root's ignoreDependencies in ${gaps.file}`,
         })
     return results
+}
+
+/**
+ * Reports, never fails, an app that cannot give a person a copy of their data: its `config/params.ts` declares
+ * `ports.storage` `none`, so there is nowhere to keep one (safeinsights/sssb#101). Nothing for an app that stores files,
+ * or has no params file; "not checked" when the file does not say.
+ * @param {string} root
+ * @param {string} app
+ * @returns {Result[]}
+ */
+function exportAvailability(root, app) {
+    const file = path.join(app, 'config', 'params.ts')
+    const found = exportStorage(existsSync(file) ? readFileSync(file, 'utf8') : null)
+    const where = path.relative(root, app) || '(the workspace root)'
+    if (found === 'none') {
+        return [
+            {
+                status: 'report',
+                title:
+                    `${where}: export is unavailable: config/params.ts declares ports.storage 'none', so a person ` +
+                    'cannot be given a copy of their data (set a store to offer it)',
+            },
+        ]
+    }
+    if (found === 'unknown') {
+        return [{ status: 'report', title: `${where}: export: not checked: config/params.ts says no ports.storage` }]
+    }
+    return []
 }
 
 /**

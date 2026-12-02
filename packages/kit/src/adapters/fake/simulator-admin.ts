@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { presets } from '@sssb/app-config/presets'
 import { isReservedWorldStartName, WORLD_START_NAME_PATTERN } from '../../core/presets'
@@ -7,6 +7,7 @@ import { ForbiddenError, NotFoundError } from '../../ports/errors'
 import { writeFileAtomicSync, writeJsonAtomicSync } from './atomic-write'
 import { dataDir } from './data-dir'
 import { closeFakeDb } from './db'
+import { ERASURE_LOG_KEY_FILE } from './erasure-log-key'
 
 /**
  * Snapshots: world reset + named snapshots (simulated-mode-only, NOT a port). Every fake adapter already
@@ -27,6 +28,49 @@ import { closeFakeDb } from './db'
 
 const LIVE_DIRS = ['auth', 'emails', 'llm-requests', 'analytics', 'pglite', 'storage', 'simulator', 'webhooks', 'sms']
 const DEV_SECRET_FILE = 'dev-secret'
+/** The files of `auth` that outlive a reset and a restore: the sessions' signing secret and the erasure log's key. */
+const KEPT_AUTH_FILES = [DEV_SECRET_FILE, ERASURE_LOG_KEY_FILE]
+/**
+ * The files of `auth` that outlive a restore, and not a reset: the fake identity provider's erasure overlay (the
+ * `erasure.json` ./auth.ts keeps, what erasures did to the accounts: deleted, or removed from their teams), its
+ * pending invitations (`invites.json`, which an erasure's `revokeInvites` takes the person's out of), and its people's
+ * second factors (`second-factor.json`, ./second-factor-store.ts: an authenticator's secret, the backup-code hashes, the
+ * step last used and the lockout, which a deleted account's erasure drops). A deployment's
+ * identity provider is not in a database's backup, so a restore leaves it as it is, and the tick's replay rightly does
+ * not take the provider's half of an erasure again (safeinsights/sssb#398). Like the erasure log beside it, a snapshot
+ * neither saves them nor restores them. A reset is a new world, and wipes them. The fake's people (`people.json`) and
+ * their profile edits still come back with a restore: a snapshot is the Simulator's checkpoint of a world, and the
+ * overlay still applies to them: an account an erasure deleted stays out of every list (`deleted`), and one it kept
+ * stays off the teams it was removed from (`leftOrgs`).
+ */
+const RESTORE_KEPT_AUTH_FILES = ['erasure.json', 'invites.json', 'second-factor.json']
+
+/**
+ * The erasure log, inside the fake store (`personal-data-log/` keys, ../../server-lib/erasure-log.ts). A deployment's
+ * log is in object storage, which a database restore does not touch, so a snapshot neither saves it nor restores it:
+ * a restore keeps the log as it is, and the tick's replay then erases again everyone the restored world brought back
+ * (safeinsights/sssb#101). A reset is a new world, not a restore, so it wipes the log with the rest of the store.
+ */
+const ERASURE_LOG_DIR = 'personal-data-log'
+
+function erasureLogPath(): string {
+    return path.join(liveDirPath('storage'), ERASURE_LOG_DIR)
+}
+
+/** Whether `file` is `dir` or inside it. */
+function within(dir: string, file: string): boolean {
+    return file === dir || file.startsWith(dir + path.sep)
+}
+
+/** Whether a path copied from the live store is the erasure log or inside it. */
+function inErasureLog(file: string): boolean {
+    return within(erasureLogPath(), file)
+}
+
+/** Whether `file`, a path under a copy of the `auth` directory at `authDir`, is one a restore leaves as it is. */
+function restoreKeptAuthFile(authDir: string, file: string): boolean {
+    return RESTORE_KEPT_AUTH_FILES.some((name) => file === path.join(authDir, name))
+}
 
 function root(): string {
     return dataDir()
@@ -57,27 +101,40 @@ function assertSavableSnapshotName(name: string): void {
     if (isReservedWorldStartName(name, presets)) throw new ForbiddenError(`reserved snapshot name: ${name}`)
 }
 
-function devSecretPath(): string {
-    return path.join(liveDirPath('auth'), DEV_SECRET_FILE)
-}
-
 /**
- * Wipes every LIVE_DIR except the seed people's session-signing secret — read it into memory
- * before the wipe and re-write it after, so sessions signed for seed people survive a reset or
- * restore. A session pointing at a wiped DYNAMIC person (Bob) simply fails to resolve to a user
- * on the next request (→ signin), which is the correct outcome, not a bug to route around.
+ * Wipes every LIVE_DIR except the seed people's session-signing secret and the erasure log's key — read them into
+ * memory before the wipe and re-write them after, so sessions signed for seed people survive a reset or restore, and so
+ * does the key the erasure log is matched with. A session pointing at a wiped DYNAMIC person (Bob) simply fails to
+ * resolve to a user on the next request (→ signin), which is the correct outcome, not a bug to route around. With
+ * `restoring` (a restore), what a database restore does not touch is kept too: the fake provider's erasure overlay and
+ * its invitations (RESTORE_KEPT_AUTH_FILES), and the erasure log, which is moved aside and put back.
  */
-function wipeLiveDirsPreservingDevSecret(): void {
-    const secretFile = devSecretPath()
-    const secret = existsSync(secretFile) ? readFileSync(secretFile, 'utf8') : null
+function wipeLiveDirsPreservingDevSecret(options: { restoring?: boolean } = {}): void {
+    const keptNames = options.restoring === true ? [...KEPT_AUTH_FILES, ...RESTORE_KEPT_AUTH_FILES] : KEPT_AUTH_FILES
+    const kept = keptNames.flatMap((name) => {
+        const file = path.join(liveDirPath('auth'), name)
+        return existsSync(file) ? [{ file, body: readFileSync(file, 'utf8') }] : []
+    })
+    const aside = path.join(root(), `.${ERASURE_LOG_DIR}-kept`)
+    // A wipe that failed after setting the log aside left it there: it is the only copy of what it holds, so it goes
+    // back first, merged with any entry written since (which stands: an entry is never replaced).
+    if (existsSync(aside)) {
+        mkdirSync(erasureLogPath(), { recursive: true })
+        cpSync(aside, erasureLogPath(), { recursive: true, force: false })
+    }
+    rmSync(aside, { force: true, recursive: true })
+    const keepLog = options.restoring === true && existsSync(erasureLogPath())
+    if (keepLog) renameSync(erasureLogPath(), aside)
 
     for (const dir of LIVE_DIRS) {
         rmSync(liveDirPath(dir), { force: true, recursive: true })
     }
 
-    if (secret !== null) {
-        mkdirSync(liveDirPath('auth'), { recursive: true })
-        writeFileAtomicSync(devSecretPath(), secret, { mode: 0o600 })
+    if (kept.length > 0) mkdirSync(liveDirPath('auth'), { recursive: true })
+    for (const { file, body } of kept) writeFileAtomicSync(file, body, { mode: 0o600 })
+    if (keepLog) {
+        mkdirSync(liveDirPath('storage'), { recursive: true })
+        renameSync(aside, erasureLogPath())
     }
 }
 
@@ -170,7 +227,13 @@ export async function saveSnapshot(name: string): Promise<void> {
         for (const dir of LIVE_DIRS) {
             const src = liveDirPath(dir)
             if (existsSync(/*turbopackIgnore: true*/ src)) {
-                cpSync(src, path.join(/*turbopackIgnore: true*/ dest, dir), { recursive: true })
+                // Never the erasure log, nor the fake provider's erasure overlay and invitations
+                // (RESTORE_KEPT_AUTH_FILES): neither object storage nor the identity provider is part of a database's
+                // backup.
+                cpSync(src, path.join(/*turbopackIgnore: true*/ dest, dir), {
+                    recursive: true,
+                    filter: (file) => !inErasureLog(file) && !(dir === 'auth' && restoreKeptAuthFile(src, file)),
+                })
             }
         }
         const meta: SnapshotMeta = { at: new Date().toISOString() }
@@ -190,7 +253,9 @@ export async function deleteSnapshot(name: string): Promise<void> {
 }
 
 /** Restores a named snapshot: validates it exists, closes pglite, wipes LIVE_DIRS (preserving the
- *  dev-secret like reset does), then copies each saved directory back. */
+ *  dev-secret and the erasure log's key like reset does, and the erasure log itself and the fake provider's
+ *  erasure overlay and invitations, which a restore of a database never touches), then copies each saved directory
+ *  back. */
 export async function restoreSnapshot(name: string): Promise<void> {
     assertValidSnapshotName(name)
     return serialize(async () => {
@@ -198,10 +263,19 @@ export async function restoreSnapshot(name: string): Promise<void> {
         if (!existsSync(src)) throw new NotFoundError(`unknown snapshot: ${name}`)
 
         await closeFakeDb()
-        wipeLiveDirsPreservingDevSecret()
+        wipeLiveDirsPreservingDevSecret({ restoring: true })
         for (const dir of LIVE_DIRS) {
             const dirSrc = path.join(/*turbopackIgnore: true*/ src, dir)
-            if (existsSync(/*turbopackIgnore: true*/ dirSrc)) cpSync(dirSrc, liveDirPath(dir), { recursive: true })
+            if (existsSync(/*turbopackIgnore: true*/ dirSrc)) {
+                // A snapshot saved before the erasure log, or the provider's overlay, was kept out of snapshots may still
+                // hold one: the live one stands.
+                cpSync(dirSrc, liveDirPath(dir), {
+                    recursive: true,
+                    filter: (file) =>
+                        (dir !== 'storage' || !within(path.join(dirSrc, ERASURE_LOG_DIR), file)) &&
+                        (dir !== 'auth' || !restoreKeptAuthFile(dirSrc, file)),
+                })
+            }
         }
     })
 }

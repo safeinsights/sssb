@@ -394,6 +394,18 @@ export function confirmAuthenticator(
 }
 
 /**
+ * Forgets everything the store holds for `personId` (the secret, a pending one, the replay floor, the backup codes and
+ * the lockout), with no proof: for the fake identity provider deleting the account, an erasure that keeps nothing of the
+ * person (./auth.ts `deleteAccount`). In the same queue as every other change, so no confirmed factor or backup code is
+ * written back after it; a request that resolved the person before the erasure and queues behind it may still leave a
+ * pending secret or an attempt count, which nothing can reach once the account is deleted. A snapshot restore keeps
+ * this file as it is (./simulator-admin.ts), so a forgotten factor does not come back with one.
+ */
+export function forgetSecondFactor(personId: string): Promise<void> {
+    return withEntry(personId, (_entry, existed) => ({ result: undefined, next: existed ? null : undefined }))
+}
+
+/**
  * Removes `personId`'s authenticator once `proof` is taken (`checkProof`'s rules): the secret, any pending one, the
  * replay floor and every backup code go, since codes are worth nothing without a factor and must never work again
  * after a new setup.

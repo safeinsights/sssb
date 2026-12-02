@@ -15,13 +15,15 @@ import { tours } from './tours'
  * `tours.ticketStep7` on screen in front of whoever the demo was for.
  */
 
-type Catalog = Record<string, Record<string, string> | undefined>
+// A namespace may nest deeper (`personalDataSections.<section>.title`); a tour key never reaches below the first level.
+type Catalog = Record<string, Record<string, unknown> | undefined>
 
 function resolve(catalog: Catalog, key: string): string | undefined {
     // Tour keys are fully qualified (`namespace.key`) because the engine resolves them with the ROOT
     // translator — the same shape an app-registered Simulator flag's labelKey uses.
     const [namespace, ...rest] = key.split('.')
-    return catalog[namespace]?.[rest.join('.')]
+    const message = catalog[namespace]?.[rest.join('.')]
+    return typeof message === 'string' ? message : undefined
 }
 
 describe('registered tours', () => {
