@@ -1,5 +1,6 @@
 import { auth, db } from '@sssb/kit/adapters/index'
 import { intakeInboundEmail } from '@sssb/kit/inbound-email/intake'
+import { mailgunSenderVerdict } from '@sssb/kit/service-auth/mailgun'
 import { withMailgunSignature } from '../respond'
 
 /**
@@ -7,10 +8,17 @@ import { withMailgunSignature } from '../respond'
  * forwards a parsed message here as multipart form fields; withMailgunSignature verifies the signature,
  * freshness, and single-use token BEFORE this handler runs (a bad signature is a 401 before intake).
  *
- * Field mapping (Mailgun's inbound "parsed messages" format): `recipient` is the intake address,
- * `sender`/`from` the author, `stripped-text` the body with quoted history + signature already removed
- * by Mailgun (preferred), falling back to `body-plain`; `body-html` is kept when present. `subject` may
- * be absent (a body-only email).
+ * Field mapping (Mailgun's inbound "parsed messages" format): `recipient` is the intake address, `from` the
+ * author's `From` header, `stripped-text` the body with quoted history + signature already removed by Mailgun
+ * (preferred), falling back to `body-plain`; `body-html` is kept when present. `subject` may be absent (a
+ * body-only email).
+ *
+ * WHO SENT IT. The signature proves Mailgun posted this, not who wrote the message. The author is
+ * authenticated only by Mailgun's DKIM verdict on it (`mailgunSenderVerdict`, read from the headers Mailgun
+ * forwards): intake checks that the `From` names one plain address and that a passing signature was made by
+ * exactly its domain. Without that the handler gets no `fromEmail` and matches no member. `sender`, the SMTP
+ * envelope's MAIL FROM, is not used: no signature covers it, so a signed message can be replayed under any
+ * envelope sender.
  *
  * ALWAYS 200 after verification (poison-safe): intake catches handler failures internally and records
  * them, so a verified-but-unhandleable message returns 200 and Mailgun never retries it. Only an
@@ -25,7 +33,8 @@ export const POST = withMailgunSignature(async ({ form }) => {
     const field = (name: string): string => String(form.get(name) ?? '')
     const outcome = await intakeInboundEmail(db, auth, {
         to: field('recipient'),
-        from: field('sender') || field('from'),
+        from: field('from'),
+        senderVerdict: mailgunSenderVerdict(form),
         subject: field('subject'),
         bodyText: field('stripped-text') || field('body-plain'),
         bodyHtml: field('body-html') || null,

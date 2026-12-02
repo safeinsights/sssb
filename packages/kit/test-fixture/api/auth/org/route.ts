@@ -1,4 +1,4 @@
-import { auth } from '../../stand-ins'
+import { auth, withPortErrors } from '../../stand-ins'
 
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../../dockets/route.ts for what this tree is.
@@ -10,7 +10,9 @@ import { auth } from '../../stand-ins'
  *
  * `auth` is imported from ../../stand-ins.ts, for the reason given there.
  */
-export async function POST(): Promise<Response> {
-    await auth.setActiveOrg('depot')
-    return Response.json({ ok: true })
+export async function POST(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
+        await auth.setActiveOrg('depot')
+        return Response.json({ ok: true })
+    })
 }

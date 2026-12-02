@@ -8,7 +8,7 @@ import { resolveOrgContext } from '../../org-context'
 import { readJsonObject, withPortErrors } from '../../respond'
 
 export async function POST(request: Request): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         // Authorization choke point: only org managers may create memberships. Anchored to
         // the active org's slug (no uuid lookup needed — Membership.create only checks managership +

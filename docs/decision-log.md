@@ -9762,3 +9762,208 @@ Calls made in building it, several of them changed by three review rounds:
 - **`sssb doctor` does not report storage `none` yet.** Doctor reads no app's `config/params.ts` today (it is
   TypeScript, and doctor is plain JavaScript that loads none), so the report needs a reader of its own; the server says
   it at boot instead (the registry's `erasureLog`). safeinsights/sssb#384. Rejected: a text match on `params.ts`.
+
+## Every cookie-authenticated mutation passes one cross-site guard (2026-12-01, `fix/cross-site-mutations`)
+
+Found by the baseline review of v0.10.1. `readJsonObject` parsed a body as JSON
+whatever its `Content-Type`, `refuseNonJson` guarded only the sign-out, dev sign-in and accept-invite routes and two
+Simulator routes, and nothing read `Sec-Fetch-Site`. A page on a sibling subdomain (another product on a shared
+identity-provider instance) could send a `text/plain` POST, with no preflight and with Clerk's `SameSite=Lax`
+`__session` cookie, to about 18 of the showcase's routes and to the starter's `auth/org` and `items`.
+
+- **The guard is the kit's, the call is the app's.** `refuseCrossSite(request)` (`@sssb/kit/server-lib/cross-site`)
+  answers 403 `cross-site` to a mutation (POST, PUT, PATCH, DELETE) whose `Sec-Fetch-Site` is present and neither
+  `same-origin` nor `none`, and 415 `json-only` to a POST, PUT or PATCH whose media type is not exactly
+  `application/json` (a body-less one included). Reads pass. The app's `withPortErrors` takes the request as its first
+  argument and calls it before anything else, so every route written to the guide's pattern inherits it. It lives in
+  the kit because every adopter's `withPortErrors` is a copy of the starter's: the kit holds the rule once, and the
+  scan can name it.
+    - Rejected: the guard in `readJsonObject` only. It misses every body-less mutation (a cancel, a confirm, a DELETE).
+    - Rejected: the guard in `withAuthProxy`. The proxy cannot tell a machine route from a session one, Mailgun posts a
+      form and a Server Action posts `text/plain` through it, and the proxy's matcher is the app's (safeinsights/sssb#335).
+    - Both rules, though either alone stops the reported request: the content type is what holds in a browser that sends
+      no `Sec-Fetch-Site`, and `Sec-Fetch-Site` is what holds if a route ever answers a preflight with credentials.
+    - `refuseNonJson` is gone from both apps; the Simulator's own handler (`simulatorApi`) runs `refuseCrossSite` in place
+      of its JSON check.
+- **Machine routes are spared, by gate.** `webhooks/` (a signature or shared-secret wrapper) and `service/`
+  (`withServiceCaller`) send no cookie, and Mailgun's inbound route posts a form, so the showcase's machine wrappers call
+  `mapPortErrors`, the mapping without the guard. Two simulated files (`simulator/[...path]/route.ts`,
+  `storage-upload/route.ts`) are spared while they open with the simulated-mode 404: the Simulator's handler guards
+  itself where the scan cannot see it, and the upload endpoint takes a form or a file's bytes, authenticated by HMAC
+  fields.
+- **Checked, not trusted.** The authorization scan's policy gains `mutationGuard` (`MUTATION_GUARD` in
+  `packages/kit/src/authz/route-policy.ts`), judged before any authorization exemption, since the routes it most
+  concerns are exempt ones (`auth/org`, `profile`, `auth/signout`). The rule is positional, unlike the rest of the
+  scan's may-reach facts: a mutating handler's first statement, after an opening simulated-mode 404 with no `else`, is
+  the guard's idiom on its own first parameter (`const refused = refuseCrossSite(request)`,
+  `if (refused) return refused`), or `return withPortErrors(request, …)` on that parameter, its other arguments function
+  literals or names, where the scan follows the imported `withPortErrors` (barrels, namespace imports) to a function
+  that itself opens with the idiom on its first parameter; no parameter of either may run code. The case that decided
+  the following: an adopter who upgrades the kit and keeps a `withPortErrors` written before the guard, whose routes all
+  call it, so a name check alone would pass them. The first version accepted any call whose result was used anywhere on
+  the path; round 1 of review showed that a write before the wrapper, an early-return branch, a refusal that is logged
+  or swallowed, or a Request built anew all passed it, so the rule became one shape at one position. Round 2 found code
+  that still ran before the guard in that shape (the wrapper call's other arguments, an `else` on the 404, a later
+  parameter's default), each now refused. Names are matched and not modules, as elsewhere in the scan. The `simulator/`
+  prefix entry became the single file `simulator/[...path]/route.ts`, the one route whose guard (inside `simulatorApi`,
+  loaded with `import()`) the scan cannot see; a Simulator route of the app's own takes the guard like any mutation.
+- **Not covered.** Server Actions, where Next aborts one whose `Origin` names a host other than the request's, unless
+  `serverActions.allowedOrigins` lists it, and lets one with no `Origin` through with a warning
+  (`next/dist/server/app-render/action-handler.js`, Next 16.4.6); a browser sends `Origin` on a cross-origin POST. An
+  app route that must take a cross-site form post by design (an OAuth `form_post` callback) has no entry to claim (an
+  app's exemptions do not reach `mutationGuard`, `policyWithApp` in `packages/kit/src/authz/app-exemptions.ts`); it
+  would need a signature wrapper under `webhooks/`. A request with no `Sec-Fetch-Site` and a JSON body is let through,
+  which is what a machine caller sends and what no browser can send cross-origin without a preflight.
+- **Proofs.** `server-lib/cross-site.test.ts` (each header and content-type case), both apps' `respond.test.ts`
+  (through `withPortErrors`, the handler not run when refused), `server-lib/simulator-api.test.ts` (cross-site and
+  same-site refused), `authz/route-scan.test.ts` ("the cross-site guard": a pre-guard `withPortErrors`, a dropped or
+  voided answer, a dead branch, an uncalled closure, a look-alike, a factory, a barrel, a namespace import, a cycle, and
+  the policy's verdicts), and `authz/authorized-mutations.test.ts` (every fixture session mutation opens with it; each
+  machine entry backs an unguarded fixture mutation). Stripping the guard's two lines from the fixture's stand-in
+  `withPortErrors` turns 12 tests of `authorized-mutations.test.ts` red (the 11 fixture mutations that return it, and
+  the non-vacuity check), and from the starter's turns its `authz-mutations` check red, naming all four of its
+  mutating routes (`auth/dev-signin`, `auth/org`, `auth/signout`, `items`). These tests run under
+  `@vitest-environment node`: happy-dom's `Request` drops `Sec-*` headers, so under it the guard lets a cross-site
+  request through (without the directive, the starter's `respond.test.ts` has three cases red).
+
+## A production server requires `CLERK_AUTHORIZED_PARTIES` (2026-12-01, `fix/cross-site-mutations`)
+
+Added beside the cross-site guard (the entry above), by the maintainer's decision. The guard refuses what a browser sends
+from another origin and passes a request with no `Sec-Fetch-Site`, which is what a machine sends: that is how webhook
+senders and service callers keep working. So a page on a sibling origin that shares the app's Clerk instance, and can
+get the signed-in person's session token from Clerk's Frontend API, could replay that token from a machine of its own,
+as a cookie, with a JSON body, and the guard would pass it. What refuses it is Clerk's `azp` check, which
+`CLERK_AUTHORIZED_PARTIES` turns on (`packages/kit/src/adapters/real/clerk-authorized-parties.ts`): a token minted for
+another origin is signed out. Until now the setting was optional, with only a notice from `sssb check-real-env`.
+
+- **Required where a server serves a build.** `authorizedPartiesRequired(nodeEnv)` is `NODE_ENV === 'production'`, the
+  signal SSSB already uses to tell a build from `next dev` (`packages/kit/src/adapters/dev-server.ts`): every
+  `next build` serves under it, the deployed server and a local `next start` alike, and Next inlines it into the server's
+  bundle. `assertRealEnv` lists the variable as missing, under the `auth-dev` row, so `sssb check-real-env` run with the
+  server's environment and `NODE_ENV=production` says so, and `withClerk` refuses to load with it unset. What that
+  does, measured by the review in a probe app: a real-mode `next build` fails while it collects page data (the layouts load the adapter registry, which runs `assertRealEnv`), and a server built without it starts but answers every page and `/api` request with a 500 that names it in its log (`withAuthProxy` loads `withClerk` on the first request and
+  retries a failed load; Next's start-up preload swallows the registry's throw). Fail closed, and loud at the build,
+  but not a refusal to start: a boot-time check would need an `instrumentation.ts` in every app, which the starter does
+  not have, and is left for later. Under `next dev` and in the `dev:real` preflight (no `NODE_ENV` of a
+  build) it stays optional, and the notice now says a production build would refuse. A simulated build never reaches
+  either.
+    - Rejected: SssbApp's `production` prop as the signal. It is a property of the stack, not of the server, and a
+      staging deployment served on a sibling origin is as exposed as production.
+- **The required-env snapshot** (`packages/kit/release-snapshots/required-env.json`) is now derived under
+  `NODE_ENV=production` and lists the variable for both transports, with a `minor` changeset (Kind operator, Action
+  required).
+- **Proofs.** `adapters/real/index.test.ts`: unset under `NODE_ENV=production` is a `CutoverPendingError` naming
+  `CLERK_AUTHORIZED_PARTIES` and `auth-dev`; set, it passes; under `development` and `test` it passes, and the notice
+  says a production build refuses. `adapters/real/clerk-proxy.test.ts`: `withClerk` refuses to load with it unset under
+  `production`, passes it on when set, and loads without it under `development`.
+
+## Correction: the inbound sender was never authenticated, and now is by an aligned DKIM verdict (2026-12-01, `fix/inbound-sender-auth`)
+
+Found by the baseline review of v0.10.1. A correction to the 2026-07-23 entry
+"sender trust bottoms out at Mailgun's SPF/DKIM", which is left as written: no such check existed. The route passed
+`sender || from` to intake, intake passed it on as `ctx.fromEmail`, and the handlers matched it to an active member and
+acted as them. Nothing read a DKIM or SPF result, Mailgun's webhook signature proves only that Mailgun posted the
+message, and the `From` header fallback is covered by no SPF check at all. A forged sender was a member.
+
+- **Intake takes the provider's verdict, and decides.** `IntakeInput` gains a required `senderVerdict`
+  (`SenderVerdict`, @sssb/kit/core/inbound-email: the `d=` domains of the DKIM signatures the provider verified as
+  passing). `ctx.fromEmail` is the normalized `From` address only when the header names one plain address and one of
+  those domains is exactly its domain (`isSenderAuthenticated`), and null otherwise; `ctx.claimedFrom` and
+  `ctx.senderAuthenticated` say what the message claimed and whether it was authenticated. Default closed: no verdict,
+  no passing signature, another domain's, two addresses in `From`, or an address that is not plain are all
+  unauthenticated. The row keeps the claimed address. An adopter's handler that compared `ctx.fromEmail` with a
+  member's address still compiles, and matches no one when it is null.
+- **DKIM on `From`, not SPF, and not the envelope.** The route now passes Mailgun's `from` field (the `From` header)
+  and no longer `sender` (the envelope MAIL FROM). A DKIM signature covers the `From` header; the envelope is signed by
+  nothing, so a signed message can be replayed by anyone under any envelope sender, and SPF, which covers only the
+  envelope's domain, passes for every customer of a shared sending service. SPF is therefore not used, which the brief
+  left open "if you can justify it from Mailgun's docs": the reason is what SPF covers, not whether Mailgun reports it
+  (it can: `X-Mailgun-Spf`, and the release note of May 2026, both below).
+    - Alignment is exact, stricter than DMARC's relaxed mode, which needs the public-suffix list to be applied safely.
+      The first version also took a parent domain's signature; review showed that whoever can publish a key at a shared
+      parent (`co.uk`, a free-DNS zone) could then sign for every domain under it. The cost: a sender whose mail is
+      signed only by another domain (a Microsoft 365 tenant without its own DKIM key signs as `onmicrosoft.com`; a
+      parent's or a subdomain's key) is filed unmatched.
+    - A plain address only, in one of two forms: a bare addr-spec, or a value that ends with `<addr-spec>` whose `<` is
+      its last, after a display name of atext, dots and whitespace outside its quoted strings (a narrow check of the
+      sweep found that a second mailbox, `eve@…, <ada@…>`, passed without that); the addr-spec in ASCII letters, digits
+      and atext symbols with nothing after it, equal to what `normalizeEmailAddress` reads. So a quoted local part that
+      normalizing unquotes, a letter only Unicode case folding makes ASCII (the Kelvin sign), or decoy text that puts
+      another `<…>` where one reader looks and the other does not, is never matched to the mailbox it folds into. Rounds
+      2 and 3 each found the previous version's span read differently from the normalizer's; the last version accepts
+      only a form both read the same way, and checks that they do: the ASCII addr-spec and the comparison with the
+      normalizer each refuse the quoted local part and the Kelvin sign alone.
+    - What remains trusted is the sender's mail domain: its key vouches for every mailbox under it, so a member is as
+      safe as their provider is at keeping one mailbox from writing as another. That is DMARC's own trust.
+- **Where the Mailgun verdict comes from.** Mailgun's documentation ("Receiving Messages via HTTP through a forward()
+  action", documentation.mailgun.com/docs/mailgun/user-manual/receive-forward-store/receive-http/) lists the parsed
+  message's parameters: `sender` "as reported by MAIL FROM during SMTP chat", `from` from the message header, and
+  `message-headers`, the MIME headers "dumped to a JSON string" in order. It says nothing of SPF or DKIM results. The
+  "Spam Filter" section of "Storing and Retrieving Messages" names `X-Mailgun-Dkim-Check-Result` and `X-Mailgun-Spf`,
+  headers Mailgun adds to an inbound message when the filter is set to mark spam with MIME headers, but the DKIM one is
+  a bare `Pass` or `Fail` with no signing domain, so it cannot be aligned. A Mailgun release note of 8 May 2026,
+  "Authentication results now included in inbound route URL posts", cited in review and read for this correction, says a
+  route's URL post now includes SPF, DKIM and DMARC results; it names no field, header or format, nor the DKIM signing
+  domain. A field report of a live inbound route, not reproduced for this entry, found Mailgun adding one
+  `Authentication-Results` header written by `mxa.mailgun.org`, with `header.d`, above its own `Received`: that is what
+  this reads, and the cutover row checks it. `mailgunSenderVerdict(form)` (@sssb/kit/service-auth/mailgun) reads one
+  `Authentication-Results`: the first above the first `Received` line, when that line says it was received `by` one of
+  Mailgun's hosts and the header's authserv-id is Mailgun's (`MAILGUN_AUTHSERV_IDS`, US and EU MX hosts, of which only
+  `mxa.mailgun.org` was seen) and no other one in the message names a Mailgun authserv-id. A receiver writes its
+  `Received` and its results above every header the message arrived with, where a sender cannot place one. It takes the
+  `header.d` of each `dkim=pass`. Review round 1 hardened it, each case failing closed to no verdict:
+    - The value is parsed strictly: a `"` or a backslash anywhere (a quoted string or quoted-pair, which the sender's
+      text, such as its envelope address or a signature's `i=`, can put there), unbalanced comments, more than
+      4096 characters, or a `dkim=pass` with no `header.d` or two refuses the header. The first version split on every `;`
+      and matched `header.d` anywhere, so a quoted envelope sender holding `;dkim=pass header.d=<a member's domain>` added
+      a passing domain.
+    - Exactly one `From` header, naming the same address as the route's `from` field, and one `from` and one
+      `message-headers` field: a signature covers the bottom-most `From` it lists, so a second one added on top would
+      otherwise pass beside it.
+    - Round 2: only printable ASCII and its whitespace (JavaScript's `\s` would split on a no-break space a sender's
+      text carries); no more DKIM results than the message has `DKIM-Signature` headers, so a result the sender's text
+      wrote into the header (a HELO name holding `;dkim=pass header.d=…`) refuses it; and the first `Received` must be
+      Mailgun's, naming one of its hosts after `by`, so a message whose own `Received` came first is not read as if
+      Mailgun's were missing. Round 3 made it exactly as many results as `DKIM-Signature` headers, counted by the
+      header's exact name, case aside (a name with a space is no signature to any verifier), each passing `header.d`
+      naming the `d=` of one of them; and refused any signature with a body-length limit (`l=`), and a message carrying
+      `Subject`, `To`, `Cc`, `Date`, `Message-ID`, `Reply-To` or a content header twice, since a signature covers the
+      bottom-most of each and an added one rides beside it. The whole header is still refused on any quote rather than
+      lexed: a lexer reads a quote inside a comment as plain text, so an echoed envelope address such as
+      `"a)x;dkim=pass header.d=… (y"@…` would balance and inject. The cost, an open question for the cutover row: if Mailgun writes a
+      quoted `reason="…"` for a failing second signature (a mailing-list footer, a stale key), that member's otherwise
+      signed message is filed unmatched.
+        - The assumption this rests on, checked by the `email-inbound` cutover row on a live route before the release is
+          trusted: Mailgun writes that header, with `header.d` and one result per `DKIM-Signature` (a malformed one
+          included), above its own `Received` line, which names a Mailgun host after `by`. Where it does not, every
+          sender is unauthenticated (closed).
+        - Residuals, accepted and recorded: a DKIM-signed message a member sent anywhere can be re-sent to an intake
+          address and is filed as theirs, with their own signed content (nothing ties the signature to the intake
+          recipient, and nothing deduplicates by `Message-ID`, which needs a column); and a Mailgun header that echoed
+          an unquoted `;` from the sender would still split a result if Mailgun also wrote no result for a malformed
+          signature the sender added (so the count still matches): the cutover row checks that it writes one.
+        - Rejected for now: verifying DKIM ourselves from the raw MIME (Mailgun's `mime` endpoint), which removes the
+          assumption but needs a DKIM library, DNS lookups on the request path and a changed route URL. It is the
+          fallback if the live check fails.
+- **The simulated world** (the Simulator's compose, a demo preset's email) passes `simulatedSenderVerdict(from)`, signed
+  by the `From` domain, through the same intake and alignment; the static demo's twin is unchanged.
+- **Proofs**, each measured by deleting or weakening the rule and watching the named test turn red.
+  `core/inbound-email.test.ts`: the domain itself only, not a parent, a subdomain or a look-alike suffix; a bare TLD or
+  an empty label even as the `From` domain; two addresses with the signed one last, and a second mailbox, a group, a
+  comment or an unclosed quote before the bracketed one; a quoted local part and the Kelvin sign (the ASCII addr-spec
+  and the comparison with the normalizer each refuse these alone, so only removing both turns them red).
+  `service-auth/mailgun.test.ts`: Mailgun's header above `Received` read; one below it, none with no `Received`, a
+  first `Received` that is not Mailgun's, another server's first, a look-alike lower down, one naming Mailgun only in a
+  later word, two `From` headers (one with a space in its name), a `From` that is not the field, two `from` or two
+  `message-headers` fields, a second `Subject` or `To`, a signature with `l=`, a pass whose domain signs nothing, a
+  signature Mailgun wrote no result for, a forged signature header with a space in its name, and a value with a
+  backslash, a no-break space, an unbalanced comment, a stray `)`, more than 4096 characters, or a pass with no
+  `header.d` or two, each refused. The reviewers' quoted smuggling cases are refused by the count and `d=` rules as
+  well, so a case of its own pins the refusal of a `"` alone, with every other rule satisfied; so do cases for a Mailgun
+  host that is not after `by`, each other repeated header (`Cc`, `Date`, `Message-ID`, `Reply-To`, the content
+  headers), DKIM tag names read as written (`D=`, `L=`), and a `dkim=pass` that does not open its result.
+  `inbound-email/intake.test.ts`: a seed admin's address with no verdict, a failing one, another domain's or a
+  subdomain's signature, and a two-address `From`, each filed unmatched as not authenticated with no docket; the
+  handler sees `fromEmail` null and the claimed address apart; an authenticated stranger is declined by the membership
+  check. The showcase's `webhooks/email/route.test.ts`: the route passes the `From` field and Mailgun's verdict, never
+  the envelope sender.

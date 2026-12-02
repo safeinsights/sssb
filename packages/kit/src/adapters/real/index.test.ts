@@ -336,13 +336,43 @@ describe('the auth settings (AUTH_TENANCY, AUTH_ORG_SOURCE)', () => {
         expect(() => assertRealEnv()).not.toThrow()
     })
 
-    it('a malformed CLERK_AUTHORIZED_PARTIES fails the preflight, naming the auth-dev row; it is optional', async () => {
+    it('a malformed CLERK_AUTHORIZED_PARTIES fails the preflight, naming the auth-dev row', async () => {
         const { assertRealEnv } = await import('./index')
         stubEnv({ ...PG, CLERK_AUTHORIZED_PARTIES: 'https://app.example.org/' })
         expect(() => assertRealEnv()).toThrow(/auth-dev.*CLERK_AUTHORIZED_PARTIES: .* is not a bare origin/s)
         stubEnv({ CLERK_AUTHORIZED_PARTIES: 'https://app.example.org' })
         expect(() => assertRealEnv()).not.toThrow()
-        stubEnv({ CLERK_AUTHORIZED_PARTIES: undefined })
+    })
+
+    it('CLERK_AUTHORIZED_PARTIES is required under NODE_ENV=production, naming auth-dev, and optional elsewhere', async () => {
+        const { assertRealEnv, realEnvNotices } = await import('./index')
+        const { CutoverPendingError } = await import('../../ports/errors')
+        // A server serving a build, with it unset: refused, as a missing variable of the auth-dev row.
+        stubEnv({ ...PG, NODE_ENV: 'production', CLERK_AUTHORIZED_PARTIES: undefined })
+        let refused: unknown
+        try {
+            assertRealEnv()
+        } catch (error) {
+            refused = error
+        }
+        expect(refused).toBeInstanceOf(CutoverPendingError)
+        expect((refused as Error).message).toMatch(/Missing env: CLERK_AUTHORIZED_PARTIES\./)
+        expect(String(refused)).toMatch(/auth-dev/)
+        // Set, it passes.
+        stubEnv({ CLERK_AUTHORIZED_PARTIES: 'https://app.example.org' })
+        expect(() => assertRealEnv()).not.toThrow()
+        // Under next dev it is optional, and the preflight's notice says a production build would refuse.
+        stubEnv({
+            NODE_ENV: 'development',
+            NEXT_PUBLIC_CLERK_KEYLESS_DISABLED: '1',
+            CLERK_AUTHORIZED_PARTIES: undefined,
+        })
+        expect(() => assertRealEnv()).not.toThrow()
+        expect(realEnvNotices()).toEqual([
+            expect.stringMatching(/unset.*production build \(NODE_ENV=production\) requires it/s),
+        ])
+        // And in a test run or a job program, with no NODE_ENV of a build.
+        stubEnv({ NODE_ENV: 'test', NEXT_PUBLIC_CLERK_KEYLESS_DISABLED: undefined })
         expect(() => assertRealEnv()).not.toThrow()
     })
 
@@ -740,7 +770,7 @@ describe('the required environment', () => {
         '../../../release-snapshots/required-env.json',
     )
     const COMMENT =
-        'The environment variables a real deployment must set (assertRealEnv), per DATABASE_TRANSPORT with every ' +
+        'The environment variables a real deployment must set (assertRealEnv, under NODE_ENV=production), per DATABASE_TRANSPORT with every ' +
         "optional port at its default, under 'ports' what each choice of an optional port's switch requires, and under " +
         "'auth' what each choice of AUTH_TENANCY and AUTH_ORG_SOURCE requires, from " +
         "packages/kit/src/adapters/real/index.test.ts. A new one breaks every deployment that lacks it: change this file only with a 'minor' " +
@@ -750,6 +780,8 @@ describe('the required environment', () => {
     async function requiredOn(transport: string, switches: Record<string, string> = {}): Promise<string[]> {
         const { assertRealEnv } = await import('./index')
         for (const name of Object.keys(process.env)) vi.stubEnv(name, undefined)
+        // A deployment's server serves a build: NODE_ENV=production, which some variables are required under.
+        vi.stubEnv('NODE_ENV', 'production')
         vi.stubEnv('DATABASE_TRANSPORT', transport)
         stubEnv(switches)
         let message = ''

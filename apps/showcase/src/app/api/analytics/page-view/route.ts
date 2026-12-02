@@ -2,7 +2,7 @@ import { analytics, auth } from '@sssb/kit/adapters/index'
 import { withPortErrors } from '../../respond'
 
 export async function POST(request: Request): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.getCurrentUser()
         // A page-view beacon must never 500: an aborted/empty body just yields an empty path.
         const body: unknown = await request.json().catch(() => ({}))

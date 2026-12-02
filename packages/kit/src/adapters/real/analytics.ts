@@ -13,7 +13,7 @@ export const CAPTURE_TIMEOUT_MS = 2_000
  * layout awaits a flag read on every authenticated render, so a slow PostHog costs every page this much, once: a second
  * is what a page can afford, and shorter than a capture (which no render awaits for its own sake) because a flag read
  * is on the way to the person's page. Without it the client's own bound is three seconds, with one retry after a
- * delay (posthog-node 5.73, which builds on @posthog/core's stateless client): six seconds and more per page in an
+ * delay (posthog-node 6.2, which builds on @posthog/core's stateless client): six seconds and more per page in an
  * outage. The client is told the same bound with no retries, so the request is aborted rather than left running, and
  * the adapter holds to it whatever the client does.
  */

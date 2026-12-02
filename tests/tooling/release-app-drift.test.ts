@@ -113,9 +113,9 @@ const REDIRECT_TARGETS = new Set(['$GITHUB_STEP_SUMMARY', '/dev/null', '&1', '&2
  * instrument. When this goes red: re-read every use of the token in the job against those rules and
  * `RELEASE_APP_PERMISSIONS`, and only then update the hash (the failure message prints the new one).
  */
-// Re-reviewed for ADR-0014 P7: the one change is the version check before `git apply`, which now also admits a
-// release candidate's `0.x.y-rc.N`; every use of the token, and the push itself, are as they were.
-const PUSH_JOB_SHA256 = '3ee60ad934665378f54c41ac19d93181fd0b0068e4b0faf7d7346c40d4ee5e6d'
+// Re-reviewed 2026-11-30: the one change is the mint step's pin, create-github-app-token 3.3.0 to 3.4.0, whose
+// action.yml (inputs, outputs, runtime) is the same at both SHAs; every use of the token, and the push, are as they were.
+const PUSH_JOB_SHA256 = 'bb89e9ae3f7a76e4136a72a6831a65eb99d3a43c9b4e27bfbfd758a02334b3f9'
 
 /** Variables the token step may assign, as release.yml does: the commit, the scratch repository, the header. */
 const ALLOWED_ASSIGNMENTS = new Set(['sha', 'pusher', 'auth'])

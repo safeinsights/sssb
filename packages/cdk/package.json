@@ -1,6 +1,6 @@
 {
     "name": "@sssb/cdk",
-    "version": "0.10.1",
+    "version": "0.11.0",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -30,7 +30,7 @@
     },
     "devDependencies": {
         "@sssb/tools": "workspace:*",
-        "aws-cdk-lib": "^2.274.0",
+        "aws-cdk-lib": "^2.278.0",
         "constructs": "^10.8.1"
     }
 }

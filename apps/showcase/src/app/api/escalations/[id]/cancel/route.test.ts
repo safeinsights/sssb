@@ -47,9 +47,15 @@ const REQUEST = {
 }
 
 function post(id = 'c0000000-0000-4000-8000-000000000001'): Promise<Response> {
-    return POST(new Request(`http://localhost/api/escalations/${id}/cancel`, { method: 'POST' }), {
-        params: Promise.resolve({ id }),
-    })
+    return POST(
+        new Request(`http://localhost/api/escalations/${id}/cancel`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+        }),
+        {
+            params: Promise.resolve({ id }),
+        },
+    )
 }
 
 beforeEach(() => {

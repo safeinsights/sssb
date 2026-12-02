@@ -42,7 +42,8 @@ const ALLOWED_DEFAULT_INTEGRATIONS = new Set([...V10_DEFAULT_INTEGRATIONS, ...V1
  * otherwise. 11.12 adds, on Node: `Aws` (a span per AWS SDK command, with S3 bucket names and Secrets Manager
  * ARNs), `AwsLambdaWeb` (Lambda context), `Dataloader` (cache keys verbatim), `Knex`, `Neon`, `Nitro`,
  * `Mastra`, `PiDurable`, `McpServer` and four AI clients (`Groq`, `Mistral`, `TogetherAI`, `TypeSafe`); and on the
- * Next.js server, `NextjsUseCache` (`'use cache'` tags verbatim). Several of them attach metadata that no
+ * Next.js server, `NextjsUseCache` (`'use cache'` tags verbatim). 11.20 adds `ClickHouse` (query spans) and `PiAi`
+ * (an AI client) on Node. Several of them attach metadata that no
  * `dataCollection` key gates; the rest are dropped too, because an allowlist does not judge.
  * `default-integrations.test.ts` lists what this drops from the installed SDK's real defaults.
  */

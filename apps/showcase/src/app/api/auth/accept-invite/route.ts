@@ -2,7 +2,7 @@ import { db, isSimulated } from '@sssb/kit/adapters/index'
 import { acceptInvite } from '@sssb/kit/adapters/fake/auth'
 import { listAgreementsForTenant, recordAcceptance } from '@sssb/kit/db/agreements'
 import { tenantIdForSlug } from '@sssb/kit/db/tenant-lookup'
-import { readJsonObject, refuseNonJson, withPortErrors } from '../../respond'
+import { readJsonObject, withPortErrors } from '../../respond'
 
 /** The auth port's display-name limit. */
 const MAX_NAME_LENGTH = 256
@@ -16,9 +16,7 @@ const MAX_NAME_LENGTH = 256
 
 export async function POST(request: Request): Promise<Response> {
     if (!isSimulated) return new Response(null, { status: 404 })
-    const refused = refuseNonJson(request)
-    if (refused) return refused
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const { inviteId, name, locale } = await readJsonObject(request)
         // The name is stored and shown to every member of the org: the auth port's limit, a non-blank string of at
         // most 256 characters, as the profile route holds it.

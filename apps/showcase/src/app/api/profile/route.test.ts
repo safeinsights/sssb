@@ -7,7 +7,13 @@ const h = vi.hoisted(() => ({ updateProfile: vi.fn(), requireUser: vi.fn() }))
 vi.mock('@sssb/kit/adapters/index', () => ({ auth: { updateProfile: h.updateProfile, requireUser: h.requireUser } }))
 
 function post(body: string): Promise<Response> {
-    return POST(new Request('http://localhost/api/profile', { method: 'POST', body }))
+    return POST(
+        new Request('http://localhost/api/profile', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body,
+        }),
+    )
 }
 
 beforeEach(() => {

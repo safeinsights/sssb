@@ -41,9 +41,15 @@ function user(overrides: Partial<AuthUser> = {}): AuthUser {
 }
 
 function confirm(id = 'a0000000-0000-4000-8000-000000000001'): Promise<Response> {
-    return POST(new Request(`http://localhost/api/attachments/${id}/confirm`, { method: 'POST' }), {
-        params: Promise.resolve({ id }),
-    })
+    return POST(
+        new Request(`http://localhost/api/attachments/${id}/confirm`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+        }),
+        {
+            params: Promise.resolve({ id }),
+        },
+    )
 }
 
 beforeEach(() => {
