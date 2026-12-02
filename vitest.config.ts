@@ -120,6 +120,11 @@ export default defineConfig(async (): Promise<ViteUserConfig> => ({
                 },
             },
         ],
+        // Two workers on CI, not Vitest's default of one per core less one: GitHub's runner for a public repository has
+        // four cores and 16 GB, and the whole unit run (each personal-data suite opening pglite worlds of its own) passed
+        // that memory with three, so the runner was shut down mid-run (measured 2026-12-01 at about 17 GB of node
+        // processes with three workers). Locally the default stands.
+        ...(process.env['CI'] ? { maxWorkers: 2 } : {}),
         coverage: {
             provider: 'v8',
             // Extension-bound: an extension-less glob hands v8 the two `src/**/README.md` files

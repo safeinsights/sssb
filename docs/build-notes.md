@@ -2467,3 +2467,13 @@ included, into `.next/standalone`. The fix is its documented opt-out, `/*turbopa
 argument, since those paths are the world's data at run time and never code. To find the next one: `next build` in the
 starter and read the "Turbopack build encountered N warnings" block; each warning carries its import trace. The one
 left, `adapters/fake/data-dir.ts`'s `dataDir`, predates this and leaves the packed consumer's standalone clean.
+
+## The unit run on CI uses two workers (2026-12-01, `fix/data-requests-restore-export`)
+
+After the personal-data slices met on `int-data-requests` (the surfaces' suites and the restore slice's), CI's
+`lint-typecheck-unit` job was shut down by the runner partway through the unit run three times in a row, at different
+tests, while each branch alone had passed. Run locally with three workers (Vitest's default on GitHub's four-core
+runner for a public repository), the coverage run's node processes peaked at about 17 GB, against the runner's 16 GB:
+many suites open pglite worlds of their own, and the v8 coverage adds to each worker. The root `vitest.config.ts` now
+sets `maxWorkers: 2` when `CI` is set, trading some minutes for headroom. Locally the default stands. If the job is
+shut down again, look first at which suites hold pglite worlds open across tests, then at the worker count.
