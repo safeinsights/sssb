@@ -474,7 +474,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 160 subpaths your app may
+lists the 161 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
 other 122 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
@@ -841,6 +841,59 @@ runs.
   `release` over a table of your own) makes the guard hold across instances; SSSB does not ship one yet
   (safeinsights/sssb#205). In `pnpm dev` both wrappers verify against the per-checkout dev secret instead of the
   variable.
+
+## People who call with a token of your own
+
+A route a person may call from a command-line tool, with a personal API token your app issued, as well as from the
+browser with their session, resolves its caller with `requirePersonCaller` (`@sssb/kit/server-lib/person-caller`) and
+authorizes the actor it returns. One handler serves both:
+
+```ts
+import { authorize } from '@sssb/kit/authz/authorize'
+import { requirePersonCaller } from '@sssb/kit/server-lib/person-caller'
+import { cliTokens } from '@/domain/cli-tokens'
+import { withPortErrors } from '../respond'
+
+export async function POST(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
+        const { actor, tenantId, org } = await requirePersonCaller(request, cliTokens)
+        authorize(actor, 'create', { type: 'Item', orgId: org.id })
+        // … db.withTenant(tenantId, …)
+    })
+}
+```
+
+- **The verifier is yours**, `{ header, verify }` (`PersonCredentialVerifier`), in a module of its own and imported by
+  name, or as a member of a namespace import (`import * as tokens from …`, then `tokens.cli`): the authorization check
+  refuses one written in the route, which could return anyone, and a property of an imported object, which any module
+  can replace. `header` is `x-` and
+  lowercase letters, digits and hyphens (`x-acme-token`): a header no browser sends of its own, and one that reaches
+  your server through `SssbApp`'s distribution, which signs every origin request in `Authorization` and so replaces
+  whatever a caller sent there. `verify(token)` looks the token up (by a hash, compared in constant time) and returns
+  `{ userId, tenantId, orgId, credential: { kind, id } }`, or null when it does not verify. `kind` is one of your
+  `AppPersonCredentialKind`s, registered in `apps/<app>/src/app-config/abilities.ts`; `id` is the token row's id,
+  recorded on the actor and in the audit trail, never the secret.
+- **With the header present, the token decides.** One that does not verify, is bound to an org that is gone, or belongs
+  to a person no longer a member there is a 401, and the session is not read: a stale tool learns its token is dead
+  instead of acting as whoever is signed in. A request with both a token and a session cookie is the token's person.
+  Without the header, the session is read, as `auth.requireUser()` would.
+- **The person's standing is read on every call**, through `abilityActorFromCredential`: a token caller removed or
+  demoted is judged as they are now. Their actor never wields `manageAll`, and reaches a session-only subject only where
+  your `nonSessionAdministration` names the token's kind. Which tenant the person's account names is not re-read (no
+  port call reads another account's tenant): revoke a person's tokens when they leave a tenant.
+- **The cross-site guard still runs first** (`withPortErrors`), for both callers. A command-line tool sends no
+  `Sec-Fetch-Site`, and sends a JSON body on a POST, PUT or PATCH; a file goes through a storage upload target, as a
+  browser's does.
+- **A login trade** (a route that turns a one-time code a signed-in person approved in the browser into a token) acts
+  as nobody yet: the approval, made with the session, is where `authorize` runs. Name the trade in your
+  `authz-exemptions.mjs`, its reason the possession of the approved code, with a `calls` gate on the function that
+  redeems it (`{ kind: 'calls', callees: ['redeemLoginCode'] }`), as SSSB exempts its invite acceptance. A handler whose
+  exemption's gate holds passes whatever it does or does not authorize.
+- **Never resolve a token in a helper of your own.** The check refuses a helper handed the request, and one that reads
+  the header through `headers()` inside itself is out of its sight: it would pass unseen, which is exactly the shape
+  `requirePersonCaller` replaces.
+
+SSSB issues, stores and revokes no tokens yet (safeinsights/sssb#108); when it does, its verifier plugs in here.
 
 ## Cutover — from hermetic to real
 

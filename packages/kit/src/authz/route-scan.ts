@@ -108,6 +108,10 @@ import ts from 'typescript'
  * - `abilityActorFromUser` or `abilityActorFromService`, imported by that name, whose first argument is itself such an
  *   actor (`abilityActorFromService(identity)`, `identity` the service wrapper's). SSSB's other builders
  *   (`abilityActorFromCredential`, `machineActor`) are judged as a helper is, by what they are handed;
+ * - SSSB's `requirePersonCaller` (`@sssb/kit/server-lib/person-caller`, imported from that module), in a route: it
+ *   verifies the token in the request it is handed, or reads the session, so the request it is handed is not judged; its
+ *   verifier must be a name imported from another module or a namespace import's member, and it is called directly
+ *   (not through `.call`, `.apply` or `.bind`) with no spread argument (`personCallerRefusal`);
  * - the `actor` or `identity` of the function `withServiceCaller` is handed in a route, destructured as a plain field
  *   (`withServiceCaller(async ({ actor }) => …)`) or read off a whole parameter (`ctx.actor`), neither reassigned:
  *   the wrapper builds them from the key it verified, and is trusted as the gate `service/` requires is. Its `request`
@@ -343,8 +347,10 @@ export interface HandlerFacts {
      * first statement, after an opening simulated-mode 404 with no `else`, is the guard's idiom on its own first
      * parameter (`const refused = refuseCrossSite(request)` then `if (refused) return refused`), or
      * `return withPortErrors(request, …)` on that parameter, whose other arguments are function literals or names,
-     * where that imported wrapper opens with the idiom on its own first parameter. No parameter of the handler or the
-     * wrapper may run code (a default). Names are matched, not modules (`gateName`).
+     * where that imported wrapper opens with the idiom on its own first parameter. A handler that opens with the
+     * simulated-mode 404 may instead follow it with the same idiom on the form-accepting guard
+     * (`refuseCrossSiteAcceptingForms`, `CrossSiteGuardNames.simulatedFormGuard`), and no other handler may. No
+     * parameter of the handler or the wrapper may run code (a default). Names are matched, not modules (`gateName`).
      */
     reachesCrossSiteGuard: boolean
     /**
@@ -399,14 +405,21 @@ export interface ScanOptions {
 /**
  * The names `HandlerFacts.reachesCrossSiteGuard` reads: the guard (`refuseCrossSite`, `@sssb/kit/server-lib/cross-site`)
  * and the wrappers that may carry it (`withPortErrors`, the app's own, in its `src/app/api/respond.ts`), which the scan
- * follows to their declaration through the imports.
+ * follows to their declaration through the imports; and the guard that also lets a form through
+ * (`refuseCrossSiteAcceptingForms`), which counts only right after an opening simulated-mode 404.
  */
 export interface CrossSiteGuardNames {
     guard: string
     wrappers: readonly string[]
+    /** Absent: no handler may open with a form-accepting guard. */
+    simulatedFormGuard?: string
 }
 
-const CROSS_SITE_GUARD: CrossSiteGuardNames = { guard: 'refuseCrossSite', wrappers: ['withPortErrors'] }
+const CROSS_SITE_GUARD: CrossSiteGuardNames = {
+    guard: 'refuseCrossSite',
+    wrappers: ['withPortErrors'],
+    simulatedFormGuard: 'refuseCrossSiteAcceptingForms',
+}
 
 /** Every route file under every root, each with its exported handlers analysed. */
 export function scanRoutes(roots: readonly ScanRoot[], options: ScanOptions = {}): ScannedRoute[] {
@@ -794,7 +807,9 @@ function actorNote(facts: HandlerFacts): string {
         `Resolve the caller inside the handler or the action, \`const user = await auth.requireUser()\` (or ` +
         `\`auth.getCurrentUser()\`), through \`abilityActorFromUser\` over that user, or with a helper imported from ` +
         `another module that is handed nothing of the request (no parameter, body, \`headers()\` or \`cookies()\`); ` +
-        `\`withServiceCaller\`'s \`actor\` and a module-level value count too. Never authorize a parameter of the ` +
+        `\`withServiceCaller\`'s \`actor\` and a module-level value count too. A route whose caller may be a person ` +
+        `with a token of the app's own in a header resolves them with \`requirePersonCaller(request, verifier)\` ` +
+        `(\`@sssb/kit/server-lib/person-caller\`), its verifier imported from another module. Never authorize a parameter of the ` +
         `handler or the action (the client supplies it), another wrapper's parameter, a value read from the request, or ` +
         `one captured from an enclosing function: an inline 'use server' function that closes over the page's \`user\` ` +
         `replays the person as they were when the page rendered.`
@@ -1068,7 +1083,9 @@ function judgeCrossSite(
         `handler's own first parameter, where withPortErrors is imported (the app's, from its ` +
         `src/app/api/respond.ts) and itself opens with the guard on its first parameter, or the guard itself: ` +
         `\`const refused = refuseCrossSite(request)\` then \`if (refused) return refused\` (refuseCrossSite from ` +
-        `@sssb/kit/server-lib/cross-site). ${guard.reason}` +
+        `@sssb/kit/server-lib/cross-site). A handler that opens with the simulated-mode 404 and must take a form (a ` +
+        `stand-in for something a browser posts one to) may use \`refuseCrossSiteAcceptingForms\` in that idiom ` +
+        `instead, right after the 404; no other handler may. ${guard.reason}` +
         `${notMachine} If your withPortErrors was written before the guard, copy the guard's two lines in as its first ` +
         `statements, as SSSB's starter has them. Nothing may run before the guard: a body read, a write, a branch that ` +
         `returns early, a Request built anew, a parameter default, an argument to the wrapper other than a function or a ` +
@@ -1745,6 +1762,10 @@ class RootScanner {
         const first = statements[at]
         if (first === undefined) return false
         if (guardIdiomAt(src, statements, at, request, this.crossSite.guard)) return true
+        // The form-accepting guard, only after the 404 that makes the handler nothing in a real build (`at` is 1 only
+        // when the handler opens with it): a simulated-only stand-in for something a browser posts a form to.
+        const form = this.crossSite.simulatedFormGuard
+        if (at === 1 && form !== undefined && guardIdiomAt(src, statements, at, request, form)) return true
         return (
             ts.isReturnStatement(first) &&
             first.expression !== undefined &&
@@ -2438,6 +2459,9 @@ class Reach {
     private resolverRefusal(call: ts.CallExpression, seen: Set<ts.Node>): string | undefined {
         const callee = unwrap(call.expression)
         const text = `\`${this.snippet(callee)}(…)\``
+        // SSSB's resolver of a session or a person's token, handed the request it verifies.
+        const personCaller = this.personCallerRefusal(call, callee)
+        if (personCaller !== null) return personCaller
         // The session, on a module's binding: `auth.requireUser()`, `auth.getCurrentUser()`.
         if (ts.isPropertyAccessExpression(callee) && SESSION_METHODS.has(callee.name.text)) {
             const receiver = unwrap(callee.expression)
@@ -2484,6 +2508,66 @@ class Reach {
             `${text} is neither the session (\`auth.requireUser()\`, \`auth.getCurrentUser()\`), one of SSSB's ` +
             `\`abilityActorFrom*\` builders, nor a helper imported from another module`
         )
+    }
+
+    /**
+     * For a call to SSSB's `requirePersonCaller` (PERSON_CALLER: imported from that module, under any local name or
+     * through a namespace import), why its result is not the caller, or undefined when it is; null for any other call.
+     * It verifies the token in the request it is handed, or reads the session, so the request it is handed is not
+     * judged. Its verifier is: a function written in the route could return anyone, so it must be a name imported from
+     * another module (or a member of a namespace import), where the app registers it once. A route's only: a page or a
+     * Server Action has no request of its own to hand it, and a browser sends no token header on either.
+     */
+    private personCallerRefusal(call: ts.CallExpression, callee: ts.Expression): string | undefined | null {
+        let imported: ValueImport | undefined
+        if (ts.isIdentifier(callee)) imported = valueImportOf(declarationOf(this.src, callee))
+        else if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(unwrap(callee.expression))) {
+            const ns = valueImportOf(declarationOf(this.src, unwrap(callee.expression) as ts.Identifier))
+            if (ns?.kind === 'namespace' && callee.name.text === PERSON_CALLER.name) imported = ns
+        }
+        // `requirePersonCaller.call(…)`, `.apply`, `.bind`: the arguments it is handed are not the call's own.
+        if (
+            ts.isPropertyAccessExpression(callee) &&
+            ts.isIdentifier(unwrap(callee.expression)) &&
+            this.isPinnedPersonCaller(unwrap(callee.expression) as ts.Identifier)
+        ) {
+            return `\`${this.snippet(callee)}(…)\` hands \`requirePersonCaller\` arguments the scan cannot read`
+        }
+        if (imported === undefined || imported.module !== PERSON_CALLER.module) return null
+        if (imported.kind === 'named' && imported.name !== PERSON_CALLER.name) return null
+        const text = `\`${this.snippet(callee)}(…)\``
+        if (this.kind !== 'route') return `${text} resolves a route's caller, not a page's or a Server Action's`
+        // A spread anywhere moves which argument is the verifier, so none is read.
+        if (call.arguments.some((argument) => ts.isSpreadElement(argument))) {
+            return `${text} is handed a spread, so its verifier is out of sight`
+        }
+        const verifier = call.arguments[1]
+        if (verifier === undefined) return `${text} is handed no verifier`
+        if (!this.isImportedName(unwrap(verifier))) {
+            return (
+                `${text} is handed the verifier \`${this.snippet(verifier)}\`, which is not a name imported from another ` +
+                `module: a verifier written in the route could return anyone`
+            )
+        }
+        return undefined
+    }
+
+    /** A name bound to SSSB's `requirePersonCaller` by a named import of its module (PERSON_CALLER). */
+    private isPinnedPersonCaller(id: ts.Identifier): boolean {
+        const imported = valueImportOf(declarationOf(this.src, id))
+        return (
+            imported?.kind === 'named' &&
+            imported.module === PERSON_CALLER.module &&
+            imported.name === PERSON_CALLER.name
+        )
+    }
+
+    /** An imported value's name (`cliTokens`), or a member of a namespace import (`tokens.cli`). */
+    private isImportedName(e: ts.Expression): boolean {
+        if (ts.isIdentifier(e)) return valueImportOf(declarationOf(this.src, e)) !== undefined
+        if (!ts.isPropertyAccessExpression(e) || !ts.isIdentifier(e.name)) return false
+        const head = unwrap(e.expression)
+        return ts.isIdentifier(head) && valueImportOf(declarationOf(this.src, head))?.kind === 'namespace'
     }
 
     /** Why a function of this file, called as `call`, does not return an actor the handler resolved; undefined if it does. */
@@ -2760,6 +2844,13 @@ class Reach {
 
 /** The members of SSSB's auth port that resolve the session's caller. */
 const SESSION_METHODS: ReadonlySet<string> = new Set(['requireUser', 'getCurrentUser'])
+
+/**
+ * SSSB's resolver of a route's person caller, by the session or a credential of the app's own in a header
+ * (`@sssb/kit/server-lib/person-caller`): its result is the caller (`Reach.personCallerRefusal`). Pinned to its module,
+ * as `authorize` is: an app's function of the same name is a helper handed the request.
+ */
+const PERSON_CALLER = { module: '@sssb/kit/server-lib/person-caller', name: 'requirePersonCaller' } as const
 
 /** SSSB's actor builders whose actor is the user or verified identity they are first handed, by exported name. */
 const FIRST_ARGUMENT_BUILDERS: ReadonlySet<string> = new Set(['abilityActorFromUser', 'abilityActorFromService'])
