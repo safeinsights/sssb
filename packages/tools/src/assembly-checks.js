@@ -350,19 +350,92 @@ function clusterOf(all) {
 const ERASURE_LOG_KEY_READ = ['secretsmanager:GetSecretValue', 'secretsmanager:DescribeSecret']
 
 /**
- * The server function, as `SssbApp` builds it under its `Default` id: the ONE Lambda function whose logical id starts
- * with `Server` (CDK's provider functions aside, as `lambdaFunction` finds it), with the role it runs as, when that role
- * is an `AWS::IAM::Role` of the stack that nothing else runs as. Anything else that names the role, outside the IAM
- * resources that grant to it, may run as it (a CodeBuild project's `ServiceRole`, a state machine's `RoleArn`, an
- * instance profile's `Roles`), and so may another function whose `Role` is not exactly a `Fn::GetAtt` of a role of the
- * stack (a `Fn::Sub` or `Fn::Join` of the server's, an ARN the check cannot place). Otherwise `why` says what was
- * found: then nothing is the erasure log's key, and a grant on it fails.
+ * The resources other than a Lambda function that can run as a role (or hand one to whatever they run), and the
+ * properties where each names it: `*` for a type whose role may sit anywhere in its properties (a nested stack's
+ * parameters, a pipeline's or a delivery stream's many). A resource of a type not listed is not taken to run as a role
+ * because it names one: a bucket policy that grants the role, an alarm whose description names it.
+ * @type {Record<string, readonly string[]>}
+ */
+const RUNS_AS_ROLE = {
+    'AWS::Amplify::App': ['IAMServiceRole'],
+    'AWS::ApiGateway::Method': ['Integration'],
+    'AWS::AppRunner::Service': ['InstanceConfiguration', 'SourceConfiguration'],
+    'AWS::AppSync::DataSource': ['ServiceRoleArn'],
+    'AWS::Batch::ComputeEnvironment': ['ServiceRole', 'ComputeResources'],
+    'AWS::Batch::JobDefinition': ['*'],
+    'AWS::Bedrock::Agent': ['AgentResourceRoleArn'],
+    'AWS::CloudFormation::Stack': ['*'],
+    'AWS::CodeBuild::Project': ['ServiceRole'],
+    'AWS::CodePipeline::Pipeline': ['*'],
+    'AWS::Cognito::IdentityPoolRoleAttachment': ['Roles', 'RoleMappings'],
+    'AWS::EC2::Instance': ['IamInstanceProfile'],
+    'AWS::ECS::Service': ['Role'],
+    'AWS::ECS::TaskDefinition': ['TaskRoleArn', 'ExecutionRoleArn'],
+    'AWS::EKS::Cluster': ['RoleArn'],
+    'AWS::EKS::Nodegroup': ['NodeRole'],
+    'AWS::EKS::PodIdentityAssociation': ['RoleArn'],
+    'AWS::EMR::Cluster': ['JobFlowRole', 'ServiceRole'],
+    'AWS::Events::Rule': ['RoleArn', 'Targets'],
+    'AWS::Glue::Crawler': ['Role'],
+    'AWS::Glue::Job': ['Role'],
+    'AWS::IAM::InstanceProfile': ['Roles'],
+    'AWS::IoT::TopicRule': ['*'],
+    'AWS::KinesisFirehose::DeliveryStream': ['*'],
+    'AWS::Logs::Destination': ['RoleArn'],
+    'AWS::Logs::SubscriptionFilter': ['RoleArn'],
+    'AWS::MWAA::Environment': ['ExecutionRoleArn'],
+    'AWS::Pipes::Pipe': ['RoleArn'],
+    'AWS::SageMaker::Model': ['ExecutionRoleArn'],
+    'AWS::SageMaker::NotebookInstance': ['RoleArn'],
+    'AWS::Scheduler::Schedule': ['Target'],
+    'AWS::StepFunctions::StateMachine': ['RoleArn'],
+    'AWS::Transfer::User': ['Role'],
+}
+
+/**
+ * Whether `value` (a property of a resource that can run as a role) names the role `roleId`: by its logical id, as a
+ * token (`Ref`, `Fn::GetAtt`, `${Role.Arn}` in a `Fn::Sub`), or by the `RoleName` the stack gives it, as written in a
+ * literal ARN or a bare name.
+ * @param {unknown} value
+ * @param {string} roleId
+ * @param {unknown} roleName
+ */
+function namesRole(value, roleId, roleName) {
+    const text = JSON.stringify(value ?? null)
+    if (new RegExp(`(^|[^A-Za-z0-9])${roleId}([^A-Za-z0-9]|$)`).test(text)) return true
+    if (typeof roleName !== 'string' || roleName === '') return false
+    // An IAM role name is made of letters, digits and `+=,.@_-`: anything else ends it.
+    const name = roleName.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    return new RegExp(`(^|[^\\w+=,.@-])${name}([^\\w+=,.@-]|$)`).test(text)
+}
+
+/**
+ * The server function: the ONE Lambda function whose environment names `ERASURE_LOG_KEY_SECRET_ARN` (as `SssbApp`
+ * builds it, under whatever construct id), or, where none does, the ONE whose logical id starts with `Server` (CDK's
+ * provider functions aside, as `lambdaFunction` finds it); with the role it runs as, when that role is an
+ * `AWS::IAM::Role` of the stack that nothing else runs as. Another function whose `Role` is not exactly a `Fn::GetAtt` of
+ * a role of the stack (a `Fn::Sub` or `Fn::Join` of the server's, an ARN the check cannot place) may run as it, and so
+ * may a resource of a type that runs as a role (`RUNS_AS_ROLE`: a CodeBuild project's `ServiceRole`, a state machine's
+ * `RoleArn`, an instance profile's `Roles`, an ECS task definition's roles, ...) that names it there (`namesRole`).
+ * Otherwise `why` says what was found: then nothing is the erasure log's key, and a grant on it fails.
  * @param {Resources} all
  * @returns {{ server: { fn: Resource, roleId: string } } | { why: string }}
  */
 function serverOf(all) {
     const functions = Object.entries(all).filter(([, r]) => r.Type === 'AWS::Lambda::Function')
-    const servers = functions.filter(([id]) => id.startsWith('Server') && !id.includes('Provider'))
+    const naming = functions.filter(
+        ([, r]) =>
+            /** @type {{ Variables?: Record<string, unknown> } | undefined} */ (r.Properties?.Environment)?.Variables?.[
+                'ERASURE_LOG_KEY_SECRET_ARN'
+            ] !== undefined,
+    )
+    if (naming.length > 1) {
+        return {
+            why: `several Lambda functions name ERASURE_LOG_KEY_SECRET_ARN: ${naming.map(([id]) => id).join(', ')}`,
+        }
+    }
+    const servers =
+        naming.length === 1 ? naming : functions.filter(([id]) => id.startsWith('Server') && !id.includes('Provider'))
     if (servers.length === 0) return { why: 'no Lambda function’s logical id starts with Server' }
     if (servers.length > 1) {
         return {
@@ -372,13 +445,15 @@ function serverOf(all) {
     const [serverId, fn] = /** @type {[string, Resource]} */ (servers[0])
     const roleId = roleOf(all, fn)
     if (roleId === undefined) return { why: `${serverId}’s Role is not a Fn::GetAtt of a role of the stack` }
-    const named = new RegExp(`(^|[^A-Za-z0-9])${roleId}([^A-Za-z0-9]|$)`)
+    const roleName = all[roleId]?.Properties?.RoleName
     const sharing = Object.entries(all)
         .filter(([id, r]) => {
             if (id === serverId || id === roleId) return false
             if (r.Type === 'AWS::Lambda::Function') return roleOf(all, r) === undefined || roleOf(all, r) === roleId
-            if (POLICY_TYPES.has(r.Type) || PRINCIPAL_TYPES.has(r.Type)) return false
-            return named.test(JSON.stringify(r.Properties ?? {}))
+            const where = RUNS_AS_ROLE[r.Type]
+            if (where === undefined) return false
+            const props = r.Properties ?? {}
+            return where.some((key) => namesRole(key === '*' ? props : props[key], roleId, roleName))
         })
         .map(([id, r]) => `${id} (${r.Type})`)
     if (sharing.length > 0) return { why: `may run as the server’s role ${roleId}: ${sharing.join(', ')}` }
@@ -413,10 +488,36 @@ function erasureLogKeyOf(all, server) {
 }
 
 /**
+ * The secret of the stack a `{ Ref: <id> }` names, by logical id: the secret itself, or for a
+ * `SecretTargetAttachment` (whose `Ref` is its secret's ARN) the secret its `SecretId` names, exactly by `Ref`.
+ * Undefined for anything else.
+ * @param {Resources} all
+ * @param {unknown} value
+ * @returns {string | undefined}
+ */
+function secretNamed(all, value) {
+    if (value === null || typeof value !== 'object' || Object.keys(value).length !== 1) return undefined
+    const ref = /** @type {{ Ref?: unknown }} */ (value).Ref
+    if (typeof ref !== 'string') return undefined
+    const resource = all[ref]
+    if (resource?.Type === 'AWS::SecretsManager::Secret') return ref
+    if (resource?.Type !== 'AWS::SecretsManager::SecretTargetAttachment') return undefined
+    const attached = /** @type {{ Ref?: unknown } | undefined} */ (resource.Properties?.SecretId)
+    return attached !== null &&
+        typeof attached === 'object' &&
+        Object.keys(attached).length === 1 &&
+        typeof attached.Ref === 'string' &&
+        all[attached.Ref]?.Type === 'AWS::SecretsManager::Secret'
+        ? attached.Ref
+        : undefined
+}
+
+/**
  * Each resource policy that may be on the erasure log's key, as `<id>`: any `AWS::SecretsManager::ResourcePolicy` whose
- * `SecretId` is not exactly `{ Ref: <id> }` of another secret of the stack. Whoever it lets in, even a role one of the
- * stack's own functions runs as, it grants the key with no IAM statement for the checks to read, and only the server
- * may hold the key.
+ * `SecretId` is not exactly `{ Ref: <id> }` of another secret of the stack, or of an attachment of one (`secretNamed`:
+ * the cluster's secret is often named by its attachment). Whoever it lets in, even a role one of the stack's own
+ * functions runs as, it grants the key with no IAM statement for the checks to read, and only the server may hold the
+ * key.
  * @param {Resources} all
  * @param {string} keyId
  * @returns {string[]}
@@ -425,10 +526,8 @@ function keyResourcePolicies(all, keyId) {
     return Object.entries(all)
         .filter(([, r]) => r.Type === 'AWS::SecretsManager::ResourcePolicy')
         .filter(([, r]) => {
-            const secretId = r.Properties?.SecretId
-            if (secretId === null || typeof secretId !== 'object' || Object.keys(secretId).length !== 1) return true
-            const ref = /** @type {{ Ref?: unknown }} */ (secretId).Ref
-            return typeof ref !== 'string' || ref === keyId || all[ref]?.Type !== 'AWS::SecretsManager::Secret'
+            const secret = secretNamed(all, r.Properties?.SecretId)
+            return secret === undefined || secret === keyId
         })
         .map(([id]) => id)
 }
@@ -485,9 +584,12 @@ export function secretGrantProblems(resources) {
     const problems = []
     // The database secret is read by name, on every shape, and beside it only the erasure log's key, read only and by
     // the server alone: never a wildcard, never another secret.
-    const secretIds = databaseSecretIds(resources, clusterId)
     const found = serverOf(resources)
     const key = 'server' in found ? erasureLogKeyOf(resources, found.server) : undefined
+    // The key is never the cluster's secret, even attached to the cluster: a grant on it is judged as the key's.
+    const secretIds = databaseSecretIds(resources, clusterId).filter(
+        (id) => key === undefined || secretNamed(resources, { Ref: id }) !== key.keyId,
+    )
     const secretGrants = placedGrantsOf(resources, 'secretsmanager')
     if (!(
         secretIds.length > 0 &&

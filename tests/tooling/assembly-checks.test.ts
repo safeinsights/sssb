@@ -587,6 +587,38 @@ describe("the erasure log's key", () => {
         expect(secretGrantProblems(t)).toEqual([])
     })
 
+    // The cluster's secret is as often named by its attachment, whose Ref is the secret's ARN (review round 2, G1).
+    it('leaves a resource policy on the cluster’s secret, named by its attachment, to its own check', () => {
+        const t = withKey([readKey], ref('Key'), {
+            SecretPolicy: keyPolicy(ref('Attach'), 'secretsmanager:GetSecretValue'),
+        })
+        expect(secretGrantProblems(t)).toEqual([])
+    })
+
+    it('refuses a resource policy on an attachment of the key, and a grant on the key attached to the cluster', () => {
+        const attached = {
+            KeyAttach: {
+                Type: 'AWS::SecretsManager::SecretTargetAttachment',
+                Properties: { TargetId: ref('Elsewhere'), SecretId: ref('Key') },
+            },
+            KeyPolicy: keyPolicy(ref('KeyAttach'), 'secretsmanager:GetSecretValue'),
+        }
+        const problems = secretGrantProblems(withKey([readKey], ref('Key'), attached))
+        expect(problems.filter((problem) => problem.startsWith(KEY_POLICY))).toEqual([`${KEY_POLICY}: KeyPolicy`])
+        // Attached to the cluster, the key is still the key: the Migrator may not read it as the cluster's secret, by the
+        // key's name or by its attachment's.
+        for (const resource of [ref('Key'), ref('KeyAttach')]) {
+            const onCluster = withKey([readKey], ref('Key'), {
+                KeyAttach: {
+                    Type: 'AWS::SecretsManager::SecretTargetAttachment',
+                    Properties: { TargetId: ref('Cluster'), SecretId: ref('Key') },
+                },
+                MigratorPolicy: policy(['MigratorRole'], [{ ...readKey, Resource: resource }]),
+            })
+            expect(secretGrantProblems(onCluster)).toContain(MESSAGE)
+        }
+    })
+
     // Anything else that runs as the server's role reads the key as the server does (review round 1, P2, P2b, P4).
     it.each([
         ['a function whose role is the server’s, by Fn::Sub', { 'Fn::Sub': '${ServerRole.Arn}' }],
@@ -607,6 +639,10 @@ describe("the erasure log's key", () => {
             { RoleArn: { 'Fn::Sub': '${ServerRole.Arn}' } },
         ],
         ['an instance profile', 'AWS::IAM::InstanceProfile', { Roles: [ref('ServerRole')] }],
+        ['an ECS task', 'AWS::ECS::TaskDefinition', { TaskRoleArn: roleOf('ServerRole') }],
+        ['a schedule’s target', 'AWS::Scheduler::Schedule', { Target: { Arn: 'x', RoleArn: roleOf('ServerRole') } }],
+        ['a rule’s target', 'AWS::Events::Rule', { Targets: [{ Id: 't', RoleArn: roleOf('ServerRole') }] }],
+        ['a nested stack it is handed to', 'AWS::CloudFormation::Stack', { Parameters: { R: roleOf('ServerRole') } }],
     ])('refuses the key when %s runs as the server’s role', (_, type, properties) => {
         const t = withKey([readKey], ref('Key'), { Runner: { Type: type, Properties: properties } })
         const problems = secretGrantProblems(t)
@@ -614,16 +650,79 @@ describe("the erasure log's key", () => {
         expect(problems.some((problem) => problem.includes(`Runner (${type})`))).toBe(true)
     })
 
-    it('says so when it finds no single server function', () => {
+    // A name the role's RoleName gives it can be written out in full, where no token shows (review round 2, G3).
+    it.each([
+        ['a literal ARN', 'arn:aws:iam::111111111111:role/app-server'],
+        ['its bare name', 'app-server'],
+    ])('refuses the key when a CodeBuild project runs as the server’s role by %s', (_, serviceRole) => {
+        const t = withKey([readKey], ref('Key'), {
+            ServerRole: { Type: 'AWS::IAM::Role', Properties: { RoleName: 'app-server' } },
+            Build: { Type: 'AWS::CodeBuild::Project', Properties: { ServiceRole: serviceRole } },
+        })
+        const problems = secretGrantProblems(t)
+        expect(problems).toContain(MESSAGE)
+        expect(problems.some((problem) => problem.includes('Build (AWS::CodeBuild::Project)'))).toBe(true)
+        const other = { Type: 'AWS::CodeBuild::Project', Properties: { ServiceRole: `${serviceRole}-reports` } }
+        expect(secretGrantProblems({ ...t, Build: other })).toEqual([])
+    })
+
+    // Naming the role is not running as it: only a resource of a type that runs as a role, where it names one, is
+    // (review round 2, G5, G13, G14).
+    it.each([
+        [
+            'a bucket policy granting the server’s role',
+            {
+                Type: 'AWS::S3::BucketPolicy',
+                Properties: {
+                    Bucket: ref('Bucket'),
+                    PolicyDocument: {
+                        Statement: [
+                            { Effect: 'Allow', Principal: { AWS: roleOf('ServerRole') }, Action: 's3:GetObject' },
+                        ],
+                    },
+                },
+            },
+        ],
+        [
+            'an alarm whose description names it',
+            { Type: 'AWS::CloudWatch::Alarm', Properties: { AlarmDescription: 'ServerRole errors' } },
+        ],
+        [
+            'a schedule invoking the server on a role of its own',
+            {
+                Type: 'AWS::Scheduler::Schedule',
+                Properties: { Target: { Arn: roleOf('ServerFn'), RoleArn: roleOf('MigratorRole') } },
+            },
+        ],
+    ])('leaves the key to the server beside %s', (_, resource) => {
+        expect(secretGrantProblems(withKey([readKey], ref('Key'), { Beside: resource }))).toEqual([])
+    })
+
+    // SssbApp under a construct id of its own prefixes every logical id: the server is the function that names the key
+    // (review round 2, the idapp repro).
+    it('finds the server by the key it names, whatever its logical id', () => {
+        const renamed = withKey([readKey])
+        renamed['AppServer1A2B3C4D'] = renamed['ServerFn']!
+        delete renamed['ServerFn']
+        expect(secretGrantProblems(renamed)).toEqual([])
         const unnamed = withKey([readKey])
         unnamed['AppFn'] = unnamed['ServerFn']!
         delete unnamed['ServerFn']
-        const none = secretGrantProblems(unnamed)
-        expect(none).toContain(MESSAGE)
-        expect(none.some((problem) => problem.includes('no Lambda function’s logical id starts with Server'))).toBe(
-            true,
+        expect(secretGrantProblems(unnamed)).toEqual([])
+    })
+
+    it('says so when it finds no single server function', () => {
+        const two = secretGrantProblems(
+            withKey([readKey], ref('Key'), {
+                WorkerFn: fn('WorkerRole', { ERASURE_LOG_KEY_SECRET_ARN: ref('Key') }),
+                WorkerRole: { Type: 'AWS::IAM::Role', Properties: {} },
+            }),
         )
-        const two = secretGrantProblems(withKey([readKey], ref('Key'), { ServerTwoFn: fn('ServerTwoRole') }))
-        expect(two.some((problem) => problem.includes('ServerFn, ServerTwoFn'))).toBe(true)
+        expect(two).toContain(MESSAGE)
+        expect(
+            two.some((problem) =>
+                problem.includes('several Lambda functions name ERASURE_LOG_KEY_SECRET_ARN: ServerFn, WorkerFn'),
+            ),
+        ).toBe(true)
     })
 })

@@ -484,6 +484,43 @@ describe('the erasure log', () => {
         expect(done?.detail).toEqual({ account: 'deleted' })
     })
 
+    it('records the account deleted when a first pass kept it, failed at the log, and deleted it on the retry', async () => {
+        const world = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        accounts.set('fixture-gone-2', { id: 'fixture-gone-2', name: 'Gone', emails: ['two@example.test'] })
+        await givePersonRows(world, 'fixture-gone-2', 'two@example.test')
+        const deps = depsOf(world, auth, log)
+        const { request } = await requestErasure(deps, {
+            tenantId: harbor,
+            orgId: orgs['steward']!,
+            actor: OPERATOR,
+            by: 'operator',
+            subjectUserId: 'fixture-gone-2',
+            now: T0,
+        })
+        const end = at(personalData.policy.holdDays * DAY_MS)
+        // Kept on the first try (still in another tenant's team, say); out of it by the retry, and deleted then.
+        const answers: AccountDeletion[] = ['kept', 'deleted']
+        auth.deleteAccount = async () => answers.shift() ?? 'absent'
+        store.faults.failPuts = 1
+        expect((await runPersonalDataRequest(world.port, harbor, request.id, deps, end)).outcome).toBe('failed')
+        expect((await getPersonalDataRequest(world.port, harbor, request.id))?.accountOutcome).toBe('kept')
+        const retry = at(DAY_MS * 31)
+        expect((await runPersonalDataRequest(world.port, harbor, request.id, deps, retry)).outcome).toBe('settling')
+        expect(answers).toEqual([])
+        const settle = new Date(retry.getTime() + PERSONAL_DATA_SETTLE_MS)
+        expect((await runPersonalDataRequest(world.port, harbor, request.id, deps, settle)).outcome).toBe('done')
+        const [done] = await world.db
+            .selectFrom('audit_events')
+            .select('detail')
+            .where('action', '=', 'personal-data.erased')
+            .where('subject_id', '=', request.id)
+            .execute()
+        expect(done?.detail).toEqual({ account: 'deleted' })
+    })
+
     it('finds the pseudonym of a disputed acceptance by the address the person gives, in its tenant only', async () => {
         const world = await restore(base)
         const store = memoryStore()
@@ -1460,6 +1497,242 @@ describe('the replay after a backup restore', () => {
         )
         expect(calls).toEqual([])
         await expectPersonErased(restored.db, harbor, { id: 'fixture-first', emails: ['first@example.test'] })
+    })
+
+    /** A request the backup holds in its hold, erased since (`delete`), its address registered by someone else. */
+    const heldThenRestored = async () => {
+        const original = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        accounts.set('fixture-first', { id: 'fixture-first', name: 'First', emails: ['first@example.test'] })
+        await givePersonRows(original, 'fixture-first', 'first@example.test')
+        const deps = depsOf(original, auth, log)
+        const { request } = await requestErasure(deps, {
+            tenantId: harbor,
+            orgId: orgs['steward']!,
+            actor: OPERATOR,
+            by: 'operator',
+            subjectUserId: 'fixture-first',
+            now: T0,
+        })
+        const backup = await original.client.dumpDataDir('none')
+        const end = at(personalData.policy.holdDays * DAY_MS)
+        await runPersonalDataRequest(original.port, harbor, request.id, deps, end)
+        await runPersonalDataRequest(
+            original.port,
+            harbor,
+            request.id,
+            deps,
+            new Date(end.getTime() + PERSONAL_DATA_SETTLE_MS),
+        )
+        accounts.delete('fixture-first')
+        accounts.set('fixture-newcomer', { id: 'fixture-newcomer', name: 'New', emails: ['first@example.test'] })
+        const restored = await restore(backup)
+        return { restored, log, auth, request, now: new Date(end.getTime() + DAY_MS) }
+    }
+    const mailOf = async (world: World) =>
+        (await world.db.selectFrom('inbound_emails').select('from_email').execute()).map((row) => row.from_email)
+    const replayedOf = async (world: World, id: string) =>
+        (
+            await world.db
+                .selectFrom('audit_events')
+                .select('detail')
+                .where('action', '=', 'personal-data.erasure-replayed')
+                .where('subject_id', '=', id)
+                .execute()
+        ).map((row) => row.detail)
+
+    it('keeps the entry’s addresses for a restored held request the tick’s drain reaches before the replay', async () => {
+        const { restored, log, auth, request, now } = await heldThenRestored()
+        const deps = depsOf(restored, auth, log)
+        expect((await runPersonalDataTick(restored.port, now, deps)).erasures).toMatchObject({ ran: 1, failed: 0 })
+        // A held request with its own signed entry can only be a restore: a first pass leaves the hold before it writes.
+        expect(await getPersonalDataRequest(restored.port, harbor, request.id)).toMatchObject({
+            state: 'settling',
+            subjectEmails: ['first@example.test'],
+        })
+        expect(await replayedOf(restored, request.id)).toEqual([
+            { from: 'held', logged: request.id, found: 'restored' },
+        ])
+        const settle = new Date(now.getTime() + PERSONAL_DATA_SETTLE_MS)
+        expect((await runPersonalDataTick(restored.port, settle, deps)).erasures).toMatchObject({ ran: 1, failed: 0 })
+        expect((await getPersonalDataRequest(restored.port, harbor, request.id))?.state).toBe('done')
+        // The erased person's mail, from before the erasure, is erased again; the newcomer was never asked about.
+        expect(await mailOf(restored)).toEqual([expect.stringMatching(/^erased:/)])
+    })
+
+    it('keeps treating a restored held request as one on the retry of a first run that failed after it left the hold', async () => {
+        const { restored, log, auth, request, now } = await heldThenRestored()
+        // The app's erase hook fails once: after the precheck moved the request to `running`, before step 5.
+        let fail = true
+        const deps = {
+            ...depsOf(restored, auth, log),
+            inventory: {
+                ...personalData,
+                erase: async () => {
+                    if (fail) {
+                        fail = false
+                        throw new Error('hook unavailable')
+                    }
+                    return 'done' as const
+                },
+            },
+        }
+        expect(await runPersonalDataRequest(restored.port, harbor, request.id, deps, now)).toEqual({
+            outcome: 'failed',
+            state: 'running',
+            code: 'step-4.hook',
+        })
+        const retry = new Date(now.getTime() + DAY_MS)
+        expect((await runPersonalDataRequest(restored.port, harbor, request.id, deps, retry)).outcome).toBe('settling')
+        expect((await getPersonalDataRequest(restored.port, harbor, request.id))?.subjectEmails).toEqual([
+            'first@example.test',
+        ])
+        expect(await mailOf(restored)).toEqual([expect.stringMatching(/^erased:/)])
+        expect(await replayedOf(restored, request.id)).toEqual([
+            { from: 'held', logged: request.id, found: 'restored' },
+        ])
+    })
+
+    it('asks the provider on every retry of a first pass whose own entry was written: it keeps no address on the entry', async () => {
+        const world = await restore(base)
+        const store = memoryStore()
+        // The entry's write reaches the store and its answer is lost: the run fails at `log`, the entry stored.
+        let lose = 1
+        const put = store.storage.put.bind(store.storage)
+        store.storage.put = async (key, body, contentType) => {
+            await put(key, body, contentType)
+            if (lose > 0) {
+                lose -= 1
+                throw new Error('timeout')
+            }
+        }
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        accounts.set('fixture-twice', { id: 'fixture-twice', name: 'Twice', emails: ['twice@example.test'] })
+        await givePersonRows(world, 'fixture-twice', 'twice@example.test')
+        // `delete`: the account goes at step 6.
+        auth.deleteAccount = async () => (accounts.delete('fixture-twice'), 'deleted')
+        const deps = depsOf(world, auth, log)
+        const { request } = await requestErasure(deps, {
+            tenantId: harbor,
+            orgId: orgs['steward']!,
+            actor: OPERATOR,
+            by: 'operator',
+            subjectUserId: 'fixture-twice',
+            now: T0,
+        })
+        const end = at(personalData.policy.holdDays * DAY_MS)
+        expect(await runPersonalDataRequest(world.port, harbor, request.id, deps, end)).toEqual({
+            outcome: 'failed',
+            state: 'running',
+            code: 'log',
+        })
+        expect(await store.storage.list(ERASURE_LOG_PREFIX)).toEqual([erasureLogObjectKey(harbor, request.id)])
+        // Someone else registers the address since, and writes from it.
+        accounts.set('fixture-newcomer', { id: 'fixture-newcomer', name: 'New', emails: ['twice@example.test'] })
+        await world.db
+            .insertInto('inbound_emails')
+            .values({
+                tenant_id: harbor,
+                org_id: orgs['depot']!,
+                from_email: 'twice@example.test',
+                to_email: 'desk@example.test',
+            })
+            .execute()
+        // The first retry finds the entry, marks itself, and fails in the address lookup.
+        let fail = true
+        const asked: string[] = []
+        const flaky = {
+            ...auth,
+            findAccount: async (tenantSlug: string, lookup: { id: string } | { email: string }) => {
+                if ('email' in lookup) {
+                    asked.push(lookup.email)
+                    if (fail) {
+                        fail = false
+                        throw new Error('provider 503')
+                    }
+                }
+                return auth.findAccount(tenantSlug, lookup)
+            },
+        }
+        const flakyDeps = depsOf(world, flaky, log)
+        expect(await runPersonalDataRequest(world.port, harbor, request.id, flakyDeps, at(DAY_MS * 30))).toEqual({
+            outcome: 'failed',
+            state: 'running',
+            code: 'subject',
+        })
+        // The second retry asks the provider again: the address is the newcomer's, and so is the mail from it.
+        expect((await runPersonalDataRequest(world.port, harbor, request.id, flakyDeps, at(DAY_MS * 31))).outcome).toBe(
+            'settling',
+        )
+        expect(asked).toEqual(['twice@example.test', 'twice@example.test'])
+        expect((await getPersonalDataRequest(world.port, harbor, request.id))?.subjectEmails).toEqual([])
+        expect((await mailOf(world)).sort()).toEqual([expect.stringMatching(/^erased:/), 'twice@example.test'])
+        expect(await replayedOf(world, request.id)).toEqual([{ from: 'running', logged: request.id, found: 'log' }])
+    })
+
+    it('revokes no invitation of an address the entry kept for the open erasure the replay converged on, when someone else holds it', async () => {
+        const original = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        accounts.set('fixture-again', { id: 'fixture-again', name: 'Again', emails: ['again@example.test'] })
+        await givePersonRows(original, 'fixture-again', 'again@example.test')
+        const deps = depsOf(original, auth, log)
+        const { request } = await requestErasure(deps, {
+            tenantId: harbor,
+            orgId: orgs['steward']!,
+            actor: OPERATOR,
+            by: 'operator',
+            subjectUserId: 'fixture-again',
+            now: T0,
+        })
+        const backup = await original.client.dumpDataDir('none')
+        const end = at(personalData.policy.holdDays * DAY_MS)
+        await runPersonalDataRequest(original.port, harbor, request.id, deps, end)
+        await runPersonalDataRequest(
+            original.port,
+            harbor,
+            request.id,
+            deps,
+            new Date(end.getTime() + PERSONAL_DATA_SETTLE_MS),
+        )
+        // The provider kept the account (`keep`); the person moved to another address, and someone else took theirs.
+        accounts.set('fixture-again', { id: 'fixture-again', name: 'Again', emails: ['moved@example.test'] })
+        accounts.set('fixture-newcomer', { id: 'fixture-newcomer', name: 'New', emails: ['again@example.test'] })
+
+        const restored = await restore(backup)
+        const calls: string[] = []
+        const watchedAuth = {
+            ...auth,
+            revokeInvites: async (email: string, orgSlugs: readonly string[]) => (
+                calls.push(`${email} in ${orgSlugs.join(',')}`),
+                0
+            ),
+        }
+        const restoredDeps = depsOf(restored, watchedAuth, log)
+        await cancelRequest(restoredDeps, { tenantId: harbor, requestId: request.id, actor: OPERATOR })
+        const { request: again } = await requestErasure(restoredDeps, {
+            tenantId: harbor,
+            orgId: orgs['steward']!,
+            actor: OPERATOR,
+            by: 'operator',
+            subjectUserId: 'fixture-again',
+            now: end,
+        })
+        const now = new Date(end.getTime() + DAY_MS)
+        await runErasureReplay(restored.port, now, { erasureLog: log, inventory: personalData, auth: watchedAuth })
+        expect((await runPersonalDataRequest(restored.port, harbor, again.id, restoredDeps, now)).outcome).toBe(
+            'settling',
+        )
+        // The kept address's rows are erased (the entry's), and the newcomer's invitations to it are theirs.
+        expect((await getPersonalDataRequest(restored.port, harbor, again.id))?.subjectEmails).toEqual([
+            'again@example.test',
+            'moved@example.test',
+        ])
+        expect(calls.sort()).toEqual(['moved@example.test in depot', 'moved@example.test in steward'])
     })
 
     it('keeps the entry stale when the provider cannot be asked, rather than settling for the stand-in', async () => {

@@ -138,9 +138,15 @@ export interface PersonalDataRequest {
     createdAt: string
     updatedAt: string
     completedAt: string | null
-    /** An erasure's account, as its first pass's `deleteAccount` left it; null until then, and on an export. */
-    accountOutcome: AccountDeletion | null
+    /**
+     * An erasure's account, as its first pass's `deleteAccount` left it; `unknown` from just before the call until its
+     * answer is written (a call that failed or was cut off may have deleted it); null until then, and on an export.
+     */
+    accountOutcome: ErasureAccountOutcome | null
 }
+
+/** What an erasure's first pass left of the person's account: `deleteAccount`'s answer, or `unknown` (0025). */
+export type ErasureAccountOutcome = AccountDeletion | 'unknown'
 
 const isoOrNull = (value: unknown): string | null => (value === null || value === undefined ? null : toIso(value))
 
@@ -164,7 +170,7 @@ function toRequest(row: Selectable<DB['personal_data_requests']>): PersonalDataR
         createdAt: toIso(row.created_at),
         updatedAt: toIso(row.updated_at),
         completedAt: isoOrNull(row.completed_at),
-        accountOutcome: row.account_outcome as AccountDeletion | null,
+        accountOutcome: row.account_outcome as ErasureAccountOutcome | null,
     }
 }
 
@@ -185,7 +191,7 @@ export interface PersonalDataRequestFields {
     nextRunAt?: Date | string | null
     artifactKey?: string | null
     expiresAt?: Date | string | null
-    accountOutcome?: AccountDeletion | null
+    accountOutcome?: ErasureAccountOutcome | null
 }
 
 /** The columns `PersonalDataRequestFields` sets. */

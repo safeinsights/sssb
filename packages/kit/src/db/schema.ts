@@ -249,7 +249,7 @@ interface PersonalDataRequestsTable {
     created_at: Generated<string>
     updated_at: Generated<string>
     completed_at: Date | string | null
-    /** An erasure's account, as its first pass's `deleteAccount` left it: `deleted` | `kept` | `absent` (CHECK, 0025). */
+    /** An erasure's account after its first pass's `deleteAccount`: deleted, kept, absent or unknown (CHECK, 0025). */
     account_outcome: string | null
 }
 

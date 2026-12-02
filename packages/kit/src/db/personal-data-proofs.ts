@@ -102,7 +102,7 @@ async function proveRequestTable({ db, appDb, dbPort, expect, alphaTenantId, dem
     )
     expect(/permission denied/.test(deleted)).toBe(true)
 
-    // the CHECKs: a kind, a state, codes that cannot carry free text, and an account outcome that is one of three (0025)
+    // the CHECKs: a kind, a state, codes that cannot carry free text, and an account outcome that is one of four (0025)
     for (const [label, values] of [
         ['kind', { kind: 'forget' }],
         ['state', { state: 'gone' }],
@@ -120,6 +120,18 @@ async function proveRequestTable({ db, appDb, dbPort, expect, alphaTenantId, dem
             ),
         )
         expect(`${label} check: ${/check constraint/.test(refused)}`).toBe(`${label} check: true`)
+    }
+    // ...and each account outcome an erasure's first pass may leave is admitted, `unknown` included (0025)
+    for (const outcome of ['deleted', 'kept', 'absent', 'unknown']) {
+        const admitted = await thrown(() =>
+            runWithTenant(appDb, alphaTenantId, (trx) =>
+                trx
+                    .insertInto('personal_data_requests')
+                    .values({ tenant_id: alphaTenantId, kind: 'export', requested_by: 'x', account_outcome: outcome })
+                    .execute(),
+            ),
+        )
+        expect(`account_outcome ${outcome}: ${admitted}`).toBe(`account_outcome ${outcome}: `)
     }
 
     // the open index: a second OPEN erase for the same person in the same tenant is refused...
