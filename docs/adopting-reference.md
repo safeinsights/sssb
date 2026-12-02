@@ -532,7 +532,7 @@ the visitor's origin or address through `publicOrigin(request)` and `clientAddre
 app's own origin. Name that module, one file under `src`, under `'sssb/no-raw-request-origin'` with a reason. The
 entry takes the whole rule off for that file (the `Host` read and a URL built on `request.url` alike), so the file
 should build no URL a visitor follows. Entries follow the same rules as above, with one more: **a route handler is
-refused**, any `src/app/**/route.*` file whatever its extension, and the config load fails naming it. A handler is where
+refused**, any file named `route.*` in your app's route tree, whatever its extension, and the config load fails naming it. A handler is where
 a host reaches a stored link or a decision, which the rule is there to stop, so use `publicOrigin` and `clientAddress`
 in it; read a header in a helper only when that helper is itself a named entry. `sssb check-fences` lints the named
 file and a sibling beside it, so an entry that exempts more than its file, or that a later block of yours leaves
