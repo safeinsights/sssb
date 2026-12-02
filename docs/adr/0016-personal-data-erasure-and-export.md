@@ -333,3 +333,67 @@ rule; and the replay addendum's replay "after the personal-data drain" and its l
   outside the prefix. CloudFormation now owns the bucket's lifecycle configuration, so the deploy that adds the rule
   replaces any rule added to the bucket by hand. A deployment that brings its own bucket adds the same rule. A sweep of
   row-less copies was not built: nothing reads a copy without its row, and the rule bounds its life.
+
+## Addendum (2026-12-01): what the full-branch review changed
+
+The full-branch review of `int-data-requests` found no way to act for someone else or across tenants; it changed the
+design in the places below (`fix/data-requests-review`; each call and its rejected alternative is in the decision log).
+Where this addendum differs from the ones above, it supersedes them: decision 3's four account methods are five;
+decision 4's row for other people's notifications no longer covers the hold's own notices; the replay addendum's and
+the backstop addendum's "a tenant's read of its values is not cut short" no longer holds.
+
+- **An erasure's run is bounded.** Its claim counts an attempt, as an export's does, so a run the server cuts off
+  backs off further and shows on the row; a run that ends otherwise than in a failure gives the attempt back. The
+  scheduled tick passes an `eraseDeadline` 19 seconds from its start (`PERSONAL_DATA_ERASE_DEADLINE_MS`), a second
+  before the replay's window closes, and the run checks it before each of steps 2 to 6 and between step 3's provider
+  calls. Past it, the run releases the request where it is (`running` or `settling`), due at once, with no attempt
+  spent and `last_error` `erase.deadline`, and the tick counts it `deferred`; every step being idempotent, a later run
+  goes on from step 2. A slow identity provider thus leaves the replay and the exports their windows. No step or call
+  already started is cut short, and nothing is checked between step 6, the log's write and the move to `settling`.
+- **Step 3 touches only the person's own teams of the tenant.** The auth port gains
+  `memberOrgs(tenantSlug, userId, orgSlugs)`: which of the tenant's orgs the account belongs to, asked of the provider
+  once and confined as `removeFromOrgs` is (none for an account that claims another tenant, none under a fixed org
+  source). `removeFromOrgs` is given only those, and is not called when there are none. `revokeInvites` takes one
+  address or several: the run calls it once per tenant org with all the person's addresses, four orgs at a time, so
+  each org's invitations are listed once per run, not once per address.
+- **The log is still written after step 6.** A first pass that finds its own signed entry is taken for a replay and
+  skips the provider's half, so an entry written before step 6 would leave a failed step 6 never run again.
+- **The replay's scan is bounded.** The read of a tenant's values reads each (table, column) once, for the ids and the
+  addresses it may hold, and checks the replay's deadline before every page. A scan the deadline stops leaves its entry
+  stale (never taken for "nothing matched"), counted `deferred`, and the tenant not clean, so its exports wait. No query
+  is cut short. A post-restore replay still keeps no progress between ticks and is unmeasured on a large tenant
+  (safeinsights/sssb#401; the cutover row `erasure-restore-drill`).
+- **A replay keeps the addresses its entry matched.** Its run keeps every stored address whose keyed hash its own log
+  entry holds (read and verified under the deployment's key), without asking the provider who holds it now: in a
+  restored database every row naming it predates the erasure, so it is the erased person's, even when the address has
+  a new holder (an account deleted under `delete`, the address registered again). Rows the new holder wrote between the
+  restore and the replay are erased with them. Any other stored address is still dropped when another account holds it.
+- **An erasure deletes its own hold notices** (framework migration 0024, which replaces `sssb_erase_person` with
+  0023's guards, signature and return keys). Every `personal-data.erasure-held` notice whose payload names the running
+  request is deleted, in anyone's inbox, counted under `notifications`. Kept with the address replaced, as before, it
+  would sit beside the request's id, which the request row ties to the pseudonym. A notice of another request (an
+  earlier, cancelled erasure of the same person) only has the address replaced.
+- **What "unlinked" promises.** An unlinked value is not findable from the key or the erasure log alone, and cannot be
+  recovered to an identity without the person's address and the key. It is not unjoinable to the pseudonym inside the
+  database: an audit row whose actor is the pseudonym and whose subject is a record joins that record's unlinked
+  column. That is inherent to keeping an evidence trail of what the person did. A token per row was rejected: it breaks
+  the one token per person that an app keeping coarse records counts by.
+- **`delete` under a single tenancy, and what an operator sees there.** `deleteAccount` deletes only an account whose
+  claim names the tenant. A single tenancy also admits an account that claims none (every account on the instance is a
+  person of this app, ADR-0003's addenda), but on an instance shared with another product such an account may be that
+  product's user too, so it is kept as under `keep`: off the tenant's teams, its invitations revoked, its remembered
+  team cleared. A single-tenancy app that wants accounts deleted writes the tenant claim to them. `findAccount` admits
+  as before, so an operator who finds a person by address or id sees the name and verified addresses of any account of
+  the instance that claims this tenant or none, another product's users included, and may erase one (the `keep` way) or
+  ask for its copy, which only the person can download. An account whose claim names another tenant is never found.
+- **A repeat erasure under `keep` is a new erasure.** The provider kept the account, so the person can come back and
+  write again; asked to erase them again, the service opens a new request that holds and notifies again, by design,
+  because what they wrote since is erasable (safeinsights/sssb#396, open at P3).
+- **The Simulator's restore keeps the fake provider's erasure overlay**, as a database restore leaves the identity
+  provider, and a reset wipes it (safeinsights/sssb#398, closed): after a restore and a tick, the person's teams stay
+  gone and the replay erases their rows again.
+- **Left open.** Erasing someone the provider does not hold in the tenant, by address or id with steps 3 and 6
+  skipped (safeinsights/sssb#400, P2, needs a decision); the replay at scale (#401, P2); a seam for the page the
+  export-ready email links to (#402, P3); replay candidates in `covers` tables and in JSON, a rejoined kept person's
+  writes between a restore and the replayed request's settle pass, and the showcase's analytics by user id (#403, P3);
+  the two apps' sign-in pickers disagreeing on a person kept after erasure (#404, P3); and #396 above.

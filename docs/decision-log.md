@@ -10237,3 +10237,141 @@ Slice S6, the last of the plan JP approved on 2026-12-01 (ADR-0016 decision 8). 
   standing anywhere. The fake's own no-membership rule is main's, the showcase's sign-in picker lists such a person as
   `none` (main's), and the port's test expects `none`. Nothing else in the four conflicts changed behaviour: the
   surface count and an import list were combined.
+
+## Personal data, the full-branch review's fixes (2026-12-01, `fix/data-requests-review`, safeinsights/sssb#101)
+
+The full-branch review of `int-data-requests` (after main's v0.12.0 was merged in) ran in three independent lanes:
+privacy and security, surfaces and adopter readiness, concurrency and operations. None found a way to act for someone
+else or to cross tenants. Each finding was fixed here or filed as an issue; ADR-0016's addendum of the same day says
+what the fixes changed in the design.
+
+- **An erasure's claim counts an attempt, as an export's does, and a run that ends well gives it back.** A run the
+  server cuts off never returns to count its failure, so before this it neither backed off further nor showed on the
+  row. A run that ends in a failure (`failed`, `blocked`, `pending`) keeps the counted attempt, so those paths write
+  the same `attempts` and backoff as before; every other end (`settling`, `done`, `announced`, the hold's grace
+  release, the deadline release) gives it back, so `attempts` still counts failed runs, now including one cut off.
+  Rejected: keeping it on success, as the export does, which would show a clean erasure with `attempts: 2` after its two
+  passes and back its settle pass's lease off further for no failure.
+- **An erasure's run has a deadline of 19 seconds from the tick's start** (`PERSONAL_DATA_ERASE_DEADLINE_MS`, beside
+  the export's in `db/drain-budget.ts`; the tick passes it as `eraseDeadline`, the Simulator none). It is checked before
+  each of steps 2 to 6 and between step 3's provider calls. Past it the run releases the request where it is (`running`
+  or `settling`), due at once, the attempt given back, `last_error` `erase.deadline`, and the tick counts it `deferred`
+  (the tick now counts any `skipped` run with a reason so). No step or call in flight is cut short, and nothing is
+  checked between step 6, the log's write and the move: an account deleted and not yet logged must get its entry at
+  once. Nineteen, because a slow provider must leave the replay (until 20 seconds) and the exports (until 21) their
+  windows, which is what the review's test asks. Rejected: 25 to 27 seconds beside the export's 27, which only keeps the
+  server from killing the tick while a slow erasure still takes the replay's and the exports' windows. Accepted: an
+  erasure started late in its window may be released several ticks running; it is due at once, so a tick whose
+  deliveries are light finishes it.
+- **Step 3 takes the person off only the tenant's teams they are in, and lists each team's invitations once.** The
+  auth port gains `memberOrgs(tenantSlug, userId, orgSlugs)` (the given orgs the account belongs to, in their order,
+  confined as `removeFromOrgs` is; `accountMethods` answers it from one `ProviderAccounts.orgsOf` call), and
+  `removeFromOrgs` is given that intersection, or skipped when it is empty. `revokeInvites` takes one address or
+  several, and the run calls it once per tenant org with all the person's addresses, `MEMBER_LISTS_AT_ONCE` (4) orgs at
+  a time, so Clerk's adapter resolves each org's slug and lists its invitations once per run (before: once per address
+  per org). That is how the review's "cache slug to id within the run" is met. Rejected: a slug-to-id cache in the
+  Clerk adapter that outlives a call (a slug can be renamed or reused, and the cache would outlive the run); a per-run
+  cache passed through the port (a provider's concept in the port); `revokeInvites` per address per org (each org's
+  invitations listed once per address); intersecting the invitations with the account's orgs (an invitation is to an
+  org the person is not in). `mapBounded` now waits for the items already started before it throws, and takes the
+  deadline check as a hook run before each item.
+- **The replay's read of a tenant's values is bounded, and the rest is filed** (safeinsights/sssb#401, P2).
+  `personCandidates` reads each (table, column) once for the ids and the addresses it may hold (an audit row's actor
+  and subject were each read twice), and checks the replay's deadline before every page. A scan it stops leaves its
+  entry stale, never taken for "nothing matched", marks the tenant not clean, counts the entry `deferred`, and warns
+  nothing: it is the deadline, not a failure. The entry's own key read is passed to the scan, so its deadline check sees
+  the time the entry took before it. Rejected: checking only after the first read (it bounds nothing more and is harder
+  to state); a harder deadline for the scan than the replay's own (it would let one entry's scan take the exports'
+  window). Keeping progress across ticks, an index, or moving a post-restore replay to a job runner is #401, whose "Done
+  when" is a timed proof at a realistic size; the cutover row `erasure-restore-drill` says the replay is unproven on a
+  large tenant.
+- **An erasure deletes the notices of its own hold, by a new migration, 0024, that replaces `sssb_erase_person` in
+  full.** A `personal-data.erasure-held` notice whose payload's `requestId` is the running request is deleted from
+  every inbox; 0023 only replaced the address in it with the unlinked token, which left that token beside the request's
+  id, and the request row holds the pseudonym. The request comes from the guard's own row, so the signature is
+  unchanged; the deleted notices count under `notifications`, and are deleted before other people's notifications are
+  redacted, so none is counted twice; `down` is a no-op, as 0015's. A notice of another request (an earlier, cancelled
+  erasure of the same person) is someone else's row naming them and keeps the old treatment. The static demo's twin does
+  the same. Rejected: editing 0023, which is merged into an integration branch others build on; a wrapper that calls a
+  renamed 0023 function (two `SECURITY DEFINER` functions); a new count key nothing reads; deleting every held notice
+  naming the person (another request's is not this erasure's); a `down` that writes 0023's function back (a third copy
+  of its SQL, and a rollback that reopens the join).
+- **"Unlinked" is documented as what it is, not made stronger.** An audit row whose actor is the pseudonym and whose
+  subject is a record can be joined to that record's unlinked column: that is inherent to an evidence trail of what the
+  person did. ADR-0016's addendum and the guide say what "unlinked" promises: not findable from the key or the erasure
+  log alone, and not recoverable to an identity without the person's address and the key; not unjoinable to the
+  pseudonym inside the database. Rejected: a token per row, which breaks the one token per person that an app keeping
+  coarse records counts by.
+- **A replay keeps every stored address its log entry holds the hash of, even one another account holds now.** In a
+  restored database every row naming such an address predates the erasure, so it is the erased person's, whoever has
+  registered the address since (an account deleted under `delete`, its address taken up again). Other stored addresses
+  keep the "another account now holds it" drop. The replay reads its own entry, signed with the deployment's key, to
+  know them. Rejected: skipping the drop for every stored address of a replay: a restored held request's addresses may
+  include one the first pass dropped because another account held it then. Accepted: rows the address's new holder
+  wrote between the restore and the replay are erased with them; nothing tells them apart.
+- **Under a single tenancy, `delete` deletes only an account whose claim names the tenant.** One that claims none is
+  found (under a single tenancy every account on the instance is a person of this app, ADR-0003's addenda), but on an
+  instance shared with another product it may be that product's user, so it goes the `keep` way: this tenant's teams,
+  invitations and remembered team, and `kept`. `findAccount`'s admission is unchanged, so an operator can find such an
+  account by address or id, see its name and verified addresses, and erase it the `keep` way, or ask for its copy (which
+  only the person downloads). A single-tenancy app that wants its people's accounts deleted writes the tenant claim to
+  them. Rejected: confining `findAccount` to accounts that claim the tenant, which would leave unerasable every person
+  of a single-tenancy app whose accounts carry no claim (SSSB never writes one).
+- **The deployment check accepts the erasure log's key only on the server's own role, for a secret the stack
+  generates.** The server is the one Lambda function whose logical id starts with `Server` (CDK's provider functions
+  aside), as `SssbApp`'s tests find it; none, or two, and no key read is accepted. Its role must be a role of the stack
+  that no other function runs as; the grant must be an `AWS::IAM::Policy` whose `Roles` is exactly that role, with no
+  users or groups, or the role's own inline policy; the secret must be the one the server's `ERASURE_LOG_KEY_SECRET_ARN`
+  names, an `AWS::SecretsManager::Secret` with `GenerateSecretString` and no `SecretString`. The check's message is
+  unchanged. Rejected: finding the server by its shape (its Function URL, `APP_MODE`), which an app's other functions
+  can share; an option naming the server's prefix, which widens `@sssb/tools`' API for no caller; accepting a managed
+  policy, which any principal can attach by ARN.
+- **The erasure log is still written after step 6, not between steps 5 and 6.** The old comment's reason (never while
+  the erasure may be cancelled) would allow it after step 5, but another one holds: a first pass that finds its own
+  signed entry is taken for a replay (`log`) and skips the provider's half, so an entry written before step 6 would leave
+  a step 6 that then failed, or was cut off, never run again. The comment at the write now says so. Rejected: writing it
+  before step 6 with a marker of step 6's completion, a new persisted state for a window only step 6's own duration
+  wide.
+- **A person with no team can use self-service.** `requireScope` records the request, when the session names no org,
+  in the org the service already uses for a request's later events: the tenant's operator org, else its first org. A
+  session whose org no longer exists is still a 404. Rejected: falling back for that case too, which would hide a
+  session on a deleted org; changing `sessionScope`, which the operators' find route also uses and whose 404 it keeps.
+- **"Your data" offers no new copy while an erasure is open, and says why** (`yourData.exportErasing`), where it would
+  have shown "Request a copy"; a copy being made or ready is shown as before. Rejected: a disabled button, which gives
+  no reason.
+- **"Two accounts hold that address" is a typed error**, `AmbiguousAccountError` in `@sssb/kit/ports/errors`, thrown by
+  `accountMethods`' `findAccount`; the showcase's find route matches the class instead of the message. The replay and
+  the service still treat any throw of a lookup alike, as the port throws alike for an unreachable provider. Also
+  small: the operators' `people/export` route's comment no longer speaks of a typed confirmation; the static demo's bell
+  links `personal-data.export-ready` to the profile; the twin's header says it behaves like `accountErasure: 'delete'`.
+  The twin's `openExport` and its operator rows were left as built: the twin makes a copy at once, so it never has an
+  open export, which its header already says.
+- **A Simulator restore keeps the fake provider's erasure overlay** (`erasure.json`), as a database restore leaves the
+  identity provider, and a reset wipes it (closes safeinsights/sssb#398, superseding the surfaces entry's rejection).
+  A snapshot neither saves nor restores it; the end-to-end spec now finds the person's teams still gone after a restore
+  and the person erased after the replay. Rejected: keeping it across a reset too (`KEPT_AUTH_FILES`: a new world would
+  keep erased people erased); documenting that the Simulator restores the provider, which leaves it unable to rehearse
+  the provider's half.
+- **The changesets are rewritten as the final state**, since none is released and all ship together: no "in a later
+  release", no halfway phrasings, `@sssb/tools` named where tools changed. `auth-port-account-methods` is Action
+  `required` (an `AuthPort` double breaks), the `accountErasure` setting has its own operator entry, and migration 0024
+  and the key's gate have their own. Rejected: changesets in the order the slices landed, which describe states no
+  release has.
+- **The adopter docs say three things the review found missing.** The personal-data module is bundled into client
+  code, so it imports types only and a hook loads an outside tool with `await import()` (the guide and the recipe);
+  under storage `none` there is no copy and no erasure log, so a restore brings erased people back (the adopting
+  reference and the starter's `config/params.ts`); the starter's policy says `notifyDuringHold: 'none'`, since the
+  generated app has no operator screen and a notice would leave operators nothing to act with, and an app choosing
+  `selfErase: 'request'` must add an approve route. Rejected for the starter: `operators`, a notice with nothing behind
+  it.
+- **A repeat erasure under `keep` is a new erasure, by design** (safeinsights/sssb#396, kept open at P3): it holds and
+  notifies again, because what the person wrote since coming back is erasable too. ADR-0016's addendum and the recipe
+  say so. Rejected here: converging on the log's entry, or closing a repeat that finds nothing, either a change to
+  `requestErasure` for a case the request table cannot judge.
+- **Filed, not fixed here.** safeinsights/sssb#400 (P2, `needs-decision`): erasing someone the provider does not hold in
+  the tenant (a pending invitee, an outside sender of inbound mail, an account deleted directly in the provider), by
+  address or id with steps 3 and 6 skipped, as the replay's stand-in does. #401 (P2): the replay at scale. #402 (P3): a
+  seam for the page the export-ready email links to. #403 (P3): replay candidates in `covers` tables and in JSON, a
+  rejoined kept person's writes between a restore and the replayed request's settle pass, and the showcase's
+  `page_view` analytics by user id. #404 (P3): the sign-in pickers disagree on a person kept after erasure (the showcase
+  lists them as `none`, the starter hides them). Each needs a decision or a measurement this slice does not have.
