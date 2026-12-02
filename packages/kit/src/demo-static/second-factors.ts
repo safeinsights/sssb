@@ -182,7 +182,7 @@ export function createDemoSecondFactors(
         const entry = entries.get(personId)
         return secondFactorState({
             authenticator: Boolean(entry?.secret),
-            // Phone is a later slice's: there is no way to set one up here yet.
+            // The demo offers no phone factor (phone stays in safeinsights/sssb#102).
             phone: false,
             backupCodes: (entry?.codes.size ?? 0) > 0,
         })

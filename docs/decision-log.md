@@ -10045,3 +10045,51 @@ false }` is the same value written where it is used. Rejected: an exemption, or 
   slice 4). The screen's numbered reads make a slow answer harmless.
 - **Filed, not done:** backup codes "owed" a replacement in real mode live only in the screen's memory
   (safeinsights/sssb#420); requiring a second factor for everyone or a role (safeinsights/sssb#421).
+
+## Release review of second-factor enrolment: the fixes and the calls made (2026-12-02, `fix/second-factor-release-review`)
+
+A whole-branch review of `int-second-factor` against `main` (a Fable reviewer) found no HIGH, four MEDIUM and nine LOW
+findings; this entry records how each was closed where a choice was made, with what was rejected.
+
+- **A backup code is normalised at the sign-in step too** (F1). `SecondFactorStep` sends a backup code through
+  `normalizeBackupCode` (lower case, no spaces or hyphens), as the security page's proof step does, so a code typed or
+  pasted as the backup-codes panel shows it (`xxxxx-xxxxx`) reaches the provider as issued. This reverses the step's
+  earlier rule that a backup code's characters were the provider's to judge (only the ends trimmed): the panel is SSSB's
+  and shows every code in that shape, so the step that takes it back must undo it. Rejected: showing the codes bare,
+  which gives up the grouping that makes a printed code readable; and leaving it to the provider, which no real instance
+  has yet been seen to do (the cutover row now asks).
+- **`initial` is optional on `SecurityScreen` and `RealSecurityScreen`** (F2). Left out, the screen opens on no factor,
+  the reading an absent `AuthUser.secondFactor` gets everywhere. Both apps' security pages pass `user.secondFactor`
+  through and no longer write the `{ factors: [], backupCodes: false }` literal, so the page scan has nothing to judge and
+  its page allow-list is untouched. Rejected: a `NO_SECOND_FACTOR` case in the scan's allow-list (owned by another
+  integration branch, and an import the page does not need); and reading the client when the screen opens without a
+  state, which the React compiler's lint refuses as a state update from an effect and which SSSB's adapters, which always
+  set the field, never need.
+- **The release notes state the port's rules once** (F3). `second-factor-state.md` says that removal and renewal begin
+  with proof and names the three refusal reasons, as facts of the type; the other entries no longer say "a later release"
+  or describe those rules as changes. **The demo world's kit API has a `seam` entry of its own** (F10,
+  `second-factor-demo-world.md`), out of the starter's `scaffold` entry, as the changeset README asks of a change that
+  belongs to two sections.
+- **The page's adoption steps say the dev sign-in change comes first** (F4), in the changeset and in
+  `docs/adopting-reference.md`, which now points at the release notes' "Scaffold changes to apply by hand" rather than a
+  changeset file that `changeset version` deletes.
+- **The showcase's security spec cleans up after itself** (F11). Each of the showcase's six seed people is named by some other spec (the destructive project's access-gates spec picks `person-guest` itself), so no person is free for it to own; instead it remembers the app's secret, the last time step it used and the backup codes known to be unused, and an `afterEach` signs in and removes the app with them when the walk stops part-way, pressing Remove until the page answers as the walk's other buttons are pressed, so neither a retry nor the
+  destructive project's access-gates spec (which picks `person-guest` through the picker) meets a second step. Rejected:
+  a new seed person for one spec, which every picker would then list. The starter's spec is left as it is: no other starter spec picks `person-teammate`, so a walk that stops part-way costs only that spec's own retries, which fail with it; a clean-up there would ship to every generated app for that alone.
+- **The starter's demo budget stays 920000** (question 6). It follows the starter's own rule, room to grow to the
+  showcase's size, rounded up; the 3% rule is the showcase's. Its record now shows the stated invariant again: built with
+  the Mantine pruning taken out, the starter's demo is 982538 bytes and `check:demo-size` exits 1 on it. The entry moved
+  from "Changes" (an app's own entries) to SSSB's history for the starter. Rejected: the measured size plus 3%, which
+  would make the starter's gate the pacing gate its record says it is not.
+- **Accepted, not changed** (question 6): the static demo's sign-in challenge is not bound to the person it was issued
+  for, since the code is checked against the person being signed in; the People tab's code readout is reachable signed out, as
+  the Simulator's "become this person" already is; anyone at the simulated picker can keep a person locked out.
+  **Filed or noted:** sessions from before a set-up outlive it in real mode (safeinsights/sssb#424); a snapshot restore rewinds the
+  fake's second-factor store (a comment on safeinsights/sssb#415); the security page answers a re-check with a password
+  or a code only (a comment on safeinsights/sssb#195).
+- **Two corrections to earlier entries, which stay as written.** The bullet "The showcase's static-demo budget is
+  raised, 860000 → 890000, for the picker's second step", printed at the end of "The security screen: vendor-free, over a
+  client prop", is slice 2's (`feat/second-factor-fake`): it was appended after slice 3's entry had been merged in. And
+  the wiring entry's claim that the showcase's `person-guest` is one "the other specs only switch to from the Simulator"
+  is not so: `apps/showcase/tests/e2e/destructive/access-gates.spec.ts` signs in as that person through the picker, which
+  is why the security spec now cleans up (above).

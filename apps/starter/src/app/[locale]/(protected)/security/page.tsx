@@ -13,11 +13,10 @@ export default async function SecurityPage({ params }: { params: Promise<{ local
     setRequestLocale(locale)
     const user = await auth.getCurrentUser()
     if (!user) redirect(`/${locale}${auth.signInPath()}`)
-    const initial = user.secondFactor ?? { factors: [], backupCodes: false }
-
+    // The user's own state, passed through as the adapter gives it: the screen reads an absent one as no factor.
     if (!isSimulated) {
         const { RealSecurityScreen } = await import('@sssb/kit/adapters/real/security-form')
-        return <RealSecurityScreen initial={initial} />
+        return <RealSecurityScreen initial={user.secondFactor} />
     }
-    return <SecurityGlue initial={initial} />
+    return <SecurityGlue initial={user.secondFactor} />
 }

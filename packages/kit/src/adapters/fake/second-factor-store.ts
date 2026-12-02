@@ -94,7 +94,7 @@ export function secondFactorStateFor(personId: string): SecondFactorState {
     const entry = entryObject(rawEntry(readSecondFactorStore(), personId))
     return secondFactorState({
         authenticator: typeof entry?.secret === 'string' && entry.secret !== '',
-        // Phone is a later slice's: the fake has no way to set one up yet.
+        // The fake offers no phone factor (phone stays in safeinsights/sssb#102).
         phone: false,
         backupCodes: Array.isArray(entry?.backupCodeHashes) && entry.backupCodeHashes.length > 0,
     })
