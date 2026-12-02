@@ -9738,7 +9738,7 @@ later slices build on. Three decisions, each with what was rejected.
   `core/webhook-hmac.ts`: the same module has to run in the fake adapter on the server and in the `file://` static demo,
   where Web Crypto is async and not a reliable secure context. Randomness stays the caller's (`generateTotpSecret` takes
   the source), so the secret and the backup codes come from `crypto.getRandomValues` where there is one. When one code
-  matches two steps in the window (about one in a million) the later step counts, so the other cannot replay it. The
+  matches two steps in the window (about three chances in a million at the default window) the later step counts, so the other cannot replay it. The
   RFC 4226 Appendix D and RFC 6238 Appendix B vectors pin it, and `sha1.ts` is cross-checked against `node:crypto`.
   `totpCode` is exported from `@sssb/kit/testing/e2e` (with `sha1.ts` and `totp.ts` on its build's allowed set, both
   seam-free), so a Playwright spec reads the secret off the setup screen and computes the code. Rejected: `otplib` and
@@ -9757,6 +9757,6 @@ later slices build on. Three decisions, each with what was rejected.
   as no factor, the fail-closed side); and a stored `enabled` boolean beside `factors`, which could disagree with it.
 - **Smaller calls.** Backup codes are ten codes of ten characters from an alphabet without `0`, `o`, `1`, `i` and `l`,
   drawn by rejection sampling (a byte of 248 or more is thrown away, so no character is likelier) and redrawn when a
-  code repeats; a source that only repeats itself throws rather than loop. `hasSecondFactor` checks that `factors` is an
-  array, so a malformed state reads as none. `AuthUser` does not say that THIS session passed a second step: it says what
+  code repeats; a source that only repeats itself throws rather than loop. `hasSecondFactor` needs a `factors` array holding a
+  factor it knows, and `secondFactorState` takes only a literal `true`, so a malformed state reads as none. `AuthUser` does not say that THIS session passed a second step: it says what
   the provider holds. The fake store's writers arrive with the Simulator's routes in the next slice; this one reads.

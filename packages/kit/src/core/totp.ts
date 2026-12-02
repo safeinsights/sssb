@@ -71,7 +71,7 @@ export function base32Decode(text: string): Uint8Array | null {
 
 /**
  * RFC 4226's HOTP: the `digits`-digit, zero-padded code for `counter` under `secret`. The counter is an 8-byte
- * big-endian integer, so a counter past 2^32 is right (a TOTP step stays below it until the year 4000, but the
+ * big-endian integer, so a counter past 2^32 is right (a TOTP step stays below it until the year 6000, but the
  * function is the RFC's). A counter that is not a non-negative safe integer, and `digits` outside 1-10, throw: they are
  * a caller's mistake, never a person's input.
  */
@@ -115,7 +115,7 @@ export type TotpVerification = { ok: true; step: number } | { ok: false }
  * Whether `code` is the code for `secretBase32` at `nowMs`, or within `window` steps either side of it (default 1: a
  * phone's clock a little off). `step` is the step that matched: store it and pass it back as `afterStep`, so a code at
  * or before it is refused whatever the window says (RFC 6238 §5.2: a code is good once). When a code matches more than
- * one step in the window (about one chance in a million) the LATEST counts, so the same code cannot be replayed for
+ * one step in the window (about three chances in a million at the default window, one per pair of its three steps) the LATEST counts, so the same code cannot be replayed for
  * its other step. The code is trimmed and must be exactly six digits; every candidate step is compared, in constant
  * time, with no early exit. A secret that is not base32 is `{ ok: false }`, never a throw. A `window` that is not a
  * non-negative integer throws: that is a caller's mistake.

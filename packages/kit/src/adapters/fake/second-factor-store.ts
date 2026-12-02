@@ -40,7 +40,8 @@ export function readSecondFactorStore(): Record<string, StoredSecondFactor> {
 /**
  * What `personId` has set up, as `AuthUser.secondFactor` says it. Fail-closed on what the file holds: only a non-empty
  * string `secret` is an authenticator, and only a non-empty list of hashes is backup codes. A person the store does
- * not name, and an id that is an Object.prototype name, have nothing.
+ * not name, and an id that is an Object.prototype name, have nothing. A file that is not a map of people throws (see
+ * `readSecondFactorStore`), never reads as nobody having a factor.
  */
 export function secondFactorStateFor(personId: string): SecondFactorState {
     const store = readSecondFactorStore()

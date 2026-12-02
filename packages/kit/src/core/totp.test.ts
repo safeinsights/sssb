@@ -42,14 +42,14 @@ describe('hotp (RFC 4226 Appendix D)', () => {
     })
 
     it('zero-pads', () => {
-        // Counter 18 under this secret truncates to a value under 100000 in 6 digits.
+        // Counter 30 is the first under this secret whose 6-digit code starts with a zero (a value under 100000).
         const codes = Array.from({ length: 200 }, (_, counter) => hotp(RFC_SECRET, counter))
         expect(codes.some((code) => code.startsWith('0'))).toBe(true)
         expect(codes.every((code) => /^\d{6}$/.test(code))).toBe(true)
     })
 
     it('is right for a counter above 2^32 (the high word of the 8 bytes)', () => {
-        // Cross-checked with node:crypto's HMAC-SHA1 over the 8-byte counter 0x0000_0001_0000_0000 (below).
+        // Cross-checked with node:crypto's HMAC-SHA1 over the 8-byte counter 0x0000_0001_0000_0000, which is where the expected value comes from.
         expect(hotp(RFC_SECRET, 2 ** 32, 8)).toBe('55999456')
         expect(hotp(RFC_SECRET, 2 ** 32)).not.toBe(hotp(RFC_SECRET, 0))
         expect(hotp(RFC_SECRET, 2 ** 32 + 1)).not.toBe(hotp(RFC_SECRET, 2 ** 32))
