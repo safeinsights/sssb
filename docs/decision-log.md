@@ -9665,6 +9665,7 @@ route still answered 200. Reported by an adopter's review of 0.10.1.
   with `toMatchObject`, so it is unaffected; an app whose test pins the whole body (as the showcase's does) adds it.
 - **Not verified live** (no AWS calls): a tick against a paused cluster. The Data API runbook's "A paused cluster" and
   the `scheduled-tick` cutover row say what to record.
+
 ## `emailVerified` on the user, not on the member list (2026-12-02, `feat/auth-email-verified`)
 
 safeinsights/sssb#367. An app that grants by email address (an admin pre-authorizes an address to receive a role at
