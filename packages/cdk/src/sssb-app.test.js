@@ -997,6 +997,8 @@ describe('the scheduled tick', () => {
             expect(alarm?.Properties?.['MetricName']).toBe('Errors')
             expect(JSON.stringify(alarm?.Properties?.['Dimensions'])).toContain(tick.id)
             expect(tick.inVpc).toBe(false)
+            // Two of the server's 30-second invocations and the wait between them (`TICK_ATTEMPTS`).
+            expect(all[tick.id]?.Properties?.['Timeout']).toBe(120)
             expect(tick.env['SERVER_FUNCTION_NAME']).toEqual({ Ref: server.id })
             expect(tick.env['WEBHOOK_SECRET_ARN']).toBe(SECRET_ARN)
             expect(JSON.stringify(tick.env['SERVER_HOST'])).toContain('FunctionUrl')

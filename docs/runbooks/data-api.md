@@ -364,10 +364,26 @@ again only when the person asks: treat a throttled or timed-out statement or com
 nothing of a throttled one). A page rendered on the server is not covered by `withPortErrors`: keep database calls out
 of what it needs for its first paint, or catch the error there.
 
+**The scheduled tick on a paused cluster** (safeinsights/sssb#361). The tick wakes the database before it runs anything:
+one small read, through the wait above, and its windows (the sweep's 2 seconds, the schedules' 6, the retries' 10) count
+from when that answers. So a tick that finds the cluster paused costs the resume, then runs as a tick on a database that
+is up would, inside two limits that keep it in the server's 30 seconds: no delivery starts after 16 seconds from the
+request's start (what follows one is its POST's 10), and nothing else after 18. With a 14-second resume the sweep gets
+from 14 to 16 seconds, the schedules and the retries what is left before 18, and the deliveries what is left before 16,
+often none. The route says how long the wake took (`wakeMs`) and answers 503 with `Retry-After` when the wake failed or
+did not answer by 18 seconds (nothing ran), or when a wake of a second or more left some drain no time to start anything
+(the rest ran). `SssbApp`'s tick function then invokes the server once more after the `Retry-After`, while the cluster
+is awake, and fails only if that attempt is not a 200 either (`packages/cdk/src/assets/scheduled-tick/index.mjs`). The
+tick gives up on its wake at 18 seconds whatever `DATABASE_RESUME_BUDGET_MS` says, so a resume longer than that is a 503
+and a second attempt: keep the cluster from pausing between ticks if that is too often (a tick more often than the
+cluster's auto-pause delay, or minimum capacity above 0).
+
 **Check it live.** Let the cluster pause, then:
 
 - Open a tenant-scoped screen, and record how long its API request took. That request must succeed, or answer a 503
   that a second one a few seconds later does not.
+- Let it pause again with a schedule due, and let the scheduled tick find it: record the tick's `wakeMs` from the
+  function's log, that the schedule spawned, and whether the function needed its second attempt.
 - Read the RDS event log, and record the time between the resume's start and its end, and the same for a cluster paused
   for more than a day.
 - Send `rds begin-transaction --database "$DB"` and `rds execute-statement --database "$DB" --sql "SELECT 1"` once a second
