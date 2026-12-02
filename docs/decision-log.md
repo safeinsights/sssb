@@ -9654,6 +9654,7 @@ telling apart. The rule took no exception, so the app's lint failed and its only
   the positive control and the re-enabled-rule case red; a block that widens the entry to `src/**`, one that switches
   the rule off elsewhere, one that re-enables it over the named file, and an `eslint-disable` over a Host read in an
   unnamed module are each reported.
+
 ## `emailVerified` on the user, not on the member list (2026-12-02, `feat/auth-email-verified`)
 
 safeinsights/sssb#367. An app that grants by email address (an admin pre-authorizes an address to receive a role at
