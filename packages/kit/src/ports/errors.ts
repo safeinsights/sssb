@@ -24,9 +24,10 @@ export class NotFoundError extends Error {
 }
 
 /** Thrown when a precondition the caller supplied no longer holds: a storage `copy` whose `ifMatch` names a
- *  version of the source that has since changed. The caller read something, decided, and the thing moved, so
- *  it should read again rather than retry. No route glue maps it (`withPortErrors` rethrows it, so
- *  it becomes a 500): a route that passes `ifMatch` catches it and answers a 409 or a 412. */
+ *  version of the source that has since changed, or a personal-data request found in another state than a move needs
+ *  (a race lost). The caller read something, decided, and the thing moved, so it should read again rather than retry.
+ *  The generated app's and the showcase's `src/app/api/respond.ts` answer it with a 409; an app whose `respond.ts` does
+ *  not would see a 500, and a route that passes `ifMatch` catches it itself and answers a 409 or a 412. */
 export class PreconditionFailedError extends Error {
     constructor(message = 'precondition failed') {
         super(message)

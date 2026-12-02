@@ -25,7 +25,7 @@ async function fetchView(): Promise<PersonalDataSelfView | null> {
     }
 }
 
-/** How often the page asks again while a copy is being made or an erasure is held, in milliseconds. */
+/** How often the page asks again, in milliseconds: a copy being made, or an erasure held, moves on without the person. */
 const REFRESH_MS = 10_000
 
 export function ProfileGlue() {

@@ -81,8 +81,8 @@ export interface WorkspacePort {
 ```
 
 Export a typed conflict error from the port module (§6, owner mismatch) so a route can map it to a 409
-without importing the adapter. If you also need account erasure, add a fifth operation that deletes the
-owner and everything they own; §6 is the part of that which bites.
+without importing the adapter. If you also need account erasure, add a fifth operation, `deleteOwner(email)`, that deletes the
+owner and everything they own ("Erasure" below says how it joins the erasure); §6 is the part of that which bites.
 
 ## 3. The fake
 
@@ -225,7 +225,7 @@ erase: async (context) => {
 },
 ```
 
-`deleteOwner` runs the sequence of gotcha 3 and is **idempotent**, since every run of the erasure calls the hook again: it
+`deleteOwner` runs the steps of gotcha 3, but answers `pending` where gotcha 3 polls to a deadline, and is **idempotent**, since every run of the erasure calls the hook again: it
 finds the owner by exact email (gotcha 4), lists their workspaces, posts a `delete` transition for each that is not already
 going, and answers `pending` while any is still there, or the user delete has not yet gone through. It answers `done` only
 when the owner is gone (a lookup that finds no account is `done`: a second run, or an account never made). It never
@@ -255,10 +255,10 @@ username throws the typed conflict; `mintAccess` returns a token whose `expiresA
 Add to `docs/cutover-checklist.md`, copying the existing rows' format; the `workspace-backend` comment in
 `apps/<app>/config/params.ts` points here:
 
-| Status | Item                | What it is                                                                                         | What unlocks it                                 | Deferred verification                                                                                                                                                                                    |
-| ------ | ------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ⬜     | `workspace-backend` | Coder deployment URL, admin token (name in `apps/<app>/config/params.ts`), template name/version   | you provision a Coder deployment and a template | A real `ensure` → `running` with the readiness gates observed; `mintAccess` token accepted for its owner's workspace and rejected after expiry; the shared contract suite green against the real adapter |
-| ⬜     | `workspace-erasure` | Account deletion removes the owner and every workspace they own (only if you built that operation) | the row above, plus a throwaway owner to delete | Delete sequence run live: workspaces deleted and awaited before the user; 410 vs 404 observed on a finished delete; the user delete succeeds on the first try, not by retry                              |
+| Status | Item                | What it is                                                                                         | What unlocks it                                 | Deferred verification                                                                                                                                                                                                  |
+| ------ | ------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ⬜     | `workspace-backend` | Coder deployment URL, admin token (name in `apps/<app>/config/params.ts`), template name/version   | you provision a Coder deployment and a template | A real `ensure` → `running` with the readiness gates observed; `mintAccess` token accepted for its owner's workspace and rejected after expiry; the shared contract suite green against the real adapter               |
+| ⬜     | `workspace-erasure` | Account deletion removes the owner and every workspace they own (only if you built that operation) | the row above, plus a throwaway owner to delete | Delete sequence run live: workspaces deleted and awaited (by `pending` and a later run, not a poll) before the user; 410 vs 404 observed on a finished delete; the user delete succeeds on the first try, not by retry |
 
 Secret values never enter the repo — only the secret-store entry name does, as with `mailgun.apiKeyName`.
 Until both rows close, the real adapter is authored but unverified and should carry the

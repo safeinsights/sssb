@@ -5,8 +5,9 @@ import { readJsonObject, withPortErrors } from '../../../respond'
 
 /**
  * An operator starts the erasure of a person: held for the app's days, the person's teams' admins told, then run by the
- * scheduled tick. Starting one for someone else is the operators' act alone (`erase` on another person's account is
- * `manageAll`'s), whatever the app's policy lets people do for themselves.
+ * scheduled tick. The operators' route alone: it first asks for what only an operator holds (`approve` on a request,
+ * `manageAll`'s), whatever id the body names, so a person cannot start their own erasure here and skip the typed
+ * confirmation and the app's policy: their own goes through `erase/route.ts`.
  */
 export async function POST(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {

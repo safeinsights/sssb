@@ -9968,7 +9968,7 @@ message, and the `From` header fallback is covered by no SPF check at all. A for
   check. The showcase's `webhooks/email/route.test.ts`: the route passes the `From` field and Mailgun's verdict, never
   the envelope sender.
 
-## Personal data, the surfaces: screens, routes, the Simulator and the end to end (2026-12-02, `feat/data-requests-surfaces`, safeinsights/sssb#101 S6)
+## Personal data, the surfaces: screens, routes, the Simulator and the end to end (2026-12-01, `feat/data-requests-surfaces`, safeinsights/sssb#101 S6)
 
 Slice S6, the last of the plan JP approved on 2026-12-01 (ADR-0016 decision 8). Calls made in building it:
 
@@ -9981,8 +9981,8 @@ Slice S6, the last of the plan JP approved on 2026-12-01 (ADR-0016 decision 8). 
   `actions`, which is presentation; a route never trusts them. `YourDataSection` offers what the policy offers, and the
   routes refuse what it forbids (`selfErase: 'none'` is a 403 whatever a client sends).
 - **No route takes a person from the body for a self-service call.** The person's own copy and erasure name `user.id`
-  from the session. Only the operators' `people/export` and `people/erase` take a `userId`, and they authorize on that
-  person's account, which only `manageAll` passes. Rejected: one route for self and operator with a `by` field, which
+  from the session. Only the operators' `people/export` and `people/erase` take a `userId`, and they first authorize `approve`
+  on a request (`manageAll`'s alone), then `erase` or `export` on that person's account. Rejected: one route for self and operator with a `by` field, which
   would make the ability check depend on what the body says.
 - **Where who may act depends on the request, the route reads it first and answers a missing request and a refusal
   alike (404, the same body); where the session alone decides, it authorizes first.** Cancel, pause, download and the
@@ -9994,7 +9994,7 @@ Slice S6, the last of the plan JP approved on 2026-12-01 (ADR-0016 decision 8). 
   every other caller, an operator included, hears what a missing copy hears. Rejected: a download route that finds
   "the person's copy" itself with no id, which leaves nothing for an operator's refusal to be tested against.
 - **`PreconditionFailedError` is a 409 in each app's `respond.ts`**, beside the other port errors, not caught in every
-  route: no other route throws it. `PersonalDataExportUnavailableError` is a 501 in the one route that can throw it.
+  route: no other route throws it. `PersonalDataExportUnavailableError` is a 501 in the kit's `askForCopy`, which every route that asks for a copy calls.
   Rejected: a wrapper in the kit around the route's body, which the authorization scan reads as a callback that may hide
   the `authorize` call.
 - **A held notice links to a page (`NotificationBell`'s optional `hrefFor`), and the page's route answers only a person who
@@ -10012,10 +10012,30 @@ Slice S6, the last of the plan JP approved on 2026-12-01 (ADR-0016 decision 8). 
 - **The e2e proves the routes' refusals, not the signed link's.** The simulated store serves any key without a session, so
   the spec asserts the route's 303 for the subject and its 404 for an operator, not that a stranger's fetch of the link
   fails.
-- **The demo budgets are raised for the personal-data twin, in their own commit** (2026-12-02): the showcase's, 860000 →
+- **The demo budgets are raised for the personal-data twin, with the surface counts, in one commit** (2026-12-01): the showcase's, 860000 →
   935000, and the starter's, 840000 → 910000. The showcase's demo measured 867396 on this branch before the twin, already
-  7396 over its 860000 (the budget gate is red on a merge of `main` into `int-data-requests`), and the twin added 41058
-  bytes, to 908454: the profile's "Your data" card, the in-memory rules of erasing and of the copy (`fflate`'s zip is about
-  9 KB), and the operators' and held-notice screens. The new number keeps the rule (about 3% over what it measures, 935000
+  7396 over its 860000 (measured on this branch with `main` merged in, so a merge of `main` into `int-data-requests` carries the overshoot), and the twin added 41058
+  bytes, to 908454: the profile's "Your data" card, the in-memory rules of erasing and of the copy (`fflate`'s zip, about 9 KB by the bundle's module sizes), and the operators' and held-notice screens. The new number keeps the rule (about 3% over what it measures, 935000
   leaves 26546 bytes). The starter's grew 43284 to 830443 and keeps its own rule (room to grow to the showcase's size,
   rounded up): 910000. The build is one inlined file with no code splitting, so the twin cannot be loaded lazily.
+- **The operators' `people/export` and `people/erase` ask for what only an operator holds before anything else.** They
+  authorize `approve` on a request (`manageAll`'s) and then the `User` rule on the named person. The `User` rule alone let a
+  person name their own id: `erase` and `export` on one's own account pass for the person, and the service, handed
+  `by: 'operator'`, then held the erasure at once and skipped the app's approval and the typed address (found by the first
+  review round). Rejected: refusing `userId === user.id`, which names the symptom and leaves the route's meaning to the
+  body.
+- **A person's cancel is limited to the states the ability judged.** `cancelRequest` takes an optional `from`; the cancel
+  routes pass `['requested', 'held']` for a person and nothing for an operator, so a request an operator paused between the
+  route's read and the move is a 409, not cancelled, and an operator still cancels from any state it can be cancelled from.
+  Rejected: passing the one state the route read, which refuses a caller the ability still lets cancel.
+- **The routes count a hold on the world's clock in a simulated world** (`routeNow()`: `worldNow()` behind `isSimulated`,
+  as the scheduled tick's own `now`), so the Simulator's clock runs the hold the route counted. A route that counted from
+  the real time while the clock had been advanced would have its hold already over, and the person erased at the next
+  move, skipping the team admin's chance to pause. A real deployment reads no world clock.
+- **The download route refuses a request another site sent the browser to** (`Sec-Fetch-Site` `cross-site` or `same-site`:
+  403), and its redirect is `cache-control: no-store`. The cross-site guard of `withPortErrors` covers mutations only, and a
+  download writes an audit row. A navigation from the app is `same-origin`, so the screen is unaffected.
+- **The twin's known gaps against the server**, as built: it has no `running`, `settling` or `blocked` state and no
+  settle pass, no erasure log or replay, no size bound on a copy, and its copy's section list is the framework's, not the
+  app's (the server's lists live in a database module the demo cannot bundle). It does not touch the Simulator's Mail tab
+  or its fake SMS rows, as the server's erasure does not touch sent mail.

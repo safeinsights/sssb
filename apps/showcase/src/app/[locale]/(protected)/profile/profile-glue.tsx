@@ -18,7 +18,7 @@ async function post(path: string, body: unknown = {}): Promise<void> {
     if (!response.ok) throw new Error(`POST ${path} answered ${response.status}`)
 }
 
-/** How often the section asks again while a copy is being made or an erasure is held, in milliseconds. */
+/** How often the section asks again, in milliseconds: a copy being made, or an erasure held, moves on without the person. */
 const YOUR_DATA_REFRESH_MS = 10_000
 
 export function ProfileGlue({

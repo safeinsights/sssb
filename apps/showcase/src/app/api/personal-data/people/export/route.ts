@@ -4,9 +4,10 @@ import { askForCopy, requireScope } from '@sssb/kit/server-lib/personal-data-rou
 import { readJsonObject, withPortErrors } from '../../../respond'
 
 /**
- * An operator asks for someone's copy of their data. Asking is the operators' act (`export` on another person's
- * account is `manageAll`'s alone); DOWNLOADING it never is: the copy goes to the person it is about, through their own
- * session, and no route here serves it to an operator.
+ * An operator asks for someone's copy of their data. Asking here is the operators' act alone: the route first asks for
+ * what only an operator holds (`approve` on a request, `manageAll`'s), whatever id the body names, so a person asks for
+ * their own copy through `export/route.ts` and the app's policy instead. DOWNLOADING it is never an operator's: the copy
+ * goes to the person it is about, through their own session, and no route here serves it to an operator.
  */
 export async function POST(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {

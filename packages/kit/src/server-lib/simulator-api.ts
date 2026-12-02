@@ -381,8 +381,9 @@ async function schedules(): Promise<Response> {
 }
 
 /**
- * Due schedules, due job retries and due webhook deliveries, run at the world's "now": what moving the clock past a
- * schedule's next run, or past a retry's backoff, makes happen at once.
+ * Due schedules, due job retries and due webhook deliveries, then the due erasures and copies and the replay after a
+ * restore, run at the world's "now": what moving the clock past a schedule's next run, a retry's backoff or an
+ * erasure's hold makes happen at once.
  */
 async function runDueAtWorldNow() {
     const now = worldNow()

@@ -28,7 +28,8 @@ import type { DemoAcceptance, DemoAgreement, DemoInvite, DemoJob, DemoNotificati
  *   (or "Run due" is pressed), as the schedules and retries do; there is no `running` or `settling` state, the 15
  *   minute settle pass, the app's `precheck` or `erase` hooks, or erasure log. The run is one step, in memory.
  * - A COPY IS MADE AT ONCE, in memory, at the request (no `requested` or `running` export, no size bound, no storage).
- * - NO REPLAY after a restored backup, and no acceptance search by address (the demo keeps no erasure log).
+ * - NO REPLAY after a restored backup (the demo keeps no erasure log). The acceptance search by address works from the
+ *   session's own tombstones (`findAcceptanceHits`), not from a log.
  *
  * Everything here is pure: each move takes the current requests and returns the next ones, with the events (audit rows,
  * notices) the caller records. Who may act is decided here, by the same pure ability model the server uses

@@ -72,12 +72,7 @@ export function PersonalDataGlue() {
             requests={requests}
             found={found}
             acceptanceHits={acceptanceHits}
-            onFind={async (email) => {
-                const response = await post('/api/personal-data/find', { email })
-                setFound(
-                    response.ok ? ((await response.json()) as { found: PersonalDataPersonFound }).found : 'not-found',
-                )
-            }}
+            onFind={find}
             onApprove={(requestId) => move(requestId, 'approve')}
             onPause={(requestId, reason) => move(requestId, 'pause', { reason })}
             onResume={(requestId) => move(requestId, 'resume')}

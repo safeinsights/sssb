@@ -183,13 +183,13 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   they started), and the profile page (`src/app/[locale]/(protected)/profile/`) shows `YourDataSection` from
   `@sssb/kit/components/personal-data/your-data-section`, which follows the policy. Each route opens with
   `withPortErrors(request, …)`, authorizes on its own path, and then calls the service; `respond.ts` answers
-  `PreconditionFailedError` (a race lost) with 409, and the export route answers `PersonalDataExportUnavailableError`
-  (storage `none`) with 501. A route's `authorize` is the whole check wherever the service does not look at the actor
+  `PreconditionFailedError` (a race lost) with 409, and the route helpers (`askForCopy`, from `@sssb/kit/server-lib/personal-data-routes`) answer
+  `PersonalDataExportUnavailableError` (storage `none`) with 501. A route's `authorize` is the whole check wherever the service does not look at the actor
   (`cancelRequest`), and it reads the request first where who may act depends on it: a request that does not exist, one
   the person may not act on and one that belongs to someone else are answered alike (404), so no id can be probed. The
   operators' side (a list, finding a person by address, approving, pausing, resuming, a copy or an erasure for someone,
   `PersonalDataRequestsScreen`) and a team admin's pause from a held notice (`PersonalDataHeldNoticeScreen`, reached
-  from the notice by `NotificationBell`'s `hrefFor`) are an app's to add where it has operators: SSSB's reference apps do. The copy's ready email links to `/<locale>/profile` (`personalDataPagePath`), and carries no link where the
+  from the notice by `NotificationBell`'s `hrefFor`) are an app's to add where it has operators: SSSB's demonstration app has them, the generated app does not. The copy's ready email links to `/<locale>/profile` (`personalDataPagePath`), and carries no link where the
   server has no `PUBLIC_ORIGIN`: set it. The scheduled tick makes the copy and runs the erasure, so a deployment with no
   tick answers requests and never carries them out. SSSB's recipe on personal data, in its repository,
   composes the routes, the hook and an outside tool.

@@ -26,7 +26,7 @@ service. The service functions take an actor the route has already authorized; n
 The showcase adds the operators' (`approve`, `pause`, `resume`, a list, finding a person by address, starting a copy or an
 erasure for someone, and finding an agreement acceptance again by the address a person gives) in the same shape.
 
-Four rules the routes keep, each with a test in the starter's `personal-data-routes.test.ts`:
+Four rules the routes keep, each with a test in the starter's `personal-data-routes.test.ts` (and for approve and resume, which the starter has no route for, the showcase's `operator-routes.test.ts`):
 
 - **A copy is the person's alone.** `download` is decided before `manageAll`: an operator may ask for someone's copy and
   never download it. The route reads the request, authorizes `download` with `ownerId` the request's subject, and a
@@ -36,7 +36,7 @@ Four rules the routes keep, each with a test in the starter's `personal-data-rou
   request first, and answer a missing one and a refusal alike (`NotFoundError`). Where the session alone decides
   (approve, resume: operators), authorize first, so a refusal does not depend on the id.
 - **Errors.** `PreconditionFailedError` (a race lost, a second click) is a 409, which the app's `respond.ts` maps;
-  `PersonalDataExportUnavailableError` (storage `none`) is a 501, which the export route answers itself.
+  `PersonalDataExportUnavailableError` (storage `none`) is a 501, which the kit's `askForCopy` answers for every route that asks for a copy.
 
 A team admin pauses a held erasure of a member of their team, as that team (`by: 'team-admin'` and the admin's active
 org); the service checks the person is in it, and the route answers that refusal as a missing request too. The held

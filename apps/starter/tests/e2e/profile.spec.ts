@@ -2,7 +2,8 @@ import { expect, test, type Page } from '@playwright/test'
 
 /**
  * The page every app that keeps personal data owes: a person asks for a copy of their data and downloads it, and
- * asks to be erased and changes their mind. Wes (`person-other-tenant`) is used so that no other spec's person is touched; the erasure is cancelled during its hold, so nobody is erased and the world is left as it was found.
+ * asks to be erased and changes their mind. Wes (`person-other-tenant`) is the person, and nobody is erased: the
+ * erasure is cancelled during its hold, so the world is left as it was found and no other spec's data is touched.
  *
  * Scheduled work only runs when something ticks it; here the Simulator's run-due does.
  */
