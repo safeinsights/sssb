@@ -173,11 +173,11 @@ describe('runDuePersonalDataRequests', () => {
     })
 })
 
-describe('the export half: builds only where the replay covered the tenant (safeinsights/sssb#388)', () => {
-    it('lists exports to make only in the tenants it is told to build in, and every other due export everywhere', async () => {
-        const make = await request('harbor', 'requested', PAST, 'export')
-        const retry = await request('harbor', 'running', PAST, 'export')
-        const others = [
+describe('the export half (safeinsights/sssb#388)', () => {
+    it("lists every due export in every tenant, one to make included: whether it may be made is its run's to say", async () => {
+        const due = [
+            await request('harbor', 'requested', PAST, 'export'),
+            await request('harbor', 'running', PAST, 'export'),
             await request('harbor', 'done', PAST, 'export'),
             await request('harbor', 'blocked', PAST, 'export'),
             await request('harbor', 'cancelled', PAST, 'export'),
@@ -185,14 +185,8 @@ describe('the export half: builds only where the replay covered the tenant (safe
             await request('lakeside', 'requested', PAST, 'export'),
         ]
         const { ran, run } = recorder()
-        await runDuePersonalDataRequests(port, T0, run, undefined, ['export'], {
-            buildExportsIn: new Set([tenants['lakeside']!]),
-        })
-        expect(ran.map(([, id]) => id).sort()).toEqual([...others].sort())
-
-        const all = recorder()
-        await runDuePersonalDataRequests(port, T0, all.run, undefined, ['export'])
-        expect(all.ran.map(([, id]) => id).sort()).toEqual([make, retry, ...others].sort())
+        await runDuePersonalDataRequests(port, T0, run, undefined, ['export'])
+        expect(ran.map(([, id]) => id).sort()).toEqual([...due].sort())
     })
 
     it("lists a done export whose person's erasure is running, though its copy's time is not up, and not one whose erasure is held", async () => {
@@ -215,6 +209,14 @@ describe('the export half: builds only where the replay covered the tenant (safe
         await insert('export', 'done', 'fixture-on-hold', later)
         await insert('erase', 'held', 'fixture-on-hold', later)
         await insert('export', 'done', 'fixture-kept', later)
+        // An early expiry whose move failed: backed off (`last_error` set), it waits for its next run like any failure.
+        const backedOff = await insert('export', 'done', 'fixture-backed-off', later)
+        await insert('erase', 'running', 'fixture-backed-off', later)
+        await db
+            .updateTable('personal_data_requests')
+            .set({ last_error: 'export.expire' })
+            .where('id', '=', backedOff.id)
+            .execute()
         const { ran, run } = recorder()
         await runDuePersonalDataRequests(port, T0, run, undefined, ['export'])
         expect(ran.map(([, id]) => id)).toEqual([erased.id])

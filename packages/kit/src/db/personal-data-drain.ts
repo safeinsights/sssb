@@ -24,10 +24,10 @@ import { ERASING_STATES } from './personal-data-export'
  *
  * The tick calls it twice, a kind at a time (`kinds`, which every caller names), around the replay after a backup
  * restore (../server-lib/personal-data-tick.ts, safeinsights/sssb#388): erasures before the replay, exports after it,
- * so an export a restore brought back meets the erasure the replay has just reopened and is cancelled, never built.
- * The export half lists an export to make (`requested`, `running`) only in a tenant the replay covered
- * (`buildExportsIn`), and a `done` export whose person has an erasure open even before its copy's time is up (its run
- * expires it).
+ * so an export a restore brought back meets the erasure the replay has just reopened and is cancelled, never built
+ * (whether a copy may be made is its run's to say: it replays its tenant's log first). The export half also lists a
+ * `done` export whose person has an erasure running even before its copy's time is up (its run expires it), unless an
+ * earlier such run failed and backed it off.
  */
 
 /** The states the drain starts an erasure from. */
@@ -62,15 +62,11 @@ export interface PersonalDataDrainResult extends DrainLeft {
     failed: number
 }
 
-/** The export states that make a copy: listed only in a tenant the export half may build in. */
-const EXPORT_BUILD_STATES: readonly PersonalDataRequestState[] = ['requested', 'running']
-
 /**
  * Starts every due request of every tenant, of the `kinds` given, at most `budget.maxItems` of them and none after its
- * deadline, one tenant's in turn. With `buildExportsIn`, an export to make (`requested`, `running`) is listed only in
- * those tenants; every other due export is listed in every tenant. A `done` export whose person has an erasure open is
- * listed before its copy's time is up. A run that throws, which the service's own isolation should never let happen,
- * counts as failed and stops nothing: the request stays due and a later tick takes it again.
+ * deadline, one tenant's in turn. A `done` export whose person has an erasure running is listed before its copy's time
+ * is up, unless a failed run backed it off (`last_error` set). A run that throws, which the service's own isolation
+ * should never let happen, counts as failed and stops nothing: the request stays due and a later tick takes it again.
  */
 export async function runDuePersonalDataRequests(
     db: DbPort,
@@ -78,16 +74,11 @@ export async function runDuePersonalDataRequests(
     run: (tenantId: string, requestId: string) => Promise<PersonalDataRunCount>,
     budget: DrainBudget | undefined,
     kinds: readonly PersonalDataRequestKind[],
-    options: { buildExportsIn?: ReadonlySet<string> | undefined } = {},
 ): Promise<PersonalDataDrainResult> {
     const limit = resolveDrainBudget(budget)
-    const exportStates = (tenantId: string) =>
-        options.buildExportsIn === undefined || options.buildExportsIn.has(tenantId)
-            ? EXPORT_DUE_STATES
-            : EXPORT_DUE_STATES.filter((state) => !EXPORT_BUILD_STATES.includes(state))
-    const due = (tenantId: string) => [
+    const due = [
         ...(kinds.includes('erase') ? [{ kind: 'erase' as const, states: DUE_STATES }] : []),
-        ...(kinds.includes('export') ? [{ kind: 'export' as const, states: exportStates(tenantId) }] : []),
+        ...(kinds.includes('export') ? [{ kind: 'export' as const, states: EXPORT_DUE_STATES }] : []),
     ]
     const counts = { ran: 0, failed: 0 }
     if (!beforeDeadline(limit)) return { ...counts, deferred: 0, stoppedBy: 'time' }
@@ -107,7 +98,7 @@ export async function runDuePersonalDataRequests(
                         eb.or([
                             eb.and([
                                 eb.or(
-                                    due(tenantId).map(({ kind, states }) =>
+                                    due.map(({ kind, states }) =>
                                         eb.and([eb('kind', '=', kind), eb('state', 'in', states)]),
                                     ),
                                 ),
@@ -115,12 +106,14 @@ export async function runDuePersonalDataRequests(
                                 eb('next_run_at', '<=', now),
                             ]),
                             // A copy kept for a person being erased (a backup restore brought the export back): its run
-                            // expires it now, not at the erasure's own run.
+                            // expires it now, not at the erasure's own run; one whose early expiry failed waits for its
+                            // backoff, as any failure does.
                             ...(kinds.includes('export')
                                 ? [
                                       eb.and([
                                           eb('kind', '=', 'export'),
                                           eb('state', '=', 'done'),
+                                          eb('last_error', 'is', null),
                                           eb(
                                               'subject_user_id',
                                               'in',

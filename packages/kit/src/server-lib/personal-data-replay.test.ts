@@ -1402,7 +1402,7 @@ describe('an export after a backup restore (safeinsights/sssb#388)', () => {
     )
 })
 
-describe('exports wait for a replay that covers their tenant (safeinsights/sssb#388)', () => {
+describe("an export's run replays its tenant's erasure log before it makes a copy (safeinsights/sssb#388)", () => {
     /** A provider of `provider()` that also knows one person of lakeside, who has no erasure in the log. */
     function withLakesidePerson(auth: ReturnType<typeof provider>['auth'], id: string): PersonalDataDeps['auth'] {
         const account: Account = { id, name: 'Lakeside', emails: [`${id}@example.test`] }
@@ -1458,7 +1458,7 @@ describe('exports wait for a replay that covers their tenant (safeinsights/sssb#
         return { restored, store, deps, asked, other: other.id }
     }
 
-    /** Harbor's exports are not built: no copy, still `requested`, never claimed (no attempt spent). */
+    /** Harbor's exports are not made: no copy, still `requested`, never claimed (no attempt spent), still due. */
     async function expectNoneBuilt(
         world: World,
         store: ReturnType<typeof memoryStore>,
@@ -1478,31 +1478,55 @@ describe('exports wait for a replay that covers their tenant (safeinsights/sssb#
         }
     }
 
-    it("builds nothing in a tenant whose stale entries the replay's item bound left (A1); a tenant with no log entries builds", async () => {
+    /**
+     * Harbor's exports met the erasure their own run's replay reopened: each cancelled (`erasure`) before anything was
+     * read, no copy, nothing to download, and the person's erasure `running`, for the next tick's erasure half.
+     */
+    async function expectCancelledForErasure(
+        world: World,
+        store: ReturnType<typeof memoryStore>,
+        deps: PersonalDataDeps,
+        asked: Record<string, string>,
+    ) {
+        expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+        for (const [person, id] of Object.entries(asked)) {
+            expect(await getPersonalDataRequest(world.port, harbor, id), person).toMatchObject({ state: 'cancelled' })
+            const cancelled = await world.db
+                .selectFrom('audit_events')
+                .select('detail')
+                .where('subject_id', '=', id)
+                .where('action', '=', 'personal-data.export-cancelled')
+                .execute()
+            expect(cancelled, person).toEqual([{ detail: { reason: 'erasure' } }])
+            const erasure = await world.db
+                .selectFrom('personal_data_requests')
+                .select('state')
+                .where('kind', '=', 'erase')
+                .where('subject_user_id', '=', person)
+                .execute()
+            expect(erasure, person).toEqual([{ state: 'running' }])
+            await expect(
+                downloadExport(deps, { tenantId: harbor, requestId: id, actor: { userId: person }, now: at(DAY_MS) }),
+            ).rejects.toBeInstanceOf(NotFoundError)
+        }
+    }
+
+    it("makes no copy for a person whose entry the tick's replay left (its item bound, A1): the export's run replays it and cancels; a tenant with no log entries builds", async () => {
         const { restored, store, deps, asked, other } = await restoredWithExports([
             'fixture-bound-1',
             'fixture-bound-2',
         ])
-        const later = at(DAY_MS)
-        const tick = await runPersonalDataTick(restored.port, later, deps, {
+        const tick = await runPersonalDataTick(restored.port, at(DAY_MS), deps, {
             replay: { maxItems: 1, deadline: 20_000, clock: () => 0 },
         })
         expect(tick.erasureReplay).toMatchObject({ reopened: 1, failed: 0, stoppedBy: 'items' })
-        await expectNoneBuilt(restored, store, deps, asked)
-        // Lakeside's log is empty, so the replay covered it: its export is made in the same tick.
+        // Both, in the same tick: the entry the bound left was replayed by its export's own run.
+        await expectCancelledForErasure(restored, store, deps, asked)
         expect(await getPersonalDataRequest(restored.port, lakeside, other)).toMatchObject({ state: 'done' })
         expect(await store.storage.list(`personal-data/${lakeside}/`)).toHaveLength(1)
-
-        // The next tick replays the entry the bound left, and the erasure half (run before it) has already started
-        // the first: both exports are cancelled for an open erasure, never built.
-        await runPersonalDataTick(restored.port, at(DAY_MS + 60_000), deps)
-        for (const id of Object.values(asked)) {
-            expect(await getPersonalDataRequest(restored.port, harbor, id)).toMatchObject({ state: 'cancelled' })
-        }
-        expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
     })
 
-    it("builds nothing anywhere when the replay's window closed before it started, though the exports' is open (A2)", async () => {
+    it("makes no copy when the tick's replay never started (its window closed, A2): each export's run replays its tenant first", async () => {
         const { restored, store, deps, asked, other } = await restoredWithExports(['fixture-gap'])
         // The erasure half ran until 20.5 s: past the replay's window (20 s), inside the exports' (21 s).
         const clock = () => 20_500
@@ -1512,29 +1536,17 @@ describe('exports wait for a replay that covers their tenant (safeinsights/sssb#
             exports: { maxItems: 100, deadline: 21_000, clock },
         })
         expect(tick.erasureReplay).toMatchObject({ reopened: 0, stoppedBy: 'time' })
-        await expectNoneBuilt(restored, store, deps, asked)
-        // No tenant was covered, so lakeside's waits too.
-        expect(await getPersonalDataRequest(restored.port, lakeside, other)).toMatchObject({
-            state: 'requested',
-            attempts: 0,
-        })
-
-        // A tick whose replay runs covers both: harbor's export meets the reopened erasure, lakeside's is made.
-        await runPersonalDataTick(restored.port, at(DAY_MS + 60_000), deps)
-        expect(await getPersonalDataRequest(restored.port, harbor, asked['fixture-gap']!)).toMatchObject({
-            state: 'cancelled',
-        })
-        expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+        await expectCancelledForErasure(restored, store, deps, asked)
+        // Lakeside's log holds nothing: its export is made in the same tick.
         expect(await getPersonalDataRequest(restored.port, lakeside, other)).toMatchObject({ state: 'done' })
     })
 
-    it("builds nothing in a tenant whose log could not be listed (A3), says so once naming the tenant, and builds the others'", async () => {
+    it("makes nothing in a tenant whose log cannot be listed (A3), says so naming the tenant, and makes the others' in the same tick", async () => {
         const { restored, store, deps, asked, other } = await restoredWithExports(['fixture-blip'])
         const list = store.storage.list.bind(store.storage)
-        let blips = 1
+        let failing = true
         store.storage.list = async (prefix: string) => {
-            if (prefix.startsWith(`${ERASURE_LOG_PREFIX}${harbor}/`) && blips-- > 0)
-                throw new Error('store unavailable')
+            if (failing && prefix.startsWith(`${ERASURE_LOG_PREFIX}${harbor}/`)) throw new Error('store unavailable')
             return list(prefix)
         }
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -1553,15 +1565,13 @@ describe('exports wait for a replay that covers their tenant (safeinsights/sssb#
         expect(warnings.filter((line) => line.includes('no export') && line.includes(lakeside))).toEqual([])
         expect(warnings.join('\n')).not.toContain('fixture-blip')
 
-        // Once the store answers, the replay covers harbor, and its export meets the reopened erasure.
+        // Once the store answers, the export's run replays harbor's log, and meets the reopened erasure.
+        failing = false
         await runPersonalDataTick(restored.port, at(DAY_MS + 60_000), deps)
-        expect(await getPersonalDataRequest(restored.port, harbor, asked['fixture-blip']!)).toMatchObject({
-            state: 'cancelled',
-        })
-        expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+        await expectCancelledForErasure(restored, store, deps, asked)
     })
 
-    it('makes no copy of an export asked for again between the listing and its run, in a tenant the replay did not cover', async () => {
+    it('makes no copy of an export asked for again between the listing and its run, while its tenant cannot be replayed', async () => {
         const { restored, store, deps, asked } = await restoredWithExports(['fixture-rearmed'])
         const id = asked['fixture-rearmed']!
         // Blocked (too large, say) and due to be cancelled: the export half lists it in every tenant.
@@ -1570,7 +1580,7 @@ describe('exports wait for a replay that covers their tenant (safeinsights/sssb#
             .set({ state: 'blocked', last_error: 'export.too-large', next_run_at: T0 })
             .where('id', '=', id)
             .execute()
-        // Harbor's log cannot be listed this tick, so the replay does not cover it.
+        // Harbor's log cannot be listed this tick.
         const list = store.storage.list.bind(store.storage)
         store.storage.list = async (prefix: string) => {
             if (prefix.startsWith(`${ERASURE_LOG_PREFIX}${harbor}/`)) throw new Error('store unavailable')
@@ -1609,6 +1619,86 @@ describe('exports wait for a replay that covers their tenant (safeinsights/sssb#
             attempts: 0,
         })
     })
+
+    it('makes no copy when a run is called directly after a restore, with no tick since (a route after its response)', async () => {
+        const { restored, store, deps, asked } = await restoredWithExports(['fixture-direct'])
+        const id = asked['fixture-direct']!
+        expect(await runPersonalDataRequest(restored.port, harbor, id, deps, at(DAY_MS))).toEqual({
+            outcome: 'cancelled',
+            reason: 'erasure',
+        })
+        await expectCancelledForErasure(restored, store, deps, asked)
+    })
+
+    it.each(['items', 'time'] as const)(
+        "leaves an export due, unclaimed, when its run's replay of the tenant is cut short by its %s bound; a later run makes it",
+        async (bound) => {
+            const world = await restore(base)
+            const store = memoryStore()
+            const { accounts, auth } = provider()
+            let wall = Date.parse('2026-12-01T12:00:00.000Z')
+            const log: ErasureLogDeps = {
+                storage: store.storage,
+                // Each use of the key takes 2 s of the wall clock, under the time bound (`Date.now`, spied below).
+                key: async () => {
+                    if (bound === 'time') wall += 2_000
+                    return KEY
+                },
+            }
+            const person = 'fixture-bounded'
+            accounts.set(person, { id: person, name: 'Kept', emails: ['bounded@example.test'] })
+            const deps = depsOf(world, auth, log)
+            const { request } = await requestExport(deps, {
+                tenantId: harbor,
+                orgId: orgs['depot']!,
+                actor: OPERATOR,
+                by: 'operator',
+                subjectUserId: person,
+                now: T0,
+            })
+            // Stale entries naming nobody the tenant holds (each is reopened and closed): more than one run replays
+            // (20), or more than its 3 s let it.
+            const { writeErasureLogEntry } = await import('./erasure-log')
+            for (let i = 0; i < (bound === 'items' ? 21 : 2); i++) {
+                await writeErasureLogEntry(log, {
+                    tenantId: harbor,
+                    requestId: crypto.randomUUID(),
+                    userId: `fixture-gone-${i}`,
+                    emails: [],
+                    pseudonym: `erased:${crypto.randomUUID()}`,
+                    now: T0,
+                })
+            }
+            const now = vi.spyOn(Date, 'now').mockImplementation(() => wall)
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+            let warnings: string[]
+            try {
+                expect(await runPersonalDataRequest(world.port, harbor, request.id, deps, at(DAY_MS))).toEqual({
+                    outcome: 'skipped',
+                    state: 'requested',
+                })
+                warnings = warn.mock.calls.map((call) => String(call[0]))
+            } finally {
+                warn.mockRestore()
+                now.mockRestore()
+            }
+            expect(await getPersonalDataRequest(world.port, harbor, request.id)).toMatchObject({
+                state: 'requested',
+                attempts: 0,
+                nextRunAt: T0.toISOString(),
+            })
+            expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+            expect(warnings.filter((line) => line.includes('no export') && line.includes(harbor))).toHaveLength(1)
+            expect(warnings.join('\n')).not.toContain(person)
+            expect(await staleEntries(world.port, log, harbor)).toHaveLength(1)
+
+            // The next run replays what was left, and makes the copy.
+            expect(await runPersonalDataRequest(world.port, harbor, request.id, deps, at(DAY_MS))).toEqual({
+                outcome: 'done',
+            })
+            expect(await store.storage.list(`personal-data/${harbor}/`)).toHaveLength(1)
+        },
+    )
 })
 
 describe('a done export whose person a later timeline erased (safeinsights/sssb#388, case B)', () => {

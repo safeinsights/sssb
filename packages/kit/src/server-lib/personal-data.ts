@@ -135,7 +135,8 @@ export interface PersonalDataRunDeps {
     publicOrigin?: (() => string) | undefined
     /**
      * The erasure log (./erasure-log.ts): the store and the key the run writes the person's entry with at the end of
-     * its first pass, which the replay reads after a backup restore (ADR-0016 decision 7). `erasureLog` from `@sssb/kit/adapters/index` gives it,
+     * its first pass, which the replay reads after a backup restore (ADR-0016 decision 7), and which an export's run
+     * replays for its tenant before it makes a copy. `erasureLog` from `@sssb/kit/adapters/index` gives it,
      * null exactly where the app declared storage `none`. Required, so no caller ends an erasure unlogged by forgetting
      * it: `null` keeps no log, for a deployment with no storage, a test and the conformance check.
      */
@@ -1424,6 +1425,13 @@ const PERSONAL_DATA_EXPORT_BUDGET_MS = 10_000
 /** The least time left until `exportDeadline` in which a run starts making a copy: a second. */
 const PERSONAL_DATA_EXPORT_MIN_BUDGET_MS = 1_000
 
+/**
+ * The most stale entries of its tenant's erasure log a run replays before it makes a copy, and the most time it takes
+ * over them (never past a second before `exportDeadline`): with more left, it makes no copy this time.
+ */
+const PERSONAL_DATA_EXPORT_REPLAY_MAX_ITEMS = 20
+const PERSONAL_DATA_EXPORT_REPLAY_MS = 3_000
+
 /** How many runs an export to make gets: the next claim blocks it (`export.timeout`). */
 const PERSONAL_DATA_EXPORT_MAX_ATTEMPTS = 5
 
@@ -1517,9 +1525,15 @@ function exportBudgetOf(deps: PersonalDataRunDeps, started: number): number {
  * to count its failure), and every later write is fenced on that claim.
  *
  * MAKING THE COPY (`requested` or `running`):
- * 0. a claim past `PERSONAL_DATA_EXPORT_MAX_ATTEMPTS` (5) attempts → `blocked`, `last_error` `export.timeout`;
- * 1. an erasure of the person open → `cancelled` (`erasure`), nothing read; the app storing no files → `cancelled`
- *    (`no-storage`); the auth port no longer finding the person → `cancelled` (`no-account`); each records
+ * 0. where an erasure log is kept (`deps.erasureLog`), the tenant's stale entries replayed first
+ *    (`replayTenantErasureLog`, ./personal-data-replay.ts: at most `PERSONAL_DATA_EXPORT_REPLAY_MAX_ITEMS`, in
+ *    `PERSONAL_DATA_EXPORT_REPLAY_MS`), so every erasure a backup restore undid there is open again; unless that comes
+ *    back clean (the log listed, every stale entry replayed, none left), the claim is released (no attempt spent, the
+ *    export still due), a warning names the tenant, and nothing is read; then a claim past
+ *    `PERSONAL_DATA_EXPORT_MAX_ATTEMPTS` (5) attempts → `blocked`, `last_error` `export.timeout`;
+ * 1. an erasure of the person running or settling (`ERASING_STATES`; one only held leaves the person their copy, and
+ *    its step 2 deletes the copy when it runs) → `cancelled` (`erasure`), nothing read; the app storing no files →
+ *    `cancelled` (`no-storage`); the auth port no longer finding the person → `cancelled` (`no-account`); each records
  *    `personal-data.export-cancelled` with its reason;
  * 2. `running`; the framework's sections (`readFrameworkExport`), the inventory's (`readInventoryExport`) and the
  *    app's export hook, for the person's id and the addresses the provider has verified for them now;
@@ -1527,9 +1541,9 @@ function exportBudgetOf(deps: PersonalDataRunDeps, started: number): number {
  *    `exportMaxBytes` → `blocked`, `last_error` `export.too-large`, nobody told;
  * 4. an earlier attempt's copy (the key the row names) deleted, a fresh key of this run's own
  *    (`personal-data/<tenantId>/<requestId>/<uuid>.zip`) written to the row, and only then the copy put there
- *    (`application/zip`); an erasure opened meanwhile → `cancelled` (`erasure`);
+ *    (`application/zip`); an erasure running meanwhile → `cancelled` (`erasure`);
  * 5. `personal-data.exported`, then `done` with that key, `expires_at` 7 days on, and `next_run_at` at it (the tick's
- *    drain finds it there to expire it); an erasure opened by then → the copy deleted and the export `expired`
+ *    drain finds it there to expire it); an erasure running by then → the copy deleted and the export `expired`
  *    (`personal-data.export-expired`); else (and when that last check throws) the person is told
  *    (`personal-data.export-ready`), best-effort.
  * The run stops as a failed attempt (`export.timeout`, backed off), storing nothing, once it has taken longer than its
@@ -1555,9 +1569,10 @@ function exportBudgetOf(deps: PersonalDataRunDeps, started: number): number {
  * `PERSONAL_DATA_EXPORT_SETTLE_MS` since the end, makes the final write: no key, no next run, no subject (`deleted`;
  * before that, `pending`).
  *
- * EXPIRING A COPY (`done`, its `expires_at` passed, or before then once an erasure of the person is open: the run
- * brings it due first): `expired`, the `personal-data.export-expired` event, and the copies deleted. A BLOCKED export (too large, or out of attempts) nobody asked for again (`requestExport`) within 7 days is
- * `cancelled` (`blocked`).
+ * EXPIRING A COPY (`done`, its `expires_at` passed, or before then once an erasure of the person is running: the run
+ * brings it due first, unless an earlier such run failed and backed it off): `expired`, the
+ * `personal-data.export-expired` event, and the copies deleted. A BLOCKED export (too large, or out of attempts) nobody
+ * asked for again (`requestExport`) within 7 days is `cancelled` (`blocked`).
  */
 async function runExportRequest(
     db: DbPort,
@@ -1571,6 +1586,8 @@ async function runExportRequest(
     if (
         found.state === 'done' &&
         !isExportDue(found, now) &&
+        // Backed off by a failed run (its move to `expired` threw, say): it waits for its backoff, as any failure does.
+        found.lastError === null &&
         found.subjectUserId !== null &&
         (await openRequestOf(db, tenantId, 'erase', found.subjectUserId, ERASING_STATES))
     ) {
@@ -1738,6 +1755,35 @@ async function runExportRequest(
             return { outcome: 'expired' }
         }
 
+        if (deps.erasureLog) {
+            // Before anything of the person is read, whoever runs it (the tick, or a route after its response): every
+            // erasure a backup restore undid in the tenant open again, whether or not the tick's replay got to it.
+            step = 'export.erasure'
+            const { replayTenantErasureLog } = await import('./personal-data-replay')
+            const clean = await replayTenantErasureLog(
+                db,
+                tenantId,
+                now,
+                { erasureLog: deps.erasureLog, auth: deps.auth, inventory: deps.inventory },
+                {
+                    maxItems: PERSONAL_DATA_EXPORT_REPLAY_MAX_ITEMS,
+                    deadline: Math.min(
+                        started + PERSONAL_DATA_EXPORT_REPLAY_MS,
+                        (deps.exportDeadline ?? Number.POSITIVE_INFINITY) - PERSONAL_DATA_EXPORT_MIN_BUDGET_MS,
+                    ),
+                },
+            )
+            if (!clean) {
+                // Released as it was found: no attempt spent, and still due, for a later run to replay the rest.
+                await update(request.state, { attempts: found.attempts, nextRunAt: found.nextRunAt })
+                settled = true
+                console.warn(
+                    `SSSB personal data: no export is made in tenant ${tenantId} for now: its erasure log could not be replayed in full`,
+                )
+                return skipped()
+            }
+        }
+
         if (claimed.attempts > PERSONAL_DATA_EXPORT_MAX_ATTEMPTS) {
             step = 'export.timeout'
             return await block('export.timeout')
@@ -1750,7 +1796,9 @@ async function runExportRequest(
         step = 'export.erasure'
         const userId = request.subjectUserId
         if (userId === null) throw new Error('SSSB personal data: the export has no subject')
-        if (await openRequestOf(db, tenantId, 'erase', userId)) return await cancel('erasure')
+        // Running or settling: one only held (asked for after this export) leaves the person the copy they asked for
+        // first, and its step 2 deletes it when it runs.
+        if (await openRequestOf(db, tenantId, 'erase', userId, ERASING_STATES)) return await cancel('erasure')
         if (deps.storage === null) return await cancel('no-storage')
         const storage = deps.storage
 
@@ -1812,8 +1860,9 @@ async function runExportRequest(
         stored = key
         await storage.put(key, bytes, 'application/zip')
         step = 'export.erasure'
-        // Checked again with the copy stored: an erasure opened during the build must not find a copy it never saw.
-        if (await openRequestOf(db, tenantId, 'erase', userId)) return await cancel('erasure')
+        // Checked again with the copy stored: an erasure that started running during the build must not find a copy it
+        // never saw.
+        if (await openRequestOf(db, tenantId, 'erase', userId, ERASING_STATES)) return await cancel('erasure')
 
         step = 'finish'
         const expiresAt = new Date(now.getTime() + PERSONAL_DATA_EXPORT_TTL_MS)
@@ -1829,12 +1878,12 @@ async function runExportRequest(
         settled = true
 
         step = 'export.erasure'
-        // And once more after the move: an erasure that opened between the check and the move may have read the
-        // person's exports before this one was done; the copy goes, and the export expires. A check that throws is
+        // And once more after the move: an erasure that started running between the check and the move may have read
+        // the person's exports before this one was done; the copy goes, and the export expires. A check that throws is
         // logged and the export stays done: its expiry, or the erasure's step 2, deals with the copy; the person is told.
         let erasing = false
         try {
-            erasing = (await openRequestOf(db, tenantId, 'erase', userId)) !== null
+            erasing = (await openRequestOf(db, tenantId, 'erase', userId, ERASING_STATES)) !== null
         } catch (error) {
             console.warn(
                 `SSSB personal data: export ${request.id} is done, but the check for an erasure after it failed` +
