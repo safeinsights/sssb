@@ -41,7 +41,7 @@ import { WEBHOOK_SIGNATURE_HEADER } from '../core/webhook-signing'
 import { listInboundForWorld } from '../db/inbound-email'
 import { runDueRetries } from '../db/jobs'
 import { listOrgsForWorld } from '../db/org-lookup'
-import { notifyRetryEnd } from './scheduled-tick'
+import { notifyRetryEnd, runPersonalDataWork } from './scheduled-tick'
 import { listSchedulesForWorld, runDueSchedules } from '../db/schedules'
 import { listDeliveriesForWorld, listEndpointsForWorld, runDueDeliveries } from '../db/webhooks'
 import { inboundHandlers } from '../inbound-email/handlers'
@@ -389,7 +389,10 @@ async function runDueAtWorldNow() {
     const { spawned, failed } = await runDueSchedules(db, jobs, now)
     const retries = await runDueRetries(db, jobs, now, undefined, notifyRetryEnd)
     const deliveries = await runDueDeliveries(db, now, dispatchWebhook)
-    return { spawned, failed, retries, deliveries }
+    // Due erasures and copies, then the replay after a restore, as a scheduled tick does after its own drains: moving the
+    // clock past a hold is what lets a demo show a person erased (safeinsights/sssb#101).
+    const { personalData, erasureReplay } = await runPersonalDataWork(now)
+    return { spawned, failed, retries, deliveries, personalData, erasureReplay }
 }
 
 /** POST `clock` `{ action: 'advance', deltaMs }` or `{ action: 'reset' }`, then runs what is due. */
