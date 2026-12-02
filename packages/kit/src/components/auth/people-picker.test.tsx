@@ -168,7 +168,7 @@ describe('PeoplePicker, a person with a second factor', () => {
 })
 
 describe('PeoplePicker, two picks in flight', () => {
-    it('opens the step for the latest pick, whichever answer arrives last', async () => {
+    it('takes one pick at a time: another person cannot be picked while a sign-in is in flight', async () => {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
         const answers = new Map<string, (value: PickerChallenge) => void>()
         const verify = vi.fn(async () => true)
@@ -191,12 +191,13 @@ describe('PeoplePicker, two picks in flight', () => {
         })
         unmounts.push(() => root.unmount())
         await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="person-p1"]')!.click())
-        await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="person-p2"]')!.click())
-        await act(async () => answers.get('p2')!(challenge))
+        const other = container.querySelector<HTMLButtonElement>('[data-testid="person-p2"]')!
+        expect(other.disabled).toBe(true)
+        await act(async () => other.click())
+        expect([...answers.keys()]).toEqual(['p1'])
         await act(async () => answers.get('p1')!(challenge))
         await submitCode(container, '123456')
-        expect(verify).toHaveBeenCalledWith('p2', 'authenticator', '123456')
-        expect(verify).not.toHaveBeenCalledWith('p1', expect.anything(), expect.anything())
+        expect(verify).toHaveBeenCalledWith('p1', 'authenticator', '123456')
     })
 })
 

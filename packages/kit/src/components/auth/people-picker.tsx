@@ -117,6 +117,8 @@ export function PeoplePicker({
                     justify="space-between"
                     fullWidth
                     loading={busy === person.id}
+                    // One pick at a time: a second one would race the first's sign-in, which may still land.
+                    disabled={busy !== null && busy !== person.id}
                     data-testid={`person-${person.id}`}
                     rightSection={
                         <Text size="xs" c="gray.7">
@@ -124,6 +126,7 @@ export function PeoplePicker({
                         </Text>
                     }
                     onClick={() => {
+                        if (busy !== null) return
                         const pick = ++latestPick.current
                         setBusy(person.id)
                         setLockedOut(false)

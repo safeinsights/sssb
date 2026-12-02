@@ -197,6 +197,15 @@ describe('removing and renewing', () => {
         expect((await call('second-factor/remove', { proof: 'abc' })).status).toBe(400)
         expect((await call('second-factor/remove', { proof: { code: '123456', kind: 'sms' } })).status).toBe(400)
         expect((await call('second-factor/remove', { proof: { code: '' } })).status).toBe(422)
+    })
+
+    test("a code that cannot be one is judged after the store's own checks: locked out stays locked out", async () => {
+        await signInAs('fixture-lead')
+        await enrolThroughRoutes()
+        for (let i = 0; i < 5; i++) await call('second-factor/remove', { proof: { code: 'x'.repeat(65) } })
+        const locked = await call('second-factor/remove', { proof: { code: '' } })
+        expect(locked.status).toBe(429)
+        expect(await locked.json()).toEqual({ status: 'refused', reason: 'too-many-attempts' })
         expect((await stateOf('fixture-lead')).factors).toEqual(['authenticator'])
     })
 

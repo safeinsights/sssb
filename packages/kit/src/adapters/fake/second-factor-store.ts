@@ -112,7 +112,7 @@ export function signInChallengeFor(personId: string): { factors: ('authenticator
     const entry = entryObject(raw)
     if (entry === null) return { factors: ['authenticator'] }
     if (!holdsSecret(entry)) return null
-    const backup = usableSecret(entry.secret) && usableBackupHashes(entry).length > 0
+    const backup = usableSecret(entry.secret) && replayFloorOf(entry) !== null && usableBackupHashes(entry).length > 0
     return { factors: backup ? ['authenticator', 'backup'] : ['authenticator'] }
 }
 

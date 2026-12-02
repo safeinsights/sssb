@@ -358,7 +358,8 @@ describe('a store holding garbage stays fail-closed', () => {
     })
 
     test('a replay floor that is not an integer takes no authenticator code', async () => {
-        write({ a: { secret: SECRET, lastStep: 'x' } })
+        write({ a: { secret: SECRET, lastStep: 'x', backupCodeSalt: 's', backupCodeHashes: ['0'.repeat(64)] } })
+        expect(signInChallengeFor('a')).toEqual({ factors: ['authenticator'] })
         expect(await checkProof('a', { code: totpCode(SECRET, T0) }, T0)).toEqual({ ok: false, reason: 'failed' })
         expect(currentAuthenticatorCode('a', T0)).toBeNull()
     })
