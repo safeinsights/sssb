@@ -229,3 +229,59 @@ describe('a person with no membership', () => {
         expect(() => authorize(user!, user!.orgSlug, 'update', { type: 'User', ownerId: user!.id })).not.toThrow()
     })
 })
+
+// A seeded person is verified unless the seed says otherwise (`SeedPerson.emailVerified: false`), so an app's grant by
+// email address can be exercised on its refusing path. An unverified person is added through the dynamic-people overlay,
+// as above, since the fixture's seed people are all verified.
+describe('emailVerified', () => {
+    async function addUnverifiedPerson() {
+        const { existsSync, mkdirSync, readFileSync, writeFileSync } = await import('node:fs')
+        const { dataDir } = await import('./data-dir')
+        const dir = dataDir('auth')
+        mkdirSync(dir, { recursive: true })
+        const file = `${dir}/people.json`
+        const existing = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { id: string }[]) : []
+        const person = {
+            id: 'fixture-unconfirmed',
+            name: 'Unconfirmed Person',
+            email: 'unconfirmed@example.test',
+            emailVerified: false,
+            locale: 'en',
+            tenantSlug: 'harbor',
+            memberships: [{ orgSlug: 'depot', role: 'member' }],
+            restricted: false,
+        }
+        writeFileSync(file, JSON.stringify([...existing.filter((p) => p.id !== person.id), person]))
+    }
+
+    test('is true for a seeded person who says nothing of it, on the user, the standing and the identity source', async () => {
+        const { devSignIn, fakeAuth, fakeIdentitySource } = await import('./auth')
+        await devSignIn('fixture-lead')
+        expect(await fakeAuth.getCurrentUser()).toMatchObject({ id: 'fixture-lead', emailVerified: true })
+        expect(await fakeAuth.getMember('depot', 'fixture-lead')).toMatchObject({ emailVerified: true })
+        expect(await fakeIdentitySource.current()).toMatchObject({ emailVerified: true })
+        expect(await fakeIdentitySource.account('fixture-lead')).toMatchObject({ emailVerified: true })
+    })
+
+    test('is false for a person the seed marks unverified, everywhere it is read', async () => {
+        await addUnverifiedPerson()
+        const { devSignIn, fakeAuth, fakeIdentitySource } = await import('./auth')
+        await devSignIn('fixture-unconfirmed')
+        expect(await fakeAuth.getCurrentUser()).toMatchObject({ id: 'fixture-unconfirmed', emailVerified: false })
+        expect(await fakeAuth.getMember('depot', 'fixture-unconfirmed')).toMatchObject({ emailVerified: false })
+        expect(await fakeIdentitySource.current()).toMatchObject({ emailVerified: false })
+        expect(await fakeIdentitySource.account('fixture-unconfirmed')).toMatchObject({ emailVerified: false })
+    })
+
+    test('is true for a person who accepted an invitation: the ticket proves they control the address', async () => {
+        const { fakeAuth, acceptInvite } = await import('./auth')
+        const invite = await fakeAuth.createInvite({
+            email: 'accepted@example.test',
+            role: 'member',
+            orgSlug: 'depot',
+            acceptPageUrl: 'http://localhost:3000/en/accept-invite',
+        })
+        await acceptInvite(invite.id, { name: 'Accepted Person' })
+        expect(await fakeAuth.getCurrentUser()).toMatchObject({ email: 'accepted@example.test', emailVerified: true })
+    })
+})

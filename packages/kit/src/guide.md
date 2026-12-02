@@ -363,6 +363,18 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   signature proves only that the provider posted the message. A route that feeds intake passes the `From` header as
   `from` and the provider's verdict as `senderVerdict` (for Mailgun, `mailgunSenderVerdict(form)` from
   `@sssb/kit/service-auth/mailgun`), never the envelope sender, which no signature covers.
+- Anything granted by email address, such as a role an admin pre-authorized for an address and a person takes up when
+  they sign in, is granted only when `user.emailVerified` is `true` (`AuthUser`, from `auth.getCurrentUser()` or
+  `requireUser()`): an unverified address is whatever the person who signed up typed, and a provider that lets one sign
+  up without confirming it would hand your grant to anyone who types the address.
+  `if (!user.emailVerified) throw new ForbiddenError('email address not verified')`, before the lookup by address, and
+  compare `user.email` only after it. It is fail-closed: `false` when the provider says the primary address is unverified,
+  says nothing, or has none, and only the primary address counts, never a secondary one. The check belongs to every
+  path that grants by address, a credential's too: `getMember(orgSlug, userId)` carries the same field in
+  `MemberStanding`, which is absent (read as `false`) from a stand-in that does not say. `auth.listMembers` does not
+  carry it (the provider's member list does not say, and one call per member would): decide a grant from the person's own
+  session or standing, never from a member list. Seed a person with `emailVerified: false` (`SeedPerson`) to see the
+  refusing path in a simulated world.
 
 ## UI
 

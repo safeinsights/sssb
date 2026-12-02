@@ -66,50 +66,70 @@ export interface TenantQueue<T> {
 export const DEFAULT_DRAIN_MAX_ITEMS = 100
 
 /*
- * The default windows, from the tick's start, in which each drain may START work. They are sized to the server's
- * 30-second limit (@sssb/cdk's `SssbApp`, `packages/cdk/src/sssb-app.js:612` in SSSB's repository; the tick runs inside
- * the cron route's request), counted from the start of the request: the jobs port's sweep first (`SWEEP_WINDOW_MS`, its
- * first 2 seconds, safeinsights/sssb#252), then schedules, then job retries, then deliveries, then personal-data
- * erasures, then the replay after a backup restore, then exports, so schedules may start work until 6 seconds, retries
- * until 10, deliveries until 16, erasures until 18, the replay until 20 and exports until 21. A delivery started at 16
- * seconds may take the POST's 10 (`WEBHOOK_TIMEOUT_MS`, ../server-lib/webhook-dispatch.ts) plus its claim, record and
- * audit transactions, which leaves about four seconds for those, the drain's other queries (its listing stops halfway,
- * `LISTING_SHARE`), and the response. Giving each drain a window of its own means none can spend the whole tick:
- * retries always get from where schedules stopped until 10 seconds, deliveries from there until 16. The personal-data
- * work comes last and starts only while the deliveries left its windows open: an erasure waits days in its hold and
- * backs off for minutes after a failure, and an export a tick leaves is run by a later one, so a tick whose deliveries
- * ran long costs them little, while a delivery is waited on now. It is one drain run in two halves around the replay
- * (../server-lib/personal-data-tick.ts, safeinsights/sssb#388): erasures first, so the replay's listing never takes
- * their window; exports last, so an export a restore brought back meets the erasure the replay has just reopened (and
- * where the replay did not reach its tenant, the export's run replays that tenant's log itself first). An erasure's run
- * checks `PERSONAL_DATA_ERASE_DEADLINE_MS` (19 seconds from the tick's start) between its steps and between its
- * identity-provider calls, and past it releases the request, due again, with no attempt spent (unless it was released
- * straight before and finished none of step 3's calls since: then it backs off): one started at 18 seconds
- * has a second before it, and whatever slow provider it meets, the replay and the exports keep part of their windows
- * (one provider call, or one step, may run past it: none is cut short). An export run that would make a copy may first replay its tenant's erasure log (at
- * most 20 entries, starting none after 3 seconds from the run's start; ../server-lib/personal-data.ts), then makes its
- * copy (its reads, the app's export hook and the zip, checked between them and before the put) in at most its
- * `exportBudgetMs` (10 seconds by default), counted from the end of that replay, and never past
- * `PERSONAL_DATA_EXPORT_DEADLINE_MS` (27 seconds from the tick's start), which leaves `PERSONAL_DATA_EXPORT_FINISH_MS`
- * (3) for the put of a copy no larger than its size bound, the move to `done`, its audit, the notice and the response:
- * one started at 21 seconds has at most 6 for its replay and its copy together, and one with under a second left,
- * at its start or after its replay, does not start its build. None of it can a window bound
- * (`runPersonalDataRequest`, ../server-lib/personal-data.ts), as a POST cannot be; a run cut off by the server's limit
- * stays claimed until its backoff, then runs again, every step being idempotent. A schedule's spawn and a retry's start
- * under the in-process jobs runner run the job itself (`jobs.start`), which no window can bound; such work belongs on a
- * runner with compute of its own. A change to the server's timeout has to change these too.
+ * The default windows in which each drain may START work. They are sized to the server's 30-second limit (@sssb/cdk's
+ * `SssbApp`, the server function's `timeout` in `packages/cdk/src/sssb-app.js` in SSSB's repository; the tick runs
+ * inside the cron route's request): the jobs port's sweep first (`SWEEP_WINDOW_MS`, its first 2 seconds,
+ * safeinsights/sssb#252), then schedules, then job retries, then deliveries, then personal-data erasures, then the replay
+ * after a backup restore, then exports, so schedules may start work until 6 seconds, retries until 10, deliveries until
+ * 16, erasures until 18, the replay until 20 and exports until 21. A delivery started at 16 seconds may take the POST's 10 (`WEBHOOK_TIMEOUT_MS`, ../server-lib/webhook-dispatch.ts) plus
+ * its claim, record and audit transactions, which leaves about four seconds for those, the drain's other queries (its
+ * listing stops halfway, `LISTING_SHARE`), and the response. Giving each drain a window of its own means none can spend
+ * the whole tick: retries always get from where schedules stopped until 10 seconds, deliveries from there until 16.
+ *
+ * The personal-data work comes last and starts only while the deliveries left its windows open: an erasure waits days in
+ * its hold and backs off for minutes after a failure, and an export a tick leaves is run by a later one, so a tick whose
+ * deliveries ran long costs them little, while a delivery is waited on now. Its windows count from the request's start,
+ * as the deliveries' does, not from the wake, since what follows their starts has to fit in the server's limit (below);
+ * after a long wake they are what is left, and a tick whose wake left them nothing to start is incomplete
+ * (`ScheduledTickIncompleteError`, ../server-lib/scheduled-tick.ts), as one that starved the other drains is. It is one
+ * drain run in two halves around the replay (../server-lib/personal-data-tick.ts, safeinsights/sssb#388): erasures
+ * first, so the replay's listing never takes their window; exports last, so an export a restore brought back meets the
+ * erasure the replay has just reopened (and where the replay did not reach its tenant, the export's run replays that
+ * tenant's log itself first). An erasure's run checks `PERSONAL_DATA_ERASE_DEADLINE_MS` (19 seconds from the tick's
+ * start) between its steps and between its identity-provider calls, and past it releases the request, due again, with
+ * no attempt spent (unless it was released straight before and finished none of step 3's calls since: then it backs
+ * off): one started at 18 seconds has a second before it, and whatever slow provider it meets, the replay and the
+ * exports keep part of their windows (one provider call, or one step, may run past it: none is cut short). An export
+ * run that would make a copy may first replay its tenant's erasure log (at most 20 entries, starting none after 3
+ * seconds from the run's start; ../server-lib/personal-data.ts), then makes its copy (its reads, the app's export hook
+ * and the zip, checked between them and before the put) in at most its `exportBudgetMs` (10 seconds by default),
+ * counted from the end of that replay, and never past `PERSONAL_DATA_EXPORT_DEADLINE_MS` (27 seconds from the tick's
+ * start), which leaves `PERSONAL_DATA_EXPORT_FINISH_MS` (3) for the put of a copy no larger than its size bound, the
+ * move to `done`, its audit, the notice and the response: one started at 21 seconds has at most 6 for its replay and
+ * its copy together, and one with under a second left, at its start or after its replay, does not start its build.
+ * None of it can a window bound (`runPersonalDataRequest`, ../server-lib/personal-data.ts), as a POST cannot be; a run
+ * cut off by the server's limit stays claimed until its backoff, then runs again, every step being idempotent.
+ *
+ * The tick wakes the database before any drain (safeinsights/sssb#361), and the sweep's, the schedules' and the
+ * retries' windows count from when it answered, so a paused cluster's resume (12 to 14 seconds measured) does not use
+ * them up; on a database that is up that is the tick's start. They still close by `START_LEEWAY_MS` after the
+ * deliveries' window, counted from the request's start, and the deliveries' window always counts from there: what
+ * follows a delivery's start is the longest tail of any item, and it is what has to fit in the server's limit. A
+ * schedule's spawn and a retry's start under the in-process jobs runner run the job itself (`jobs.start`), which no
+ * window can bound; such work belongs on a runner with compute of its own. A change to the server's timeout has to
+ * change these too.
  */
 /**
- * How long after the tick's start the jobs port's sweep may judge lost jobs (safeinsights/sssb#252): two seconds, the
- * first part of the schedules' window, so a sweep that finds many lost jobs leaves the drains most of theirs.
+ * How long after the wake the jobs port's sweep may judge lost jobs (safeinsights/sssb#252): two seconds, the first part
+ * of the schedules' window, so a sweep that finds many lost jobs leaves the drains most of theirs.
  */
 export const SWEEP_WINDOW_MS = 2_000
-/** How long after the tick's start the schedules drain may start a spawn. */
+/** How long after the wake the schedules drain may start a spawn. */
 export const SCHEDULES_WINDOW_MS = 6_000
-/** How long after the tick's start the job-retry drain may start a retry (safeinsights/sssb#135). */
+/** How long after the wake the job-retry drain may start a retry (safeinsights/sssb#135). */
 export const RETRIES_WINDOW_MS = 10_000
-/** How long after the tick's start the deliveries drain may start a delivery. */
+/** How long after the tick's start, the request's, the deliveries drain may start a delivery. */
 export const DELIVERIES_WINDOW_MS = 16_000
+/**
+ * How much later than the deliveries' window a sweep, a spawn or a retry may still start, after a long wake: two
+ * seconds. What follows a delivery's start is its POST's 10 seconds and about four of transactions; what follows a
+ * spawn's or a retry's start is its transactions, the runner's start call and, for a retry that fails to start, the
+ * notification of its end, and on a tick that found the database asleep the server is often new too. Twelve seconds
+ * leaves room for that, and for a transaction's start that the RDS Data API driver holds through a throttle
+ * (`mayResend`, ../adapters/real/rds-data-dialect.ts). So with the defaults no sweep, spawn or retry starts after 18
+ * seconds. The personal-data work's windows are its own, from the tick's start (above).
+ */
+export const START_LEEWAY_MS = 2_000
 /**
  * How long after the tick's start the personal-data drain's erasure half may start an erasure's run
  * (safeinsights/sssb#101). Until safeinsights/sssb#388 it bounded exports too; they have their own window now,

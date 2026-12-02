@@ -12,6 +12,7 @@ const CALLER: AuthUser = {
     id: 'fixture-lead',
     name: 'Ada Keeper',
     email: 'ada.keeper@example.test',
+    emailVerified: true,
     role: 'admin',
     locale: 'en',
     tenantSlug: 'harbor',

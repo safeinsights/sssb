@@ -28,7 +28,12 @@ pass, whose own entry is in the erasure log, is not run until the replay resumes
 as an export's does, and a run that ends well gives it back, so a run the server cuts off backs off and shows on the
 row. The replay's read of a tenant's values stops at its deadline too,
 leaving the entry for a later tick and counting it `deferred` in `erasureReplay`. The tick's answer has `personalDataExports` beside
-`personalData` (the erasures alone).
+`personalData` (the erasures alone). The personal-data work runs after the tick's wake of the database, never before it or between its parts, and its
+windows count from the tick's start, not from the wake, so its deadlines stay inside the server's 30 seconds after
+any wake. After a wake of a second or more, a tick whose erasures, replay or exports stopped on their window having
+started nothing is incomplete: the cron route answers 503 (`tick-incomplete`), and `starved` (`TickDrain`) names
+`personal-data`.
 
 **To adopt.** Nothing, unless a test of your cron route compares the tick's answer exactly (`toEqual`): add
-`personalDataExports`, or compare with `toMatchObject` as the generated app does.
+`personalDataExports`, or compare with `toMatchObject` as the generated app does. Code that handles every `TickDrain` adds
+`'personal-data'`.

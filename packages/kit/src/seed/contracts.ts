@@ -65,6 +65,12 @@ export interface SeedPerson {
     memberships: SeedMembership[]
     /** Restricted members exercise the limited-access seam (reduced feature surface). */
     restricted: boolean
+    /**
+     * Whether the fake identity provider has verified this person's email address (`AuthUser.emailVerified`). Left
+     * out, the person is verified, as every seeded person should be; `false` seeds one who signed up and never
+     * confirmed the address, so an app's grant by email address is exercised on its refusing path.
+     */
+    emailVerified?: boolean
 }
 
 /** Agreement kind / gating, from the canonical core vocabulary (core/agreements.ts). */

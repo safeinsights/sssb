@@ -5,6 +5,14 @@ export interface AuthUser {
     id: string
     name: string
     email: string
+    /**
+     * Whether the identity provider has verified that this person controls `email`: the PRIMARY address only, never
+     * a secondary one. Fail-closed: `false` when the provider says the address is unverified, says nothing, or has no
+     * such address (`email` is then `''`). Anything an app grants by email address, such as a role an admin
+     * pre-authorized for an address, is granted only when this is `true`: an unverified address is whatever the person
+     * who signed up typed.
+     */
+    emailVerified: boolean
     /** Role in the ACTIVE org (the Clerk org-membership role analog). */
     role: Role
     locale: Locale
@@ -36,6 +44,11 @@ export interface MemberStanding {
     name?: string | null
     /** The account's primary address, or `''` when it has none. */
     email?: string
+    /**
+     * Whether the provider has verified that primary address (`AuthUser.emailVerified`). Optional for the same reason
+     * as `email`; absent reads as `false`, so a stand-in that does not say never grants by address.
+     */
+    emailVerified?: boolean
 }
 
 /** An org the current user belongs to; `role` is their role in THAT org (drives the OrgSwitcher). */
