@@ -117,6 +117,7 @@ describe("Clerk's identity source, for the auth settings", () => {
             name: 'Ada Lane',
             email: 'ada@example.test',
             emailVerified: false,
+            secondFactor: { factors: [], backupCodes: false },
             locale: 'es',
             tenantClaim: 'harbor',
         })

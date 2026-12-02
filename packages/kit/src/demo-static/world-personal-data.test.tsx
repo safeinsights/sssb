@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import enFramework from '../i18n/messages/en.json'
 import { mergeMessages } from '../i18n/messages'
+import { totpCode } from '../core/totp'
 import { useDemoWorld } from './world'
 import type { DemoWorldOptions } from './contracts'
 
@@ -335,6 +336,22 @@ describe('the run on the world clock', () => {
         expect(call.pseudonym).toMatch(/^erased:[0-9a-f-]{36}$/)
         expect(call.unlinked).toMatch(/^erased:[0-9a-f-]{36}$/)
         expect(call.unlinked).not.toBe(call.pseudonym)
+    })
+
+    it("forgets the erased person's second factor with them", async () => {
+        const { world } = await heldCy()
+        act(() => world.current.signIn('fixture-crew'))
+        const started = await act(async () => world.current.secondFactorClient.startAuthenticator())
+        if (started.status !== 'done') throw new Error('set-up did not start')
+        const confirmed = await act(async () =>
+            world.current.secondFactorClient.confirmAuthenticator(totpCode(started.value.secret, Date.now())),
+        )
+        expect(confirmed.status).toBe('done')
+        expect(await world.current.authenticatorCode('person:fixture-crew')).not.toBeNull()
+
+        act(() => world.current.clock.advance(3 * DAY_MS))
+        expect(world.current.allPeople.map((p) => p.id)).not.toContain('fixture-crew')
+        expect(await world.current.authenticatorCode('person:fixture-crew')).toBeNull()
     })
 
     it('puts the pseudonym where the audit trail named the person, and finds the kept acceptances by their address', async () => {

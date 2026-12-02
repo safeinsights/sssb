@@ -72,6 +72,7 @@ export const AccountMenu = () => (
         <UserMenu
             user={{ name: 'Ada Keeper', email: 'ada.keeper@example.test' }}
             onProfile={() => {}}
+            onSecurity={() => {}}
             onSignOut={() => {}}
         />
     </Group>

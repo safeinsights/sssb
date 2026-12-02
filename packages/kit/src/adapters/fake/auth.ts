@@ -1,9 +1,7 @@
-import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { APP_SLUG } from '@sssb/app-config/identity'
 import { findOrg, people, type SeedPerson } from '@sssb/app-config/seed'
-import { jwtVerify, SignJWT } from 'jose'
+import { jwtVerify } from 'jose'
 import { cookies } from 'next/headers'
 import { LOCALES, type Locale } from '../../core/locale'
 import { isRestricted, isRole, type Role } from '../../core/roles'
@@ -25,19 +23,18 @@ import {
     type ProviderAccounts,
     type ProviderIdentitySource,
 } from '../configured-auth'
-import { writeFileAtomicSync, writeJsonAtomic, writeJsonAtomicSync } from './atomic-write'
-import { forgetActiveOrg, forgetPerson, readSimulatorState, updatePersonState, writeViewpointCookie } from './simulator'
+import type { SecondFactorProof } from '../../ports/second-factor'
+import { writeJsonAtomic, writeJsonAtomicSync } from './atomic-write'
+import { forgetActiveOrg, forgetPerson, updatePersonState, writeViewpointCookie } from './simulator'
 import { dataDir } from './data-dir'
-
-const COOKIE_NAME = `${APP_SLUG}_session`
-const ISSUER = `${APP_SLUG}-fake-auth`
-
-/** Stable per-checkout signing secret so dev sessions survive restarts. Never used in real mode. */
-function secret(): Uint8Array {
-    const file = path.join(dataDir('auth'), 'dev-secret')
-    if (!existsSync(file)) writeFileAtomicSync(file, randomBytes(32).toString('hex'), { mode: 0o600 })
-    return new TextEncoder().encode(readFileSync(file, 'utf8'))
-}
+import {
+    checkProof,
+    forgetSecondFactor,
+    type ProofRefusal,
+    secondFactorStateFor,
+    signInChallengeFor,
+} from './second-factor-store'
+import { resolveMembership, SESSION_COOKIE, SESSION_ISSUER, sessionSecret, startSession, writeSession } from './session'
 
 interface ProfileOverride {
     name?: string
@@ -146,14 +143,6 @@ export function personLocale(userId: string): Locale | undefined {
 }
 
 /**
- * Resolve the person's membership for `activeOrgSlug`, falling back to their first membership when
- * the slug isn't (or is no longer) one they belong to; undefined for a person with no membership at all.
- */
-function resolveMembership(person: SeedPerson, activeOrgSlug: string) {
-    return person.memberships.find((m) => m.orgSlug === activeOrgSlug) ?? person.memberships[0]
-}
-
-/**
  * A person with no membership (a seed person, or one in the dynamic-people overlay, whose `memberships` is empty)
  * signs in as the real adapter reads such an account (../real/auth.ts): the role `none`, in no org (''), which the
  * ability layer refuses as an org id, so they have no org-scoped ability (safeinsights/sssb#332).
@@ -167,6 +156,7 @@ function toUser(person: SeedPerson, activeOrgSlug: string): AuthUser {
         name: override.name ?? person.name,
         email: person.email,
         emailVerified: seededEmailVerified(person),
+        secondFactor: secondFactorStateFor(person.id),
         role,
         locale: override.locale ?? person.locale,
         // Ambient site: a person's tenant is fixed, never the active org's business.
@@ -194,10 +184,10 @@ function orgsForPerson(person: SeedPerson): OrgRef[] {
 
 async function readSession(): Promise<{ person: SeedPerson; orgSlug: string } | null> {
     const jar = await cookies()
-    const token = jar.get(COOKIE_NAME)?.value
+    const token = jar.get(SESSION_COOKIE)?.value
     if (!token) return null
     try {
-        const { payload } = await jwtVerify(token, secret(), { issuer: ISSUER })
+        const { payload } = await jwtVerify(token, sessionSecret(), { issuer: SESSION_ISSUER })
         const person = findPerson(payload.sub)
         if (!person) return null
         const claimed = typeof payload['org'] === 'string' ? payload['org'] : undefined
@@ -209,32 +199,39 @@ async function readSession(): Promise<{ person: SeedPerson; orgSlug: string } | 
     }
 }
 
-async function writeSession(personId: string, orgSlug: string): Promise<void> {
-    const token = await new SignJWT({ org: orgSlug })
-        .setProtectedHeader({ alg: 'HS256' })
-        .setSubject(personId)
-        .setIssuer(ISSUER)
-        .setIssuedAt()
-        .setExpirationTime('7d')
-        .sign(secret())
-    const jar = await cookies()
-    jar.set(COOKIE_NAME, token, { httpOnly: true, sameSite: 'lax', path: '/' })
-}
+/** How a simulated sign-in ended (`devSignIn`). */
+export type DevSignInResult =
+    | { status: 'complete' }
+    /** The person has a second factor: sign in again with a code from one of `factors`. No session was written. */
+    | { status: 'needs-second-factor'; factors: ('authenticator' | 'backup')[] }
+    /** The code was not taken (`ProofRefusal`, the port's words). No session was written. */
+    | { status: 'refused'; reason: ProofRefusal }
 
 /**
- * Simulated-mode-only surface used by /api/auth/dev-signin AND /api/simulator/viewpoint (NOT part of
- * AuthPort). Restores the person's remembered active org (Simulator continuity) when it's still
- * one they belong to, else falls back to their first membership; also sets the viewpoint cookie so
- * the Simulator panel's "whose world am I looking at" follows this sign-in. (Cross-tenant hopping
- * is picking a person whose home tenant differs — the person IS the site you're inhabiting.)
+ * Simulated-mode-only sign-in, used by an app's `/api/auth/dev-signin` route (NOT part of AuthPort): the fake
+ * identity provider's twin of signing in, the second step included. Whether a second factor is asked is decided by
+ * the fake's own store (`signInChallengeFor`), never by anything a caller says: a person who has set up an
+ * authenticator gets a session only with a `proof` the store takes (an authenticator code, used once, or an unused
+ * backup code, then spent), and without one the answer is `needs-second-factor` with the factors to choose from, and
+ * no session. A caller that passes no proof for such a person (an app route written before the second step) is
+ * REFUSED that way, never let through. A proof given for a person with no second factor is not looked at. The
+ * Simulator's `second-factor/*` routes (../../server-lib/simulated-second-factor.ts) set one up, and ./world-sign-in.ts
+ * is the Simulator's own "become this person", which asks for nothing.
+ *
+ * On success it restores the person's remembered active org (Simulator continuity) when it's still one they belong
+ * to, else their first membership, and points the Simulator panel's viewpoint at them.
  */
-export async function devSignIn(personId: string): Promise<void> {
+export async function devSignIn(personId: string, proof?: SecondFactorProof): Promise<DevSignInResult> {
     const person = findPerson(personId)
     if (!person) throw new ForbiddenError(`unknown person: ${personId}`)
-    const remembered = readSimulatorState().people[`person:${personId}`]?.activeOrgSlug
-    const orgSlug = resolveMembership(person, remembered ?? '')?.orgSlug ?? ''
-    await writeSession(person.id, orgSlug)
-    await writeViewpointCookie(`person:${personId}`)
+    const challenge = signInChallengeFor(person.id)
+    if (challenge) {
+        if (proof === undefined) return { status: 'needs-second-factor', factors: challenge.factors }
+        const checked = await checkProof(person.id, proof)
+        if (!checked.ok) return { status: 'refused', reason: checked.reason }
+    }
+    await startSession(person)
+    return { status: 'complete' }
 }
 
 /**
@@ -302,7 +299,7 @@ export const fakeAuth: AuthPort = {
 
     async signOut(): Promise<void> {
         const jar = await cookies()
-        jar.delete(COOKIE_NAME)
+        jar.delete(SESSION_COOKIE)
     },
 
     async updateProfile(update: ProfileUpdate): Promise<AuthUser> {
@@ -394,7 +391,14 @@ export const fakeAuth: AuthPort = {
     revokeInvites: (email, orgSlugs) => fakeAccountMethods().revokeInvites(email, orgSlugs),
     removeFromOrgs: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().removeFromOrgs(tenantSlug, userId, orgSlugs),
     memberOrgs: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().memberOrgs(tenantSlug, userId, orgSlugs),
-    deleteAccount: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().deleteAccount(tenantSlug, userId, orgSlugs),
+    async deleteAccount(tenantSlug, userId, orgSlugs) {
+        const deletion = await fakeAccountMethods().deleteAccount(tenantSlug, userId, orgSlugs)
+        // A run that stopped after the tombstone (written first, so no sign-in falls between) and before the rest was
+        // removed answers `absent` the next time, since the account is gone: finish it then. Only for an account an
+        // erasure deleted, never one that is merely another tenant's.
+        if (deletion === 'absent' && readErasure().deleted.includes(userId)) await forgetDeletedAccount(userId)
+        return deletion
+    },
 }
 
 /**
@@ -446,21 +450,32 @@ const fakeAccounts: ProviderAccounts = {
         overlay.deleted = [...new Set([...overlay.deleted, userId])]
         delete overlay.leftOrgs[userId]
         await writeJsonAtomic(erasureFile(), overlay)
-        const dynamic = listDynamicPeople()
-        if (dynamic.some((person) => person.id === userId)) {
-            await writeJsonAtomic(
-                peopleFile(),
-                dynamic.filter((person) => person.id !== userId),
-            )
-        }
-        const overrides = readOverrides()
-        if (overrides[userId]) {
-            delete overrides[userId]
-            await writeJsonAtomic(overridesFile(), overrides)
-        }
-        forgetPerson(`person:${userId}`)
+        await forgetDeletedAccount(userId)
         return 'deleted'
     },
+}
+
+/**
+ * What deleting an account removes after its tombstone, each step a no-op when already done: an invitee's record, the
+ * profile edits, the Simulator's state of the person, and their second factor, which goes with the account as the
+ * provider's own record of it would. Run again by `fakeAuth.deleteAccount` for an account already tombstoned, so a run
+ * that stopped part-way finishes on the next.
+ */
+async function forgetDeletedAccount(userId: string): Promise<void> {
+    const dynamic = listDynamicPeople()
+    if (dynamic.some((person) => person.id === userId)) {
+        await writeJsonAtomic(
+            peopleFile(),
+            dynamic.filter((person) => person.id !== userId),
+        )
+    }
+    const overrides = readOverrides()
+    if (overrides[userId]) {
+        delete overrides[userId]
+        await writeJsonAtomic(overridesFile(), overrides)
+    }
+    forgetPerson(`person:${userId}`)
+    await forgetSecondFactor(userId)
 }
 
 function accountRecord(person: SeedPerson): ProviderAccountRecord {
@@ -494,6 +509,7 @@ export const fakeIdentitySource: ProviderIdentitySource = {
             name: user.name,
             email: user.email,
             emailVerified: user.emailVerified,
+            ...(user.secondFactor ? { secondFactor: user.secondFactor } : {}),
             locale: user.locale,
             // An empty claim is no claim, as Clerk's adapter reads it.
             tenantClaim: session.person.tenantSlug || undefined,

@@ -1,5 +1,6 @@
 import type { Locale } from '../core/locale'
 import type { Role } from '../core/roles'
+import type { SecondFactorState } from '../core/second-factor'
 
 export interface AuthUser {
     id: string
@@ -13,6 +14,15 @@ export interface AuthUser {
      * who signed up typed.
      */
     emailVerified: boolean
+    /**
+     * Which second factors this person has set up, and whether they hold backup codes. Optional, so a stand-in written
+     * before it existed (a test double, an app-supplied auth adapter) still type-checks, and fail-closed: absent means
+     * no factor, and backup codes never count, since a code is only the stand-in for a factor. Read it with
+     * `hasSecondFactor(user)` (`@sssb/kit/core/second-factor`), never by hand. It says what the provider holds, not
+     * that THIS session passed a second step; setting one up is the browser's, through `SecondFactorClient`
+     * (`@sssb/kit/ports/second-factor`).
+     */
+    secondFactor?: SecondFactorState
     /** Role in the ACTIVE org (the Clerk org-membership role analog). */
     role: Role
     locale: Locale

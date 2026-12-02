@@ -18,7 +18,8 @@ const SIGN_OUT_ROUTE = '/api/auth/signout'
  * with no session id would end every session on the device. The page reached then may lag as before.
  *
  * Its props are plain data, so a server layout can render it and hand it to a client header: `profileHref` is where
- * the menu's profile entry goes (none when omitted), `signedOutHref` where the browser lands signed out.
+ * the menu's profile entry goes (none when omitted), `securityHref` where its security entry goes (none when omitted),
+ * `signedOutHref` where the browser lands signed out.
  *
  * AUTHORED — CUTOVER (`auth-dev`): never run against a real Clerk instance. Lives in packages/kit/src/adapters because
  * it imports the vendor SDK; mount it under `RealAuthProviders`.
@@ -26,10 +27,13 @@ const SIGN_OUT_ROUTE = '/api/auth/signout'
 export function RealUserMenu({
     user,
     profileHref,
+    securityHref,
     signedOutHref,
 }: {
     user: MenuUser
     profileHref?: string
+    /** Where the menu's security entry goes (the app's security page, `RealSecurityScreen`); none when omitted. */
+    securityHref?: string
     signedOutHref: string
 }) {
     const { signOut } = useClerk()
@@ -55,6 +59,7 @@ export function RealUserMenu({
         <UserMenu
             user={user}
             {...(profileHref !== undefined && { onProfile: () => window.location.assign(profileHref) })}
+            {...(securityHref !== undefined && { onSecurity: () => window.location.assign(securityHref) })}
             onSignOut={() => void signOutHere()}
         />
     )
