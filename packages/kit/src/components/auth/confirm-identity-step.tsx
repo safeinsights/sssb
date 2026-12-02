@@ -3,6 +3,7 @@
 import { Button, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react'
+import { normalizeBackupCode } from '../../core/second-factor'
 import type { ProofNeeded, SecondFactorProof } from '../../ports/second-factor'
 
 /** Why a proof was not taken, in the words of `SecondFactorOutcome`'s refusals. */
@@ -51,17 +52,19 @@ export function ConfirmIdentityStep({
     useEffect(focusFirst, [])
 
     // The code field is a new element for each kind (its autofill attributes differ), so focus follows it.
-    const switched = useRef(false)
+    const shown = useRef(kind)
     useEffect(() => {
-        if (switched.current) codeField.current?.focus()
-        switched.current = true
+        if (shown.current === kind) return
+        shown.current = kind
+        codeField.current?.focus()
     }, [kind])
 
     async function submit(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault()
         if (busy) return
         // Authenticator apps print a code in groups; the provider wants its characters alone.
-        const typed = kind === 'backup' ? code.trim() : code.replace(/\s/g, '')
+        // A backup code is shown as `xxxxx-xxxxx`, so what is pasted may carry the hyphen and capitals the code never had.
+        const typed = kind === 'backup' ? normalizeBackupCode(code) : code.replace(/\s/g, '')
         if ((wantsPassword && password === '') || (wantsCode && typed === '')) return
         const proof: SecondFactorProof = {
             ...(wantsPassword ? { password } : {}),

@@ -3,7 +3,7 @@
 import { Button, Card, Container, Group, Stack, Text, Title } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
-import { hasSecondFactor, type SecondFactorState } from '../../core/second-factor'
+import { hasSecondFactor, secondFactorState, type SecondFactorState } from '../../core/second-factor'
 import type {
     AuthenticatorKey,
     SecondFactorChallenge,
@@ -45,13 +45,32 @@ async function attempt<T>(call: () => Promise<T>): Promise<T | { status: 'refuse
     }
 }
 
+/** Ends a challenge without letting a client's own failure to drop it get in the way. */
+function dropChallenge(outcome: { cancel(): void }) {
+    try {
+        outcome.cancel()
+    } catch {
+        // The client has nothing more to tell us: the step is left either way.
+    }
+}
+
+/** What the screen shows after a change it knows the result of, until the client has been read again. */
+const withAuthenticator = (state: SecondFactorState, authenticator: boolean) =>
+    secondFactorState({
+        authenticator,
+        phone: state.factors.includes('phone'),
+        // Backup codes go with the last factor, and an app just set up comes with a set.
+        backupCodes: authenticator || state.backupCodes,
+    })
+
 /**
  * The person's own second factor: whether an authenticator app and backup codes are set up, and the ways to change
  * them: set up an app (a QR code, its secret, a code that proves the app has it, then backup codes shown once),
  * remove it, and replace the backup codes. It is vendor-free: everything it does goes through `client`, and it
  * decides nothing about proof. When the client asks the person to prove it is them (`confirm`), the screen shows
  * `ConfirmIdentityStep` for what it `needs` and calls `confirm(proof)` with what they typed, and only that: it never
- * answers a challenge by itself, never calls `confirm` twice at once, and cancels one it is leaving.
+ * answers a challenge by itself, never calls `confirm` twice at once, and cancels a challenge it is leaving or that
+ * arrives after it has been left.
  *
  * `initial` is the state when the screen opens; after every change the screen reads the client again. `onChanged` is
  * called once a change is complete: for new backup codes that is when the person is done with them, never while they
@@ -87,26 +106,27 @@ export function SecurityScreen({
         alive.current = true
         return () => {
             alive.current = false
-            pending.current?.()
+            if (pending.current) dropChallenge({ cancel: pending.current })
             pending.current = null
         }
     }, [])
 
     // A new view takes focus to its heading, so a screen reader hears the change and the pressed button's loss is not
     // the end of the keyboard's place. The setup and confirm steps focus their own first field.
-    const first = useRef(true)
+    const shown = useRef(view.name)
     useEffect(() => {
-        if (first.current) {
-            first.current = false
-            return
-        }
+        if (shown.current === view.name) return
+        shown.current = view.name
         if (view.name === 'setup' || view.name === 'confirm') return
         root.current?.querySelector<HTMLElement>('[data-view-heading]')?.focus()
     }, [view.name])
 
+    /** Reads can overlap (a change, then Try again): only the newest one's answer is shown. */
+    const reads = useRef(0)
     async function refresh() {
+        const read = ++reads.current
         const next = await attempt(() => client.read())
-        if (!alive.current) return
+        if (!alive.current || read !== reads.current) return
         if ('status' in next) {
             setReadFailed(true)
         } else {
@@ -124,6 +144,15 @@ export function SecurityScreen({
         outcome: SecondFactorOutcome<T> | SecondFactorChallenge<T>,
         then: { done: (value: T) => void | Promise<void>; refused: (reason: Refusal) => void },
     ) {
+        if (outcome.status === 'confirm') {
+            // A challenge that names nothing this screen can ask for cannot be answered: fail closed.
+            const known = outcome.needs.some((need) => need === 'password' || need === 'code')
+            if (!alive.current || !known) {
+                dropChallenge(outcome)
+                if (alive.current) then.refused('failed')
+                return
+            }
+        }
         if (!alive.current) return
         if (outcome.status === 'done') {
             pending.current = null
@@ -133,12 +162,12 @@ export function SecurityScreen({
             then.refused(outcome.reason)
         } else {
             const id = ++confirmCount.current
-            const cancel = () => outcome.cancel()
+            const cancel = () => dropChallenge(outcome)
             pending.current = cancel
             setView({
                 name: 'confirm',
                 id,
-                needs: outcome.needs,
+                needs: outcome.needs.filter((need) => need === 'password' || need === 'code'),
                 error: null,
                 cancel: () => {
                     pending.current = null
@@ -151,8 +180,12 @@ export function SecurityScreen({
                     setBusy(true)
                     const next = await attempt(() => outcome.confirm(proof))
                     locked.current = false
-                    if (!alive.current) return
                     setBusy(false)
+                    if (!alive.current) {
+                        // The person left while it was out: a further challenge is dropped, never left open.
+                        if (next.status === 'confirm') dropChallenge(next)
+                        return
+                    }
                     if (next.status === 'refused') {
                         setView((current) =>
                             current.name === 'confirm' && current.id === id
@@ -178,7 +211,6 @@ export function SecurityScreen({
         setNotice(null)
         const outcome = await attempt(call)
         locked.current = false
-        if (!alive.current) return
         setBusy(false)
         settle(outcome, {
             done: then.done,
@@ -194,12 +226,13 @@ export function SecurityScreen({
     /** A change is complete: read the state again, and tell the caller. */
     async function changed() {
         await refresh()
-        onChanged?.()
+        if (alive.current) onChanged?.()
     }
 
     const showCodes = (value: { backupCodes: readonly string[] }) => {
         setView({ name: 'codes', codes: value.backupCodes })
         // The state behind the codes is read now; the caller hears of it once they are dropped.
+        setState((current) => withAuthenticator(current, true))
         void refresh()
     }
 
@@ -216,8 +249,11 @@ export function SecurityScreen({
         return (async () => {
             const outcome = await attempt(() => client.confirmAuthenticator(code))
             locked.current = false
-            if (!alive.current) return
             setBusy(false)
+            if (!alive.current) {
+                if (outcome.status === 'confirm') dropChallenge(outcome)
+                return
+            }
             if (outcome.status === 'refused') {
                 setView((current) => (current.name === 'setup' ? { ...current, error: outcome.reason } : current))
             } else {
@@ -235,6 +271,7 @@ export function SecurityScreen({
             done: async () => {
                 setView({ name: 'overview' })
                 setNotice('removed')
+                setState((current) => withAuthenticator(current, false))
                 await changed()
             },
         })
@@ -247,7 +284,7 @@ export function SecurityScreen({
     function codesDone() {
         // The codes are dropped before anything else happens: from here on nothing in the page holds them.
         setView({ name: 'overview' })
-        onChanged?.()
+        if (alive.current) onChanged?.()
     }
 
     const hasAuthenticator = state.factors.includes('authenticator')
@@ -264,6 +301,10 @@ export function SecurityScreen({
                 ) : (
                     <Title order={1}>{t('securityTitle')}</Title>
                 )}
+                {/* Always mounted, so a screen reader hears the text arrive: a region inserted already filled is not read. */}
+                <Text role="status" size="sm" c="gray.7" data-testid="security-notice">
+                    {view.name === 'overview' && notice === 'removed' ? t('securityRemoved') : null}
+                </Text>
                 <Card withBorder padding="lg" radius="md">
                     {view.name === 'overview' ? (
                         <Stack>
@@ -317,9 +358,6 @@ export function SecurityScreen({
                                     ) : null}
                                 </Group>
                             ) : null}
-                            <Text role="status" size="sm" c="gray.7" data-testid="security-notice">
-                                {notice === 'removed' ? t('securityRemoved') : null}
-                            </Text>
                             {notice !== null && notice !== 'removed' ? (
                                 <Text c="red.8" role="alert" data-testid="security-error">
                                     {t(

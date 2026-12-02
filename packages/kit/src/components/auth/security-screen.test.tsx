@@ -1,7 +1,7 @@
 import { MantineProvider } from '@mantine/core'
 import axe from 'axe-core'
 import { NextIntlClientProvider } from 'next-intl'
-import { act } from 'react'
+import { act, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { formatBackupCode, secondFactorState, type SecondFactorState } from '../../core/second-factor'
@@ -89,22 +89,22 @@ async function render(
     {
         state = { current: initial },
         locale = 'en',
-    }: { state?: { current: SecondFactorState }; locale?: 'en' | 'es' } = {},
+        strict = false,
+    }: { state?: { current: SecondFactorState }; locale?: 'en' | 'es'; strict?: boolean } = {},
 ) {
     const client = stubClient(state)
     const onChanged = vi.fn()
     const container = document.createElement('div')
     document.body.append(container)
     const root = createRoot(container)
-    await act(async () =>
-        root.render(
-            <NextIntlClientProvider locale={locale} messages={locale === 'en' ? enFramework : esFramework}>
-                <MantineProvider>
-                    <SecurityScreen client={client} initial={initial} onChanged={onChanged} />
-                </MantineProvider>
-            </NextIntlClientProvider>,
-        ),
+    const screen = (
+        <NextIntlClientProvider locale={locale} messages={locale === 'en' ? enFramework : esFramework}>
+            <MantineProvider>
+                <SecurityScreen client={client} initial={initial} onChanged={onChanged} />
+            </MantineProvider>
+        </NextIntlClientProvider>
     )
+    await act(async () => root.render(strict ? <StrictMode>{screen}</StrictMode> : screen))
     const unmount = () => {
         root.unmount()
         container.remove()
@@ -214,7 +214,9 @@ describe('setting up an authenticator app', () => {
         await click(container, 'security-set-up')
         await click(container, 'security-copy-secret')
         expect(writeText.mock.calls).toEqual([[KEY.secret]])
-        expect(container.querySelector('[role="status"]')?.textContent).toBe(copy.securityCopied)
+        expect([...container.querySelectorAll('[role="status"]')].map((node) => node.textContent)).toContain(
+            copy.securityCopied,
+        )
     })
 
     it('says so when it cannot copy', async () => {
@@ -253,6 +255,19 @@ describe('setting up an authenticator app', () => {
         await submit(container)
         expect(alertText(container)).toBe(copy.securityActionFailed)
         expect(id(container, 'security-secret')).not.toBeNull()
+    })
+
+    it('confirms once however often the form is submitted before it has rendered', async () => {
+        const { container, client } = await render(NONE)
+        client.confirmAuthenticator.mockReturnValue(new Promise(() => {}))
+        await click(container, 'security-set-up')
+        await type(container, 'security-code', '123456')
+        await act(async () => {
+            const form = container.querySelector('form')!
+            form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+            form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        })
+        expect(client.confirmAuthenticator).toHaveBeenCalledTimes(1)
     })
 
     it('does not send a blank code', async () => {
@@ -358,6 +373,10 @@ describe('the backup codes', () => {
         await setUp(screen)
         screen.unmount()
         expect(document.body.innerHTML).not.toContain(CODES[0])
+        // Nor are they put anywhere that outlives the page.
+        const kept = JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href])
+        expect(kept).not.toContain(CODES[0])
+        expect(kept).not.toContain(KEY.secret)
     })
 })
 
@@ -474,9 +493,9 @@ describe('proof before a change', () => {
         const backup = id(container, 'confirm-identity-code') as HTMLInputElement
         expect(backup.getAttribute('autocomplete')).toBe('off')
         expect(document.activeElement).toBe(backup)
-        await type(container, 'confirm-identity-code', ' aaaaa-bbbbb ')
+        await type(container, 'confirm-identity-code', ' AAAAA-bbbbb ')
         await submit(container)
-        expect(asked.confirm.mock.calls).toEqual([[{ code: 'aaaaa-bbbbb', kind: 'backup' }]])
+        expect(asked.confirm.mock.calls).toEqual([[{ code: 'aaaaabbbbb', kind: 'backup' }]])
     })
 
     it('calls confirm once however often the form is submitted while it answers', async () => {
@@ -487,9 +506,12 @@ describe('proof before a change', () => {
         await click(container, 'security-remove')
         await click(container, 'security-remove-confirm')
         await type(container, 'confirm-identity-code', '123456')
-        await submit(container)
-        await type(container, 'confirm-identity-code', '654321')
-        await submit(container)
+        // Both before React has rendered the first: only the screen's own hold stops the second.
+        await act(async () => {
+            const form = container.querySelector('form')!
+            form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+            form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        })
         expect(asked.confirm).toHaveBeenCalledTimes(1)
         // Cancel is held while a proof is being tried: an answer must never arrive for a flow the person left.
         expect((id(container, 'confirm-identity-cancel') as HTMLButtonElement).disabled).toBe(true)
@@ -547,6 +569,116 @@ describe('proof before a change', () => {
         await click(container, 'security-cancel')
         expect(client.removeAuthenticator).not.toHaveBeenCalled()
         expect(id(container, 'security-remove')).not.toBeNull()
+    })
+})
+
+describe('a challenge the screen cannot keep', () => {
+    const pendingChallenge = <T,>() => {
+        let resolve!: (outcome: SecondFactorChallenge<T>) => void
+        const promise = new Promise<SecondFactorChallenge<T>>((done) => (resolve = done))
+        return { promise, resolve }
+    }
+
+    it('is cancelled when it arrives after the person has left', async () => {
+        const screen = await render(APP)
+        const late = pendingChallenge<void>()
+        screen.client.removeAuthenticator.mockReturnValueOnce(late.promise)
+        await click(screen.container, 'security-remove')
+        await click(screen.container, 'security-remove-confirm')
+        screen.unmount()
+        const asked = challenge<void>(['code'])
+        await act(async () => late.resolve(asked))
+        expect(asked.cancel).toHaveBeenCalledTimes(1)
+        expect(asked.confirm).not.toHaveBeenCalled()
+    })
+
+    it('is cancelled when it answers a proof after the person has left', async () => {
+        const screen = await render(APP)
+        const second = challenge<void>(['code'])
+        const answer = pendingChallenge<void>()
+        const first = challenge<void>(['code'])
+        first.confirm.mockReturnValue(answer.promise)
+        screen.client.removeAuthenticator.mockResolvedValueOnce(first)
+        await click(screen.container, 'security-remove')
+        await click(screen.container, 'security-remove-confirm')
+        await type(screen.container, 'confirm-identity-code', '123456')
+        await submit(screen.container)
+        screen.unmount()
+        await act(async () => answer.resolve(second))
+        expect(first.cancel).toHaveBeenCalledTimes(1)
+        expect(second.cancel).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not strand the person when the client cannot cancel it', async () => {
+        const { container, client } = await render(APP)
+        const asked = challenge<void>(['code'])
+        asked.cancel.mockImplementation(() => {
+            throw new Error('already gone')
+        })
+        client.removeAuthenticator.mockResolvedValueOnce(asked)
+        await click(container, 'security-remove')
+        await click(container, 'security-remove-confirm')
+        await click(container, 'confirm-identity-cancel')
+        expect(id(container, 'confirm-identity')).toBeNull()
+        expect(id(container, 'security-remove')).not.toBeNull()
+    })
+
+    it('is refused, and cancelled, when it asks for nothing the screen can collect', async () => {
+        const { container, client } = await render(APP)
+        const asked = challenge<void>([])
+        client.removeAuthenticator.mockResolvedValueOnce(asked)
+        await click(container, 'security-remove')
+        await click(container, 'security-remove-confirm')
+        expect(id(container, 'confirm-identity')).toBeNull()
+        expect(alertText(container)).toBe(copy.securityActionFailed)
+        expect(asked.cancel).toHaveBeenCalledTimes(1)
+        expect(asked.confirm).not.toHaveBeenCalled()
+    })
+})
+
+describe('what the overview shows after a change', () => {
+    it('is the known result at once, before the client has been read again', async () => {
+        const { container, client } = await render(APP)
+        client.read.mockReturnValue(new Promise(() => {}))
+        client.removeAuthenticator.mockResolvedValueOnce(challenge<void>(['code'], done(undefined)))
+        await click(container, 'security-remove')
+        await click(container, 'security-remove-confirm')
+        await type(container, 'confirm-identity-code', '123456')
+        await submit(container)
+        expect(buttons(container)).toEqual([copy.securitySetUp])
+        expect(id(container, 'security-authenticator-status')?.textContent).toBe(copy.securityAuthenticatorOff)
+    })
+
+    it('is the newest read, whichever answers last', async () => {
+        const { container, client } = await render(APP)
+        client.read.mockRejectedValueOnce(new Error('network down'))
+        client.removeAuthenticator.mockResolvedValueOnce(challenge<void>(['code'], done(undefined)))
+        await click(container, 'security-remove')
+        await click(container, 'security-remove-confirm')
+        await type(container, 'confirm-identity-code', '123456')
+        await submit(container)
+        expect(id(container, 'security-read-error')).not.toBeNull()
+        let answerOld!: (value: SecondFactorState) => void
+        let answerNew!: (value: SecondFactorState) => void
+        client.read
+            .mockReturnValueOnce(new Promise((resolve) => (answerOld = resolve)))
+            .mockReturnValueOnce(new Promise((resolve) => (answerNew = resolve)))
+        await click(container, 'security-retry')
+        await click(container, 'security-retry')
+        await act(async () => answerNew(NONE))
+        await act(async () => answerOld(APP))
+        expect(id(container, 'security-authenticator-status')?.textContent).toBe(copy.securityAuthenticatorOff)
+    })
+})
+
+describe('under React StrictMode', () => {
+    it('does not take focus on mount, and puts it on the first field of the proof step', async () => {
+        const { container, client } = await render(APP, { strict: true })
+        expect(document.activeElement).toBe(document.body)
+        client.removeAuthenticator.mockResolvedValueOnce(challenge<void>(['password', 'code']))
+        await click(container, 'security-remove')
+        await click(container, 'security-remove-confirm')
+        expect(document.activeElement).toBe(id(container, 'confirm-identity-password'))
     })
 })
 
