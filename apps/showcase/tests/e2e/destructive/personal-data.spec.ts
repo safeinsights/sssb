@@ -54,6 +54,24 @@ test.afterAll(async ({ browser, baseURL }) => {
 async function advance(page: Page, deltaMs: number) {
     const response = await page.request.post('/api/simulator/clock', { data: { action: 'advance', deltaMs } })
     expect(response.ok()).toBeTruthy()
+    ranDue.push(await response.json())
+}
+
+/** What each advance ran, for the message of an erasure that did not happen. */
+const ranDue: unknown[] = []
+
+/**
+ * Expects Marisol gone from the world's people. When she is not, says where her erasure stands (the operators' list,
+ * when the caller may read it) and what the clock's advances ran: a request blocked on a step shows its error.
+ */
+async function expectMarisolErased(page: Page) {
+    const keys = await peopleKeys(page)
+    if (!keys.includes('person:person-member')) return
+    const open = await page.request.get('/api/personal-data/requests')
+    throw new Error(
+        `Marisol is still there. Open requests: ${open.ok() ? JSON.stringify(await open.json()) : open.status()}; ` +
+            `what the advances ran: ${JSON.stringify(ranDue)}`,
+    )
 }
 
 /** Runs what is due now, without moving the clock. */
@@ -156,7 +174,7 @@ test('an erasure is asked for, approved, paused by the team admin, resumed by an
     // After the hold, the first pass erases; the settle pass 15 minutes later finishes it.
     await advance(page, HOUR_MS)
     await advance(page, HOUR_MS)
-    expect(await peopleKeys(page)).not.toContain('person:person-member')
+    await expectMarisolErased(page)
 
     // Gone from the team's member list; the agreement they accepted is kept, under a pseudonym the operators find again
     // by the address the person gives.
@@ -205,5 +223,5 @@ test('snapshots: save, erase, restore, tick, and the person is erased again', as
     await runDue(page)
     await advance(page, HOUR_MS)
     await advance(page, HOUR_MS)
-    expect(await peopleKeys(page)).not.toContain('person:person-member')
+    await expectMarisolErased(page)
 })
