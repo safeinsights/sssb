@@ -5,6 +5,7 @@ import { makeTestTmpDir } from '../../testing/tmp-dir'
 import { dataDir } from './data-dir'
 import { totpCode, totpStep } from '../../core/totp'
 import {
+    forgetSecondFactor,
     checkProof,
     confirmAuthenticator,
     currentAuthenticatorCode,
@@ -320,6 +321,24 @@ describe('removing and renewing', () => {
             expect(await checkProof('a', { code }, T0)).toEqual({ ok: false, reason: 'invalid-code' })
         }
         for (const code of rest) expect((await checkProof('a', { code }, T0)).ok).toBe(false)
+    })
+})
+
+describe('forgetting a person (forgetSecondFactor)', () => {
+    test("drops the person's whole entry, factor, codes and lockout, and leaves everyone else's", async () => {
+        await enrol('a')
+        await enrol('b')
+        await forgetSecondFactor('a')
+        expect(Object.hasOwn(readSecondFactorStore(), 'a')).toBe(false)
+        expect(secondFactorStateFor('a')).toEqual({ factors: [], backupCodes: false })
+        expect(signInChallengeFor('a')).toBeNull()
+        expect(secondFactorStateFor('b').factors).toEqual(['authenticator'])
+    })
+
+    test('writes nothing for a person the store does not name', async () => {
+        write({ b: { secret: 'JBSWY3DPEHPK3PXP' } })
+        await forgetSecondFactor('nobody')
+        expect(readSecondFactorStore()).toEqual({ b: { secret: 'JBSWY3DPEHPK3PXP' } })
     })
 })
 

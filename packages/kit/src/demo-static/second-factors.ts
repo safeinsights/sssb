@@ -74,6 +74,8 @@ export interface DemoSecondFactors {
     subscribe(listener: () => void): () => void
     /** Forgets everything (a world reset to its seed). */
     reset(): void
+    /** Forgets one person's factor, backup codes and lockout (their erasure, which leaves nothing of them). */
+    forget(personId: string): void
 }
 
 function defaultRandom(length: number): Uint8Array {
@@ -334,6 +336,9 @@ export function createDemoSecondFactors(
         reset() {
             entries.clear()
             changed()
+        },
+        forget(personId) {
+            if (entries.delete(personId)) changed()
         },
     }
 }

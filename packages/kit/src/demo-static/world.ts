@@ -1171,6 +1171,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             )
             setErasedPeople((prev) => [...prev, erased])
             continuityMap.current.delete(`person:${erased.personId}`)
+            // Their second factor goes with them: the secret and the backup codes are theirs.
+            secondFactors.forget(erased.personId)
             onPersonErased?.({
                 personId: erased.personId,
                 emails: erased.emails,

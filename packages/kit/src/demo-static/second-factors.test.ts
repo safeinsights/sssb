@@ -542,3 +542,17 @@ describe('defaults', () => {
         expect(store.currentCode('ana')).toMatch(/^\d{6}$/)
     })
 })
+
+describe('forgetting a person', () => {
+    it('drops their factor and codes, and leaves everyone else alone', async () => {
+        const s = setup()
+        await enrol(s)
+        s.session.user = s.ben
+        await enrol(s)
+        s.store.forget('ana')
+        expect(s.store.state('ana')).toEqual({ factors: [], backupCodes: false })
+        expect(s.store.signInChallenge('ana')).toBeNull()
+        expect(s.store.currentCode('ana')).toBeNull()
+        expect(s.store.state('ben').factors).toEqual(['authenticator'])
+    })
+})

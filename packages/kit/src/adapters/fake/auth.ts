@@ -27,7 +27,13 @@ import type { SecondFactorProof } from '../../ports/second-factor'
 import { writeJsonAtomic, writeJsonAtomicSync } from './atomic-write'
 import { forgetActiveOrg, forgetPerson, updatePersonState, writeViewpointCookie } from './simulator'
 import { dataDir } from './data-dir'
-import { checkProof, type ProofRefusal, secondFactorStateFor, signInChallengeFor } from './second-factor-store'
+import {
+    checkProof,
+    forgetSecondFactor,
+    type ProofRefusal,
+    secondFactorStateFor,
+    signInChallengeFor,
+} from './second-factor-store'
 import { resolveMembership, SESSION_COOKIE, SESSION_ISSUER, sessionSecret, startSession, writeSession } from './session'
 
 interface ProfileOverride {
@@ -450,6 +456,8 @@ const fakeAccounts: ProviderAccounts = {
             await writeJsonAtomic(overridesFile(), overrides)
         }
         forgetPerson(`person:${userId}`)
+        // The account's second factor goes with it, as the provider's own record of it would.
+        await forgetSecondFactor(userId)
         return 'deleted'
     },
 }
