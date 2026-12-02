@@ -1,6 +1,6 @@
 {
     "name": "@sssb/kit",
-    "version": "0.13.0",
+    "version": "0.14.0",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -163,6 +163,7 @@
         "./server-lib/invite": "./src/server-lib/invite.ts",
         "./server-lib/notify": "./src/server-lib/notify.ts",
         "./server-lib/notify-deps": "./src/server-lib/notify-deps.ts",
+        "./server-lib/person-caller": "./src/server-lib/person-caller.ts",
         "./server-lib/personal-data": "./src/server-lib/personal-data.ts",
         "./server-lib/personal-data-routes": "./src/server-lib/personal-data-routes.ts",
         "./server-lib/personal-data-views": "./src/server-lib/personal-data-views.ts",
