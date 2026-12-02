@@ -11164,8 +11164,7 @@ them. The calls the resolution made, with what was rejected:
   change neither line asked for.
 - **An erasure that deletes the account forgets its second factor.** The fake's `deleteAccount` (0.15.0) did not touch
   the second-factor store (this line), so an erased person's TOTP secret, backup-code hashes and lockout stayed in
-  `auth/second-factor.json`. It now calls the store's `forgetSecondFactor`, in the store's one queue, so no sign-in or
-  set-up writes the entry back. An erasure that keeps the account (`keep`, the default) leaves its factor, as the
+  `auth/second-factor.json`. It now calls the store's `forgetSecondFactor`, in the store's one queue, so no confirmed factor or backup code is written back (a request that resolved the person before the erasure may still leave a pending secret or an attempt count that nothing can reach). It runs after the tombstone, which stops a sign-in in between; if it throws (only on a store file that is not a map, which already breaks every sign-in in that world), a retried erasure finds the account absent and does not forget the factor: accepted, and said here. An erasure that keeps the account (`keep`, the default) leaves its factor, as the
   provider keeps the account and its factors: the person still signs in. The static demo's erasure, which always
   removes the person, forgets theirs through the second-factor twin's `forget`. Real mode needs nothing: deleting the
   Clerk user takes its factors with it. Rejected: dropping the factor on a kept account too, which would sign out of
@@ -11176,7 +11175,8 @@ them. The calls the resolution made, with what was rejected:
   (28994 bytes, 2.8% of the number, as `check:demo-size` reports it); the starter's to 980000, its own rule of room to grow to the showcase's size rounded up, and
   `apps/starter/DEMO-SIZE.md` records that the unpruned starter (1039199) still fails it. Rejected: the larger of the two
   old numbers, which the merged demo exceeds.
-- **Counts.** 167 published subpaths (155 + 0.15.0's 12) and 132 internal modules, recounted from the exports map and
+- **A snapshot restore keeps the fake provider's second factors** (`second-factor.json` joins `erasure.json` and `invites.json` in `RESTORE_KEPT_AUTH_FILES`). Without it, a restore would put back a factor a deleted account's erasure had dropped, while the kept overlay still says the account is gone, and would rewind the step a code was last taken at. A deployment's identity provider is not in a database's backup (safeinsights/sssb#398), and an enrolment or a removal is the provider's. Rejected: dropping, after a restore, the entries of the ids the overlay deletes, which still rewinds the replay floor and every other person's enrolments; the cost taken is that a snapshot no longer records who has a factor. An erased person's display name (`profile-overrides.json`), which a restore also puts back, is the same class, and is 0.15.0's, left as it is.
+- **Counts.** 167 published subpaths (149 at the merge base, + this line's 6, + 0.14.0's 1 and 0.15.0's 11) and 132 internal modules, recounted from the exports map and
   `public-surface.test.ts`.
 - **Records kept in date order.** ADR-0003's two addenda (2026-12-01, the port's account methods; 2026-12-02, enrolment)
   and the cutover rows (0.15.0's three new rows, this line's `auth-dev` clause) are both kept; the decision log is

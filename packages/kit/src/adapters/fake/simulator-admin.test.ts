@@ -234,6 +234,28 @@ describe('simulator-admin snapshots', () => {
         expect(existsSync(invites)).toBe(false)
     })
 
+    test("a restore keeps the fake provider's second factors as they are, so an erased person's never come back; a reset wipes them", async () => {
+        const { dataDir } = await import('./data-dir')
+        const { resetWorld, restoreSnapshot, saveSnapshot } = await import('./simulator-admin')
+        const store = path.join(dataDir('auth'), 'second-factor.json')
+        writeFileSync(
+            store,
+            JSON.stringify({ 'person-erased': { secret: 'JBSWY3DPEHPK3PXP', backupCodeHashes: ['h'] } }),
+        )
+        await saveSnapshot('before-forget')
+        // What a deleted account's erasure leaves in the provider: nothing of the person.
+        writeFileSync(store, JSON.stringify({}))
+
+        await restoreSnapshot('before-forget')
+        // A deployment's identity provider is not in a database's backup: the factor stays gone, and a step a code was
+        // taken at stays taken.
+        expect(JSON.parse(readFileSync(store, 'utf8'))).toEqual({})
+        expect(existsSync(path.join(dataDir('snapshots'), 'before-forget', 'auth', 'second-factor.json'))).toBe(false)
+
+        await resetWorld()
+        expect(existsSync(store)).toBe(false)
+    })
+
     test('a wipe that failed after setting the erasure log aside puts it back before the next one', async () => {
         const { dataDir } = await import('./data-dir')
         const { restoreSnapshot, saveSnapshot } = await import('./simulator-admin')
