@@ -188,7 +188,7 @@ describe('refuseCrossSiteAcceptingForms with siblingsOf (a same-site form naviga
         expect(await guard(post(headers))).toEqual(CROSS_SITE)
     })
 
-    test("with no Host, the route's own host is publicOrigin's (here request.url's)", async () => {
+    test("with no Host, the route's own host is request.url's", async () => {
         expect(
             await guard(post({ host: undefined }, 'http://page1.pages.localhost:3100/api/simulator/gate')),
         ).toBeNull()
@@ -199,6 +199,11 @@ describe('refuseCrossSiteAcceptingForms with siblingsOf (a same-site form naviga
         vi.stubEnv('SSSB_EDGE', 'cloudfront')
         vi.stubEnv('AWS_LAMBDA_FUNCTION_NAME', undefined)
         expect(await guard(post({ origin: 'null' }))).toEqual(CROSS_SITE)
+    })
+
+    test('PUBLIC_ORIGIN under the parent does not vouch for a request addressed to another domain', async () => {
+        vi.stubEnv('PUBLIC_ORIGIN', 'http://www.pages.localhost:3100')
+        expect(await guard(post({ host: 'app.shared.example.net', origin: 'null' }))).toEqual(CROSS_SITE)
     })
 
     test("PUBLIC_ORIGIN sets the app's own scheme and port", async () => {

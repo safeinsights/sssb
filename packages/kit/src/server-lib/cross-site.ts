@@ -1,4 +1,4 @@
-import { addressedHosts, publicOrigin } from '../adapters/edge-headers'
+import { addressedHost, publicOrigin } from '../adapters/edge-headers'
 /**
  * The cross-site guard every cookie-authenticated mutation runs first: `refuseCrossSite(request)` answers a
  * request a page on another origin could have made the browser send, or returns null.
@@ -158,12 +158,13 @@ function isSiblingNavigation(request: Request, parent: string): boolean {
 }
 
 /**
- * Whether the route was reached on a host exactly one label under `parent` (`addressedHosts`: the `Host` the browser
- * addressed, or behind `SssbApp` the forwarded host its function wrote). A route written for `pages.localhost` that is
- * served on another domain (a hosted build) then takes no sibling's post.
+ * Whether the route was reached on a host exactly one label under `parent` (`addressedHost`: the `Host` the browser
+ * addressed, or behind `SssbApp` the forwarded host its function wrote; never `PUBLIC_ORIGIN`). A route written for
+ * `pages.localhost` that is served on another domain (a hosted build) then takes no sibling's post.
  */
 function servedAsSibling(request: Request, parent: string): boolean {
-    return addressedHosts(request).some((host) => isOneLabelUnder(host, parent))
+    const host = addressedHost(request)
+    return host !== null && isOneLabelUnder(host, parent)
 }
 
 function isOneLabelUnder(host: string, parent: string): boolean {
