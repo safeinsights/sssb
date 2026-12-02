@@ -9924,3 +9924,11 @@ real, simulated and static-demo clients, and the pages that mount it, are other 
   lands, which leaves a person with a failed read looking at a frozen screen.
 - **A backup code is normalised on entry** (`normalizeBackupCode`: lower case, no spaces or hyphens), as it is shown
   formatted: what a person pastes from the printed `xxxxx-xxxxx` is what the client is given.
+- **The showcase's static-demo budget is raised, 860000 → 890000, for the picker's second step.** The static demo's
+  shell renders `PeoplePicker`, which now imports `SecondFactorStep`: measured on this branch's head, the demo
+  (`apps/showcase/dist-demo/index.html`) is 862918 bytes, 858701 with the picker as it was on `int-second-factor`
+  (+4217 for the step) and 862348 with the People tab as it was (+570 for the readout). The step is the feature the
+  static demo's own sign-in takes up in a later slice (decision 8), so it is not trimmed; the new number keeps the
+  budget's rule, about 3% over what it measures (27082 bytes, 3.1%). Rejected: loading the step with `import()`,
+  which the single-file `file://` build inlines anyway; and a render prop for the step, a second way to show it for
+  the sake of a budget.
