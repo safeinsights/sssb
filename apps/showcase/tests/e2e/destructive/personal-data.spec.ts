@@ -202,7 +202,7 @@ test('an erasure is asked for, approved, paused by the team admin, resumed by an
     await expect(page.getByTestId('personal-data-requests-empty')).toBeVisible()
 })
 
-test('snapshots: save, erase, restore, tick, and the person is erased again', async ({ page }) => {
+test('snapshots: save, erase, restore, and the tick replays the erasure', async ({ page }) => {
     await asPerson(page, 'person-operator')
     const saved = await page.request.post('/api/simulator/snapshots', { data: { name: 'before-erasure' } })
     expect(saved.ok()).toBeTruthy()
@@ -224,7 +224,7 @@ test('snapshots: save, erase, restore, tick, and the person is erased again', as
     // replay in one tick) run it, then its settle pass finishes it. What the Simulator cannot show is her teams going
     // again: the fake identity provider is part of a Snapshot (a deployment's provider is not part of a database's
     // backup), so her teams came back with the restore and the replay, which does not take the provider's half twice,
-    // leaves them. safeinsights/sssb#397.
+    // leaves them. safeinsights/sssb#398.
     const replayed = await runDue(page)
     expect(replayed.erasureReplay?.reopened).toBe(1)
     await advance(page, HOUR_MS)
