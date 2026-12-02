@@ -108,6 +108,7 @@ describe('every API route handler is authorized', () => {
             'simulator/world/route.ts',
             'health/route.ts',
             'assistant/route.ts',
+            'simulator/gate/route.ts',
         ]) {
             expect([...fixtureRels], rel).toContain(rel)
         }
@@ -122,6 +123,10 @@ describe('every API route handler is authorized', () => {
         expect(fixture.find((route) => route.rel === 'assistant/route.ts')?.handlers[0]?.facts?.reachesAuthorize).toBe(
             true,
         )
+        // A simulated-only route that takes a form: its guard is the form-accepting one, after the 404.
+        const gate = fixture.find((route) => route.rel === 'simulator/gate/route.ts')?.handlers[0]?.facts
+        expect(gate?.opensWithSimulated404).toBe(true)
+        expect(gate?.reachesCrossSiteGuard).toBe(true)
     })
 
     it('each fixture read passes for the reason it stands for, not by reading nothing', () => {

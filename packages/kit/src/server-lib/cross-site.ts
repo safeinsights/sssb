@@ -28,7 +28,8 @@
  * (`@sssb/kit/authz/route-policy`, `MUTATION_GUARD`). Routes a machine authenticates (`webhooks/`, `service/`) do not
  * take it: their callers send no cookie, and Mailgun posts a form. The check also spares two simulated-mode files:
  * `storage-upload`, which takes a form or a file's bytes, and the Simulator's catch-all, whose handler
- * (./simulator-api.ts) runs the guard where the scan cannot see it.
+ * (./simulator-api.ts) runs the guard where the scan cannot see it. A simulated-only route of an app's own that must
+ * take a form opens with {@link refuseCrossSiteAcceptingForms} instead, after its simulated-mode 404.
  */
 export function refuseCrossSite(request: Request): Response | null {
     return refuse(request, JSON_ONLY)
