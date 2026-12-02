@@ -1,5 +1,97 @@
 # @sssb/kit
 
+## 0.16.0
+
+### Minor Changes
+
+- 7d235fd: ### The static demo's world keeps each person's second factor
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** The static demo's world (`@sssb/kit/demo-static/*`) keeps each person's second factor in memory. Its sign-in asks a person with an authenticator app for a code: `DemoWorld.signIn` may now answer a challenge instead of signing in, and the new `verifySignIn` takes the code. `DemoWorld` also gains `secondFactorState`, `secondFactorClient` and `authenticatorCode`; `DemoShell` has a `security` route and menu item, and its Simulator's People tab shows the app's current code. The security screen reads the state again when a proof step is cancelled.
+
+    **To adopt.** Nothing is required for a static demo built on `DemoShell`. An app that calls `world.signIn` itself may get a challenge back: pass `onVerify={world.verifySignIn}` to `PeoplePicker`.
+
+    **Now deletable.** A demo sign-in that never asks for a second factor.
+
+- 54eae71: ### The security screen runs on Clerk in real mode
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** `@sssb/kit/adapters/real/security-form` exports `RealSecurityScreen`, the security screen over Clerk's client: a person sets up an authenticator app (with backup codes shown once), removes it, and replaces their backup codes, each removal and replacement only after proving it is them on the screen's own step, never Clerk's. A person who already held backup codes when setting up an app is given a new set as the set-up finishes, so codes issued before a removal stop working, and removing the last factor retires a set the identity provider keeps. `RealUserMenu` takes an optional `securityHref`, which adds a security entry to the header menu. The `real-auth-provider` conformance check now counts the security form, so a page that renders it needs `RealAuthProviders` in a layout above it.
+
+    **To adopt.** In real mode, render `RealSecurityScreen` from `@sssb/kit/adapters/real/security-form` (loaded with `import()` when `!isSimulated`) on a page under the layout that mounts `RealAuthProviders`, passing `initial={user.secondFactor}` for the signed-in user (optional: SSSB's adapters always set it, and left out the screen opens on no factor). A page reads only the session, so it imports nothing else for this. `onChanged` is a function, which a server page cannot hand a client component: to refresh the page after a change, render `RealSecurityScreen` from a client component of your own that passes it. Pass that page's path to `RealUserMenu` as `securityHref`. In the Clerk dashboard, enable the authenticator application and backup code multi-factor strategies.
+
+    **Now deletable.** A hand-written enrolment page over Clerk's `createTOTP`, `verifyTOTP`, `disableTOTP` and `createBackupCode`, or a page that embeds Clerk's `<UserProfile>` only for its security section.
+
+- d74f67e: ### The starter's security page and its menu links
+
+    **Kind.** scaffold
+
+    **Action.** optional
+
+    **What changed.** The starter gains a security page, `src/app/[locale]/(protected)/security/` (`page.tsx` and `security-glue.tsx`): a person sets up an authenticator app, is shown backup codes once, and can replace the codes or remove the app, proving it is them again first. Simulated mode runs `SecurityScreen` over the Simulator's routes; real mode loads `RealSecurityScreen` with `import()`. The page passes the signed-in user's `secondFactor` through as it is and imports nothing for it. The header's user menu links to it (`onSecurity` in `header-glue.tsx`, `securityHref` on `RealUserMenu` in the protected layout). The starter's demo size budget moves to 980000 bytes (from 0.15.0's 910000), for the screen and its QR code on top of the personal-data screens.
+
+    **To adopt.** Optional. In simulated mode, apply this release's dev sign-in scaffold change (the route and the picker glue) first: without it, a person who sets up an app on the page is sent on still signed out at every later sign-in. To offer the page in an app generated earlier, copy the starter's `src/app/[locale]/(protected)/security/` directory into the app, then in `header-glue.tsx` pass `onSecurity={() => window.location.assign(`/${locale}/security`)}` to `UserMenu`, and in the protected layout pass `securityHref={`/${locale}/security`}` to `RealUserMenu`. An app with a profile page passes `onSecurity` and `secondFactor={user.secondFactor}` to `ProfileScreen`. In real mode, turn on the identity provider's authenticator-app and backup-code strategies first.
+
+    **Now deletable.** A hand-written page or component that walks a person through adding an authenticator app and backup codes over the identity provider's hooks.
+
+- a942552: ### A security screen for setting up, removing and renewing a second factor
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** `@sssb/kit/components/auth/security-screen` exports `SecurityScreen({ client, initial, onChanged? })`: a person sets up an authenticator app (a QR code, its secret as text, a code that proves the app has it), is shown backup codes once, and can remove the app or replace the codes, proving it is them again whenever the client asks. It is vendor-free and takes a `SecondFactorClient` (`@sssb/kit/ports/second-factor`) as a prop. `initial` is optional: left out, the screen opens on no factor, as an absent `AuthUser.secondFactor` reads. The sign-in's second step (`SecondFactorStep`) now normalises a backup code before it reaches the identity provider, as the backup-codes panel shows it: lower case, with spaces and hyphens taken out, where it used only to trim the ends; a real-mode app whose provider issues codes with capitals or hyphens should check a sign-in with one before upgrading. `UserMenu` takes an optional `onSecurity`, a "Security" item between Profile and Sign out. `ProfileScreen`'s Security card is now a status line and a Manage button, shown only when the app passes `onSecurity` (and optionally `secondFactor`): the placeholder card ("arrives in a later slice") and its `data-testid="security-soon"` are gone, so an app that passes neither sees no Security card, and a spec of its own that looked for that test id finds nothing. `qrcode.react` joins `@sssb/kit`'s dependencies, and the framework catalog gains the `auth.security*`, `auth.confirmIdentity*`, `profile.securityStatusOff`, `profile.securityStatusOn` and `profile.securityManage` keys in English and Spanish and loses `profile.securitySoon`.
+
+    **To adopt.** Nothing is required. To offer the screen, mount `SecurityScreen` on a page of your own (from `@sssb/kit/components/auth/security-screen`) with a `SecondFactorClient` and, optionally, the person's state (`initial={user.secondFactor}`), pass `onSecurity` to `UserMenu` and `ProfileScreen` to link to it, and pass `onChanged` to refresh what the page shows.
+
+    **Now deletable.** A hand-rolled page that walks a person through adding an authenticator app, showing its QR code and one-time backup codes, over an identity provider's own hooks.
+
+- 6d28507: ### The simulated identity provider sets up second factors, and its sign-in asks for one
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** In simulated mode a person can now set up an authenticator app, remove it and renew their backup codes: `simulatedSecondFactorClient()` (`@sssb/kit/adapters/fake/second-factor-client`) is the `SecondFactorClient` over the Simulator's routes, which act on the signed-in person alone, check each code once, spend each backup code on use, and lock a person out for five minutes after five wrong codes. Removing the authenticator and renewing the codes always ask for a code first. `devSignIn(personId, proof?)` (`@sssb/kit/adapters/fake/auth`) now answers how the sign-in ended: a person who has set up an authenticator is signed in only with a code it takes, and otherwise gets `needs-second-factor` with the factors to choose from, and no session. `PeoplePicker` takes an optional `onVerify(personId, kind, code)` and shows the second step when `onPick` resolves `{ secondFactor }`; `pickerChallenge(body)` reads a dev sign-in route's answer into that. The Simulator's People tab shows the current code of a person's authenticator, so the step can be walked without a phone. The framework catalog gains `auth.pickerTooManyAttempts` and `simulator.peopleAuthenticatorCode` in English and Spanish. The Simulator's "become this person" and a demo preset's viewpoint still sign in without a code.
+
+    **To adopt.** Nothing is required until people in your simulated world set up a second factor. Then apply this release's scaffold change to your dev sign-in route and picker glue (the scaffold entry says how). A route that calls `devSignIn(personId)` and ignores its answer writes no session for such a person: they are never signed in without a code. Code that implements `SecondFactorClient` itself answers `removeAuthenticator` and `regenerateBackupCodes` with `confirm` or `refused` first, as `SecondFactorChallenge` requires.
+
+- c48bd1c: ### AuthUser says which second factors a person has, and SSSB ships a pure-TypeScript TOTP
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** `AuthUser` gains an optional `secondFactor` (`{ factors, backupCodes }`), read from the identity provider by both of SSSB's auth adapters and carried through a single tenancy and a fixed org source. `hasSecondFactor(user)` (`@sssb/kit/core/second-factor`) is the way to read it: fail-closed (absent means no factor) and backup codes never count, since a code only stands in for a factor. `@sssb/kit/core/totp` holds RFC 6238 time-based codes, base32 and the `otpauth://` URI in plain TypeScript, so one module runs on the server and in the static demo, and `@sssb/kit/testing/e2e` exports `totpCode` for a Playwright spec. `@sssb/kit/ports/second-factor` adds the types of `SecondFactorClient`, the browser-side port through which a person sets up and removes an authenticator app and renews their backup codes. Its `removeAuthenticator` and `regenerateBackupCodes` always begin by asking for proof (`SecondFactorChallenge`: `confirm` or `refused`, never `done`), and a refusal says `invalid-code`, `too-many-attempts` or `failed`.
+
+    **To adopt.** Nothing is required. To act on it, read `hasSecondFactor(user)` from `@sssb/kit/core/second-factor` on the user `auth.getCurrentUser()` or `requireUser()` returns, for example to ask a person without one to set one up. An app-supplied auth stand-in may leave the field out: it reads as no second factor. A Playwright spec that needs the current code for a secret imports `totpCode` from `@sssb/kit/testing/e2e`. The app guide (`pnpm exec sssb guide`) now says how to read it and where changes to it go: rerun the command and review the diff.
+
+    **Now deletable.** A hand-rolled TOTP or base32 helper, or an `otplib`-style dependency, used to check or generate authenticator codes.
+
+### Patch Changes
+
+- d2361d7: ### A simulated erasure that stopped part-way finishes on the next run
+
+    **Kind.** none
+
+    **Action.** none
+
+    **What changed.** In simulated mode, an erasure that deletes the account (`AUTH_ACCOUNT_ERASURE=delete`) and stopped after the fake identity provider had marked the account deleted now finishes on its next run: the person's invited record, their profile edits, the Simulator's state of them and their second factor are removed then, where before a retry found the account gone and left them.
+
+- 7639753: ### An erasure that deletes the account forgets its second factor
+
+    **Kind.** none
+
+    **Action.** none
+
+    **What changed.** In simulated mode, an erasure that deletes the account (`AUTH_ACCOUNT_ERASURE=delete`) now also drops the person's second factor from the fake identity provider: the authenticator's secret, the backup-code hashes and any lockout. An erasure that keeps the account leaves its factor, as the provider's account keeps it. The static demo's erasure, which always removes the person, drops theirs too. A Simulator snapshot neither saves nor restores the fake provider's second factors, as it does not its invitations or its erasure overlay: a restore leaves who has a factor, the steps their codes were taken at and any lockout as they are (only a world reset clears them), so an erased person's factor never comes back.
+
 ## 0.15.0
 
 ### Minor Changes
