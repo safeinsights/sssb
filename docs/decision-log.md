@@ -10082,7 +10082,7 @@ findings; this entry records how each was closed where a choice was made, with w
   from "Changes" (an app's own entries) to SSSB's history for the starter. Rejected: the measured size plus 3%, which
   would make the starter's gate the pacing gate its record says it is not.
 - **Accepted, not changed** (question 6): the static demo's sign-in challenge is not bound to the person it was issued
-  for, since the code is checked against the person signed in; the People tab's code readout is reachable signed out, as
+  for, since the code is checked against the person being signed in; the People tab's code readout is reachable signed out, as
   the Simulator's "become this person" already is; anyone at the simulated picker can keep a person locked out.
   **Filed or noted:** sessions from before a set-up outlive it in real mode (safeinsights/sssb#424); a snapshot restore rewinds the
   fake's second-factor store (a comment on safeinsights/sssb#415); the security page answers a re-check with a password
