@@ -9599,3 +9599,41 @@ message, and the `From` header fallback is covered by no SPF check at all. A for
   handler sees `fromEmail` null and the claimed address apart; an authenticated stranger is declined by the membership
   check. The showcase's `webhooks/email/route.test.ts`: the route passes the `From` field and Mailgun's verdict, never
   the envelope sender.
+
+## `sssb/no-raw-request-origin` takes a pinned exception for one file, never a route handler (2026-12-02, `feat/raw-request-origin-exceptions`)
+
+An app's dev-only proxy reads the request's `Host` header under `pnpm dev` to send `<name>.localhost` page hosts to a
+simulated route. `publicOrigin` cannot stand in: it answers with the app's own origin, which is the thing the proxy is
+telling apart. The rule took no exception, so the app's lint failed and its only ways out were an `eslint-disable`
+(which `sssb check-fences` reports) or a later `ignores` block (which it also reports).
+
+- **One list, a key per rule.** The rule joins `sssb/no-raw-db-handle` under its own key in the app's existing
+  `lint-exceptions.mjs`; `APP_EXCEPTION_RULES` in `packages/eslint-plugin/src/app-config.js` gains it, and the loader's
+  shape checks (one existing file under `src`, no glob, no directory, no `..`, a reason) are the same for both. The
+  preset puts each rule's files in the `ignores` of that rule's own block, so an entry under one rule exempts nothing
+  from the other (pinned by a test: a listed proxy keeps the tenancy ban). `sssb check-fences` lints each entry's file
+  and a sibling beside it with code that breaks the rule it is named under (`EXCEPTION_PROBE_CODE` is now keyed by
+  rule: a Host read and a request URL's origin for this one). Rejected: a second file for this rule (`lint-request.mjs`).
+  It is one more thing for an adopter to find, a second loader to keep in step, and no gain: the file's contract
+  ("one file, a reason, no widening") is the same, and the per-rule key already says which fence an entry loosens.
+- **A route handler is refused, as a hard error when the config loads.** Any entry under this rule whose file is
+  `src/app/**/route.<ext>` fails `configs.app`, naming the file and pointing at `publicOrigin` and `clientAddress`.
+  The rule's point is the handler: it is where the host reaches a stored link or an audit record's "from", and a
+  handler can always use the helpers. A proxy is different: it reads the host to route and builds no URL a visitor
+  follows. Rejected: leaving it to review, because a reason string is easy to write and the fence is meant to hold
+  without a reviewer reading every entry; and refusing everything under `src/app` (pages, `_lib` helpers), which no
+  case needs and which would make the refusal wider than its reason. A helper under `src/app/api` can still be named: it
+  is a named file with a reason, and a route that calls it still authorizes and still runs `withPortErrors`.
+- **The entry takes the whole rule off for its file**, the `Host` read and a URL built on `request.url` alike.
+  Rejected: an exception for the header read alone (an options object on the rule, or two rule ids). It would let the
+  proxy read `Host` and still fail for `new URL(request.url).origin` in a way the app can fix, but it doubles the
+  fence's surface, and the reason on the entry already tells a reviewer what the file may do. The guide says the file
+  should build no URL a visitor follows.
+- **Proofs**, each seen to fail. `tests/lint/app-lint-exceptions.test.ts`: dropping the route refusal turns the four
+  route-handler cases and the check-fences case red; dropping the exception from the request-origin block turns the
+  listed-file cases red; a glob, a directory, a missing file, a path out of the app and a missing reason are refused for
+  this rule too, and a page, an `api/_lib` helper, `route-table.ts` and `src/lib/route.ts` may be named.
+  `tests/lint/check-fences.test.ts`: probing a listed proxy with the raw-handle code instead of the origin code turns
+  the positive control and the re-enabled-rule case red; a block that widens the entry to `src/**`, one that switches
+  the rule off elsewhere, one that re-enables it over the named file, and an `eslint-disable` over a Host read in an
+  unnamed module are each reported.
