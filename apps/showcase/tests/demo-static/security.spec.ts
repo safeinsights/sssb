@@ -10,7 +10,6 @@ import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
  */
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
 const PERSON = 'person-member'
-const KEY = PERSON.replace(/^person-/, '')
 
 const codeField = (page: Page) => page.locator('[data-testid="second-factor-step"] input[name="code"]')
 
@@ -70,7 +69,7 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     await expect(page.getByTestId('signed-in-as')).toHaveCount(0)
     // The Simulator's People tab shows the code the app would give now.
     await page.getByTestId('simulator-pill').click()
-    await expect(page.getByTestId(`authenticator-code-${KEY}`)).toContainText(/\d{6}/)
+    await expect(page.getByTestId(`authenticator-code-${PERSON}`)).toContainText(/\d{6}/)
     await codeField(page).fill(totpCode(secret, Date.now() + TOTP_PERIOD_SECONDS * 1000))
     await codeField(page).press('Enter')
     await expect(page.getByTestId('signed-in-as')).toBeVisible()

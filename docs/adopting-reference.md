@@ -1042,6 +1042,28 @@ the simulated world then places its seeded people the same way. With a single te
 fixed org source, seed each with a membership (the simulated sign-in needs one; the org source then places them in
 the home org whatever it names).
 
+### The security page: a person's own second factor
+
+The generated app carries a security page, `apps/<app>/src/app/[locale]/(protected)/security/` (the starter's is
+`apps/starter/src/app/[locale]/(protected)/security/page.tsx`, with a client glue beside it): a person sets up an
+authenticator app (a QR code, its secret as text, a code that proves the app has it), is shown ten backup codes once,
+and can replace the codes or remove the app, proving it is them again first. The header's user menu links to it
+(`onSecurity` in `header-glue.tsx`, and `securityHref` on `RealUserMenu` in the protected layout). The page reads only
+the session: everything it changes is the signed-in person's own, and its client names no account.
+
+- **Simulated mode** needs nothing: the page runs the screen (`@sssb/kit/components/auth/security-screen`) over the
+  Simulator's routes, `pnpm dev` and the static demo included. A person who sets one up is then asked for a code when
+  they sign in through the picker, and the Simulator's People tab shows the code their app would give.
+- **Real mode** loads `RealSecurityScreen` (`@sssb/kit/adapters/real/security-form`) with `import()`, under
+  `RealAuthProviders`, and needs the Clerk instance's authenticator-app and backup-code multi-factor strategies turned
+  on. It has run only with Clerk faked; cutover row `auth-dev` lists the live walk and what to note.
+- **To adopt it in an app generated before it existed**, copy the starter's `security/` directory and the two link
+  lines described above (`.changeset/second-factor-security-page.md` in SSSB's repository says which files).
+  An app with a profile page passes `onSecurity` and the person's `secondFactor` to `ProfileScreen`.
+- **What it does not do**: it does not require a second factor. `hasSecondFactor(user)` (`@sssb/kit/core/second-factor`)
+  says whether a person has one, for your own layout to act on; requiring one for everyone or a role is
+  safeinsights/sssb#421.
+
 ### What `SssbApp`'s distribution decides for you
 
 The CloudFront distribution in front of your server makes four choices you deploy with. The reasons, and what was

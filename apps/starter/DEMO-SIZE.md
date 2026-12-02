@@ -22,7 +22,10 @@ no app's number, so this file is where the history lives.
 
 ## Changes
 
-None yet.
+2026-12-02, 840000 → 920000, for the security screen. The demo's second-factor screen, its QR code and the
+sign-in step grew the starter's demo to 837194 bytes, 2806 under the old number (0.3%), which is no room for an app's
+own screen. The number is again room to grow the starter to the size of SSSB's showcase's demo (914843 bytes),
+rounded up. It leaves 82806 bytes (9.0%).
 
 ## How it started (SSSB's history for the starter)
 
