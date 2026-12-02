@@ -66,29 +66,42 @@ export interface TenantQueue<T> {
 export const DEFAULT_DRAIN_MAX_ITEMS = 100
 
 /*
- * The default windows, from the tick's start, in which each drain may START work. They are sized to the server's
- * 30-second limit (@sssb/cdk's `SssbApp`, `packages/cdk/src/sssb-app.js:526` in SSSB's repository; the tick runs inside
- * the cron route's request), counted from the start of the request: the jobs port's sweep first (`SWEEP_WINDOW_MS`, its
- * first 2 seconds, safeinsights/sssb#252), then schedules, then job retries, then deliveries, so schedules may start work
- * until 6 seconds, retries until 10 and deliveries until 16. A delivery started at 16 seconds
- * may take the POST's 10 (`WEBHOOK_TIMEOUT_MS`, ../server-lib/webhook-dispatch.ts) plus its claim, record and audit
- * transactions, which leaves about four seconds for those, the drain's other queries (its listing stops halfway, `LISTING_SHARE`), and the
- * response. Giving each drain a window of its own means none can spend the whole tick: retries always get from where
- * schedules stopped until 10 seconds, deliveries from there until 16. A schedule's spawn and a retry's start under the
- * in-process jobs runner run the job itself (`jobs.start`), which no window can bound; such work belongs on a runner
- * with compute of its own. A change to the server's timeout has to change these too.
+ * The default windows in which each drain may START work. They are sized to the server's 30-second limit (@sssb/cdk's
+ * `SssbApp`, the server function's `timeout` in `packages/cdk/src/sssb-app.js` in SSSB's repository; the tick runs inside the cron route's request): the
+ * jobs port's sweep first (`SWEEP_WINDOW_MS`, its first 2 seconds, safeinsights/sssb#252), then schedules, then job
+ * retries, then deliveries, so schedules may start work until 6 seconds, retries until 10 and deliveries until 16. A
+ * delivery started at 16 seconds may take the POST's 10 (`WEBHOOK_TIMEOUT_MS`, ../server-lib/webhook-dispatch.ts) plus
+ * its claim, record and audit transactions, which leaves about four seconds for those, the drain's other queries (its
+ * listing stops halfway, `LISTING_SHARE`), and the response. Giving each drain a window of its own means none can spend
+ * the whole tick: retries always get from where schedules stopped until 10 seconds, deliveries from there until 16.
+ *
+ * The tick wakes the database before any drain (safeinsights/sssb#361), and the sweep's, the schedules' and the
+ * retries' windows count from when it answered, so a paused cluster's resume (12 to 14 seconds measured) does not use
+ * them up; on a database that is up that is the tick's start. They still close by `START_LEEWAY_MS` after the
+ * deliveries' window, counted from the request's start, and the deliveries' window always counts from there: what
+ * follows a delivery's start is the longest tail of any item, and it is what has to fit in the server's limit. A
+ * schedule's spawn and a retry's start under the in-process jobs runner run the job itself (`jobs.start`), which no
+ * window can bound; such work belongs on a runner with compute of its own. A change to the server's timeout has to
+ * change these too.
  */
 /**
- * How long after the tick's start the jobs port's sweep may judge lost jobs (safeinsights/sssb#252): two seconds, the
- * first part of the schedules' window, so a sweep that finds many lost jobs leaves the drains most of theirs.
+ * How long after the wake the jobs port's sweep may judge lost jobs (safeinsights/sssb#252): two seconds, the first part
+ * of the schedules' window, so a sweep that finds many lost jobs leaves the drains most of theirs.
  */
 export const SWEEP_WINDOW_MS = 2_000
-/** How long after the tick's start the schedules drain may start a spawn. */
+/** How long after the wake the schedules drain may start a spawn. */
 export const SCHEDULES_WINDOW_MS = 6_000
-/** How long after the tick's start the job-retry drain may start a retry (safeinsights/sssb#135). */
+/** How long after the wake the job-retry drain may start a retry (safeinsights/sssb#135). */
 export const RETRIES_WINDOW_MS = 10_000
-/** How long after the tick's start the deliveries drain may start a delivery. */
+/** How long after the tick's start, the request's, the deliveries drain may start a delivery. */
 export const DELIVERIES_WINDOW_MS = 16_000
+/**
+ * How much later than the deliveries' window a sweep, a spawn or a retry may still start, after a long wake: six
+ * seconds. What follows a delivery's start is its POST's 10 seconds and about four of transactions; what follows a
+ * spawn's or a retry's start is its transactions, the runner's start call and, for a retry that fails to start, the
+ * notification of its end, which eight seconds covers. So with the defaults nothing starts after 22 seconds.
+ */
+export const START_LEEWAY_MS = 6_000
 
 /**
  * The share of a bounded drain's window, from the moment it starts to its deadline, in which it may list tenants: half.
