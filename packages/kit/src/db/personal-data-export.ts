@@ -242,8 +242,9 @@ export async function readFrameworkExport(
 
 /**
  * An erasure that has begun erasing: `running` or `settling`, which is also how the replay after a backup restore
- * reopens one. A copy is refused for download and expired early only beside such an erasure, so during an erasure's hold
- * the person can still download the copy they asked for before it (the erasure's own step 2 deletes it when it runs).
+ * reopens one. An export's run cancels a copy to make, a copy is refused for download, and a done one is expired early
+ * only beside such an erasure, so during an erasure's hold the person can still have, and download, the copy they asked
+ * for before it (the erasure's own step 2 deletes it when it runs).
  */
 export const ERASING_STATES = ['running', 'settling'] as const
 

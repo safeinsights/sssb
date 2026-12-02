@@ -24,10 +24,11 @@ import { ERASING_STATES } from './personal-data-export'
  *
  * The tick calls it twice, a kind at a time (`kinds`, which every caller names), around the replay after a backup
  * restore (../server-lib/personal-data-tick.ts, safeinsights/sssb#388): erasures before the replay, exports after it,
- * so an export a restore brought back meets the erasure the replay has just reopened and is cancelled, never built
- * (whether a copy may be made is its run's to say: it replays its tenant's log first). The export half also lists a
- * `done` export whose person has an erasure running even before its copy's time is up (its run expires it), unless an
- * earlier such run failed and backed it off.
+ * so an export a restore brought back meets the erasure the replay has just reopened and is cancelled. Whether a copy
+ * may be made is its run's to say, though: where the tick's replay did not finish its tenant, the run replays that
+ * tenant's log itself first (../server-lib/personal-data.ts). The export half also lists a `done` export whose person
+ * has an erasure running even before its copy's time is up (its run expires it), unless an earlier such run failed and
+ * backed it off.
  */
 
 /** The states the drain starts an erasure from. */
@@ -48,8 +49,9 @@ const EXPORT_DUE_STATES: readonly PersonalDataRequestState[] = [
 ]
 
 /**
- * How one run ended, as the drain counts it. `failed`: a step threw, and the request is backed off. `deferred`: the run
- * left it due for a later tick without doing anything (an export waiting for its tenant's erasure log to be replayed).
+ * How one run ended, as the drain counts it. `failed`: a step threw, and the request is backed off. `deferred`: an
+ * export whose run left it due for a later tick, reading nothing of the person and spending no attempt, because it
+ * waits for its tenant's erasure log to be replayed (`last_error` `export.replay`).
  */
 export type PersonalDataRunCount = 'ran' | 'failed' | 'deferred'
 

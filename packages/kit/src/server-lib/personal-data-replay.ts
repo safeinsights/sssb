@@ -46,8 +46,11 @@ import { ERASURE_REPLAY_ACTOR, type ErasureLogVerdicts, recordReplayEvent } from
  * THE REPLAY AFTER A BACKUP RESTORE (safeinsights/sssb#101, ADR-0016 decision 7). A restore brings back everyone erased
  * since the backup was taken. The erasure log (./erasure-log.ts) lives in storage, which a database restore does not
  * touch, so it still names each of them. The scheduled tick runs this between the personal-data drain's erasure half
- * and its export half (./personal-data-tick.ts), and a request it reopens is erased through the normal run
- * (`runPersonalDataRequest`, ./personal-data.ts) by the next tick's drain.
+ * and its export half (`runErasureReplay`, called by ./personal-data-tick.ts), and a request it reopens is erased
+ * through the normal run (`runPersonalDataRequest`, ./personal-data.ts) by the next tick's drain. An export's run also
+ * replays its own tenant's log, the same way, before it makes a copy (`replayTenantErasureLog`), wherever it runs: in
+ * a tick where the tick's replay left that tenant without a verdict, and on every run outside a tick
+ * (safeinsights/sssb#388).
  *
  * WHAT IS CURRENT. A request's entry is written at the end of its first pass, once the person's rows are erased, and
  * kept as it is by the settle pass (`writeErasureLogEntry` never replaces one). So in a database that was not restored to
@@ -97,11 +100,12 @@ import { ERASURE_REPLAY_ACTOR, type ErasureLogVerdicts, recordReplayEvent } from
  * BOUNDED AND FAIR as the tick's drains are (../db/drain-budget.ts): each tenant's log is listed (one list call, then one
  * query per `LOGGED_REQUESTS_CHUNK` ids for which are current), its stale entries are queued (shuffled, then bounded),
  * and they run one tenant's in turn until `maxItems` or the deadline. A tenant whose listing fails counts as `failed` and
- * is listed again next tick. A tenant's values are read (in pages, `CANDIDATES_PAGE`) and hashed at most once per tick,
- * when it has a stale entry. The listing grows with every erasure ever logged, restore or not. The deadline is checked
- * between tenants and between entries, and within a tenant's listing after the store's list call and before each query
- * for which entries are current: past it, that tenant's listing stops, nothing of it is replayed, and it is not clean
- * (a store's own list call, and one tenant's read of its values, are not cut short).
+ * is listed again next tick. A tenant's values are read (in pages, `CANDIDATES_PAGE`) and hashed at most once per
+ * replay (the tick's, or an export run's of its tenant), when it has a stale entry. The listing grows with every
+ * erasure ever logged, restore or not. The deadline is checked between tenants and between entries, and within a
+ * tenant's listing after the store's list call and before each query for which entries are current: past it, that
+ * tenant's listing stops, nothing of it is replayed, and it is not clean (a store's own list call, and one tenant's
+ * read of its values, are not cut short).
  *
  * THE TICK'S VERDICTS. Given the tick's verdicts (`ErasureLogVerdicts`, ./personal-data.ts), the replay records each
  * tenant it found clean (listed, every stale entry replayed) and each where a listing or an entry failed, so the tick's

@@ -175,7 +175,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `authorize(user, orgId, 'download', { type: 'PersonalDataRequest', ownerId: request.subjectUserId })`, `request` being
   the export read with `getPersonalDataRequest` (`@sssb/kit/db/personal-data`); that admits the person alone, never an
   operator. The service gives every other caller of `downloadExport` the same not-found answer. The scheduled tick
-  makes the copy, tells the person, and deletes it seven days later.
+  makes the copy, tells the person, and deletes it seven days later. Before it makes one, an export's run replays the
+  tenant's erasure log, so whoever a database restore brought back is being erased again first; while that log cannot
+  be replayed in full, no copy is made in the tenant (the export waits, its `last_error` `export.replay`). While an
+  erasure of the person is running or settling, no copy is made or handed out, and a made one is deleted; during the
+  erasure's hold the person keeps the copy they asked for before it.
 - `expectPersonErased` (`@sssb/kit/testing`) asserts in the app's own tests that no text or json column of the tenant
   still holds a person's id or an address.
   The check's dynamic part erases each seed person and proves only what the seed holds: give the seed rows in a listed

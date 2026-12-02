@@ -25,19 +25,21 @@ export interface PersonalDataTickResult {
  * 3. the due EXPORTS (kind `export`): a copy to make, one to expire, a blocked one to cancel, an ended one's cleanup.
  *
  * Exports come after the replay so that an export a restore brought back in `requested` or `running`, for a person
- * erased after the backup, meets the erase request the replay has just reopened, and the run's own check for an open
- * erasure cancels it (`erasure`) before anything is read. The tick's replay is not what guards it, though: it may be
- * cut by its bound or its window, and an export is run outside the tick too. Where a log is kept, every run that would
- * make a copy first replays its own tenant's log (`runPersonalDataRequest`), and makes the copy only once that comes
- * back clean, so a restore never has a copy rebuilt, stored and offered for an erased person. A `done` export whose
- * person the replay has just reopened an erasure for is expired in the same half. Erasures come before the replay so
- * that the replay's listing, which grows with every erasure ever made, never takes their window.
+ * erased after the backup, meets the erase request the replay has just reopened (`running`), and the run's own check
+ * for an erasure running or settling cancels it (`erasure`) before anything is read. The tick's replay is not what
+ * guards it, though: it may be cut by its bound or its window, and an export is run outside the tick too. Where a log
+ * is kept, every run that would make a copy first replays its own tenant's log (`runPersonalDataRequest`), unless the
+ * tick already holds a clean verdict on it, and makes the copy only once that comes back clean, so that every erasure
+ * a restore undid in the tenant is open again before that check runs and before anything of the person is read. A
+ * `done` export whose person has an erasure running (one the replay has just reopened, say) is expired in the same
+ * half, unless an earlier such expiry failed and backed it off. Erasures come before the replay so that the replay's
+ * listing, which grows with every erasure ever made, never takes their window.
  *
  * ONE VERDICT PER TENANT PER TICK. The tick keeps each tenant's verdict on its log (`ErasureLogVerdicts`, the runs'
  * `replayVerdicts`): the replay records the tenants it found clean or failing, and the first export run in a tenant it
  * did not finish records its own. A clean tenant's log is not listed again in the tick; in one that is not clean, the
- * tick's other exports are not claimed (their rows say `export.replay`), one warning says so, and each counts as
- * `deferred`, as does an export whose run released it.
+ * tick's other exports are not claimed (their rows say `export.replay`), one "no export" warning says so, and each
+ * counts as `deferred`, as does an export whose run released it.
  */
 export async function runPersonalDataTick(
     db: DbPort,
@@ -69,8 +71,8 @@ export async function runPersonalDataTick(
             verdicts,
         )
     }
-    // Only now, with every erasure a restore undid that the replay reached reopened: the run cancels an export whose
-    // person has one open, and replays its own tenant's log first for the rest.
+    // Only now, with every erasure a restore undid that the replay reached reopened (`running`): the run cancels an
+    // export whose person has one running, and replays its own tenant's log first where the replay left no verdict.
     const exports = await runDuePersonalDataRequests(db, now, run, budgets.exports, ['export'])
     return { erasures, erasureReplay, exports }
 }

@@ -45,7 +45,8 @@ import { dispatchWebhook } from './webhook-dispatch'
  * restore (`runErasureReplay`, ./personal-data-replay.ts): everyone the restore brought back gets an erasure due at
  * once. Last, due exports: a copy of a person's data to make (or to try again after a backoff), one whose 7 days are up
  * to delete, a blocked one nobody asked for again in 7 days to cancel, and an ended one's cleanup run. Exports come
- * after the replay so that one a restore brought back meets the erasure the replay reopened, and is cancelled
+ * after the replay so that one a restore brought back meets the erasure the replay reopened, and is cancelled; where
+ * the replay did not reach its tenant, the export's run replays that tenant's log itself before it makes a copy
  * (`runPersonalDataTick`, ./personal-data-tick.ts, safeinsights/sssb#388).
  *
  * A tick is BOUNDED (safeinsights/sssb#97): each drain starts at most a set number of rows and none after its window,
@@ -223,7 +224,8 @@ export async function runScheduledTick(
     // An erasure waits days in its hold, and an export one tick leaves a later tick runs, so the personal-data work takes
     // what the deliveries leave of its windows (../db/drain-budget.ts): the erasures, the replay after a backup restore
     // (a request it reopens is due at once, for the next tick's erasures), then the exports, so that one a restore
-    // brought back meets the erasure the replay reopened (./personal-data-tick.ts).
+    // brought back meets the erasure the replay reopened, or its run replays its tenant's log first where the replay
+    // did not reach it (./personal-data-tick.ts).
     const drainBudget = (maxItems: number, windowMs: number) => ({
         maxItems,
         deadline: startedAt + windowMs,

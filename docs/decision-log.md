@@ -9765,22 +9765,56 @@ Calls made in building it, several of them changed by three review rounds:
 
 ## Personal data, the restore and the export: exports after the replay, and a bucket backstop (2026-12-01, `fix/data-requests-restore-export`, safeinsights/sssb#388)
 
-The owner chose on 2026-12-01 to close safeinsights/sssb#388 on `int-data-requests` as a small slice. Calls made:
+The owner chose on 2026-12-01 to close safeinsights/sssb#388 on `int-data-requests` as a small slice. Calls made,
+several of them changed by three review rounds (ADR-0016's addendum of this date says what is built, and supersedes the
+export and replay addenda where they differ):
 
 - **One drain, run in two halves around the replay**: erasures (until 18 s), the replay (until 20 s), exports (until
   21 s), through `runPersonalDataTick` (`server-lib/personal-data-tick.ts`), which the tick calls and the restore test
-  drives. A restored export then meets the erase request the replay reopened, and is cancelled by the checks it
-  already has. Rejected: the export run consulting the erasure log's staleness itself, which lists the tenant's whole
-  log on every export and duplicates the replay's matching; and running the replay first, which puts its growing
-  listing ahead of the erasures.
-- **The export's default build budget is 6 seconds**, down from 10, so an export started at 21 seconds still leaves time
-  for its put, its move to `done`, its notice and the response inside the server's 30.
+  drives. `runDuePersonalDataRequests` takes the kinds it runs, and every caller must name them, so no caller runs
+  exports before the replay by leaving them out. Rejected: running the replay first, which puts its growing listing
+  ahead of the erasures.
+- **The export's run replays its own tenant's log before it makes a copy** (`replayTenantErasureLog`, at most 20 stale
+  entries, starting none after 3 seconds), and makes the copy only when that comes back clean, with a second left
+  before the tick's export deadline; otherwise it gives its claim back with no attempt spent and `last_error`
+  `export.replay`. The first round instead built exports only in the tenants the tick's replay covered; review showed
+  a replay cut by its bound or its window then built nothing anywhere that tick, and a run outside the tick was not
+  guarded at all. Rejected: that tick-level gate. The first version of this entry rejected the run checking the log
+  itself, for the cost of listing the log on every export; the next call bounds that cost.
+- **One verdict per tenant per tick** (`replayVerdicts`): the tick's replay records each tenant it found clean or
+  failing, and the first export run in a tenant it did not finish records its own, so a tick lists a tenant's log at
+  most twice (its replay, then that one run), and in one that is not clean the other exports are not claimed and one
+  warning says so. Each
+  waiting export counts as `deferred`. Rejected: a replay in every export run, which listed one tenant's log once per
+  export.
+- **The build's budget counts from the end of the run's replay, and stops 27 seconds into the tick**: `exportBudgetMs`
+  stays 10 seconds by default, and the tick passes `exportDeadline` (`PERSONAL_DATA_EXPORT_DEADLINE_MS`, the server's
+  30 less 3 for the put, the move, the audit, the notice and the response); the run takes the lesser. With under a
+  second left, at its start or after its replay, no build starts and no attempt is spent. Rejected: a fixed 6-second
+  budget, which the first version of this slice set: it held every run, one early in the tick or outside it included,
+  to what a run started at 21 seconds has.
+- **Every export-run check, the download refusal and the early expiry act beside an erasure `running` or `settling`
+  (`ERASING_STATES`), not merely open**, so during an erasure's hold the person keeps the copy they asked for before
+  it, which the erasure's step 2 deletes when it runs. `requestExport` still refuses beside any open erasure. Rejected:
+  "open", under which an erasure's hold, which the person or an operator may still cancel, took away a copy asked for
+  before it.
+- **A `done` export beside an erasing person is expired at the next export half**, listed before its copy's time is
+  up, unless an earlier such expiry failed: then it waits for its backoff, as any failure does. Rejected: listing it
+  again every tick after a failure.
+- **`erasureLog` left out fails an export run**, as it already failed an erasure's, so no untyped caller has a copy
+  made unreplayed.
+- **Accepted**: between a restore and the first replay that reopens the person's erasure, a `done` export the restore
+  brought back is still downloadable; and a run outside the tick never builds in a tenant whose log takes over 3
+  seconds to list (only the tick's longer replay can find it clean).
 - **The tick's answer keeps `personalData` for the erasure half and adds `personalDataExports`.** Rejected: one merged
   count, which would hide which half stopped.
 - **`SssbApp`'s storage bucket expires `personal-data/` after 8 days**, `ceil((7 days + 30 minutes) / 1 day)`, defined
   once in `packages/cdk/src/personal-data-lifecycle.js` and held to the kit's constants by a repository test, which also
   holds the prefix apart from `personal-data-log/`, `exports/` and `attachments/`. Non-current versions expire after a
   day, though the bucket is not versioned. The rule changes the bucket in place: the stateful logical ids are unchanged.
-  Rejected: a sweep of row-less copies, since nothing reads a copy without its row and the rule bounds its life.
-- **The kit's export constants and the copy prefix moved into `server-lib/personal-data-export-keys.ts`**, which
-  imports nothing, so a repository test can bundle them; `@sssb/kit/server-lib/personal-data` still exports them.
+  CloudFormation now owns the bucket's lifecycle configuration, so a rule added by hand is replaced when this one is
+  deployed. Rejected: a sweep of row-less copies, since nothing reads a copy without its row and the rule bounds its
+  life.
+- **The kit's copy lifetime and settle window (`PERSONAL_DATA_EXPORT_TTL_MS`, `PERSONAL_DATA_EXPORT_SETTLE_MS`) and the
+  copy prefix moved into `server-lib/personal-data-export-keys.ts`**, which imports nothing, so a repository test can
+  bundle them; `@sssb/kit/server-lib/personal-data` still exports the two constants.

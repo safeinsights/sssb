@@ -114,8 +114,9 @@ export interface PersonalDataRunDeps {
      */
     exportMaxBytes?: number | undefined
     /**
-     * How long, in milliseconds, an export's run may take to make the copy, from its start: 10 seconds unless given, and
-     * never past `exportDeadline`. Checked after the sections are read, after the export hook returns, and before the
+     * How long, in milliseconds, an export's run may take to make the copy, counted from the end of its replay of its
+     * tenant's erasure log (from the run's start where it replays none): 10 seconds unless given, and never past
+     * `exportDeadline`. Checked after the sections are read, after the export hook returns, and before the
      * copy is stored; past it the run stores nothing and fails (`export.timeout`), retried after a backoff, until the
      * export's attempts run out.
      */
@@ -125,7 +126,8 @@ export interface PersonalDataRunDeps {
      * tick passes its start plus `PERSONAL_DATA_EXPORT_DEADLINE_MS` (../db/drain-budget.ts), so the put, the move, the
      * notice and the response still fit in the server's 30 seconds. A run's budget is the lesser of `exportBudgetMs` and
      * what is left until it; a run with under a second left does not start its build (nothing claimed, no attempt
-     * spent: the export stays due). Absent, no deadline.
+     * spent: the export stays due), and one whose replay of its tenant's log leaves it under a second is released
+     * (`export.replay`, no attempt spent). Absent, no deadline.
      */
     exportDeadline?: number | undefined
     /**
@@ -145,7 +147,9 @@ export interface PersonalDataRunDeps {
     /**
      * The tick's verdicts on its tenants' erasure logs (`runPersonalDataTick`, ./personal-data-tick.ts, which keeps one
      * map per tick): an export's run consults it before it replays its tenant's log, and fills it after. Absent (a
-     * route's run, any direct call), each run replays its tenant's log itself.
+     * route's run, any direct call), each run replays its tenant's log itself, so such a run never makes a copy in a
+     * tenant whose log takes longer than `PERSONAL_DATA_EXPORT_REPLAY_MS` (3 seconds) to list: only a tick, whose own
+     * replay has a longer window and leaves its runs a clean verdict, builds there.
      */
     replayVerdicts?: ErasureLogVerdicts | undefined
 }
@@ -787,14 +791,14 @@ export type PersonalDataRunOutcome =
      */
     | { outcome: 'failed'; state: PersonalDataRequestState; code: string }
     /**
-     * An export the run cancelled: `erasure` (an erasure of the person is open), `no-account` (the auth port no longer
-     * finds them), `no-storage` (the app stores no files any more) or `blocked` (blocked 7 days ago, and nobody asked
-     * for it again).
+     * An export the run cancelled: `erasure` (an erasure of the person is running or settling), `no-account` (the auth
+     * port no longer finds them), `no-storage` (the app stores no files any more) or `blocked` (blocked 7 days ago, and
+     * nobody asked for it again).
      */
     | { outcome: 'cancelled'; reason: string }
     /**
-     * A done export whose copy's time was up, or one an erasure of the person opened beside: the copy deleted, the
-     * export `expired`.
+     * A done export whose copy's time was up, or one beside an erasure of the person that is running or settling: the
+     * copy deleted, the export `expired`.
      */
     | { outcome: 'expired' }
     /**
@@ -1292,7 +1296,8 @@ export interface RequestExportInput {
  * - PersonalDataExportUnavailableError: the app stores no files (`storage: null`).
  * - NotFoundError: no such tenant, or the auth port does not find the person in it.
  * - PreconditionFailedError: an erasure of the person is open. A copy made while they are being erased would outlive
- *   the erasure; the run checks again before it reads anything, once the copy is stored, and once the export is done.
+ *   the erasure; the run checks again for one running or settling (`ERASING_STATES`: one only held leaves the person
+ *   the copy they asked for before it) before it reads anything, once the copy is stored, and once the export is done.
  *   Also a `blocked` export that ended (cancelled by its run, or by an erasure) before this call could ask for it again.
  *
  * Converging on an export `blocked` (its copy was past the size bound, `export.too-large`, or it ran out of attempts,
@@ -1389,7 +1394,8 @@ export interface DownloadExportInput {
  * person (their id: an export has no pseudonym).
  *
  * Only for an EXPORT of the tenant that is `done`, not yet expired (`expires_at` after `now`), has a stored copy, is
- * about the actor (`subject_user_id === actor.userId`), and whose person has no erasure open. Every other case, an
+ * about the actor (`subject_user_id === actor.userId`), and whose person has no erasure running or settling
+ * (`ERASING_STATES`: during an erasure's hold the person may still download it). Every other case, an
  * operator, another person, another tenant, a copy that expired or is not made yet, a person being erased, an id that
  * names nothing, and storage `none`, throws the SAME NotFoundError
  * (the guide's same-answer rule): the answer never says that a copy exists for someone else.
@@ -1460,7 +1466,10 @@ const PERSONAL_DATA_EXPORT_REPLAY_MS = 3_000
 /** What an export waiting for its tenant's erasure log to be replayed says, as its `last_error` and its run's reason. */
 const EXPORT_REPLAY_WAIT = 'export.replay'
 
-/** Says, once per tenant per tick (`replayVerdicts`), that no export is made in a tenant for now. */
+/**
+ * Says that no export is made in a tenant for now: once per tenant per tick where the tick's verdicts are given
+ * (`replayVerdicts`), on every such run otherwise.
+ */
 function sayNoExport(deps: PersonalDataRunDeps, tenantId: string): void {
     const verdict = deps.replayVerdicts?.get(tenantId)
     if (verdict?.told === true) return
@@ -1541,8 +1550,9 @@ async function tellExportReady(
 }
 
 /**
- * The run's time budget from its start (`started`, `Date.now`'s), checked: `exportBudgetMs` (a number of milliseconds,
- * 0 or more), or what is left until `exportDeadline` (an instant, or an infinity) when that is less.
+ * The run's time budget for its build from `started` (`Date.now`'s: the end of its replay of its tenant's log, or the
+ * run's start where it replays none), checked: `exportBudgetMs` (a number of milliseconds, 0 or more), or what is left
+ * until `exportDeadline` (an instant, or an infinity) when that is less.
  */
 function exportBudgetOf(deps: PersonalDataRunDeps, started: number): number {
     const budget = deps.exportBudgetMs ?? PERSONAL_DATA_EXPORT_BUDGET_MS
@@ -1565,7 +1575,8 @@ function exportBudgetOf(deps: PersonalDataRunDeps, started: number): number {
  * MAKING THE COPY (`requested` or `running`):
  * 0. where an erasure log is kept (`deps.erasureLog`, which a caller may not leave out), the tenant's stale entries
  *    replayed first (`replayTenantErasureLog`, ./personal-data-replay.ts: at most
- *    `PERSONAL_DATA_EXPORT_REPLAY_MAX_ITEMS`, in `PERSONAL_DATA_EXPORT_REPLAY_MS`, the listing included), so every
+ *    `PERSONAL_DATA_EXPORT_REPLAY_MAX_ITEMS`, starting nothing after `PERSONAL_DATA_EXPORT_REPLAY_MS` from the run's
+ *    start, the listing included, though the store's list call and one entry are not cut short), so every
  *    erasure a backup restore undid there is open again; unless that comes back clean (the log listed, every stale
  *    entry replayed, none left) with `PERSONAL_DATA_EXPORT_MIN_BUDGET_MS` still left before `exportDeadline`, the claim
  *    is released (`attempts` back to what the claim found, the export due as it was, `last_error` `export.replay`;
@@ -1824,7 +1835,8 @@ async function runExportRequest(
 
         const known = deps.replayVerdicts?.get(tenantId)
         if (deps.erasureLog && known?.clean !== true) {
-            // Before anything of the person is read, whoever runs it (the tick, or a route after its response): every
+            // Before anything of the person is read, whoever runs it (the tick, or any other caller: a route after its
+            // response, say): every
             // erasure a backup restore undid in the tenant open again, whether or not the tick's replay got to it. In a
             // tick, once per tenant: a verdict this tick already holds is kept.
             step = 'export.erasure'
