@@ -1,5 +1,6 @@
 import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
+import { hasStanding } from '@sssb/kit/core/roles'
 import { recordAuditEvent } from '@sssb/kit/db/audit'
 import { deleteTicket, ticketForOrg } from '@/domain/db/tickets'
 import { applyTicketChanges, type TicketChanges } from '@/domain/ticket-changes'
@@ -62,12 +63,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
         // A ticket is handed to someone on this team, never to an id that names nobody (or someone
         // outside the org): checked against the auth port, the authority on membership, after the
-        // caller is authorized so a denied caller learns nothing about who is a member.
-        if (
-            typeof changes.assigneeUserId === 'string' &&
-            !(await auth.getMember(user.orgSlug, changes.assigneeUserId))
-        ) {
-            return Response.json({ error: 'invalid-assignee' }, { status: 400 })
+        // caller is authorized so a denied caller learns nothing about who is a member. A member without standing (the
+        // role `none`) is refused too: the assignment notifies them of the ticket, the team's data they may not read.
+        if (typeof changes.assigneeUserId === 'string') {
+            const standing = await auth.getMember(user.orgSlug, changes.assigneeUserId)
+            if (!standing || !hasStanding(standing.role)) {
+                return Response.json({ error: 'invalid-assignee' }, { status: 400 })
+            }
         }
 
         // An illegal status hop (open → open, or anything the machine forbids) throws

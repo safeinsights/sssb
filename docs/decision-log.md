@@ -9819,6 +9819,121 @@ export and replay addenda where they differ):
   copy prefix moved into `server-lib/personal-data-export-keys.ts`**, which imports nothing, so a repository test can
   bundle them; `@sssb/kit/server-lib/personal-data` still exports the two constants.
 
+## The authorization scan judges whose actor `authorize` is handed (2026-12-01, `fix/authz-scan-false-greens`)
+
+safeinsights/sssb#362 and #364. The rule and its limits are ADR-0012's two addenda of 2026-12-01; these are the
+choices the issues left open.
+
+- **The assistant exemption is removed, not narrowed.** Rejected: keeping `assistant/route.ts` with a gate that also
+  refuses a handler naming `db` or a domain helper. Such a gate guesses "reads org data" from names, which the scan
+  refused to do for reads in #103; an assistant route is judged as any read is.
+- **An imported helper's result counts as the caller** (`const user = await currentUser()`), when it is handed nothing
+  of the request. Rejected: refusing every helper, which would fail the usual way an app wraps the session, and
+  accepting every helper, which passes `parse(await request.json())`. Its limit: a helper that returns whatever it
+  finds is out of sight.
+- **A module-level value counts.** Rejected: the brief's "bound inside the handler" read strictly, which refuses a fixed
+  machine actor (`const SYSTEM = machineActor({ … })`) and the fixture's module-level callers, though neither can be the
+  client's or another request's. A module-level `let` or `var` the file assigns is refused.
+- **Only `withServiceCaller`'s `actor` and `identity` are trusted among wrappers' parameters.** Rejected: trusting
+  every imported route wrapper's parameters, which passed `withPortErrors(async (request) => authorize(request.user,
+…))`, and every parameter of `withServiceCaller`'s function, which passed its `request` and `params`. An app wrapper
+  that builds an actor has no way through yet; its handler resolves the caller itself.
+- **The trace has budgets, and refuses past them.** A depth of 200 and 20,000 steps per actor, the same depth for what
+  a helper is handed, and at most 64 bindings a function is walked under. Rejected: memoizing each binding's verdict,
+  which is exact but needs a cache keyed on the parameter bindings in force, more machinery than the contrived shapes
+  that reach a budget (chains of hundreds of locals, helpers swapping their parameters) warrant.
+- **SSSB's builders split.** `abilityActorFromUser` and `abilityActorFromService` are judged by their first argument;
+  `abilityActorFromCredential` and `machineActor` take request-shaped input, so they are judged as a helper is, by
+  everything they are handed. Rejected: one rule for every `abilityActorFrom*`, which passed a client `userId`.
+- **Refused, knowingly:** a helper handed the request (a bearer-token reader), an action wrapper passing on client
+  arguments, and a same-file helper taking the user inside an object. Each is a false red with a way through
+  (resolve the caller with the session, pass the user as its own argument); following them would need the scan to
+  read another module or track object fields.
+
+## A job's completion is bound to its job by a per-job token (2026-12-01, `fix/jobs-webhook-per-job-credential`)
+
+safeinsights/sssb#329: `/api/webhooks/jobs` completed or failed whichever tenant's job its body named, and its only
+credential was `WEBHOOK_SECRET`, which every CodeBuild build held and which also fires the cron route.
+
+- **The choice: a per-job HMAC token, not the build-id match.** The runner mints
+  `<tenantId>.<jobId>.<HMAC-SHA256(K, tenantId|jobId)>` for each job it starts and hands it to the build as
+  `JOB_COMPLETION_TOKEN` (`packages/kit/src/service-auth/job-completion.ts`); the build sends it in
+  `x-sssb-webhook-secret`. The kit's `withWebhookSecret(handler, { jobCompletion: true })` checks the MAC, then that the
+  JSON body (read from a clone) names that job, and answers anything else with the opaque 401 before the handler runs.
+    - Rejected, the build-id match (`CODEBUILD_BUILD_ID` equal to the job's `runner_ref`). A build id is no secret: it is
+      in the console, the build's logs, CloudTrail and `ListBuilds`, so with the shared secret still in every build it
+      binds nothing against the caller the issue names. And `runner_ref` is written only after StartBuild returns, and
+      that write may fail (the job then stays `starting`: safeinsights/sssb#251), so a fast or unlucky build's genuine
+      completion would be refused and its job failed as lost an hour later. The token is minted before StartBuild, so
+      it has no such window, and it needs nothing from CodeBuild, so any runner can use it.
+    - `attempt` is not in the MAC: each attempt of a retried kind is a job row with an id of its own, so the job id
+      already binds the token to one attempt.
+- **The binding lives in the kit's guard, and only there.** The first version had the kit return the token's job and
+  left each route to compare the body (review round 1: an adopter's route that forgot the comparison would reopen the
+  issue, and the kit's `withWebhookSecret` offered no way to check a token at all). Then the check was an exported
+  async function that signals by rejecting (review round 2: a guard of an app's own that called it without `await`
+  would admit every request, and neither tsc nor the lint preset catches that). So the check is module-private, and
+  the one way to it is the `jobCompletion` option, which awaits it. The route stays a call to `withWebhookSecret`, the
+  callee the `webhooks/` exemption reads, so the authorization scan is unchanged. The showcase's jobs route uses the
+  kit's guard, with `withPortErrors` inside; its own webhook guard is as it was.
+    - Rejected, a new wrapper (`withJobCompletionToken`): the exemption names its callees in
+      `packages/kit/src/authz/route-policy.ts`, and a new one is a change to the scan for no gain over an option.
+    - Rejected, an `sssb/*` lint rule against an unawaited call: it would fence one function, where not exporting it
+      leaves nothing to misuse.
+- **One secret is enough; no new deployment secret.** The key K is derived from `WEBHOOK_SECRET` under a label of
+  its own (`HMAC(WEBHOOK_SECRET, 'sssb/jobs-webhook/job-completion/v1')`), and the runner hands a build only its
+  token. So the secret that fires the cron route need not be in any build (the operator removes it from the build
+  project), and the jobs webhook refuses it; HMAC being a PRF, no number of tokens yields the secret or a token for
+  another job. `required-env.json` is unchanged.
+    - Accepted (review round 1, LOW): whoever holds `WEBHOOK_SECRET`, the scheduled tick's function included, can derive
+      any job's token, so the cron credential is stronger than every job credential. The issue's caller is a build, and
+      no build holds it. An optional separate key is safeinsights/sssb#374.
+    - Rejected, a required `JOB_COMPLETION_SECRET` now: a new required variable (a `required-env` snapshot change and a
+      cutover step) for a separation the server cannot have anyway, since it holds both.
+    - Rotating `WEBHOOK_SECRET` invalidates the tokens of builds still running: their webhooks are refused and the
+      runner's sweep fails their jobs as lost, as it does any build that never reported.
+    - Accepted (review round 1, LOW): the token is a PLAINTEXT override, readable in the CodeBuild console and
+      CloudTrail, as every override already was. Whoever reads it there can report the end of that one job until it
+      ends, which its build can anyway.
+- **Simulated mode.** The fake runner's pending builds (`listPendingBuilds`) each carry a `completionToken` minted
+  under the dev secret, and the partner-desk builder sends it; it no longer fetches the shared secret. The static demo
+  makes no HTTP call and is unchanged.
+- **Proofs.** `service-auth/webhook.test.ts` drives the guard: a token admits a body naming its job in both modes,
+  and the handler still reads the body; a body naming another job of the tenant, a job of another tenant, or none, the
+  shared secret, a token under another secret, one with its ids swapped, one with its MAC spelled other than
+  canonically, malformed ones and an empty secret are each refused before the handler runs. The showcase's
+  `webhooks/jobs/route.test.ts` runs the real guard over the route. `adapters/real/jobs.test.ts`: each build, a retry
+  attempt included, gets its own job's token, and no override holds the secret. The service-flow e2e completes a held
+  job with its build's token and is refused with the secret. Mutations, each restored: dropping the body's `jobId`
+  comparison turns 4 tests red, its `tenantId` comparison 3, the canonical-spelling check 1, the empty-secret refusal 1.
+- **Review.** Two Opus rounds, code only. Round 1: no forgery or cross-job replay; a MEDIUM (no kit guard, binding left
+  to each route) and three LOWs (above, and the canonical check untested), fixed or accepted. Round 2: a MEDIUM in
+  round 1's fix (the unawaited async check) and two LOWs (the showcase guard's free `verify` parameter, the empty
+  secret untested), all fixed. Then a claims pass.
+
+## Missing role data reads as `none`, and `''` is no org (2026-12-01, `fix/clerk-role-fails-closed`)
+
+safeinsights/sssb#332. The Clerk adapter read a membership with no role, or one SSSB does not know, as `guest`, and an
+account with no membership as `guest` in org `''`; the ability layer then compared `'' === ''` and found one org.
+
+- **An unknown or missing role is `none`, not `restricted`.** The issue left the choice open. `restricted` keeps the
+  person visibly in the team and reads what a restricted member reads; `none` grants nothing org-scoped. Missing data is
+  not an operator's decision, so it gets the answer that grants least: an operator who wants a member to read sets
+  `restricted`. `guest` was rejected as a fixed org source's default for the same reason (the org source entry above):
+  it submits jobs and passes the app's `!restricted` writes.
+- **A memberless account acts in org `''`.** Rejected: placing it in the first org of its tenant or in a home org, which
+  would place it in a team it never joined. The ability layer now refuses `''` as an org id (`inActiveOrg` in
+  `packages/kit/src/core/abilities.ts`), for persons and machines, and the app's rules are shown such a person, or a
+  machine bound to `''`, as active in no org, as for `none`.
+- **The digest skips a member without standing.** With unknown roles now `none`, a team whose admin's role was mistyped
+  would otherwise have had its digest mailed to whoever is listed first. `notifyMember` still reaches any active member a
+  producer names; that is the producer's choice of recipient, not a fallback, so the showcase's ticket route refuses an
+  assignee without standing itself. `notifyJobTerminal` still tells a `none` requester their own job's end: under a
+  fixed org source every requester is `none`, and the port does not say which source it has.
+- **The fake adapter signs in a memberless person** as the real one reads such an account, so a simulated test covers
+  it (`packages/kit/src/adapters/fake/auth.test.ts`). No conformance check judges abilities or signs in a person
+  without a membership, so the suite does not cover the case; the kit's unit tests do. The static demo still requires a membership.
+
 ## Every cookie-authenticated mutation passes one cross-site guard (2026-12-01, `fix/cross-site-mutations`)
 
 Found by the baseline review of v0.10.1. `readJsonObject` parsed a body as JSON
@@ -10113,3 +10228,12 @@ Slice S6, the last of the plan JP approved on 2026-12-01 (ADR-0016 decision 8). 
   safeinsights/sssb#390, whose entry above names its `runPersonalDataWork`, now removed): one function holds the order
   for the scheduled tick and for a simulated world, with the registry's dependencies built once by
   `tickPersonalDataDeps`. A test drives the Simulator's clock and run-due after a restore and finds no copy built.
+
+## Merging main (v0.12.0) into `int-data-requests` (2026-12-01, `chore/data-requests-merge-main`)
+
+- **A person with no team reads as `none`, not `guest`.** Main's safeinsights/sssb#332 fix reads an account with no
+  membership as the role `none` in no org, in Clerk's adapter and in the fake alike. The personal-data port's entry
+  above said a kept person taken off every org reads as `guest`; after this merge it reads as `none`, which has no
+  standing anywhere. The fake's own no-membership rule is main's, the showcase's sign-in picker lists such a person as
+  `none` (main's), and the port's test expects `none`. Nothing else in the four conflicts changed behaviour: the
+  surface count and an import list were combined.

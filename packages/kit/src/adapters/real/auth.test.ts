@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  * The Clerk adapter with Clerk's server SDK replaced: what it asks Clerk for and what it hands back. The adapter has
  * never run against a real Clerk instance (cutover row `auth-dev`), so this pins its side of the contract: Clerk is told
  * to send an invitee to the app's accept page, and the link returned for the invitation mail is Clerk's own invitation
- * URL, which carries the ticket that page reads; every list is read past Clerk's page size; a membership with no role
- * is a guest; a refused profile update writes nothing; and a server render reads the person from Clerk once
- * (safeinsights/sssb#200), with React's per-render `cache` simulated here, since outside a server render it shares nothing.
+ * URL, which carries the ticket that page reads; every list is read past Clerk's page size; a membership with no role,
+ * or one the app does not know, is `none`, and an account with no membership is `none` in no org (safeinsights/sssb#332);
+ * a refused profile update writes nothing; and a server render reads the person from Clerk once (safeinsights/sssb#200),
+ * with React's per-render `cache` simulated here, since outside a server render it shares nothing.
  */
 const h = vi.hoisted(() => ({
     created: [] as Record<string, unknown>[],
@@ -258,16 +259,72 @@ describe('the Clerk adapter, a server that serves fewer rows per page than asked
     })
 })
 
+// safeinsights/sssb#332: missing data fails closed. A role the membership does not record, or one this app does not
+// know, is `none` (no standing), never `guest`, which has standing and creates Jobs; and an account with no membership
+// at all is `none` in no org. Either way the person gets no org-scoped ability.
 describe('the Clerk adapter, a membership that records no role', () => {
-    it('is a guest everywhere: in the session, the switcher and the member list alike', async () => {
+    it('is none everywhere: in the session, the switcher and the member list alike', async () => {
         h.orgMembers = [member(1), member(2, 'not-a-role')]
         h.invitations = [{ id: 'orginv_1', emailAddress: 'i@example.test', publicMetadata: {} }]
         h.myMemberships = [myMembership(1)]
         h.user = { fullName: 'Pat', primaryEmailAddress: null, publicMetadata: {}, unsafeMetadata: {} }
         const { realAuth } = await import('./auth')
-        expect((await realAuth.getCurrentUser())?.role).toBe('guest')
-        expect((await realAuth.listMyOrgs()).map((o) => o.role)).toEqual(['guest'])
-        expect((await realAuth.listMembers('depot')).map((m) => m.role)).toEqual(['guest', 'guest', 'guest'])
+        expect(await realAuth.getCurrentUser()).toMatchObject({ role: 'none', restricted: true, orgSlug: 'org-1' })
+        expect((await realAuth.listMyOrgs()).map((o) => o.role)).toEqual(['none'])
+        expect((await realAuth.listMembers('depot')).map((m) => m.role)).toEqual(['none', 'none', 'none'])
+    })
+
+    it.each([undefined, 'Restricted', 'read-only', 'viewer', 'ADMIN', 42, ['admin']])(
+        'reads the role %j as none, with no org-scoped ability',
+        async (role) => {
+            h.myMemberships = [{ ...myMembership(1), publicMetadata: role === undefined ? {} : { role } }]
+            h.user = { fullName: 'Pat', primaryEmailAddress: null, publicMetadata: {}, unsafeMetadata: {} }
+            const { realAuth } = await import('./auth')
+            const { canInActiveOrg } = await import('../../authz/authorize')
+            const user = await realAuth.getCurrentUser()
+            expect(user).toMatchObject({ role: 'none', orgSlug: 'org-1' })
+            for (const type of ['Job', 'Membership', 'Org', 'WebhookEndpoint'] as const) {
+                for (const action of ['read', 'create', 'update', 'manage'] as const) {
+                    expect(canInActiveOrg(user!, action, type), `${action} ${type}`).toBe(false)
+                }
+            }
+        },
+    )
+
+    it('reads a role it knows as that role, for contrast', async () => {
+        h.myMemberships = [myMembership(1, 'member')]
+        h.user = { fullName: 'Pat', primaryEmailAddress: null, publicMetadata: {}, unsafeMetadata: {} }
+        const { realAuth } = await import('./auth')
+        const { canInActiveOrg } = await import('../../authz/authorize')
+        const user = await realAuth.getCurrentUser()
+        expect(user).toMatchObject({ role: 'member', orgSlug: 'org-1', restricted: false })
+        expect(canInActiveOrg(user!, 'create', 'Job')).toBe(true)
+    })
+})
+
+describe('the Clerk adapter, an account with no membership', () => {
+    it('is signed in as none in no org, with no org-scoped ability', async () => {
+        h.myMemberships = []
+        h.user = {
+            fullName: 'Pat',
+            primaryEmailAddress: null,
+            publicMetadata: {},
+            unsafeMetadata: { currentOrgSlug: 'org-gone' },
+        }
+        const { realAuth } = await import('./auth')
+        const { authorize, canInActiveOrg } = await import('../../authz/authorize')
+        const user = await realAuth.getCurrentUser()
+        expect(user).toMatchObject({ id: 'user_inviter', role: 'none', orgSlug: '', restricted: true })
+        expect(await realAuth.listMyOrgs()).toEqual([])
+        for (const type of ['Job', 'Membership', 'Org', 'WebhookEndpoint'] as const) {
+            for (const action of ['read', 'create', 'update', 'manage'] as const) {
+                expect(canInActiveOrg(user!, action, type), `${action} ${type}`).toBe(false)
+            }
+        }
+        // The page gate the issue names: a slug-anchored authorize no longer passes on '' === ''.
+        expect(() => authorize(user!, user!.orgSlug, 'read', { type: 'Membership', orgId: user!.orgSlug })).toThrow()
+        // Their own profile stays theirs.
+        expect(() => authorize(user!, user!.orgSlug, 'update', { type: 'User', ownerId: user!.id })).not.toThrow()
     })
 })
 

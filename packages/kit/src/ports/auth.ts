@@ -10,7 +10,10 @@ export interface AuthUser {
     locale: Locale
     /** Ambient site claim from the deployment/session — never user-switchable in product UI. */
     tenantSlug: string
-    /** Slug of the org (product copy: "team") this session is currently acting in. */
+    /**
+     * Slug of the org (product copy: "team") this session is currently acting in, or '' for a person with no
+     * membership, who acts in no org: the role is then `none`, and the ability layer never reads '' as an org.
+     */
     orgSlug: string
     /** Limited-access seam: restricted members see a reduced feature surface. */
     restricted: boolean

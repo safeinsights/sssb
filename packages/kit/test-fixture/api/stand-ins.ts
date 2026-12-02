@@ -24,7 +24,10 @@ import type { ServiceIdentity } from '@sssb/kit/service-auth/verify'
 /** Annotated `boolean` so `if (!isSimulated)` is not narrowed away. */
 export const isSimulated: boolean = true
 
-export const auth: Pick<AuthPort, 'updateProfile' | 'setActiveOrg' | 'signOut'> = {
+export const auth: Pick<AuthPort, 'requireUser' | 'updateProfile' | 'setActiveOrg' | 'signOut'> = {
+    requireUser: async () => {
+        throw new Error('fixture route — never served')
+    },
     updateProfile: async () => {
         throw new Error('fixture route — never served')
     },

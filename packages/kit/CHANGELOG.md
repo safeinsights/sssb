@@ -1,5 +1,117 @@
 # @sssb/kit
 
+## 0.12.0
+
+### Minor Changes
+
+- a920b11: ### `authorize(...)` counts only with the caller the handler resolved
+
+    **Kind.** seam
+
+    **Action.** required
+
+    **What changed.** The conformance suite's `authz-mutations` check now looks at the actor an `authorize(...)` call is
+    handed, its first argument, and counts the call only when the handler, page or Server Action resolved that caller for
+    its own request. Three shapes used to pass and now fail: an inline `'use server'` function that authorizes the `user`
+    its page resolved while rendering (Next replays that value on every call, so a person removed or demoted since keeps
+    the action), a `'use server'` export that authorizes a `user` parameter (the client sends it), and a route that
+    authorizes a user read from the request's body. A failure names the call and why its actor did not count.
+
+    **To adopt.** Run the conformance suite. Where it names an `authorize(...)` call, resolve the caller inside the
+    handler or the action and authorize that:
+
+    ```ts
+    export async function removeItem(id: string) {
+        'use server'
+        const user = await auth.requireUser()
+        authorize(user, user.orgSlug, 'delete', { type: 'Item', orgId: user.orgSlug })
+        // …
+    }
+    ```
+
+    `auth.getCurrentUser()`, `abilityActorFromUser` over that user, a service route's `withServiceCaller` `actor`, a
+    helper imported from another module that is handed nothing of the request (`await currentUser()`) and a module-level
+    value count too. Shapes that now fail besides the three above: an actor from another wrapper's parameter
+    (`withPortErrors(async (request) => …)`), a helper handed the request, its body, `headers()` or `cookies()` (resolve
+    the caller with the session instead), and a function of your own that takes the user inside an object
+    (`guard({ user })`; pass it as an argument of its own).
+
+    **Now deletable.** A Server Action parameter, or a value closed over from the page, that carries the user only so the
+    action can authorize it.
+
+- 267589f: ### An `api/assistant/route.ts` is no longer exempt from `authorize(...)`
+
+    **Kind.** seam
+
+    **Action.** required
+
+    **What changed.** The conformance suite's `authz-mutations` check exempted any `src/app/api/assistant/route.ts` whose
+    handler called `llm.complete`, `llm.stream` or `llm.runToolLoop`, so an assistant route that read the team's rows (as
+    tools, or in its prompt) passed with no `authorize(...)`, and a signed-in person with no standing in the team (the
+    role `none`) could read them through it. The exemption is gone: such a route is judged as any route is.
+
+    **To adopt.** If your app has `src/app/api/assistant/route.ts`, make each handler authorize the read before it reads,
+    as any org-scoped read does:
+
+    ```ts
+    const user = await auth.requireUser()
+    authorize(user, orgId, 'read', { type: 'Item', orgId })
+    ```
+
+    with the subject its tools or prompt read. Run the conformance suite to see whether a handler there still fails.
+
+- f011b4b: ### A Clerk membership with no known role, or no membership at all, now has no standing
+
+    **Kind.** operator
+
+    **Action.** required
+
+    **What changed.** The real auth adapter used to read a Clerk membership whose `publicMetadata.role` is missing or names
+    no SSSB role (`Restricted`, `viewer`, a role your app has since dropped) as `guest`, which has standing and may create
+    Jobs. It now reads it as `none`, to which SSSB's rules grant nothing org-scoped, in the session, the org switcher, the
+    member list, pending invitations and `getMember` (the standing behind a credential other than a session) alike. A
+    signed-in account with no membership at all is `none` too (it was `guest`), with `orgSlug` `''` as before. The ability
+    layer no longer reads an empty org id as an org: `sameOrg`, for SSSB's rules and for the ones your app registers, is
+    false when the actor's active org or the subject's org is `''`, so `canInActiveOrg` and an `authorize` anchored to an
+    empty `orgSlug` refuse. Your app's rules are shown such a person, and your machine rules a machine bound to `''`, as
+    active in no org, as they already were for `none`.
+    The scheduled digest is no longer addressed to a member without standing. The fake auth adapter now signs in a person
+    with no membership the same way (the role `none` in org `''`) instead of throwing.
+
+    **To adopt.** Before you deploy this release, check that every membership in your Clerk instance carries one of SSSB's
+    roles (`admin`, `staff`, `member`, `guest`, `restricted`) in the membership's `publicMetadata.role`, not the user's.
+    Every admin's is set by hand, since SSSB never grants `admin`, and a member added through Clerk's dashboard or UI has
+    none: any such member loses access to their team until you set it. SSSB's invitations write the invited role on the
+    invitation, and Clerk is expected to carry it to the membership; after deploying, check your team's member list shows
+    the roles you expect. A rule of your own that grants from your own data (on `actor.userId`) still grants such a person.
+
+- c154c3b: ### A CodeBuild build reports its job's end with a token for that job alone
+
+    **Kind.** operator
+
+    **Action.** required
+
+    **What changed.** The CodeBuild runner no longer relies on the build holding `WEBHOOK_SECRET`. It hands each build a
+    `JOB_COMPLETION_TOKEN` environment override, a token good for that build's own job alone (each retry attempt is a job
+    of its own, with a token of its own), and the job-completion webhook now accepts only such a token, for a body naming
+    that job: `withWebhookSecret(handler, { jobCompletion: true })` from `@sssb/kit/service-auth/webhook` checks both, and
+    answers anything else with the opaque 401 before the handler runs. Before, any holder of the shared secret could complete or fail any job in any tenant,
+    and the same secret fired the cron route. `WEBHOOK_SECRET` stays a required server variable (the cron route takes it,
+    and the tokens are derived from it), and the webhook refuses it. In simulated mode, `listPendingBuilds`
+    (`@sssb/kit/adapters/fake/jobs`) gives each pending build a `completionToken`, and `jobCompletionToken` mints one.
+
+    **To adopt.** Only an app whose `params.ports.jobs` is `codebuild`. In the build project's final step, send
+    `x-sssb-webhook-secret: $JOB_COMPLETION_TOKEN` instead of `$WEBHOOK_SECRET`, then remove `WEBHOOK_SECRET` from the
+    project's environment. Guard the app's job-completion route (`POST /api/webhooks/jobs`) with
+    `export const POST = withWebhookSecret(handler, { jobCompletion: true })` in place of its shared-secret guard (an app
+    that mapped port errors in a guard of its own maps them inside `handler`); SSSB's showcase route
+    `apps/showcase/src/app/api/webhooks/jobs/route.ts` is the reference. Deploy both together: a build started by the
+    previous release has no token, so its completion is refused and the runner's sweep fails its job as lost. A Simulator
+    builder of your own that posted the shared secret sends each pending build's `completionToken` instead.
+
+    **Now deletable.** A build project environment variable or Secrets Manager reference that hands the build the
+    deployment's `WEBHOOK_SECRET`.
+
 ## 0.11.0
 
 ### Minor Changes
