@@ -495,6 +495,49 @@ describe('deleting an account', () => {
         }
     })
 
+    test('finishes the deletion, the factor included, on a later run when an earlier one stopped after the tombstone', async () => {
+        vi.stubEnv('AUTH_ACCOUNT_ERASURE', 'delete')
+        try {
+            const id = await enrolledNewcomer('stopped-newcomer@example.test')
+            const { existsSync, readFileSync, writeFileSync } = await import('node:fs')
+            const { dataDir } = await import('./data-dir')
+            const { fakeAuth } = await import('./auth')
+            const { readSecondFactorStore } = await import('./second-factor-store')
+            // What the first run left: the account tombstoned, its second factor not yet forgotten.
+            const overlayFile = `${dataDir('auth')}/erasure.json`
+            const overlay = existsSync(overlayFile)
+                ? (JSON.parse(readFileSync(overlayFile, 'utf8')) as { deleted: string[]; leftOrgs: object })
+                : { deleted: [], leftOrgs: {} }
+            writeFileSync(overlayFile, JSON.stringify({ ...overlay, deleted: [...overlay.deleted, id] }))
+            expect(Object.hasOwn(readSecondFactorStore(), id)).toBe(true)
+
+            expect(await fakeAuth.deleteAccount('harbor', id, ['depot'])).toBe('absent')
+            expect(Object.hasOwn(readSecondFactorStore(), id)).toBe(false)
+            // The rest of what the deletion removes is finished too: the invitee's own record.
+            const people = JSON.parse(readFileSync(`${dataDir('auth')}/people.json`, 'utf8')) as { id: string }[]
+            expect(people.some((person) => person.id === id)).toBe(false)
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
+    test('leaves the factor of an id that is absent without ever having been deleted', async () => {
+        vi.stubEnv('AUTH_ACCOUNT_ERASURE', 'delete')
+        try {
+            const { readFileSync, writeFileSync, existsSync } = await import('node:fs')
+            const { dataDir } = await import('./data-dir')
+            const { fakeAuth } = await import('./auth')
+            const { readSecondFactorStore } = await import('./second-factor-store')
+            const file = `${dataDir('auth')}/second-factor.json`
+            const store = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>) : {}
+            writeFileSync(file, JSON.stringify({ ...store, 'not-an-account': { secret: 'JBSWY3DPEHPK3PXP' } }))
+            expect(await fakeAuth.deleteAccount('harbor', 'not-an-account', ['depot'])).toBe('absent')
+            expect(Object.hasOwn(readSecondFactorStore(), 'not-an-account')).toBe(true)
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
     test('leaves the second factor with an account the erasure keeps', async () => {
         vi.stubEnv('AUTH_ACCOUNT_ERASURE', 'keep')
         try {

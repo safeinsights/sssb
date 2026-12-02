@@ -11181,3 +11181,17 @@ them. The calls the resolution made, with what was rejected:
 - **Records kept in date order.** ADR-0003's two addenda (2026-12-01, the port's account methods; 2026-12-02, enrolment)
   and the cutover rows (0.15.0's three new rows, this line's `auth-dev` clause) are both kept; the decision log is
   additions only against both parents.
+
+## Second factors and snapshots: three follow-ups to the merge (2026-12-02, `fix/second-factor-snapshot-notes`)
+
+The Fable reviewer's notes on the v0.15.0 merge, closed here:
+
+- **An erasure stopped after its tombstone finishes on the next run, the factor included.** The merge's entry accepted that a run which stopped between the fake's tombstone and `forgetSecondFactor` left the entry for good, since a retry finds the account absent; the same was true of the rest of what the deletion removes (an invitee's record, the profile edits, the Simulator's state of the person). The port's `fakeAuth.deleteAccount` now runs that whole idempotent tail (`forgetDeletedAccount`) whenever the answer is `absent` and the erasure overlay lists the id as deleted; an id that is absent for any other reason (another tenant's, or none) is left alone. A store file that is not a map now makes every retry throw until it is mended, where a retry used to answer `absent` and move on: that fails closed, as the first attempt did, and supersedes the merge entry's "accepted". The tombstone
+  still comes first, so no sign-in falls between. Rejected: forgetting the factor before the tombstone, which opens that
+  window.
+- **What a restore means is said where snapshots are described** (`docs/development-approach.md`): the fake provider's
+  state, second factors included, is not in a snapshot, so a restore leaves enrolments, spent codes and lockouts as they
+  are and only a world reset clears them. The erasure changeset says it as a fact rather than a change, since no
+  release saved them.
+- **Filed, not fixed here:** a restore puts an erased person's provider data (their name, and an invitee's record) back
+  on disk, from 0.15.0 (safeinsights/sssb#427).
