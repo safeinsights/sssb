@@ -3,6 +3,7 @@
 import { Button, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { useEffect, useEffectEvent, useId, useRef, useState, type SubmitEvent } from 'react'
+import { normalizeBackupCode } from '../../core/second-factor'
 
 /** A second factor the step can take a code for, in this app's words, never the identity provider's. */
 export type SecondFactorKind = 'authenticator' | 'phone' | 'email' | 'backup'
@@ -149,8 +150,10 @@ export function SecondFactorStep({
 
     async function verify(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault()
-        // Authenticator apps and text messages print a code in groups; the provider wants its characters alone.
-        const typed = kind === 'backup' ? code.trim() : code.replace(/\s/g, '')
+        // Authenticator apps and text messages print a code in groups; the provider wants its characters alone. A backup
+        // code is normalised as the security screen's proof step does (`normalizeBackupCode`: lower case, no spaces or
+        // hyphens), so one typed or pasted as the backup-codes panel shows it (`xxxxx-xxxxx`) reaches the provider bare.
+        const typed = kind === 'backup' ? normalizeBackupCode(code) : code.replace(/\s/g, '')
         if (busy !== null || typed === '') return
         setError(null)
         setBusy('verifying')
