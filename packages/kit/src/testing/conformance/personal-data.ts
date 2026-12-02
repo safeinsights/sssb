@@ -382,6 +382,10 @@ function seedAuth(people: readonly SeedPerson[]) {
             const person = live(tenantSlug).find((p) => p.id === userId)
             return person ? person.memberships.filter((m) => orgSlugs.includes(m.orgSlug)).length : 0
         },
+        async memberOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]) {
+            const person = live(tenantSlug).find((p) => p.id === userId)
+            return person ? orgSlugs.filter((slug) => person.memberships.some((m) => m.orgSlug === slug)) : []
+        },
         async deleteAccount(tenantSlug: string, userId: string) {
             if (!live(tenantSlug).some((p) => p.id === userId)) return 'absent' as const
             deleted.add(userId)

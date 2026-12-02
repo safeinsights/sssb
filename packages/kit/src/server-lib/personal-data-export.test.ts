@@ -10,7 +10,7 @@ import { migrations } from '../db/migrations'
 import { getPersonalDataRequest, newErasureToken, openPersonalDataRequest } from '../db/personal-data'
 import { runDuePersonalDataRequests } from '../db/personal-data-drain'
 import type { DB } from '../db/schema'
-import type { Account, Membership } from '../ports/auth'
+import type { Account, AuthPort, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import type { EmailMessage } from '../ports/email'
 import { ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
@@ -182,6 +182,8 @@ function recordingAuth() {
                 const email = lookup.email.toLowerCase()
                 return [...accounts.values()].find((account) => account.emails.includes(email)) ?? null
             },
+            // In no team, unless a test says otherwise.
+            memberOrgs: (async () => []) as AuthPort['memberOrgs'],
             revokeInvites: async () => 0,
             removeFromOrgs: async () => 0,
             deleteAccount: async () => 'deleted' as const,
@@ -1476,6 +1478,8 @@ describe("an export's copies are confirmed gone before its row forgets the perso
 
         // The erasure's first pass stops at step 3 (the provider is down), so its step 5 has not forgotten anyone yet.
         let providerDown = true
+        // A member of every team, so step 3 asks the provider to remove them.
+        auth.auth.memberOrgs = async (_tenantSlug, _userId, orgSlugs) => [...orgSlugs]
         auth.auth.removeFromOrgs = async () => {
             if (providerDown) throw new Error('provider down')
             return 0

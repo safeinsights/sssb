@@ -1,5 +1,6 @@
 ---
 '@sssb/kit': minor
+'@sssb/tools': minor
 ---
 
 ### A copy of a person's data
@@ -8,12 +9,12 @@
 
 **Action.** required
 
-**What changed.** A person can now be given a copy of their data. `requestExport` and `downloadExport` join
+**What changed.** A person can be given a copy of their data. `requestExport` and `downloadExport` join
 `@sssb/kit/server-lib/personal-data`; the scheduled tick builds the copy (a zip of JSON sections, the app hook's files
 and a README), stores it, tells the person by a new notification, `personal-data.export-ready`, and deletes it after
 seven days. A copy is made only where the app uses storage: under storage `none`, `requestExport` refuses and
-`sssb doctor` reports that export is unavailable. Every entry in an app's personal-data inventory must now say what it
-exports: `export` no longer accepts `null`. The conformance suite's `personal-data` check also builds each seed person's
+`sssb doctor` (`@sssb/tools`) reports that export is unavailable. Every entry in an app's personal-data inventory says
+what it exports: `export` is required, with no `null`. The conformance suite's `personal-data` check builds each seed person's
 copy and fails one that misses a row that names them, holds a row that does not, or holds another seed person's id or
 address outside the rows that name them. A new ability action, `download`, admits only the person whose copy it is,
 never an operator.

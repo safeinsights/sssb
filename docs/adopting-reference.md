@@ -476,7 +476,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 160 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 120 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 121 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -871,7 +871,9 @@ first value, which is what real mode required before the switches existed.
   response, fails there (recorded as a `deferred_work_failed` analytics event and a `SSSB deferred work … failed` log line) instead of sending.
 - **`storage: 'none'` needs no S3 bucket.** Real mode then requires neither `STORAGE_BUCKET` nor, unless the Data API
   transport or the CodeBuild runner needs it, `AWS_REGION`, and `SssbApp` builds no storage bucket and grants the server
-  no S3 access. SSSB itself stores nothing; your app's uploads, attachments and job artifacts do, and each call
+  no S3 access. SSSB itself stores nothing but what personal data needs: with storage `none` there is no copy of a
+  person's data for them (export is unavailable) and no erasure log, so a database restore brings erased people back
+  for good. Your app's uploads, attachments and job artifacts store the rest, and each call
   through the absent port throws, a job handler's too (on `jobs: 'in-process'` the job is recorded `failed` with that
   message). Switching
   a deployed stack from `s3` to `none` takes the bucket out of the stack: a `production: true` deployment retains it,

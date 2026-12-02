@@ -160,16 +160,25 @@ function reaches(action, service) {
  * @returns {Statement[]}
  */
 function grantsOf(all, service) {
-    return Object.values(all)
-        .flatMap(policyDocuments)
-        .flatMap(
-            (document) =>
-                /** @type {Statement[]} */ (
-                    /** @type {{ Statement?: unknown[] } | undefined} */ (document)?.Statement ?? []
-                ),
+    return placedGrantsOf(all, service).map(({ statement }) => statement)
+}
+
+/**
+ * `grantsOf`, with the logical id of the resource each statement sits in.
+ * @param {Resources} all
+ * @param {string} service
+ * @returns {{ holder: string, statement: Statement }[]}
+ */
+function placedGrantsOf(all, service) {
+    return Object.entries(all)
+        .flatMap(([holder, resource]) => policyDocuments(resource).map((document) => ({ holder, document })))
+        .flatMap(({ holder, document }) =>
+            /** @type {Statement[]} */ (
+                /** @type {{ Statement?: unknown[] } | undefined} */ (document)?.Statement ?? []
+            ).map((statement) => ({ holder, statement })),
         )
-        .filter((s) => s.Effect !== 'Deny')
-        .filter((s) => {
+        .filter(({ statement: s }) => s.Effect !== 'Deny')
+        .filter(({ statement: s }) => {
             if (s.NotAction !== undefined) return true
             const actions = Array.isArray(s.Action) ? s.Action : [s.Action]
             return actions.some((action) => typeof action === 'string' && reaches(action, service))
@@ -238,11 +247,22 @@ function functionRoles(all) {
     return new Set(
         Object.values(all)
             .filter((r) => r.Type === 'AWS::Lambda::Function')
-            .map((r) => /** @type {{ 'Fn::GetAtt'?: unknown[] } | undefined} */ (r.Properties?.Role)?.['Fn::GetAtt'])
-            .filter((att) => Array.isArray(att) && att[1] === 'Arn' && typeof att[0] === 'string')
-            .map((att) => /** @type {string} */ (/** @type {unknown[]} */ (att)[0]))
-            .filter((id) => all[id]?.Type === 'AWS::IAM::Role'),
+            .map((r) => roleOf(all, r))
+            .filter((id) => id !== undefined),
     )
+}
+
+/**
+ * The role a Lambda function runs as, by logical id, when it is exactly `{ Fn::GetAtt: [<role>, Arn] }` and that is an
+ * `AWS::IAM::Role` of the stack.
+ * @param {Resources} all
+ * @param {Resource} fn
+ * @returns {string | undefined}
+ */
+function roleOf(all, fn) {
+    const att = /** @type {{ 'Fn::GetAtt'?: unknown[] } | undefined} */ (fn.Properties?.Role)?.['Fn::GetAtt']
+    if (!Array.isArray(att) || att.length !== 2 || att[1] !== 'Arn' || typeof att[0] !== 'string') return undefined
+    return all[att[0]]?.Type === 'AWS::IAM::Role' ? att[0] : undefined
 }
 
 /**
@@ -330,42 +350,92 @@ function clusterOf(all) {
 const ERASURE_LOG_KEY_READ = ['secretsmanager:GetSecretValue', 'secretsmanager:DescribeSecret']
 
 /**
- * The erasure log's key (@sssb/kit's `adapters/real/erasure-log-key.ts`, ADR-0016 decision 7), by logical id: each
- * `AWS::SecretsManager::Secret` a Lambda function's `ERASURE_LOG_KEY_SECRET_ARN` names, as exactly `{ Ref: <id> }`,
- * which `SssbApp` creates and gives the server. Empty where no function names one (an app with storage `none`). The
- * owner's decision of 2026-12-01 (docs/decision-log.md in SSSB's repository): read on this secret is the one Secrets
- * Manager grant allowed beside the cluster's own.
+ * The server function, as `SssbApp` builds it under its `Default` id: the ONE Lambda function whose logical id starts
+ * with `Server` (CDK's provider functions aside, as `lambdaFunction` finds it), with the role it runs as, when that role
+ * is an `AWS::IAM::Role` of the stack that no other function runs as. Undefined otherwise (none, two, a role shared or
+ * not the stack's): then nothing is the erasure log's key, and a grant on it fails.
  * @param {Resources} all
- * @returns {string[]}
+ * @returns {{ fn: Resource, roleId: string } | undefined}
  */
-function erasureLogKeyIds(all) {
-    /** @type {Set<string>} */
-    const named = new Set()
-    for (const r of Object.values(all)) {
-        if (r.Type !== 'AWS::Lambda::Function') continue
-        const env = /** @type {{ Variables?: Record<string, unknown> } | undefined} */ (r.Properties?.Environment)
-        const value = env?.Variables?.['ERASURE_LOG_KEY_SECRET_ARN']
-        if (value === null || typeof value !== 'object' || Object.keys(value).length !== 1) continue
-        const id = /** @type {{ Ref?: unknown }} */ (value).Ref
-        if (typeof id === 'string' && all[id]?.Type === 'AWS::SecretsManager::Secret') named.add(id)
+function serverOf(all) {
+    const functions = Object.entries(all).filter(([, r]) => r.Type === 'AWS::Lambda::Function')
+    const servers = functions.filter(([id]) => id.startsWith('Server') && !id.includes('Provider'))
+    if (servers.length !== 1) return undefined
+    const [serverId, fn] = /** @type {[string, Resource]} */ (servers[0])
+    const roleId = roleOf(all, fn)
+    if (roleId === undefined) return undefined
+    if (functions.some(([id, r]) => id !== serverId && roleOf(all, r) === roleId)) return undefined
+    return { fn, roleId }
+}
+
+/**
+ * The erasure log's key (@sssb/kit's `adapters/real/erasure-log-key.ts`, ADR-0016 decision 7), and the role that may
+ * read it: the `AWS::SecretsManager::Secret` the SERVER function's `ERASURE_LOG_KEY_SECRET_ARN` names, as exactly
+ * `{ Ref: <id> }`, which the stack generates (`GenerateSecretString`, and no `SecretString`: a value supplied from
+ * elsewhere is a key someone outside the stack has had), and the server's role (`serverOf`). Undefined where there is
+ * none (an app with storage `none`), or any of that does not hold. Another function's variable names no key. The
+ * owner's decision of 2026-12-01 (docs/decision-log.md in SSSB's repository): the server's read on this secret is the one
+ * Secrets Manager grant allowed beside the cluster's own.
+ * @param {Resources} all
+ * @returns {{ keyId: string, roleId: string } | undefined}
+ */
+function erasureLogKeyOf(all) {
+    const server = serverOf(all)
+    if (server === undefined) return undefined
+    const env = /** @type {{ Variables?: Record<string, unknown> } | undefined} */ (server.fn.Properties?.Environment)
+    const value = env?.Variables?.['ERASURE_LOG_KEY_SECRET_ARN']
+    if (value === null || typeof value !== 'object' || Object.keys(value).length !== 1) return undefined
+    const keyId = /** @type {{ Ref?: unknown }} */ (value).Ref
+    if (typeof keyId !== 'string') return undefined
+    const secret = all[keyId]
+    if (secret?.Type !== 'AWS::SecretsManager::Secret') return undefined
+    const generate = secret.Properties?.GenerateSecretString
+    if (generate === null || typeof generate !== 'object' || 'SecretString' in (secret.Properties ?? {})) {
+        return undefined
     }
-    return [...named]
+    return { keyId, roleId: server.roleId }
+}
+
+/**
+ * Whether the resource `holder` grants to the server's role `roleId` and to nothing else: an `AWS::IAM::Policy` whose
+ * `Roles` is exactly that role and that names no user or group (as CDK's `grantRead` writes one), or that role's own
+ * inline policies. Anything else (a managed policy, which a principal may also attach by ARN, a `RolePolicy`, a user's
+ * or a group's) fails closed.
+ * @param {Resources} all
+ * @param {string} holder
+ * @param {string} roleId
+ */
+function grantsServerAlone(all, holder, roleId) {
+    if (holder === roleId) return true
+    const resource = all[holder]
+    if (resource?.Type !== 'AWS::IAM::Policy') return false
+    const props = resource.Properties ?? {}
+    const none = (/** @type {unknown} */ list) => list === undefined || (Array.isArray(list) && list.length === 0)
+    return (
+        JSON.stringify(props['Roles']) === JSON.stringify([{ Ref: roleId }]) &&
+        none(props['Users']) &&
+        none(props['Groups'])
+    )
 }
 
 /**
  * Whether a statement grants only what the deployment may: every resource it names is the cluster's secret or the
  * erasure log's key, by name and never a wildcard (`namesOnly`), and one that names the key holds read actions alone
- * (no `NotAction`, no wildcard action, nothing that writes, rotates or deletes it).
- * @param {Statement} statement
+ * (no `NotAction`, no wildcard action, nothing that writes, rotates or deletes it) and sits where it grants the server's
+ * role alone (`grantsServerAlone`).
+ * @param {Resources} all
+ * @param {{ holder: string, statement: Statement }} grant
  * @param {string[]} secretIds
- * @param {string[]} keyIds
+ * @param {{ keyId: string, roleId: string } | undefined} key
  * @returns {boolean}
  */
-function grantsOnlyOwnSecrets(statement, secretIds, keyIds) {
+function grantsOnlyOwnSecrets(all, { holder, statement }, secretIds, key) {
+    const keyIds = key === undefined ? [] : [key.keyId]
     if (!namesOnly(statement, [...secretIds, ...keyIds])) return false
     const granted = Array.isArray(statement.Resource) ? statement.Resource : [statement.Resource ?? '*']
     const namesKey = granted.some((resource) => keyIds.some((id) => JSON.stringify(resource).includes(`"Ref":"${id}"`)))
-    if (!namesKey) return true
+    if (!namesKey || key === undefined) return true
+    if (!grantsServerAlone(all, holder, key.roleId)) return false
     if (statement.NotAction !== undefined) return false
     const actions = Array.isArray(statement.Action) ? statement.Action : [statement.Action]
     return actions.every((action) => typeof action === 'string' && ERASURE_LOG_KEY_READ.includes(action))
@@ -376,15 +446,16 @@ export function secretGrantProblems(resources) {
     const [clusterId] = clusterOf(resources)
     /** @type {string[]} */
     const problems = []
-    // The database secret is read by name, on every shape, and beside it only the erasure log's key, read only: never a
-    // wildcard, never another secret.
+    // The database secret is read by name, on every shape, and beside it only the erasure log's key, read only and by
+    // the server alone: never a wildcard, never another secret.
     const secretIds = databaseSecretIds(resources, clusterId)
-    const keyIds = erasureLogKeyIds(resources)
-    const secretGrants = grantsOf(resources, 'secretsmanager')
+    const key = erasureLogKeyOf(resources)
+    const keyIds = key === undefined ? [] : [key.keyId]
+    const secretGrants = placedGrantsOf(resources, 'secretsmanager')
     if (!(
         secretIds.length > 0 &&
         secretGrants.length > 0 &&
-        secretGrants.every((s) => grantsOnlyOwnSecrets(s, secretIds, keyIds))
+        secretGrants.every((grant) => grantsOnlyOwnSecrets(resources, grant, secretIds, key))
     )) {
         problems.push(
             'every Secrets Manager grant names the cluster’s own secret, or reads the erasure log’s key, alone',

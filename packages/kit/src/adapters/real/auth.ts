@@ -263,10 +263,12 @@ export const clerkAccounts: ProviderAccounts = {
         return users.map(accountRecord)
     },
 
-    async revokeInvites(email, orgSlugs) {
+    async revokeInvites(emails, orgSlugs) {
         const client = await guardedClient()
         let revoked = 0
         for (const slug of orgSlugs) {
+            // Each org's id and its invitations are read once for every address of the call: the erasure's run asks for
+            // all of a person's addresses in one call per org (safeinsights/sssb#101).
             const organizationId = await organizationIdOrNull(slug)
             if (!organizationId) continue
             // Every page: an org with more pending invitations than one page holds would otherwise be revoked in part,
@@ -275,7 +277,7 @@ export const clerkAccounts: ProviderAccounts = {
                 client.organizations.getOrganizationInvitationList({ organizationId, status: ['pending'], ...page }),
             )
             for (const invitation of pending) {
-                if (invitation.emailAddress.toLowerCase() !== email) continue
+                if (!emails.includes(invitation.emailAddress.toLowerCase())) continue
                 try {
                     await client.organizations.revokeOrganizationInvitation({
                         organizationId,
@@ -570,6 +572,7 @@ export const realAuth: AuthPort = {
     revokeInvites: (email, orgSlugs) => clerkAccountMethods().revokeInvites(email, orgSlugs),
     removeFromOrgs: (tenantSlug, userId, orgSlugs) =>
         clerkAccountMethods().removeFromOrgs(tenantSlug, userId, orgSlugs),
+    memberOrgs: (tenantSlug, userId, orgSlugs) => clerkAccountMethods().memberOrgs(tenantSlug, userId, orgSlugs),
     deleteAccount: (tenantSlug, userId, orgSlugs) => clerkAccountMethods().deleteAccount(tenantSlug, userId, orgSlugs),
 }
 

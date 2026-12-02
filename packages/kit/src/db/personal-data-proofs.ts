@@ -603,6 +603,29 @@ async function proveErasePerson(context: RlsProofContext) {
         { ...input, emails: [person.email, person.second] },
         person.id,
     )
+    // The notices of THIS erasure's hold, sent to the people `notifyDuringHold` names: deleted, since the request's id
+    // in each would join the unlinked token that replaces the address to the request's pseudonym (safeinsights/sssb#101,
+    // A-1). A notice of another request is someone else's row naming them, and only has the address replaced: an
+    // earlier, cancelled erasure of the person's, and another person's. The same request id in the other tenant is
+    // not this request.
+    const heldNotice = async (tenantId: string, orgId: string, requestId: string, email: string) => {
+        const [row] = await db
+            .insertInto('notifications')
+            .values({
+                tenant_id: tenantId,
+                org_id: orgId,
+                recipient_user_id: other.id,
+                kind: 'personal-data.erasure-held',
+                payload: jsonb({ requestId, email, holdUntil: '2026-12-08' }),
+            })
+            .returning('id')
+            .execute()
+        return row!.id
+    }
+    const heldThis = await heldNotice(alphaTenantId, alphaOrgId, running, person.email.toLowerCase())
+    const heldEarlier = await heldNotice(alphaTenantId, alphaOrgId, alpha.cancelledErase, person.second)
+    await heldNotice(alphaTenantId, alphaOrgId, randomUUID(), other.email)
+    await heldNotice(demoTenantId, demoOrgId, running, person.email.toLowerCase())
 
     const alphaBefore = await snapshot(alphaTenantId)
     const demoBefore = await snapshot(demoTenantId)
@@ -624,7 +647,7 @@ async function proveErasePerson(context: RlsProofContext) {
     const counts = await erasePersonRows(dbPort, alphaTenantId, input)
     expect(JSON.stringify(counts)).toBe(
         JSON.stringify({
-            notifications: 1,
+            notifications: 2,
             notification_prefs: 1,
             agreement_acceptances: 3,
             audit_events: 6,
@@ -633,7 +656,7 @@ async function proveErasePerson(context: RlsProofContext) {
             webhook_endpoints: 1,
             webhook_deliveries: 1,
             inbound_emails: 3,
-            notifications_redacted: 1,
+            notifications_redacted: 2,
             personal_data_requests: 4,
         }),
     )
@@ -749,8 +772,20 @@ async function proveErasePerson(context: RlsProofContext) {
         }),
     )
 
+    // the notices of this erasure's hold: gone; a notice of an earlier erasure of theirs: the address unlinked
+    const heldLeft = await db.selectFrom('notifications').select('id').where('id', '=', heldThis).execute()
+    expect(`the hold's own notice deleted: ${heldLeft.length === 0}`).toBe("the hold's own notice deleted: true")
+    const earlier = await one(
+        db.selectFrom('notifications').selectAll().where('id', '=', heldEarlier).executeTakeFirst(),
+    )
+    expect(JSON.stringify(earlier.payload)).toBe(
+        JSON.stringify({ email: unlinked, holdUntil: '2026-12-08', requestId: alpha.cancelledErase }),
+    )
+
     // Nothing else in the tenant changed: every row not named above is as it was, the other person's above all.
     const changed = new Set([
+        `notifications:${heldThis}`,
+        `notifications:${heldEarlier}`,
         `notifications:${alpha.own}`,
         `agreement_acceptances:${alpha.witnessed}`,
         `audit_events:${alpha.actorByAddress}`,

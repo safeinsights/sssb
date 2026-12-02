@@ -62,6 +62,7 @@ const auth = {
         if ('id' in lookup) return accounts.get(lookup.id) ?? null
         return [...accounts.values()].find((a) => a.emails.includes(lookup.email.toLowerCase())) ?? null
     },
+    memberOrgs: async () => [],
     revokeInvites: async () => 0,
     removeFromOrgs: async () => 0,
     deleteAccount: async () => 'absent' as const,

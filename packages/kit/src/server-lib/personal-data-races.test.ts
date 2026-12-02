@@ -90,6 +90,7 @@ function world() {
             slug === 'harbor' && ('id' in lookup ? lookup.id === id : lookup.email === emails[0])
                 ? { id, name: 'P', emails }
                 : null,
+        memberOrgs: async (_slug, _userId, orgSlugs) => orgSlugs.filter((slug) => slug === 'depot'),
         revokeInvites: async () => 0,
         removeFromOrgs: async () => 1,
         deleteAccount: async () => 'deleted',

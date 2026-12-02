@@ -21,10 +21,19 @@ const h = vi.hoisted(() => ({
     requestErasure: vi.fn(),
     cancelRequest: vi.fn(),
     downloadExport: vi.fn(),
+    tenantOrgs: vi.fn(),
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({
     auth: { requireUser: h.requireUser },
-    db: {},
+    // `tenantOrgs` reads the tenant's orgs through `withTenant` and a query builder: answered here from `h.tenantOrgs`.
+    db: {
+        withTenant: (_tenantId: string, run: (trx: unknown) => unknown) => {
+            const query: Record<string, unknown> = {}
+            for (const step of ['selectFrom', 'select', 'where', 'orderBy']) query[step] = () => query
+            query.execute = () => h.tenantOrgs()
+            return run(query)
+        },
+    },
     storageInUse: null,
     erasureLog: null,
     isSimulated: false,
@@ -98,6 +107,10 @@ beforeEach(() => {
     h.requestErasure.mockResolvedValue({ request: { id: ID, state: 'held' }, created: true })
     h.cancelRequest.mockResolvedValue({ id: ID, state: 'cancelled' })
     h.downloadExport.mockResolvedValue({ url: 'https://files.example.test/copy.zip?sig=x' })
+    h.tenantOrgs.mockResolvedValue([
+        { id: 'org-frontline', slug: 'frontline' },
+        { id: 'org-ops', slug: 'ops' },
+    ])
 })
 
 describe('GET /api/personal-data (the signed-in person’s own view)', () => {
@@ -128,6 +141,37 @@ describe('GET /api/personal-data (the signed-in person’s own view)', () => {
         expect((await getView(get('/api/personal-data'))).status).toBe(401)
         h.requireUser.mockResolvedValue(user())
         h.orgIdForSlug.mockResolvedValue(null)
+        expect((await getView(get('/api/personal-data'))).status).toBe(404)
+    })
+})
+
+describe('a person with no membership (no active org) uses self-service', () => {
+    const NO_ORG = () => h.requireUser.mockResolvedValue(user({ role: 'none', restricted: true, orgSlug: '' }))
+
+    test('reads their own view, and asks to be erased, recorded in the staff org', async () => {
+        NO_ORG()
+        expect((await getView(get('/api/personal-data'))).status).toBe(200)
+        const response = await postErase(post('/api/personal-data/erase', { confirm: 'dana.okoye@example.test' }))
+        expect(response.status).toBe(200)
+        expect(h.requestErasure).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ by: 'self', subjectUserId: 'user-ada', orgId: 'org-ops' }),
+        )
+    })
+
+    test('falls back to the tenant’s first org when it has no staff org', async () => {
+        NO_ORG()
+        h.tenantOrgs.mockResolvedValue([{ id: 'org-frontline', slug: 'frontline' }])
+        expect((await postExport(post('/api/personal-data/export'))).status).toBe(200)
+        expect(h.requestExport).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ orgId: 'org-frontline' }),
+        )
+    })
+
+    test('404 when the tenant has no org at all', async () => {
+        NO_ORG()
+        h.tenantOrgs.mockResolvedValue([])
         expect((await getView(get('/api/personal-data'))).status).toBe(404)
     })
 })

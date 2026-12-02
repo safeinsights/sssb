@@ -2,6 +2,7 @@ import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
 import type { PersonalDataPersonFound } from '@sssb/kit/core/personal-data-view'
 import { listPersonalDataRequestsOfPerson, OPEN_PERSONAL_DATA_REQUEST_STATES } from '@sssb/kit/db/personal-data'
+import { AmbiguousAccountError } from '@sssb/kit/ports/errors'
 import { personalDataDeps, sessionScope } from '@sssb/kit/server-lib/personal-data-routes'
 import { readJsonObject, withPortErrors } from '../../respond'
 
@@ -26,13 +27,7 @@ export async function POST(request: Request): Promise<Response> {
         } catch (error) {
             // Two accounts of the tenant hold the address, which the port refuses to choose between: the operator finds
             // the person by id instead. Any other failure (the provider down, the database waking) keeps its own answer.
-            if (!(
-                error instanceof Error &&
-                error.constructor === Error &&
-                /more than one account/.test(error.message)
-            )) {
-                throw error
-            }
+            if (!(error instanceof AmbiguousAccountError)) throw error
             return Response.json({ error: 'ambiguous' }, { status: 409 })
         }
         if (!account) return Response.json({ error: 'not found' }, { status: 404 })

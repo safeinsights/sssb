@@ -51,13 +51,19 @@ context it is handed: `db` (inside `db.withTenant(subject.tenantId, …)`), `sto
 An `erase` hook is **idempotent** (every run calls it again), writes only inside the tenant, and answers `pending` while
 its part is unfinished: the request keeps its place and is resumed after a backoff. Never throw to say "not yet".
 
+`apps/<app>/src/app-config/personal-data.ts` is bundled into client code too: `@sssb/kit/core/abilities` reads its policy, and the
+static demo imports it. So the module imports types only, and a hook loads anything with a runtime (an outside tool's
+client, a vendor SDK) with `await import()` inside the hook, as the `crm` client below:
+
 ```ts
 erase: async (context) => {
     // Storage the person owns: list a prefix, then delete (the port deletes keys, never a prefix).
     const keys = await context.storage?.list(`uploads/${context.subject.tenantId}/${context.subject.userId}/`)
     if (keys?.length) await context.storage?.delete(keys)
 
-    // An outside tool, asked by the address (its own erasure is idempotent, and answers whether it is done).
+    // An outside tool, asked by the address (its own erasure is idempotent, and answers whether it is done). Loaded
+    // here, never at the top of the module, which the browser bundles too.
+    const { crm } = await import('@/adapters/real/crm')
     for (const email of context.subject.emails) {
         if ((await crm.forget(email)) === 'pending') return 'pending'
     }
@@ -78,3 +84,6 @@ and the hook answers `pending` until the teardown has finished (`docs/recipes/wo
   erasure log, and a point-in-time restore on staging followed by a tick, which erases again whoever the restore brought
   back.
 - Say in the privacy notice how long database backups are kept: erased data stays in them until they age out.
+- Under `accountErasure: 'keep'`, erasing a person again after they have come back (the provider kept their account) is
+  a new erasure: it holds and notifies again, by design, since what they wrote since is erasable too
+  (safeinsights/sssb#396).

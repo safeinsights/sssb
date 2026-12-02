@@ -169,6 +169,44 @@ describe('simulator-admin snapshots', () => {
         expect(await devErasureLogKey()).toBe(key)
     })
 
+    test("a restore keeps the fake provider's erasure overlay, as a database restore leaves the provider; a reset wipes it", async () => {
+        const { dataDir } = await import('./data-dir')
+        const { resetWorld, restoreSnapshot, saveSnapshot } = await import('./simulator-admin')
+        const { listAllPeople } = await import('./auth')
+        // A deployment's identity provider is not in a database's backup: after a restore, what an erasure did to the
+        // person's account stands, and the replay does not take the provider's half again (safeinsights/sssb#398).
+        const member = listAllPeople().find((person) => person.memberships.length > 0)!
+        const team = member.memberships[0]!.orgSlug
+        const teams = () =>
+            listAllPeople()
+                .find((person) => person.id === member.id)
+                ?.memberships.map((m) => m.orgSlug)
+        const overlay = path.join(dataDir('auth'), 'erasure.json')
+
+        await saveSnapshot('before-provider-erasure')
+        // What an erasure's `removeFromOrgs` writes to the fake provider (./auth.ts), written here as it is, so the
+        // test does not depend on the port's tenant confinement.
+        writeFileSync(overlay, JSON.stringify({ deleted: [], leftOrgs: { [member.id]: [team] } }))
+        expect(teams()).not.toContain(team)
+        await saveSnapshot('after-provider-erasure')
+        expect(existsSync(path.join(dataDir('snapshots'), 'after-provider-erasure', 'auth', 'erasure.json'))).toBe(
+            false,
+        )
+
+        await restoreSnapshot('before-provider-erasure')
+        expect(teams()).not.toContain(team)
+        const live = readFileSync(overlay, 'utf8')
+        // A snapshot that holds an overlay (saved before it was kept out of snapshots): the live one stands.
+        writeFileSync(path.join(dataDir('snapshots'), 'before-provider-erasure', 'auth', 'erasure.json'), '{}')
+        await restoreSnapshot('before-provider-erasure')
+        expect(readFileSync(overlay, 'utf8')).toBe(live)
+
+        // A reset is a new world: the provider's people come back whole.
+        await resetWorld()
+        expect(existsSync(overlay)).toBe(false)
+        expect(teams()).toContain(team)
+    })
+
     test('a wipe that failed after setting the erasure log aside puts it back before the next one', async () => {
         const { dataDir } = await import('./data-dir')
         const { restoreSnapshot, saveSnapshot } = await import('./simulator-admin')

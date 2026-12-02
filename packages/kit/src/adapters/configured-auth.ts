@@ -12,7 +12,7 @@ import type {
     Membership,
     OrgRef,
 } from '../ports/auth'
-import { AuthRequiredError, ForbiddenError } from '../ports/errors'
+import { AmbiguousAccountError, AuthRequiredError, ForbiddenError } from '../ports/errors'
 import { type AuthSettings, fixedOrgProblem } from './auth-tenancy'
 
 /** A signed-in person as the identity provider knows them: who they are, and any tenant they claim. */
@@ -55,8 +55,11 @@ export interface ProviderAccounts {
     byId(userId: string): Promise<ProviderAccountRecord | null>
     /** Every account holding `email` (already lower-cased), case-insensitively. */
     byEmail(email: string): Promise<ProviderAccountRecord[]>
-    /** Revoke every pending invitation to `email` (lower-cased) in each org, reading every page; returns the count. */
-    revokeInvites(email: string, orgSlugs: readonly string[]): Promise<number>
+    /**
+     * Revoke every pending invitation to any of `emails` (lower-cased, at least one) in each org, reading every page of
+     * each org's invitations once for all of them; returns the count.
+     */
+    revokeInvites(emails: readonly string[], orgSlugs: readonly string[]): Promise<number>
     /** Remove the account from each org it belongs to; returns the count. */
     removeFromOrgs(userId: string, orgSlugs: readonly string[]): Promise<number>
     /**
@@ -72,7 +75,10 @@ export interface ProviderAccounts {
     deleteAccount(userId: string): Promise<'deleted' | 'absent'>
 }
 
-type AccountMethods = Pick<AuthPort, 'findAccount' | 'revokeInvites' | 'removeFromOrgs' | 'deleteAccount'>
+type AccountMethods = Pick<
+    AuthPort,
+    'findAccount' | 'revokeInvites' | 'removeFromOrgs' | 'memberOrgs' | 'deleteAccount'
+>
 
 /** The address a lookup or a revocation names, as the provider matches it: trimmed and lower-cased. */
 function normalEmail(email: string): string {
@@ -91,11 +97,12 @@ function normalEmail(email: string): string {
  *
  * **A fixed org source** has no provider orgs or invitations: `revokeInvites` and `removeFromOrgs` answer 0.
  *
- * **`removeFromOrgs` is confined by the orgs it is given**, the tenant's own, so it also reaches an account that claims
- * no tenant (an invitee whose claim was never written), never one that claims another.
+ * **`removeFromOrgs` and `memberOrgs` are confined by the orgs they are given**, the tenant's own, so they also reach
+ * an account that claims no tenant (an invitee whose claim was never written), never one that claims another.
  *
  * **`accountErasure`.** `delete` deletes the account, unless it belongs to an org outside the tenant's, which deleting it
- * would take from that org too; `keep` (the default), and that case, leave it and clear what SSSB wrote to it.
+ * would take from that org too, or (a single tenancy) it claims no tenant, which on a shared instance may be another
+ * product's user; `keep` (the default), and those cases, leave it and clear what SSSB wrote to it.
  */
 export function accountMethods(accounts: ProviderAccounts, settings: AuthSettings): AccountMethods {
     const fixed = settings.orgSource.kind === 'fixed'
@@ -106,6 +113,14 @@ export function accountMethods(accounts: ProviderAccounts, settings: AuthSetting
         }
         return claim === tenantSlug
     }
+    // An unclaimed account is admitted only for a tenant this deployment serves: any tenant in a multi tenancy (the orgs
+    // passed are that tenant's), the configured one in a single tenancy.
+    const unclaimedOrOurs =
+        (tenantSlug: string) =>
+        (claim: string | null | undefined): boolean =>
+            claim === undefined
+                ? settings.tenancy.kind === 'multi' || tenantSlug === settings.tenancy.tenantSlug
+                : inTenant(tenantSlug, claim)
     const toAccount = (record: ProviderAccountRecord): Account => ({
         id: record.id,
         name: record.name,
@@ -137,35 +152,39 @@ export function accountMethods(accounts: ProviderAccounts, settings: AuthSetting
                     record.emails.some((held) => held.toLowerCase() === email) &&
                     inTenant(tenantSlug, record.tenantClaim),
             )
-            if (found.length > 1) {
-                throw new Error('more than one account in this tenant holds that address; find the account by its id')
-            }
+            if (found.length > 1) throw new AmbiguousAccountError()
             return found[0] ? toAccount(found[0]) : null
         },
 
-        async revokeInvites(email: string, orgSlugs: readonly string[]): Promise<number> {
-            if (fixed || orgSlugs.length === 0) return 0
-            return accounts.revokeInvites(normalEmail(email), orgSlugs)
+        async revokeInvites(email: string | readonly string[], orgSlugs: readonly string[]): Promise<number> {
+            // Checked before the fixed source's 0, as before: an empty address is a caller's mistake wherever it lands.
+            const emails = [...new Set([email].flat().map(normalEmail))]
+            if (fixed || orgSlugs.length === 0 || emails.length === 0) return 0
+            return accounts.revokeInvites(emails, orgSlugs)
         },
 
         async removeFromOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<number> {
             if (fixed || orgSlugs.length === 0) return 0
-            // An unclaimed account is admitted only for a tenant this deployment serves: any tenant in a multi tenancy
-            // (the orgs passed are that tenant's), the configured one in a single tenancy.
-            const unclaimedOrOurs = (claim: string | null | undefined) =>
-                claim === undefined
-                    ? settings.tenancy.kind === 'multi' || tenantSlug === settings.tenancy.tenantSlug
-                    : inTenant(tenantSlug, claim)
-            if (!(await accountIn(tenantSlug, userId, unclaimedOrOurs))) return 0
+            if (!(await accountIn(tenantSlug, userId, unclaimedOrOurs(tenantSlug)))) return 0
             return accounts.removeFromOrgs(userId, orgSlugs)
         },
 
+        async memberOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<string[]> {
+            if (fixed || orgSlugs.length === 0) return []
+            if (!(await accountIn(tenantSlug, userId, unclaimedOrOurs(tenantSlug)))) return []
+            const theirs = new Set(await accounts.orgsOf(userId))
+            return [...new Set(orgSlugs)].filter((slug) => theirs.has(slug))
+        },
+
         async deleteAccount(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<AccountDeletion> {
-            if (!(await accountIn(tenantSlug, userId))) return 'absent'
+            const record = await accountIn(tenantSlug, userId)
+            if (!record) return 'absent'
             // Under a fixed org source the tenant's orgs are not the provider's, so none of the account's provider orgs
             // is ours: any membership there is another product's, and nothing SSSB wrote names one.
             const ours = fixed ? [] : orgSlugs
-            if (settings.accountErasure === 'delete') {
+            // Deleted only when its claim names the tenant: a single tenancy also admits an account that claims none,
+            // which on an instance shared with another product may be that product's user too (safeinsights/sssb#101).
+            if (settings.accountErasure === 'delete' && record.tenantClaim === tenantSlug) {
                 const elsewhere = (await accounts.orgsOf(userId)).some((slug) => !ours.includes(slug))
                 if (!elsewhere) return accounts.deleteAccount(userId)
             }

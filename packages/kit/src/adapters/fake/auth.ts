@@ -382,6 +382,7 @@ export const fakeAuth: AuthPort = {
     findAccount: (tenantSlug, lookup) => fakeAccountMethods().findAccount(tenantSlug, lookup),
     revokeInvites: (email, orgSlugs) => fakeAccountMethods().revokeInvites(email, orgSlugs),
     removeFromOrgs: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().removeFromOrgs(tenantSlug, userId, orgSlugs),
+    memberOrgs: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().memberOrgs(tenantSlug, userId, orgSlugs),
     deleteAccount: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().deleteAccount(tenantSlug, userId, orgSlugs),
 }
 
@@ -400,10 +401,10 @@ const fakeAccounts: ProviderAccounts = {
             .filter((person) => person.email.toLowerCase() === email)
             .map(accountRecord)
     },
-    async revokeInvites(email, orgSlugs) {
+    async revokeInvites(emails, orgSlugs) {
         const all = readInvites()
         const kept = all.filter(
-            (invite) => !(orgSlugs.includes(invite.orgSlug) && invite.email.toLowerCase() === email),
+            (invite) => !(orgSlugs.includes(invite.orgSlug) && emails.includes(invite.email.toLowerCase())),
         )
         if (kept.length !== all.length) await writeJsonAtomic(invitesFile(), kept)
         return all.length - kept.length

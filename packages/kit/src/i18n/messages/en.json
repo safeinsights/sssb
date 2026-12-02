@@ -462,6 +462,7 @@
         "title": "Your data",
         "exportHeading": "A copy of your data",
         "exportHint": "You can ask for a copy of the data the app keeps about you.",
+        "exportErasing": "A copy can't be requested while your data is being erased.",
         "exportRequest": "Request a copy",
         "exportPreparing": "Your copy is being prepared",
         "exportReady": "Your copy is ready until {expiresAt}",

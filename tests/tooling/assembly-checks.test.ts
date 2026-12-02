@@ -426,26 +426,54 @@ describe('lambdaBundles', () => {
 })
 
 // The owner's decision of 2026-12-01: beside the cluster's own secret, the only Secrets Manager grant allowed is read on
-// the erasure log's key, the secret the server's ERASURE_LOG_KEY_SECRET_ARN names (ADR-0016 decision 7).
+// the erasure log's key, the secret the server's ERASURE_LOG_KEY_SECRET_ARN names (ADR-0016 decision 7). Only the
+// SERVER's variable names it, only the server's role may hold the read, and only a secret the stack generates is one
+// (safeinsights/sssb#101, review item C-M1).
 describe("the erasure log's key", () => {
     const MESSAGE = 'every Secrets Manager grant names the cluster’s own secret, or reads the erasure log’s key, alone'
     const READ = ['secretsmanager:GetSecretValue', 'secretsmanager:DescribeSecret']
+    const GENERATED = { GenerateSecretString: { PasswordLength: 64, ExcludePunctuation: true, IncludeSpace: false } }
+    const roleOf = (role: string) => ({ 'Fn::GetAtt': [role, 'Arn'] })
+    /** A Lambda function running as `role`, with the given variables. */
+    const fn = (role: string, variables: Record<string, unknown> = {}) => ({
+        Type: 'AWS::Lambda::Function',
+        Properties: { Role: roleOf(role), Environment: { Variables: variables } },
+    })
+    /** An `AWS::IAM::Policy` attached to `roles`, as CDK's grants write one. */
+    const policy = (roles: string[], statements: Statement[]) => ({
+        Type: 'AWS::IAM::Policy',
+        Properties: { Roles: roles.map(ref), PolicyDocument: { Statement: statements } },
+    })
+    /**
+     * SssbApp's shape: the server (`ServerFn`, under SssbApp's `Default` id) naming the key, its role's own policy
+     * holding `statements`, and the migrator beside it. `extra` adds or replaces resources.
+     */
     const withKey = (statements: Statement[], arn: unknown = ref('Key'), extra: Resources = {}) =>
-        template([...goodStatements, ...statements], {
-            Key: { Type: 'AWS::SecretsManager::Secret' },
-            Other: { Type: 'AWS::SecretsManager::Secret' },
-            Server: {
-                Type: 'AWS::Lambda::Function',
-                Properties: { Environment: { Variables: { ERASURE_LOG_KEY_SECRET_ARN: arn } } },
-            },
+        template(goodStatements, {
+            Key: { Type: 'AWS::SecretsManager::Secret', Properties: GENERATED },
+            Other: { Type: 'AWS::SecretsManager::Secret', Properties: GENERATED },
+            ServerFn: fn('ServerRole', { ERASURE_LOG_KEY_SECRET_ARN: arn }),
+            ServerRole: { Type: 'AWS::IAM::Role', Properties: {} },
+            ServerPolicy: policy(['ServerRole'], statements),
+            MigratorFn: fn('MigratorRole'),
+            MigratorRole: { Type: 'AWS::IAM::Role', Properties: {} },
             ...extra,
         })
+    const readKey = { Effect: 'Allow', Action: READ, Resource: ref('Key') }
 
-    it('may be read by the secret the server names, alone or beside the cluster’s secret in one statement', () => {
-        expect(secretGrantProblems(withKey([{ Effect: 'Allow', Action: READ, Resource: ref('Key') }]))).toEqual([])
+    it('may be read by the server, alone or beside the cluster’s secret in one statement, or in its role’s own policy', () => {
+        expect(secretGrantProblems(withKey([readKey]))).toEqual([])
         expect(
             secretGrantProblems(withKey([{ Effect: 'Allow', Action: READ, Resource: [ref('Secret'), ref('Key')] }])),
         ).toEqual([])
+        const inline = {
+            ServerPolicy: policy(['ServerRole'], []),
+            ServerRole: {
+                Type: 'AWS::IAM::Role',
+                Properties: { Policies: [{ PolicyName: 'p', PolicyDocument: { Statement: [readKey] } }] },
+            },
+        }
+        expect(secretGrantProblems(withKey([], ref('Key'), inline))).toEqual([])
     })
 
     it.each([
@@ -459,16 +487,58 @@ describe("the erasure log's key", () => {
         expect(secretGrantProblems(withKey([statement]))).toContain(MESSAGE)
     })
 
-    it('is no key when no function names it by Ref, or the name is not a secret', () => {
-        const read = [{ Effect: 'Allow', Action: READ, Resource: ref('Key') }]
+    it('is no key when the server does not name it by Ref, or the name is not a secret', () => {
+        const read = [readKey]
         expect(secretGrantProblems(withKey(read, 'arn:aws:secretsmanager:us-east-1:1:secret:k'))).toContain(MESSAGE)
         expect(secretGrantProblems(withKey(read, { Ref: 'Key', Extra: 1 }))).toContain(MESSAGE)
         expect(secretGrantProblems(withKey(read, ref('Key'), { Key: { Type: 'AWS::S3::Bucket' } }))).toContain(MESSAGE)
     })
 
+    it('refuses the read on any role but the server’s: the Migrator’s', () => {
+        const t = withKey([], ref('Key'), { MigratorPolicy: policy(['MigratorRole'], [readKey]) })
+        expect(secretGrantProblems(t)).toContain(MESSAGE)
+    })
+
+    it('refuses a policy that gives the server’s read to another role too', () => {
+        const t = withKey([], ref('Key'), { ServerPolicy: policy(['ServerRole', 'MigratorRole'], [readKey]) })
+        expect(secretGrantProblems(t)).toContain(MESSAGE)
+        const toUser = policy(['ServerRole'], [readKey])
+        const user = { ...toUser, Properties: { ...toUser.Properties, Users: [ref('Someone')] } }
+        expect(secretGrantProblems(withKey([], ref('Key'), { ServerPolicy: user }))).toContain(MESSAGE)
+    })
+
+    it('refuses a secret another function’s ERASURE_LOG_KEY_SECRET_ARN names', () => {
+        const t = withKey([readKey], ref('Key'), {
+            WorkerFn: fn('WorkerRole', { ERASURE_LOG_KEY_SECRET_ARN: ref('Other') }),
+            WorkerRole: { Type: 'AWS::IAM::Role', Properties: {} },
+            WorkerPolicy: policy(['WorkerRole'], [{ Effect: 'Allow', Action: READ, Resource: ref('Other') }]),
+        })
+        expect(secretGrantProblems(t)).toContain(MESSAGE)
+    })
+
+    it('refuses the key when another function runs as the server’s role', () => {
+        const t = withKey([readKey], ref('Key'), { WorkerFn: fn('ServerRole') })
+        expect(secretGrantProblems(t)).toContain(MESSAGE)
+    })
+
+    it('refuses the key when it cannot tell which function is the server', () => {
+        const t = withKey([readKey], ref('Key'), {
+            ServerTwoFn: fn('ServerTwoRole', { ERASURE_LOG_KEY_SECRET_ARN: ref('Key') }),
+            ServerTwoRole: { Type: 'AWS::IAM::Role', Properties: {} },
+        })
+        expect(secretGrantProblems(t)).toContain(MESSAGE)
+    })
+
+    it('refuses an imported secret: one the stack does not generate', () => {
+        const supplied = { Key: { Type: 'AWS::SecretsManager::Secret', Properties: { SecretString: 'carried-over' } } }
+        expect(secretGrantProblems(withKey([readKey], ref('Key'), supplied))).toContain(MESSAGE)
+        const both = { Key: { Type: 'AWS::SecretsManager::Secret', Properties: { ...GENERATED, SecretString: 'x' } } }
+        expect(secretGrantProblems(withKey([readKey], ref('Key'), both))).toContain(MESSAGE)
+    })
+
     it('refuses a resource policy on the key that lets in anyone but the stack’s own functions', () => {
         const problems = secretGrantProblems(
-            withKey([{ Effect: 'Allow', Action: READ, Resource: ref('Key') }], ref('Key'), {
+            withKey([readKey], ref('Key'), {
                 KeyPolicy: {
                     Type: 'AWS::SecretsManager::ResourcePolicy',
                     Properties: {

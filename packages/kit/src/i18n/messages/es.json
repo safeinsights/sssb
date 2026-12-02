@@ -462,6 +462,7 @@
         "title": "Tus datos",
         "exportHeading": "Una copia de tus datos",
         "exportHint": "Puedes pedir una copia de los datos que la aplicación guarda sobre ti.",
+        "exportErasing": "No se puede pedir una copia mientras se borran tus datos.",
         "exportRequest": "Pedir una copia",
         "exportPreparing": "Tu copia se está preparando",
         "exportReady": "Tu copia está lista hasta el {expiresAt}",

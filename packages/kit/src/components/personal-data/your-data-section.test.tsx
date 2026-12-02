@@ -111,6 +111,16 @@ describe('YourDataSection', () => {
         expect(large.get('your-data-export-status')!.textContent).toContain(enFramework.yourData.exportTooLarge)
     })
 
+    it.each(['none', 'expired', 'blocked'] as const)(
+        'hides "Request a copy" and says why while an erasure is open (last copy %s)',
+        async (state) => {
+            const erase = { requestId: 'e', state: 'held', holdUntil: '2026-12-15T09:00:00Z', canCancel: true } as const
+            const screen = await mount({ ...base, ...(state === 'none' ? {} : exportOf(state)), erase })
+            expect(screen.get('your-data-export-request')).toBeNull()
+            expect(screen.get('your-data-export-erasing')!.textContent).toBe(enFramework.yourData.exportErasing)
+        },
+    )
+
     it('keeps the erase button disabled until the typed text is the address, ignoring case and spaces', async () => {
         const screen = await mount(base)
         await screen.click('your-data-erase-open')

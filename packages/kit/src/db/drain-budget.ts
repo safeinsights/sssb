@@ -81,9 +81,11 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
  * ran long costs them little, while a delivery is waited on now. It is one drain run in two halves around the replay
  * (../server-lib/personal-data-tick.ts, safeinsights/sssb#388): erasures first, so the replay's listing never takes
  * their window; exports last, so an export a restore brought back meets the erasure the replay has just reopened (and
- * where the replay did not reach its tenant, the export's run replays that tenant's log itself first). An erasure run
- * started at 18 seconds has 12 left for its handful of identity-provider calls, its database transactions and its
- * deletes of the person's copies. An export run that would make a copy may first replay its tenant's erasure log (at
+ * where the replay did not reach its tenant, the export's run replays that tenant's log itself first). An erasure's run
+ * checks `PERSONAL_DATA_ERASE_DEADLINE_MS` (19 seconds from the tick's start) between its steps and between its
+ * identity-provider calls, and past it releases the request, due again, with no attempt spent: one started at 18 seconds
+ * has a second before it, and whatever slow provider it meets, the replay and the exports keep part of their windows
+ * (one provider call, or one step, may run past it: none is cut short). An export run that would make a copy may first replay its tenant's erasure log (at
  * most 20 entries, starting none after 3 seconds from the run's start; ../server-lib/personal-data.ts), then makes its
  * copy (its reads, the app's export hook and the zip, checked between them and before the put) in at most its
  * `exportBudgetMs` (10 seconds by default), counted from the end of that replay, and never past
@@ -113,6 +115,15 @@ export const DELIVERIES_WINDOW_MS = 16_000
  * `PERSONAL_DATA_EXPORTS_WINDOW_MS`.
  */
 export const PERSONAL_DATA_WINDOW_MS = 18_000
+/**
+ * How long after the tick's start, on the wall clock, an erasure's run may start its next step, or its next
+ * identity-provider call within step 3 (safeinsights/sssb#101): 19 seconds, a second before the replay's window closes,
+ * so a provider slower than the tick cannot take the replay's and the exports' windows, nor run the tick into the
+ * server's 30 seconds (the tick passes it as the runs' `eraseDeadline`, ../server-lib/personal-data.ts). Past it the run
+ * releases the request (`last_error` `erase.deadline`, no attempt spent, due at once), and a later tick goes on from
+ * step 2, every step being idempotent. What it does not bound is the step or call already started when it passes.
+ */
+export const PERSONAL_DATA_ERASE_DEADLINE_MS = 19_000
 /**
  * How long after the tick's start the replay after a backup restore may replay an erasure-log entry
  * (`runErasureReplay`, ../server-lib/personal-data-replay.ts): it runs after the erasures, in what they leave until 20

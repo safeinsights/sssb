@@ -131,12 +131,17 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - `src/app-config/personal-data.ts` is the app's personal-data inventory (`AppPersonalData` from
   `@sssb/kit/core/personal-data`), and it is required. Every table the app's migrations create is in exactly one of
   `tables` (it names a person), `noPersonalData`, or `covers` (the app's `erase` hook takes care of it). Classify a new
-  table in the change that creates it; the conformance suite's `personal-data` check fails one that is not.
+  table in the change that creates it; the conformance suite's `personal-data` check fails one that is not. The module is
+  bundled into client code too (`@sssb/kit/core/abilities` reads its policy, and the static demo imports it), so it
+  imports types only, and a hook loads anything with a runtime (an outside tool's client) with `await import()` inside
+  the hook.
 - An entry says which columns name the person (`match`: `id` or `email`), what each column of a kept row becomes
-  (`erase`: `pseudonym`, which the operator can find again, for evidence; `unlinked`, a token nothing finds again;
-  `blank`; `null`), whether the rows are kept or deleted (`rows`), and what goes into the person's copy of their data
+  (`erase`: `pseudonym`, which the operator can find again, for evidence; `unlinked`, a token the key and the erasure
+  log alone never lead back to; `blank`; `null`), whether the rows are kept or deleted (`rows`), and what goes into the person's copy of their data
   (`export`, required: a section and an explicit column list, never a secret). Keep records and cut the person out of them; delete only rows that
-  are purely the person's own.
+  are purely the person's own. "Unlinked" does not mean unjoinable inside the database: an audit row whose actor is the
+  pseudonym and whose subject is a record can be joined to that record's unlinked column. That is the cost of keeping
+  an evidence trail of what the person did; one token per person keeps the counting a coarse record needs.
 - The framework carries the entries out as `app_user` inside `withTenant`, so `app_user` needs the UPDATE on every
   `erase` column, or the DELETE. A table that refuses those by design (append-only) gets an eraser that its migration
   generates with `createPersonEraser` (`@sssb/kit/db/person-eraser`) from the same spec, proved with

@@ -20,6 +20,7 @@ import {
 } from '../db/personal-data'
 import {
     allTenantIds,
+    CandidateScanStoppedError,
     FRAMEWORK_PERSON_COLUMNS,
     inventoryPersonColumns,
     LOGGED_REQUESTS_CHUNK,
@@ -81,14 +82,17 @@ import { ERASURE_REPLAY_ACTOR, type ErasureLogVerdicts, recordReplayEvent } from
  * - Only addresses matched, not the id: the provider is asked whose account holds each address now, and that account's
  *   id is taken only when it hashes to the id the entry logged (an account the provider kept, `accountErasure: 'keep'`).
  *   Otherwise the request names a stand-in id (`replay-<uuid>`) that no row holds, and only the rows naming the
- *   addresses are erased: an address someone else holds now is never theirs to lose, and the run drops it, as every run
- *   drops an address another account holds. A lookup that fails, with no address resolved, fails the entry (retried).
+ *   addresses are erased. A lookup that fails, with no address resolved, fails the entry (retried).
  * - Nothing matched (the backup is from before the person had any rows): the request is reopened and closed `done` at
  *   once, with a `-requested` event that says `matched: false`.
  *
  * THE RUN OF A REPLAY leaves the provider alone (no team removal, no invitation revoked, no account deleted, none of the
  * account's present addresses taken): the provider was not restored, so its half was done when the person was first
- * erased, and whatever the provider holds now (a membership the person took up again) is not the erased one's. The run
+ * erased, and whatever the provider holds now (a membership the person took up again) is not the erased one's. It keeps
+ * every address the entry holds the hash of, even one another account holds now (an account deleted under
+ * `accountErasure: 'delete'`, its address registered since by someone else): in a restored database every row naming it
+ * predates the erasure, so it is the erased person's (safeinsights/sssb#101, A-2). Rows written since the restore by
+ * the address's new holder, before the replay runs, are erased with them. The run
  * knows a replay by `requested_by`, by a `-replayed` event naming the request itself, or, on a first pass the drain
  * reaches before the replay, by a signed entry already stored for it (it then records the `-replayed` event itself,
  * `found: 'log'`).
@@ -101,11 +105,13 @@ import { ERASURE_REPLAY_ACTOR, type ErasureLogVerdicts, recordReplayEvent } from
  * query per `LOGGED_REQUESTS_CHUNK` ids for which are current), its stale entries are queued (shuffled, then bounded),
  * and they run one tenant's in turn until `maxItems` or the deadline. A tenant whose listing fails counts as `failed` and
  * is listed again next tick. A tenant's values are read (in pages, `CANDIDATES_PAGE`) and hashed at most once per
- * replay (the tick's, or an export run's of its tenant), when it has a stale entry. The listing grows with every
- * erasure ever logged, restore or not. The deadline is checked between tenants and between entries, and within a
- * tenant's listing after the store's list call and before each query for which entries are current: past it, that
- * tenant's listing stops, nothing of it is replayed, and it is not clean (a store's own list call, and one tenant's
- * read of its values, are not cut short).
+ * replay (the tick's, or an export run's of its tenant), when it has a stale entry, each (table, column) once for the
+ * ids and the addresses it may hold. The listing grows with every erasure ever logged, restore or not. The deadline is
+ * checked between tenants and between entries, within a tenant's listing after the store's list call and before each
+ * query for which entries are current, and within the read of a tenant's values before each page: past it, that
+ * tenant's listing or read stops, nothing more of it is replayed (an entry whose values were being read is left stale,
+ * never taken for "nothing matched", and counts as `deferred`), and it is not clean. No query, and no store's list
+ * call, is cut short (safeinsights/sssb#101, C-H2).
  *
  * THE TICK'S VERDICTS. Given the tick's verdicts (`ErasureLogVerdicts`, ./personal-data.ts), the replay records each
  * tenant it found clean (listed, every stale entry replayed) and each where a listing or an entry failed, so the tick's
@@ -241,11 +247,13 @@ async function replayTenants(
     const cut = new Set<string>()
     const replayed = (tenantId: string) => left.set(tenantId, (left.get(tenantId) ?? 0) - 1)
     const perTenant = listingLimit(limit)
+    // Entries left stale because the read of their tenant's values stopped at the deadline.
+    let stopped = 0
     const hashed = new Map<string, Promise<HashedCandidates>>()
-    const candidatesOf = (tenantId: string): Promise<HashedCandidates> => {
+    const candidatesOf = (tenantId: string, key: string): Promise<HashedCandidates> => {
         let found = hashed.get(tenantId)
         if (!found) {
-            found = hashCandidates(db, tenantId, deps)
+            found = hashCandidates(db, tenantId, deps, key, () => !beforeDeadline(limit))
             hashed.set(tenantId, found)
         }
         return found
@@ -294,6 +302,13 @@ async function replayTenants(
                     )
                 } else counts.skipped += 1
             } catch (error) {
+                if (error instanceof CandidateScanStoppedError) {
+                    // The deadline, not a failure: the entry stays stale, the tenant is not clean, and a later replay
+                    // reads its values again.
+                    stopped += 1
+                    cut.add(tenantId)
+                    return
+                }
                 counts.failed += 1
                 failedIn.add(tenantId)
                 // The ids only: never a value of the entry, nor the error's message, which may quote one.
@@ -303,10 +318,13 @@ async function replayTenants(
             }
         },
     )
-    // A listing the deadline stopped is the deadline stopping the replay, whatever else was left.
+    // A listing or a read the deadline stopped is the deadline stopping the replay, whatever else was left.
     return {
         counts,
-        drained: cut.size > 0 && drained.stoppedBy === null ? { ...drained, stoppedBy: 'time' } : drained,
+        drained: {
+            deferred: drained.deferred + stopped,
+            stoppedBy: cut.size > 0 && drained.stoppedBy === null ? 'time' : drained.stoppedBy,
+        },
         left,
         failedIn,
         cut,
@@ -342,14 +360,25 @@ async function staleEntriesWithin(
     return ids.filter((id) => !current.has(id)).sort()
 }
 
-/** Every value of the tenant that could name a person, keyed by its hash under the log's key. */
-async function hashCandidates(db: DbPort, tenantId: string, deps: ErasureReplayDeps): Promise<HashedCandidates> {
+/**
+ * Every value of the tenant that could name a person, keyed by its hash under the log's `key` (the entry's caller has
+ * read it). Throws `CandidateScanStoppedError` once `stop` says so before a read.
+ */
+async function hashCandidates(
+    db: DbPort,
+    tenantId: string,
+    deps: ErasureReplayDeps,
+    key: string,
+    stop?: () => boolean,
+): Promise<HashedCandidates> {
     const inventory = deps.inventory ?? personalData
-    const key = await deps.erasureLog.key()
-    const found = await personCandidates(db, tenantId, [
-        ...FRAMEWORK_PERSON_COLUMNS,
-        ...inventoryPersonColumns(inventory),
-    ])
+    const found = await personCandidates(
+        db,
+        tenantId,
+        [...FRAMEWORK_PERSON_COLUMNS, ...inventoryPersonColumns(inventory)],
+        undefined,
+        stop,
+    )
     return {
         ids: new Map([...found.ids].map((id) => [hashErasedId(key, tenantId, id), id])),
         emails: new Map([...found.emails].map((email) => [hashErasedAddress(key, tenantId, email), email])),
@@ -368,7 +397,8 @@ async function replayEntry(
     requestId: string,
     deps: ErasureReplayDeps,
     now: Date,
-    candidatesOf: (tenantId: string) => Promise<HashedCandidates> = (id) => hashCandidates(db, id, deps),
+    candidatesOf: (tenantId: string, key: string) => Promise<HashedCandidates> = (id, key) =>
+        hashCandidates(db, id, deps, key),
 ): Promise<ErasureReplayOutcome> {
     const entry = await readErasureLogEntry(deps.erasureLog.storage, erasureLogObjectKey(tenantId, requestId))
     if (!entry) return 'unreadable'
@@ -380,7 +410,7 @@ async function replayEntry(
     const there = await loggedRequests(db, tenantId, [requestId], [entry.pseudonym])
     const own = there.find((row) => row.id === requestId) ?? there.find((row) => row.pseudonym === entry.pseudonym)
     if (own && CURRENT_STATES.includes(own.state)) return 'current'
-    const candidates = await candidatesOf(tenantId)
+    const candidates = await candidatesOf(tenantId, key)
     let userId = candidates.ids.get(entry.user) ?? null
     const emails = [
         ...new Set(

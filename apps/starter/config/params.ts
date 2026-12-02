@@ -54,7 +54,8 @@ export const params = {
         jobs: 'in-process' as 'codebuild' | 'in-process' | 'none',
         // No object storage: set 's3' when the app stores files, and SssbApp builds its bucket (cutover:
         // cloud-accounts); 's3-compatible' keeps them in another store (R2, MinIO, B2) and builds none (cutover:
-        // storage-compatible-store)
+        // storage-compatible-store). With 'none' a person gets no copy of their data and no erasure is logged, so a
+        // database restore brings erased people back.
         storage: 'none' as 's3' | 's3-compatible' | 'none',
     },
     auth: {

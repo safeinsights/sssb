@@ -170,12 +170,20 @@ export interface AuthPort {
      */
     findAccount(tenantSlug: string, lookup: AccountLookup): Promise<Account | null>
     /**
-     * Revokes every pending invitation to `email` in each of `orgSlugs` (the tenant's orgs: the caller reads them from
-     * its own `organizations` rows, so the revocation never leaves the tenant), reading every page of each org's
-     * invitations. Matches the address case-insensitively; an org the provider does not have is skipped. Returns how
-     * many it revoked. Under a fixed org source there are no invitations: 0.
+     * Revokes every pending invitation to `email` (or to any of several addresses, reading each org's invitations once
+     * for all of them) in each of `orgSlugs` (the tenant's orgs: the caller reads them from its own `organizations`
+     * rows, so the revocation never leaves the tenant), reading every page of each org's invitations. Matches the
+     * address case-insensitively; an org the provider does not have is skipped. Returns how many it revoked. Under a
+     * fixed org source there are no invitations: 0.
      */
-    revokeInvites(email: string, orgSlugs: readonly string[]): Promise<number>
+    revokeInvites(email: string | readonly string[], orgSlugs: readonly string[]): Promise<number>
+    /**
+     * Which of `orgSlugs` (the tenant's orgs, as for `revokeInvites`) the account belongs to, in their order: what an
+     * erasure takes the person off (`removeFromOrgs`), asked of the provider once rather than once per org of the
+     * tenant. Confined as `removeFromOrgs` is: none for an account that claims another tenant, and none under a fixed
+     * org source.
+     */
+    memberOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<string[]>
     /**
      * Removes the account from each of `orgSlugs` it belongs to, and returns how many. A person kept by the provider
      * (`AUTH_ACCOUNT_ERASURE=keep`) then has no team of this tenant left. The orgs confine it, so it acts on an account
@@ -190,7 +198,9 @@ export interface AuthPort {
      * (another tenant's, or another product's on a shared instance), which deleting it would take from that org too:
      * then, and under `keep` (the default), it leaves the account, clears the remembered team SSSB wrote to it when
      * that is one of `orgSlugs`, and answers `kept`. Under a fixed org source no provider org is the tenant's, so any
-     * provider membership keeps the account. Idempotent: a second call answers `absent` or `kept`.
+     * provider membership keeps the account. Under a single tenancy it deletes only an account whose claim names the
+     * tenant: one that claims none is found (it may be a person of this app), but on an instance shared with another
+     * product it may be that product's user too, so it is kept. Idempotent: a second call answers `absent` or `kept`.
      */
     deleteAccount(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<AccountDeletion>
 }

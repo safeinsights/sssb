@@ -220,10 +220,10 @@ diff --git a/src/app-config/personal-data.ts b/src/app-config/personal-data.ts
 index 7c050f7..53f8fdd 100644
 --- a/src/app-config/personal-data.ts
 +++ b/src/app-config/personal-data.ts
-@@ -22,15 +22,7 @@ import type { AppPersonalData } from '@sssb/kit/core/personal-data'
+@@ -25,15 +25,7 @@ import type { AppPersonalData } from '@sssb/kit/core/personal-data'
   */
  export const personalData: AppPersonalData = {
-     policy: { selfErase: 'immediate', holdDays: 14, notifyDuringHold: 'operators', selfExport: true },
+     policy: { selfErase: 'immediate', holdDays: 14, notifyDuringHold: 'none', selfExport: true },
 -    tables: [
 -        {
 -            table: 'items',

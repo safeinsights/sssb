@@ -118,6 +118,18 @@ function recordingAuth() {
     const calls: string[] = []
     const accounts = new Map<string, Account>()
     const failures = { removeFromOrgs: 0, listMembers: 0 }
+    // How long each of step 3's provider calls takes, in milliseconds, and the most of them in flight at once.
+    const step3 = { delayMs: 0, inFlight: 0, mostInFlight: 0 }
+    const slow = async <T>(fn: () => T): Promise<T> => {
+        step3.inFlight += 1
+        step3.mostInFlight = Math.max(step3.mostInFlight, step3.inFlight)
+        try {
+            if (step3.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, step3.delayMs))
+            return fn()
+        } finally {
+            step3.inFlight -= 1
+        }
+    }
     const onDelete: ((userId: string) => Promise<void>)[] = []
     const roster: Record<string, Membership[]> = structuredClone(ROSTER)
     // Who holds an address now, when it is not (or no longer) the person's: an account's id, or `ambiguous`.
@@ -126,6 +138,7 @@ function recordingAuth() {
         calls,
         accounts,
         failures,
+        step3,
         onDelete,
         roster,
         holders,
@@ -140,9 +153,19 @@ function recordingAuth() {
                 if (holder !== undefined) return { id: holder, name: null, emails: [email] }
                 return [...accounts.values()].find((account) => account.emails.includes(email)) ?? null
             },
-            async revokeInvites(email: string) {
-                calls.push(`revoke:${email}`)
-                return 0
+            async memberOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]) {
+                calls.push('member-orgs')
+                return slow(() =>
+                    tenantSlug === 'harbor'
+                        ? orgSlugs.filter((slug) =>
+                              (roster[slug] ?? []).some((m) => m.status === 'active' && m.id === userId),
+                          )
+                        : [],
+                )
+            },
+            async revokeInvites(emails: string | readonly string[], orgSlugs: readonly string[]) {
+                calls.push(`revoke:${[emails].flat().join(',')}@${orgSlugs.join(',')}`)
+                return slow(() => 0)
             },
             async removeFromOrgs(_tenantSlug: string, _userId: string, orgSlugs: readonly string[]) {
                 if (failures.removeFromOrgs > 0) {
@@ -151,7 +174,7 @@ function recordingAuth() {
                     throw new Error('provider refused gone@example.test')
                 }
                 calls.push(`remove:${[...orgSlugs].join(',')}`)
-                return 0
+                return slow(() => 0)
             },
             async deleteAccount(_tenantSlug: string, userId: string) {
                 calls.push('delete')
@@ -757,7 +780,9 @@ describe('runPersonalDataRequest', () => {
         expect(settling.state).toBe('settling')
         expect(settling.nextRunAt).toBe(at(PERSONAL_DATA_SETTLE_MS).toISOString())
         const firstPass = auth.calls.filter((call) => call !== 'find')
-        expect(firstPass).toEqual(['remove:annex,depot,steward', `revoke:p${counter}@example.test`, 'delete'])
+        // Off the teams the person is in (depot), and every invitation to them revoked, one team at a time.
+        const revoked = (email: string) => ['annex', 'depot', 'steward'].map((slug) => `revoke:${email}@${slug}`)
+        expect(firstPass).toEqual(['member-orgs', 'remove:depot', ...revoked(`p${counter}@example.test`), 'delete'])
         // Not due yet: nothing runs.
         expect((await runPersonalDataRequest(port, harbor, request.id, deps(inventory), at(60_000))).outcome).toBe(
             'skipped',
@@ -769,8 +794,9 @@ describe('runPersonalDataRequest', () => {
         // Steps 2 to 5 again, and the account is deleted once, on the first pass.
         expect(auth.calls.filter((call) => call !== 'find')).toEqual([
             ...firstPass,
-            'remove:annex,depot,steward',
-            `revoke:p${counter}@example.test`,
+            'member-orgs',
+            'remove:depot',
+            ...revoked(`p${counter}@example.test`),
         ])
         expect(hookCalls).toEqual([person, person])
         const done = await reread(request.id)
@@ -978,6 +1004,115 @@ describe('runPersonalDataRequest', () => {
         expect(auth.calls.filter((call) => call === 'delete')).toHaveLength(1)
     })
 
+    it('counts its claim as an attempt, so a run the server cuts off shows and backs off, and gives it back once it ends well', async () => {
+        let release!: () => void
+        const gate = new Promise<void>((resolve) => (release = resolve))
+        let entered!: () => void
+        const inHook = new Promise<void>((resolve) => (entered = resolve))
+        const inventory = withPolicy(
+            { holdDays: 0 },
+            {
+                erase: async () => {
+                    entered()
+                    await gate
+                    return 'done' as const
+                },
+            },
+        )
+        const { request } = await operatorRequest(person, inventory)
+        const running = runPersonalDataRequest(port, harbor, request.id, deps(inventory), T0)
+        await inHook
+        // Mid-run, as a run the server's limit kills leaves it: one attempt, its next run at the first backoff.
+        expect(await reread(request.id)).toMatchObject({
+            state: 'running',
+            attempts: 1,
+            nextRunAt: at(60_000).toISOString(),
+        })
+        release()
+        expect((await running).outcome).toBe('settling')
+        expect(await reread(request.id)).toMatchObject({ state: 'settling', attempts: 0 })
+    })
+
+    it('releases a run past its deadline between steps, spending no attempt, and the next run finishes it', async () => {
+        const { request } = await operatorRequest(person, zero)
+        expect(
+            await runPersonalDataRequest(
+                port,
+                harbor,
+                request.id,
+                { ...deps(zero), eraseDeadline: Date.now() - 1 },
+                T0,
+            ),
+        ).toEqual({ outcome: 'skipped', state: 'running', reason: 'erase.deadline' })
+        expect(await reread(request.id)).toMatchObject({
+            state: 'running',
+            attempts: 0,
+            lastError: 'erase.deadline',
+            nextRunAt: T0.toISOString(),
+        })
+        // Released before step 2: the provider untouched, nothing erased.
+        expect(auth.calls.filter((call) => call !== 'find')).toEqual([])
+        expect(await dockets(person)).toHaveLength(1)
+        expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).outcome).toBe('settling')
+        expect(await reread(request.id)).toMatchObject({ state: 'settling', attempts: 0, lastError: null })
+    })
+
+    it('releases a run whose provider is slower than its deadline in step 3, starting no further call', async () => {
+        const { request } = await operatorRequest(person, zero)
+        auth.step3.delayMs = 150
+        const outcome = await runPersonalDataRequest(
+            port,
+            harbor,
+            request.id,
+            { ...deps(zero), eraseDeadline: Date.now() + 50 },
+            T0,
+        )
+        expect(outcome).toEqual({ outcome: 'skipped', state: 'running', reason: 'erase.deadline' })
+        // The call in flight at the deadline ran on; none started after it, and nothing of step 4 on ran.
+        expect(auth.calls.filter((call) => call !== 'find')).toEqual(['member-orgs'])
+        expect(await dockets(person)).toHaveLength(1)
+        expect(await reread(request.id)).toMatchObject({ attempts: 0, lastError: 'erase.deadline' })
+        auth.step3.delayMs = 0
+        expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).outcome).toBe('settling')
+    })
+
+    it('takes the person off only the teams they are in, and revokes invitations a few teams at a time, for every address at once', async () => {
+        const extra = Array.from({ length: 6 }, (_, i) => `fixture-yard-${i}`)
+        const added = await db
+            .insertInto('organizations')
+            .values(extra.map((slug) => ({ tenant_id: harbor, slug, name: slug })))
+            .returning('id')
+            .execute()
+        try {
+            auth.accounts.set(person, {
+                id: person,
+                name: null,
+                emails: [`p${counter}@example.test`, 'two@example.test'],
+            })
+            const { request } = await operatorRequest(person, zero)
+            auth.step3.delayMs = 20
+            expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).outcome).toBe('settling')
+            const step3 = auth.calls.filter((call) => call.startsWith('remove:') || call.startsWith('revoke:'))
+            expect(step3.filter((call) => call.startsWith('remove:'))).toEqual(['remove:depot'])
+            // One call per team, each for both addresses: the provider lists a team's invitations once.
+            const revocations = step3.filter((call) => call.startsWith('revoke:'))
+            expect(revocations).toHaveLength(9)
+            expect(
+                revocations.every((call) => call.startsWith(`revoke:p${counter}@example.test,two@example.test@`)),
+            ).toBe(true)
+            expect(auth.step3.mostInFlight).toBe(4)
+        } finally {
+            await db
+                .deleteFrom('organizations')
+                .where(
+                    'id',
+                    'in',
+                    added.map((row) => row.id),
+                )
+                .execute()
+        }
+    })
+
     it('erases an address the provider verified after the request opened', async () => {
         const { request } = await operatorRequest(person, zero)
         const late = 'late@example.test'
@@ -994,7 +1129,7 @@ describe('runPersonalDataRequest', () => {
             .execute()
         await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)
         expect((await reread(request.id)).subjectEmails).toEqual([`p${counter}@example.test`, late])
-        expect(auth.calls).toContain(`revoke:${late}`)
+        expect(auth.calls).toContain(`revoke:p${counter}@example.test,${late}@depot`)
         const payloads = (
             await db
                 .selectFrom('notifications')
@@ -1596,7 +1731,7 @@ describe("the person's addresses at run time", () => {
         expect(outcome).toMatchObject({ outcome: 'failed', code: 'subject' })
         const after = await reread(request.id)
         expect(after.subjectEmails).toEqual([own, 'shared@example.test'])
-        expect(auth.calls).not.toContain('revoke:shared@example.test')
+        expect(auth.calls.filter((call) => call.includes('shared@example.test'))).toEqual([])
     })
 
     it('drops a stored address another account now holds, and persists the narrower list', async () => {
@@ -1623,7 +1758,7 @@ describe("the person's addresses at run time", () => {
             .execute()
         expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).outcome).toBe('settling')
         expect((await reread(request.id)).subjectEmails).toEqual([own])
-        expect(auth.calls).not.toContain('revoke:moved@example.test')
+        expect(auth.calls.filter((call) => call.includes('moved@example.test'))).toEqual([])
         const kept = await db
             .selectFrom('notifications')
             .select('payload')

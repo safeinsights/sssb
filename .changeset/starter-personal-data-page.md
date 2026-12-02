@@ -1,5 +1,6 @@
 ---
 '@sssb/create': patch
+'@sssb/tools': patch
 ---
 
 ### The starter's profile page, and its personal-data routes
