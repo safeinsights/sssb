@@ -9654,6 +9654,7 @@ telling apart. The rule took no exception, so the app's lint failed and its only
   the positive control and the re-enabled-rule case red; a block that widens the entry to `src/**`, one that switches
   the rule off elsewhere, one that re-enables it over the named file, and an `eslint-disable` over a Host read in an
   unnamed module are each reported.
+
 ## The scheduled tick wakes the database first, and asks to be run again when it cannot finish (2026-12-01, `fix/tick-wakes-database-first`)
 
 safeinsights/sssb#361: on a Data API cluster that pauses, the bounded tick counted its drain windows from its start, and
