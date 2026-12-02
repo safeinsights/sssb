@@ -22,6 +22,7 @@ import type { ProviderIdentitySource } from '../configured-auth'
 import { writeFileAtomicSync, writeJsonAtomic } from './atomic-write'
 import { readSimulatorState, updatePersonState, writeViewpointCookie } from './simulator'
 import { dataDir } from './data-dir'
+import { secondFactorStateFor } from './second-factor-store'
 
 const COOKIE_NAME = `${APP_SLUG}_session`
 const ISSUER = `${APP_SLUG}-fake-auth`
@@ -129,6 +130,7 @@ function toUser(person: SeedPerson, activeOrgSlug: string): AuthUser {
         name: override.name ?? person.name,
         email: person.email,
         emailVerified: seededEmailVerified(person),
+        secondFactor: secondFactorStateFor(person.id),
         role,
         locale: override.locale ?? person.locale,
         // Ambient site: a person's tenant is fixed, never the active org's business.
@@ -368,6 +370,7 @@ export const fakeIdentitySource: ProviderIdentitySource = {
             name: user.name,
             email: user.email,
             emailVerified: user.emailVerified,
+            ...(user.secondFactor ? { secondFactor: user.secondFactor } : {}),
             locale: user.locale,
             // An empty claim is no claim, as Clerk's adapter reads it.
             tenantClaim: session.person.tenantSlug || undefined,

@@ -3,6 +3,7 @@ import { auth, clerkClient, currentUser } from '@clerk/nextjs/server'
 import { cache } from 'react'
 import { DEFAULT_LOCALE, LOCALES, type Locale } from '../../core/locale'
 import { isRestricted, isRole, type Role } from '../../core/roles'
+import { secondFactorState, type SecondFactorState } from '../../core/second-factor'
 import type {
     AuthPort,
     AuthUser,
@@ -93,6 +94,24 @@ function primaryEmailVerified(user: {
     primaryEmailAddress?: { verification?: { status?: string | null } | null } | null
 }): boolean {
     return user.primaryEmailAddress?.verification?.status === 'verified'
+}
+
+/**
+ * The second factors Clerk says the account has, fail-closed: an authenticator only when `totpEnabled` is exactly
+ * `true`, a phone only when a number on the account has `reservedForSecondFactor` exactly `true`, backup codes only
+ * when `backupCodeEnabled` is exactly `true`. Anything else (null, undefined, a string, no phone list) is not a factor.
+ * Backup codes count for nothing without a factor, which `secondFactorState` sees to.
+ */
+function secondFactorOf(user: {
+    totpEnabled?: unknown
+    backupCodeEnabled?: unknown
+    phoneNumbers?: readonly { reservedForSecondFactor?: unknown }[] | null
+}): SecondFactorState {
+    return secondFactorState({
+        authenticator: user.totpEnabled === true,
+        phone: Array.isArray(user.phoneNumbers) && user.phoneNumbers.some((n) => n?.reservedForSecondFactor === true),
+        backupCodes: user.backupCodeEnabled === true,
+    })
 }
 
 /** The accept page as a path (with any query), for Clerk to resolve against the instance's own domain. */
@@ -248,6 +267,7 @@ export const realAuth: AuthPort = {
             name: user.fullName ?? user.primaryEmailAddress?.emailAddress ?? userId,
             email: user.primaryEmailAddress?.emailAddress ?? '',
             emailVerified: primaryEmailVerified(user),
+            secondFactor: secondFactorOf(user),
             role,
             locale,
             // Ambient site claim — never the active org's business.
@@ -450,6 +470,7 @@ export const clerkIdentitySource: ProviderIdentitySource = {
             name: user.fullName ?? user.primaryEmailAddress?.emailAddress ?? userId,
             email: user.primaryEmailAddress?.emailAddress ?? '',
             emailVerified: primaryEmailVerified(user),
+            secondFactor: secondFactorOf(user),
             locale: localeFrom(user.publicMetadata),
             tenantClaim: tenantClaim(user.publicMetadata),
         }
