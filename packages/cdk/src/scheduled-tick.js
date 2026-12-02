@@ -21,8 +21,9 @@ const DEFAULT_TICK = cdk.Duration.minutes(5)
  * that one secret and invoke that one function. A failed tick is not retried by Lambda: the next one runs on schedule,
  * and the route's work is idempotent across ticks (a schedule's spawn is claimed in its own transaction). The one
  * exception is the route's own 503, which asks to be tried again (a database it could not reach, or a tick it could not
- * finish, safeinsights/sssb#361): the function invokes the server once more after the route's `Retry-After`
- * (`TICK_ATTEMPTS`, in the asset), while the database the first attempt woke is still awake.
+ * finish, safeinsights/sssb#361), and a 500, which is what a route that predates that answer sends instead: the
+ * function invokes the server once more after the route's `Retry-After` (`TICK_ATTEMPTS`, in the asset), while the
+ * database the first attempt woke is still awake.
  *
  * @param {import('constructs').Construct} scope
  * @param {{

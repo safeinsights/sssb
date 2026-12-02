@@ -40,7 +40,7 @@ import { dispatchWebhook } from './webhook-dispatch'
  * (../db/drain-budget.ts). What a tick leaves stays due and the next tick takes it; the result says how much was left
  * (`deferred`) and why (`stoppedBy`), for schedules, for job retries and for deliveries.
  *
- * A tick WAKES THE DATABASE FIRST (safeinsights/sssb#361): one `select 1`, through whatever wait the transport makes
+ * A tick WAKES THE DATABASE FIRST (safeinsights/sssb#361): one small read, through whatever wait the transport makes
  * for a paused database (the RDS Data API driver's resume wait, `DATABASE_RESUME_BUDGET_MS`, 18 seconds by default), and
  * the windows count from when it answers, so a cluster that takes 14 seconds to resume costs the drains none of theirs.
  * Each window keeps its length after the wake, but no sweep, spawn or retry starts later than `START_LEEWAY_MS` after
@@ -111,7 +111,7 @@ export class ScheduledTickIncompleteError extends Error {
 
 /**
  * How long a wake takes before the tick counts the database as having been asleep: a second, when the RDS Data API
- * driver's resume wait sends its first probe (a database that is up answers a `select 1` in milliseconds, a pool's
+ * driver's resume wait sends its first probe (a database that is up answers a one-row read in milliseconds, a pool's
  * first connection in a few hundred). Below it, a drain that started nothing for want of time is the bound working as on
  * any tick, and the next tick takes its rows; at or above it, the next tick is likely to find the database asleep again
  * and lose the same window, so the tick answers 503 instead, and is tried again while the database is still up.

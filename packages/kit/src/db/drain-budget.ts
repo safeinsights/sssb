@@ -96,10 +96,12 @@ export const RETRIES_WINDOW_MS = 10_000
 /** How long after the tick's start, the request's, the deliveries drain may start a delivery. */
 export const DELIVERIES_WINDOW_MS = 16_000
 /**
- * How much later than the deliveries' window a sweep, a spawn or a retry may still start, after a long wake: six
+ * How much later than the deliveries' window a sweep, a spawn or a retry may still start, after a long wake: two
  * seconds. What follows a delivery's start is its POST's 10 seconds and about four of transactions; what follows a
  * spawn's or a retry's start is its transactions, the runner's start call and, for a retry that fails to start, the
- * notification of its end, which eight seconds covers. So with the defaults nothing starts after 22 seconds.
+ * notification of its end, and on a tick that found the database asleep the server is often new too. Twelve seconds
+ * leaves room for that, and for a statement the RDS Data API driver holds for a throttle. So with the defaults nothing
+ * starts after 18 seconds.
  */
 export const START_LEEWAY_MS = 2_000
 

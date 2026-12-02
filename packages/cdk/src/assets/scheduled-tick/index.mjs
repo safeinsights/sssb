@@ -72,8 +72,8 @@ export function cronEvent({ secret, host, requestId, now }) {
 
 /**
  * How many times one run of the function invokes the server: a tick the route answers with a 503 (a database it could
- * not reach, or a tick it could not finish, safeinsights/sssb#361) is invoked once more, after the route's
- * `Retry-After`, while the database the first attempt woke is still awake. Two server invocations of at most 30 seconds
+ * not reach, or a tick it could not finish, safeinsights/sssb#361) or a 500 (a route that predates the 503) is invoked
+ * once more, after the route's `Retry-After`, while the database the first attempt woke is still awake. Two server invocations of at most 30 seconds
  * each, and the wait, fit in the function's timeout (`../../scheduled-tick.js`).
  */
 const TICK_ATTEMPTS = 2
@@ -95,7 +95,8 @@ export function retryAfterMs(headers) {
 /**
  * One tick: read the secret, invoke the server with the cron route's event, and throw unless the route answered 200,
  * so a refused or failed tick is a failed invocation (the Lambda's Errors metric, and its log) rather than a quiet one.
- * A 503 is the route asking to be tried again: it is, once (`TICK_ATTEMPTS`), after its `Retry-After`. Returns the
+ * A 503 is the route asking to be tried again, and a 500 may be the same from an older route: either is, once
+ * (`TICK_ATTEMPTS`), after its `Retry-After`. Returns the
  * route's body, which holds counts and never the secret.
  * @param {{
  *   readSecret: () => Promise<string | undefined>,
