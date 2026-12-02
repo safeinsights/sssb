@@ -10297,7 +10297,11 @@ is stated below as built, its call marked "(fix round N)".
   `<team slug> <address>` in a new column, `step3_done`, written every `MEMBER_LISTS_AT_ONCE` calls and at the step's
   end by an update fenced on the run's claim (a write that misses stops the run, `skipped`); progress not yet written
   goes with the deadline release or the failure's write. A later run of the same pass skips what is there; the column
-  is cleared on the move to `settling` (the settle pass runs step 3 in full) and to `done`. Rejected: starting step 3
+  is cleared on the move to `settling` (the settle pass starts step 3 afresh) and to `done`. A settle pass that fails
+  after step 3 and is retried skips what it finished (fix round 4 accepted this: an invitation made between the two
+  runs survives, a window as wide as the retry's back-off; clearing the column on a failure would restart a long step
+  3 at every transient error). The pair is carried as `{ slug, email }` and the stored key is only ever computed from
+  it, never parsed (fix round 4: a team slug holding a space made the call from the wrong halves). Rejected: starting step 3
   from the beginning at every run, as before (the review's repro, 43 teams at 20 ms each: every run made the same
   first 20 calls and was backed off).
 - **What became of the account is kept for the `-erased` event** (fix rounds 1 to 3). The settle pass, 15 minutes after
@@ -10409,6 +10413,20 @@ is stated below as built, its call marked "(fix round N)".
   trust policy letting another role assume the server's, a rotation of the key, a dynamic reference to it, `Fn::If`
   or a nested stack carrying its ARN), safeinsights/sssb#406 (P3); and the CodeBuild job runner, which needs the key
   wherever it boots the registry with storage and is now refused it, safeinsights/sssb#405 (P2, `needs-decision`).
+- **The replay's move and its event are one transaction** (fix round 4). Resuming a restored request, reviving a
+  cancelled one and closing a cancelled one each move the request and record its `-replayed` event; they now do both
+  in one tenant transaction, so both commit or neither does. A resumed request whose event write failed was `running`
+  with no event, so its run took it for an ordinary retry (`log`), kept no address by the entry, and reached `done`
+  with the rows of a logged address the provider now places with another account (the reviewer's repro). Now the
+  request stays where it was and a later tick resumes it. Rejected: a marker on the move from which the run repairs
+  the event, a second path for one failure. Not changed: a reopened request's `-requested` event, since the run tells
+  a reopened request by `requested_by`, not by the event.
+- **The key's check says which refusal it is** (fix round 4). A Lambda function on the server's role, or on one the
+  check cannot place, "may run as" it; any other resource outside `RUNS_NO_CODE` "names" it, which only a resource
+  that runs no code may. The refusals themselves are unchanged. The final review's over-refusals (resource policies
+  of other services, a role name matched in a tag) and the marker another function could claim where the server
+  names no key are added to safeinsights/sssb#406; a restored request that waits for the replay with nothing saying
+  so is added to safeinsights/sssb#379.
 - **The erasure log is still written after step 6, not between steps 5 and 6.** The old comment's reason (never while
   the erasure may be cancelled) would allow it after step 5, but another one holds: a first pass that finds its own
   signed entry is taken for a replay (`log`) and skips the provider's half, so an entry written before step 6 would leave

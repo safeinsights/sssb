@@ -1,4 +1,5 @@
 import { personalData } from '@sssb/app-config/personal-data'
+import type { Transaction } from 'kysely'
 import type { AnyAppPersonalData } from '../core/personal-data'
 import {
     beforeDeadline,
@@ -15,6 +16,7 @@ import {
     newErasureToken,
     openPersonalDataRequest,
     reviveCancelledErasure,
+    type PersonalDataRequest,
     type PersonalDataRequestState,
     transitionPersonalDataRequest,
 } from '../db/personal-data'
@@ -28,6 +30,7 @@ import {
     personCandidates,
 } from '../db/personal-data-replay'
 import { tenantSlugForId } from '../db/personal-data-lookups'
+import type { DB } from '../db/schema'
 import type { AuthPort } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import {
@@ -66,9 +69,11 @@ import { ERASURE_REPLAY_ACTOR, type ErasureLogVerdicts, recordReplayEvent } from
  *
  * - The request is there, before its run (the backup caught it during its hold, say): it must name the entry's person
  *   (its subject's id, or one of its addresses, hashes to one the entry holds), and is moved to `running` at once, due
- *   now, with the addresses the entry matched among the tenant's values added to its own and a `-replayed` event. The
- *   person already had their hold and was erased once, so it is neither held again nor prechecked, and nobody can
- *   cancel it. A cancelled one whose person has opened another erasure since is left, and that one is run instead.
+ *   now, with the addresses the entry matched among the tenant's values added to its own and a `-replayed` event, the
+ *   move and the event in one transaction (where the event cannot be written, the request stays where it was, and a
+ *   later tick resumes it). The person already had their hold and was erased once, so it is neither held again nor
+ *   prechecked, and nobody can cancel it. A cancelled one whose person has opened another erasure since is left, and
+ *   that one is run instead.
  * - It is there, cancelled, with its subject nulled by another erasure of the person since: whatever the tenant still
  *   holds that the entry names (an address the person no longer has, say) is erased under it again (revived, with a
  *   `-replayed` event); with nothing left, it is closed `done`.
@@ -437,31 +442,40 @@ async function replayEntry(
         // their finished ones). Whatever the restored database still holds that the entry names (an address the person
         // had then and not since, say) is erased under this request again; with nothing left, it is closed. Either
         // way the entry is current, and read no more.
+        // Each move and its `-replayed` event are one transaction (`withEvent`): both are written, or neither is.
+        const replayed = { from: 'cancelled', logged: entry.requestId }
         if (!matched) {
-            const closed = await transitionPersonalDataRequest(db, tenantId, own.id, { from: 'cancelled', to: 'done' })
-            if (!closed) return 'current'
-            await recordReplayEvent(db, tenantId, closed, 'replayed', { from: 'cancelled', logged: entry.requestId })
-            return 'reconciled'
+            const closed = await withEvent(db, tenantId, replayed, (port) =>
+                transitionPersonalDataRequest(port, tenantId, own.id, { from: 'cancelled', to: 'done' }),
+            )
+            return closed ? 'reconciled' : 'current'
         }
+        const moving = { event: false }
         const reviveAs = (subject: string) =>
-            reviveCancelledErasure(db, tenantId, own.id, {
-                subjectUserId: subject,
-                subjectEmails: emails,
-                unlinked: newErasureToken(),
-                nextRunAt: now,
-            })
+            withEvent(
+                db,
+                tenantId,
+                replayed,
+                (port) =>
+                    reviveCancelledErasure(port, tenantId, own.id, {
+                        subjectUserId: subject,
+                        subjectEmails: emails,
+                        unlinked: newErasureToken(),
+                        nextRunAt: now,
+                    }),
+                moving,
+            )
         let revived: Awaited<ReturnType<typeof reviveAs>>
         try {
             revived = await reviveAs(subjectUserId)
         } catch (error) {
             // The person has another erasure open (the open index admits one per subject), which erases them by their
-            // id: this one takes the addresses alone, under a stand-in.
-            if (userId === null) throw error
+            // id: this one takes the addresses alone, under a stand-in. Not where the event failed: the revival was
+            // rolled back with it, and a later tick revives it again.
+            if (userId === null || moving.event) throw error
             revived = await reviveAs(`replay-${newErasureToken().slice('erased:'.length)}`)
         }
-        if (!revived) return 'current'
-        await recordReplayEvent(db, tenantId, revived, 'replayed', { from: 'cancelled', logged: entry.requestId })
-        return 'resumed'
+        return revived ? 'resumed' : 'current'
     }
     let opened: Awaited<ReturnType<typeof openPersonalDataRequest>>
     try {
@@ -537,22 +551,36 @@ async function resumeRestored(
         throw new Error("SSSB personal data: a logged erasure's request names someone the entry does not")
     }
     let moved: Awaited<ReturnType<typeof transitionPersonalDataRequest>>
+    // The move and its `-replayed` event are one transaction (`withEvent`): a request the run finds `running` carries
+    // the event that marks it the replay's, or the move was rolled back with the event and the request is still where
+    // it was, for a later tick to resume. The same holds on the request the replay converges on, whose event names this
+    // entry (`logged`).
+    const moving = { event: false }
     try {
-        moved = await transitionPersonalDataRequest(db, tenantId, row.id, {
-            from: row.state,
-            to: 'running',
-            fields: {
-                nextRunAt: now,
-                pauseReason: null,
-                lastError: null,
-                attempts: 0,
-                subjectEmails: [...new Set([...own.map((email) => email.toLowerCase()), ...emails])].sort(),
-                // A fresh unlinked token: nothing was written with the old one in this database (the erasure never ran
-                // here), and a cancelled request no longer has one.
-                unlinked: newErasureToken(),
-            },
-        })
+        moved = await withEvent(
+            db,
+            tenantId,
+            { from: row.state, logged: entry.requestId },
+            (port) =>
+                transitionPersonalDataRequest(port, tenantId, row.id, {
+                    from: row.state,
+                    to: 'running',
+                    fields: {
+                        nextRunAt: now,
+                        pauseReason: null,
+                        lastError: null,
+                        attempts: 0,
+                        subjectEmails: [...new Set([...own.map((email) => email.toLowerCase()), ...emails])].sort(),
+                        // A fresh unlinked token: nothing was written with the old one in this database (the erasure
+                        // never ran here), and a cancelled request no longer has one.
+                        unlinked: newErasureToken(),
+                    },
+                }),
+            moving,
+        )
     } catch (error) {
+        // The event failed: nothing was written, and a later tick resumes the request.
+        if (moving.event) throw error
         // A cancelled request whose person has opened another erasure since: the open index admits one. That one is
         // the person's erasure to run; this entry is replayed under its own row once it is no longer open.
         const open =
@@ -569,8 +597,54 @@ async function resumeRestored(
         if (after && CURRENT_STATES.includes(after.state)) return 'current'
         throw new Error("SSSB personal data: a logged erasure's request moved while the replay resumed it")
     }
-    await recordReplayEvent(db, tenantId, moved, 'replayed', { from: row.state, logged: entry.requestId })
     return 'resumed'
+}
+
+/**
+ * A move of the replay's (`move`, given a port) and, when it moved a request, that request's `-replayed` event with
+ * `detail`, in ONE tenant transaction: both commit, or neither does. A request the replay moved on without its event
+ * would be taken by the run for a first pass of its own (`log`, ./personal-data.ts), which keeps no address by the
+ * entry. Sets `moving.event` once the move is done and the event is being written, so a caller can tell a failed event
+ * (nothing written, retried by a later tick) from a failed move.
+ */
+async function withEvent(
+    db: DbPort,
+    tenantId: string,
+    detail: Record<string, string>,
+    move: (port: DbPort) => Promise<PersonalDataRequest | null>,
+    moving: { event: boolean } = { event: false },
+): Promise<PersonalDataRequest | null> {
+    return inOneTransaction(db, tenantId, async (port) => {
+        const moved = await move(port)
+        if (!moved) return null
+        moving.event = true
+        await recordReplayEvent(port, tenantId, moved, 'replayed', detail)
+        return moved
+    })
+}
+
+/**
+ * `work` inside one transaction of `tenantId`'s: the port it is handed runs every `withTenant` in that transaction (and
+ * refuses another tenant), so the db functions it calls with that port commit together or not at all.
+ */
+async function inOneTransaction<T>(db: DbPort, tenantId: string, work: (port: DbPort) => Promise<T>): Promise<T> {
+    return db.withTenant(tenantId, (trx) => {
+        const now = db.now?.bind(db)
+        const port: DbPort = {
+            isolation: db.isolation,
+            getDb: () => trx,
+            withTenant: <U>(id: string, fn: (inner: Transaction<DB>) => Promise<U>): Promise<U> => {
+                if (id !== tenantId) {
+                    return Promise.reject(new Error('SSSB personal data: one transaction holds one tenant'))
+                }
+                return fn(trx)
+            },
+            ready: () => db.ready(),
+            migrateToLatest: () => db.migrateToLatest(),
+            ...(now && { now }),
+        }
+        return work(port)
+    })
 }
 
 /**

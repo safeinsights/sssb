@@ -652,8 +652,26 @@ describe("the erasure log's key", () => {
         expect(problems.some((problem) => problem.includes(`Runner (${type})`))).toBe(true)
     })
 
+    // What the refusal says: a function may run as the role; any other resource is refused for naming it, which only a
+    // type known to run no code may do (safeinsights/sssb#406), whether or not it runs as it.
+    it('says a resource outside the types that run no code names the server’s role, and a function may run as it', () => {
+        const named = secretGrantProblems(
+            withKey([readKey], ref('Key'), {
+                Runner: { Type: 'AWS::Future::Runner', Properties: { R: ref('ServerRole') } },
+            }),
+        )
+        expect(named.join('\n')).toContain(
+            'names the server’s role ServerRole, which only a resource that runs no code may name (safeinsights/sssb#406): Runner (AWS::Future::Runner)',
+        )
+        expect(named.join('\n')).not.toContain('may run as')
+        const running = secretGrantProblems(withKey([readKey], ref('Key'), { WorkerFn: fn('ServerRole') }))
+        expect(running.join('\n')).toContain(
+            'may run as the server’s role ServerRole: WorkerFn (AWS::Lambda::Function)',
+        )
+    })
+
     // Every type is read but a few known not to run code as a role: one this check has never heard of, naming the
-    // server's role anywhere in its properties, may run as it (review round 3, H1 and H2).
+    // server's role anywhere in its properties, is refused (review round 3, H1 and H2).
     it.each([
         [
             'a Synthetics canary',

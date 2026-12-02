@@ -354,8 +354,8 @@ const ERASURE_LOG_KEY_READ = ['secretsmanager:GetSecretValue', 'secretsmanager:D
  * resource policy that lets the role in (a bucket's, a topic's, a queue's, a KMS key's, a secret's, which this file
  * judges for the cluster's secret and the key itself), an alarm, a dashboard or a log group that names it, and the IAM
  * policies themselves (`POLICY_TYPES`), whose grants `placedGrantsOf` reads. Every other type is scanned, all its
- * properties (`serverOf`): one this check has never heard of that names the role may run as it. The template's
- * `Outputs` are not resources, and are not read.
+ * properties (`serverOf`): one this check has never heard of that names the role is refused, since it may run as it.
+ * The template's `Outputs` are not resources, and are not read.
  */
 const RUNS_NO_CODE = new Set([
     'AWS::S3::BucketPolicy',
@@ -406,8 +406,9 @@ function namesRole(value, roleId, roleName) {
  * without the marker (the Migrator, another of the adopter's) is never the server. With the role it runs as, when that
  * role is an `AWS::IAM::Role` of the stack that nothing else runs as. Another function whose `Role` is not exactly a
  * `Fn::GetAtt` of a role of the stack (a `Fn::Sub` or `Fn::Join` of the server's, an ARN the check cannot place) may run
- * as it, and so may any other resource that names it anywhere in its properties (`namesRole`), unless its type is one
- * known to run no code (`RUNS_NO_CODE`). Otherwise `why` says what was found: then nothing is the erasure log's key, and
+ * as it; any other resource that names it anywhere in its properties (`namesRole`) is refused for naming it, whether or
+ * not it runs as it, unless its type is one known to run no code (`RUNS_NO_CODE`; safeinsights/sssb#406 holds the
+ * shapes that name it harmlessly). Otherwise `why` says what was found: then nothing is the erasure log's key, and
  * a grant on it fails.
  * @param {Resources} all
  * @returns {{ server: { fn: Resource, roleId: string, keyed: boolean } } | { why: string }}
@@ -435,15 +436,29 @@ function serverOf(all) {
     const roleId = roleOf(all, fn)
     if (roleId === undefined) return { why: `${serverId}’s Role is not a Fn::GetAtt of a role of the stack` }
     const roleName = all[roleId]?.Properties?.RoleName
-    const sharing = Object.entries(all)
-        .filter(([id, r]) => {
-            if (id === serverId || id === roleId) return false
-            if (r.Type === 'AWS::Lambda::Function') return roleOf(all, r) === undefined || roleOf(all, r) === roleId
-            if (RUNS_NO_CODE.has(r.Type)) return false
-            return namesRole(r.Properties ?? {}, roleId, roleName)
-        })
-        .map(([id, r]) => `${id} (${r.Type})`)
-    if (sharing.length > 0) return { why: `may run as the server’s role ${roleId}: ${sharing.join(', ')}` }
+    const others = Object.entries(all).filter(([id]) => id !== serverId && id !== roleId)
+    const listed = (/** @type {[string, Resource][]} */ found) => found.map(([id, r]) => `${id} (${r.Type})`).join(', ')
+    // A function whose role is the server's, or one the check cannot place, may run as it.
+    const running = others.filter(
+        ([, r]) => r.Type === 'AWS::Lambda::Function' && (roleOf(all, r) === undefined || roleOf(all, r) === roleId),
+    )
+    // Any other resource is refused for naming the role, whether or not it runs as it: only a type known to run no
+    // code may (safeinsights/sssb#406 has the shapes that name it harmlessly).
+    const namingRole = others.filter(
+        ([, r]) =>
+            r.Type !== 'AWS::Lambda::Function' &&
+            !RUNS_NO_CODE.has(r.Type) &&
+            namesRole(r.Properties ?? {}, roleId, roleName),
+    )
+    const why = [
+        ...(running.length > 0 ? [`may run as the server’s role ${roleId}: ${listed(running)}`] : []),
+        ...(namingRole.length > 0
+            ? [
+                  `names the server’s role ${roleId}, which only a resource that runs no code may name (safeinsights/sssb#406): ${listed(namingRole)}`,
+              ]
+            : []),
+    ]
+    if (why.length > 0) return { why: why.join('; ') }
     return { server: { fn, roleId, keyed: naming.length === 1 } }
 }
 

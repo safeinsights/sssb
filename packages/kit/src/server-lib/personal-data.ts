@@ -1081,14 +1081,18 @@ class ClaimLost extends Error {
     }
 }
 
-/** One invitation revocation of step 3 as `step3Done` holds it: the team's slug, a space, the address. */
-const step3Key = (slug: string, email: string): string => `${slug} ${email}`
-
-/** The team and the address of a `step3Key` (a slug holds no space). */
-function step3Pair(key: string): [slug: string, email: string] {
-    const space = key.indexOf(' ')
-    return [key.slice(0, space), key.slice(space + 1)]
+/** One invitation revocation of step 3: an address, in one team. */
+interface Step3Pair {
+    slug: string
+    email: string
 }
+
+/**
+ * A pair as `step3Done` holds it: the team's slug, a space, the address. Only ever computed from the pair, never read
+ * back into one (the call is made from the pair itself), so a slug may hold a space; two pairs share a key only where
+ * an address holds one too.
+ */
+const step3Key = ({ slug, email }: Step3Pair): string => `${slug} ${email}`
 
 /** What an erasure released at its deadline says, as its `last_error` and its run's reason. */
 const ERASE_DEADLINE = 'erase.deadline'
@@ -1146,7 +1150,9 @@ function accountOutcomeAfter(before: ErasureAccountOutcome | null, answer: Accou
  *    and an org per call, `MEMBER_LISTS_AT_ONCE` at once), the orgs read from the tenant's own `organizations` rows;
  *    not to an address only the log entry kept (below), which may be someone else's now. Each call's end is kept on
  *    the row (`step3Done`, fenced on the claim), so a later run of the same pass asks only what is left; cleared when
- *    the request moves to `settling` (the settle pass asks every one again) and to `done`;
+ *    the request moves to `settling` and to `done`. So the settle pass asks every one again, unless it fails after
+ *    step 3 and is retried: the retry skips those the settle pass finished. Until it is cleared, it keeps an address a
+ *    later run of the first pass dropped from `subjectEmails`;
  * 4. the inventory's tables (`eraseInventoryTables`), then the app's `erase` hook (`pending` → resumed after a
  *    backoff, the request unchanged);
  * 5. the framework's tables (`erasePersonRows`);
@@ -1367,15 +1373,14 @@ export async function runPersonalDataRequest(
             // goes on where it stopped. Each call's end is kept on the row, a few at a time and at the step's end,
             // fenced on the claim; what is not kept yet goes with the release or the failure's write.
             const pairs = revocable
-                .flatMap((email) => orgSlugs.map((slug) => step3Key(slug, email)))
-                .filter((key) => !step3Done.has(key))
+                .flatMap((email): Step3Pair[] => orgSlugs.map((slug) => ({ slug, email })))
+                .filter((pair) => !step3Done.has(step3Key(pair)))
             await mapBounded(
                 pairs,
                 MEMBER_LISTS_AT_ONCE,
-                async (key) => {
-                    const [slug, email] = step3Pair(key)
-                    await deps.auth.revokeInvites(email, [slug])
-                    step3Done.add(key)
+                async (pair) => {
+                    await deps.auth.revokeInvites(pair.email, [pair.slug])
+                    step3Done.add(step3Key(pair))
                     step3Unsaved += 1
                     if (step3Unsaved >= MEMBER_LISTS_AT_ONCE) await saveStep3()
                 },

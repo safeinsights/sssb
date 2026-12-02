@@ -363,7 +363,9 @@ values is not cut short" (which the backstop addendum repeats) no longer holds.
   each, so a tenant of many teams cannot carry one call far past it. Each finished call is kept on the request row
   (`step3_done`, framework migration 0025, written a few at a time, fenced on the run's claim), so a run released or
   failed mid-step asks only what is left; it is cleared when the request moves to `settling`, whose pass asks every
-  call again, and to `done`.
+  call again, and to `done`. A settle pass that fails after step 3 and is retried skips the calls it finished, so an
+  invitation made between the two runs survives; the window is the retry's back-off. Until it is cleared the column
+  keeps an address the run has since dropped from the request.
 - **The log is still written after step 6.** A first pass that finds its own signed entry is taken for a replay and
   skips the provider's half, so an entry written before step 6 would leave a failed step 6 never run again.
 - **What became of the account is kept and recorded.** The first pass keeps `deleteAccount`'s answer on the request row
@@ -392,7 +394,9 @@ values is not cut short" (which the backstop addendum repeats) no longer holds.
   (the addresses its entry matched, the same-person check, its `-replayed` event): the run releases it untouched, due
   at once, `last_error` `erase.replay`, counted `deferred`. Run as an ordinary first pass, it would take the provider's
   half again; run as a replay by itself, it would erase by the addresses the restored row holds, and miss one only the
-  replay's match of the entry against the tenant's values finds.
+  replay's match of the entry against the tenant's values finds. The replay moves the request to `running` and records
+  its `-replayed` event in one transaction, so a run never finds the request resumed without the event (which it would
+  take for an ordinary retry and keep no address by the entry).
 - **An erasure deletes its own hold notices** (framework migration 0024, which replaces `sssb_erase_person` with
   0023's guards, signature and return keys). Every `personal-data.erasure-held` notice whose payload names the running
   request is deleted, in anyone's inbox, counted under `notifications`. Kept with the address replaced, as before, it

@@ -14,8 +14,9 @@ import { Kysely, sql } from 'kysely'
  * `step3_done`: how far the current pass's step 3 got, so a run released at its deadline (or failing) mid-step goes on
  * where it stopped rather than asking the provider again from the start: one `<team slug> <address>` per invitation
  * revocation finished in this pass. Written as calls finish, fenced on the run's claim; cleared when the request moves
- * to `settling` (the settle pass runs step 3 in full) and to `done`. It holds the person's addresses only while the
- * request holds them in `subject_emails`.
+ * to `settling` and to `done`. So the settle pass runs step 3 in full, unless it fails after step 3 and is retried: the
+ * retry skips the revocations the settle pass finished. Until it is cleared, it keeps an address the run has dropped
+ * from `subject_emails` (a later run of the first pass that no longer finds it the person's).
  *
  * The grant is unchanged: table-level grants cover columns added later (as in 0014, 0016 and 0017). It names the one
  * table it touches (the order-independence rule in ./index.ts).

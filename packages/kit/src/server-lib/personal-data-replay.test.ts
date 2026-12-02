@@ -247,6 +247,26 @@ function watched(world: World, onQuery: (sql: string) => void): DbPort {
     return { ...world.port, getDb: () => db, withTenant: (tenantId, fn) => family.runWithTenant(db, tenantId, fn) }
 }
 
+/**
+ * `world`'s database through a Kysely handle whose first `count` writes of a `-replayed` event throw, as a connection
+ * lost on that write would: inside its transaction, so whatever else that transaction wrote is rolled back with it.
+ */
+function failingReplayedEvents(world: World, count: number): DbPort {
+    let left = count
+    const db = new Kysely<DB>({ dialect: new PGliteDialect(world.client) }).withPlugin({
+        transformQuery(args) {
+            const write = args.node.kind === 'InsertQueryNode' ? JSON.stringify(args.node) : ''
+            if (left > 0 && write.includes('personal-data.erasure-replayed')) {
+                left -= 1
+                throw new Error('connection reset')
+            }
+            return args.node
+        },
+        transformResult: async (args) => args.result,
+    })
+    return { ...world.port, getDb: () => db, withTenant: (tenantId, fn) => family.runWithTenant(db, tenantId, fn) }
+}
+
 /** The person's rows in harbor: an app row, a notice, an acceptance (evidence), an audit row and an inbound mail. */
 async function givePersonRows(world: World, id: string, email: string): Promise<void> {
     const depot = orgs['depot']!
@@ -1688,6 +1708,77 @@ describe('the replay after a backup restore', () => {
         })
     })
 
+    it('leaves a restored held request held when its -replayed event cannot be written, and resumes it with the event on a later tick (RA2)', async () => {
+        const original = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        accounts.set('fixture-held', { id: 'fixture-held', name: 'Held', emails: ['held@example.test'] })
+        await givePersonRows(original, 'fixture-held', 'held@example.test')
+        const deps = depsOf(original, auth, log)
+        const { request } = await requestErasure(deps, {
+            tenantId: harbor,
+            orgId: orgs['steward']!,
+            actor: OPERATOR,
+            by: 'operator',
+            subjectUserId: 'fixture-held',
+            now: T0,
+        })
+        // Mail from an address the person verified after the request opened: the backup holds it, the request does not.
+        await original.db
+            .insertInto('inbound_emails')
+            .values({
+                tenant_id: harbor,
+                org_id: orgs['depot']!,
+                from_email: 'held.new@example.test',
+                to_email: 'desk@example.test',
+            })
+            .execute()
+        const backup = await original.client.dumpDataDir('none')
+        accounts.set('fixture-held', {
+            id: 'fixture-held',
+            name: 'Held',
+            emails: ['held@example.test', 'held.new@example.test'],
+        })
+        const end = at(personalData.policy.holdDays * DAY_MS)
+        expect((await runPersonalDataRequest(original.port, harbor, request.id, deps, end)).outcome).toBe('settling')
+        const settled = new Date(end.getTime() + PERSONAL_DATA_SETTLE_MS)
+        expect((await runPersonalDataRequest(original.port, harbor, request.id, deps, settled)).outcome).toBe('done')
+        // `delete`, and the second address registered since by someone else: only the entry says it was the person's.
+        accounts.delete('fixture-held')
+        accounts.set('fixture-other', { id: 'fixture-other', name: 'Other', emails: ['held.new@example.test'] })
+
+        const restored = await restore(backup)
+        // The replay's first `-replayed` write is lost: the move to `running` goes with it.
+        const port = failingReplayedEvents(restored, 1)
+        const restoredDeps = { ...depsOf(restored, auth, log), db: port }
+        const now = new Date(end.getTime() + DAY_MS)
+        const first = await runPersonalDataTick(port, now, restoredDeps)
+        expect(first.erasureReplay).toMatchObject({ resumed: 0, failed: 1 })
+        expect(await getPersonalDataRequest(restored.port, harbor, request.id)).toMatchObject({
+            state: 'held',
+            subjectEmails: ['held@example.test'],
+        })
+        expect(await replayedOf(restored, request.id)).toEqual([])
+        // The next tick's replay resumes it, with its event, and the run keeps the entry's address for the rows.
+        let when = new Date(now.getTime() + 60_000)
+        expect((await runPersonalDataTick(port, when, restoredDeps)).erasureReplay).toMatchObject({
+            resumed: 1,
+            failed: 0,
+        })
+        expect(await replayedOf(restored, request.id)).toEqual([{ from: 'held', logged: request.id }])
+        when = new Date(when.getTime() + 60_000)
+        expect((await runPersonalDataTick(port, when, restoredDeps)).erasures).toMatchObject({ ran: 1, failed: 0 })
+        when = new Date(when.getTime() + PERSONAL_DATA_SETTLE_MS)
+        expect((await runPersonalDataTick(port, when, restoredDeps)).erasures).toMatchObject({ ran: 1, failed: 0 })
+        expect((await getPersonalDataRequest(restored.port, harbor, request.id))?.state).toBe('done')
+        expect(await mailOf(restored)).toEqual([expect.stringMatching(/^erased:/), expect.stringMatching(/^erased:/)])
+        await expectPersonErased(restored.db, harbor, {
+            id: 'fixture-held',
+            emails: ['held@example.test', 'held.new@example.test'],
+        })
+    })
+
     it('keeps treating a restored held request as a replay on the retry of a first run that failed once the replay resumed it', async () => {
         const { restored, log, auth, request, now } = await heldThenRestored()
         // The app's erase hook fails once, before step 5.
@@ -2006,6 +2097,14 @@ describe('the replay after a backup restore', () => {
         expect(left.map((row) => row.from_email)).toEqual(['OLD@EXAMPLE.TEST'])
 
         const now = new Date(end.getTime() + DAY_MS)
+        // A replay whose `-replayed` write is lost revives nothing: the request stays cancelled, for the next one.
+        const lost = await runErasureReplay(failingReplayedEvents(restored, 1), now, {
+            erasureLog: log,
+            inventory: personalData,
+            auth,
+        })
+        expect(lost).toMatchObject({ resumed: 0, failed: 1 })
+        expect((await getPersonalDataRequest(restored.port, harbor, request.id))?.state).toBe('cancelled')
         const { replay, outcomes } = await replayAndRun(restored, depsOf(restored, auth, log), log, now)
         expect(replay).toMatchObject({ resumed: 1, failed: 0 })
         expect(outcomes).toEqual(['settling', 'done'])

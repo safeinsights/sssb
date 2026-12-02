@@ -1308,6 +1308,45 @@ describe('runPersonalDataRequest', () => {
         }
     })
 
+    it('asks a team whose slug holds a space with its own slug and address, and skips it on a resume only once asked (S5)', async () => {
+        const added = await db
+            .insertInto('organizations')
+            .values({ tenant_id: harbor, slug: 'two words', name: 'Two words' })
+            .returning('id')
+            .executeTakeFirstOrThrow()
+        try {
+            const { request } = await operatorRequest(person, zero)
+            const email = `p${counter}@example.test`
+            const revoked = () => auth.calls.filter((call) => call.startsWith('revoke:'))
+            // The first run's call for annex fails; the other teams' calls, in flight beside it, finish.
+            const revokeInvites = auth.auth.revokeInvites
+            let failAnnex = true
+            auth.auth.revokeInvites = async (address: string, orgSlugs: readonly string[]) => {
+                const answer = revokeInvites(address, orgSlugs)
+                if (failAnnex && orgSlugs.includes('annex')) {
+                    failAnnex = false
+                    throw new Error('provider 503')
+                }
+                return answer
+            }
+            expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).outcome).toBe('failed')
+            expect(revoked().sort()).toEqual(
+                ['annex', 'depot', 'steward', 'two words'].map((team) => `revoke:${email}@${team}`),
+            )
+            // Kept as `<team slug> <address>`, the slug's space and all.
+            expect((await reread(request.id)).step3Done?.sort()).toEqual(
+                ['depot', 'steward', 'two words'].map((team) => `${team} ${email}`),
+            )
+            const before = revoked().length
+            expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), at(DAY_MS))).outcome).toBe(
+                'settling',
+            )
+            expect(revoked().slice(before)).toEqual([`revoke:${email}@annex`])
+        } finally {
+            await db.deleteFrom('organizations').where('id', '=', added.id).execute()
+        }
+    })
+
     it('takes the person off only the teams they are in, and revokes invitations an address and a team per call, a few at a time', async () => {
         const extra = Array.from({ length: 6 }, (_, i) => `fixture-yard-${i}`)
         const added = await db
