@@ -592,6 +592,7 @@ export function erasureOf(erased: DemoErasedPerson) {
                         subjectEmails: null,
                         unlinked: null,
                         archive: null,
+                        requestedBy: row.requestedBy === personId ? pseudonym : row.requestedBy,
                     }
                 }
                 return row.requestedBy === personId ? { ...row, requestedBy: pseudonym } : row

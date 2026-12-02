@@ -1,0 +1,441 @@
+import { strFromU8, unzipSync } from 'fflate'
+import { describe, expect, it } from 'vitest'
+import type { SeedPerson } from '@sssb/app-config/seed'
+import type { AuditEntry } from '../components/simulator/events-app'
+import type { PersonalDataPolicy } from '../core/personal-data'
+import {
+    approveErasure,
+    buildDemoArchive,
+    type DemoErasedPerson,
+    type DemoPersonalDataRequest,
+    downloadExport,
+    erasureOf,
+    holdRecipients,
+    isOperator,
+    pauseErasure,
+    PersonalDataRefused,
+    requestErasure,
+    requestExport,
+} from './personal-data-twin'
+
+/**
+ * The twin's rules without the world: who may move a request, what an erasure does to each table, who is told, and
+ * what a copy holds. The world-level flows (the clock, the screens' views) are world-personal-data.test.tsx's.
+ */
+
+const person = (id: string, orgSlug: string, role: SeedPerson['memberships'][number]['role']): SeedPerson => ({
+    id,
+    name: `Name ${id}`,
+    email: `${id}@example.test`,
+    locale: 'en',
+    tenantSlug: 'harbor',
+    memberships: [{ orgSlug, role }],
+    restricted: false,
+})
+
+// `steward` is the fixture's operator org.
+const opOne = person('op-one', 'steward', 'admin')
+const opTwo = person('op-two', 'steward', 'admin')
+const admin = person('team-admin', 'depot', 'admin')
+const member = person('team-member', 'depot', 'member')
+const everyone = [opOne, opTwo, admin, member]
+
+const actorIn = (who: SeedPerson, orgSlug: string) => ({ person: who, orgSlug })
+const policy: PersonalDataPolicy = {
+    selfErase: 'request',
+    holdDays: 3,
+    notifyDuringHold: 'team-admins',
+    selfExport: true,
+}
+const NOW = Date.parse('2026-03-01T10:00:00.000Z')
+const DAY_MS = 86_400_000
+
+const codeOf = (action: () => unknown): string | undefined => {
+    try {
+        action()
+    } catch (error) {
+        return error instanceof PersonalDataRefused ? error.code : 'other'
+    }
+    return undefined
+}
+
+describe('who is an operator', () => {
+    it('is a member of the operator org, acting in it', () => {
+        expect(isOperator(actorIn(opOne, 'steward'))).toBe(true)
+        expect(isOperator(actorIn(admin, 'depot'))).toBe(false)
+        // An operator acting in another team is a team member there, not an operator.
+        expect(
+            isOperator(
+                actorIn(
+                    { ...opOne, memberships: [...opOne.memberships, { orgSlug: 'depot', role: 'admin' }] },
+                    'depot',
+                ),
+            ),
+        ).toBe(false)
+        // A role without standing wields nothing.
+        expect(isOperator(actorIn(person('nobody', 'steward', 'none'), 'steward'))).toBe(false)
+    })
+})
+
+describe('an erasure of an operator', () => {
+    it('is never paused by the person, nor by another operator unless it is not theirs', () => {
+        const started = requestErasure([], {
+            actor: actorIn(opOne, 'steward'),
+            subject: opTwo,
+            by: 'operator',
+            nowMs: NOW,
+            policy,
+        })
+        const open = started.requests
+        // Nobody pauses an erasure of themselves, an operator included (manageAll would pass the ability check).
+        expect(
+            codeOf(() =>
+                pauseErasure(open, {
+                    actor: actorIn(opTwo, 'steward'),
+                    requestId: started.request.id,
+                    reason: 'other',
+                    people: everyone,
+                }),
+            ),
+        ).toBe('forbidden')
+        // Another operator may.
+        expect(
+            pauseErasure(open, {
+                actor: actorIn(opOne, 'steward'),
+                requestId: started.request.id,
+                reason: 'other',
+                people: everyone,
+            }).request.state,
+        ).toBe('paused')
+    })
+
+    it('is started by an operator only', () => {
+        expect(
+            codeOf(() =>
+                requestErasure([], {
+                    actor: actorIn(admin, 'depot'),
+                    subject: member,
+                    by: 'operator',
+                    nowMs: NOW,
+                    policy,
+                }),
+            ),
+        ).toBe('forbidden')
+        // A person asks for another person's erasure as themselves: refused.
+        expect(
+            codeOf(() =>
+                requestErasure([], { actor: actorIn(admin, 'depot'), subject: member, by: 'self', nowMs: NOW, policy }),
+            ),
+        ).toBe('forbidden')
+    })
+
+    it("converges on the open one, and an operator's start of a requested one approves it", () => {
+        const own = requestErasure([], {
+            actor: actorIn(member, 'depot'),
+            subject: member,
+            by: 'self',
+            nowMs: NOW,
+            policy,
+        })
+        expect(own.request.state).toBe('requested')
+        const again = requestErasure(own.requests, {
+            actor: actorIn(member, 'depot'),
+            subject: member,
+            by: 'self',
+            nowMs: NOW + 1,
+            policy,
+        })
+        expect(again.request.id).toBe(own.request.id)
+        expect(again.events).toEqual([])
+        const approved = requestErasure(own.requests, {
+            actor: actorIn(opOne, 'steward'),
+            subject: member,
+            by: 'operator',
+            nowMs: NOW,
+            policy,
+        })
+        expect(approved.request).toMatchObject({
+            id: own.request.id,
+            state: 'held',
+            holdUntil: new Date(NOW + 3 * DAY_MS).toISOString(),
+        })
+        expect(approved.events.map((event) => event.type)).toEqual(['audit', 'hold-notice'])
+        // Approving a held one is the same request again, and says nothing.
+        const twice = approveErasure(approved.requests, {
+            actor: actorIn(opOne, 'steward'),
+            requestId: own.request.id,
+            nowMs: NOW,
+            policy,
+        })
+        expect(twice.events).toEqual([])
+    })
+
+    it("records the person as the request's pseudonym, never their id", () => {
+        const own = requestErasure([], {
+            actor: actorIn(member, 'depot'),
+            subject: member,
+            by: 'self',
+            nowMs: NOW,
+            policy,
+        })
+        const audit = own.events.find((event) => event.type === 'audit')
+        expect(audit).toMatchObject({ actorId: own.request.pseudonym })
+    })
+})
+
+describe('what an erasure does to the tables', () => {
+    const erased: DemoErasedPerson = {
+        personId: 'gone',
+        emails: ['gone@example.test'],
+        pseudonym: 'erased:11111111-1111-4111-8111-111111111111',
+        unlinked: 'erased:22222222-2222-4222-8222-222222222222',
+    }
+    const erase = erasureOf(erased)
+    const entry = (over: Partial<AuditEntry>): AuditEntry => ({
+        id: 'a',
+        at: '2026-01-01T00:00:00.000Z',
+        action: 'x',
+        subjectType: 'Thing',
+        subjectId: null,
+        actorUserId: 'someone',
+        ...over,
+    })
+
+    it('puts the pseudonym where the audit trail names them, in details too, and is idempotent', () => {
+        const rows = [
+            entry({
+                actorUserId: 'gone',
+                subjectId: 'gone@example.test',
+                detail: { who: 'GONE@example.test', n: 1, nested: { id: 'gone' } },
+            }),
+            entry({ actorUserId: 'other', subjectId: 'gone-not' }),
+        ]
+        const once = erase.audit(rows)
+        expect(once[0]).toMatchObject({
+            actorUserId: erased.pseudonym,
+            subjectId: erased.pseudonym,
+            detail: { who: erased.pseudonym, n: 1, nested: { id: erased.pseudonym } },
+        })
+        // Equality, never "contains": a different id that merely starts like theirs is untouched.
+        expect(once[1]).toEqual(rows[1])
+        expect(erase.audit(once)).toEqual(once)
+    })
+
+    it('keeps acceptances under the pseudonym, deletes their own notifications and preferences, and blanks mail they sent', () => {
+        const accepted = [
+            { agreementId: 'g', userId: 'gone', version: 1, acceptedAt: 'then' },
+            { agreementId: 'g', userId: 'other', version: 1, acceptedAt: 'then' },
+        ]
+        expect(erase.acceptances(accepted)).toEqual([{ ...accepted[0], userId: erased.pseudonym }, accepted[1]])
+        expect(erase.acceptances(erase.acceptances(accepted))).toEqual(erase.acceptances(accepted))
+
+        const notifications = [
+            {
+                id: '1',
+                recipientPersonId: 'gone',
+                orgSlug: 'depot',
+                kind: 'job.completed',
+                payload: {},
+                readAt: null,
+                createdAt: 't',
+            },
+            {
+                id: '2',
+                recipientPersonId: 'other',
+                orgSlug: 'depot',
+                kind: 'personal-data.erasure-held',
+                payload: { requestId: 'r', email: 'gone@example.test', holdUntil: '2026-01-01' },
+                readAt: null,
+                createdAt: 't',
+            },
+        ] as never
+        const left = erase.notifications(notifications)
+        expect(left).toHaveLength(1)
+        expect(left[0]?.payload).toMatchObject({ email: erased.unlinked, requestId: 'r' })
+        expect(erase.notifPrefs({ 'gone:depot': [], 'other:depot': [] })).toEqual({ 'other:depot': [] })
+
+        const mail = [
+            {
+                id: 'm',
+                toEmail: 'desk@example.test',
+                fromEmail: 'Gone@example.test',
+                subject: 'secret',
+                status: 'handled',
+                handler: null,
+                error: 'boom',
+                createdAt: 't',
+                tenantSlug: 'harbor',
+                orgSlug: 'depot',
+            },
+        ]
+        expect(erase.inbound(mail)[0]).toMatchObject({ fromEmail: erased.unlinked, subject: '', error: null })
+    })
+
+    it('revokes pending invitations to their address, and unlinks the jobs they started', () => {
+        const invites = [
+            { id: 'i1', email: 'Gone@Example.test', role: 'member', orgSlug: 'depot' },
+            { id: 'i2', email: 'other@example.test', role: 'member', orgSlug: 'depot' },
+        ]
+        expect(erase.invites(invites).map((invite) => invite.id)).toEqual(['i2'])
+        const jobs = [
+            { id: 'j', requestedBy: 'gone' },
+            { id: 'k', requestedBy: 'other' },
+        ] as never
+        expect(erase.jobs(jobs).map((job) => job.requestedBy)).toEqual([erased.unlinked, 'other'])
+    })
+
+    it('ends the request, forgets the person on it and their other requests, and deletes their copy', () => {
+        const base: DemoPersonalDataRequest = {
+            id: 'r1',
+            kind: 'erase',
+            state: 'held',
+            tenantSlug: 'harbor',
+            subjectPersonId: 'gone',
+            subjectEmails: ['gone@example.test'],
+            pseudonym: erased.pseudonym,
+            unlinked: erased.unlinked,
+            requestedBy: 'gone',
+            pauseReason: null,
+            holdUntil: 'then',
+            expiresAt: null,
+            orgSlug: 'depot',
+            createdAt: 'then',
+            archive: null,
+        }
+        const copy: DemoPersonalDataRequest = {
+            ...base,
+            id: 'r2',
+            kind: 'export',
+            state: 'done',
+            archive: new Uint8Array([1]),
+            pseudonym: null,
+            unlinked: null,
+        }
+        const [done, gone] = erase.requests([base, copy], 'r1')
+        expect(done).toMatchObject({
+            state: 'done',
+            subjectPersonId: null,
+            subjectEmails: null,
+            unlinked: null,
+            requestedBy: erased.pseudonym,
+        })
+        expect(gone).toMatchObject({ state: 'expired', subjectPersonId: null, archive: null })
+        expect(erase.requests([done as DemoPersonalDataRequest, gone as DemoPersonalDataRequest], 'r1')).toEqual([
+            done,
+            gone,
+        ])
+    })
+})
+
+describe('who is told of a hold', () => {
+    const teamMate = person('mate', 'depot', 'staff')
+    const people = [...everyone, teamMate]
+    const told = (notifyDuringHold: PersonalDataPolicy['notifyDuringHold'], actorId: string | null) =>
+        holdRecipients({ policy: { ...policy, notifyDuringHold }, subject: member, actorId, people })
+            .map((to) => `${to.recipient.id}@${to.orgSlug}`)
+            .sort()
+
+    it("tells the person's team admins and the operators under team-admins, never the person or the actor", () => {
+        expect(told('team-admins', null)).toEqual([
+            'mate@depot',
+            'op-one@steward',
+            'op-two@steward',
+            'team-admin@depot',
+        ])
+        expect(told('team-admins', 'op-one')).toEqual(['mate@depot', 'op-two@steward', 'team-admin@depot'])
+        expect(told('team-admins', 'team-member')).not.toContain('team-member@depot')
+    })
+
+    it('tells the operators alone under operators, and nobody under none', () => {
+        expect(told('operators', null)).toEqual(['op-one@steward', 'op-two@steward'])
+        expect(told('none', null)).toEqual([])
+    })
+})
+
+describe('a copy', () => {
+    const t = (key: string, values: Record<string, string> = {}) =>
+        `${key}${values['date'] ? ` ${values['date']}` : ''}`
+    const sources = {
+        person: member,
+        name: 'Member Person',
+        notifications: [],
+        notifPrefs: {},
+        acceptances: [{ agreementId: 'g', userId: 'team-member', version: 2, acceptedAt: 'then' }],
+        agreements: [
+            {
+                id: 'g',
+                tenantSlug: 'harbor',
+                kind: 'tos' as const,
+                version: 2,
+                title: 'Terms',
+                bodyMd: '',
+                gating: 'advisory' as const,
+            },
+        ],
+        audit: [
+            {
+                id: 'a',
+                at: 'then',
+                action: 'x',
+                subjectType: 'T',
+                subjectId: 's',
+                actorUserId: 'team-member',
+                orgSlug: 'depot',
+            },
+        ],
+        jobs: [],
+        inbound: [],
+    }
+
+    it('is a zip of the account, one file per section filed by team, and a README', () => {
+        const zip = buildDemoArchive({ sources, locale: 'en', nowMs: NOW, t })
+        const files = Object.fromEntries(
+            Object.entries(unzipSync(zip)).map(([path, bytes]) => [path, strFromU8(bytes)]),
+        )
+        expect(Object.keys(files)).toContain('README.html')
+        expect(JSON.parse(files['account.json'] ?? '')).toEqual({
+            name: 'Member Person',
+            emails: ['team-member@example.test'],
+        })
+        const activity = JSON.parse(files['sections/activity.json'] ?? '') as {
+            teams: { team: { slug: string; name: string }; rows: unknown[] }[]
+            rows: unknown[]
+        }
+        expect(activity.teams).toMatchObject([{ team: { slug: 'depot' }, rows: [{ action: 'x' }] }])
+        expect(activity.rows).toEqual([])
+        expect(files['README.html']).toContain('readme.made 2026-03-01')
+    })
+
+    it("is made for the person alone: an operator's own download never reaches theirs", () => {
+        const made = requestExport([], {
+            actor: actorIn(opOne, 'steward'),
+            subject: member,
+            by: 'operator',
+            nowMs: NOW,
+            policy,
+            makeArchive: () => new Uint8Array([1, 2, 3]),
+        })
+        expect(made.request).toMatchObject({ state: 'done', expiresAt: new Date(NOW + 7 * DAY_MS).toISOString() })
+        expect(made.events.map((event) => event.type)).toEqual(['audit', 'audit', 'export-ready'])
+        // The operator, the other operator and a stranger all get what a missing copy gets.
+        for (const actor of [actorIn(opOne, 'steward'), actorIn(opTwo, 'steward'), actorIn(admin, 'depot')]) {
+            expect(codeOf(() => downloadExport(made.requests, { actor, requestId: made.request.id, nowMs: NOW }))).toBe(
+                'not-found',
+            )
+        }
+        expect(
+            downloadExport(made.requests, { actor: actorIn(member, 'depot'), requestId: made.request.id, nowMs: NOW })
+                .archive,
+        ).toEqual(new Uint8Array([1, 2, 3]))
+        // And not once it has expired.
+        expect(
+            codeOf(() =>
+                downloadExport(made.requests, {
+                    actor: actorIn(member, 'depot'),
+                    requestId: made.request.id,
+                    nowMs: NOW + 7 * DAY_MS,
+                }),
+            ),
+        ).toBe('conflict')
+    })
+})
