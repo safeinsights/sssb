@@ -607,7 +607,10 @@ describe("Clerk's reverification becomes the screen's confirm step, never Clerk'
         user.totpEnabled = true
         const c = await client()
         const step = confirming(await c.removeAuthenticator())
-        session.attemptSecondFactorVerification.mockImplementationOnce(async () => ({ ...verification(), status: '' }))
+        session.attemptSecondFactorVerification.mockImplementationOnce(async () => ({
+            ...verification(),
+            status: '' as Status,
+        }))
         expect(await step.confirm({ code: GOOD_CODE })).toEqual({ status: 'refused', reason: 'failed' })
         expect(await step.confirm({ code: GOOD_CODE })).toEqual({ status: 'done', value: undefined })
         expect(session.startVerification).toHaveBeenCalledTimes(2)
