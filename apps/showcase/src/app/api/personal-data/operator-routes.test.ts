@@ -2,7 +2,7 @@
 // happy-dom (the default here) drops the forbidden `sec-*` request headers the cross-site guard reads.
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
-import { ForbiddenError, PreconditionFailedError } from '@sssb/kit/ports/errors'
+import { DatabaseUnavailableError, ForbiddenError, PreconditionFailedError } from '@sssb/kit/ports/errors'
 import { GET as getRequests } from './requests/route'
 import { GET as getHeldNotice } from './requests/[id]/route'
 import { POST as postApprove } from './requests/[id]/approve/route'
@@ -267,6 +267,9 @@ describe('POST /api/personal-data/requests/[id]/pause', () => {
         expect((await pause('because I said so')).status).toBe(400)
         expect((await pause(null)).status).toBe(400)
         expect(h.pauseRequest).not.toHaveBeenCalled()
+        // A bad reason is judged before any request is looked up: the same answer for an id that names one and one that does not.
+        h.getPersonalDataRequest.mockResolvedValue(null)
+        expect((await pause('because I said so', OTHER_ID)).status).toBe(400)
     })
 })
 
@@ -286,8 +289,14 @@ describe('the operators’ lookups and starts', () => {
         })
         h.findAccount.mockResolvedValue(null)
         expect((await postFind(post('/api/personal-data/find', { email: 'nobody@example.test' }))).status).toBe(404)
-        h.findAccount.mockRejectedValue(new Error('two accounts hold it'))
+        h.findAccount.mockRejectedValue(
+            new Error('more than one account in this tenant holds that address; find the account by its id'),
+        )
         expect((await postFind(post('/api/personal-data/find', { email: 'twice@example.test' }))).status).toBe(409)
+        // Any other failure keeps its own answer: the provider down is not an ambiguous address.
+        h.findAccount.mockRejectedValue(new DatabaseUnavailableError('resuming', 'the database is waking'))
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        expect((await postFind(post('/api/personal-data/find', { email: 'down@example.test' }))).status).toBe(503)
     })
 
     test.each([
@@ -306,6 +315,21 @@ describe('the operators’ lookups and starts', () => {
             expect(h.requestExport).not.toHaveBeenCalled()
             expect(h.requestErasure).not.toHaveBeenCalled()
             expect(h.findErasedPseudonyms).not.toHaveBeenCalled()
+        },
+    )
+
+    test.each([
+        ['people/export', postPeopleExport, '/api/personal-data/people/export'],
+        ['people/erase', postPeopleErase, '/api/personal-data/people/erase'],
+    ])(
+        '%s: a person naming their OWN id is refused too: it is the operators’ route, not a way round the policy',
+        async (_n, handler, path) => {
+            for (const someone of [MEMBER, TEAM_ADMIN]) {
+                h.requireUser.mockResolvedValue(someone)
+                expect((await handler(post(path, { userId: someone.id }))).status).toBe(403)
+            }
+            expect(h.requestExport).not.toHaveBeenCalled()
+            expect(h.requestErasure).not.toHaveBeenCalled()
         },
     )
 

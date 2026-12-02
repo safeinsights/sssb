@@ -26,6 +26,6 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         } catch (error) {
             throw refusedAsMissing(error)
         }
-        return moveErasure('cancel', user, scope, id)
+        return moveErasure('cancel', user, scope, id, found.state)
     })
 }

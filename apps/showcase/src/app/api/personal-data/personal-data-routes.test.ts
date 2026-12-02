@@ -246,9 +246,10 @@ describe('POST /api/personal-data/requests/[id]/cancel', () => {
     test('the person cancels an erasure they started themselves, while it is held', async () => {
         const response = await cancel(ID)
         expect(response.status).toBe(200)
+        // Only from the state the ability judged: an operator's pause in between is a lost race (409), not a cancel.
         expect(h.cancelRequest).toHaveBeenCalledWith(
             expect.anything(),
-            expect.objectContaining({ tenantId: 'tenant-northwind', requestId: ID }),
+            expect.objectContaining({ tenantId: 'tenant-northwind', requestId: ID, from: ['held'] }),
         )
     })
 

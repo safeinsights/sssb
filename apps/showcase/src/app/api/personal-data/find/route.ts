@@ -23,7 +23,16 @@ export async function POST(request: Request): Promise<Response> {
         let account
         try {
             account = await personalDataDeps().auth.findAccount(user.tenantSlug, { email: email.trim() })
-        } catch {
+        } catch (error) {
+            // Two accounts of the tenant hold the address, which the port refuses to choose between: the operator finds
+            // the person by id instead. Any other failure (the provider down, the database waking) keeps its own answer.
+            if (!(
+                error instanceof Error &&
+                error.constructor === Error &&
+                /more than one account/.test(error.message)
+            )) {
+                throw error
+            }
             return Response.json({ error: 'ambiguous' }, { status: 409 })
         }
         if (!account) return Response.json({ error: 'not found' }, { status: 404 })

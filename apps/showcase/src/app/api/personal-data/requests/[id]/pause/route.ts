@@ -18,6 +18,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         const user = await auth.requireUser()
         const id = requireUuidParam((await context.params).id)
         const { reason } = await readJsonObject(request)
+        // Judged before any request is looked up: it depends on the body alone, so it answers alike for every id.
+        if (typeof reason !== 'string' || !(PERSONAL_DATA_PAUSE_REASONS as readonly string[]).includes(reason)) {
+            return Response.json({ error: 'invalid-payload' }, { status: 400 })
+        }
         const scope = await sessionScope(user)
         if (!scope) return Response.json({ error: 'unknown org' }, { status: 404 })
         const found = await getPersonalDataRequest(db, scope.tenantId, id)
@@ -31,9 +35,6 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
             })
         } catch (error) {
             throw error instanceof ForbiddenError ? new NotFoundError() : error
-        }
-        if (typeof reason !== 'string' || !(PERSONAL_DATA_PAUSE_REASONS as readonly string[]).includes(reason)) {
-            return Response.json({ error: 'invalid-payload' }, { status: 400 })
         }
         const operator = canInActiveOrg(user, 'approve', 'PersonalDataRequest')
         try {

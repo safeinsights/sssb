@@ -189,7 +189,12 @@ export async function moveErasure(
     user: AuthUser,
     scope: { tenantId: string },
     requestId: string,
+    /** For a cancel: the state the route's `authorize` judged, so a request moved meanwhile is a 409, not cancelled. */
+    judged?: PersonalDataRequest['state'],
 ): Promise<Response> {
-    const service = { cancel: cancelRequest, approve: approveRequest, resume: resumeRequest }[move]
-    return moved(await service(personalDataDeps(), { tenantId: scope.tenantId, requestId, actor: sessionActor(user) }))
+    const input = { tenantId: scope.tenantId, requestId, actor: sessionActor(user) }
+    if (move === 'cancel') {
+        return moved(await cancelRequest(personalDataDeps(), { ...input, ...(judged && { from: [judged] }) }))
+    }
+    return moved(await (move === 'approve' ? approveRequest : resumeRequest)(personalDataDeps(), input))
 }

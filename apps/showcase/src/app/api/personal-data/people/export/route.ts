@@ -14,6 +14,9 @@ export async function POST(request: Request): Promise<Response> {
         const { userId } = await readJsonObject(request)
         const scope = await requireScope(user)
         if (typeof userId !== 'string' || !userId) return Response.json({ error: 'invalid-payload' }, { status: 400 })
+        // The operators' route: a person's own export goes through the self-service route (their own typed confirmation, the
+        // app's policy), so this first asks for what only an operator holds, whatever id the body names.
+        authorize(user, scope.orgId, 'approve', { type: 'PersonalDataRequest', orgId: scope.orgId })
         authorize(user, scope.orgId, 'export', { type: 'User', ownerId: userId })
         return askForCopy(user, scope, { by: 'operator', subjectUserId: userId })
     })
