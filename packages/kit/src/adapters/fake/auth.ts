@@ -128,7 +128,7 @@ function toUser(person: SeedPerson, activeOrgSlug: string): AuthUser {
         id: person.id,
         name: override.name ?? person.name,
         email: person.email,
-        emailVerified: person.emailVerified !== false,
+        emailVerified: seededEmailVerified(person),
         role,
         locale: override.locale ?? person.locale,
         // Ambient site: a person's tenant is fixed, never the active org's business.
@@ -136,6 +136,14 @@ function toUser(person: SeedPerson, activeOrgSlug: string): AuthUser {
         orgSlug: membership?.orgSlug ?? '',
         restricted: isRestricted(person.restricted, role),
     }
+}
+
+/**
+ * Whether the seed makes the person's address verified: left out, it is; otherwise only `true` is, so a seed written in
+ * JS that holds `null` or `'false'` is unverified, as Clerk's adapter reads an unknown value.
+ */
+function seededEmailVerified(person: SeedPerson): boolean {
+    return person.emailVerified === undefined ? true : person.emailVerified === true
 }
 
 /** The orgs a person belongs to, each with its per-org role — drives the OrgSwitcher. */
@@ -301,7 +309,7 @@ export const fakeAuth: AuthPort = {
             restricted: isRestricted(person.restricted, membership.role),
             name: readOverrides()[person.id]?.name ?? person.name,
             email: person.email,
-            emailVerified: person.emailVerified !== false,
+            emailVerified: seededEmailVerified(person),
         }
     },
 
@@ -373,7 +381,7 @@ export const fakeIdentitySource: ProviderIdentitySource = {
             tenantClaim: person.tenantSlug || undefined,
             name,
             email: person.email,
-            emailVerified: person.emailVerified !== false,
+            emailVerified: seededEmailVerified(person),
         }
     },
 }
