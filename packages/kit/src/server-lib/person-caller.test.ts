@@ -165,6 +165,8 @@ describe('requirePersonCaller: a token header', () => {
         ['an empty credential id', { credential: { kind: 'fixture-badge', id: '' } }],
         ['an empty user id', { userId: '' }],
         ['an org id that is not a uuid', { orgId: 'depot' }],
+        ['a tenant id that is not a uuid', { tenantId: 'harbor' }],
+        ['a malformed kind', { credential: { kind: 'Badge Kind', id: 'x' } }],
     ])('a verifier that returns %s is a programming error', async (_, override) => {
         const v = verifier(override as Partial<VerifiedPersonCredential>)
         await expect(requirePersonCaller(request({ [HEADER]: 'good' }), v)).rejects.toThrow(/requirePersonCaller/)

@@ -5229,6 +5229,23 @@ describe("a person caller resolved by SSSB's requirePersonCaller", () => {
         }
     })
 
+    it('refuses a spread among its arguments, and a call through .call, .apply or .bind', () => {
+        for (const [call, why] of [
+            ['requirePersonCaller(...[request, badges])', /is handed a spread, so its verifier is out of sight$/],
+            ['requirePersonCaller(...([request] as never[]), badges)', /is handed a spread/],
+            [
+                "requirePersonCaller.call(null, request, { header: 'x-a', verify: async () => null })",
+                /arguments the scan cannot read$/,
+            ],
+            ['requirePersonCaller.apply(null, [request, badges])', /arguments the scan cannot read$/],
+            ['requirePersonCaller.bind(null, request)(badges)', /./],
+        ] as const) {
+            const src = post(RESOLVER, call)
+            expectVerdicts(verdicts({ 'route.ts': src }), { POST: 'open' })
+            expect(factsOf(src)?.actorRefusals, call).toEqual([expect.stringMatching(why)])
+        }
+    })
+
     it('refuses it in a page and in a Server Action, which have no request of their own to hand it', () => {
         const dir = path.join(SCRATCH, `case-${++caseNumber}`)
         mkdirSync(dir, { recursive: true })

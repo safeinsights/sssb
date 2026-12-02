@@ -2509,12 +2509,24 @@ class Reach {
             const ns = valueImportOf(declarationOf(this.src, unwrap(callee.expression) as ts.Identifier))
             if (ns?.kind === 'namespace' && callee.name.text === PERSON_CALLER.name) imported = ns
         }
+        // `requirePersonCaller.call(…)`, `.apply`, `.bind`: the arguments it is handed are not the call's own.
+        if (
+            ts.isPropertyAccessExpression(callee) &&
+            ts.isIdentifier(unwrap(callee.expression)) &&
+            this.isPinnedPersonCaller(unwrap(callee.expression) as ts.Identifier)
+        ) {
+            return `\`${this.snippet(callee)}(…)\` hands \`requirePersonCaller\` arguments the scan cannot read`
+        }
         if (imported === undefined || imported.module !== PERSON_CALLER.module) return null
         if (imported.kind === 'named' && imported.name !== PERSON_CALLER.name) return null
         const text = `\`${this.snippet(callee)}(…)\``
         if (this.kind !== 'route') return `${text} resolves a route's caller, not a page's or a Server Action's`
+        // A spread anywhere moves which argument is the verifier, so none is read.
+        if (call.arguments.some((argument) => ts.isSpreadElement(argument))) {
+            return `${text} is handed a spread, so its verifier is out of sight`
+        }
         const verifier = call.arguments[1]
-        if (verifier === undefined || ts.isSpreadElement(verifier)) return `${text} is handed no verifier`
+        if (verifier === undefined) return `${text} is handed no verifier`
         if (!this.isImportedName(unwrap(verifier))) {
             return (
                 `${text} is handed the verifier \`${this.snippet(verifier)}\`, which is not a name imported from another ` +
@@ -2522,6 +2534,16 @@ class Reach {
             )
         }
         return undefined
+    }
+
+    /** A name bound to SSSB's `requirePersonCaller` by a named import of its module (PERSON_CALLER). */
+    private isPinnedPersonCaller(id: ts.Identifier): boolean {
+        const imported = valueImportOf(declarationOf(this.src, id))
+        return (
+            imported?.kind === 'named' &&
+            imported.module === PERSON_CALLER.module &&
+            imported.name === PERSON_CALLER.name
+        )
     }
 
     /** An imported value's name (`cliTokens`), or a member of a namespace import (`tokens.cli`). */
