@@ -10,6 +10,13 @@ import type { MailItem } from '../components/simulator/mail-app'
 import type { SmsMessageRow } from '../components/simulator/messages-app'
 import type { FeatureFlag } from '../components/simulator/snapshots-app'
 import type { PendingAgreement } from '../core/agreements'
+import type {
+    PersonalDataHeldNotice,
+    PersonalDataOperatorRow,
+    PersonalDataPauseReason,
+    PersonalDataPersonFound,
+    PersonalDataSelfView,
+} from '../core/personal-data-view'
 import type { JobNotify, JobRetry } from '../core/jobs'
 import type {
     NotificationChannel,
@@ -157,6 +164,40 @@ export interface DemoWorldOptions {
      * no static half makes any preset using it settle false in this world.
      */
     presetOperations?: Record<string, StaticPresetOperationHandler>
+    /**
+     * Called once when an erasure RUNS (the world clock passes its hold), with the person and the two replacements the
+     * erasure writes (`erased:<uuid>` each): the evidence pseudonym, and the token nothing finds again. The twin of what
+     * the app's inventory (`@sssb/app-config/personal-data`) says to do to the app's own tables, supplied here for the
+     * reason `inboundHandlers` are: the world cannot see the composition root's rows. Absent, the app's rows are left.
+     */
+    onPersonErased?: (erased: { personId: string; emails: string[]; pseudonym: string; unlinked: string }) => void
+}
+
+/**
+ * Personal-data erasure and export in the simulated world (./personal-data-twin.ts): what the profile's "Your data"
+ * section and the operators' screen are driven by. Every move that is refused rejects.
+ */
+export interface DemoPersonalData {
+    /** Whether the signed-in person acts as an operator: they may use the operators' screen. */
+    isOperator: boolean
+    /** The signed-in person's own view; null when nobody is signed in. */
+    selfView: PersonalDataSelfView | null
+    requestExport: () => Promise<void>
+    /** Saves the person's own copy through the browser. Operators have no download of anyone else's. */
+    downloadExport: () => void
+    requestErase: (confirmEmail: string) => Promise<void>
+    cancelErase: () => Promise<void>
+    /** The operators' list: the open erasures of the signed-in person's tenant. */
+    operatorRows: PersonalDataOperatorRow[]
+    findPerson: (email: string) => PersonalDataPersonFound | null
+    approve: (requestId: string) => Promise<void>
+    pause: (requestId: string, reason: PersonalDataPauseReason) => Promise<void>
+    resume: (requestId: string) => Promise<void>
+    cancel: (requestId: string) => Promise<void>
+    requestExportFor: (personId: string) => Promise<void>
+    requestEraseFor: (personId: string) => Promise<void>
+    /** What a held notice's page shows the signed-in person, or null when there is nothing for them to do. */
+    heldNotice: (requestId: string) => PersonalDataHeldNotice | null
 }
 
 // ── What the composition root gets back ───────────────────────────────────────────────────────────
@@ -304,4 +345,7 @@ export interface DemoWorld {
      *  viewpoint. Resolves true once the world is ready; false when no preset has that id, or when the
      *  replay was abandoned (a reset or another load mid-replay) or hit a step it could not perform. */
     applyPreset: (id: string) => Promise<boolean>
+
+    // Personal data: erasure and a copy of a person's data.
+    personalData: DemoPersonalData
 }

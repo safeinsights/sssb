@@ -73,12 +73,11 @@ export interface DemoPersonalDataRequest {
 
 /** Why a move was refused: `forbidden` (the ability model), `not-found`, or `conflict` (the request is not in a state it applies to). */
 export class PersonalDataRefused extends Error {
-    constructor(
-        readonly code: 'forbidden' | 'not-found' | 'conflict',
-        message: string,
-    ) {
+    readonly code: 'forbidden' | 'not-found' | 'conflict'
+    constructor(code: 'forbidden' | 'not-found' | 'conflict', message: string) {
         super(message)
         this.name = 'PersonalDataRefused'
+        this.code = code
     }
 }
 
@@ -500,6 +499,10 @@ export interface DemoErasedPerson {
     unlinked: string
 }
 
+/** Who the erasure's own audit row names: the pseudonym of a request the person started, else the operator who did. */
+export const erasureAuditActor = (request: DemoPersonalDataRequest): string =>
+    selfStarted(request) ? (request.pseudonym ?? request.requestedBy) : request.requestedBy
+
 /** The request as it ends: `done`, with the person's id and addresses and the unlinked token forgotten. */
 function finished(request: DemoPersonalDataRequest): DemoPersonalDataRequest {
     return {
@@ -508,7 +511,7 @@ function finished(request: DemoPersonalDataRequest): DemoPersonalDataRequest {
         subjectPersonId: null,
         subjectEmails: null,
         unlinked: null,
-        requestedBy: selfStarted(request) ? (request.pseudonym ?? request.requestedBy) : request.requestedBy,
+        requestedBy: erasureAuditActor(request),
     }
 }
 
@@ -558,7 +561,9 @@ export function erasureOf(erased: DemoErasedPerson) {
                 ...row,
                 actorUserId: names(erased, row.actorUserId) ? pseudonym : row.actorUserId,
                 subjectId: names(erased, row.subjectId) ? pseudonym : row.subjectId,
-                ...(row.detail && { detail: replaceNaming(erased, row.detail, pseudonym) as AuditEntry['detail'] }),
+                ...(row.detail && {
+                    detail: replaceNaming(erased, row.detail, pseudonym) as Readonly<Record<string, unknown>>,
+                }),
             })),
         jobs: (rows: DemoJob[]): DemoJob[] =>
             rows.map((row) => (row.requestedBy === personId ? { ...row, requestedBy: unlinked } : row)),

@@ -9,7 +9,7 @@ import type { ReactNode } from 'react'
  * every app that keeps personal data owes (`@sssb/kit/components/personal-data/your-data-section`); the section is
  * slotted in as a child. Router-agnostic (ADR-0006).
  */
-export function StarterProfileScreen({ children }: { children: ReactNode }) {
+export function ProfileScreen({ children }: { children: ReactNode }) {
     const t = useTranslations('profile')
     return (
         <Container component="main" size="sm" py="xl">

@@ -1,9 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 
 /**
- * The page every app that keeps personal data owes (safeinsights/sssb#101): a person asks for a copy of their data and
- * downloads it, and asks to be erased and changes their mind. Wes (`person-other-tenant`) is used so that no other spec's
- * person is touched; the erasure is cancelled during its hold, so nobody is erased and the world is left as it was found.
+ * The page every app that keeps personal data owes: a person asks for a copy of their data and downloads it, and
+ * asks to be erased and changes their mind. Wes (`person-other-tenant`) is used so that no other spec's person is touched; the erasure is cancelled during its hold, so nobody is erased and the world is left as it was found.
  *
  * Scheduled work only runs when something ticks it; here the Simulator's run-due does.
  */
@@ -54,7 +53,7 @@ test('a person asks to be erased, sees when, and cancels it during the hold', as
     }).toPass()
     await page.getByTestId('your-data-erase-submit').click()
 
-    // The starter's policy holds it for days: the person is told when, and may cancel.
+    // This app's policy holds it for days: the person is told when, and may cancel.
     await expect(page.getByTestId('your-data-erase-status')).toHaveAttribute('data-state', 'held')
     await page.getByTestId('your-data-erase-cancel').click()
     await expect(page.getByTestId('your-data-erase-open')).toBeVisible()

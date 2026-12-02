@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { YourDataSection } from '@sssb/kit/components/personal-data/your-data-section'
 import type { PersonalDataSelfView } from '@sssb/kit/core/personal-data-view'
-import { StarterProfileScreen } from '@/components/profile-screen'
+import { ProfileScreen } from '@/components/profile-screen'
 
 /** One POST with an empty or given JSON body; a refusal rejects, so the section keeps its state and shows its error. */
 async function post(path: string, body: unknown = {}): Promise<void> {
@@ -44,9 +44,9 @@ export function ProfileGlue() {
         return () => clearInterval(timer)
     }, [refresh])
 
-    if (!view) return <StarterProfileScreen>{null}</StarterProfileScreen>
+    if (!view) return <ProfileScreen>{null}</ProfileScreen>
     return (
-        <StarterProfileScreen>
+        <ProfileScreen>
             <YourDataSection
                 view={view}
                 onRequestExport={async () => {
@@ -68,6 +68,6 @@ export function ProfileGlue() {
                     await refresh()
                 }}
             />
-        </StarterProfileScreen>
+        </ProfileScreen>
     )
 }
