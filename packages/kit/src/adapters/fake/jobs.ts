@@ -4,8 +4,10 @@ import { type JobTimelineEntry, loadTimelines, toIso } from '../../db/jobs'
 import { runJobInProcess } from '../../jobs/run-in-process'
 import { NotFoundError } from '../../ports/errors'
 import type { JobsPort, SubmittedJob } from '../../ports/jobs'
+import { jobCompletionToken } from '../../service-auth/job-completion'
 import { readFlags } from './analytics'
 import { personLocale } from './auth'
+import { devWebhookSecret } from './service-auth'
 import { worldNow } from './clock'
 import { fakeDb } from './db'
 import { fakeEmail } from './email'
@@ -170,7 +172,8 @@ export async function runPendingJobs(): Promise<number> {
 }
 
 /** One pending build the builder-console actor may deliver a completion webhook for (NOT part of
- *  JobsPort). Structurally the component's PendingBuildLike — the actor twin's local view. */
+ *  JobsPort). Structurally the component's PendingBuildLike — the actor twin's local view — plus the build's
+ *  credential. */
 export interface PendingBuild {
     jobId: string
     tenantId: string
@@ -179,6 +182,12 @@ export interface PendingBuild {
     kind: string
     status: 'queued' | 'running'
     createdAt: string
+    /**
+     * The token this build reports its job's end with (`x-sssb-webhook-secret`), minted under the per-checkout dev
+     * secret as the CodeBuild runner mints a real build's `JOB_COMPLETION_TOKEN` (safeinsights/sssb#329): good for
+     * this job alone.
+     */
+    completionToken: string
 }
 
 /**
@@ -220,6 +229,7 @@ export async function listPendingBuilds(): Promise<PendingBuild[]> {
             kind: r.kind,
             status: r.status as 'queued' | 'running',
             createdAt: toIso(r.created_at),
+            completionToken: jobCompletionToken(devWebhookSecret(), { tenantId: r.tenant_id, jobId: r.id }),
         }))
 }
 

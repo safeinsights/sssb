@@ -2,6 +2,7 @@ import { setRequestLocale } from 'next-intl/server'
 import { redirect } from 'next/navigation'
 import { analytics, auth } from '@sssb/kit/adapters/index'
 import { authorize, canInActiveOrg } from '@sssb/kit/authz/authorize'
+import { hasStanding } from '@sssb/kit/core/roles'
 import { DashboardGlue } from './dashboard-glue'
 
 export default async function DashboardPage({ params }: { params: Promise<{ locale: string }> }) {
@@ -36,7 +37,8 @@ export default async function DashboardPage({ params }: { params: Promise<{ loca
     // Who a ticket can be handed to: the active team's ACTIVE members. Resolved server-side through the
     // auth port, so the picker never offers a name from another team (or an unaccepted invitee).
     const assignees = (await auth.listMembers(user.orgSlug))
-        .filter((member) => member.status === 'active')
+        // Only members with standing: the ticket route refuses anyone else as an assignee.
+        .filter((member) => member.status === 'active' && hasStanding(member.role))
         .map((member) => ({ id: member.id, name: member.name ?? member.email }))
 
     // The APP-registered Simulator flag. Read exactly like the framework's own demo-banner flag, and

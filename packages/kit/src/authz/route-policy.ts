@@ -37,8 +37,8 @@ import type { Exemption, Gate, MutationGuard, ScanPolicy } from './route-scan'
  * - `opens-with-simulated-404`: the handler's FIRST statement is `if (!isSimulated) return …`.
  *
  * What a gate does NOT promise: it proves the exempted route is the KIND of route the reason describes, not that
- * the reason's full claim holds. `llm.complete(` proves a handler is the model-calling route; it cannot prove the
- * route persists nothing. The gates are strongest where the reason is mechanical (a simulated-mode 404, a signature
+ * the reason's full claim holds. `analytics.capture(` proves a handler is the telemetry beacon; it cannot prove the
+ * route reads nothing else. The gates are strongest where the reason is mechanical (a simulated-mode 404, a signature
  * wrapper, a self-only port call) and weakest where it is about intent. See ADR-0012 for the trade-off in full.
  */
 const SIMULATED_404: Gate = { kind: 'opens-with-simulated-404' }
@@ -74,13 +74,11 @@ export const EXEMPT_FILES: Readonly<Record<string, Exemption>> = {
         // updates another user by id cannot be written through it and cannot inherit this exemption.
         mustMatch: { kind: 'calls', callees: ['auth.updateProfile'] },
     },
-    'assistant/route.ts': {
-        reason:
-            'stateless LLM call — creates no persisted, org-scoped resource to authorize. Any read tool it ' +
-            "exposes stays inside the caller's OWN active-org scope (filtered inside withTenant by the " +
-            'handler-resolved orgId, the same scope as that app’s own list route) — no per-actor product mutation',
-        mustMatch: { kind: 'calls', callees: ['llm.complete', 'llm.stream', 'llm.runToolLoop'] },
-    },
+    // No `assistant/route.ts` entry, deliberately (safeinsights/sssb#362). It exempted a route that calls the LLM
+    // port as "stateless", but a model-calling route that reads the org's rows (as its tools, or as its prompt) is an
+    // org-scoped read like any other: a person placed in the org with no standing (the role `none`) would read them
+    // through it. Its gate, an `llm.*` call, could not tell such a route from one that reads nothing. The fixture's
+    // assistant/route.ts now authorizes, as the showcase's does.
     'analytics/page-view/route.ts': {
         reason: 'telemetry beacon — records a page view, mutates no product resource',
         mustMatch: { kind: 'calls', callees: ['analytics.capture'] },

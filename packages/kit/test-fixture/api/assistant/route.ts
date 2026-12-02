@@ -1,22 +1,27 @@
-import { llm, withPortErrors } from '../stand-ins'
+import { authorize } from '@sssb/kit/authz/authorize'
+import { auth, listDockets, llm, withPortErrors } from '../stand-ins'
 
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../dockets/route.ts for what this tree is.
  *
- * THIS FILE backs the `assistant/route.ts` EXACT exemption: a stateless LLM call creates no persisted,
- * org-scoped resource to authorize, and any read tools it exposes stay inside the caller's own session
- * scope. The gate is a call on the LLM port (`llm.complete` / `llm.stream` / `llm.runToolLoop`).
+ * THIS FILE is the scan's MODEL-CALLING READ: a route that hands the org's rows to the LLM port. It used to back an
+ * `assistant/route.ts` exemption ("a stateless LLM call"), which passed such a route with no `authorize(...)`, so a
+ * person placed in the org with no standing could read its rows through the model (safeinsights/sssb#362). The
+ * exemption is gone: a model call over org data is an org-scoped read like any other, and this route authorizes the
+ * read before it reads, with the caller it resolved itself. It is a POST, so it opens with the cross-site guard
+ * (`withPortErrors(request, …)`), as every mutating route does.
  *
- * Be honest about what that gate proves: it proves the route IS the model-calling route, not that the
- * route persists nothing — ADR-0012 says so in as many words. It is still the difference
- * between "exempt because someone named a file `assistant/route.ts`" and "exempt because the file
- * demonstrably talks to the model port".
- *
- * `llm` is imported from ../stand-ins.ts, for the reason given there.
+ * `auth`, `listDockets`, `llm` and `withPortErrors` are imported from ../stand-ins.ts, for the reason given there.
  */
 export async function POST(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {
-        const { text } = await llm.complete({ purpose: 'fixture-echo', messages: [{ role: 'user', content: 'ping' }] })
+        const user = await auth.requireUser()
+        authorize(user, user.orgSlug, 'read', { type: 'Docket', orgId: user.orgSlug })
+        const dockets = await listDockets(user.orgSlug)
+        const { text } = await llm.complete({
+            purpose: 'fixture-echo',
+            messages: [{ role: 'user', content: JSON.stringify(dockets) }],
+        })
         return Response.json({ text })
     })
 }

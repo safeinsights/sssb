@@ -476,7 +476,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 149 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 99 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 100 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -797,11 +797,17 @@ imported under that name: `export const POST = withWebhookSecret(…)`, `withSta
 runs.
 
 - **A shared secret** (`withWebhookSecret`, `@sssb/kit/service-auth/webhook`): the caller sends the secret in
-  `x-sssb-webhook-secret`. Real mode reads it from `WEBHOOK_SECRET`, which every deployment sets (the cron route and the
-  jobs webhook use it). A sender that already holds a secret deployed under another name keeps it:
+  `x-sssb-webhook-secret`. Real mode reads it from `WEBHOOK_SECRET`, which every deployment sets (the cron route uses
+  it). A sender that already holds a secret deployed under another name keeps it:
   `withWebhookSecret(handler, { secretEnv: 'PARTNER_HOOK_SECRET' })`. That name is yours to set on the server and to
   list in your cutover checklist; `sssb check-real-env` and the server's startup check know only `WEBHOOK_SECRET`, so
   an unset name of your own is not reported, and the route refuses every request until it is set.
+- **A CodeBuild build reporting its job's end** (`jobs: 'codebuild'`): the build holds no shared secret. The runner
+  hands it `JOB_COMPLETION_TOKEN`, a token good for its own job alone, which it sends in `x-sssb-webhook-secret`.
+  `withWebhookSecret(handler, { jobCompletion: true })` checks the token, and that the JSON body names its job
+  (`jobId`, `tenantId`), and answers anything else with the opaque 401, `WEBHOOK_SECRET` itself included; SSSB's
+  showcase route is `apps/showcase/src/app/api/webhooks/jobs/route.ts`. Remove `WEBHOOK_SECRET` from the build
+  project's environment: the build needs only its token.
 - **A signed sender** that follows [Standard Webhooks](https://www.standardwebhooks.com) (Svix and the services that
   send through it sign this way): `withStandardWebhookSignature(handler, { secretEnv: 'PARTNER_WEBHOOK_SECRET' })`
   (`@sssb/kit/service-auth/standard-webhooks`). The variable holds the `whsec_…` secret the sender gives you (a key
@@ -945,11 +951,13 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
 **Where orgs and roles come from: `orgSource`.**
 
 - **`'provider'`** (the default): the identity provider's organizations, and the role on each membership (ADR-0003). A
-  signed-in user with no membership gets the role `guest` and no org (`orgSlug` is `''`), so every org-scoped route
-  answers 404 (`unknown org`) and the org switcher is empty. That is what an app that uses Clerk without its
-  organizations gets on this choice: a signed-in shell with nothing org-scoped, and no admins for SSSB's
-  admin-addressed features to reach. A membership whose role is the string `'none'` is read as `none`, no standing:
-  SSSB never writes it (an invitation cannot grant it), so it is an operator's own word.
+  signed-in user with no membership gets the role `none` and no org (`orgSlug` is `''`, which the ability layer never
+  reads as an org), so `sameOrg` is false and `canInActiveOrg` refuses every org-scoped subject through SSSB's rules
+  and any rule of yours that uses `sameOrg`, every org-scoped route answers 404
+  (`unknown org`) and the org switcher is empty. That is what an app that uses Clerk without its organizations gets on
+  this choice: a signed-in shell with nothing org-scoped, and no admins for SSSB's admin-addressed features to reach. A
+  membership whose role is missing, or one the app does not know (`Restricted`, `viewer`), is read as `none`, no
+  standing, as is the string `'none'`, which SSSB never writes (an invitation cannot grant it).
 - **`'fixed'`, with `homeOrgSlug` and an optional `defaultRole`**: for an app that uses the provider without its
   organizations. It needs `tenancy: 'single'`: it reads nothing from the provider about orgs or roles, so with a multi
   tenancy the tenant claim in the provider's metadata would be all that places a person. Every user the provider signs

@@ -143,6 +143,21 @@ describe('canInActiveOrg', () => {
         expect(canInActiveOrg(user({ role: 'admin' }), 'create', 'Membership')).toBe(true)
         expect(canInActiveOrg(user({ role: 'member' }), 'create', 'Membership')).toBe(false)
     })
+    // safeinsights/sssb#332: the real adapter reads a signed-in account with no active membership as the role `none`
+    // with an `orgSlug` of '', and the anchor is that slug on both sides, so '' must not read as one org. Each role
+    // here, `none` or not, is denied: the empty org alone refuses.
+    test.each(['none', 'guest', 'member', 'admin'] as const)(
+        "false for every org-scoped ability with an empty active org (role %s): '' is no org",
+        (role) => {
+            const memberless = user({ role, orgSlug: '' })
+            for (const type of ['Job', 'Membership', 'Org', 'WebhookEndpoint', 'Docket'] as const) {
+                for (const action of ['read', 'create', 'update', 'manage'] as const) {
+                    expect(canInActiveOrg(memberless, action, type), `${action} ${type}`).toBe(false)
+                }
+            }
+            expect(() => authorize(memberless, '', 'read', { type: 'Membership', orgId: '' })).toThrow(ForbiddenError)
+        },
+    )
 })
 
 // The NON-SESSION forms. Fixture vocabulary: `wharf` is the counterparty org whose service key calls,

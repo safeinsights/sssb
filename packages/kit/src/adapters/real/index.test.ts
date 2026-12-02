@@ -508,9 +508,10 @@ describe('the optional ports follow their switches, and a port switched off is a
             { kind: 'codebuild' },
             { kind: 's3' },
         ])
-        // The CodeBuild runner gets the database it records builds in and the registry's handler for a lost one
+        // The CodeBuild runner gets the database it records builds in, the shared secret it mints each build's
+        // completion token under (safeinsights/sssb#329), and the registry's handler for a lost one
         // (safeinsights/sssb#231), without which it would have no sweep.
-        expect(codebuildArgs.last.slice(2)).toEqual([ports.db, failLostJob])
+        expect(codebuildArgs.last.slice(2)).toEqual([ports.db, 'secret', failLostJob])
         await ports.db.getDb().destroy()
     })
 
