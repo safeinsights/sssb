@@ -33,6 +33,13 @@ rounded up. It leaves 82535 bytes (8.9%). Built with the Mantine pruning taken o
 review's fixes), the demo is 982538 bytes, and `check:demo-size` exits 1 on it, so the number still sits below the
 unpruned starter; the pruned build was then 837321 bytes.
 
+Raised 2026-12-01, 840000 → 910000, for the "Your data" card and the personal-data screens. The starter's demo grew 43284
+bytes, 787159 to 830443: the profile's "Your data" section, the in-memory twin of erasing a person and of making their
+copy (a `fflate` zip is about 9 KB of it), and the operators' screens that the demo mounts for an operator. The number
+keeps its rule, room to grow to the size of SSSB's showcase rounded up: that demo measures 908454, so 910000 leaves
+79557 bytes (8.7%) over the starter. (The fflate zip is about 9 KB of the growth, by the bundle's module sizes; whether the number still sits
+below the unpruned starter was not re-measured.)
+
 Raised 2026-11-17, 820000 → 840000, for React 19.3. React's own code grew the starter's demo 29331 bytes, from
 727778 to 757109, and the showcase's by 29332, to 833906. The number above is room to grow the starter to the
 size of SSSB's showcase, rounded up, and 820000 no longer was, so it moved to the showcase's new size rounded

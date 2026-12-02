@@ -2467,3 +2467,14 @@ included, into `.next/standalone`. The fix is its documented opt-out, `/*turbopa
 argument, since those paths are the world's data at run time and never code. To find the next one: `next build` in the
 starter and read the "Turbopack build encountered N warnings" block; each warning carries its import trace. The one
 left, `adapters/fake/data-dir.ts`'s `dataDir`, predates this and leaves the packed consumer's standalone clean.
+
+## A test's pglite world is closed with its client, not only its Kysely handle (2026-12-01, `fix/data-requests-restore-export`)
+
+After the personal-data slices met on `int-data-requests`, CI's `lint-typecheck-unit` job was shut down by the runner
+partway through the unit run four times in a row, at different tests, each time while
+`server-lib/personal-data-replay.test.ts` was still running, though each branch alone had passed. The cause:
+`PGliteDialect`'s `destroy` is a deliberate no-op (`packages/kit/src/adapters/fake/pglite-dialect.ts`), so the file's
+`afterEach`, which called only `db.destroy()`, left every restored world's whole database in memory until the file
+ended. Run alone with coverage, the file's node processes peaked at about 17 GB; with `client.close()` beside
+`db.destroy()`, at about 4 GB. Capping CI at two workers did not help, and was reverted. A test that opens a pglite
+world per test closes the client itself; the conformance check's copies already did.

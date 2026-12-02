@@ -27,7 +27,7 @@ declare const fromOneRow: unique symbol
  * person's standing by slug (the auth port names orgs that way) and applies it to the id every sameOrg
  * check compares, so a pair taken from two places could carry one org's role into another's.
  *
- * BRANDED: {@link orgIdentityForSlug} is the only producer, so a hand-paired `{ id, slug }` literal does
+ * BRANDED: {@link orgIdentityForSlug} and {@link orgIdentityForId} are the only producers, so a hand-paired `{ id, slug }` literal does
  * not compile where one is expected. (A test may cast one; an app that casts has chosen to.)
  */
 export interface OrgIdentity {
@@ -45,6 +45,22 @@ export async function orgIdentityForSlug(db: DbPort, tenantId: string, orgSlug: 
         .select(['id', 'slug'])
         .where('tenant_id', '=', tenantId)
         .where('slug', '=', orgSlug)
+        .executeTakeFirst()
+    return row ? ({ id: row.id, slug: row.slug } as OrgIdentity) : null
+}
+
+/**
+ * {@link OrgIdentity} for an org's uuid within a tenant, from one row; null when the tenant has no such org. What a
+ * credential that stores the org's id (a personal API token's row) is resolved with (@sssb/kit/server-lib/person-caller).
+ */
+export async function orgIdentityForId(db: DbPort, tenantId: string, orgId: string): Promise<OrgIdentity | null> {
+    await db.ready()
+    const row = await db
+        .getDb()
+        .selectFrom('organizations')
+        .select(['id', 'slug'])
+        .where('tenant_id', '=', tenantId)
+        .where('id', '=', orgId)
         .executeTakeFirst()
     return row ? ({ id: row.id, slug: row.slug } as OrgIdentity) : null
 }

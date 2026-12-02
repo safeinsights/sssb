@@ -1,8 +1,8 @@
 diff --git a/messages/en.json b/messages/en.json
-index 63e30fc..15cd515 100644
+index ebbdf48..15cd515 100644
 --- a/messages/en.json
 +++ b/messages/en.json
-@@ -8,15 +8,5 @@
+@@ -8,21 +8,5 @@
      "dashboard": {
          "title": "Dashboard",
          "signedInAs": "Signed in as {name} ({role})."
@@ -16,13 +16,19 @@ index 63e30fc..15cd515 100644
 -        "addButton": "Add item",
 -        "readOnlyHint": "You have read-only access to items in this team.",
 -        "loadMore": "Show older items"
+-    },
+-    "personalDataSections": {
+-        "items": {
+-            "title": "Items",
+-            "description": "The items you added."
+-        }
      }
  }
 diff --git a/messages/es.json b/messages/es.json
-index b6428fd..7a7ecf8 100644
+index bc0af3b..7a7ecf8 100644
 --- a/messages/es.json
 +++ b/messages/es.json
-@@ -8,15 +8,5 @@
+@@ -8,21 +8,5 @@
      "dashboard": {
          "title": "Panel",
          "signedInAs": "Sesión iniciada como {name} ({role})."
@@ -36,6 +42,12 @@ index b6428fd..7a7ecf8 100644
 -        "addButton": "Añadir elemento",
 -        "readOnlyHint": "Tienes acceso de solo lectura a los elementos de este equipo.",
 -        "loadMore": "Ver elementos anteriores"
+-    },
+-    "personalDataSections": {
+-        "items": {
+-            "title": "Elementos",
+-            "description": "Los elementos que añadiste."
+-        }
      }
  }
 diff --git a/playwright.config.ts b/playwright.config.ts
@@ -235,14 +247,14 @@ index 3f6db15..153b345 100644
 -    expect(crafted.items.every((item) => item.title.startsWith(`KP-${stamp}-`))).toBe(true)
  }
 diff --git a/src/app-config/messages.ts b/src/app-config/messages.ts
-index 117cbdc..6539ae5 100644
+index 7ddafd0..6539ae5 100644
 --- a/src/app-config/messages.ts
 +++ b/src/app-config/messages.ts
 @@ -7,7 +7,7 @@ import type { MessageTree } from '@sssb/kit/i18n/messages'
   * (disjoint + exhaustive), enforced by the conformance suite's `i18n-partition` check (@sssb/kit/testing), which
   * this app runs against these registrations from src/sssb.conformance.test.ts.
   */
--export const APP_NAMESPACES = ['welcome', 'dashboard', 'items'] as const
+-export const APP_NAMESPACES = ['welcome', 'dashboard', 'items', 'personalDataSections'] as const
 +export const APP_NAMESPACES = ['welcome', 'dashboard'] as const
  
  /**

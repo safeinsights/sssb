@@ -1,4 +1,4 @@
-import { Body, Container, Head, Heading, Html, Preview, Section, Text } from '@react-email/components'
+import { Body, Button, Container, Head, Heading, Html, Preview, Section, Text } from '@react-email/components'
 
 interface NotificationEmailLabels {
     preview: string
@@ -12,6 +12,11 @@ export interface NotificationEmailProps {
      *  templates render outside a request context, so they never call next-intl themselves. ONE generic
      *  template serves every NotificationKind; the kind decides only which labels the caller passes. */
     labels: NotificationEmailLabels
+    /**
+     * The email's one link, for a kind whose copy has one (a copy of a person's data is ready: the page they download it
+     * from, never the copy itself). `href` is absolute; `label` is localized like the rest.
+     */
+    action?: { href: string; label: string }
 }
 
 /**
@@ -20,7 +25,7 @@ export interface NotificationEmailProps {
  * NotificationKind ships copy in the i18n `notifications` namespace, not a new react-email file.
  * Previewed in Ladle, rendered by packages/kit/src/email/send.ts, caught by the Simulator Mail tab.
  */
-export function NotificationEmail({ labels }: NotificationEmailProps) {
+export function NotificationEmail({ labels, action }: NotificationEmailProps) {
     return (
         <Html lang="en">
             <Head />
@@ -30,6 +35,21 @@ export function NotificationEmail({ labels }: NotificationEmailProps) {
                     <Heading as="h2">{labels.heading}</Heading>
                     <Section>
                         <Text>{labels.body}</Text>
+                        {action ? (
+                            <Section style={{ textAlign: 'center', margin: '24px 0' }}>
+                                <Button
+                                    href={action.href}
+                                    style={{
+                                        backgroundColor: '#4c6ef5',
+                                        color: '#ffffff',
+                                        borderRadius: 6,
+                                        padding: '12px 24px',
+                                    }}
+                                >
+                                    {action.label}
+                                </Button>
+                            </Section>
+                        ) : null}
                         <Text style={{ fontSize: 12, color: '#666666' }}>{labels.footer}</Text>
                     </Section>
                 </Container>

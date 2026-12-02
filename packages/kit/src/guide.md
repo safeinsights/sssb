@@ -126,6 +126,91 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   workspace root). After renumbering or renaming a migration, wipe
   the local `.data` first.
 
+## Personal data
+
+- `src/app-config/personal-data.ts` is the app's personal-data inventory (`AppPersonalData` from
+  `@sssb/kit/core/personal-data`), and it is required. Every table the app's migrations create is in exactly one of
+  `tables` (it names a person), `noPersonalData`, or `covers` (the app's `erase` hook takes care of it). Classify a new
+  table in the change that creates it; the conformance suite's `personal-data` check fails one that is not. The module is
+  bundled into client code too (`@sssb/kit/core/abilities` reads its policy, and the static demo imports it), so it
+  imports types only, and a hook loads anything with a runtime (an outside tool's client) with `await import()` inside
+  the hook.
+- An entry says which columns name the person (`match`: `id` or `email`), what each column of a kept row becomes
+  (`erase`: `pseudonym`, which the operator can find again, for evidence; `unlinked`, a token the key and the erasure
+  log alone never lead back to; `blank`; `null`), whether the rows are kept or deleted (`rows`), and what goes into the person's copy of their data
+  (`export`, required: a section and an explicit column list, never a secret). Keep records and cut the person out of them; delete only rows that
+  are purely the person's own. "Unlinked" does not mean unjoinable inside the database: an audit row whose actor is the
+  pseudonym and whose subject is a record can be joined to that record's unlinked column. That is the cost of keeping
+  an evidence trail of what the person did; one token per person keeps the counting a coarse record needs.
+- The framework carries the entries out as `app_user` inside `withTenant`, so `app_user` needs the UPDATE on every
+  `erase` column, or the DELETE. A table that refuses those by design (append-only) gets an eraser that its migration
+  generates with `createPersonEraser` (`@sssb/kit/db/person-eraser`) from the same spec, proved with
+  `provePersonEraser` in `src/app-config/db/rls-proofs.ts`, and its entry says `eraser: 'generated'`.
+- Storage objects, outside tools and anything provisioned for the person belong to the `erase` hook. It is idempotent,
+  since every run calls it again, and answers `pending` while its part is unfinished. `precheck` answers "not yet" with
+  a reason code (the person still owns live content, say) and never writes.
+- The policy has no defaults: `selfErase` (`immediate`; `request`, for an operator's approval; or `none`), `holdDays`,
+  `notifyDuringHold` and `selfExport`. A route starts and moves requests through `@sssb/kit/server-lib/personal-data`
+  after authorizing: `authorize(user, orgId, 'erase', { type: 'User', ownerId: user.id })` for the person's own
+  request, passed on with `by: 'self'`, and the `PersonalDataRequest` subject for approving, pausing, resuming and
+  cancelling. Only the tenant's operators may do those, but for a team admin's pause during the hold (never of their
+  own erasure) and the person's cancel of a request they started, while it is `requested` or `held`. The service
+  refuses anyone pausing their own erasure, and checks a team admin's pause itself; who may cancel is the ability
+  check's alone. The scheduled tick does the erasing, so a request moves on only where something ticks. Once an erasure
+  runs, it deletes the notices its hold sent (`personal-data.erasure-held`), from every inbox.
+- Copies of people's data are stored under `personal-data/` in the app's bucket. `SssbApp` gives its bucket a lifecycle
+  rule that expires them after 8 days, which removes a copy a database restore left without its row; a bucket you bring
+  yourself needs the same rule on that prefix, and none on `personal-data-log/`, the erasure log.
+- Under a fixed org source there are no team admins and no operators: the app's own admins start and approve requests
+  through the app's own route, authorizing on a subject of the app's own.
+- Every finished erasure is logged in storage, keyed with `ERASURE_LOG_KEY` and holding nothing in the clear, and the
+  scheduled tick replays the log after a database restore: whoever the restore brought back is erased again, under
+  the same pseudonym. Keep the key for as long as the log: an erasure logged under a lost or rotated key is never
+  replayed. With storage `none` no log is kept, so a restore brings erased people back for good. Erased data also
+  stays in database backups until they age out: the app's privacy notice says how long backups are kept.
+- To show a person a disputed agreement acceptance after their erasure, an operator's route (authorized with
+  `manageAll`) passes the address they give to `findErasedPseudonyms` from `@sssb/kit/server-lib/personal-data`, with
+  `erasureLog` from `@sssb/kit/adapters/index`; the acceptances kept under each pseudonym it returns are theirs.
+- A person's copy of their data is built from the same inventory: each entry's `export` columns of the rows that name
+  them, filed under its `section`, plus whatever the `export` hook returns (`sections`, and `files` under `files/`).
+  List columns, never `*`, and never a secret: a password or its hash, a token or its hash, an API key, a signing
+  secret, a sealed or encrypted value, or a URL that carries one. The hook follows the same rule for what it reads
+  from storage or another system. Give each section a title and a description in both catalogs under the app's
+  `personalDataSections` namespace (`personalDataSections.<section>.title`); the copy's `README.html` shows them in the
+  person's language where the deployment knows it, else in the default locale (a real deployment does not know it). A
+  copy is built only where the app uses storage.
+- A route asks for a copy with `requestExport` after `authorize(user, orgId, 'export', { type: 'User', ownerId })`,
+  `ownerId` being the person whose copy it is: `user.id` for the person's own (`by: 'self'`), anyone's for an operator
+  (`by: 'operator'`). It hands out a copy with `downloadExport` only after
+  `authorize(user, orgId, 'download', { type: 'PersonalDataRequest', ownerId: request.subjectUserId })`, `request` being
+  the export read with `getPersonalDataRequest` (`@sssb/kit/db/personal-data`); that admits the person alone, never an
+  operator. The service gives every other caller of `downloadExport` the same not-found answer. The scheduled tick
+  makes the copy, tells the person, and deletes it seven days later. Before it makes one, an export's run replays the
+  tenant's erasure log, so whoever a database restore brought back is being erased again first; while that log cannot
+  be replayed in full, no copy is made in the tenant (the export waits, its `last_error` `export.replay`). While an
+  erasure of the person is running or settling, no copy is made or handed out, and a made one is deleted; during the
+  erasure's hold the person keeps the copy they asked for before it.
+- The app owes its people the surfaces. The generated app has them: `src/app/api/personal-data/` holds the routes
+  (`route.ts` reads the person's own view, `export/route.ts` asks for a copy, `export/[id]/download/route.ts` sends them
+  to it, `erase/route.ts` asks for erasure with the address typed in full, `requests/[id]/cancel/route.ts` cancels one
+  they started), and the profile page (`src/app/[locale]/(protected)/profile/`) shows `YourDataSection` from
+  `@sssb/kit/components/personal-data/your-data-section`, which follows the policy. Each route opens with
+  `withPortErrors(request, …)`, authorizes on its own path, and then calls the service; `respond.ts` answers
+  `PreconditionFailedError` (a race lost) with 409, and the route helpers (`askForCopy`, from `@sssb/kit/server-lib/personal-data-routes`) answer
+  `PersonalDataExportUnavailableError` (storage `none`) with 501. A route's `authorize` is the whole check wherever the service does not look at the actor
+  (`cancelRequest`), and it reads the request first where who may act depends on it: a request that does not exist, one
+  the person may not act on and one that belongs to someone else are answered alike (404), so no id can be probed. The
+  operators' side (a list, finding a person by address, approving, pausing, resuming, a copy or an erasure for someone,
+  `PersonalDataRequestsScreen`) and a team admin's pause from a held notice (`PersonalDataHeldNoticeScreen`, reached
+  from the notice by `NotificationBell`'s `hrefFor`) are an app's to add where it has operators: SSSB's demonstration app has them, the generated app does not. The copy's ready email links to `/<locale>/profile` (`personalDataPagePath`), and carries no link where the
+  server has no `PUBLIC_ORIGIN`: set it. The scheduled tick makes the copy and runs the erasure, so a deployment with no
+  tick answers requests and never carries them out. SSSB's recipe on personal data, in its repository,
+  composes the routes, the hook and an outside tool.
+- `expectPersonErased` (`@sssb/kit/testing`) asserts in the app's own tests that no text or json column of the tenant
+  still holds a person's id or an address.
+  The check's dynamic part erases each seed person and proves only what the seed holds: give the seed rows in a listed
+  table, or prove its entry with `expectPersonErased` in a test of your own.
+
 ## Authorization
 
 - Every exported route handler in a `route.ts` anywhere under `src/app`, not only under `src/app/api`, calls
@@ -141,10 +226,26 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   neither does a `.then(...)` chained after it.
 - The actor `authorize(...)` is handed is the caller the handler resolved for its own request, or the call does not
   count: `const user = await auth.requireUser()` (or `auth.getCurrentUser()`) in the handler, `abilityActorFromUser`
-  over such a user, a service route's `withServiceCaller` `actor`, a helper imported from another module that is handed
-  nothing of the request (`await currentUser()`; no parameter, body, `headers()` or `cookies()`), or a module-level
-  value. Never a parameter of the handler or of another wrapper's function, a value read from the request
-  (`(await request.json()).user`), or one captured from an enclosing function.
+  over such a user, a service route's `withServiceCaller` `actor`, the `actor` of `requirePersonCaller` (the next rule),
+  a helper imported from another module that is handed nothing of the request (`await currentUser()`; no parameter,
+  body, `headers()` or `cookies()`), or a module-level value. Never a parameter of the handler or of another wrapper's
+  function, a value read from the request (`(await request.json()).user`), or one captured from an enclosing function.
+- A route a person may call with a token of your own in a header (a command-line tool's personal API token) as well as
+  with the session resolves the caller with `requirePersonCaller(request, verifier)` from
+  `@sssb/kit/server-lib/person-caller`, inside `withPortErrors`, and authorizes its `actor`:
+  `const { actor, tenantId, org } = await requirePersonCaller(request, cliTokens)`, then
+  `authorize(actor, action, subject)`. The verifier (`PersonCredentialVerifier`, `{ header, verify }`) lives in a
+  module of its own and is imported by name (or as a namespace import's member, never a property of an imported
+  object); one written in the route fails the check. Its `header` is `x-` and
+  lowercase letters, digits and hyphens, never `Authorization`, which the distribution replaces; `verify(token)` returns
+  the person, tenant, org and credential (`kind` one of your `AppPersonCredentialKind`s, `id` the token row's), or null.
+  With the header present the token decides: one that does not verify, or a person no longer a member, is a 401, never
+  the session. Without it, the session is read. Revoke a person's tokens when they leave a tenant: their standing is
+  re-read by org, never which tenant their account names. The cross-site guard still runs first, so a token caller sends a JSON
+  body on a POST, PUT or PATCH. Never resolve a token in a helper of your own: one that reads the header through
+  `headers()` inside itself passes the check unseen, which is the shape this rule replaces. A login trade (a route that
+  turns a one-time code a signed-in person approved into a token) acts as nobody: name it in `authz-exemptions.mjs`
+  with a `calls` gate on the function that redeems the code.
 - The check proves that a handler can reach `authorize(...)`, not that every path through it does, nor that it
   comes before the mutation. Call it before the mutation and before any `try` (except one whose `catch` always
   rethrows, as in the next rule), on a path every request takes: after `auth.requireUser()` and the lookups that give it the org, never
@@ -333,7 +434,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   runs the cross-site guard itself. A simulated-only POST route of your own (a dev sign-in, a Simulator route you add)
   returns `withPortErrors(request, …)` right after that first line, so the guard refuses what a page on another site
   sends to a developer's machine without a preflight. The check asks this of every mutation under
-  `src/app/api/simulator/` but the catch-all's, whose guard is in SSSB's handler.
+  `src/app/api/simulator/` but the catch-all's, whose guard is in SSSB's handler. A simulated-only stand-in for
+  something a browser posts a form to (an edge gate's password form) opens instead with the 404, then
+  `const refused = refuseCrossSiteAcceptingForms(request)` and `if (refused) return refused` (from
+  `@sssb/kit/server-lib/cross-site`): the same 403 to another site, and a form or multipart body let through; read the
+  body with `request.formData()`, never `request.json()`, which a page can reach with a JSON body labelled a form. The check
+  accepts that guard only right after the 404, so it never reaches a real build; put the route under
+  `src/app/api/simulator/`, where the 404 also exempts it from `authorize(...)`. A simulated build can be hosted, which
+  is why the cross-site rule stays.
 - In a linked git worktree the app's ports are derived per checkout, so parallel sessions never adopt each other's dev
   server; `pnpm exec sssb port`, run from the app, prints its port. An app declares its port slot in its package.json,
   `"sssb": { "port": { "name": "ledger", "default": 3800 } }`, and reads its override from `LEDGER_PORT`; its scripts and

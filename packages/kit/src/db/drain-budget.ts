@@ -1,7 +1,7 @@
 /**
- * How much one drain of the scheduled tick may start, and the order it starts it in (safeinsights/sssb#97). Both
- * drains, `runDueSchedules` (./schedules.ts) and `runDueDeliveries` (./webhooks.ts), list each tenant's due rows and
- * hand them here.
+ * How much one drain of the scheduled tick may start, and the order it starts it in (safeinsights/sssb#97). Every
+ * drain, `runDueSchedules` (./schedules.ts), `runDueRetries` (./jobs.ts), `runDueDeliveries` (./webhooks.ts) and
+ * `runDuePersonalDataRequests` (./personal-data-drain.ts), lists each tenant's due rows and hands them here.
  *
  * THE BOUND. A drain stops starting rows once it has started `maxItems`, or once its `deadline` has passed on the
  * wall clock (`clock`, `Date.now` by default: the server's time limit is wall-clock time, so a simulated world clock
@@ -69,12 +69,37 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
  * The default windows in which each drain may START work. They are sized to the server's 30-second limit (@sssb/cdk's
  * `SssbApp`, the server function's `timeout` in `packages/cdk/src/sssb-app.js` in SSSB's repository; the tick runs
  * inside the cron route's request): the jobs port's sweep first (`SWEEP_WINDOW_MS`, its first 2 seconds,
- * safeinsights/sssb#252), then schedules, then job retries, then deliveries, so schedules may start work until 6
- * seconds, retries until 10 and deliveries until 16. A
- * delivery started at 16 seconds may take the POST's 10 (`WEBHOOK_TIMEOUT_MS`, ../server-lib/webhook-dispatch.ts) plus
+ * safeinsights/sssb#252), then schedules, then job retries, then deliveries, then personal-data erasures, then the replay
+ * after a backup restore, then exports, so schedules may start work until 6 seconds, retries until 10, deliveries until
+ * 16, erasures until 18, the replay until 20 and exports until 21. A delivery started at 16 seconds may take the POST's 10 (`WEBHOOK_TIMEOUT_MS`, ../server-lib/webhook-dispatch.ts) plus
  * its claim, record and audit transactions, which leaves about four seconds for those, the drain's other queries (its
  * listing stops halfway, `LISTING_SHARE`), and the response. Giving each drain a window of its own means none can spend
  * the whole tick: retries always get from where schedules stopped until 10 seconds, deliveries from there until 16.
+ *
+ * The personal-data work comes last and starts only while the deliveries left its windows open: an erasure waits days in
+ * its hold and backs off for minutes after a failure, and an export a tick leaves is run by a later one, so a tick whose
+ * deliveries ran long costs them little, while a delivery is waited on now. Its windows count from the request's start,
+ * as the deliveries' does, not from the wake, since what follows their starts has to fit in the server's limit (below);
+ * after a long wake they are what is left. With the defaults they close no earlier than the wake is given up on (18 seconds), so a
+ * wake that answered leaves them open; what a tick leaves, a later one runs, and they are not among the drains a cold
+ * tick reports as starved (`ScheduledTickIncompleteError`, ../server-lib/scheduled-tick.ts). It is one
+ * drain run in two halves around the replay (../server-lib/personal-data-tick.ts, safeinsights/sssb#388): erasures
+ * first, so the replay's listing never takes their window; exports last, so an export a restore brought back meets the
+ * erasure the replay has just reopened (and where the replay did not reach its tenant, the export's run replays that
+ * tenant's log itself first). An erasure's run checks `PERSONAL_DATA_ERASE_DEADLINE_MS` (19 seconds from the tick's
+ * start) between its steps and between its identity-provider calls, and past it releases the request, due again, with
+ * no attempt spent (unless it was released straight before and finished none of step 3's calls since: then it backs
+ * off): one started at 18 seconds has a second before it, and whatever slow provider it meets, the replay and the
+ * exports keep part of their windows (one provider call, or one step, may run past it: none is cut short). An export
+ * run that would make a copy may first replay its tenant's erasure log (at most 20 entries, starting none after 3
+ * seconds from the run's start; ../server-lib/personal-data.ts), then makes its copy (its reads, the app's export hook
+ * and the zip, checked between them and before the put) in at most its `exportBudgetMs` (10 seconds by default),
+ * counted from the end of that replay, and never past `PERSONAL_DATA_EXPORT_DEADLINE_MS` (27 seconds from the tick's
+ * start), which leaves `PERSONAL_DATA_EXPORT_FINISH_MS` (3) for the put of a copy no larger than its size bound, the
+ * move to `done`, its audit, the notice and the response: one started at 21 seconds has at most 6 for its replay and
+ * its copy together, and one with under a second left, at its start or after its replay, does not start its build.
+ * None of it can a window bound (`runPersonalDataRequest`, ../server-lib/personal-data.ts), as a POST cannot be; a run
+ * cut off by the server's limit stays claimed until its backoff, then runs again, every step being idempotent.
  *
  * The tick wakes the database before any drain (safeinsights/sssb#361), and the sweep's, the schedules' and the
  * retries' windows count from when it answered, so a paused cluster's resume (12 to 14 seconds measured) does not use
@@ -102,9 +127,55 @@ export const DELIVERIES_WINDOW_MS = 16_000
  * spawn's or a retry's start is its transactions, the runner's start call and, for a retry that fails to start, the
  * notification of its end, and on a tick that found the database asleep the server is often new too. Twelve seconds
  * leaves room for that, and for a transaction's start that the RDS Data API driver holds through a throttle
- * (`mayResend`, ../adapters/real/rds-data-dialect.ts). So with the defaults nothing starts after 18 seconds.
+ * (`mayResend`, ../adapters/real/rds-data-dialect.ts). So with the defaults no sweep, spawn or retry starts after 18
+ * seconds. The personal-data work's windows are its own, from the tick's start (above).
  */
 export const START_LEEWAY_MS = 2_000
+/**
+ * How long after the tick's start the personal-data drain's erasure half may start an erasure's run
+ * (safeinsights/sssb#101). Until safeinsights/sssb#388 it bounded exports too; they have their own window now,
+ * `PERSONAL_DATA_EXPORTS_WINDOW_MS`.
+ */
+export const PERSONAL_DATA_WINDOW_MS = 18_000
+/**
+ * How long after the tick's start, on the wall clock, an erasure's run may start its next step, or its next
+ * identity-provider call within step 3 (safeinsights/sssb#101): 19 seconds, a second before the replay's window closes,
+ * so a provider slower than the tick cannot take the replay's and the exports' windows, nor run the tick into the
+ * server's 30 seconds (the tick passes it as the runs' `eraseDeadline`, ../server-lib/personal-data.ts). Past it the run
+ * releases the request (`last_error` `erase.deadline`, no attempt spent, due at once; a release straight after a
+ * release, with none of step 3's calls finished between them, keeps its attempt and backs off), and a later tick goes
+ * on where it stopped, every step being idempotent. What it does not bound is the step or call already started when it passes.
+ */
+export const PERSONAL_DATA_ERASE_DEADLINE_MS = 19_000
+/**
+ * How long after the tick's start the replay after a backup restore may replay an erasure-log entry
+ * (`runErasureReplay`, ../server-lib/personal-data-replay.ts): it runs after the erasures, in what they leave until 20
+ * seconds, so its work (a listing of every tenant's log, which grows with the erasures ever made, and after a restore a
+ * read of each tenant's distinct person values) never takes the erasures' window. It starts no erasure: a request it
+ * reopens is run by the next tick's erasure half.
+ */
+export const ERASURE_REPLAY_WINDOW_MS = 20_000
+/**
+ * How long after the tick's start the personal-data drain's export half may start an export's run (safeinsights/sssb#388):
+ * last, after the replay, in what it leaves until 21 seconds. What a run started in it may spend making its copy is
+ * bounded by `PERSONAL_DATA_EXPORT_DEADLINE_MS`.
+ */
+export const PERSONAL_DATA_EXPORTS_WINDOW_MS = 21_000
+
+/**
+ * What an export's run needs of the server's 30 seconds once its copy is made (safeinsights/sssb#388): 3 seconds, for
+ * the put of a copy no larger than its size bound, the move to `done`, its audit, the notice and the response.
+ */
+const PERSONAL_DATA_EXPORT_FINISH_MS = 3_000
+
+/**
+ * How long after the tick's start, on the wall clock, an export's run may still be making its copy: the server's 30
+ * seconds less `PERSONAL_DATA_EXPORT_FINISH_MS`, so 27 (the tick passes it as the runs' `exportDeadline`,
+ * ../server-lib/personal-data.ts). A run's time for its copy is the lesser of its `exportBudgetMs`, counted from the
+ * end of its replay of its tenant's erasure log, and what is left until then; with under a second left it does not
+ * start its build, and the export stays due for a later tick.
+ */
+export const PERSONAL_DATA_EXPORT_DEADLINE_MS = 30_000 - PERSONAL_DATA_EXPORT_FINISH_MS
 
 /**
  * The share of a bounded drain's window, from the moment it starts to its deadline, in which it may list tenants: half.

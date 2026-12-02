@@ -54,7 +54,29 @@ export interface DbFamily {
     ): SelectQueryBuilder<DB, TB, O & { keyset_at: string }>
     /** The tenant scope every transport's `withTenant` runs: `fn` inside one transaction scoped to `tenantId`. */
     runWithTenant<T>(db: Kysely<DB>, tenantId: string, fn: (trx: Transaction<DB>) => Promise<T>): Promise<T>
+    /**
+     * Runs a PERSON ERASER inside `trx`, a transaction `runWithTenant` scoped, and returns what it returned: in Postgres
+     * a `SECURITY DEFINER` function, the framework's `sssb_erase_person` (migration 0023) or one an app's migration
+     * generated (`@sssb/kit/db/person-eraser`, `sssb_erase_from_<table>`). `name` must be such a function's name
+     * (`sssb_erase_` and lower-case letters, digits and underscores); anything else throws before any SQL is sent.
+     */
+    callPersonEraser(trx: Transaction<DB>, name: string, input: PersonEraserCall): Promise<unknown>
 }
+
+/** What every person eraser takes: the person, and the two replacements it writes (each `erased:<uuid>`). */
+export interface PersonEraserCall {
+    /** The identity provider's id of the person. */
+    readonly userId: string
+    /** Their addresses; compared ignoring case. */
+    readonly emails: readonly string[]
+    /** The evidence pseudonym, findable again through the replay log. */
+    readonly pseudonym: string
+    /** The random token nothing finds again. */
+    readonly unlinked: string
+}
+
+/** A person eraser's name: `sssb_erase_person`, or `sssb_erase_from_<table>`; at most Postgres's 63 bytes. */
+const ERASER_NAME = /^sssb_erase_[a-z0-9_]{1,52}$/
 
 const postgresFamily: DbFamily = {
     name: 'postgres',
@@ -82,6 +104,14 @@ const postgresFamily: DbFamily = {
             .limit(take)
     },
     runWithTenant,
+    callPersonEraser: async (trx, name, { userId, emails, pseudonym, unlinked }) => {
+        if (!ERASER_NAME.test(name)) throw new Error(`SSSB db: \`${name}\` is not a person eraser's name`)
+        // The name is checked above and quoted as an identifier; every value is a bound parameter.
+        const { rows } = await sql<{ result: unknown }>`
+            SELECT ${sql.id('public', name)}(${userId}, ${[...emails]}::text[], ${pseudonym}, ${unlinked}) AS result
+        `.execute(trx)
+        return rows[0]?.result
+    },
 }
 
 /**

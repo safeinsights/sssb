@@ -71,7 +71,9 @@ export const OPTIONAL_PORTS = {
         variable: 'STORAGE_PROVIDER',
         default: 's3',
         env: {
-            s3: { STORAGE_BUCKET: 'cloud-accounts', AWS_REGION: 'cloud-accounts' },
+            // ERASURE_LOG_KEY: the erasure log's key (./erasure-log-key.ts), wherever there is storage to keep the log
+            // in; `ERASURE_LOG_KEY_SECRET_ARN` satisfies it too (`assertRealEnv`'s ENV_ALTERNATIVES).
+            s3: { STORAGE_BUCKET: 'cloud-accounts', AWS_REGION: 'cloud-accounts', ERASURE_LOG_KEY: 'erasure-log-key' },
             's3-compatible': {
                 STORAGE_BUCKET: 'storage-compatible-store',
                 STORAGE_ENDPOINT: 'storage-compatible-store',
@@ -79,6 +81,7 @@ export const OPTIONAL_PORTS = {
                 STORAGE_UPLOAD_TARGET: 'storage-compatible-store',
                 STORAGE_ACCESS_KEY_ID: 'storage-compatible-credentials',
                 STORAGE_SECRET_ACCESS_KEY: 'storage-compatible-credentials',
+                ERASURE_LOG_KEY: 'erasure-log-key',
             },
             none: {},
         },

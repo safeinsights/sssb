@@ -420,6 +420,8 @@
         "prefToggleAria": "Notificaciones de {channel} para {kind}",
         "kindOrgInvited": "Invitación al equipo enviada",
         "kindJobCompleted": "Trabajo finalizado",
+        "kindPersonalDataErasureHeld": "Borrado programado",
+        "kindPersonalDataExportReady": "Copia de tus datos lista",
         "channelInApp": "En la app",
         "channelEmail": "Correo",
         "channelSms": "SMS",
@@ -437,6 +439,15 @@
         "subjectJobFailed": "Tu trabajo {jobKind} falló",
         "smsJobFailed": "Tu trabajo {jobKind} falló.",
         "smsJobFailedAfterAttempts": "Tu trabajo {jobKind} falló tras {attempts} intentos.",
+        "titlePersonalDataErasureHeld": "Borrado programado",
+        "bodyPersonalDataErasureHeld": "La cuenta {email} se borrará el {holdUntil}. Hasta entonces aún se puede pausar o cancelar.",
+        "subjectPersonalDataErasureHeld": "Una cuenta se borrará el {holdUntil}",
+        "smsPersonalDataErasureHeld": "{email} se borrará el {holdUntil}.",
+        "titlePersonalDataExportReady": "Tu copia de tus datos está lista",
+        "bodyPersonalDataExportReady": "Una copia de tus datos está lista para descargar hasta el {expiresAt}. Abre tu perfil para descargarla.",
+        "subjectPersonalDataExportReady": "Tu copia de tus datos está lista",
+        "smsPersonalDataExportReady": "Una copia de tus datos está lista para descargar desde tu perfil hasta el {expiresAt}.",
+        "actionPersonalDataExportReady": "Abrir tu perfil",
         "emailFooter": "Puedes gestionar las preferencias de notificación en tu perfil."
     },
     "agreements": {
@@ -448,5 +459,154 @@
         "acceptancesTitle": "Acuerdos que has aceptado",
         "acceptancesEmpty": "Aún no has aceptado ningún acuerdo.",
         "acceptanceMeta": "v{version} · aceptado {date}"
+    },
+    "personalData": {
+        "sections": {
+            "notifications": {
+                "title": "Notificaciones",
+                "description": "Las notificaciones que te envió la aplicación."
+            },
+            "notificationPreferences": {
+                "title": "Preferencias de notificación",
+                "description": "Cómo elegiste recibir cada tipo de aviso, donde lo cambiaste."
+            },
+            "agreements": {
+                "title": "Acuerdos",
+                "description": "Los términos que aceptaste, qué versión y cuándo."
+            },
+            "activity": {
+                "title": "Actividad",
+                "description": "Las acciones registradas que hiciste: qué hiciste, sobre qué tipo de cosa y cuándo."
+            },
+            "jobs": {
+                "title": "Trabajos",
+                "description": "Los trabajos que iniciaste y cómo terminó cada uno."
+            },
+            "schedules": {
+                "title": "Programaciones",
+                "description": "Los trabajos programados que configuraste."
+            },
+            "webhookEndpoints": {
+                "title": "Endpoints de webhook",
+                "description": "Las direcciones que registraste para recibir eventos, sin sus secretos de firma."
+            },
+            "inboundMail": {
+                "title": "Correo que enviaste",
+                "description": "El correo que enviaste a las direcciones de la aplicación."
+            }
+        },
+        "readme": {
+            "title": "Una copia de tus datos",
+            "intro": "Este archivo contiene una copia de los datos que la aplicación guarda sobre ti.",
+            "made": "Creada el {date} (UTC).",
+            "format": "Todos los archivos, salvo este, son JSON. Las horas están en UTC.",
+            "accountHeading": "Tu cuenta",
+            "account": "tu nombre y las direcciones de correo de tu cuenta.",
+            "sectionsHeading": "Qué contiene cada archivo",
+            "teams": "En cada archivo, un registro que pertenece a un equipo aparece bajo ese equipo.",
+            "filesHeading": "Archivos",
+            "files": "archivos que son tuyos."
+        }
+    },
+    "yourData": {
+        "title": "Tus datos",
+        "exportHeading": "Una copia de tus datos",
+        "exportHint": "Puedes pedir una copia de los datos que la aplicación guarda sobre ti.",
+        "exportErasing": "No se puede pedir una copia mientras se borran tus datos.",
+        "exportRequest": "Pedir una copia",
+        "exportPreparing": "Tu copia se está preparando",
+        "exportReady": "Tu copia está lista hasta el {expiresAt}",
+        "exportDownload": "Descargar",
+        "exportBlocked": "No se pudo hacer tu copia.",
+        "exportTooLarge": "Es demasiado grande para prepararla de forma automática. Un operador puede ayudarte a obtenerla.",
+        "eraseHeading": "Borrar mis datos",
+        "eraseOpen": "Borrar mis datos",
+        "eraseExplainRequest": "Un operador tiene que aprobar tu solicitud antes de que se borre nada.",
+        "eraseExplainImmediate": "Tus datos se retienen durante {holdDays, plural, one {# día} other {# días}} antes de borrarse, y puedes cancelar en ese tiempo.",
+        "eraseKeeps": "Tus registros se conservan, sin tu nombre.",
+        "eraseIrreversible": "Cuando el borrado se haya ejecutado, no se puede deshacer.",
+        "eraseConfirmLabel": "Escribe tu dirección ({email}) para confirmar",
+        "eraseSubmit": "Borrar mis datos",
+        "eraseDismiss": "Ahora no",
+        "eraseStatusRequested": "Esperando a que un operador apruebe tu solicitud",
+        "eraseStatusHeld": "Tus datos se borrarán el {holdUntil}",
+        "eraseStatusPaused": "En pausa: un operador decidirá",
+        "eraseStatusRunning": "Borrando tus datos ahora",
+        "eraseStatusBlocked": "En espera: antes hay que entregar algo",
+        "eraseCancel": "Cancelar el borrado",
+        "error": "No funcionó y no cambió nada. Inténtalo de nuevo o pide ayuda a un operador."
+    },
+    "personalDataRequests": {
+        "title": "Solicitudes de datos personales",
+        "error": "No funcionó y no cambió nada. Revisa los datos e inténtalo de nuevo.",
+        "blank": "—",
+        "findHeading": "Buscar a una persona",
+        "findLabel": "Correo electrónico",
+        "findSubmit": "Buscar",
+        "findNotFound": "Nadie tiene esa dirección en el tenant de este equipo",
+        "findNoName": "Sin nombre registrado",
+        "findExport": "Pedir una copia para esa persona",
+        "findErase": "Iniciar su borrado",
+        "findEraseConfirm": "Confirmar",
+        "findEraseDismiss": "Ahora no",
+        "findOpenExport": "Ya hay una solicitud de copia abierta.",
+        "findOpenErase": "Ya hay un borrado abierto.",
+        "requestsHeading": "Solicitudes abiertas",
+        "requestsEmpty": "No hay solicitudes abiertas.",
+        "colKind": "Tipo",
+        "colPerson": "Persona",
+        "colState": "Estado",
+        "colHold": "Fin de la retención",
+        "colReason": "Motivo",
+        "colActions": "Acciones",
+        "kind": {
+            "erase": "Borrado",
+            "export": "Copia"
+        },
+        "states": {
+            "requested": "Solicitada",
+            "held": "Retenida",
+            "paused": "En pausa",
+            "running": "En curso",
+            "settling": "Concluyendo",
+            "blocked": "Bloqueada",
+            "done": "Hecha",
+            "cancelled": "Cancelada",
+            "expired": "Caducada"
+        },
+        "action": {
+            "approve": "Aprobar",
+            "pause": "Pausar",
+            "resume": "Reanudar",
+            "cancel": "Cancelar"
+        },
+        "pauseReasonLabel": "Motivo de la pausa",
+        "pauseReasonPlaceholder": "Elige un motivo",
+        "pauseConfirm": "Confirmar",
+        "pauseDismiss": "Volver",
+        "pauseReasons": {
+            "handover": "Entrega de su trabajo",
+            "legal-hold": "Retención legal",
+            "dispute": "Disputa",
+            "other": "Otro"
+        },
+        "acceptancesHeading": "Buscar la aceptación de un acuerdo",
+        "acceptancesHint": "Para una persona cuyos datos se han borrado: las aceptaciones guardadas a su nombre, que se buscan por la dirección que indique.",
+        "acceptanceLabel": "Correo electrónico que indique",
+        "acceptanceSubmit": "Buscar",
+        "acceptanceEmpty": "No se encontró ninguna aceptación para esa dirección.",
+        "acceptancePseudonym": "Persona {pseudonym}",
+        "acceptanceLine": "Acuerdo {agreementId}, versión {version}, aceptado el {acceptedAt}"
+    },
+    "heldNotice": {
+        "title": "{email} ha pedido que se borren sus datos",
+        "willBeErased": "Sus datos se borrarán el {holdUntil}.",
+        "pauseHint": "Como administrador del equipo puedes pausar el borrado para entregar antes el trabajo de la persona. Después, un operador decide qué ocurre.",
+        "reasonLabel": "Motivo de la pausa",
+        "reasonPlaceholder": "Elige un motivo",
+        "pause": "Pausar el borrado",
+        "paused": "El borrado está en pausa. Un operador decidirá qué ocurre después.",
+        "none": "No tienes nada que hacer aquí.",
+        "error": "No funcionó y no cambió nada. Inténtalo de nuevo en un momento."
     }
 }

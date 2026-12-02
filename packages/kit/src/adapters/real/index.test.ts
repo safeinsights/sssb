@@ -50,6 +50,7 @@ const COMMON_ENV = {
     MAILGUN_API_KEY: 'key',
     EMAIL_FROM: 'app@example.com',
     MAILGUN_WEBHOOK_SIGNING_KEY: 'key',
+    ERASURE_LOG_KEY: 'k'.repeat(32),
 }
 const DATA_API_ENV = {
     DATABASE_CLUSTER_ARN: 'arn:aws:rds:us-east-1:000000000000:cluster:c',
@@ -121,6 +122,7 @@ beforeEach(() => {
     stubEnv({ DATABASE_SSL_MODE: undefined, DATABASE_SSL_ROOT_CERT: undefined, NODE_PG_FORCE_NATIVE: undefined })
     stubEnv(Object.fromEntries(Object.keys(DATA_API_ENV).map((name) => [name, undefined])))
     stubEnv(Object.fromEntries(Object.values(OPTIONAL_PORTS).map(({ variable }) => [variable, undefined])))
+    stubEnv({ ERASURE_LOG_KEY_SECRET_ARN: undefined })
     stubEnv({
         AUTH_TENANCY: undefined,
         AUTH_TENANT_SLUG: undefined,
@@ -131,6 +133,7 @@ beforeEach(() => {
         CLERK_AUTHORIZED_PARTIES: undefined,
         PUBLIC_ORIGIN: undefined,
         SSSB_EDGE: undefined,
+        PERSONAL_DATA_EXPORT_MAX_BYTES: undefined,
     })
 })
 
@@ -384,6 +387,16 @@ describe('the auth settings (AUTH_TENANCY, AUTH_ORG_SOURCE)', () => {
         stubEnv({ AWS_LAMBDA_FUNCTION_NAME: 'app-server' })
         expect(() => assertRealEnv()).not.toThrow()
         stubEnv({ PUBLIC_ORIGIN: undefined, SSSB_EDGE: undefined, AWS_LAMBDA_FUNCTION_NAME: undefined })
+        expect(() => assertRealEnv()).not.toThrow()
+    })
+
+    it('a malformed PERSONAL_DATA_EXPORT_MAX_BYTES fails the preflight, naming personal-data-export-size; it is optional', async () => {
+        const { assertRealEnv } = await import('./index')
+        stubEnv({ ...PG, PERSONAL_DATA_EXPORT_MAX_BYTES: '25MB' })
+        expect(() => assertRealEnv()).toThrow(/personal-data-export-size.*PERSONAL_DATA_EXPORT_MAX_BYTES "25MB"/s)
+        stubEnv({ PERSONAL_DATA_EXPORT_MAX_BYTES: '52428800' })
+        expect(() => assertRealEnv()).not.toThrow()
+        stubEnv({ PERSONAL_DATA_EXPORT_MAX_BYTES: undefined })
         expect(() => assertRealEnv()).not.toThrow()
     })
 })
@@ -692,6 +705,54 @@ describe('the optional ports follow their switches, and a port switched off is a
         expect(() => assertRealEnv()).toThrow(/email-outbound.*Missing env: MAILGUN_API_KEY\. /s)
         stubEnv({ EMAIL_PROVIDER: 'none', STORAGE_PROVIDER: 's3', STORAGE_BUCKET: undefined, AWS_REGION: undefined })
         expect(() => assertRealEnv()).toThrow(/cloud-accounts.*Missing env: STORAGE_BUCKET, AWS_REGION\. /s)
+    })
+
+    describe("the erasure log's key (cutover row erasure-log-key)", () => {
+        const KEY = 'k'.repeat(32)
+        const S3_COMPATIBLE = {
+            STORAGE_ENDPOINT: 'https://acct123.r2.example.com',
+            STORAGE_REGION: 'auto',
+            STORAGE_ACCESS_KEY_ID: 'key-id',
+            STORAGE_SECRET_ACCESS_KEY: 'key-secret',
+            STORAGE_UPLOAD_TARGET: 'none',
+        }
+        const withStorage = (storage: string, extra: Record<string, string | undefined> = {}) =>
+            stubEnv({ ...PG, STORAGE_PROVIDER: storage, ERASURE_LOG_KEY: undefined, ...extra })
+
+        it('is required where there is storage, naming its row', async () => {
+            const { assertRealEnv } = await import('./index')
+            const { CutoverPendingError } = await import('../../ports/errors')
+            for (const storage of ['s3', 's3-compatible']) {
+                withStorage(storage, S3_COMPATIBLE)
+                expect(() => assertRealEnv(), storage).toThrow(CutoverPendingError)
+                expect(() => assertRealEnv(), storage).toThrow(/erasure-log-key.*Missing env: ERASURE_LOG_KEY\. /s)
+            }
+            withStorage('s3', { ERASURE_LOG_KEY: KEY })
+            expect(() => assertRealEnv()).not.toThrow()
+        })
+
+        it('is satisfied by ERASURE_LOG_KEY_SECRET_ARN alone', async () => {
+            const { assertRealEnv } = await import('./index')
+            withStorage('s3', { ERASURE_LOG_KEY_SECRET_ARN: 'arn:aws:secretsmanager:us-east-1:000000000000:secret:k' })
+            expect(() => assertRealEnv()).not.toThrow()
+        })
+
+        it('refuses a key given directly that is shorter than 32 characters', async () => {
+            const { assertRealEnv } = await import('./index')
+            const { CutoverPendingError } = await import('../../ports/errors')
+            withStorage('s3', { ERASURE_LOG_KEY: 'short' })
+            expect(() => assertRealEnv()).toThrow(CutoverPendingError)
+            expect(() => assertRealEnv()).toThrow(/erasure-log-key.*at least 32 characters/s)
+        })
+
+        it('is not required without storage', async () => {
+            const { assertRealEnv } = await import('./index')
+            withStorage('none')
+            expect(() => assertRealEnv()).not.toThrow()
+            // Not even a weak one is checked: no log is kept.
+            withStorage('none', { ERASURE_LOG_KEY: 'short' })
+            expect(() => assertRealEnv()).not.toThrow()
+        })
     })
 })
 

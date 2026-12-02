@@ -25,16 +25,24 @@ import {
 } from './database-transport'
 import { noAnalytics } from './no-analytics'
 import { optionalPortsEnv, portChoice } from './optional-ports'
+import { exportMaxBytesSetting } from './personal-data-settings'
 import { assertEndpoint, parseForcePathStyle, parseUploadTarget } from './storage-settings'
+import { ERASURE_LOG_KEY_SECRET_ARN_ENV, erasureLogKeyProblem, realErasureLogKey } from './erasure-log-key'
 
 interface RealPorts {
     auth: AuthPort
     db: DbPort
     storage: StoragePort
+    /** False when the app declared storage `none`, so `storage` is the absent port that throws on every call. */
+    storageInUse: boolean
+    /** The erasure log's key, read when first needed (./erasure-log-key.ts). Unused where storage is `none`. */
+    erasureLogKey: () => Promise<string>
     llm: LlmPort
     email: EmailPort
     analytics: AnalyticsPort
     jobs: JobsPort
+    /** The largest copy of a person's data the tick makes (`PERSONAL_DATA_EXPORT_MAX_BYTES`); undefined: the default. */
+    personalDataExportMaxBytes: number | undefined
 }
 
 /**
@@ -57,6 +65,14 @@ const REQUIRED_ENV: Record<string, string> = {
  */
 const DATA_API_REGION_ENV: Record<string, string> = { AWS_REGION: 'cloud-accounts' }
 
+/**
+ * A required variable another one may stand in for: the erasure log's key may be given directly, or as the Secrets
+ * Manager secret `@sssb/cdk`'s `SssbApp` creates and names (./erasure-log-key.ts).
+ */
+const ENV_ALTERNATIVES: Readonly<Record<string, readonly string[]>> = {
+    ERASURE_LOG_KEY: [ERASURE_LOG_KEY_SECRET_ARN_ENV],
+}
+
 export function assertRealEnv(): void {
     const transport = databaseTransport()
     const required: Record<string, string> = {
@@ -70,7 +86,9 @@ export function assertRealEnv(): void {
         // (./clerk-authorized-parties.ts, `authorizedPartiesRequired`).
         ...(authorizedPartiesRequired(process.env.NODE_ENV) ? { CLERK_AUTHORIZED_PARTIES: 'auth-dev' } : {}),
     }
-    const missing = Object.keys(required).filter((name) => !process.env[name])
+    const missing = Object.keys(required).filter(
+        (name) => !process.env[name] && !(ENV_ALTERNATIVES[name] ?? []).some((other) => process.env[other]),
+    )
     if (missing.length > 0) {
         const rows = [...new Set(missing.map((name) => required[name]))]
         throw new CutoverPendingError(
@@ -80,6 +98,11 @@ export function assertRealEnv(): void {
     }
     // Present is not enough for the settings that choose behaviour: refuse here what the adapter would refuse at boot,
     // in the same form (a CutoverPendingError, which `sssb check-real-env` prints), naming the row that holds them.
+    // A key given directly is long enough (one read from Secrets Manager is checked when read).
+    if (portChoice('storage') !== 'none') {
+        const weak = erasureLogKeyProblem()
+        if (weak) throw new CutoverPendingError(['erasure-log-key'], weak)
+    }
     if (portChoice('storage') === 's3-compatible') {
         try {
             parseUploadTarget(process.env['STORAGE_UPLOAD_TARGET'] ?? '')
@@ -133,6 +156,12 @@ export function assertRealEnv(): void {
         assertEdgeSettings(process.env)
     } catch (error) {
         throw new CutoverPendingError(['domains-and-certs'], (error as Error).message)
+    }
+    // The export's size bound, optional (./personal-data-settings.ts): a malformed one is refused here, at boot.
+    try {
+        exportMaxBytesSetting(process.env)
+    } catch (error) {
+        throw new CutoverPendingError(['personal-data-export-size'], (error as Error).message)
     }
 }
 
@@ -285,10 +314,13 @@ export async function createRealPorts(hooks: RealPortsHooks = {}): Promise<RealP
         auth,
         db,
         storage,
+        storageInUse: storageChoice !== 'none',
+        erasureLogKey: realErasureLogKey(),
         llm,
         email,
         jobs,
         analytics,
+        personalDataExportMaxBytes: exportMaxBytesSetting(env),
     }
 }
 

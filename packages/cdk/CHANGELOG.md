@@ -1,5 +1,85 @@
 # @sssb/cdk
 
+## 0.15.0
+
+### Minor Changes
+
+- c646159: ### An erasure log in storage, its key, and the replay after a backup restore
+
+    **Kind.** operator
+
+    **Action.** required
+
+    **What changed.** Every finished erasure now writes an entry to storage at
+    `personal-data-log/<tenant id>/<request id>.json`, holding keyed hashes of the person's id and addresses (under the new
+    secret `ERASURE_LOG_KEY`), the evidence pseudonym and the day, and nothing in the clear. The scheduled tick reads the log
+    and erases again anyone a database restore brought back, under the same pseudonym (its answer gains `erasureReplay`).
+    `findErasedPseudonyms` (`@sssb/kit/server-lib/personal-data`) finds the pseudonym of a disputed agreement acceptance
+    from the address a person gives. A real deployment that uses storage now requires the key; `SssbApp` creates it in
+    Secrets Manager and gives the server its ARN, `ERASURE_LOG_KEY_SECRET_ARN`, and `@sssb/tools`' deployment check
+    (`secretGrantProblems`) now allows the server's read on that one secret beside the cluster's own, and nothing more.
+
+    **To adopt.** On `SssbApp`, deploy the stack (`cdk deploy`) before the new server code: it creates the secret and sets
+    the variable. Elsewhere, set `ERASURE_LOG_KEY` on the server to a random string of at least 32 characters, from a
+    secret store, and keep it: an erasure logged under a lost or rotated key is never replayed after a restore. Every process that boots the real
+    registry with storage needs the key, or the ARN and the right to read it: the server, and a CodeBuild job runner too;
+    `@sssb/tools`' deployment check accepts the read on the server's role alone, so a stack whose runner is given the key
+    fails it until safeinsights/sssb#405 is settled.
+    With `params.ports.storage` `none`, nothing is required and no log is kept. Then work through the cutover rows
+    `erasure-log-key` and `erasure-restore-drill`, and say in your privacy notice how long database backups are kept.
+
+### Patch Changes
+
+- d219103: ### What an erasure does to the identity provider's account
+
+    **Kind.** operator
+
+    **Action.** optional
+
+    **What changed.** A new auth setting, `params.auth.accountErasure` (`AUTH_ACCOUNT_ERASURE`), says what an erasure does
+    to the identity provider's account: `'keep'` (the default) leaves it and removes only your app's footprint (its
+    memberships of your teams, its invitations, the team it last had open); `'delete'` deletes it, unless the account also
+    belongs to an org outside your tenant's. Under a fixed org source (`params.auth.orgSource: 'fixed'`, a single tenancy)
+    your tenant has no provider orgs to place an account by, so `'delete'` deletes only an account whose tenant claim names
+    your tenant, and keeps one that claims none, which on a shared instance may be another product's user, as under
+    `'keep'`; set the claim on your people's accounts if you want theirs deleted. Under the provider's org source the
+    account's orgs decide, claimed or not. `SssbApp` checks the value at synth, and the server at boot.
+
+    **To adopt.** Nothing, unless you want erased accounts deleted from your identity provider: set
+    `params.auth.accountErasure: 'delete'` in `config/params.ts`, and only if your app owns its provider instance (never on
+    one shared with another product).
+
+- d12a3e3: ### Copies of people's data expire in the bucket
+
+    **Kind.** operator
+
+    **Action.** optional
+
+    **What changed.** `SssbApp`'s storage bucket expires objects under `personal-data/` after 8 days, the life of a copy of
+    a person's data plus its cleanup window, so a copy a database restore left without its row does not stay. The erasure
+    log under `personal-data-log/` is untouched. The rule changes the bucket in place. CloudFormation now owns the bucket's
+    lifecycle configuration: the deploy that adds this rule replaces whatever rules the bucket had (S3's
+    `PutBucketLifecycleConfiguration` replaces a bucket's configuration whole), so a rule added by hand outside the stack
+    is lost: add it in the stack instead, with `addLifecycleRule` on the construct's `storageBucket`.
+
+    **To adopt.** A deploy replaces any lifecycle rule added to the bucket by hand: move such a rule into the stack first.
+    Otherwise nothing on `SssbApp`: the next deploy adds the rule. A deployment that brings its own bucket adds an
+    expiration rule on the prefix `personal-data/` after 8 days, and none on `personal-data-log/`.
+
+- Updated dependencies [d219103]
+- Updated dependencies [c646159]
+- Updated dependencies [6ae3252]
+- Updated dependencies [0037343]
+- Updated dependencies [6ae3252]
+- Updated dependencies [4530aa2]
+    - @sssb/tools@0.15.0
+
+## 0.14.0
+
+### Patch Changes
+
+- @sssb/tools@0.14.0
+
 ## 0.13.0
 
 ### Minor Changes

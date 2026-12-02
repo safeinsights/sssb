@@ -308,9 +308,11 @@ world added NEXT TO `northwind` and `westgate` therefore puts both on every sign
 `@sssb/kit` needs the starter's names: SSSB's own tests run against `packages/kit/test-fixture` in SSSB's repository.
 What does read them by literal id is yours to change in the same commit:
 
-- `apps/<app>/tests/e2e/items.spec.ts`, `simulator.spec.ts` and `security.spec.ts` sign in as `person-owner`,
-  `person-other-tenant` and `person-teammate`, and the first two assert the tenant names (`sssb remove-items` deletes the
-  first); `apps/<app>/tests/demo-static/static-shell.spec.ts` signs in as `person-owner` and `person-teammate` and asserts their names, and `apps/<app>/tests/demo-static/security.spec.ts` signs in as `person-owner`.
+- `apps/<app>/tests/e2e/items.spec.ts`, `simulator.spec.ts`, `profile.spec.ts` and `security.spec.ts` sign in as
+  `person-owner`, `person-other-tenant` and `person-teammate`, and the first three assert the tenant names or the
+  person's address (`sssb remove-items` deletes the first); `apps/<app>/tests/demo-static/static-shell.spec.ts` signs in
+  as `person-owner` and `person-teammate` and asserts their names, and `apps/<app>/tests/demo-static/security.spec.ts`
+  signs in as `person-owner`.
 - `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name a real seed org.
 
 What the seed must keep is its SHAPE, not its content: the exports the framework reads through
@@ -474,9 +476,9 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 155 subpaths your app may
+lists the 167 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 110 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 999 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -540,24 +542,25 @@ The framework never imports your code directly; it imports the registration seam
 a lint fence enforces the direction. Each module there is the app-side half of one capability. The
 "empty" column is what `apps/starter` registers — read it as the off switch for that capability:
 
-| Seam module                                   | You register                                                                                            | Empty looks like                           |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `abilities.ts`                                | subject types + staff org + credential kinds + person and machine (`appMachineAbilityRules`) rules      | (starter registers one)                    |
-| `db/schema.ts`, `db/migrations/`              | your tables (`AppTables`) + migrations named `NNNN_name`, four digits, numbered ≥ 1001                  | (starter registers one)                    |
-| `db/rls-proofs.ts`                            | tenant-isolation proofs for those tables                                                                | an empty async body                        |
-| `jobs.ts`                                     | your background job kinds + handlers                                                                    | `[] as const`, `{}`                        |
-| `digest.ts`                                   | the rows the framework's scheduled digest summarizes                                                    | `async () => []`                           |
-| `actors.ts`                                   | your simulated counterparties for dev/demo                                                              | `actors = []`, `type ActorId = never`      |
-| `simulator.ts`                                | your extra Simulator tabs + feature flags                                                               | `flags = []`                               |
-| `presets.ts`                                  | demo presets (`/sssb:new-preset`): starting worlds every host can load, and your own kinds' definitions | `presets = []`, `appPresetOperations = []` |
-| `preset-operations.ts`                        | server halves of your own preset operation kinds (`/sssb:new-preset-operation`)                         | `{}`                                       |
-| `tours.ts`                                    | scripted Simulator walkthroughs of your product                                                         | `tours = []` (no Tours tab)                |
-| `notifications.ts`, `webhooks.ts`, `audit.ts` | your event vocabularies                                                                                 | `[] as const` / `never`                    |
-| `inbound-email.ts`                            | your `<org>+<slug>@domain` email handlers                                                               | `{}`                                       |
-| `assistant.ts`                                | your LLM tools + system prompt                                                                          | omit the module and its route              |
-| `messages.ts`                                 | your i18n namespaces + catalog loader (partitioned)                                                     | (every app registers some)                 |
-| `identity.ts`                                 | `APP_SLUG`, re-exported from the app's app config                                                       | (every app registers it)                   |
-| `seed.ts`                                     | your seed data re-export                                                                                | (every app registers it)                   |
+| Seam module                                   | You register                                                                                                        | Empty looks like                                    |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `abilities.ts`                                | subject types + staff org + credential kinds + person and machine (`appMachineAbilityRules`) rules                  | (starter registers one)                             |
+| `db/schema.ts`, `db/migrations/`              | your tables (`AppTables`) + migrations named `NNNN_name`, four digits, numbered ≥ 1001                              | (starter registers one)                             |
+| `db/rls-proofs.ts`                            | tenant-isolation proofs for those tables                                                                            | an empty async body                                 |
+| `personal-data.ts`                            | the personal-data policy, and every table classified: what erasure does to the tables that name a person (required) | `tables: []`, `noPersonalData: [...]`, `covers: []` |
+| `jobs.ts`                                     | your background job kinds + handlers                                                                                | `[] as const`, `{}`                                 |
+| `digest.ts`                                   | the rows the framework's scheduled digest summarizes                                                                | `async () => []`                                    |
+| `actors.ts`                                   | your simulated counterparties for dev/demo                                                                          | `actors = []`, `type ActorId = never`               |
+| `simulator.ts`                                | your extra Simulator tabs + feature flags                                                                           | `flags = []`                                        |
+| `presets.ts`                                  | demo presets (`/sssb:new-preset`): starting worlds every host can load, and your own kinds' definitions             | `presets = []`, `appPresetOperations = []`          |
+| `preset-operations.ts`                        | server halves of your own preset operation kinds (`/sssb:new-preset-operation`)                                     | `{}`                                                |
+| `tours.ts`                                    | scripted Simulator walkthroughs of your product                                                                     | `tours = []` (no Tours tab)                         |
+| `notifications.ts`, `webhooks.ts`, `audit.ts` | your event vocabularies                                                                                             | `[] as const` / `never`                             |
+| `inbound-email.ts`                            | your `<org>+<slug>@domain` email handlers                                                                           | `{}`                                                |
+| `assistant.ts`                                | your LLM tools + system prompt                                                                                      | omit the module and its route                       |
+| `messages.ts`                                 | your i18n namespaces + catalog loader (partitioned)                                                                 | (every app registers some)                          |
+| `identity.ts`                                 | `APP_SLUG`, re-exported from the app's app config                                                                   | (every app registers it)                            |
+| `seed.ts`                                     | your seed data re-export                                                                                            | (every app registers it)                            |
 
 An app with no extra subject fields writes `export type AppSubjectFields = Record<never, never>` in `abilities.ts`, as
 `apps/starter` does: the framework's `AbilitySubject` intersects it, so it may be an interface, a type alias or a mapped type.
@@ -841,6 +844,59 @@ runs.
   (safeinsights/sssb#205). In `pnpm dev` both wrappers verify against the per-checkout dev secret instead of the
   variable.
 
+## People who call with a token of your own
+
+A route a person may call from a command-line tool, with a personal API token your app issued, as well as from the
+browser with their session, resolves its caller with `requirePersonCaller` (`@sssb/kit/server-lib/person-caller`) and
+authorizes the actor it returns. One handler serves both:
+
+```ts
+import { authorize } from '@sssb/kit/authz/authorize'
+import { requirePersonCaller } from '@sssb/kit/server-lib/person-caller'
+import { cliTokens } from '@/domain/cli-tokens'
+import { withPortErrors } from '../respond'
+
+export async function POST(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
+        const { actor, tenantId, org } = await requirePersonCaller(request, cliTokens)
+        authorize(actor, 'create', { type: 'Item', orgId: org.id })
+        // … db.withTenant(tenantId, …)
+    })
+}
+```
+
+- **The verifier is yours**, `{ header, verify }` (`PersonCredentialVerifier`), in a module of its own and imported by
+  name, or as a member of a namespace import (`import * as tokens from …`, then `tokens.cli`): the authorization check
+  refuses one written in the route, which could return anyone, and a property of an imported object, which any module
+  can replace. `header` is `x-` and
+  lowercase letters, digits and hyphens (`x-acme-token`): a header no browser sends of its own, and one that reaches
+  your server through `SssbApp`'s distribution, which signs every origin request in `Authorization` and so replaces
+  whatever a caller sent there. `verify(token)` looks the token up (by a hash, compared in constant time) and returns
+  `{ userId, tenantId, orgId, credential: { kind, id } }`, or null when it does not verify. `kind` is one of your
+  `AppPersonCredentialKind`s, registered in `apps/<app>/src/app-config/abilities.ts`; `id` is the token row's id,
+  recorded on the actor and in the audit trail, never the secret.
+- **With the header present, the token decides.** One that does not verify, is bound to an org that is gone, or belongs
+  to a person no longer a member there is a 401, and the session is not read: a stale tool learns its token is dead
+  instead of acting as whoever is signed in. A request with both a token and a session cookie is the token's person.
+  Without the header, the session is read, as `auth.requireUser()` would.
+- **The person's standing is read on every call**, through `abilityActorFromCredential`: a token caller removed or
+  demoted is judged as they are now. Their actor never wields `manageAll`, and reaches a session-only subject only where
+  your `nonSessionAdministration` names the token's kind. Which tenant the person's account names is not re-read (no
+  port call reads another account's tenant): revoke a person's tokens when they leave a tenant.
+- **The cross-site guard still runs first** (`withPortErrors`), for both callers. A command-line tool sends no
+  `Sec-Fetch-Site`, and sends a JSON body on a POST, PUT or PATCH; a file goes through a storage upload target, as a
+  browser's does.
+- **A login trade** (a route that turns a one-time code a signed-in person approved in the browser into a token) acts
+  as nobody yet: the approval, made with the session, is where `authorize` runs. Name the trade in your
+  `authz-exemptions.mjs`, its reason the possession of the approved code, with a `calls` gate on the function that
+  redeems it (`{ kind: 'calls', callees: ['redeemLoginCode'] }`), as SSSB exempts its invite acceptance. A handler whose
+  exemption's gate holds passes whatever it does or does not authorize.
+- **Never resolve a token in a helper of your own.** The check refuses a helper handed the request, and one that reads
+  the header through `headers()` inside itself is out of its sight: it would pass unseen, which is exactly the shape
+  `requirePersonCaller` replaces.
+
+SSSB issues, stores and revokes no tokens yet (safeinsights/sssb#108); when it does, its verifier plugs in here.
+
 ## Cutover — from hermetic to real
 
 Everything needing credentials, accounts or money is a row in your workspace's `docs/cutover-checklist.md` —
@@ -885,7 +941,9 @@ first value, which is what real mode required before the switches existed.
   response, fails there (recorded as a `deferred_work_failed` analytics event and a `SSSB deferred work … failed` log line) instead of sending.
 - **`storage: 'none'` needs no S3 bucket.** Real mode then requires neither `STORAGE_BUCKET` nor, unless the Data API
   transport or the CodeBuild runner needs it, `AWS_REGION`, and `SssbApp` builds no storage bucket and grants the server
-  no S3 access. SSSB itself stores nothing; your app's uploads, attachments and job artifacts do, and each call
+  no S3 access. SSSB itself stores nothing but what personal data needs: with storage `none` there is no copy of a
+  person's data for them (export is unavailable) and no erasure log, so a database restore brings erased people back
+  for good. Your app's uploads, attachments and job artifacts store the rest, and each call
   through the absent port throws, a job handler's too (on `jobs: 'in-process'` the job is recorded `failed` with that
   message). Switching
   a deployed stack from `s3` to `none` takes the bucket out of the stack: a `production: true` deployment retains it,
@@ -1003,6 +1061,31 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
     lookup. The scheduled digest email goes to an org admin, or else the first member, so in a deployment it has no
     recipient. Address your own notifications to the people your app knows (`notifyMember` with a membership you
     build).
+
+**What erasing a person does to their provider account: `accountErasure`** (ADR-0016).
+
+- **`'keep'`** (the default): the account stays. Erasing a person removes them from your tenant's teams and revokes
+  their pending invitations to them, and clears the remembered team SSSB wrote to the account when it is one of your
+  tenant's, but leaves the account itself, its name, its locale and its other metadata. Use it whenever the instance is
+  shared with another product: deleting the account would remove the person from that product too. A kept person who
+  signs in again has no data here; under the provider's organizations they have no team either, and under a fixed org
+  source they are placed in the home org again, as anyone the provider signs in is.
+- **`'delete'`**: an erasure also deletes the account, as its last step, unless the account also belongs to an org
+  outside your tenant's (under a fixed org source, to any provider org at all), which deleting it would take from that
+  org too: then it is kept, as under `'keep'`. Under a fixed org source your tenant has no provider orgs to place an
+  account by, so only an account whose tenant claim names your tenant is deleted; one that claims none (on a shared
+  instance it may be another product's user) is kept, so set the claim on your people's accounts if you want them
+  deleted. Under the provider's org source the account's orgs decide, claimed or not. Only for an instance your app
+  owns.
+
+The auth port's `findAccount`, `memberOrgs`, `removeFromOrgs` and `deleteAccount` are what an erasure calls for the
+account, and `revokeInvites` for its addresses; each is confined to the tenant it is given, so an account whose tenant
+claim names another tenant is never found, removed or deleted, and only the tenant's own orgs are touched. Only
+addresses the provider has verified count. None of them authorizes anything: the route that starts an erasure does.
+Under a single tenancy an account that claims no tenant is found too, so on a shared instance your operators, finding a
+person by address or id, see the name and verified addresses of any such account, another product's users included,
+and may erase one (under a fixed org source its account is kept; under the provider's, `'delete'` deletes it unless it
+is in an org outside your tenant's) or ask for its copy, which only that person can download.
 
 **Your routes must authorize reads.** A session's org says where a person is placed, not that they may read there: with
 a fixed org source, every user the provider signs in is placed in your home org. A route that lists the org's data by

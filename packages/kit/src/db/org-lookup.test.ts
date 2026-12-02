@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
-import { orgIdentityForSlug, orgIdForSlug, orgNameForSlugs } from './org-lookup'
+import { orgIdentityForId, orgIdentityForSlug, orgIdForSlug, orgNameForSlugs } from './org-lookup'
 import { tenantIdForSlug } from './tenant-lookup'
 
 // Fixture seed (SSSB's own seam): `depot` is an org of tenant `harbor`; `wharf` belongs to `lakeside`.
@@ -25,6 +25,18 @@ describe('orgIdentityForSlug', () => {
         const harbor = (await tenantIdForSlug(fakeDb, 'harbor'))!
         expect(await orgIdentityForSlug(fakeDb, harbor, 'wharf')).toBeNull()
         expect(await orgIdentityForSlug(fakeDb, harbor, 'no-such-org')).toBeNull()
+    })
+})
+
+describe('orgIdentityForId', () => {
+    test("returns the row's id and slug for an org of the tenant, and null for another tenant's org", async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const harbor = (await tenantIdForSlug(fakeDb, 'harbor'))!
+        const lakeside = (await tenantIdForSlug(fakeDb, 'lakeside'))!
+        const depot = (await orgIdForSlug(fakeDb, harbor, 'depot'))!
+        const wharf = (await orgIdForSlug(fakeDb, lakeside, 'wharf'))!
+        expect(await orgIdentityForId(fakeDb, harbor, depot)).toEqual({ id: depot, slug: 'depot' })
+        expect(await orgIdentityForId(fakeDb, harbor, wharf)).toBeNull()
     })
 })
 

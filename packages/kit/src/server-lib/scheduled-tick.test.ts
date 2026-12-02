@@ -35,6 +35,7 @@ vi.mock('../adapters/index', async () => {
     }
     const { fakeAuth } = await import('../adapters/fake/auth')
     const { fakeEmail } = await import('../adapters/fake/email')
+    const { fakeStorage } = await import('../adapters/fake/storage')
     return {
         get db() {
             return state.db ?? fakeDb
@@ -42,6 +43,10 @@ vi.mock('../adapters/index', async () => {
         jobs,
         auth: fakeAuth,
         email: fakeEmail,
+        storage: fakeStorage,
+        storageInUse: fakeStorage,
+        personalDataExportMaxBytes: undefined,
+        erasureLog: { storage: fakeStorage, key: async () => 'k'.repeat(48) },
         get isSimulated() {
             return state.simulated
         },
@@ -102,6 +107,98 @@ async function insertSchedule(nextRunAt: Date): Promise<string> {
         .returning('id')
         .executeTakeFirstOrThrow()
     return row.id
+}
+
+/**
+ * A held erasure of harbor whose hold ended at `holdUntil`, for a person the identity provider does not know (so the
+ * fixture's seeded people stay as they are for the other tests), its hold announced (the `-held` event) unless
+ * `announced` is false; returns its id.
+ */
+async function insertErasure(holdUntil: Date, announced = true, subject = 'fixture-departed'): Promise<string> {
+    const { fakeDb } = await import('../adapters/fake/db')
+    const { newErasureToken } = await import('../db/personal-data')
+    await fakeDb.ready()
+    const tenant = await fakeDb
+        .getDb()
+        .selectFrom('tenants')
+        .select('id')
+        .where('slug', '=', 'harbor')
+        .executeTakeFirstOrThrow()
+    const row = await fakeDb
+        .getDb()
+        .insertInto('personal_data_requests')
+        .values({
+            tenant_id: tenant.id,
+            kind: 'erase',
+            state: 'held',
+            subject_user_id: subject,
+            subject_emails: [`${subject.replace('fixture-', '')}@example.test`],
+            pseudonym: newErasureToken(),
+            unlinked: newErasureToken(),
+            requested_by: 'fixture-steward',
+            // Opened a day before its hold ends: past the grace in which a missing `-held` may still be on its way.
+            created_at: new Date(holdUntil.getTime() - 86_400_000).toISOString(),
+            hold_until: holdUntil,
+            next_run_at: holdUntil,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+    if (announced) {
+        const { recordAuditEvent } = await import('../db/audit')
+        const org = await fakeDb
+            .getDb()
+            .selectFrom('organizations')
+            .select('id')
+            .where('tenant_id', '=', tenant.id)
+            .executeTakeFirstOrThrow()
+        await recordAuditEvent(fakeDb, {
+            tenantId: tenant.id,
+            orgId: org.id,
+            actorUserId: 'fixture-steward',
+            action: 'personal-data.erasure-held',
+            subjectType: 'PersonalDataRequest',
+            subjectId: row.id,
+        })
+    }
+    return row.id
+}
+
+/** An export of harbor asked for a minute ago, of a person the identity provider does not know; returns its id. */
+async function insertExport(subject: string): Promise<string> {
+    const { fakeDb } = await import('../adapters/fake/db')
+    await fakeDb.ready()
+    const tenant = await fakeDb
+        .getDb()
+        .selectFrom('tenants')
+        .select('id')
+        .where('slug', '=', 'harbor')
+        .executeTakeFirstOrThrow()
+    const row = await fakeDb
+        .getDb()
+        .insertInto('personal_data_requests')
+        .values({
+            tenant_id: tenant.id,
+            kind: 'export',
+            state: 'requested',
+            subject_user_id: subject,
+            subject_emails: [],
+            requested_by: subject,
+            next_run_at: new Date(Date.now() - 60_000),
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+    return row.id
+}
+
+async function erasureState(id: string): Promise<string | undefined> {
+    const { fakeDb } = await import('../adapters/fake/db')
+    const row = await fakeDb
+        .getDb()
+        .selectFrom('personal_data_requests')
+        .select('state')
+        .where('id', '=', id)
+        .executeTakeFirst()
+    return row?.state
 }
 
 /**
@@ -266,6 +363,7 @@ describe('runScheduledTick', () => {
     test('a database that cannot be reached runs nothing, and the route answers 503 with Retry-After (#361)', async () => {
         const { runScheduledTick, scheduledTickResponse } = await import('./scheduled-tick')
         const id = await insertSchedule(new Date(Date.now() - 60_000))
+        const erasure = await insertErasure(new Date(Date.now() - 60_000), true, 'fixture-wake-unreachable')
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         const unreachable = () => {
             throw new DatabaseUnavailableError('resuming', 'RDS Data API: the database is not available (resuming)')
@@ -292,6 +390,7 @@ describe('runScheduledTick', () => {
 
         expect(state.sweeps, 'no sweep and no spawn').toEqual([])
         expect(firedFor(id)).toBe(0)
+        expect(await erasureState(erasure), 'no personal-data work against a database that is not up').toBe('held')
     })
 
     test("gives up on a wake that does not answer by the tick's last start, 18 seconds, inside the server's 30 (#361)", async () => {
@@ -387,6 +486,31 @@ describe('runScheduledTick', () => {
         expect(result).toMatchObject({ spawned: 0, stoppedBy: 'time', deliveries: { stoppedBy: 'time' } })
     })
 
+    test("a cold wake that closes the personal-data work's windows leaves it for a later tick, and is not a 503", async () => {
+        const { runScheduledTick, scheduledTickResponse } = await import('./scheduled-tick')
+        const id = await insertErasure(new Date(Date.now() - 60_000), true, 'fixture-wake-cold')
+        // A 5-second wake, past a 4-second erasure window counted from the request's start; every other window is open.
+        let t = 0
+        state.db = await slowFirstQuery(() => {
+            t = 5_000
+        })
+        const budget = { personalDataWindowMs: 4_000 }
+
+        const result = await runScheduledTick({ clock: () => t, budget })
+        expect(result.personalData).toMatchObject({ ran: 0, stoppedBy: 'time' })
+        expect(await erasureState(id), 'a later tick runs it').toBe('held')
+
+        // The route answers 200: the personal-data work is not among the drains a cold tick reports as starved, since
+        // its windows count from the request's start and what closes them is as often the deliveries as the wake.
+        t = 0
+        state.db = await slowFirstQuery(() => {
+            t = 5_000
+        })
+        const response = await scheduledTickResponse({ clock: () => t, budget })
+        expect(response.status).toBe(200)
+        expect(await response.json()).toMatchObject({ ok: true, personalData: { stoppedBy: 'time' } })
+    })
+
     test("a sweep that throws does not stop the drains, and the tick reports it: the route's 503 (#361)", async () => {
         const { ScheduledTickIncompleteError, runScheduledTick } = await import('./scheduled-tick')
         const id = await insertSchedule(new Date(Date.now() - 60_000))
@@ -473,6 +597,121 @@ describe('runScheduledTick', () => {
         await expect(runScheduledTick({ budget: { maxSweep: 0 } })).rejects.toThrow(RangeError)
         await expect(runScheduledTick({ budget: { sweepWindowMs: Number.NaN } })).rejects.toThrow(RangeError)
         expect(state.sweepBudget, 'no sweep ran').toBeUndefined()
+    })
+
+    test('runs a due personal-data erasure in a window of its own (safeinsights/sssb#101)', async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const id = await insertErasure(new Date(Date.now() - 60_000))
+
+        // The tick starts at 0 and its wake answers at once (no cold wake); every later reading is 5 seconds.
+        let readings = 0
+        const clock = () => (readings++ < 2 ? 0 : 5_000)
+        const late = await runScheduledTick({ budget: { personalDataWindowMs: 4_000 }, clock })
+        expect(late.personalData).toEqual({ ran: 0, failed: 0, deferred: 0, stoppedBy: 'time' })
+        expect(await erasureState(id)).toBe('held')
+
+        const result = await runScheduledTick()
+        expect(result.personalData).toEqual({ ran: 1, failed: 0, deferred: 0, stoppedBy: null })
+        expect(await erasureState(id), 'the first pass ran; the settle pass is 15 minutes away').toBe('settling')
+    })
+
+    test('replays the erasure log after the erasures, in a window of its own (safeinsights/sssb#101)', async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        // Past a 4-second replay window, the replay starts nothing; within its default window it lists every tenant's
+        // log (none here) and replays nothing.
+        // The tick starts at 0 and its wake answers at once (no cold wake); every later reading is 5 seconds.
+        let readings = 0
+        const clock = () => (readings++ < 2 ? 0 : 5_000)
+        const late = await runScheduledTick({ budget: { erasureReplayWindowMs: 4_000 }, clock })
+        expect(late.erasureReplay).toEqual({
+            reopened: 0,
+            resumed: 0,
+            reconciled: 0,
+            skipped: 0,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: 'time',
+        })
+        expect((await runScheduledTick()).erasureReplay).toEqual({
+            reopened: 0,
+            resumed: 0,
+            reconciled: 0,
+            skipped: 0,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: null,
+        })
+    })
+
+    test('runs due exports last, after the replay, in a window of their own (safeinsights/sssb#388)', async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const id = await insertExport('fixture-export-only')
+
+        // Past a 4-second export window, the export half starts nothing; the erasure half keeps its own window.
+        // The tick starts at 0 and its wake answers at once (no cold wake); every later reading is 5 seconds.
+        let readings = 0
+        const clock = () => (readings++ < 2 ? 0 : 5_000)
+        const late = await runScheduledTick({ budget: { personalDataExportsWindowMs: 4_000 }, clock })
+        expect(late.personalDataExports).toEqual({ ran: 0, failed: 0, deferred: 0, stoppedBy: 'time' })
+        expect(late.personalData, 'the erasure half does not run an export').toEqual({
+            ran: 0,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: null,
+        })
+        expect(await erasureState(id)).toBe('requested')
+
+        const result = await runScheduledTick()
+        expect(result.personalDataExports).toEqual({ ran: 1, failed: 0, deferred: 0, stoppedBy: null })
+        expect(await erasureState(id), 'the provider does not know the person').toBe('cancelled')
+    })
+
+    test("starts no export build with under a second left before the tick's export deadline (27 s on the wall clock), and leaves it due (safeinsights/sssb#388)", async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const id = await insertExport('fixture-export-late')
+        // The tick reads the wall clock once as it starts; every later reading is 26.5 seconds on. The windows are read
+        // against their own clock, which stays at the tick's start, so every drain may start work.
+        const start = Date.now()
+        let readings = 0
+        const wall = vi.spyOn(Date, 'now').mockImplementation(() => (readings++ === 0 ? start : start + 26_500))
+        try {
+            const late = await runScheduledTick({ clock: () => 0 })
+            expect(late.personalDataExports).toMatchObject({ failed: 0 })
+        } finally {
+            wall.mockRestore()
+        }
+        expect(await erasureState(id), 'no time to build: not claimed').toBe('requested')
+
+        await runScheduledTick()
+        expect(await erasureState(id), 'the provider does not know the person').toBe('cancelled')
+    })
+
+    test('announces a held erasure whose hold was never announced, and holds it again, rather than erasing (safeinsights/sssb#101)', async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const { fakeDb } = await import('../adapters/fake/db')
+        const id = await insertErasure(new Date(Date.now() - 60_000), false, 'fixture-unannounced')
+
+        const result = await runScheduledTick()
+        expect(result.personalData).toMatchObject({ ran: 1, failed: 0 })
+        expect(await erasureState(id), 'held again, nothing erased').toBe('held')
+        const events = await fakeDb
+            .getDb()
+            .selectFrom('audit_events')
+            .select('action')
+            .where('subject_id', '=', id)
+            .execute()
+        // Its start never recorded either event: the run records both, `-requested` as whoever started it.
+        expect(events.map((event) => event.action).sort()).toEqual([
+            'personal-data.erasure-held',
+            'personal-data.erasure-requested',
+        ])
+        const row = await fakeDb
+            .getDb()
+            .selectFrom('personal_data_requests')
+            .select('hold_until')
+            .where('id', '=', id)
+            .executeTakeFirstOrThrow()
+        expect(new Date(row.hold_until!).getTime()).toBeGreaterThan(Date.now())
     })
 
     test('reports the outbound-delivery drain beside the schedules', async () => {

@@ -59,6 +59,11 @@ interface NotifyInput {
     recipientName?: string
     kind: NotificationKind
     payload: NotificationPayload
+    /**
+     * The absolute URL the email's one link goes to, for a kind whose copy has an `actionKey`
+     * (`personal-data.export-ready`). Absent, or for a kind without one: the email has no link.
+     */
+    actionUrl?: string
 }
 
 /**
@@ -93,6 +98,7 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<void> {
     // failures. Skipped when the recipient has no address to send to.
     if (channels.includes('email') && input.recipientEmail) {
         const to = input.recipientEmail
+        const actionUrl = input.actionUrl
         await deferAfterResponse(`notify-email:${input.kind}`, async () => {
             // Root translator, not a namespace-scoped one: an APP kind's copy lives in the app's own
             // catalog, so the namespace comes from the copy itself (core/notifications.ts).
@@ -108,6 +114,8 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<void> {
                         body: t(`${ns}.${copy.bodyKey}`, copy.values),
                         footer: t(`${FRAMEWORK_NOTIFICATION_NAMESPACE}.emailFooter`),
                     },
+                    ...(copy.actionKey &&
+                        actionUrl && { action: { href: actionUrl, label: t(`${ns}.${copy.actionKey}`, copy.values) } }),
                 }),
             })
         })
@@ -190,6 +198,8 @@ export async function notifyMember(
         kind: NotificationKind
         payload: NotificationPayload
         excludeUserId?: string
+        /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`). */
+        actionUrl?: string
     },
 ): Promise<boolean> {
     if (input.recipientUserId === input.excludeUserId) return false
@@ -204,6 +214,7 @@ export async function notifyMember(
             recipientName: member.name ?? member.email,
             kind: input.kind,
             payload: input.payload,
+            ...(input.actionUrl !== undefined && { actionUrl: input.actionUrl }),
         })
         return true
     } catch {

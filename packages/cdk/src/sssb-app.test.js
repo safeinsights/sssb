@@ -21,7 +21,12 @@ import { kitDirOf } from '@sssb/tools/kit'
 import { handler as bodyHashHandler } from './assets/body-hash/index.mjs'
 import { FORWARDED_HOST_SOURCE } from './forwarded-host.js'
 import { databaseNameFor, SssbApp } from './index.js'
-import { AUTH_ORG_SOURCE_CHOICES, AUTH_TENANCY_CHOICES, FIXED_ORG_ROLES } from './auth-tenancy.js'
+import {
+    AUTH_ACCOUNT_ERASURE_CHOICES,
+    AUTH_ORG_SOURCE_CHOICES,
+    AUTH_TENANCY_CHOICES,
+    FIXED_ORG_ROLES,
+} from './auth-tenancy.js'
 import { PORT_SWITCHES } from './optional-ports.js'
 import { HSTS_MAX_AGE_SECONDS, MANAGED_SECURITY_HEADERS_POLICY_ID, toolsVersionProblem } from './sssb-app.js'
 
@@ -367,6 +372,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
         expect(kit.AUTH_TENANCY_CHOICES).toEqual(AUTH_TENANCY_CHOICES)
         expect(kit.AUTH_ORG_SOURCE_CHOICES).toEqual(AUTH_ORG_SOURCE_CHOICES)
         expect(kit.FIXED_ORG_ROLES).toEqual(FIXED_ORG_ROLES)
+        expect(kit.AUTH_ACCOUNT_ERASURE_CHOICES).toEqual(AUTH_ACCOUNT_ERASURE_CHOICES)
         const auth = /** @type {const} */ ({
             tenancy: 'single',
             tenantSlug: 'harbor',
@@ -374,6 +380,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
             orgSource: 'fixed',
             homeOrgSlug: 'depot',
             defaultRole: 'restricted',
+            accountErasure: 'delete',
         })
         const { all } = synthesize({ appDir, slug: APP_SLUG, transport: 'pg', bundle: false, auth })
         const env = {
@@ -383,6 +390,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
             AUTH_ORG_SOURCE: 'fixed',
             AUTH_HOME_ORG_SLUG: 'depot',
             AUTH_DEFAULT_ROLE: 'restricted',
+            AUTH_ACCOUNT_ERASURE: 'delete',
         }
         expect(lambdaFunction(all, 'Server').env).toMatchObject(env)
         // What the server is handed, the framework reads as given.
@@ -390,6 +398,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
             tenancy: { kind: 'single', tenantSlug: 'harbor' },
             orgSource: { kind: 'fixed', homeOrgSlug: 'depot', role: 'restricted' },
             tenantMetadataKey: 'siteSlug',
+            accountErasure: 'delete',
         })
         // Left out, it sets nothing: the framework's default, multi-tenant auth.
         const plain = synthesize({ appDir, slug: APP_SLUG, transport: 'pg', bundle: false })
@@ -831,6 +840,10 @@ describe('the synth assertions fail', () => {
         )
         expect(withAuth({ tennancy: 'single' })).toThrow(/params\.auth has no tennancy/)
         expect(withAuth({ tenantMetadataKey: 'a.b' })).toThrow(/plain identifier/)
+        expect(withAuth({ accountErasure: 'pseudonymise' })).toThrow(
+            /params\.auth\.accountErasure must be keep or delete/,
+        )
+        expect(withAuth({ accountErasure: 'delete' })).not.toThrow()
         expect(withAuth({ tenancy: 'single', tenantSlug: 'harbor' })).not.toThrow()
         expect(withAuth({ ...single, orgSource: 'fixed', homeOrgSlug: 'depot' })).not.toThrow()
     })
@@ -884,6 +897,9 @@ describe('the storage port', () => {
             shape
         ]
     const STORAGE_BUCKET_ID = 'StorageBucket19DB2FF8'
+    const ERASURE_KEY_ID = 'ErasureLogKey36F833A5'
+    /** @param {Resources} all */
+    const erasureKeyIds = (all) => Object.keys(all).filter((id) => id.startsWith('ErasureLogKey'))
     /** @param {Resources} all */
     const buckets = (all) => Object.keys(all).filter((id) => all[id]?.Type === 'AWS::S3::Bucket')
     /** The server's statements that name an S3 action. @param {Resources} all */
@@ -921,6 +937,29 @@ describe('the storage port', () => {
             },
         )
 
+        it('expires copies of personal data under `personal-data/` after 8 days, and nothing else (safeinsights/sssb#388)', () => {
+            const { all } = synthesize({ appDir, slug, transport, bundle: false, production })
+            const bucket = /** @type {{ Properties: Record<string, any> }} */ (all[STORAGE_BUCKET_ID])
+            // A backstop for a copy whose export row a database restore lost: 7 days plus the cleanup's settle window,
+            // rounded up to whole days; a non-current version (were the bucket ever versioned) a day after it stops being
+            // current. The bucket is not versioned, so no rule for delete markers.
+            expect(bucket.Properties['LifecycleConfiguration']).toEqual({
+                Rules: [
+                    {
+                        Prefix: 'personal-data/',
+                        ExpirationInDays: 8,
+                        NoncurrentVersionExpiration: { NoncurrentDays: 1 },
+                        Status: 'Enabled',
+                    },
+                ],
+            })
+            expect(bucket.Properties['VersioningConfiguration']).toBeUndefined()
+            // The CDN's bucket is left alone.
+            expect(
+                /** @type {any} */ (all['AssetsBucket5CB76180']).Properties['LifecycleConfiguration'],
+            ).toBeUndefined()
+        })
+
         it.each(['none', 's3-compatible'])(
             'storage %s builds no bucket, sets no STORAGE_BUCKET, grants the server no S3, and keeps every other stateful id',
             (choice) => {
@@ -940,11 +979,76 @@ describe('the storage port', () => {
                 ])
                 expect(buckets(all)).toEqual(['AssetsBucket5CB76180'])
                 expect(serverS3(all)).toEqual([])
+                // The erasure log key is kept wherever there is storage: `s3-compatible` too, not `none`.
+                expect(erasureKeyIds(all)).toEqual(choice === 'none' ? [] : [ERASURE_KEY_ID])
                 for (const [id, type] of Object.entries(snapshotted(shape))) {
-                    if (id !== STORAGE_BUCKET_ID) expect(all[id]?.Type, id).toBe(type)
+                    if (id === STORAGE_BUCKET_ID || (id === ERASURE_KEY_ID && choice === 'none')) continue
+                    expect(all[id]?.Type, id).toBe(type)
                 }
             },
         )
+
+        it.each([
+            ['left out', undefined],
+            ['s3', { storage: 's3' }],
+            ['s3-compatible', { storage: 's3-compatible' }],
+        ])(
+            'storage %s creates the erasure log key and hands the server its ARN alone, never the value',
+            (_label, ports) => {
+                const { all } = synthesize({
+                    appDir,
+                    slug,
+                    transport,
+                    bundle: false,
+                    production,
+                    ...(ports && { ports: /** @type {any} */ (ports) }),
+                })
+                expect(snapshotted(shape)).toHaveProperty([ERASURE_KEY_ID], 'AWS::SecretsManager::Secret')
+                expect(erasureKeyIds(all)).toEqual([ERASURE_KEY_ID])
+                const key = /** @type {any} */ (all[ERASURE_KEY_ID])
+                // A plain generated string, not JSON, and no rotation.
+                expect(key.Properties.GenerateSecretString).toEqual({
+                    ExcludePunctuation: true,
+                    IncludeSpace: false,
+                    PasswordLength: 64,
+                })
+                expect(key.Properties.GenerateSecretString).not.toHaveProperty(['SecretStringTemplate'])
+                expect(key.DeletionPolicy).toBe(production ? 'Retain' : 'Delete')
+                expect(key.UpdateReplacePolicy).toBe(production ? 'Retain' : 'Delete')
+                expect(Object.values(all).filter((r) => r.Type === 'AWS::SecretsManager::RotationSchedule')).toEqual([])
+
+                const server = lambdaFunction(all, 'Server')
+                expect(server.env['ERASURE_LOG_KEY_SECRET_ARN']).toEqual({ Ref: ERASURE_KEY_ID })
+                expect(server.env).not.toHaveProperty(['ERASURE_LOG_KEY'])
+                // The server may read the secret; the migrator neither names it nor may read it.
+                const reads = (/** @type {string} */ fn) =>
+                    statementsOf(all, fn).filter(
+                        (st) =>
+                            JSON.stringify(st.Action).includes('secretsmanager:GetSecretValue') &&
+                            JSON.stringify(st.Resource).includes(`"Ref":"${ERASURE_KEY_ID}"`),
+                    )
+                expect(reads('Server')).toHaveLength(1)
+                expect(reads('Migrator')).toEqual([])
+                const migrator = lambdaFunction(all, 'Migrator')
+                expect(migrator.env).not.toHaveProperty(['ERASURE_LOG_KEY'])
+                expect(migrator.env).not.toHaveProperty(['ERASURE_LOG_KEY_SECRET_ARN'])
+            },
+        )
+
+        it('storage none creates no erasure log key and sets neither variable', () => {
+            const { all } = synthesize({
+                appDir,
+                slug,
+                transport,
+                bundle: false,
+                production,
+                ports: { storage: 'none' },
+            })
+            expect(erasureKeyIds(all)).toEqual([])
+            const server = lambdaFunction(all, 'Server')
+            expect(server.env).not.toHaveProperty(['ERASURE_LOG_KEY'])
+            expect(server.env).not.toHaveProperty(['ERASURE_LOG_KEY_SECRET_ARN'])
+        })
     })
 })
 
@@ -1104,16 +1208,41 @@ describe('a production deployment', () => {
         (transport) => {
             // The cluster's removalPolicy does not reach its generated master secret; without its own policy it is
             // Delete, and deleting a production stack would keep the database and drop the only credentials to it.
-            const [prodId, prod] = only(templateOf(transport, true)('AWS::SecretsManager::Secret'))
+            const ownSecret = (/** @type {[string, any]} */ [id]) => !id.startsWith('ErasureLogKey')
+            const [prodId, prod] = only(templateOf(transport, true)('AWS::SecretsManager::Secret').filter(ownSecret))
             expect(prod.DeletionPolicy).toBe('Retain')
             expect(prod.UpdateReplacePolicy).toBe('Retain')
             // The logical id is what CloudFormation knows the secret by: a new one would replace it (and its password).
             expect(prodId).toBe('DbSecretCF6D79B0')
             // A non-production stack still goes away whole, secret included.
-            const [devId, dev] = only(templateOf(transport, false)('AWS::SecretsManager::Secret'))
+            const [devId, dev] = only(templateOf(transport, false)('AWS::SecretsManager::Secret').filter(ownSecret))
             expect(devId).toBe(prodId)
             expect(dev.DeletionPolicy).toBe('Delete')
             expect(dev.UpdateReplacePolicy).toBe('Delete')
+        },
+    )
+
+    it.each(/** @type {Transport[]} */ (['pg', 'data-api']))(
+        'keeps the erasure log key as long as the log: retained in production, never rotated, on the %s shape',
+        (transport) => {
+            const [prodId, prod] = only(
+                templateOf(
+                    transport,
+                    true,
+                )('AWS::SecretsManager::Secret').filter(([id]) => id.startsWith('ErasureLogKey')),
+            )
+            expect(prod.DeletionPolicy).toBe('Retain')
+            expect(prod.UpdateReplacePolicy).toBe('Retain')
+            // The logical id is what CloudFormation knows the secret by: a new one is a new key.
+            expect(prodId).toBe('ErasureLogKey36F833A5')
+            expect(templateOf(transport, true)('AWS::SecretsManager::RotationSchedule')).toHaveLength(0)
+            const [, dev] = only(
+                templateOf(
+                    transport,
+                    false,
+                )('AWS::SecretsManager::Secret').filter(([id]) => id.startsWith('ErasureLogKey')),
+            )
+            expect(dev.DeletionPolicy).toBe('Delete')
         },
     )
 
