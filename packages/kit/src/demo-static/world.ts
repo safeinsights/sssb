@@ -1218,7 +1218,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     }
 
     /** The sign-in's first step: a person with an authenticator app is asked for a code, and signed in by no one else. */
-    async function signIn(personId: string): Promise<void | PickerChallenge> {
+    function signIn(personId: string): void | PickerChallenge {
         const picked = allPeople.find((p) => p.id === personId)
         if (!picked) return
         const challenge = secondFactors.signInChallenge(personId)

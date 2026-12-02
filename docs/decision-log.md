@@ -10023,8 +10023,8 @@ false }` is the same value written where it is used. Rejected: an exemption, or 
 - **`verifySignIn` refuses a person who was not asked for a code.** The module's `verifySignIn` answers `ok` for a person
   with no authenticator, as the simulated sign-in does for one who needs no proof, so the world checks `signInChallenge`
   first and refuses otherwise: the second step cannot be used to sign in a person the first step let through, or one who
-  never had a challenge. `world.signIn` is now async (the picker's `onPick` takes a promise), and returns the challenge
-  instead of signing in.
+  never had a challenge. `world.signIn` returns the challenge instead of signing in (the shell hands the picker a promise of it, so the
+  world's own callers stay synchronous).
 - **The e2e specs take the enrolment code from the current step and the sign-in's from the next.** The plan said to use
   `Date.now() + TOTP_PERIOD_SECONDS * 1000` for the setup, but the fake refuses a code at or before the last step it
   took, and a second code more than one step ahead is outside its window, so setting up with the next step would leave

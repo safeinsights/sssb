@@ -133,7 +133,7 @@ export function DemoShell({
                         role: p.memberships[0]?.role ?? '',
                         tenantName: findTenant(p.tenantSlug)?.name ?? p.tenantSlug,
                     }))}
-                    onPick={world.signIn}
+                    onPick={(personId) => Promise.resolve(world.signIn(personId))}
                     onVerify={world.verifySignIn}
                 />
             }

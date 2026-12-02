@@ -189,7 +189,7 @@ export interface DemoWorld {
      * Signs the person in, or, for one with an authenticator app, answers the second step the sign-in asks for
      * (`PeoplePicker`'s `onPick` takes that answer) and signs no one in until `verifySignIn` takes a code.
      */
-    signIn: (personId: string) => Promise<void | PickerChallenge>
+    signIn: (personId: string) => void | PickerChallenge
     /** The code for a second step `signIn` asked for: signs the person in when taken (`PeoplePicker`'s `onVerify`). */
     verifySignIn: (personId: string, kind: SecondFactorKind, code: string) => Promise<PickerVerifyResult>
     /** The signed-in person's own second factor, as the security screen and the profile's status line read it. */
