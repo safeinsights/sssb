@@ -8,9 +8,9 @@ import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
  * Codes are made from the secret the setup screen shows, with the same pure module the simulated provider checks them
  * with. The provider accepts a code once and only for a step later than the last it took, so the sign-in's code is the
  * NEXT step's (within the one step either way it allows) and no step of this spec waits for the clock. Wrong codes count
- * towards a lockout of five minutes, so this spec types one.
+ * towards a lockout of five minutes, so this spec gives none: the one refusal it looks for is a backup code used a second time.
  */
-const PERSON = 'person-member'
+const PERSON = 'person-guest'
 
 const codeField = (page: Page) => page.locator('[data-testid="second-factor-step"] input[name="code"]')
 
@@ -97,7 +97,7 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     await page.waitForURL('**/dashboard')
     await signOut(page)
     await signInWith(page, first[0]!, 'backup')
-    await expect(page.getByRole('alert')).toBeVisible()
+    await expect(page.getByTestId('second-factor-step').getByRole('alert')).toBeVisible()
     await expect(page).toHaveURL(/\/signin/)
 
     // New backup codes ask for a proof first, and replace the old set.

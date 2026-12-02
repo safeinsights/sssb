@@ -252,8 +252,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const [secondFactors] = useState(() => createDemoSecondFactors())
     const [, secondFactorsChanged] = useReducer((version: number) => version + 1, 0)
     useEffect(() => secondFactors.subscribe(secondFactorsChanged), [secondFactors])
-    // The person the security screen's client acts on is read when a call is made, so a call held across a sign-out or a
-    // switch of person acts on whoever is signed in then, and on no one when no one is.
+    // The person the security screen's client acts on is read when a call is made (from this ref, which an effect keeps
+    // current after each render), so a call held across a sign-out or a switch of person acts on whoever is signed in
+    // then, and on no one when no one is.
     const signedInPerson = useRef<SeedPerson | null>(null)
     useEffect(() => {
         signedInPerson.current = person
@@ -1217,7 +1218,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         go('dashboard')
     }
 
-    /** The sign-in's first step: a person with an authenticator app is asked for a code, and signed in by no one else. */
+    /** The sign-in's first step: a person with an authenticator app is not signed in but asked for a code, and one without is signed in. */
     function signIn(personId: string): void | PickerChallenge {
         const picked = allPeople.find((p) => p.id === personId)
         if (!picked) return

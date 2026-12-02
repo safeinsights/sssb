@@ -9,7 +9,7 @@ import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
  * code the person's app would give, which is how the sign-in's code is read without a phone.
  */
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
-const PERSON = 'person-member'
+const PERSON = 'person-guest'
 
 const codeField = (page: Page) => page.locator('[data-testid="second-factor-step"] input[name="code"]')
 
@@ -86,7 +86,7 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     await page.getByTestId('second-factor-choose-backup').click()
     await codeField(page).fill(first[0]!)
     await codeField(page).press('Enter')
-    await expect(page.getByRole('alert')).toBeVisible()
+    await expect(page.getByTestId('second-factor-step').getByRole('alert')).toBeVisible()
     await expect(page.getByTestId('signed-in-as')).toHaveCount(0)
     await codeField(page).fill(first[1]!)
     await codeField(page).press('Enter')

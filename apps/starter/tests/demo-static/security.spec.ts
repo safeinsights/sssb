@@ -86,7 +86,7 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     await page.getByTestId('second-factor-choose-backup').click()
     await codeField(page).fill(first[0]!)
     await codeField(page).press('Enter')
-    await expect(page.getByRole('alert')).toBeVisible()
+    await expect(page.getByTestId('second-factor-step').getByRole('alert')).toBeVisible()
     await expect(page.getByTestId('signed-in-as')).toHaveCount(0)
     await codeField(page).fill(first[1]!)
     await codeField(page).press('Enter')

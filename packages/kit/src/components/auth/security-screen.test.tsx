@@ -546,7 +546,7 @@ describe('proof before a change', () => {
 
     it('reads the state again when the person cancels a step the app was set up behind', async () => {
         const state = { current: NONE }
-        const { container, client } = await render(NONE, { state })
+        const { container, client, onChanged } = await render(NONE, { state })
         // The app's code was taken, and what followed (new backup codes) asked for a proof the person then cancels.
         const asked = challenge<{ backupCodes: readonly string[] }>(['code'])
         client.confirmAuthenticator.mockResolvedValueOnce(asked)
@@ -559,6 +559,8 @@ describe('proof before a change', () => {
         expect(client.read).toHaveBeenCalledTimes(1)
         expect(id(container, 'security-authenticator-status')?.textContent).toBe(copy.securityAuthenticatorOn)
         expect(buttons(container)).toEqual([copy.securityRemove, copy.securityNewBackupCodes])
+        // The state is not what it was when the screen opened, so the caller hears of it.
+        expect(onChanged).toHaveBeenCalledTimes(1)
     })
 
     it('cancels a challenge it is left holding', async () => {

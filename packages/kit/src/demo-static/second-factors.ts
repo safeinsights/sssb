@@ -17,7 +17,7 @@ import type {
 
 /**
  * The static demo's in-memory second factors: the `file://` twin of the simulated provider's store
- * (`../adapters/fake/second-factor-store.ts`), with the same rules and nothing else. PURE, BROWSER-SAFE TypeScript
+ * (`../adapters/fake/second-factor-store.ts`), with the same rules (the fake's checks of a broken data file have no twin: nothing here is read from a file). PURE, BROWSER-SAFE TypeScript
  * (ADR-0006): no node import, no `process.env`, no React, no files, no hashing (the unused backup codes are kept
  * normalised in a `Set`, since nothing here is ever written anywhere), and it logs nothing, so no secret or code can
  * reach a console.
@@ -255,7 +255,8 @@ export function createDemoSecondFactors(
         kind: 'authenticator' | 'backup',
         code: string,
     ): 'ok' | 'invalid-code' | 'too-many-attempts' {
-        // As the fake's sign-in: a person with no authenticator is asked for nothing, so any proof is not looked at.
+        // As the fake's sign-in: a person with no authenticator is asked for nothing, so any proof is not looked at. The
+        // world never gets here for one (it checks `signInChallenge` first), so the second step cannot sign anyone in alone.
         if (!entries.get(personId)?.secret) return 'ok'
         const checked = checkProof(personId, { code, kind }, true)
         if (checked.ok) return 'ok'
