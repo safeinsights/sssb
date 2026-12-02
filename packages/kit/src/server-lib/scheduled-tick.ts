@@ -17,6 +17,7 @@ import { runDueRetries } from '../db/jobs'
 import type { PersonalDataDrainResult } from '../db/personal-data-drain'
 import { runDueSchedules } from '../db/schedules'
 import { runDueDeliveries } from '../db/webhooks'
+import type { PersonalDataRunDeps } from './personal-data'
 import type { ErasureReplayResult } from './personal-data-replay'
 import { runPersonalDataTick } from './personal-data-tick'
 import { dispatchWebhook } from './webhook-dispatch'
@@ -235,25 +236,7 @@ export async function runScheduledTick(
     const personal = await runPersonalDataTick(
         db,
         now,
-        // The fan-out's dependencies are built only when a notice is to go out. An export's size bound and the origin its
-        // email links on are the server's (`PUBLIC_ORIGIN`: the tick has no request to read one from). The registry's
-        // ports are read when a run (or the replay) first needs them, never before: an app's route test that mocks the
-        // registry with only the database and the jobs port still runs a tick with nothing personal due.
-        {
-            get auth() {
-                return auth
-            },
-            get storage() {
-                return storageInUse
-            },
-            erasureLog,
-            notify: async () => (await import('./notify-deps')).makeNotifyDeps(),
-            get exportMaxBytes() {
-                return personalDataExportMaxBytes
-            },
-            exportDeadline: wallStart + PERSONAL_DATA_EXPORT_DEADLINE_MS,
-            publicOrigin: () => publicOrigin(),
-        },
+        tickPersonalDataDeps(wallStart + PERSONAL_DATA_EXPORT_DEADLINE_MS),
         {
             erasures: drainBudget(budget.maxPersonalData, budget.personalDataWindowMs),
             replay: drainBudget(budget.maxErasureReplay, budget.erasureReplayWindowMs),
@@ -286,4 +269,30 @@ export async function notifyRetryEnd(input: { tenantId: string; jobId: string })
         import('../adapters/index'),
     ])
     await notifyJobTerminal(await makeNotifyDeps(), auth, { ...input, status: 'failed' })
+}
+
+/**
+ * What a run of the tick's personal-data work needs, from the registry (safeinsights/sssb#101): the scheduled tick
+ * passes its export deadline, and the Simulator's clock and run-due controls none, as they run under no server limit.
+ * The fan-out's dependencies are built only when a notice is to go out. An export's size bound and the origin its email
+ * links on are the server's (`PUBLIC_ORIGIN`: the tick has no request to read one from). The registry's ports are read
+ * when a run (or the replay) first needs them, never before: an app's route test that mocks the registry with only the
+ * database and the jobs port still runs a tick with nothing personal due.
+ */
+export function tickPersonalDataDeps(exportDeadline?: number): PersonalDataRunDeps {
+    return {
+        get auth() {
+            return auth
+        },
+        get storage() {
+            return storageInUse
+        },
+        erasureLog,
+        notify: async () => (await import('./notify-deps')).makeNotifyDeps(),
+        get exportMaxBytes() {
+            return personalDataExportMaxBytes
+        },
+        ...(exportDeadline !== undefined && { exportDeadline }),
+        publicOrigin: () => publicOrigin(),
+    }
 }

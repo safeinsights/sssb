@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type {
@@ -43,6 +44,10 @@ vi.mock('../adapters/index', async () => ({
     jobs: (await import('../adapters/fake/jobs')).fakeJobs,
     email: (await import('../adapters/fake/email')).fakeEmail,
     analytics: (await import('../adapters/fake/analytics')).fakeAnalytics,
+    // The personal-data half of a clock move (a replay needs a log, which these tests keep none of).
+    storageInUse: (await import('../adapters/fake/storage')).fakeStorage,
+    erasureLog: null,
+    personalDataExportMaxBytes: 1_000_000,
 }))
 // A preset's invite email is rendered with the server translator; its copy is not what is under test here.
 vi.mock('next-intl/server', () => ({
@@ -111,6 +116,17 @@ describe('dispatch', () => {
             body: JSON.stringify({ person: 'person:fixture-lead', locale: 'en' }),
         })
         expect(response.status).toBe(415)
+        expect(cookieStore.size).toBe(0)
+    })
+
+    test.each(['cross-site', 'same-site'])('a JSON POST a browser marks %s is refused before it runs', async (site) => {
+        const response = await call('viewpoint', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'sec-fetch-site': site },
+            body: JSON.stringify({ person: 'person:fixture-lead', locale: 'en' }),
+        })
+        expect(response.status).toBe(403)
+        expect(await response.json()).toEqual({ error: 'cross-site' })
         expect(cookieStore.size).toBe(0)
     })
 
@@ -297,6 +313,9 @@ describe('jobs and the clock', () => {
             clockOffsetMs: 3_600_000,
             spawned: expect.any(Number),
             deliveries: expect.any(Object),
+            // Due erasures and copies run beside them (safeinsights/sssb#101); no log is kept here, so no replay.
+            personalData: { ran: expect.any(Number), failed: expect.any(Number) },
+            erasureReplay: null,
         })
         const schedules = (await (await call('schedules')).json()) as SimulatorSchedules
         expect(schedules.clockOffsetMs).toBe(3_600_000)

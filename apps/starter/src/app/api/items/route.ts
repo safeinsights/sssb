@@ -18,7 +18,7 @@ import { readJsonObject, withPortErrors } from '../respond'
  * resolved from the session on every page.
  */
 export async function GET(request: Request): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const params = new URL(request.url).searchParams
         const cursor = parseDbKeysetCursor(params.get('cursor'))
@@ -39,7 +39,7 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
-    return withPortErrors(async () => {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const { title } = await readJsonObject(request)
         if (typeof title !== 'string' || !title.trim()) return Response.json({ error: 'empty item' }, { status: 400 })

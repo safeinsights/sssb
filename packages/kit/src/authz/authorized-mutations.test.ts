@@ -3,7 +3,14 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { EXEMPT_FILES, EXEMPT_PREFIXES, FRAMEWORK_POLICY as POLICY, isGate, REQUIRED_ALONGSIDE } from './route-policy'
+import {
+    EXEMPT_FILES,
+    EXEMPT_PREFIXES,
+    FRAMEWORK_POLICY as POLICY,
+    isGate,
+    MUTATION_GUARD,
+    REQUIRED_ALONGSIDE,
+} from './route-policy'
 import { type ScanRoot, exemptionFor, isReadVerb, judge, scanRoutes } from './route-scan'
 
 /**
@@ -155,6 +162,52 @@ describe('every API route handler is authorized', () => {
             })
         }
     }
+
+    it("every fixture mutation outside the guard's machine entries opens with the cross-site guard, both ways", () => {
+        // Non-vacuity for MUTATION_GUARD: the fixture's session mutations open with it through the stand-in
+        // withPortErrors, whose declaration the scan follows (../../test-fixture/api/stand-ins.ts), and dockets POST
+        // opens with the guard's idiom itself, so its own calls include refuseCrossSite, which a wrapped mutation's do
+        // not.
+        const guardExempt = (rel: string) =>
+            Object.hasOwn(MUTATION_GUARD.exemptFiles, rel) ||
+            Object.keys(MUTATION_GUARD.exemptPrefixes).some((prefix) => rel.startsWith(prefix))
+        const sessionMutations = fixture.flatMap((route) =>
+            guardExempt(route.rel)
+                ? []
+                : route.handlers.filter((handler) => !isReadVerb(handler.verb)).map((handler) => ({ route, handler })),
+        )
+        expect(sessionMutations.length).toBeGreaterThan(5)
+        for (const { route, handler } of sessionMutations) {
+            expect(handler.facts?.reachesCrossSiteGuard, `${route.rel} ${handler.verb}`).toBe(true)
+        }
+        const direct = fixture
+            .find((route) => route.rel === 'dockets/route.ts')
+            ?.handlers.find((handler) => handler.verb === 'POST')?.facts
+        expect(direct?.reachesCrossSiteGuard).toBe(true)
+        expect(direct?.calls.has('refuseCrossSite')).toBe(true)
+    })
+
+    it("each of the guard's machine entries is backed by a fixture mutation that passes its gate without the guard", () => {
+        // So no entry is dead, and each is seen doing its job: without it, that route would fail the guard.
+        for (const [key, exemption] of [
+            ...Object.entries(MUTATION_GUARD.exemptPrefixes),
+            ...Object.entries(MUTATION_GUARD.exemptFiles),
+        ]) {
+            expect(isGate(exemption.mustMatch), key).toBe(true)
+            const backing = fixture.flatMap((route) =>
+                (key.endsWith('/') ? route.rel.startsWith(key) : route.rel === key)
+                    ? route.handlers.filter(
+                          (handler) =>
+                              !isReadVerb(handler.verb) &&
+                              handler.facts !== undefined &&
+                              !handler.facts.reachesCrossSiteGuard &&
+                              judge(route, handler, POLICY) === undefined,
+                      )
+                    : [],
+            )
+            expect(backing.length, `the guard's entry ${key} backs no unguarded fixture mutation`).toBeGreaterThan(0)
+        }
+    })
 
     it('every exemption carries a checkable gate', () => {
         // The type already requires `mustMatch`, but a type is not present at run time and this map
@@ -401,7 +454,9 @@ describe('the shapes the text-matching scan passed now fail', () => {
         writeFileSync(path.join(dir, rel), src)
         const [route] = scanRoutes([{ label: 'repro', dir, exemptDir: dir }])
         expect(route?.rel).toBe(rel)
-        const failing = route!.handlers.filter((handler) => judge(route!, handler, POLICY) !== undefined)
+        // Authorization alone: these shapes predate the cross-site guard, whose own cases are route-scan.test.ts's.
+        const authorization = { ...POLICY, mutationGuard: undefined }
+        const failing = route!.handlers.filter((handler) => judge(route!, handler, authorization) !== undefined)
         expect(failing.map((handler) => handler.verb)).toEqual(fails)
         // The handlers that pass are checked too, so a case cannot pass by the scan finding no handler at all.
         expect(route!.handlers.length).toBeGreaterThan(0)

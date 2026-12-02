@@ -36,7 +36,7 @@ describe('GET /api/notifications', () => {
     ])('%s reads their own feed, by their own id', async (_, user) => {
         h.requireUser.mockResolvedValue(user)
 
-        const response = await GET()
+        const response = await GET(new Request('http://localhost/api/x'))
 
         expect(response.status).toBe(200)
         expect(await response.json()).toEqual({ items: [], unread: 0 })

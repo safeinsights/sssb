@@ -154,7 +154,13 @@ describe('GET /api/tickets (queue)', () => {
 
 describe('POST /api/tickets: a malformed body is a 400, never a 500', () => {
     test.each([['{'], ['null'], ['[]'], ['"text"']])('body %s', async (body) => {
-        const response = await POST(new Request('http://localhost/api/tickets', { method: 'POST', body }))
+        const response = await POST(
+            new Request('http://localhost/api/tickets', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body,
+            }),
+        )
         expect(response.status).toBe(400)
         expect(h.createTicket).not.toHaveBeenCalled()
     })

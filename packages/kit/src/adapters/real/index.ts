@@ -14,7 +14,7 @@ import { configuredAuth } from '../configured-auth'
 import { orgNameForSlugs } from '../../db/org-lookup'
 import { clerkIdentitySource, realAuth } from './auth'
 import { assertEdgeSettings } from '../edge-headers'
-import { clerkAuthorizedParties } from './clerk-authorized-parties'
+import { authorizedPartiesRequired, clerkAuthorizedParties } from './clerk-authorized-parties'
 import { clerkKeylessProblem, currentClerkKeylessProblem } from './clerk-keyless'
 import {
     DATABASE_ENV,
@@ -74,12 +74,16 @@ const ENV_ALTERNATIVES: Readonly<Record<string, readonly string[]>> = {
 
 export function assertRealEnv(): void {
     const transport = databaseTransport()
-    const required = {
+    const required: Record<string, string> = {
         ...REQUIRED_ENV,
         ...DATABASE_ENV[transport],
         ...(transport === 'data-api' ? DATA_API_REGION_ENV : {}),
         ...optionalPortsEnv(),
         ...authRequiredEnv(),
+        // Required where a server serves a build (NODE_ENV=production, which Next inlines into the server's bundle),
+        // optional under `next dev` and in the `dev:real` preflight, which `realEnvNotices` warns
+        // (./clerk-authorized-parties.ts, `authorizedPartiesRequired`).
+        ...(authorizedPartiesRequired(process.env.NODE_ENV) ? { CLERK_AUTHORIZED_PARTIES: 'auth-dev' } : {}),
     }
     const missing = Object.keys(required).filter(
         (name) => !process.env[name] && !(ENV_ALTERNATIVES[name] ?? []).some((other) => process.env[other]),
@@ -133,8 +137,9 @@ export function assertRealEnv(): void {
         problem = (error as Error).message
     }
     if (problem) throw new CutoverPendingError(['auth-tenancy'], problem)
-    // The origins Clerk accepts session tokens from, optional: Clerk's middleware refuses a malformed list when it loads
-    // (./clerk-proxy.ts), and this refuses it too, so `sssb check-real-env` reports it before a deploy.
+    // The origins Clerk accepts session tokens from, required above under NODE_ENV=production: Clerk's middleware
+    // refuses a malformed list when it loads (./clerk-proxy.ts), and this refuses it too, so `sssb check-real-env`
+    // reports it before a deploy.
     try {
         clerkAuthorizedParties(process.env['CLERK_AUTHORIZED_PARTIES'])
     } catch (error) {
@@ -163,9 +168,10 @@ export function assertRealEnv(): void {
  * What `sssb check-real-env` says after a passing check, on settings that are optional and still worth a look: advisory
  * lines, never a failure, since each is a supported way to run (`assertRealEnv` is what refuses). Not read at boot.
  *
- * - `CLERK_AUTHORIZED_PARTIES` unset: Clerk's middleware then accepts a session token minted for any origin, as before
- *   the setting existed (./clerk-authorized-parties.ts), and nothing else tells an operator the check is off. It is
- *   read from the environment this command runs in, so it speaks for the server only when that is the server's.
+ * - `CLERK_AUTHORIZED_PARTIES` unset where it is not required (not NODE_ENV=production: `next dev`, the `dev:real`
+ *   preflight): Clerk's middleware then accepts a session token minted for any origin (./clerk-authorized-parties.ts),
+ *   and a production build of the same environment would refuse to start. It is read from the environment this
+ *   command runs in, so it speaks for the server only when that is the server's.
  * - A variable spelled like it and not it (`CLERK_AUTHORISED_PARTIES`): it does nothing, though a value looks set (on
  *   Windows, where the environment ignores case, the same name in another case is the variable itself, so not this).
  * - What `next dev` would do with this environment, when this process is not it: `next dev` sets NODE_ENV=development,
@@ -180,8 +186,9 @@ export function realEnvNotices(env: Readonly<Record<string, string | undefined>>
     const NAME = 'CLERK_AUTHORIZED_PARTIES'
     if (env[NAME] === undefined) {
         notices.push(
-            `${NAME} is unset: this server accepts a Clerk session token minted for any origin, not only its own ` +
-                '(cutover row auth-dev). Set it on the server to the origins it is served from.',
+            `${NAME} is unset: this server accepts a Clerk session token minted for any origin, not only its own, ` +
+                'and a production build (NODE_ENV=production) requires it: its next build fails without it (cutover row auth-dev). Set ' +
+                'it on the server to the origins it is served from.',
         )
     }
     if (env['NODE_ENV'] !== 'production' && env['NODE_ENV'] !== 'development') {

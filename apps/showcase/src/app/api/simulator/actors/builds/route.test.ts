@@ -24,7 +24,7 @@ describe('GET /api/simulator/actors/builds', () => {
         const { GET } = await import('./route')
         state.fake = false
 
-        expect((await GET()).status).toBe(404)
+        expect((await GET(new Request('http://localhost/api/x'))).status).toBe(404)
     })
 
     test('returns the pending builds in simulated mode', async () => {
@@ -32,7 +32,7 @@ describe('GET /api/simulator/actors/builds', () => {
         state.fake = true
         state.builds = [{ jobId: 'job-1', tenantSlug: 'pinebrook', orgSlug: 'support-crew', status: 'queued' }]
 
-        const response = await GET()
+        const response = await GET(new Request('http://localhost/api/x'))
 
         expect(response.status).toBe(200)
         const body = (await response.json()) as { builds: { jobId: string }[] }

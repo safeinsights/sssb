@@ -263,6 +263,17 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
             demoTickets
                 .filter((t) => t.tenantSlug === tenantSlug && t.orgSlug === orgSlug && t.status !== 'resolved')
                 .map((t) => `${t.ref} — ${t.subject}`),
+        // What the app's personal-data inventory (src/app-config/personal-data.ts) does to the desk's own rows when a
+        // person is erased: a ticket assigned to them goes back to the queue, and an escalation they raised keeps
+        // the evidence pseudonym. The demo's attachments hold no uploader, so there is nothing to cut out of them.
+        onPersonErased: ({ personId, pseudonym }) => {
+            setDemoTickets((prev) =>
+                prev.map((t) => (t.assigneeUserId === personId ? { ...t, assigneeUserId: null } : t)),
+            )
+            setDemoEscalations((prev) =>
+                prev.map((e) => (e.createdByPersonId === personId ? { ...e, createdByPersonId: pseudonym } : e)),
+            )
+        },
         onReset: () => {
             // Back to the SEEDED desk, not to an empty one: reset restores the world, and the world has
             // a queue in it.

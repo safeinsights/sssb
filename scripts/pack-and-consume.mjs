@@ -564,8 +564,8 @@ import { tenantIdForSlug } from '@sssb/kit/db/tenant-lookup'
 import { objectStore } from '@/adapters'
 import { withPortErrors } from '../respond'
 
-export async function GET(): Promise<Response> {
-    return withPortErrors(async () => {
+export async function GET(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const tenantId = await tenantIdForSlug(db, user.tenantSlug)
         if (!tenantId) return Response.json({ error: 'unknown tenant' }, { status: 404 })

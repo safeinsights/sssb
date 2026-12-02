@@ -4,16 +4,33 @@ import {
     ForbiddenError,
     LlmUnavailableError,
     NotFoundError,
+    PreconditionFailedError,
 } from '@sssb/kit/ports/errors'
+import { refuseCrossSite } from '@sssb/kit/server-lib/cross-site'
 
-/** Maps port errors to HTTP for this app's route handlers. */
-export async function withPortErrors(fn: () => Promise<Response>): Promise<Response> {
+/**
+ * Maps port errors to HTTP for this app's route handlers, after the cross-site guard.
+ *
+ * Runs the cross-site guard (`refuseCrossSite`) before anything else. A person's session is a cookie the browser sends
+ * by itself, and a page on a sibling subdomain can make it send a POST with that cookie and a `text/plain` body, which
+ * needs no preflight, so the request would run as the person. A cross-site or non-JSON mutation is refused (403 or
+ * 415) before `fn` runs. Every cookie-authenticated route gets that by calling withPortErrors with its request.
+ */
+export async function withPortErrors(request: Request, fn: () => Promise<Response>): Promise<Response> {
+    const refused = refuseCrossSite(request)
+    if (refused) return refused
+    return mapPortErrors(fn)
+}
+
+async function mapPortErrors(fn: () => Promise<Response>): Promise<Response> {
     try {
         return await fn()
     } catch (error) {
         if (error instanceof AuthRequiredError) return Response.json({ error: 'unauthorized' }, { status: 401 })
         if (error instanceof ForbiddenError) return Response.json({ error: 'forbidden' }, { status: 403 })
         if (error instanceof NotFoundError) return Response.json({ error: 'not found' }, { status: 404 })
+        // A request function that found the thing in another state than it needs (a race lost, a second click): 409.
+        if (error instanceof PreconditionFailedError) return Response.json({ error: 'conflict' }, { status: 409 })
         if (error instanceof InvalidPayloadError) return Response.json({ error: 'invalid-payload' }, { status: 400 })
         if (error instanceof DatabaseUnavailableError) {
             // It may serve soon (a paused database waking, say): logged, and the client may ask again. Repeat a GET by
@@ -61,15 +78,14 @@ export async function readJsonObject(request: Request): Promise<Record<string, u
     return body as Record<string, unknown>
 }
 
+/** Postgres's own id shape (`gen_random_uuid()`), which every table's id has. */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 /**
- * The json-only guard of a POST another page must not be able to send: 415 `{ error: 'json-only' }` unless the request
- * says `content-type: application/json`, else null. The simulated-mode routes sign a browser in as anyone or change the
- * simulated world, and the sign-out route ends a session. A page on another origin can send a simple POST (text/plain
- * or a form, no preflight), to a developer's localhost, a hosted simulated demo, or from a sibling subdomain with the
- * session cookie. Asking for JSON makes such a browser request preflight, and the preflight fails because nothing here
- * sends `Access-Control-Allow-Origin`. In a simulated-mode route, call it right after the opening simulated-mode 404.
+ * A path segment that must name a row: returned as is when it can be one, otherwise NotFoundError (a 404). An id that
+ * cannot be one is bound to a `uuid` column as a cast error inside the query (a 500, and a probe signal).
  */
-export function refuseNonJson(request: Request): Response | null {
-    if (request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) return null
-    return Response.json({ error: 'json-only' }, { status: 415 })
+export function requireUuidParam(id: string): string {
+    if (!UUID_PATTERN.test(id)) throw new NotFoundError()
+    return id
 }

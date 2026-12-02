@@ -42,7 +42,7 @@ describe('/api/simulator/ticker', () => {
     ])('answers 404 to GET and POST in %s, and never touches the ticker', async (_, isSimulated, devServer) => {
         run.isSimulated = isSimulated
         run.isSimulatedDevServer = devServer
-        expect((await GET()).status).toBe(404)
+        expect((await GET(new Request('http://localhost/api/x'))).status).toBe(404)
         expect((await post({ action: 'start', seconds: 5 })).status).toBe(404)
         expect(control.status).not.toHaveBeenCalled()
         expect(control.start).not.toHaveBeenCalled()
@@ -51,7 +51,7 @@ describe('/api/simulator/ticker', () => {
     describe('on a simulated dev server', () => {
         it('GET reads the status', async () => {
             run.isSimulatedDevServer = true
-            const response = await GET()
+            const response = await GET(new Request('http://localhost/api/x'))
             expect(response.status).toBe(200)
             expect(await response.json()).toEqual({ running: false })
         })

@@ -1,7 +1,7 @@
 import type { PGlite } from '@electric-sql/pglite'
 import { personalData } from '@sssb/app-config/personal-data'
 import { Kysely } from 'kysely'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
 import { family } from '../db/family'
 import { migrateRegistryToLatest } from '../db/migrate'
@@ -14,6 +14,7 @@ import type { EmailMessage } from '../ports/email'
 import { NotFoundError, PreconditionFailedError } from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
 import { expectPersonErased } from '../testing/person-erased'
+import { makeTestTmpDir } from '../testing/tmp-dir'
 import {
     ERASURE_LOG_PREFIX,
     type ErasureLogDeps,
@@ -41,6 +42,36 @@ import { runPersonalDataTick } from './personal-data-tick'
 vi.mock('./defer', () => ({ deferAfterResponse: async (_label: string, fn: () => Promise<void>) => fn() }))
 vi.mock('next-intl/server', () => ({
     getTranslations: async () => (key: string) => key,
+}))
+// The adapter registry the Simulator's clock reads its ports from (`tickPersonalDataDeps`, `simulatorApi`'s drains),
+// pointed by the Simulator's test at a restored world; no other test here reaches it.
+const registry = vi.hoisted(() => ({
+    db: null as unknown,
+    auth: null as unknown,
+    storage: null as unknown,
+    erasureLog: null as unknown,
+    email: null as unknown,
+}))
+vi.mock('../adapters/index', () => ({
+    isSimulated: true,
+    get db() {
+        return registry.db
+    },
+    get auth() {
+        return registry.auth
+    },
+    get storageInUse() {
+        return registry.storage
+    },
+    get erasureLog() {
+        return registry.erasureLog
+    },
+    get email() {
+        return registry.email
+    },
+    // Asked for nothing: the world holds no schedule and no retry for the clock's other drains to start.
+    jobs: {},
+    personalDataExportMaxBytes: 1_000_000,
 }))
 
 /*
@@ -1392,6 +1423,133 @@ describe('an export after a backup restore (safeinsights/sssb#388)', () => {
                 .execute()
             expect(cancelled).toEqual([{ detail: { reason: 'erasure' } }])
             // The replay reopened the erasure under its logged id and pseudonym, for the next tick's erasure half.
+            expect(await getPersonalDataRequest(restored.port, harbor, erasure.id)).toMatchObject({
+                kind: 'erase',
+                state: 'running',
+                pseudonym: erasure.pseudonym,
+                subjectUserId: person,
+            })
+        },
+    )
+})
+
+describe("the Simulator's clock after a backup restore runs the tick's order: no copy for a tenant the replay has not covered (safeinsights/sssb#388)", () => {
+    // The Simulator keeps its clock under the data directory: a scratch one, so nothing is written into the repo.
+    const dataDir = makeTestTmpDir('app-simulator-restore-export-')
+    // The Simulator's host and everything it imports load once, here, not inside the first test's own timeout.
+    beforeAll(async () => {
+        process.env['APP_DATA_DIR'] = dataDir
+        await import('./simulator-api')
+    }, 120_000)
+    afterEach(() => {
+        vi.useRealTimers()
+        registry.db = registry.auth = registry.storage = registry.erasureLog = registry.email = null
+    })
+    afterAll(() => {
+        delete process.env['APP_DATA_DIR']
+    })
+
+    /** POSTs `path` to the Simulator's host, as its pages do. */
+    async function simulator(path: string, json: unknown): Promise<Response> {
+        const { simulatorApi } = await import('./simulator-api')
+        const request = new Request(`http://localhost:3000/api/simulator/${path}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(json),
+        })
+        return simulatorApi(request, { params: Promise.resolve({ path: path.split('/') }) })
+    }
+
+    it.each([
+        ['the clock moved a day', 'clock', { action: 'advance', deltaMs: DAY_MS }, T0],
+        ['run-due a day later', 'schedules/run-due', {}, at(DAY_MS)],
+    ] as const)(
+        'builds no copy for a person erased since the backup, whose export the backup holds requested: %s',
+        async (_name, path, body, realNow) => {
+            const original = await restore(base)
+            const store = memoryStore()
+            const log = { storage: store.storage, key: async () => KEY }
+            const { accounts, auth } = provider()
+            const person = 'fixture-exported-simulator'
+            const email = 'simulator@example.test'
+            accounts.set(person, { id: person, name: 'Gone', emails: [email] })
+            await givePersonRows(original, person, email)
+            const { request: asked } = await requestExport(depsOf(original, auth, log), {
+                tenantId: harbor,
+                orgId: orgs['depot']!,
+                actor: OPERATOR,
+                by: 'operator',
+                subjectUserId: person,
+                now: T0,
+            })
+            const backup = await original.client.dumpDataDir('none')
+            const { request: erasure, settled } = await eraseFully(depsOf(original, auth, log), person, 0)
+            expect(settled.outcome).toBe('done')
+
+            // The restore brings the export back `requested`, and no erase request: only the log says the person is
+            // erased, and nothing but the replay's reopened erasure stops the build.
+            const restored = await restore(backup)
+            expect(await getPersonalDataRequest(restored.port, harbor, asked.id)).toMatchObject({
+                state: 'requested',
+            })
+            expect(
+                await restored.db
+                    .selectFrom('personal_data_requests')
+                    .select('id')
+                    .where('kind', '=', 'erase')
+                    .execute(),
+            ).toEqual([])
+
+            // The registry the Simulator's clock reads its ports from: the restored world, the log's store as the
+            // app's storage, and a mailbox that records.
+            const sent: EmailMessage[] = []
+            registry.db = restored.port
+            registry.auth = auth
+            registry.storage = store.storage
+            registry.erasureLog = log
+            registry.email = {
+                send: async (message: EmailMessage) => {
+                    sent.push(message)
+                },
+            }
+            vi.useFakeTimers({ toFake: ['Date'], now: realNow })
+
+            const response = await simulator(path, body)
+            expect(response.status).toBe(200)
+            expect(await response.json()).toMatchObject({
+                ok: true,
+                erasureReplay: { reopened: 1, failed: 0 },
+                personalDataExports: { ran: 1, failed: 0 },
+            })
+
+            // No copy stored, nobody told.
+            expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+            expect(
+                await restored.db
+                    .selectFrom('notifications')
+                    .select('recipient_user_id')
+                    .where('kind', '=', 'personal-data.export-ready')
+                    .execute(),
+            ).toEqual([])
+            expect(sent).toEqual([])
+            await expect(
+                downloadExport(depsOf(restored, auth, log), {
+                    tenantId: harbor,
+                    requestId: asked.id,
+                    actor: { userId: person },
+                    now: at(DAY_MS),
+                }),
+            ).rejects.toBeInstanceOf(NotFoundError)
+            // Cancelled by the run's check for an open erasure, which the replay reopened before the export half ran.
+            expect(await getPersonalDataRequest(restored.port, harbor, asked.id)).toMatchObject({ state: 'cancelled' })
+            expect(
+                await restored.db
+                    .selectFrom('audit_events')
+                    .select('detail')
+                    .where('subject_id', '=', asked.id)
+                    .where('action', '=', 'personal-data.export-cancelled')
+                    .execute(),
+            ).toEqual([{ detail: { reason: 'erasure' } }])
             expect(await getPersonalDataRequest(restored.port, harbor, erasure.id)).toMatchObject({
                 kind: 'erase',
                 state: 'running',

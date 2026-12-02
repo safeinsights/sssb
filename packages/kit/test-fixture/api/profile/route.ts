@@ -1,4 +1,4 @@
-import { auth } from '../stand-ins'
+import { auth, withPortErrors } from '../stand-ins'
 
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../dockets/route.ts for what this tree is.
@@ -14,7 +14,9 @@ import { auth } from '../stand-ins'
  * breaks the build instead of silently leaving the exemption's `mustMatch` pointed at a call that no longer
  * exists.
  */
-export async function PUT(): Promise<Response> {
-    const user = await auth.updateProfile({ name: 'Ada Keeper' })
-    return Response.json({ user })
+export async function PUT(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
+        const user = await auth.updateProfile({ name: 'Ada Keeper' })
+        return Response.json({ user })
+    })
 }

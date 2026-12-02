@@ -1,5 +1,177 @@
 # @sssb/kit
 
+## 0.11.0
+
+### Minor Changes
+
+- 0b40876: ### A production server requires `CLERK_AUTHORIZED_PARTIES`
+
+    **Kind.** operator
+
+    **Action.** required
+
+    **What changed.** Under `NODE_ENV=production`, which `next build` inlines into what it builds, `CLERK_AUTHORIZED_PARTIES`
+    is now required: `assertRealEnv` lists it as a missing variable of cutover row `auth-dev`, and `withClerk` refuses to
+    load. So a real-mode `next build` fails while it collects page data (the layouts load the adapter registry, which runs `assertRealEnv`), and a server built without it starts but answers every page and `/api` request with a 500 that names it in its log. Unset, Clerk would accept a
+    session token minted for any origin its instance serves, and the new cross-site guard passes a request that carries no
+    `Sec-Fetch-Site`, as a machine replaying such a token would. `next dev` still runs without it, and `sssb check-real-env`
+    notes that a production build would refuse. `packages/kit/release-snapshots/required-env.json` lists it for both
+    database transports.
+
+    **To adopt.** Before you upgrade, set `CLERK_AUTHORIZED_PARTIES` wherever your pipeline runs the real-mode `next build`
+    and on every deployment's server, to every origin the app is served from, comma-separated, each as the browser's `Origin` names it (`https://app.example.org,https://<id>.cloudfront.net`
+    while people use that host, and each preview host), or the build fails and the server answers every request with a 500. A job program or an operations script that builds
+    the real ports under `NODE_ENV=production` needs it too. A wrong list signs everyone out, so
+    check a signed-in page after the deploy. `NODE_ENV=production pnpm exec sssb check-real-env`, with the server's
+    environment, reports it as missing; without `NODE_ENV` it is a notice. Set it for a local `next start` of a real build
+    too.
+
+    **Now deletable.** Nothing.
+
+- da5aa54: ### Cookie-authenticated mutations refuse cross-site and non-JSON requests
+
+    **Kind.** seam
+
+    **Action.** required
+
+    **What changed.** A page on another origin of the same site, such as a sibling
+    subdomain, could make a signed-in person's browser send a `text/plain` POST, with no CORS preflight, that ran as them.
+    The new `refuseCrossSite(request)` (`@sssb/kit/server-lib/cross-site`) answers 403 `{ error: 'cross-site' }` to a POST,
+    PUT, PATCH or DELETE whose `Sec-Fetch-Site` is present and is neither `same-origin` nor `none`. It answers 415
+    `{ error: 'json-only' }` to a POST, PUT or PATCH that is not `application/json`, a body-less one included. The
+    conformance suite's `authz-mutations` check now fails a mutating route handler that does not open with the guard,
+    whatever its authorization exemption. Its first statement, after the simulated-mode 404 if it has one (with no `else`),
+    must be `return withPortErrors(request, …)` (or `return await …`) on its own first parameter, whose other arguments are
+    function literals or names, with an imported `withPortErrors` whose first two statements are the guard on its own first
+    parameter (below), or those two statements themselves. No parameter of the handler or of `withPortErrors` may have a
+    default. Routes under `webhooks/` that are a signature or shared-secret wrapper's result, routes under `service/`
+    wrapped in `withServiceCaller`, and the simulated `simulator/[...path]` and `storage-upload` routes that open with the
+    simulated-mode 404 are spared. The Simulator's
+    own handler (`@sssb/kit/server-lib/simulator-api`) now runs the guard.
+
+    **To adopt.** In `src/app/api/respond.ts`, give `withPortErrors` the request and run the guard first:
+
+    ```ts
+    import { refuseCrossSite } from '@sssb/kit/server-lib/cross-site'
+
+    export async function withPortErrors(request: Request, fn: () => Promise<Response>): Promise<Response> {
+        const refused = refuseCrossSite(request)
+        if (refused) return refused
+        try {
+            return await fn()
+        } catch (error) {
+            // ... your existing mappings
+        }
+    }
+    ```
+
+    Keep those two guard lines first: the check reads them there. Then make each route's first statement
+    `return withPortErrors(request, async () => …)` (after its simulated-mode 404, if it has one), moving anything that ran
+    before it inside, in GET handlers too (add a
+    `request: Request` parameter where a handler has none). A webhook or service wrapper of your own that called
+    `withPortErrors` keeps a copy of the mapping without the guard, since its callers send no cookie and may post a form.
+    Send `content-type: application/json` on every mutating `fetch` your pages make, body-less POSTs included. Run your
+    unit tests: a test that posts a bare string or no content type to a mutating route now gets 415. `sssb guide` brings
+    the new Authorization rule.
+
+    **Now deletable.** A `refuseNonJson(request)` helper and its calls at the top of individual routes: the guard in
+    `withPortErrors` covers every mutation.
+
+- bf2029e: ### Inbound email matches a person only when its sender is authenticated
+
+    **Kind.** seam
+
+    **Action.** required
+
+    **What changed.** Inbound-email intake attributed a message to a member by the
+    sender address it claimed: nothing checked the mail provider's SPF or DKIM results, and Mailgun's webhook signature
+    proves only that Mailgun posted the message. `intakeInboundEmail` (`@sssb/kit/inbound-email/intake`) now takes a
+    required `senderVerdict` (`SenderVerdict`, `@sssb/kit/core/inbound-email`): the domains of the DKIM signatures the
+    provider verified as passing. A handler's `ctx.fromEmail` is now `string | null`: the `From` address only when the
+    header names one plain address and a passing signature was made by exactly its domain, and null otherwise.
+    `ctx.claimedFrom` is the address the message claims, and `ctx.senderAuthenticated` says which case applies. For
+    Mailgun, `mailgunSenderVerdict(form)` (`@sssb/kit/service-auth/mailgun`) reads the DKIM results from the
+    `Authentication-Results` header Mailgun wrote above its own `Received` line, and gives no verdict for a message it cannot
+    read one way only (more than one `From` header, among the cases its doc comment lists).
+
+    **To adopt.** In your inbound webhook route, pass the `From` header and the verdict, and stop passing the envelope
+    sender (`form` is the posted `FormData`, after your route has verified Mailgun's signature, and `field(name)` its value
+    as a string):
+
+    ```ts
+    import { mailgunSenderVerdict } from '@sssb/kit/service-auth/mailgun'
+
+    const outcome = await intakeInboundEmail(db, auth, {
+        to: field('recipient'),
+        from: field('from'),
+        senderVerdict: mailgunSenderVerdict(form),
+        subject: field('subject'),
+        bodyText: field('stripped-text') || field('body-plain'),
+        bodyHtml: field('body-html') || null,
+    })
+    ```
+
+    In each handler your `src/app-config/inbound-email.ts` registers that matches a person, return `unmatched` when
+    `ctx.fromEmail === null`, before you look anyone up. Match by `ctx.fromEmail` only, never by `ctx.claimedFrom`. A
+    handler that compares `ctx.fromEmail` with an address still compiles; one that passes it where a `string` is required
+    does not until it checks for null. A test that builds an `InboundContext` by hand adds `claimedFrom` and
+    `senderAuthenticated`. A direct call of `intakeInboundEmail` elsewhere, such as a script or a test, passes
+    `senderVerdict` too: `null`, or for a simulated message `simulatedSenderVerdict(from)` (`@sssb/kit/core/inbound-email`).
+    Then work the sender check of the `email-inbound` row in SSSB's own `docs/cutover-checklist.md` on your live route (your
+    workspace's checklist names the row, not its proof): among other cases it sends a real member's message, which must be
+    matched, and a forged one, which must be filed unmatched. A member whose mail domain does not DKIM-sign as itself, or
+    whose `From` is not a plain address, is now filed unmatched too. `pnpm exec sssb guide` brings the new rule.
+
+    **Now deletable.** A route that passes `sender || from`, and a handler that trusts a matched address because the
+    webhook's signature verified.
+
+## 0.10.2
+
+### Patch Changes
+
+- c68305c: ### Dependency floors raised to November's releases
+
+    **Kind.** none
+
+    **Action.** none
+
+    **What changed.** The packages' own dependency ranges move up to current releases, with no peer range changed.
+    `@sssb/kit`: `@anthropic-ai/sdk` `^1.14.0`, the six `@aws-sdk/*` clients `^3.1179.0`, `@clerk/nextjs` `^7.10.10`,
+    `@formatjs/icu-messageformat-parser` `^3.5.23`, `@mantine/form` `^9.8.2`, `@sentry/nextjs` `^11.20.0` and `jose`
+    `^6.2.18`. `@sssb/eslint-plugin`: `ignore` `^7.0.17` (from `^5.3.2`; the patterns the preset and your
+    `sssb.vendors` entries use match as before), `typescript-eslint` `^8.74.0` and `eslint-config-prettier` `^10.1.9`.
+    `@sssb/tools`: `postcss` `^8.5.34`. A newly generated workspace's app asks for `@mantine/core` `^9.8.2`, `next-intl`
+    `^4.16.2` and `vite` `^8.4.0`, and its infra for `aws-cdk-lib` `^2.278.0` and `aws-cdk` `^2.1149.0`. Sentry 11.20
+    installs two more default integrations on Node, `ClickHouse` and `PiAi`; SSSB's privacy baseline keeps only the
+    default integrations on its allowlist (Sentry 10's, and their two 11.x successors), so it drops both and what Sentry
+    collects is unchanged.
+
+    **To adopt.** Nothing is required. The new floors resolve on the next `pnpm install` after the upgrade; a workspace
+    that lists one of these packages itself keeps its own range.
+
+- c68305c: ### The analytics adapter now runs on posthog-node 6
+
+    **Kind.** operator
+
+    **Action.** optional
+
+    **What changed.** `@sssb/kit` now depends on `posthog-node` `^6.2.0` (it was `^5.56.4`). The real analytics adapter
+    calls the same three things it did (the client's constructor, `captureImmediate` and `isFeatureEnabled`), and behaves
+    as before: a flag read still answers its default after `FLAG_TIMEOUT_MS` (one second) with no retry, and a capture
+    still gives up after `CAPTURE_TIMEOUT_MS` (two seconds), logs the drop and never throws. What posthog-node 6 changes
+    underneath is where events go and what it accepts. Capture now posts to `/i/v1/analytics/events` with the project
+    token in an `Authorization: Bearer phc_…` header, not in the body; feature flag requests are unchanged. A personal API
+    key (`phx_…`) given as the project key now disables the client, which then sends nothing. PostHog drops an event whose
+    name or distinct id is over 200 UTF-8 bytes.
+
+    **To adopt.** Nothing, if the host your deployment's server sends to (`POSTHOG_HOST`) is PostHog's own or its managed
+    reverse proxy. If it is a reverse proxy of your own, before you deploy this release make it forward
+    `/i/v1/analytics/events`, pass `Authorization` through when it starts with `Bearer phc_`, and pass every `PostHog-*`
+    header, `Content-Type`, `Content-Encoding` and `User-Agent` through unchanged: posthog-node's `MIGRATION.md`,
+    "Prepare your proxy", has the full list. Without that, PostHog refuses the events and they are lost (each failed batch
+    logs one `[PostHog]` warning); pages and flag reads are unaffected. Check that the key your deployment sets
+    (`POSTHOG_KEY`) is the project key (`phc_…`).
+
 ## 0.10.1
 
 No changes in this release.

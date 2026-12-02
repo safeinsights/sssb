@@ -31,7 +31,13 @@ const ADMIN: AuthUser = {
 }
 
 function post(body: string): Promise<Response> {
-    return POST(new Request('http://localhost/api/org/invite', { method: 'POST', body }))
+    return POST(
+        new Request('http://localhost/api/org/invite', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body,
+        }),
+    )
 }
 
 beforeEach(() => {
@@ -59,7 +65,11 @@ describe('POST /api/org/invite', () => {
             const request = new Request('https://localhost:3000/api/org/invite', {
                 method: 'POST',
                 body,
-                headers: { 'x-forwarded-host': 'app.example.org', 'x-sssb-viewer-address': '198.51.100.7' },
+                headers: {
+                    'content-type': 'application/json',
+                    'x-forwarded-host': 'app.example.org',
+                    'x-sssb-viewer-address': '198.51.100.7',
+                },
             })
             expect((await POST(request)).status).toBe(200)
             expect(h.sendOrgInvite).toHaveBeenCalledWith(

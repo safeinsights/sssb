@@ -9,7 +9,7 @@ import { withWebhookSecret } from '../respond'
  * Inbound job-completion webhook (real: the CodeBuild build's final POST). Hand-rolled payload guard
  * — no zod, validation stays explicit at this trust boundary. Idempotent by construction: a
  * redelivery of an already-terminal job returns 200 with `idempotent: true` rather than erroring;
- * an unknown job is a 404 (NotFoundError → withPortErrors); a genuinely illegal transition is a 409.
+ * an unknown job is a 404 (NotFoundError → mapPortErrors); a genuinely illegal transition is a 409.
  * Auth is the shared webhook secret, checked by withWebhookSecret before this handler runs.
  */
 export const POST = withWebhookSecret(async ({ request }) => {

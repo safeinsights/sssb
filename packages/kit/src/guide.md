@@ -42,6 +42,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   tests and in the app-root tool configs (Playwright, Vite). Every other module imports the resolved value: deployment
   parameters from `config/params.ts`, the run mode from `isSimulated`.
 - Deployment and service parameters exist only in `config/params.ts`. Secret values never enter the repository.
+- A real-mode production build needs `CLERK_AUTHORIZED_PARTIES`, the origins the app is served from (cutover row
+  `auth-dev`): unset, Clerk would accept a session token minted for any origin its instance serves. Without it the
+  real-mode `next build` fails, and a server built without it answers every request with a 500. Set it wherever the
+  real-mode build runs and on every deployment's server before you upgrade; `next dev` runs without it, with a notice.
 - Build an absolute URL a visitor follows (a link in an email, a URL you store) on `publicOrigin(request)` from
   `@sssb/kit/adapters/edge-headers`, never on `request.url` or `nextUrl`: behind `SssbApp` their origin is the server's
   own bind address and port, never the visitor's host. Outside a request, in a job, it needs the server's `PUBLIC_ORIGIN`. Key what depends on
@@ -180,6 +184,22 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   be replayed in full, no copy is made in the tenant (the export waits, its `last_error` `export.replay`). While an
   erasure of the person is running or settling, no copy is made or handed out, and a made one is deleted; during the
   erasure's hold the person keeps the copy they asked for before it.
+- The app owes its people the surfaces. The generated app has them: `src/app/api/personal-data/` holds the routes
+  (`route.ts` reads the person's own view, `export/route.ts` asks for a copy, `export/[id]/download/route.ts` sends them
+  to it, `erase/route.ts` asks for erasure with the address typed in full, `requests/[id]/cancel/route.ts` cancels one
+  they started), and the profile page (`src/app/[locale]/(protected)/profile/`) shows `YourDataSection` from
+  `@sssb/kit/components/personal-data/your-data-section`, which follows the policy. Each route opens with
+  `withPortErrors(request, …)`, authorizes on its own path, and then calls the service; `respond.ts` answers
+  `PreconditionFailedError` (a race lost) with 409, and the route helpers (`askForCopy`, from `@sssb/kit/server-lib/personal-data-routes`) answer
+  `PersonalDataExportUnavailableError` (storage `none`) with 501. A route's `authorize` is the whole check wherever the service does not look at the actor
+  (`cancelRequest`), and it reads the request first where who may act depends on it: a request that does not exist, one
+  the person may not act on and one that belongs to someone else are answered alike (404), so no id can be probed. The
+  operators' side (a list, finding a person by address, approving, pausing, resuming, a copy or an erasure for someone,
+  `PersonalDataRequestsScreen`) and a team admin's pause from a held notice (`PersonalDataHeldNoticeScreen`, reached
+  from the notice by `NotificationBell`'s `hrefFor`) are an app's to add where it has operators: SSSB's demonstration app has them, the generated app does not. The copy's ready email links to `/<locale>/profile` (`personalDataPagePath`), and carries no link where the
+  server has no `PUBLIC_ORIGIN`: set it. The scheduled tick makes the copy and runs the erasure, so a deployment with no
+  tick answers requests and never carries them out. SSSB's recipe on personal data, in its repository,
+  composes the routes, the hook and an outside tool.
 - `expectPersonErased` (`@sssb/kit/testing`) asserts in the app's own tests that no text or json column of the tenant
   still holds a person's id or an address.
   The check's dynamic part erases each seed person and proves only what the seed holds: give the seed rows in a listed
@@ -202,6 +222,22 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   comes before the mutation. Call it before the mutation and before any `try` (except one whose `catch` always
   rethrows, as in the next rule), on a path every request takes: after `auth.requireUser()` and the lookups that give it the org, never
   inside a condition or a loop.
+- Every mutation (POST, PUT, PATCH, DELETE) runs inside `withPortErrors(request, async () => …)` from
+  `src/app/api/respond.ts`, which calls SSSB's cross-site guard, `refuseCrossSite(request)` from
+  `@sssb/kit/server-lib/cross-site`, before anything else and returns its refusal: 403 to a request a browser marks as
+  sent from another site (`Sec-Fetch-Site` other than `same-origin` or `none`), and 415 to a POST, PUT or PATCH that is
+  not `application/json`, a body-less one included. The session is a cookie the browser attaches by itself, so without
+  the guard a page on a sibling subdomain could send a plain-text POST, with no preflight, that runs as the person. Keep
+  the guard's two lines (`const refused = refuseCrossSite(request)`, `if (refused) return refused`) as the first
+  statements of your `withPortErrors`, and send `content-type: application/json` on every mutating `fetch`. The
+  `authz-mutations` check fails a mutating handler whose first statement (after the simulated-mode 404, if it has one,
+  with no `else`) is neither `return withPortErrors(request, …)` on its own request, its other arguments function
+  literals or names, with an imported `withPortErrors` that opens with those two lines, nor those two lines themselves,
+  an authorization exemption notwithstanding: nothing may run before the guard, a parameter's default included.
+  A route whose caller is a machine, which sends no cookie, is spared while it passes its gate: under `webhooks/` a
+  signature or shared-secret wrapper (Mailgun posts a form), under `service/` `withServiceCaller`; their wrappers map
+  errors without the guard. A Server Action is not asked: Next aborts one whose `Origin` names another host, unless
+  `serverActions.allowedOrigins` lists it.
 - A person who may not act gets the same answer, status and body, whether or not a thing the request names exists:
   a row by its id in the path, an org by a slug in the body, anything a lookup keyed by request input finds. So no such
   lookup answers before `authorize` when the session alone can decide: authorize on the active org the session
@@ -301,10 +337,17 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   anyone else. Grant your own people from your own data (a field on the subject, such as its publishers; your own table
   in a route or screen) BEFORE any denial on `restricted`, in `appAbilityRules` and wherever a route or screen reads
   `user.restricted`: a check that denies on `restricted` first locks out everyone, your own admins included. Key that
-  grant on `actor.userId`, never an email, which another product on a shared instance may let anyone claim. Every
-  person credential reaches your rules (a token, an inbound email: the same `userId`), so a grant meant for the person
-  at the keyboard also checks `actor.credential?.kind === 'session'`. Your rules see `none` in no org (`sameOrg` is
-  false), so a grant that must be scoped to the home org needs `defaultRole: 'restricted'`.
+  grant on `actor.userId`, never an email, which another product on a shared instance may let anyone claim. Every person
+  credential reaches your rules (a token, an inbound email from an authenticated sender: the same `userId`), so a grant
+  meant for the person at the keyboard also checks `actor.credential?.kind === 'session'`. Your rules see `none` in no
+  org (`sameOrg` is false), so a grant that must be scoped to the home org needs `defaultRole: 'restricted'`.
+- An inbound-email handler (`src/app-config/inbound-email.ts`) matches a person only by `ctx.fromEmail`, which is null
+  unless the message's `From` header names one plain address and the mail provider verified a DKIM signature made by
+  that address's domain itself (`ctx.senderAuthenticated`). File anything else `unmatched`, or attribute it to a system
+  actor of your own, never to a person found by `ctx.claimedFrom`, which anyone can write. A provider's webhook
+  signature proves only that the provider posted the message. A route that feeds intake passes the `From` header as
+  `from` and the provider's verdict as `senderVerdict` (for Mailgun, `mailgunSenderVerdict(form)` from
+  `@sssb/kit/service-auth/mailgun`), never the envelope sender, which no signature covers.
 
 ## UI
 
@@ -337,10 +380,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   bypass for the ticker.
 - The Simulator panel on `pnpm dev` is SSSB's: `src/app/api/simulator/[...path]/route.ts` serves it and the locale
   layout renders it, both in simulated mode only. Each handler in that route file opens with the simulated-mode 404 and
-  imports SSSB's handler after it; that first line is what exempts the route from `authorize(...)`. A simulated-only
-  POST route of your own (a dev sign-in, a Simulator route you add) also refuses a request that is not
-  `application/json`, right after that first line, as SSSB's handler does: a page on another site can send a form or
-  plain-text POST to a developer's machine without a preflight.
+  imports SSSB's handler after it; that first line is what exempts the route from `authorize(...)`, and SSSB's handler
+  runs the cross-site guard itself. A simulated-only POST route of your own (a dev sign-in, a Simulator route you add)
+  returns `withPortErrors(request, …)` right after that first line, so the guard refuses what a page on another site
+  sends to a developer's machine without a preflight. The check asks this of every mutation under
+  `src/app/api/simulator/` but the catch-all's, whose guard is in SSSB's handler.
 - In a linked git worktree the app's ports are derived per checkout, so parallel sessions never adopt each other's dev
   server; `pnpm exec sssb port`, run from the app, prints its port. An app declares its port slot in its package.json,
   `"sssb": { "port": { "name": "ledger", "default": 3800 } }`, and reads its override from `LEDGER_PORT`; its scripts and

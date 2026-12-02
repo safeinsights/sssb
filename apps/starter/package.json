@@ -16,15 +16,15 @@
         "build:e2e": "NEXT_TELEMETRY_DISABLED=1 E2E_BUILD=1 APP_MODE=simulated next build",
         "start:e2e": "E2E_BUILD=1 APP_MODE=simulated sssb serve-standalone",
         "build:demo-static": "vite build --config vite.demo.config.ts",
-        "check:demo-size": "sssb check-demo-size 840000",
+        "check:demo-size": "sssb check-demo-size 910000",
         "e2e:demo-static": "playwright test --config playwright.demo.config.ts"
     },
     "dependencies": {
-        "@mantine/core": "^9.7.3",
+        "@mantine/core": "^9.8.2",
         "@sssb/kit": "workspace:*",
         "kysely": "^0.29.7",
         "next": "^16.4.6",
-        "next-intl": "^4.14.9",
+        "next-intl": "^4.16.2",
         "react": "~19.3.1",
         "react-dom": "~19.3.1"
     },
@@ -33,7 +33,7 @@
         "@sssb/tools": "workspace:*",
         "@vitejs/plugin-react": "^6.1.2",
         "embedded-postgres": "18.4.0-beta.17",
-        "vite": "^8.3.5",
+        "vite": "^8.4.0",
         "vite-plugin-singlefile": "^2.3.4"
     },
     "sssb": {
