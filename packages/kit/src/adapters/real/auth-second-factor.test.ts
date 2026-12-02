@@ -1,0 +1,125 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+/**
+ * `AuthUser.secondFactor` as the Clerk adapter reads it, with Clerk's server SDK replaced: an authenticator only when
+ * `totpEnabled` is exactly `true`, a phone only when a number on the account is reserved for second factor (exactly
+ * `true`), backup codes only when `backupCodeEnabled` is exactly `true` and only behind a factor, on the two reads that
+ * carry it (the signed-in user, and the identity source's). Never run against a real Clerk instance (cutover row
+ * `auth-dev`).
+ */
+const h = vi.hoisted(() => ({
+    totpEnabled: undefined as unknown,
+    backupCodeEnabled: undefined as unknown,
+    phoneNumbers: undefined as unknown,
+}))
+
+const account = () => ({
+    banned: false,
+    fullName: 'Ada Lane',
+    primaryEmailAddress: { emailAddress: 'ada@example.test', verification: { status: 'verified' } },
+    emailAddresses: [],
+    publicMetadata: {},
+    unsafeMetadata: {},
+    totpEnabled: h.totpEnabled,
+    backupCodeEnabled: h.backupCodeEnabled,
+    phoneNumbers: h.phoneNumbers,
+})
+
+vi.mock('@clerk/nextjs/server', () => ({
+    auth: async () => ({ userId: 'user_1' }),
+    currentUser: async () => account(),
+    clerkClient: async () => ({
+        organizations: {
+            getOrganization: async () => ({ id: 'org_1' }),
+            getOrganizationMembershipList: async () => ({ data: [], totalCount: 0 }),
+        },
+        users: {
+            getOrganizationMembershipList: async () => ({
+                data: [
+                    { organization: { slug: 'depot', id: 'org_1', name: 'Depot' }, publicMetadata: { role: 'member' } },
+                ],
+                totalCount: 1,
+            }),
+            getUser: async () => account(),
+        },
+    }),
+}))
+vi.mock('@clerk/nextjs/errors', () => ({ isClerkAPIResponseError: () => false }))
+
+beforeEach(() => {
+    h.totpEnabled = undefined
+    h.backupCodeEnabled = undefined
+    h.phoneNumbers = undefined
+    vi.stubEnv('CLERK_SECRET_KEY', 'sk_test_1')
+    vi.stubEnv('NEXT_PUBLIC_CLERK_KEYLESS_DISABLED', '1')
+})
+afterEach(() => {
+    vi.unstubAllEnvs()
+})
+
+async function reads() {
+    const { realAuth, clerkIdentitySource } = await import('./auth')
+    return {
+        user: (await realAuth.getCurrentUser())?.secondFactor,
+        current: (await clerkIdentitySource.current())?.secondFactor,
+    }
+}
+
+const NONE = { factors: [], backupCodes: false }
+const both = (state: unknown) => ({ user: state, current: state })
+
+describe('the Clerk adapter says which second factors the account has', () => {
+    it('is no factor for an account that says nothing of them', async () => {
+        expect(await reads()).toEqual(both(NONE))
+    })
+
+    it('is an authenticator when totpEnabled is true, on both reads', async () => {
+        h.totpEnabled = true
+        expect(await reads()).toEqual(both({ factors: ['authenticator'], backupCodes: false }))
+    })
+
+    it('is a phone when a number is reserved for second factor, whichever number it is', async () => {
+        h.phoneNumbers = [{ reservedForSecondFactor: false }, { reservedForSecondFactor: true }]
+        expect(await reads()).toEqual(both({ factors: ['phone'], backupCodes: false }))
+    })
+
+    it('lists both in a fixed order, with the backup codes behind them', async () => {
+        h.totpEnabled = true
+        h.phoneNumbers = [{ reservedForSecondFactor: true }]
+        h.backupCodeEnabled = true
+        expect(await reads()).toEqual(both({ factors: ['authenticator', 'phone'], backupCodes: true }))
+    })
+
+    it('says backup codes only behind a factor: codes alone are no second factor', async () => {
+        h.backupCodeEnabled = true
+        expect(await reads()).toEqual(both(NONE))
+    })
+
+    it.each([
+        ['false', false],
+        ['null', null],
+        ['undefined', undefined],
+        ['the string "true"', 'true'],
+        ['the number 1', 1],
+        ['an object', {}],
+    ])('does not count %s as an authenticator, a phone or backup codes', async (_, value) => {
+        h.totpEnabled = value
+        h.backupCodeEnabled = value
+        h.phoneNumbers = [{ reservedForSecondFactor: value }]
+        expect(await reads()).toEqual(both(NONE))
+    })
+
+    it.each([
+        ['no list', undefined],
+        ['a null list', null],
+        ['an empty list', []],
+        ['a list holding a null', [null]],
+        ['numbers that say nothing', [{}, { reservedForSecondFactor: null }]],
+        ['a string where a list should be', 'reservedForSecondFactor'],
+        ['an object where a list should be', { some: () => true }],
+    ])('is no phone for %s', async (_, phoneNumbers) => {
+        h.phoneNumbers = phoneNumbers
+        h.backupCodeEnabled = true
+        expect(await reads()).toEqual(both(NONE))
+    })
+})

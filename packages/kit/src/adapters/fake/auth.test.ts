@@ -285,3 +285,43 @@ describe('emailVerified', () => {
         expect(await fakeAuth.getCurrentUser()).toMatchObject({ email: 'accepted@example.test', emailVerified: true })
     })
 })
+
+// What the fake identity provider says a person has set up (./second-factor-store.ts), on the user and on the identity
+// source, which a single tenancy or a fixed org source reads it through.
+describe('secondFactor', () => {
+    async function store(value: unknown) {
+        const { mkdirSync, writeFileSync } = await import('node:fs')
+        const { dataDir } = await import('./data-dir')
+        mkdirSync(dataDir('auth'), { recursive: true })
+        writeFileSync(`${dataDir('auth')}/second-factor.json`, JSON.stringify(value))
+    }
+
+    test('is no factor for a person who set none up, on the user and on the identity source', async () => {
+        await store({})
+        const { devSignIn, fakeAuth, fakeIdentitySource } = await import('./auth')
+        await devSignIn('fixture-lead')
+        expect(await fakeAuth.getCurrentUser()).toMatchObject({ secondFactor: { factors: [], backupCodes: false } })
+        expect(await fakeIdentitySource.current()).toMatchObject({ secondFactor: { factors: [], backupCodes: false } })
+    })
+
+    test('says the authenticator and the backup codes of the signed-in person, and no one else', async () => {
+        await store({ 'fixture-lead': { secret: 'JBSWY3DPEHPK3PXP', backupCodeHashes: ['h'] } })
+        const { devSignIn, fakeAuth, fakeIdentitySource } = await import('./auth')
+        await devSignIn('fixture-lead')
+        const expected = { factors: ['authenticator'], backupCodes: true }
+        expect(await fakeAuth.getCurrentUser()).toMatchObject({ id: 'fixture-lead', secondFactor: expected })
+        expect(await fakeIdentitySource.current()).toMatchObject({ secondFactor: expected })
+        await devSignIn('fixture-hand')
+        expect(await fakeAuth.getCurrentUser()).toMatchObject({
+            id: 'fixture-hand',
+            secondFactor: { factors: [], backupCodes: false },
+        })
+    })
+
+    test('does not count backup codes held with no factor behind them', async () => {
+        await store({ 'fixture-lead': { backupCodeHashes: ['h'] } })
+        const { devSignIn, fakeAuth } = await import('./auth')
+        await devSignIn('fixture-lead')
+        expect(await fakeAuth.getCurrentUser()).toMatchObject({ secondFactor: { factors: [], backupCodes: false } })
+    })
+})
