@@ -467,7 +467,9 @@ function accountRecord(person: SeedPerson): ProviderAccountRecord {
     return {
         id: person.id,
         name: readOverrides()[person.id]?.name ?? person.name,
-        emails: [person.email],
+        // Verified addresses only, as Clerk's adapter keeps them (../real/auth.ts `accountRecord`): a person the seed
+        // marks unverified is found by id, never by an address nobody proved, and carries none into a request.
+        emails: seededEmailVerified(person) ? [person.email] : [],
         // An empty claim is no claim, as Clerk's adapter reads it.
         tenantClaim: person.tenantSlug || undefined,
     }
