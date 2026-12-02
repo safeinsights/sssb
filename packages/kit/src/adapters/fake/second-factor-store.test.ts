@@ -66,6 +66,14 @@ describe('the fake second-factor store', () => {
         expect(secondFactorStateFor('c')).toEqual({ factors: [], backupCodes: false })
     })
 
+    test('refuses a file that is not a map of people, rather than read it as nobody having a factor', () => {
+        for (const bad of [null, [], 'x', 7]) {
+            write(bad)
+            expect(() => readSecondFactorStore()).toThrow(/object keyed by person id/)
+            expect(() => secondFactorStateFor('a')).toThrow(/object keyed by person id/)
+        }
+    })
+
     test('has nothing for an id that names something on Object.prototype', () => {
         expect(secondFactorStateFor('constructor')).toEqual({ factors: [], backupCodes: false })
         expect(secondFactorStateFor('__proto__')).toEqual({ factors: [], backupCodes: false })

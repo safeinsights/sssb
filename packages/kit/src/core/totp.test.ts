@@ -132,6 +132,10 @@ describe('base32 (RFC 4648)', () => {
         expect(base32Decode('MZ=XQ')).toBeNull()
         expect(base32Decode('MZXW6-YTB')).toBeNull()
         expect(base32Decode('')).toBeNull()
+        // Characters that Unicode upper-casing would turn into letters are still not base32.
+        expect(base32Decode('ß')).toBeNull()
+        expect(base32Decode('ı'.repeat(8))).toBeNull()
+        expect(base32Decode('ﬀﬀ')).toBeNull()
         expect(base32Decode('   ')).toBeNull()
         expect(base32Decode('====')).toBeNull()
     })

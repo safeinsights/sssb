@@ -29,7 +29,12 @@ function secondFactorFile(): string {
 /** Every person's stored factors, or none when nothing was ever set up. */
 export function readSecondFactorStore(): Record<string, StoredSecondFactor> {
     const file = secondFactorFile()
-    return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, StoredSecondFactor>) : {}
+    if (!existsSync(file)) return {}
+    const stored: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    // Not read as "nobody has a factor": a file that is not a map is a broken world, and says so.
+    if (typeof stored !== 'object' || stored === null || Array.isArray(stored))
+        throw new Error(`${file} must hold an object keyed by person id`)
+    return stored as Record<string, StoredSecondFactor>
 }
 
 /**

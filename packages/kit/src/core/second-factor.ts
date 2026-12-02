@@ -34,10 +34,11 @@ export function secondFactorState(input: {
     backupCodes: boolean
 }): SecondFactorState {
     const factors: EnrolledFactor[] = []
-    if (input.authenticator) factors.push('authenticator')
-    if (input.phone) factors.push('phone')
+    // Exactly `true`, so a value a loosely typed caller got wrong ('false', 1) is no factor.
+    if (input.authenticator === true) factors.push('authenticator')
+    if (input.phone === true) factors.push('phone')
     if (factors.length === 0) return NO_SECOND_FACTOR
-    return Object.freeze({ factors: Object.freeze(factors), backupCodes: input.backupCodes })
+    return Object.freeze({ factors: Object.freeze(factors), backupCodes: input.backupCodes === true })
 }
 
 /**
@@ -46,8 +47,8 @@ export function secondFactorState(input: {
  * user at all, have none.
  */
 export function hasSecondFactor(user: { secondFactor?: SecondFactorState | undefined } | null | undefined): boolean {
-    const factors = user?.secondFactor?.factors
-    return Array.isArray(factors) && factors.length > 0
+    const factors: unknown = user?.secondFactor?.factors
+    return Array.isArray(factors) && factors.some((factor) => factor === 'authenticator' || factor === 'phone')
 }
 
 /** How many backup codes a person is given at once. */
@@ -68,7 +69,9 @@ const UNBIASED_BYTES = 256 - (256 % BACKUP_CODE_ALPHABET.length)
 /** `count` characters of the alphabet, each from a random byte kept only if it falls in an unbiased range. */
 function randomCharacters(random: (length: number) => Uint8Array, count: number): string {
     let out = ''
-    while (out.length < count) {
+    for (let round = 0; out.length < count; round++) {
+        // A source that never gives a byte in range (all 0xff) would ask for ever.
+        if (round >= 1000) throw new Error('generateBackupCodes: the random source gave no usable bytes')
         // Ask for more than needed: about 3% of bytes are discarded.
         const bytes = random(count * 2)
         if (bytes.length === 0) throw new Error('generateBackupCodes: the random source gave no bytes')

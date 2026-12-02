@@ -49,11 +49,13 @@ export function base32Encode(bytes: Uint8Array): string {
  * ignored. `null` for any other character, and for a text that names no bytes at all.
  */
 export function base32Decode(text: string): Uint8Array | null {
-    const cleaned = text.replace(/\s+/g, '').replace(/=+$/, '').toUpperCase()
+    // The alphabet is checked BEFORE case is folded: Unicode upper-casing turns some other characters ('ß') into letters.
+    const cleaned = text.replace(/\s+/g, '').replace(/=+$/, '')
+    if (!/^[A-Za-z2-7]*$/.test(cleaned)) return null
     const out: number[] = []
     let buffer = 0
     let bits = 0
-    for (const char of cleaned) {
+    for (const char of cleaned.toUpperCase()) {
         const value = BASE32_INDEX[char]
         if (value === undefined) return null
         buffer = (buffer << 5) | value

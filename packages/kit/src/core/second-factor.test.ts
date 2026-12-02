@@ -30,6 +30,13 @@ describe('secondFactorState: the one place the invariant lives', () => {
         expect(state).toBe(NO_SECOND_FACTOR)
     })
 
+    it('counts only a literal true: a loosely typed caller that passes a string or a number makes no factor', () => {
+        const loose = { authenticator: 'false', phone: 1, backupCodes: 'yes' } as never
+        expect(secondFactorState(loose)).toBe(NO_SECOND_FACTOR)
+        const state = secondFactorState({ authenticator: true, phone: false, backupCodes: 'yes' as never })
+        expect(state).toEqual({ factors: ['authenticator'], backupCodes: false })
+    })
+
     it('lists factors in a fixed order, whatever order the input was written in', () => {
         expect(secondFactorState({ phone: true, backupCodes: false, authenticator: true }).factors).toEqual([
             'authenticator',
@@ -71,6 +78,14 @@ describe('hasSecondFactor', () => {
         expect(hasSecondFactor({ secondFactor: undefined })).toBe(false)
         expect(hasSecondFactor(null)).toBe(false)
         expect(hasSecondFactor(undefined)).toBe(false)
+    })
+
+    it('is false for a state whose factors holds nothing it knows', () => {
+        expect(hasSecondFactor({ secondFactor: { factors: ['bogus'], backupCodes: true } as never })).toBe(false)
+        expect(hasSecondFactor({ secondFactor: { factors: [null, 7], backupCodes: false } as never })).toBe(false)
+        expect(hasSecondFactor({ secondFactor: { factors: ['bogus', 'phone'], backupCodes: false } as never })).toBe(
+            true,
+        )
     })
 
     it('is false for a state whose factors is not a list', () => {
@@ -165,6 +180,7 @@ describe('generateBackupCodes', () => {
     it('refuses a source that gives nothing, and one that repeats itself', () => {
         expect(() => generateBackupCodes(() => new Uint8Array(0))).toThrow(/no bytes/)
         expect(() => generateBackupCodes((length) => new Uint8Array(length).fill(9))).toThrow(/repeats/)
+        expect(() => generateBackupCodes((length) => new Uint8Array(length).fill(0xff))).toThrow(/no usable bytes/)
     })
 })
 
