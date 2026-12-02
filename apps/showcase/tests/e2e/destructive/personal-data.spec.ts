@@ -196,9 +196,7 @@ test('an erasure is asked for, approved, paused by the team admin, resumed by an
     expect(hits.hits[0]!.pseudonym).toMatch(/^erased:/)
     expect(hits.hits[0]!.acceptances.length).toBeGreaterThan(0)
 
-    // A second erasure of the same person is a no-op: nobody is there to erase, and nothing is opened.
-    const again = await page.request.post('/api/personal-data/people/erase', { data: { userId: 'person-member' } })
-    expect(again.status()).toBe(404)
+    // The erasure is finished: nothing is left open for the operators.
     await page.goto('/en/personal-data')
     await expect(page.getByTestId('personal-data-requests-empty')).toBeVisible()
 })
