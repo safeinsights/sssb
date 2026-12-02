@@ -170,9 +170,9 @@ export type DevSignInResult =
  * authenticator gets a session only with a `proof` the store takes (an authenticator code, used once, or an unused
  * backup code, then spent), and without one the answer is `needs-second-factor` with the factors to choose from, and
  * no session. A caller that passes no proof for such a person (an app route written before the second step) is
- * REFUSED that way, never let through. A proof given for a person with no second factor is not looked at. See
- * `@sssb/kit/server-lib/simulated-second-factor` for setting one up, and ./world-sign-in.ts for the Simulator's own
- * "become this person", which asks for nothing.
+ * REFUSED that way, never let through. A proof given for a person with no second factor is not looked at. The
+ * Simulator's `second-factor/*` routes (../../server-lib/simulated-second-factor.ts) set one up, and ./world-sign-in.ts
+ * is the Simulator's own "become this person", which asks for nothing.
  *
  * On success it restores the person's remembered active org (Simulator continuity) when it's still one they belong
  * to, else their first membership, and points the Simulator panel's viewpoint at them.

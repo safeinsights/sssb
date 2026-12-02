@@ -12,8 +12,9 @@
  * caller has no way to set up, remove or renew another person's factor, and an implementation must not read one from
  * anywhere (a request body, a header). Proving it is you again is part of the contract, through the `confirm` outcome.
  *
- * The real implementation (over the provider's client), the simulated one (over the Simulator's routes) and the static
- * demo's (in memory) arrive in later slices; this module is the shape they share.
+ * Three implementations share this shape: the real one over the provider's client
+ * (`@sssb/kit/adapters/real/security-form`), the simulated one over the Simulator's routes
+ * (`@sssb/kit/adapters/fake/second-factor-client`), and the static demo's, in its world's memory.
  */
 import type { EnrolledFactor, SecondFactorState } from '../core/second-factor'
 

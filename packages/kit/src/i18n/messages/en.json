@@ -68,7 +68,6 @@
         "securityCancel": "Cancel",
         "securitySetupTitle": "Set up an authenticator app",
         "securitySetupLead": "Scan the QR code with an authenticator app, or type the secret into it. Then enter the six-digit code the app shows.",
-        "securitySetupError": "Setting up could not be started. Try again.",
         "securityQrLabel": "QR code to add this account to your authenticator app",
         "securitySecretLabel": "Secret, if you cannot scan",
         "securityCopySecret": "Copy secret",

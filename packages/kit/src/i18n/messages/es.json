@@ -68,7 +68,6 @@
         "securityCancel": "Cancelar",
         "securitySetupTitle": "Configurar una aplicación de autenticación",
         "securitySetupLead": "Escanea el código QR con una aplicación de autenticación, o escribe el secreto en ella. Luego introduce el código de seis dígitos que muestra la aplicación.",
-        "securitySetupError": "No se pudo empezar la configuración. Inténtalo de nuevo.",
         "securityQrLabel": "Código QR para añadir esta cuenta a tu aplicación de autenticación",
         "securitySecretLabel": "Secreto, si no puedes escanear",
         "securityCopySecret": "Copiar secreto",
