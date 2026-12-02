@@ -27,6 +27,15 @@ async function reset(page: Page) {
     expect(response.ok()).toBeTruthy()
 }
 
+/**
+ * Signs in as another person. The sign-in page sends a signed-in person on to the dashboard, so the picker is only there
+ * for a signed-out browser: drop the session first.
+ */
+async function asPerson(page: Page, personId: string) {
+    await page.context().clearCookies()
+    await signInAs(page, personId)
+}
+
 test.beforeEach(async ({ page }) => {
     await signInAs(page, 'person-admin')
     await reset(page)
@@ -74,7 +83,7 @@ const requestRow = (page: Page, state: string) =>
     page.locator(`[data-testid="personal-data-request-row"][data-state="${state}"]`)
 
 test('a person asks for a copy and downloads it; an operator is refused it', async ({ page }) => {
-    await signInAs(page, 'person-member')
+    await asPerson(page, 'person-member')
     await page.goto('/en/profile')
     await expect(async () => {
         await page.getByTestId('your-data-export-request').click({ timeout: 2_000 })
@@ -93,7 +102,7 @@ test('a person asks for a copy and downloads it; an operator is refused it', asy
     expect(download.headers()['location']).toBeTruthy()
 
     // An operator may ask for someone's copy, never download it: the same 404 a missing copy gets.
-    await signInAs(page, 'person-operator')
+    await asPerson(page, 'person-operator')
     const refused = await page.request.get(url, { maxRedirects: 0 })
     const missing = await page.request.get('/api/personal-data/export/00000000-0000-4000-8000-000000000000/download', {
         maxRedirects: 0,
@@ -109,19 +118,19 @@ test('an erasure is asked for, approved, paused by the team admin, resumed by an
     page,
 }) => {
     // The person asks; the app's policy has an operator approve it first.
-    await signInAs(page, 'person-member')
+    await asPerson(page, 'person-member')
     await askToBeErased(page, MARISOL)
     await expect(page.getByTestId('your-data-erase-status')).toHaveAttribute('data-state', 'requested')
 
     // The operator approves it: held for the app's days.
-    await signInAs(page, 'person-operator')
+    await asPerson(page, 'person-operator')
     await page.goto('/en/personal-data')
     await expect(requestRow(page, 'requested')).toHaveCount(1)
     await requestRow(page, 'requested').getByTestId('personal-data-approve').click()
     await expect(requestRow(page, 'held')).toHaveCount(1)
 
     // Their team's admin is told, follows the notice to its page, and pauses it.
-    await signInAs(page, 'person-admin')
+    await asPerson(page, 'person-admin')
     // Opened hydration-safe: a click on the bell before React hydrates the header is swallowed with no error.
     await expect(async () => {
         if (!(await page.getByTestId('notification-link').first().isVisible())) {
@@ -138,7 +147,7 @@ test('an erasure is asked for, approved, paused by the team admin, resumed by an
 
     // A paused erasure does not run, however long it waits; the operator resumes it.
     await advance(page, 8 * DAY_MS)
-    await signInAs(page, 'person-operator')
+    await asPerson(page, 'person-operator')
     await page.goto('/en/personal-data')
     await expect(requestRow(page, 'paused')).toHaveCount(1)
     await requestRow(page, 'paused').getByTestId('personal-data-resume').click()
@@ -151,14 +160,14 @@ test('an erasure is asked for, approved, paused by the team admin, resumed by an
 
     // Gone from the team's member list; the agreement they accepted is kept, under a pseudonym the operators find again
     // by the address the person gives.
-    await signInAs(page, 'person-admin')
+    await asPerson(page, 'person-admin')
     await page.goto('/en/org')
     await pickOrg(page, 'frontline')
     await expect(page.getByTestId(`member-${MARISOL}`)).toHaveCount(0)
     const found = await page.request.post('/api/personal-data/acceptances', { data: { email: MARISOL } })
     // Dana is a team admin, not an operator: she may not read the log.
     expect(found.status()).toBe(403)
-    await signInAs(page, 'person-operator')
+    await asPerson(page, 'person-operator')
     const hits = (await (
         await page.request.post('/api/personal-data/acceptances', { data: { email: MARISOL } })
     ).json()) as { hits: { pseudonym: string; acceptances: unknown[] }[] }
@@ -174,7 +183,7 @@ test('an erasure is asked for, approved, paused by the team admin, resumed by an
 })
 
 test('snapshots: save, erase, restore, tick, and the person is erased again', async ({ page }) => {
-    await signInAs(page, 'person-operator')
+    await asPerson(page, 'person-operator')
     const saved = await page.request.post('/api/simulator/snapshots', { data: { name: 'before-erasure' } })
     expect(saved.ok()).toBeTruthy()
 
