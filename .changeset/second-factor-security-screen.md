@@ -1,0 +1,15 @@
+---
+'@sssb/kit': minor
+---
+
+### A security screen for setting up, removing and renewing a second factor
+
+**Kind.** seam
+
+**Action.** optional
+
+**What changed.** `@sssb/kit/components/auth/security-screen` exports `SecurityScreen({ client, initial, onChanged? })`: a person sets up an authenticator app (a QR code, its secret as text, a code that proves the app has it), is shown backup codes once, and can remove the app or replace the codes, proving it is them again whenever the client asks. It is vendor-free and takes a `SecondFactorClient` (`@sssb/kit/ports/second-factor`) as a prop; the clients and the pages that mount it come in later releases. `SecondFactorClient`'s `removeAuthenticator` and `regenerateBackupCodes` always begin by asking for proof (`SecondFactorChallenge`, never `done`), and a refusal can say `too-many-attempts`. `UserMenu` takes an optional `onSecurity`, a "Security" item between Profile and Sign out. `ProfileScreen`'s Security card is now a status line and a Manage button, shown only when the app passes `onSecurity` (and optionally `secondFactor`): the placeholder card ("arrives in a later slice") is gone, so an app that passes neither sees no Security card. `qrcode.react` joins `@sssb/kit`'s dependencies, and the framework catalog gains the `auth.security*` and `auth.confirmIdentity*` keys in English and Spanish and loses `profile.securitySoon`.
+
+**To adopt.** Nothing is required. To offer the screen, mount `SecurityScreen` on a page of your own (from `@sssb/kit/components/auth/security-screen`) with a `SecondFactorClient` and the person's state (`user.secondFactor`, read as `secondFactorState` builds it), pass `onSecurity` to `UserMenu` and `ProfileScreen` to link to it, and pass `onChanged` to refresh what the page shows.
+
+**Now deletable.** A hand-rolled page that walks a person through adding an authenticator app, showing its QR code and one-time backup codes, over an identity provider's own hooks.

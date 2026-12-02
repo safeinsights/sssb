@@ -3,7 +3,7 @@ import axe from 'axe-core'
 import { NextIntlClientProvider } from 'next-intl'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { formatBackupCode, secondFactorState, type SecondFactorState } from '../../core/second-factor'
 import enFramework from '../../i18n/messages/en.json'
 import esFramework from '../../i18n/messages/es.json'
@@ -37,13 +37,16 @@ type Confirming<T> = Extract<SecondFactorOutcome<T>, { status: 'confirm' }>
 function challenge<T>(
     needs: readonly ('password' | 'code')[],
     ...answers: SecondFactorOutcome<T>[]
-): Confirming<T> & { confirm: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> } {
+): Omit<Confirming<T>, 'confirm' | 'cancel'> & {
+    confirm: Mock<(proof: SecondFactorProof) => Promise<SecondFactorOutcome<T>>>
+    cancel: Mock<() => void>
+} {
     const confirm = vi.fn<(proof: SecondFactorProof) => Promise<SecondFactorOutcome<T>>>(async () => {
         const next = answers.shift()
         if (!next) throw new Error('the stub has no more answers')
         return next
     })
-    return { status: 'confirm', needs, confirm, cancel: vi.fn() }
+    return { status: 'confirm', needs, confirm, cancel: vi.fn<() => void>() }
 }
 
 const done = <T,>(value: T): SecondFactorOutcome<T> => ({ status: 'done', value })
