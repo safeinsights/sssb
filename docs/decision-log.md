@@ -9967,3 +9967,48 @@ message, and the `From` header fallback is covered by no SPF check at all. A for
   handler sees `fromEmail` null and the claimed address apart; an authenticated stranger is declined by the membership
   check. The showcase's `webhooks/email/route.test.ts`: the route passes the `From` field and Mailgun's verdict, never
   the envelope sender.
+
+## Personal data, the surfaces: screens, routes, the Simulator and the end to end (2026-12-02, `feat/data-requests-surfaces`, safeinsights/sssb#101 S6)
+
+Slice S6, the last of the plan JP approved on 2026-12-01 (ADR-0016 decision 8). Calls made in building it:
+
+- **The screens take view models and callbacks, and hold no rule.** `core/personal-data-view.ts` is the contract
+  (`PersonalDataSelfView`, `PersonalDataOperatorRow`, ...), built on the server by `server-lib/personal-data-views.ts`
+  from the request table's rows; a callback returns a promise that rejects when the route refused, and the screen shows
+  one localized error and keeps its state. Rejected: screens that fetch (the kit's components are router-agnostic, and the
+  static demo mounts the same ones over in-memory state), and views that carry the policy for the screen to decide with.
+- **Every action a screen offers is authorized again by its route.** The operators' buttons come from the row's
+  `actions`, which is presentation; a route never trusts them. `YourDataSection` offers what the policy offers, and the
+  routes refuse what it forbids (`selfErase: 'none'` is a 403 whatever a client sends).
+- **No route takes a person from the body for a self-service call.** The person's own copy and erasure name `user.id`
+  from the session. Only the operators' `people/export` and `people/erase` take a `userId`, and they authorize on that
+  person's account, which only `manageAll` passes. Rejected: one route for self and operator with a `by` field, which
+  would make the ability check depend on what the body says.
+- **Where who may act depends on the request, the route reads it first and answers a missing request and a refusal
+  alike (404, the same body); where the session alone decides, it authorizes first.** Cancel, pause, download and the
+  held-notice page are the first kind; approve and resume (operators') the second, so their refusal (403) does not tell
+  whether an id names a request. A team admin's pause for someone outside their team is the service's `ForbiddenError`,
+  which the route turns into the same 404. Rejected: 403 for a refusal, which says the request exists.
+- **A copy goes to its subject only, and the download route takes the request's id.** It reads the request, authorizes
+  `download` with `ownerId` its subject (decided before `manageAll`), and sends a 303 to the five-minute signed link;
+  every other caller, an operator included, hears what a missing copy hears. Rejected: a download route that finds
+  "the person's copy" itself with no id, which leaves nothing for an operator's refusal to be tested against.
+- **`PreconditionFailedError` is a 409 in each app's `respond.ts`**, beside the other port errors, not caught in every
+  route: no other route throws it. `PersonalDataExportUnavailableError` is a 501 in the one route that can throw it.
+  Rejected: a wrapper in the kit around the route's body, which the authorization scan reads as a callback that may hide
+  the `authorize` call.
+- **A held notice links to a page (`NotificationBell`'s optional `hrefFor`), and the page's route answers only a person who
+  may pause that erasure**: an operator, or a team admin of a team the person is in, found from the team's own member
+  list, since the ability knows the admin manages the active team and not whether the person belongs to it.
+- **The starter's profile page holds one card.** Rejected: the kit's `ProfileScreen`, which needs a profile-saving route the
+  starter does not have, for a page whose point is the data card. The starter's page is a keeper, so it is not in the
+  "starter content still wired in" table.
+- **The Simulator's clock advance and run-due run the personal-data drain and the replay**, through the tick's own
+  `runPersonalDataWork`, so a demo shows an erasure run after its hold and a restore followed by a tick. They run with no
+  budget, as the Simulator's other drains do.
+- **The operator's list reads the tenant's open requests** (`listOpenPersonalDataRequests`, at most 100), oldest first,
+  with `actions` by state: an export has none (an operator asks for one and the drain does the rest). Rejected: a
+  paginated list, for a list that is empty almost always.
+- **The e2e proves the routes' refusals, not the signed link's.** The simulated store serves any key without a session, so
+  the spec asserts the route's 303 for the subject and its 404 for an operator, not that a stranger's fetch of the link
+  fails.
