@@ -118,6 +118,9 @@ export class ScheduledTickIncompleteError extends Error {
  */
 const COLD_WAKE_MS = 1_000
 
+/** The longest delay Node's `setTimeout` honours (2^31 - 1 ms); a longer one fires at once. */
+const MAX_TIMER_MS = 2_147_483_647
+
 /**
  * How much one tick may start (../db/drain-budget.ts, safeinsights/sssb#97). The defaults suit SSSB's deployment, a
  * server with a 30-second limit: change them only for a server whose limit differs, or to drain less per tick.
@@ -299,7 +302,11 @@ async function wakeDatabase(database: DbPort, giveUpMs: number): Promise<void> {
         const answered = await Promise.race([
             woken.then(() => true),
             new Promise<false>((resolve) => {
-                timer = setTimeout(() => resolve(false), Math.max(0, giveUpMs))
+                // No bound to give up at (a deliveries window of `Infinity`): no timer, since Node fires one whose delay
+                // is past 2^31 - 1 ms after 1 ms. A finite one past that is held to it.
+                if (Number.isFinite(giveUpMs)) {
+                    timer = setTimeout(() => resolve(false), Math.min(Math.max(0, giveUpMs), MAX_TIMER_MS))
+                }
             }),
         ])
         if (!answered) {

@@ -119,9 +119,13 @@ export async function tick({ readSecret, invoke, host, requestId, now, sleep = d
         const body = response.isBase64Encoded
             ? Buffer.from(response.body ?? '', 'base64').toString('utf8')
             : (response.body ?? '')
-        if (response.statusCode === 503 && attempt < TICK_ATTEMPTS) {
+        // A 503 is the route asking to be run again; a 500 is a route that predates that answer (one that calls
+        // `runScheduledTick` itself, whose failure reaches Next as a 500), or a fault a second attempt may not meet.
+        if ((response.statusCode === 503 || response.statusCode === 500) && attempt < TICK_ATTEMPTS) {
             const wait = retryAfterMs(response.headers)
-            console.log(`scheduled tick: the cron route answered 503, trying again in ${wait / 1000} s: ${body}`)
+            console.log(
+                `scheduled tick: the cron route answered ${response.statusCode}, trying again in ${wait / 1000} s: ${body}`,
+            )
             await sleep(wait)
             continue
         }

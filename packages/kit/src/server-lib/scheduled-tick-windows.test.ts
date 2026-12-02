@@ -82,7 +82,7 @@ async function freshTick(): Promise<void> {
 /** The server's limit (`SssbApp`'s server function), and what may follow a start of each kind inside it. */
 const SERVER_LIMIT_MS = 30_000
 const DELIVERY_TAIL_MS = 14_000 // the POST's 10 seconds, and its claim, record and audit transactions
-const START_TAIL_MS = 8_000 // a spawn's or a retry's transactions, the runner's start call, a failed retry's notification
+const START_TAIL_MS = 12_000 // a spawn's or a retry's transactions, the runner's start call, a failed retry's notification
 
 async function tickAfterWake(wakeMs: number, budget?: Record<string, number>): Promise<Record<string, number>> {
     const { runScheduledTick, ScheduledTickIncompleteError } = await import('./scheduled-tick')
@@ -109,8 +109,8 @@ describe("the tick's windows after its wake (#361)", () => {
         })
         expect(await tickAfterWake(14_000)).toEqual({
             sweep: 16_000,
-            schedules: 20_000,
-            retries: 22_000,
+            schedules: 18_000,
+            retries: 18_000,
             deliveries: 16_000,
         })
     })
@@ -143,9 +143,19 @@ describe("the tick's windows after its wake (#361)", () => {
         })
         expect(await tickAfterWake(38_000, budget)).toEqual({
             sweep: 40_000,
-            schedules: 44_000,
-            retries: 46_000,
+            schedules: 42_000,
+            retries: 42_000,
             deliveries: 40_000,
+        })
+    })
+
+    test('a deliveries window of Infinity unbounds the tick, as it unbounds the drain: the wake is not given up on', async () => {
+        const budget = { deliveriesWindowMs: Number.POSITIVE_INFINITY }
+        expect(await tickAfterWake(0, budget)).toEqual({
+            sweep: 2_000,
+            schedules: 6_000,
+            retries: 10_000,
+            deliveries: Number.POSITIVE_INFINITY,
         })
     })
 })

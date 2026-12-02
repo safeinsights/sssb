@@ -294,7 +294,7 @@ describe('runScheduledTick', () => {
         expect(firedFor(id)).toBe(0)
     })
 
-    test("gives up on a wake that does not answer by the tick's last start, 22 seconds, inside the server's 30 (#361)", async () => {
+    test("gives up on a wake that does not answer by the tick's last start, 18 seconds, inside the server's 30 (#361)", async () => {
         const { runScheduledTick } = await import('./scheduled-tick')
         const { fakeDb } = await import('../adapters/fake/db')
         state.db = { ...fakeDb, ready: () => new Promise<void>(() => undefined) }
@@ -305,8 +305,8 @@ describe('runScheduledTick', () => {
             () => (settled = 'resolved'),
             (error: unknown) => (settled = error),
         )
-        await vi.advanceTimersByTimeAsync(21_999)
-        expect(settled, 'still waiting at 21.999 s').toBeUndefined()
+        await vi.advanceTimersByTimeAsync(17_999)
+        expect(settled, 'still waiting at 17.999 s').toBeUndefined()
         await vi.advanceTimersByTimeAsync(1)
         await tick
         expect(settled).toMatchObject({ name: 'DatabaseUnavailableError', reason: 'timed-out' })
@@ -318,7 +318,7 @@ describe('runScheduledTick', () => {
             await import('./scheduled-tick')
         const id = await insertSchedule(new Date(Date.now() - 60_000))
         vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-        // 17 seconds: past the deliveries' window (16 from the tick's start), inside the others' (22 at the latest).
+        // 17 seconds: past the deliveries' window (16 from the tick's start), inside the others' (18 at the latest).
         let t = 0
         state.db = await slowFirstQuery(() => {
             t = 17_000
@@ -356,7 +356,7 @@ describe('runScheduledTick', () => {
         const id = await insertSchedule(new Date(Date.now() - 60_000))
         let t = 0
         state.db = await slowFirstQuery(() => {
-            t = 22_000
+            t = 18_000
         })
 
         const error = await runScheduledTick({ clock: () => t }).catch((caught: unknown) => caught)

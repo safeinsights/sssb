@@ -101,7 +101,7 @@ export const DELIVERIES_WINDOW_MS = 16_000
  * spawn's or a retry's start is its transactions, the runner's start call and, for a retry that fails to start, the
  * notification of its end, which eight seconds covers. So with the defaults nothing starts after 22 seconds.
  */
-export const START_LEEWAY_MS = 6_000
+export const START_LEEWAY_MS = 2_000
 
 /**
  * The share of a bounded drain's window, from the moment it starts to its deadline, in which it may list tenants: half.

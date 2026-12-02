@@ -111,6 +111,11 @@ describe('the scheduled tick', () => {
         await expect(twice.result).rejects.toThrow(/the cron route answered 503: .*tick-incomplete/)
         expect(twice.sent).toHaveLength(2)
 
+        // A 500 (a route that calls runScheduledTick itself, whose failure Next answers so) is tried again the same way.
+        const crashed = run({ answers: [{ statusCode: 500, body: '' }, done] })
+        await expect(crashed.result).resolves.toBe('{"ok":true,"spawned":1}')
+        expect(crashed.waits).toEqual([5_000])
+
         // Any other refusal is not tried again.
         const refused = run({ answers: [{ statusCode: 401, body: '{"error":"unauthorized"}' }, done] })
         await expect(refused.result).rejects.toThrow(/the cron route answered 401/)
