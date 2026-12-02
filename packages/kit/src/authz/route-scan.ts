@@ -350,7 +350,8 @@ export interface HandlerFacts {
      * `return withPortErrors(request, …)` on that parameter, whose other arguments are function literals or names,
      * where that imported wrapper opens with the idiom on its own first parameter. A handler that opens with the
      * simulated-mode 404 may instead follow it with the same idiom on the form-accepting guard
-     * (`refuseCrossSiteAcceptingForms`, `CrossSiteGuardNames.simulatedFormGuard`), and no other handler may. No
+     * (`refuseCrossSiteAcceptingForms`, `CrossSiteGuardNames.simulatedFormGuard`), with no second argument or its one
+     * option written as a literal (`isSiblingsOption`), and no other handler may. No
      * parameter of the handler or the wrapper may run code (a default). Names are matched, not modules (`gateName`).
      */
     reachesCrossSiteGuard: boolean

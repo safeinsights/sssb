@@ -435,6 +435,15 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   accepts that guard only right after the 404, so it never reaches a real build; put the route under
   `src/app/api/simulator/`, where the 404 also exempts it from `authorize(...)`. A simulated build can be hosted, which
   is why the cross-site rule stays.
+- An app that serves many hosts under one parent domain (`<name>.localhost` in dev and e2e), where a page on one posts a
+  form to another, passes that parent to the same guard: `refuseCrossSiteAcceptingForms(request, { siblingsOf:
+'localhost' })`, the parent written as a string literal there, which the check reads. A same-site post then passes
+  only as a form navigation (`Sec-Fetch-Mode: navigate`) whose `Origin` is `null` or a host exactly one label under the
+  parent, on the app's own scheme and port, and whose `Referer`, if any, is too. Every other same-site post, and every
+  cross-site one, is still a 403. The parent is a domain name, never a top-level domain (`com`), a wildcard or an IP
+  address; the guard throws on one, and the check refuses it. A post with `Origin: null` names no host, so choose a
+  parent that is the whole site, `localhost` or a registrable domain only the app serves: under a subdomain of a domain
+  other products share, any of their pages could post with `Origin: null`.
 - In a linked git worktree the app's ports are derived per checkout, so parallel sessions never adopt each other's dev
   server; `pnpm exec sssb port`, run from the app, prints its port. An app declares its port slot in its package.json,
   `"sssb": { "port": { "name": "ledger", "default": 3800 } }`, and reads its override from `LEDGER_PORT`; its scripts and

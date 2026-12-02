@@ -110,6 +110,7 @@ describe('every API route handler is authorized', () => {
             'assistant/route.ts',
             'dockets/badged/route.ts',
             'simulator/gate/route.ts',
+            'simulator/sibling-gate/route.ts',
         ]) {
             expect([...fixtureRels], rel).toContain(rel)
         }
@@ -134,6 +135,10 @@ describe('every API route handler is authorized', () => {
         const gate = fixture.find((route) => route.rel === 'simulator/gate/route.ts')?.handlers[0]?.facts
         expect(gate?.opensWithSimulated404).toBe(true)
         expect(gate?.reachesCrossSiteGuard).toBe(true)
+        // The same, taking a sibling host's same-site form navigation: the guard's option, a literal parent domain.
+        const siblings = fixture.find((route) => route.rel === 'simulator/sibling-gate/route.ts')?.handlers[0]?.facts
+        expect(siblings?.opensWithSimulated404).toBe(true)
+        expect(siblings?.reachesCrossSiteGuard).toBe(true)
     })
 
     it('each fixture read passes for the reason it stands for, not by reading nothing', () => {
