@@ -11,6 +11,7 @@ import type { SmsMessageRow } from '../components/simulator/messages-app'
 import type { FeatureFlag } from '../components/simulator/snapshots-app'
 import type { PendingAgreement } from '../core/agreements'
 import type {
+    PersonalDataAcceptanceHit,
     PersonalDataHeldNotice,
     PersonalDataOperatorRow,
     PersonalDataPauseReason,
@@ -190,6 +191,8 @@ export interface DemoPersonalData {
     /** The operators' list: the open erasures of the signed-in person's tenant. */
     operatorRows: PersonalDataOperatorRow[]
     findPerson: (email: string) => PersonalDataPersonFound | null
+    /** The acceptances kept under an erased person's pseudonym, by the address they give. */
+    findAcceptances: (email: string) => PersonalDataAcceptanceHit[]
     approve: (requestId: string) => Promise<void>
     pause: (requestId: string, reason: PersonalDataPauseReason) => Promise<void>
     resume: (requestId: string) => Promise<void>

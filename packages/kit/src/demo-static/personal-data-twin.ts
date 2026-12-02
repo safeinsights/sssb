@@ -7,6 +7,7 @@ import { defineAbilitiesFor } from '../core/abilities'
 import type { NotificationPrefRow } from '../core/notifications'
 import type { PersonalDataPolicy } from '../core/personal-data'
 import {
+    type PersonalDataAcceptanceHit,
     type PersonalDataHeldNotice,
     type PersonalDataOperatorRow,
     type PersonalDataPersonFound,
@@ -749,6 +750,26 @@ export function findPersonByEmail(
         openErase: openOf('erase'),
         openExport: false,
     }
+}
+
+/**
+ * The agreement acceptances kept under an erased person's pseudonym, found by an address they give. The server finds the
+ * pseudonym through its erasure log; the demo has no log, so the tombstone carries the address for the session.
+ */
+export function findAcceptanceHits(
+    erased: readonly DemoErasedPerson[],
+    acceptances: readonly DemoAcceptance[],
+    email: string,
+): PersonalDataAcceptanceHit[] {
+    const wanted = email.trim().toLowerCase()
+    return erased
+        .filter((e) => e.emails.includes(wanted))
+        .map((e) => ({
+            pseudonym: e.pseudonym,
+            acceptances: acceptances
+                .filter((a) => a.userId === e.pseudonym)
+                .map((a) => ({ agreementId: a.agreementId, version: a.version, acceptedAt: a.acceptedAt })),
+        }))
 }
 
 /**

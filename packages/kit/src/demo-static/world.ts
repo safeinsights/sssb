@@ -87,6 +87,7 @@ import {
     erasedPersonOf,
     erasureAuditActor,
     erasureOf,
+    findAcceptanceHits,
     findPersonByEmail,
     holdRecipients,
     isOperator,
@@ -1195,18 +1196,23 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             )
         },
         downloadExport: () => {
-            const actor = requireActor()
+            if (!pdActor) return
             const latest = pdRequestsRef.current.find(
-                (r) => r.kind === 'export' && r.subjectPersonId === actor.person.id,
+                (r) => r.kind === 'export' && r.subjectPersonId === pdActor.person.id,
             )
             if (!latest) return
-            const { archive, events } = downloadCopy(pdRequestsRef.current, {
-                actor,
-                requestId: latest.id,
-                nowMs: worldNowMs(),
-            })
-            recordPersonalDataEvents(events, worldNowMs())
-            saveCopy(archive)
+            try {
+                const { archive, events } = downloadCopy(pdRequestsRef.current, {
+                    actor: pdActor,
+                    requestId: latest.id,
+                    nowMs: worldNowMs(),
+                })
+                recordPersonalDataEvents(events, worldNowMs())
+                saveCopy(archive)
+            } catch (error) {
+                // A copy that has gone (expired) is the server's 404: nothing is saved.
+                if (!(error instanceof PersonalDataRefused)) throw error
+            }
         },
         requestErase: async (confirmEmail) => {
             const actor = requireActor()
@@ -1240,6 +1246,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             pdActor && isOperator(pdActor)
                 ? findPersonByEmail(allPeople, pdRequests, pdActor.person.tenantSlug, email)
                 : null,
+        findAcceptances: (email) =>
+            pdActor && isOperator(pdActor) ? findAcceptanceHits(erasedPeople, acceptances, email) : [],
         approve: async (requestId) => {
             applyMove(
                 approveErasure(pdRequestsRef.current, {

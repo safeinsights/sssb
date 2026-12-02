@@ -210,6 +210,28 @@ backend's source rather than observed, it says so — your first cutover run is 
 8. **Names are constrained.** Lowercase alphanumerics and hyphens, 32 characters at most; validate in
    the port so a bad name fails identically on the fake and the real adapter.
 
+## Erasure: `deleteOwner(email)`
+
+A person's erasure (`docs/recipes/personal-data.md`, ADR-0016) has to tear down what this seam provisioned for them. Add one
+operation to the port, `deleteOwner(email): Promise<'done' | 'pending'>`, and call it from the app's `erase` hook
+(`apps/<app>/src/app-config/personal-data.ts`) for each of `context.subject.emails`:
+
+```ts
+erase: async (context) => {
+    for (const email of context.subject.emails) {
+        if ((await workspace.deleteOwner(email)) === 'pending') return 'pending'
+    }
+    return 'done'
+},
+```
+
+`deleteOwner` runs the sequence of gotcha 3 and is **idempotent**, since every run of the erasure calls the hook again: it
+finds the owner by exact email (gotcha 4), lists their workspaces, posts a `delete` transition for each that is not already
+going, and answers `pending` while any is still there, or the user delete has not yet gone through. It answers `done` only
+when the owner is gone (a lookup that finds no account is `done`: a second run, or an account never made). It never
+polls to a deadline inside the hook: the erasure is resumed after a backoff, which is the wait. Name the cutover row
+`workspace-erasure` in §8's table.
+
 ## 7. Testing
 
 Write the contract as one shared function over a `WorkspacePort`, the way
