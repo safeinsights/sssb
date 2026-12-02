@@ -47,8 +47,11 @@ const EXPORT_DUE_STATES: readonly PersonalDataRequestState[] = [
     'expired',
 ]
 
-/** How one run ended, as the drain counts it. `failed`: a step threw, and the request is backed off. */
-export type PersonalDataRunCount = 'ran' | 'failed'
+/**
+ * How one run ended, as the drain counts it. `failed`: a step threw, and the request is backed off. `deferred`: the run
+ * left it due for a later tick without doing anything (an export waiting for its tenant's erasure log to be replayed).
+ */
+export type PersonalDataRunCount = 'ran' | 'failed' | 'deferred'
 
 /** What the drain did, and what it left. */
 export interface PersonalDataDrainResult extends DrainLeft {
@@ -60,6 +63,11 @@ export interface PersonalDataDrainResult extends DrainLeft {
     ran: number
     /** Requests whose run failed: each stays where it was, backed off, with its error code. */
     failed: number
+    /**
+     * Due rows the drain listed and did not start, and those whose run left them due for a later tick (`deferred`); the
+     * next tick lists them again. A lower bound, as `DrainLeft`'s.
+     */
+    deferred: number
 }
 
 /**
@@ -80,8 +88,8 @@ export async function runDuePersonalDataRequests(
         ...(kinds.includes('erase') ? [{ kind: 'erase' as const, states: DUE_STATES }] : []),
         ...(kinds.includes('export') ? [{ kind: 'export' as const, states: EXPORT_DUE_STATES }] : []),
     ]
-    const counts = { ran: 0, failed: 0 }
-    if (!beforeDeadline(limit)) return { ...counts, deferred: 0, stoppedBy: 'time' }
+    const counts = { ran: 0, failed: 0, deferred: 0 }
+    if (!beforeDeadline(limit)) return { ...counts, stoppedBy: 'time' }
     await db.ready()
     const tenants = await db.getDb().selectFrom('tenants').select('id').execute()
     const perTenant = listingLimit(limit)
@@ -143,5 +151,10 @@ export async function runDuePersonalDataRequests(
             }
         },
     )
-    return { ...counts, ...left }
+    return {
+        ran: counts.ran,
+        failed: counts.failed,
+        deferred: left.deferred + counts.deferred,
+        stoppedBy: left.stoppedBy,
+    }
 }

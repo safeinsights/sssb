@@ -872,6 +872,23 @@ describe('the export run', () => {
         })
     })
 
+    it('refuses a run whose caller leaves out the erasure log, before anything is read: no replay skipped for want of it', async () => {
+        const person = newPerson()
+        const { request } = await ask(person)
+        // A caller outside the type checker: `erasureLog` is required (null: no log is kept).
+        const forgot = { ...deps(), erasureLog: undefined } as unknown as PersonalDataDeps
+        expect(await runPersonalDataRequest(port, harbor, request.id, forgot, T0)).toMatchObject({
+            outcome: 'failed',
+            code: 'storage',
+        })
+        expect(copiesOf(request.id)).toEqual([])
+        expect(await getPersonalDataRequest(port, harbor, request.id)).toMatchObject({
+            state: 'requested',
+            lastError: 'storage',
+        })
+        expect(sent).toEqual([])
+    })
+
     it('refuses a hook file whose path could leave files/: the run fails, backed off, and nothing is stored', async () => {
         for (const path of ['../escape.txt', '/abs.txt', 'a\\b.txt', 'a/../../b.txt']) {
             const person = newPerson()

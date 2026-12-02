@@ -138,10 +138,26 @@ export interface PersonalDataRunDeps {
      * its first pass, which the replay reads after a backup restore (ADR-0016 decision 7), and which an export's run
      * replays for its tenant before it makes a copy. `erasureLog` from `@sssb/kit/adapters/index` gives it,
      * null exactly where the app declared storage `none`. Required, so no caller ends an erasure unlogged by forgetting
-     * it: `null` keeps no log, for a deployment with no storage, a test and the conformance check.
+     * it, nor has an export's copy made unreplayed: `null` keeps no log, for a deployment with no storage, a test and
+     * the conformance check.
      */
     erasureLog: ErasureLogDeps | null
+    /**
+     * The tick's verdicts on its tenants' erasure logs (`runPersonalDataTick`, ./personal-data-tick.ts, which keeps one
+     * map per tick): an export's run consults it before it replays its tenant's log, and fills it after. Absent (a
+     * route's run, any direct call), each run replays its tenant's log itself.
+     */
+    replayVerdicts?: ErasureLogVerdicts | undefined
 }
+
+/**
+ * One tick's verdicts on its tenants' erasure logs, by tenant id (safeinsights/sssb#388). `clean`: a replay of the
+ * tenant's log this tick listed it and replayed every stale entry, so the tick's other export runs there replay it no
+ * more; not clean: a listing or an entry failed, or the replay was cut short, so they make no copy there this tick and
+ * claim nothing. `told`: a run has said so (once per tenant per tick). The tick's own replay records the tenants it
+ * found clean or failing (`runErasureReplay`, ./personal-data-replay.ts).
+ */
+export type ErasureLogVerdicts = Map<string, { clean: boolean; told: boolean }>
 
 /** What a request function needs. */
 export interface PersonalDataDeps extends PersonalDataRunDeps {
@@ -731,7 +747,16 @@ export type PersonalDataRunOutcome =
      * its write missed; for an export, also a move an erasure made first), or a held erasure with no `-held` event
      * whose hold started within `PERSONAL_DATA_ANNOUNCE_GRACE_MS` (its start may still be announcing it; left due).
      */
-    | { outcome: 'skipped'; state: PersonalDataRequestState | null }
+    | {
+          outcome: 'skipped'
+          state: PersonalDataRequestState | null
+          /**
+           * `export.replay`: an export to make that waits for its tenant's erasure log to be replayed, in full and with
+           * a second of the tick left for its build: nothing of the person read, no attempt spent, still due, and
+           * `last_error` `export.replay` on its row. The tick counts it `deferred`.
+           */
+          reason?: 'export.replay'
+      }
     /**
      * A held request whose hold was never announced (no `-held` event): its missing `-requested` recorded, announced
      * now, and its hold restarted from now, so it is always counted from a notice that went out. Nothing erased.
@@ -1432,6 +1457,19 @@ const PERSONAL_DATA_EXPORT_MIN_BUDGET_MS = 1_000
 const PERSONAL_DATA_EXPORT_REPLAY_MAX_ITEMS = 20
 const PERSONAL_DATA_EXPORT_REPLAY_MS = 3_000
 
+/** What an export waiting for its tenant's erasure log to be replayed says, as its `last_error` and its run's reason. */
+const EXPORT_REPLAY_WAIT = 'export.replay'
+
+/** Says, once per tenant per tick (`replayVerdicts`), that no export is made in a tenant for now. */
+function sayNoExport(deps: PersonalDataRunDeps, tenantId: string): void {
+    const verdict = deps.replayVerdicts?.get(tenantId)
+    if (verdict?.told === true) return
+    if (verdict) verdict.told = true
+    console.warn(
+        `SSSB personal data: no export is made in tenant ${tenantId} for now: its erasure log could not be replayed in full`,
+    )
+}
+
 /** How many runs an export to make gets: the next claim blocks it (`export.timeout`). */
 const PERSONAL_DATA_EXPORT_MAX_ATTEMPTS = 5
 
@@ -1525,12 +1563,17 @@ function exportBudgetOf(deps: PersonalDataRunDeps, started: number): number {
  * to count its failure), and every later write is fenced on that claim.
  *
  * MAKING THE COPY (`requested` or `running`):
- * 0. where an erasure log is kept (`deps.erasureLog`), the tenant's stale entries replayed first
- *    (`replayTenantErasureLog`, ./personal-data-replay.ts: at most `PERSONAL_DATA_EXPORT_REPLAY_MAX_ITEMS`, in
- *    `PERSONAL_DATA_EXPORT_REPLAY_MS`), so every erasure a backup restore undid there is open again; unless that comes
- *    back clean (the log listed, every stale entry replayed, none left), the claim is released (no attempt spent, the
- *    export still due), a warning names the tenant, and nothing is read; then a claim past
- *    `PERSONAL_DATA_EXPORT_MAX_ATTEMPTS` (5) attempts → `blocked`, `last_error` `export.timeout`;
+ * 0. where an erasure log is kept (`deps.erasureLog`, which a caller may not leave out), the tenant's stale entries
+ *    replayed first (`replayTenantErasureLog`, ./personal-data-replay.ts: at most
+ *    `PERSONAL_DATA_EXPORT_REPLAY_MAX_ITEMS`, in `PERSONAL_DATA_EXPORT_REPLAY_MS`, the listing included), so every
+ *    erasure a backup restore undid there is open again; unless that comes back clean (the log listed, every stale
+ *    entry replayed, none left) with `PERSONAL_DATA_EXPORT_MIN_BUDGET_MS` still left before `exportDeadline`, the claim
+ *    is released (`attempts` back to what the claim found, the export due as it was, `last_error` `export.replay`;
+ *    outcome `skipped`, reason `export.replay`), nothing is read, and a warning names the tenant when the log was not
+ *    clean. In a tick, a tenant's verdict is kept for the tick (`replayVerdicts`): a clean one is not replayed again, and
+ *    in one that is not, an export is not even claimed (its row says `export.replay`). The build's time budget runs
+ *    from the end of the replay. Then a claim past `PERSONAL_DATA_EXPORT_MAX_ATTEMPTS` (5) attempts → `blocked`,
+ *    `last_error` `export.timeout`;
  * 1. an erasure of the person running or settling (`ERASING_STATES`; one only held leaves the person their copy, and
  *    its step 2 deletes the copy when it runs) → `cancelled` (`erasure`), nothing read; the app storing no files →
  *    `cancelled` (`no-storage`); the auth port no longer finding the person → `cancelled` (`no-account`); each records
@@ -1610,6 +1653,24 @@ async function runExportRequest(
     ) {
         // Too little of the tick left to make a copy: not claimed, so no attempt is spent, and a later tick runs it.
         return { outcome: 'skipped', state: found.state }
+    }
+    if (
+        (found.state === 'requested' || found.state === 'running') &&
+        deps.erasureLog &&
+        deps.replayVerdicts?.get(tenantId)?.clean === false
+    ) {
+        // A replay of the tenant's log this tick did not come back clean: no copy there this tick, and nothing claimed
+        // (no attempt spent). The row says why it waits, fenced on the next run it had.
+        if (found.lastError !== EXPORT_REPLAY_WAIT) {
+            await transitionPersonalDataRequest(db, tenantId, found.id, {
+                from: found.state,
+                to: found.state,
+                fields: { lastError: EXPORT_REPLAY_WAIT },
+                ifNextRunAt: found.nextRunAt === null ? null : new Date(found.nextRunAt),
+            })
+        }
+        sayNoExport(deps, tenantId)
+        return { outcome: 'skipped', state: found.state, reason: EXPORT_REPLAY_WAIT }
     }
     const lease = backoff(now, found.attempts + 1)
     const claimed = await claimPersonalDataRequest(db, tenantId, found.id, {
@@ -1727,14 +1788,20 @@ async function runExportRequest(
         await clearBlocked()
         return { outcome: 'blocked', reason }
     }
+    // The build's time runs from here, or from the end of the replay of the tenant's log: the replay's is not the build's.
+    let buildStarted = started
     const withinBudget = () => {
-        if (Date.now() - started > exportBudgetOf(deps, started)) {
+        if (Date.now() - buildStarted > exportBudgetOf(deps, buildStarted)) {
             step = 'export.timeout'
             throw new Error('SSSB personal data: the export ran past its time budget')
         }
     }
     try {
         if (deps.storage === undefined) throw new Error('SSSB personal data: `storage` is required (null: none)')
+        // As the erasure's run: a caller outside the type checker that leaves it out must not have a copy made unreplayed.
+        if (deps.erasureLog === undefined) {
+            throw new Error('SSSB personal data: `erasureLog` is required (null: no log)')
+        }
 
         if (request.state === 'cancelled' || request.state === 'expired') {
             const cleaned = await cleanup()
@@ -1755,33 +1822,48 @@ async function runExportRequest(
             return { outcome: 'expired' }
         }
 
-        if (deps.erasureLog) {
+        const known = deps.replayVerdicts?.get(tenantId)
+        if (deps.erasureLog && known?.clean !== true) {
             // Before anything of the person is read, whoever runs it (the tick, or a route after its response): every
-            // erasure a backup restore undid in the tenant open again, whether or not the tick's replay got to it.
+            // erasure a backup restore undid in the tenant open again, whether or not the tick's replay got to it. In a
+            // tick, once per tenant: a verdict this tick already holds is kept.
             step = 'export.erasure'
-            const { replayTenantErasureLog } = await import('./personal-data-replay')
-            const clean = await replayTenantErasureLog(
-                db,
-                tenantId,
-                now,
-                { erasureLog: deps.erasureLog, auth: deps.auth, inventory: deps.inventory },
-                {
-                    maxItems: PERSONAL_DATA_EXPORT_REPLAY_MAX_ITEMS,
-                    deadline: Math.min(
-                        started + PERSONAL_DATA_EXPORT_REPLAY_MS,
-                        (deps.exportDeadline ?? Number.POSITIVE_INFINITY) - PERSONAL_DATA_EXPORT_MIN_BUDGET_MS,
-                    ),
-                },
-            )
-            if (!clean) {
-                // Released as it was found: no attempt spent, and still due, for a later run to replay the rest.
-                await update(request.state, { attempts: found.attempts, nextRunAt: found.nextRunAt })
-                settled = true
-                console.warn(
-                    `SSSB personal data: no export is made in tenant ${tenantId} for now: its erasure log could not be replayed in full`,
+            let clean = false
+            let late = false
+            if (!known) {
+                const { replayTenantErasureLog } = await import('./personal-data-replay')
+                clean = await replayTenantErasureLog(
+                    db,
+                    tenantId,
+                    now,
+                    { erasureLog: deps.erasureLog, auth: deps.auth, inventory: deps.inventory },
+                    {
+                        maxItems: PERSONAL_DATA_EXPORT_REPLAY_MAX_ITEMS,
+                        deadline: Math.min(
+                            started + PERSONAL_DATA_EXPORT_REPLAY_MS,
+                            (deps.exportDeadline ?? Number.POSITIVE_INFINITY) - PERSONAL_DATA_EXPORT_MIN_BUDGET_MS,
+                        ),
+                    },
                 )
-                return skipped()
+                deps.replayVerdicts?.set(tenantId, { clean, told: false })
+                // A replay that ran long (one entry is never cut short) may have left the build too little of the tick.
+                late =
+                    deps.exportDeadline !== undefined &&
+                    deps.exportDeadline - Date.now() < PERSONAL_DATA_EXPORT_MIN_BUDGET_MS
             }
+            if (!clean || late) {
+                // Released: the attempt the claim counted given back (the claimed row's, whatever this run first read),
+                // due as it was, for a later run to replay the rest or build in time of its own; the row says why.
+                await update(request.state, {
+                    attempts: claimed.attempts - 1,
+                    nextRunAt: found.nextRunAt,
+                    lastError: EXPORT_REPLAY_WAIT,
+                })
+                settled = true
+                if (!clean) sayNoExport(deps, tenantId)
+                return { outcome: 'skipped', state: request.state, reason: EXPORT_REPLAY_WAIT }
+            }
+            buildStarted = Date.now()
         }
 
         if (claimed.attempts > PERSONAL_DATA_EXPORT_MAX_ATTEMPTS) {
@@ -1810,7 +1892,8 @@ async function runExportRequest(
         // Only the addresses the provider has verified for the person now: one they no longer hold is not theirs to read.
         const emails = [...new Set(account.emails.map((email) => email.toLowerCase()))]
         if (request.state === 'requested') {
-            const running = await update('running', { nextRunAt: lease })
+            // Building now: a wait for the replay (`export.replay`), or an earlier step's failure, is over.
+            const running = await update('running', { nextRunAt: lease, lastError: null })
             if (!running) return skipped()
         }
 

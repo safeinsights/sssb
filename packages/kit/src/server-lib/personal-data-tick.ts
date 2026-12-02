@@ -1,7 +1,7 @@
 import type { DrainBudget } from '../db/drain-budget'
 import { type PersonalDataDrainResult, runDuePersonalDataRequests } from '../db/personal-data-drain'
 import type { DbPort } from '../ports/db'
-import { type PersonalDataRunDeps, runPersonalDataRequest } from './personal-data'
+import { type ErasureLogVerdicts, type PersonalDataRunDeps, runPersonalDataRequest } from './personal-data'
 import { type ErasureReplayResult, runErasureReplay } from './personal-data-replay'
 
 /** What the scheduled tick's personal-data work did, and left, half by half. */
@@ -10,7 +10,7 @@ export interface PersonalDataTickResult {
     erasures: PersonalDataDrainResult
     /** The replay after a backup restore; null where no erasure log is kept (storage `none`). */
     erasureReplay: ErasureReplayResult | null
-    /** The export half of the drain. */
+    /** The export half of the drain; an export waiting for its tenant's log to be replayed counts as `deferred`. */
     exports: PersonalDataDrainResult
 }
 
@@ -32,6 +32,12 @@ export interface PersonalDataTickResult {
  * back clean, so a restore never has a copy rebuilt, stored and offered for an erased person. A `done` export whose
  * person the replay has just reopened an erasure for is expired in the same half. Erasures come before the replay so
  * that the replay's listing, which grows with every erasure ever made, never takes their window.
+ *
+ * ONE VERDICT PER TENANT PER TICK. The tick keeps each tenant's verdict on its log (`ErasureLogVerdicts`, the runs'
+ * `replayVerdicts`): the replay records the tenants it found clean or failing, and the first export run in a tenant it
+ * did not finish records its own. A clean tenant's log is not listed again in the tick; in one that is not clean, the
+ * tick's other exports are not claimed (their rows say `export.replay`), one warning says so, and each counts as
+ * `deferred`, as does an export whose run released it.
  */
 export async function runPersonalDataTick(
     db: DbPort,
@@ -39,9 +45,18 @@ export async function runPersonalDataTick(
     deps: PersonalDataRunDeps,
     budgets: { erasures?: DrainBudget; replay?: DrainBudget; exports?: DrainBudget } = {},
 ): Promise<PersonalDataTickResult> {
+    const verdicts: ErasureLogVerdicts = new Map()
+    // `deps` with the tick's verdicts, and not a spread of it: the scheduled tick reads the registry's ports through
+    // getters, only when a run first needs them, and a spread would read them all now.
+    const runDeps = Object.create(deps, {
+        replayVerdicts: { value: verdicts, enumerable: true },
+    }) as PersonalDataRunDeps
     const run = async (tenantId: string, requestId: string) => {
-        const outcome = await runPersonalDataRequest(db, tenantId, requestId, deps, now)
-        return outcome.outcome === 'failed' ? ('failed' as const) : ('ran' as const)
+        const outcome = await runPersonalDataRequest(db, tenantId, requestId, runDeps, now)
+        if (outcome.outcome === 'failed') return 'failed' as const
+        return outcome.outcome === 'skipped' && outcome.reason === 'export.replay'
+            ? ('deferred' as const)
+            : ('ran' as const)
     }
     const erasures = await runDuePersonalDataRequests(db, now, run, budgets.erasures, ['erase'])
     let erasureReplay: ErasureReplayResult | null = null
@@ -51,6 +66,7 @@ export async function runPersonalDataTick(
             now,
             { erasureLog: deps.erasureLog, auth: deps.auth, inventory: deps.inventory },
             budgets.replay,
+            verdicts,
         )
     }
     // Only now, with every erasure a restore undid that the replay reached reopened: the run cancels an export whose
