@@ -10483,3 +10483,163 @@ is stated below as built, its call marked "(fix round N)".
   lists them as `none`, the starter hides them). #405 (P2, `needs-decision`): the erasure log's key for a CodeBuild job
   runner, which the deployment check now refuses. #406 (P3): the shapes the key's deployment check still passes. Each
   needs a decision or a measurement this slice does not have.
+
+## The scheduled tick wakes the database first, and asks to be run again when it cannot finish (2026-12-01, `fix/tick-wakes-database-first`)
+
+safeinsights/sssb#361: on a Data API cluster that pauses, the bounded tick counted its drain windows from its start, and
+its first database call waited 12 to 14 seconds for the resume, past the schedules' 6. It spawned nothing, and the
+route still answered 200. Reported by an adopter's review of 0.10.1.
+
+- **The wake is the tick's first call, and the sweep's, the schedules' and the retries' windows count from its answer.**
+  `runScheduledTick` sends one small read (a row of `tenants`, its `limit` inline so the Data API driver infers no
+  parameter types for it) through the transport (the Data API driver's resume wait included) before any
+  drain, and reads "now" for what is due after it. Each window keeps its length, closes no earlier than it would from
+  the tick's start (so a tick on a database that is up is the tick it was), and no later than `START_LEEWAY_MS` (2 s)
+  after the deliveries' window. The deliveries' window still counts from the request's start: what follows a delivery's
+  start (its POST's 10 seconds and about four of transactions) is the longest tail, and it must end inside 30 seconds
+  whatever the wake took. A sweep, a spawn or a retry is given 12 seconds after its start, which is why the last start
+  is 18. With a 14-second wake: sweep to 16, schedules and retries to 18, deliveries to 16.
+    - The first draft gave them 8 seconds (a leeway of 6, last start 22). The review found that too thin on exactly the
+      ticks it serves: a paused database usually means a new server too (the tick's clock starts after Next has loaded
+      the route), the Data API driver holds a transaction's start through a throttle for up to its resume budget, and an
+      in-process job runs inside its spawn.
+    - Rejected: **scaling the whole 16-second plan into what is left after the wake.** A 14-second wake would leave the
+      schedules half a second, one tenant's listing on the Data API, so the fix would pass a test on a fake clock and
+      fail live.
+    - Rejected: **every window shifted and clamped at 16**, the old last start for everything. The same squeeze, for a
+      tail only deliveries have.
+    - Rejected: **skipping a cold tick outright and answering 503**, so the retry runs on a warm cluster. The issue asks
+      that the 14-second tick spawn its schedule, and a scheduler that never retries would then never run one.
+- **The wake is given up on at the last start** (18 s), as `DatabaseUnavailableError('timed-out')`, so a resume budget
+  set above the default cannot run the tick past the server's limit. Any other failure of the wake is
+  `DatabaseUnavailableError('unavailable')` (the `pg` transport's connection errors are not port errors): a one-row read
+  that fails says only that the database cannot be used now.
+- **A tick that ran but cannot say it did its work throws `ScheduledTickIncompleteError` after the drains**, carrying
+  their counts: a drain that stopped on its window having started nothing, after a wake of a second or more
+  (`COLD_WAKE_MS`, when the resume wait's first probe goes out), or a jobs port's sweep that threw. Under a second, a
+  drain left without time is the bound working, as before, and the next tick takes its rows. At a second or more, the
+  next tick is likely to find the database asleep again and lose the same window, so starved deliveries would never go
+  out on a cluster that pauses between ticks.
+    - Rejected: **503 whenever a cold tick left work for want of time.** A drain that started some of its rows has made
+      progress; asking for a rerun then would fail the tick function on every cold tick with a backlog.
+- **A caught sweep failure is now a 503 too.** SSSB's runners catch their own failures per tenant and log them, so this
+  reaches only a jobs port that throws, an app's own; before, it was a `console.warn` in a 200 that no one reads, and
+  lost jobs stayed `running`. The drains still run first, as before.
+- **Left for later, filed as safeinsights/sssb#394:** a drain whose every started item failed on a
+  `DatabaseUnavailableError` still answers 200 (each drain counts it as an item's failure, and backs a schedule off),
+  and SSSB's own sweeps catch their database errors and return 0, so the tick cannot tell a sweep that ran from one
+  that could not.
+- **The answer is the kit's, the route is one line.** `scheduledTickResponse` (same module) answers 200
+  `{ ok: true, …result }`, or 503 with `Retry-After: 5` and `{ ok: false, error: 'database-unavailable', reason }` or
+  `{ ok: false, error: 'tick-incomplete', starved, sweepFailed, …result }`. Both apps' routes are
+  `withWebhookSecret(() => scheduledTickResponse())`. `runScheduledTick` throws rather than returning a failure, so an
+  app whose route still spreads its result answers 500, never a 200 for a tick that did not run.
+    - Rejected: **fields on the result for the route to read** (`ok: false` in a 200). An unchanged route would spread
+      them into a 200, the silence the issue is about.
+- **`SssbApp`'s tick function tries a 503 once more, after its `Retry-After`** (bounded to 1-10 seconds), and its
+  timeout goes from one minute to two to fit two server invocations and the wait. A 500 is tried again the same way:
+  it is what a route that still calls `runScheduledTick` itself answers for the same ticks, and a server crash is a
+  `FunctionError`, not a 500, so it still is not. Lambda's own retries stay off (`retryAttempts: 0`, the earlier
+  decision), so a 401 or a server crash is still one failed invocation and one alarm; only the route's request to be run
+  again (or an older route's 500) is honoured, within the same run, while the database the first attempt woke is
+  awake.
+    - Rejected: **turning Lambda's asynchronous retries back on.** They retry every failure, a 401 included, a minute
+      and three minutes later, and each failed attempt counts on the Errors alarm even when the retry succeeds.
+- **The result gains `wakeMs`**, the wake's duration on the tick's clock. The starter's route test matches the body
+  with `toMatchObject`, so it is unaffected; an app whose test pins the whole body (as the showcase's does) adds it.
+- **Not verified live** (no AWS calls): a tick against a paused cluster. The Data API runbook's "A paused cluster" and
+  the `scheduled-tick` cutover row say what to record.
+
+## `emailVerified` on the user, not on the member list (2026-12-02, `feat/auth-email-verified`)
+
+safeinsights/sssb#367. An app that grants by email address (an admin pre-authorizes an address to receive a role at
+sign-in) could not tell whether the address was confirmed: `AuthUser` carried `email` and nothing else.
+
+- **A required `emailVerified: boolean` on `AuthUser` and `ProviderIdentity`.** Rejected: optional (`emailVerified?`),
+  which would make the safe reading depend on every caller writing `=== true`, and would let a stand-in that forgets it
+  type-check. Required makes every builder of an `AuthUser` say. The cost is a seam break (a test double with no field
+  fails to compile), which the changeset files as a `minor`, Action `required`, and which is cheap to fix.
+- **The Clerk adapter reads the PRIMARY address only, and only the status `verified`.** The issue left open whether a
+  verified secondary address counts. It does not: `email` is the primary address, and a grant by address is a grant to
+  that address, so a verified second address of an account whose primary one is unconfirmed would say "verified" about an
+  address nothing was checked on. Every other reading is `false` (`unverified`, `expired`, `failed`, `transferable`, a
+  status Clerk adds later, a different case, no verification object, no primary address): a closed set of one.
+- **A fixed org source treats an unverified address no differently.** The issue asked. `emailVerified` is the
+  provider's word about an address, not a fact about org placement: the fixed source places everyone in the home org
+  and reads no role from the provider, and a grant by address is the app's, made on its own data. The fixed source's
+  `getCurrentUser` and `getMember` pass the provider's value through. Rejected: refusing or demoting an unverified
+  person there, which would be SSSB deciding policy the app owns.
+- **`getMember` carries it; `listMembers` does not.** `MemberStanding` already comes from a call that reads the user
+  (`users.getUser`), so the field costs nothing there, and a grant for a person who arrived by credential (an inbound
+  email, a token) is decided from exactly that read. It is optional in the type, as `name` and `email` are, so a
+  stand-in written before it type-checks, and absent reads as `false`. `Membership` (the member list) does not get
+  it: Clerk's organization membership (`OrganizationMembershipPublicUserData`, `@clerk/backend` 3.33.1) holds a person's
+  `identifier`, names, image and `user_id` and no verification status, so carrying it would be
+  one `getUser` per member (an N+1 on a call that already pages), and an invited row is an address with no account at
+  all, which no provider has verified. Rejected: the N+1; and a `Membership.emailVerified` that was `false` for invited
+  rows and unknown for the rest, which says nothing true. The guide says to decide a grant from the person's session or
+  standing, never a member list.
+- **Seeded people are verified by default, and can be seeded unverified.** `SeedPerson.emailVerified?: boolean`, read as
+  `true` when left out, so no seed or world changes (`packages/seed`, the starter's seed and the fixture's are
+  untouched), and `false` is one line in a seed for an app that wants to exercise the refusing path. The fake's
+  `acceptInvite` makes a verified person: the invitation was sent to that address, and the fake has no sign-up that
+  could leave it unconfirmed. Rejected:
+  `emailVerified` required on `SeedPerson`, which would touch every seed an adopter has for a flag nearly all leave
+  true; and a Simulator control to flip it, which is a UI for a seed-time fact.
+- **The static demo changes nothing.** It builds no `AuthUser` (its world signs a `SeedPerson` in directly), so the
+  field has nothing to report there; a seed's `emailVerified` is read by the fake adapter only.
+- **Proofs**, each measured by weakening the rule and watching the named test turn red.
+  `packages/kit/src/adapters/real/auth-email-verified.test.ts`, for each of the four reads that carry it: `verified`
+  alone is true, and each of ten other readings (a status of `unverified`, `expired`, `failed`, `transferable`, one not
+  yet known and one differently cased; a null status; a verification with no status; a null verification; none) is
+  false, as is an account with no primary address, and a verified secondary address does not lift an unverified
+  primary one.
+  `adapters/fake/auth.test.ts`: a seeded person is verified, a seed that says `false` is not on the user, the standing
+  and the identity source, and an accepted invitation is. `adapters/configured-auth.test.ts`: a fixed org source passes the
+  provider's value on, unverified included, to `getCurrentUser` and `getMember`, and a single tenancy over the
+  provider's organizations to `getCurrentUser`.
+
+## Merging main (v0.13.0) into `int-data-requests` (2026-12-02, `chore/data-requests-merge-main-0.13`)
+
+- **The personal-data work runs after main's wake, and keeps its windows from the request's start.** Main's tick
+  (safeinsights/sssb#361) wakes the database before any drain and counts the sweep's, the schedules' and the retries'
+  windows from the wake, capped at `START_LEEWAY_MS` after the deliveries' window; the deliveries' window still counts
+  from the request's start. The personal-data drain's three parts (erasures until 18 seconds, the replay until 20,
+  exports until 21) keep counting from the request's start, as the deliveries do, because what follows their last
+  start is bounded from the start too: an erasure's run starts no step after `PERSONAL_DATA_ERASE_DEADLINE_MS` (19) and
+  an export's copy ends by `PERSONAL_DATA_EXPORT_DEADLINE_MS` (27), and that has to fit in the server's 30 seconds
+  however long the wake took. After a 14-second resume they have 4, 6 and 7 seconds left. Their budgets are checked
+  with the others before the wake, so a malformed one wakes nothing. Rejected: counting them from the wake as well,
+  which would let an export's run start at 35 seconds on a 14-second resume, past the server's limit.
+- **On a 503, the personal-data work runs only where the database answered.** A wake that fails or times out throws
+  `DatabaseUnavailableError` before any drain, the personal-data work included, so it never runs against a database
+  that is not up. A drain before it that meets the database unavailable throws the same, and the personal-data work
+  does not run. A tick that ran and is incomplete (`ScheduledTickIncompleteError`) has run the personal-data work
+  before it says so, and its 503 body carries the personal-data results with the rest; the retry runs them again,
+  safely, since every claim is fenced and every step idempotent.
+- **The personal-data work is not among the drains a cold tick reports as starved.** Main's tick answers 503
+  (`tick-incomplete`) after a wake of `COLD_WAKE_MS` or more when the sweep, the schedules, the retries or the
+  deliveries stopped on their window having started nothing; `TickDrain` keeps main's four. The personal-data windows
+  count from the request's start and, with the defaults, close no earlier than the wake is given up on (18 seconds), so
+  a wake that answered leaves them open, and what closes them is the drains before them, the deliveries' 10-second POSTs
+  above all. What a tick leaves, a later one runs. Rejected: naming `personal-data` in `starved` when its erasures, its
+  replay or its exports stopped on their window having started nothing, as first built in this merge. Its review
+  showed it could not tell a wake from a delivery: a 1.5-second wake followed by one delivery that ran to 26 seconds
+  answered 503 naming `personal-data` on an app with nothing personal due (the same tick after a 50 ms wake answered
+  200), and every such cold tick would cost a second invocation of the server. Counting only a wake that itself closed
+  a window was rejected too: with the defaults the wake is given up on no later than the erasures' window closes (both at 18 seconds), so it would never fire. Tests: a 5-second wake past a 4-second erasure window returns 200 with the personal-data results and
+  leaves the erasure for a later tick (red with the rule in); main's "a wake that ends past every window" names its
+  four drains. Three of the branch's window tests had a clock that jumped 5 seconds at its second reading, which is
+  now the wake: their wake now answers at once. Main's windows test (`scheduled-tick-windows.test.ts`) records the
+  personal-data work's three deadlines too, and finds them at 18, 20 and 21 seconds from the start after every wake it
+  tries.
+- **`tickPersonalDataDeps` reads the erasure log from the registry only when a run needs it**, as it already did the
+  other ports and as its doc said: main's windows test mocks the registry without `erasureLog`, and the eager read
+  threw there.
+- **`emailVerified` in this branch's tests.** Main makes `AuthUser.emailVerified` required (safeinsights/sssb#391). The
+  personal-data route tests of the starter and the showcase built an `AuthUser` without it, and now say `true`. The
+  typecheck finds no other `AuthUser` built without it. `findAccount` and the other personal-data methods are
+  unchanged and do not read `emailVerified`: an erasure finds an account by its address whether or not the provider
+  has verified it.
+- The cutover row `scheduled-tick` is main's, and the branch's `personal-data-export-size` row is kept beside it. The
+  showcase's cron route test expects both the personal-data results and `wakeMs`.

@@ -2,6 +2,7 @@ import { worldNow } from '../adapters/fake/clock'
 import { publicOrigin } from '../adapters/edge-headers'
 import { auth, db, erasureLog, isSimulated, jobs, personalDataExportMaxBytes, storageInUse } from '../adapters/index'
 import {
+    beforeDeadline,
     DEFAULT_DRAIN_MAX_ITEMS,
     DELIVERIES_WINDOW_MS,
     ERASURE_REPLAY_WINDOW_MS,
@@ -11,6 +12,7 @@ import {
     PERSONAL_DATA_WINDOW_MS,
     RETRIES_WINDOW_MS,
     SCHEDULES_WINDOW_MS,
+    START_LEEWAY_MS,
     SWEEP_WINDOW_MS,
     resolveDrainBudget,
 } from '../db/drain-budget'
@@ -18,6 +20,8 @@ import { runDueRetries } from '../db/jobs'
 import type { PersonalDataDrainResult } from '../db/personal-data-drain'
 import { runDueSchedules } from '../db/schedules'
 import { runDueDeliveries } from '../db/webhooks'
+import type { DbPort } from '../ports/db'
+import { DatabaseUnavailableError } from '../ports/errors'
 import type { PersonalDataRunDeps } from './personal-data'
 import type { ErasureReplayResult } from './personal-data-replay'
 import { runPersonalDataTick } from './personal-data-tick'
@@ -25,9 +29,9 @@ import { dispatchWebhook } from './webhook-dispatch'
 
 /**
  * The scheduled-work tick: drains every due `job_schedules` row (spawning its job) and every due outbound
- * webhook delivery, and says how many of each. It is the whole body of an app's `/api/webhooks/cron` route, so
- * that route is a three-line wrapper (`withWebhookSecret(async () => Response.json({ ok: true, ...(await
- * runScheduledTick()) }))`) and an app that takes SSSB as a package gets the same behaviour as a fork.
+ * webhook delivery, and says how many of each. It is the whole body of an app's `/api/webhooks/cron` route, through
+ * `scheduledTickResponse` (below), so that route is one line (`withWebhookSecret(() => scheduledTickResponse())`) and
+ * every app gets the same behaviour.
  *
  * Real world: an EventBridge rule POSTs that route on a fixed cadence with the shared secret in `x-sssb-webhook-secret`
  * (cutover row `scheduled-tick`; @sssb/cdk's `SssbApp` does it with `scheduledTick`). Nothing else ticks the scheduler: in `pnpm dev` an app with no Simulator has no
@@ -54,7 +58,20 @@ import { dispatchWebhook } from './webhook-dispatch'
  * A tick is BOUNDED (safeinsights/sssb#97): each drain starts at most a set number of rows and none after its window,
  * taking each tenant's due rows in turn so one tenant's backlog or slow endpoint cannot starve the rest
  * (../db/drain-budget.ts). What a tick leaves stays due and the next tick takes it; the result says how much was left
- * (`deferred`) and why (`stoppedBy`), for schedules, for job retries and for deliveries.
+ * (`deferred`) and why (`stoppedBy`), for schedules, for job retries, for deliveries and for each part of the
+ * personal-data work.
+ *
+ * A tick WAKES THE DATABASE FIRST (safeinsights/sssb#361): one small read, through whatever wait the transport makes
+ * for a paused database (the RDS Data API driver's resume wait, `DATABASE_RESUME_BUDGET_MS`, 18 seconds by default), and
+ * the windows count from when it answers, so a cluster that takes 14 seconds to resume costs the drains none of theirs.
+ * Each window keeps its length after the wake, but no sweep, spawn or retry starts later than `START_LEEWAY_MS` after
+ * the deliveries' window, and the deliveries' window still counts from the request's start, since what follows its last
+ * delivery (the POST's 10 seconds) fills the rest of the server's 30. The personal-data work's windows count from the
+ * request's start too, for the same reason, and it runs only after the wake answered. On a database that answers at
+ * once the tick is the one it was before. A wake that fails, or does not answer before the last start, throws `DatabaseUnavailableError`
+ * before anything runs, and a tick that ran but cannot say it did its work (a drain the wake left no time to start
+ * anything, or a sweep that threw) throws `ScheduledTickIncompleteError` after it, so the scheduler is told and tries
+ * again: `scheduledTickResponse` answers both with a 503.
  */
 export interface ScheduledTickResult {
     /** Jobs spawned from due schedules. */
@@ -86,7 +103,57 @@ export interface ScheduledTickResult {
     erasureReplay: ErasureReplayResult | null
     /** What the personal-data drain's export half, after the replay, did, and left (safeinsights/sssb#388). */
     personalDataExports: PersonalDataDrainResult
+    /**
+     * How long the tick's first database call, the wake, took, in milliseconds on the tick's clock: a few on a database
+     * that is up, the resume on one that was paused (safeinsights/sssb#361).
+     */
+    wakeMs: number
 }
+
+/** The parts of a tick, in the order it runs them. */
+export type TickDrain = 'sweep' | 'schedules' | 'retries' | 'deliveries'
+
+/**
+ * A tick that ran, and must not be reported as done (safeinsights/sssb#361): the wake took long enough
+ * (`COLD_WAKE_MS` or more) that some drain started nothing because its window had closed (`starved`), or the jobs port's
+ * sweep threw (`sweepFailed`). What it did is in `result`. Running the tick again is safe (each drain re-checks what it
+ * claims, so two ticks never run one row twice), and the database the wake woke is up for the next one, so the
+ * scheduler should try again: `scheduledTickResponse` answers it with a 503 and `Retry-After: retryAfterSeconds`.
+ */
+export class ScheduledTickIncompleteError extends Error {
+    readonly retryAfterSeconds = 5
+    readonly result: ScheduledTickResult
+    /** The drains the wake left no time to start anything, in the order the tick runs them. */
+    readonly starved: readonly TickDrain[]
+    /** The jobs port's sweep threw (its error was logged); the drains ran after it. */
+    readonly sweepFailed: boolean
+
+    constructor(result: ScheduledTickResult, shortfall: { starved: readonly TickDrain[]; sweepFailed: boolean }) {
+        const said = [
+            ...(shortfall.starved.length > 0
+                ? [`the ${result.wakeMs} ms wake left no time to start: ${shortfall.starved.join(', ')}`]
+                : []),
+            ...(shortfall.sweepFailed ? ["the jobs port's sweep failed"] : []),
+        ]
+        super(`SSSB tick: incomplete (${said.join('; ')})`)
+        this.name = 'ScheduledTickIncompleteError'
+        this.result = result
+        this.starved = shortfall.starved
+        this.sweepFailed = shortfall.sweepFailed
+    }
+}
+
+/**
+ * How long a wake takes before the tick counts the database as having been asleep: a second, when the RDS Data API
+ * driver's resume wait sends its first probe (a database that is up answers a one-row read in milliseconds, a pool's
+ * first connection in a few hundred). Below it, a drain that started nothing for want of time is the bound working as on
+ * any tick, and the next tick takes its rows; at or above it, the next tick is likely to find the database asleep again
+ * and lose the same window, so the tick answers 503 instead, and is tried again while the database is still up.
+ */
+const COLD_WAKE_MS = 1_000
+
+/** The longest delay Node's `setTimeout` honours (2^31 - 1 ms); a longer one fires at once. */
+const MAX_TIMER_MS = 2_147_483_647
 
 /**
  * How much one tick may start (../db/drain-budget.ts, safeinsights/sssb#97). The defaults suit SSSB's deployment, a
@@ -95,7 +162,9 @@ export interface ScheduledTickResult {
 export interface TickBudget {
     /** The most lost jobs one tick's sweep fails (safeinsights/sssb#252); optional, so a full budget written before it still is one. */
     maxSweep?: number
-    /** Milliseconds from the tick's start after which the sweep judges no more jobs; optional, as `maxSweep`. */
+    /**
+     * Milliseconds from the wake's end (below) after which the sweep judges no more jobs; optional, as `maxSweep`.
+     */
     sweepWindowMs?: number
     /** The most due schedules one tick spawns. */
     maxSchedules: number
@@ -103,11 +172,20 @@ export interface TickBudget {
     maxRetries: number
     /** The most due webhook deliveries one tick attempts. */
     maxDeliveries: number
-    /** Milliseconds from the tick's start after which no schedule is spawned. */
+    /**
+     * Milliseconds from the wake's end after which no schedule is spawned. The sweep's, the schedules' and the retries'
+     * windows count from when the tick's first database call answered, never closing earlier than they would from the
+     * tick's start and never later than `START_LEEWAY_MS` after the deliveries' window.
+     */
     schedulesWindowMs: number
-    /** Milliseconds from the tick's start after which no job retry is started. */
+    /** Milliseconds from the wake's end after which no job retry is started (as `schedulesWindowMs`). */
     retriesWindowMs: number
-    /** Milliseconds from the tick's start after which no delivery is attempted. */
+    /**
+     * Milliseconds from the tick's start, the request's, after which no delivery is attempted: what follows the last
+     * delivery (its POST's 10 seconds) has to fit in the server's limit however long the wake took. A server whose limit
+     * differs sets this to its limit less 14 seconds, and the latest start of the sweep, the schedules and the retries
+     * (`START_LEEWAY_MS` after it) moves with it.
+     */
     deliveriesWindowMs: number
     /** The most due personal-data erasures one tick runs (safeinsights/sssb#101); optional, as `maxSweep`. */
     maxPersonalData?: number
@@ -140,23 +218,32 @@ const DEFAULT_TICK_BUDGET: Required<TickBudget> = {
     erasureReplayWindowMs: ERASURE_REPLAY_WINDOW_MS,
 }
 
+/** The options `runScheduledTick` and `scheduledTickResponse` take. */
+export interface ScheduledTickOptions {
+    /** The bounds, field by field; a field left out or given as `undefined` is its default. */
+    budget?: { [K in keyof TickBudget]?: TickBudget[K] | undefined }
+    /** The wall clock the wake and the windows are read against: `Date.now` unless a test passes its own. */
+    clock?: () => number
+    /** The draws that shuffle the tenants and their rows: `Math.random` unless a test passes its own. */
+    random?: () => number
+}
+
 /**
- * Runs one tick: the jobs port's sweep, then the due schedules, then the due job retries, then the due deliveries, then
- * the due personal-data erasures, the replay after a backup restore and the due exports, each drain bounded by
- * `options.budget` (the defaults, for any value left out) and fair across tenants. `options.clock` is the wall clock
- * the windows are read against, `Date.now` unless a test passes its own; it never sets "now" for what is due. `options.random`
- * is the draws that shuffle the tenants and their rows, `Math.random` unless a test passes its own.
+ * Runs one tick: the wake, then the jobs port's sweep, then the due schedules, then the due job retries, then the due
+ * deliveries, then the due personal-data erasures, the replay after a backup restore and the due exports, each drain
+ * bounded by `options.budget` (the defaults, for any value left out) and fair across tenants.
+ * `options.clock` is the wall clock the wake and the windows are read against, `Date.now` unless a test passes its own;
+ * it never sets "now" for what is due. `options.random` is the draws that shuffle the tenants and their rows,
+ * `Math.random` unless a test passes its own.
+ *
+ * Throws `DatabaseUnavailableError` when the wake fails or does not answer before the tick's last start, having run
+ * nothing, and `ScheduledTickIncompleteError` when the tick ran and cannot say it did its work (the error's doc). A
+ * budget that is not a usable bound throws a RangeError before the database is touched.
  */
-export async function runScheduledTick(
-    options: {
-        budget?: { [K in keyof TickBudget]?: TickBudget[K] | undefined }
-        clock?: () => number
-        random?: () => number
-    } = {},
-): Promise<ScheduledTickResult> {
+export async function runScheduledTick(options: ScheduledTickOptions = {}): Promise<ScheduledTickResult> {
     // The wall clock at the start, which the server's time limit counts from whatever `clock` a test passes: an export's
     // run may be making its copy until `PERSONAL_DATA_EXPORT_DEADLINE_MS` after it, and an erasure's run starts no step
-    // after `PERSONAL_DATA_ERASE_DEADLINE_MS`.
+    // after `PERSONAL_DATA_ERASE_DEADLINE_MS`, however long the wake took.
     const wallStart = Date.now()
     const clock = options.clock ?? Date.now
     const startedAt = clock()
@@ -179,61 +266,88 @@ export async function runScheduledTick(
         maxErasureReplay: given.maxErasureReplay ?? DEFAULT_TICK_BUDGET.maxErasureReplay,
         erasureReplayWindowMs: given.erasureReplayWindowMs ?? DEFAULT_TICK_BUDGET.erasureReplayWindowMs,
     }
+    const random = options.random && { random: options.random }
+    // Every bound is checked before the database is touched, so a malformed one (NaN, 0) throws rather than unbounding a
+    // drain or stopping it for good, and wakes nothing.
+    for (const [maxItems, windowMs] of [
+        [budget.maxSweep, budget.sweepWindowMs],
+        [budget.maxSchedules, budget.schedulesWindowMs],
+        [budget.maxRetries, budget.retriesWindowMs],
+        [budget.maxDeliveries, budget.deliveriesWindowMs],
+        [budget.maxPersonalData, budget.personalDataWindowMs],
+        [budget.maxErasureReplay, budget.erasureReplayWindowMs],
+        [budget.maxPersonalDataExports, budget.personalDataExportsWindowMs],
+    ] as const) {
+        resolveDrainBudget({ maxItems, deadline: startedAt + windowMs })
+    }
+
+    // No sweep, spawn or retry starts after this (the deliveries' own window ends earlier): what follows the last start
+    // still fits in the server's limit. The wake is given up on there too, since nothing could run after it.
+    const lastStart = startedAt + budget.deliveriesWindowMs + START_LEEWAY_MS
+    await wakeDatabase(db, lastStart - startedAt)
+    const woke = clock()
+    const wakeMs = woke - startedAt
+    // A window counts from the wake's end, but closes no earlier than it would from the tick's start (so a tick on a
+    // database that is up is the tick it always was) and no later than the last start.
+    const fromWake = (windowMs: number): number => Math.max(startedAt + windowMs, Math.min(woke + windowMs, lastStart))
+
+    // "Now", for what is due, is read once the database is up: a 14-second resume does not leave the schedules that fell
+    // due in it for the next tick.
     const now = isSimulated ? worldNow() : new Date()
     // A runner that can lose a job (JOBS_RUNNER=in-process mid-run, or codebuild, whose build can end unreported) fails
     // the lost ones first, inside a window of its own; its count is not reported here, the failed jobs' errors say it.
-    // Checked as the drains' budgets are, and before the sweep's try, so a malformed one (NaN, 0) throws rather than
-    // unbounding the sweep or stopping it for good.
     const sweepBudget = resolveDrainBudget({
         maxItems: budget.maxSweep,
-        deadline: startedAt + budget.sweepWindowMs,
+        deadline: fromWake(budget.sweepWindowMs),
         clock,
-        ...(options.random && { random: options.random }),
+        ...random,
     })
-    try {
-        await jobs.sweep?.(now, sweepBudget)
-    } catch (error) {
-        // A sweep that fails must not stop the schedules and deliveries behind it.
-        console.warn(
-            `SSSB tick: the jobs port's sweep failed: ${error instanceof Error ? error.message : String(error)}`,
-        )
+    let sweepFailed = false
+    const sweepRan = beforeDeadline(sweepBudget)
+    if (sweepRan) {
+        try {
+            await jobs.sweep?.(now, sweepBudget)
+        } catch (error) {
+            // A sweep that fails must not stop the schedules and deliveries behind it; the tick reports it when they are done.
+            sweepFailed = true
+            console.warn(
+                `SSSB tick: the jobs port's sweep failed: ${error instanceof Error ? error.message : String(error)}`,
+            )
+        }
     }
-    // Every window runs from the tick's start, so the sweep and the drains before count against a later drain's window
-    // too, and each keeps the part of its window the ones before it leave.
+    // Each drain keeps the part of its window the ones before it leave.
     const { spawned, failed, deferred, stoppedBy } = await runDueSchedules(db, jobs, now, {
         maxItems: budget.maxSchedules,
-        deadline: startedAt + budget.schedulesWindowMs,
+        deadline: fromWake(budget.schedulesWindowMs),
         clock,
-        ...(options.random && { random: options.random }),
+        ...random,
     })
     const retries = await runDueRetries(
         db,
         jobs,
         now,
-        {
-            maxItems: budget.maxRetries,
-            deadline: startedAt + budget.retriesWindowMs,
-            clock,
-            ...(options.random && { random: options.random }),
-        },
+        { maxItems: budget.maxRetries, deadline: fromWake(budget.retriesWindowMs), clock, ...random },
         notifyRetryEnd,
     )
     const deliveries = await runDueDeliveries(db, now, dispatchWebhook, {
         maxItems: budget.maxDeliveries,
         deadline: startedAt + budget.deliveriesWindowMs,
         clock,
-        ...(options.random && { random: options.random }),
+        ...random,
     })
     // An erasure waits days in its hold, and an export one tick leaves a later tick runs, so the personal-data work takes
     // what the deliveries leave of its windows (../db/drain-budget.ts): the erasures, the replay after a backup restore
     // (a request it reopens is due at once, for the next tick's erasures), then the exports, so that one a restore
     // brought back meets the erasure the replay reopened, or its run replays its tenant's log first where the replay
-    // did not reach it (./personal-data-tick.ts).
+    // did not reach it (./personal-data-tick.ts). Its windows count from the tick's start, as the deliveries' does, not
+    // from the wake: what follows their last start (an erasure's run until `PERSONAL_DATA_ERASE_DEADLINE_MS`, an
+    // export's copy until `PERSONAL_DATA_EXPORT_DEADLINE_MS`) has to fit in the server's limit however long the wake
+    // took. It runs only after the wake answered, so never against a database that is not up.
     const drainBudget = (maxItems: number, windowMs: number) => ({
         maxItems,
         deadline: startedAt + windowMs,
         clock,
-        ...(options.random && { random: options.random }),
+        ...random,
     })
     const personal = await runPersonalDataTick(
         db,
@@ -245,7 +359,7 @@ export async function runScheduledTick(
             exports: drainBudget(budget.maxPersonalDataExports, budget.personalDataExportsWindowMs),
         },
     )
-    return {
+    const result: ScheduledTickResult = {
         spawned,
         failed,
         deferred,
@@ -255,6 +369,114 @@ export async function runScheduledTick(
         personalData: personal.erasures,
         erasureReplay: personal.erasureReplay,
         personalDataExports: personal.exports,
+        wakeMs,
+    }
+
+    // A drain that stopped on its window having started nothing, after a wake that waited for the database.
+    const starved: TickDrain[] = []
+    if (wakeMs >= COLD_WAKE_MS) {
+        const startedNothing = (left: { stoppedBy: string | null }, startedCount: number) =>
+            left.stoppedBy === 'time' && startedCount === 0
+        if (!sweepRan && jobs.sweep) starved.push('sweep')
+        if (startedNothing(result, spawned + failed)) starved.push('schedules')
+        if (startedNothing(retries, retries.started + retries.failed)) starved.push('retries')
+        if (startedNothing(deliveries, deliveries.delivered + deliveries.failed + deliveries.dead)) {
+            starved.push('deliveries')
+        }
+        // Not the personal-data work: its windows count from the request's start and, with the defaults, close no earlier
+        // than the wake is given up on, so a wake that answered leaves them open, and what closes them is the drains before it; a later
+        // tick runs what it leaves (../db/drain-budget.ts).
+    }
+    if (starved.length > 0 || sweepFailed) throw new ScheduledTickIncompleteError(result, { starved, sweepFailed })
+    return result
+}
+
+/**
+ * The tick's wake: one small read of `tenants` (the table every drain lists first), through the transport's wait for a
+ * database that is resuming, given up on after `giveUpMs` (wall-clock milliseconds). Any failure is a
+ * `DatabaseUnavailableError`: a read that small failing says only that the database cannot be used now. A wake given up
+ * on may still settle later, and nothing waits for it.
+ */
+async function wakeDatabase(database: DbPort, giveUpMs: number): Promise<void> {
+    const started = Date.now()
+    const woken = (async () => {
+        await database.ready()
+        await database
+            .getDb()
+            .selectFrom('tenants')
+            .select('id')
+            .limit((eb) => eb.lit(1))
+            .execute()
+    })()
+    woken.catch(() => undefined)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+        const answered = await Promise.race([
+            woken.then(() => true),
+            new Promise<false>((resolve) => {
+                // No bound to give up at (a deliveries window of `Infinity`): no timer, since Node fires one whose delay
+                // is past 2^31 - 1 ms after 1 ms. A finite one past that is held to it.
+                if (Number.isFinite(giveUpMs)) {
+                    timer = setTimeout(() => resolve(false), Math.min(Math.max(0, giveUpMs), MAX_TIMER_MS))
+                }
+            }),
+        ])
+        if (!answered) {
+            throw new DatabaseUnavailableError(
+                'timed-out',
+                `SSSB tick: the database did not answer the tick's wake within ${giveUpMs} ms`,
+            )
+        }
+    } catch (error) {
+        if (error instanceof DatabaseUnavailableError) throw error
+        const detail = error instanceof Error ? error.message : String(error)
+        throw new DatabaseUnavailableError(
+            'unavailable',
+            `SSSB tick: the database could not be reached (after ${Date.now() - started} ms): ${detail}`,
+            { cause: error },
+        )
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
+/**
+ * Runs one tick (`runScheduledTick`) and answers it as an app's cron route does: 200 with `{ ok: true, ...result }`; or,
+ * for a tick the scheduler should try again, a 503 with `Retry-After`: `{ ok: false, error: 'database-unavailable',
+ * reason }` when the wake failed (nothing ran) or a drain met the database unavailable (what ran before it is not
+ * reported), and `{ ok: false, error: 'tick-incomplete', starved, sweepFailed, ...result }` when the tick ran and cannot
+ * say it did its work. Both are logged as a warning. Any other error is thrown, for the route's own wrapper (or Next's
+ * 500).
+ *
+ * The route is `export const POST = withWebhookSecret(() => scheduledTickResponse())`. SSSB's scheduled-tick function
+ * (`@sssb/cdk`'s `scheduledTick`) invokes the server once more on a 503 (or a 500), after its `Retry-After`, and fails
+ * when that answer is not a 200 either; the next tick then runs on schedule.
+ */
+export async function scheduledTickResponse(options?: ScheduledTickOptions): Promise<Response> {
+    try {
+        return Response.json({ ok: true, ...(await runScheduledTick(options)) })
+    } catch (error) {
+        if (error instanceof ScheduledTickIncompleteError) {
+            console.warn(error.message)
+            return Response.json(
+                {
+                    ok: false,
+                    error: 'tick-incomplete',
+                    starved: error.starved,
+                    sweepFailed: error.sweepFailed,
+                    ...error.result,
+                },
+                { status: 503, headers: { 'retry-after': String(error.retryAfterSeconds) } },
+            )
+        }
+        if (error instanceof DatabaseUnavailableError) {
+            console.warn(`SSSB tick: database unavailable (${error.reason}): ${error.message}`)
+            return Response.json(
+                { ok: false, error: 'database-unavailable', reason: error.reason },
+                { status: 503, headers: { 'retry-after': String(error.retryAfterSeconds) } },
+            )
+        }
+        throw error
     }
 }
 
@@ -289,7 +511,9 @@ export function tickPersonalDataDeps(exportDeadline?: number, eraseDeadline?: nu
         get storage() {
             return storageInUse
         },
-        erasureLog,
+        get erasureLog() {
+            return erasureLog
+        },
         notify: async () => (await import('./notify-deps')).makeNotifyDeps(),
         get exportMaxBytes() {
             return personalDataExportMaxBytes

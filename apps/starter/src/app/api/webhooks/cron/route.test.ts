@@ -1,16 +1,22 @@
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '@sssb/tools/testing/tmp-dir'
 import { devWebhookSecret } from '@sssb/kit/adapters/fake/service-auth'
 import { POST } from './route'
 
 // The registry is the one thing the tick takes from @sssb/kit/adapters/index (a real import trips server-only in a
-// test env): hand it the fake database and a jobs port that spawns nothing. Everything else is the real route,
-// the real guard and the real tick.
-const spawned = vi.hoisted(() => ({ calls: 0 }))
+// test env): hand it the fake database (or, for one test, a database that cannot be reached) and a jobs port that
+// spawns nothing. Everything else is the real route, the real guard and the real tick.
+const spawned = vi.hoisted(() => ({ calls: 0, unreachable: false }))
 vi.mock('@sssb/kit/adapters/index', async () => {
     const { fakeDb } = await import('@sssb/kit/adapters/fake/db')
+    const unreachable = {
+        ...fakeDb,
+        ready: () => Promise.reject(new Error('connect ECONNREFUSED')),
+    }
     return {
-        db: fakeDb,
+        get db() {
+            return spawned.unreachable ? unreachable : fakeDb
+        },
         jobs: {
             async start() {
                 spawned.calls += 1
@@ -28,6 +34,9 @@ beforeAll(() => {
 })
 afterAll(() => {
     delete process.env['APP_DATA_DIR']
+})
+afterEach(() => {
+    spawned.unreachable = false
 })
 
 function tick(authorization?: string): Promise<Response> {
@@ -58,6 +67,19 @@ describe('POST /api/webhooks/cron', () => {
             spawned: expect.any(Number),
             failed: 0,
             deliveries: { delivered: expect.any(Number), failed: expect.any(Number), dead: expect.any(Number) },
+            wakeMs: expect.any(Number),
         })
+    })
+
+    test('answers 503 with Retry-After when the database cannot be reached, so the scheduler tries again', async () => {
+        spawned.unreachable = true
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+        const response = await tick(`Bearer ${devWebhookSecret()}`)
+
+        expect(response.status).toBe(503)
+        expect(response.headers.get('retry-after')).toBe('5')
+        expect(await response.json()).toMatchObject({ ok: false, error: 'database-unavailable' })
+        expect(spawned.calls).toBe(0)
     })
 })

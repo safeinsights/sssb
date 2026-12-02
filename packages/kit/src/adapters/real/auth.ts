@@ -88,6 +88,18 @@ function roleFrom(metadata: unknown): Role {
     return typeof role === 'string' && isRole(role) ? role : 'none'
 }
 
+/**
+ * Whether Clerk has verified the account's PRIMARY address, and only that: the status of the address `email` names,
+ * `verified` exactly. Fail-closed on every other reading: no primary address, a missing or unexpected verification object, a
+ * status that is `unverified`, `expired`, `failed` or one this adapter has not heard of. A verified secondary address
+ * does not count: the person's `email` is the primary one, and a grant by address is a grant to that address.
+ */
+function primaryEmailVerified(user: {
+    primaryEmailAddress?: { verification?: { status?: string | null } | null } | null
+}): boolean {
+    return user.primaryEmailAddress?.verification?.status === 'verified'
+}
+
 /** The accept page as a path (with any query), for Clerk to resolve against the instance's own domain. */
 function acceptPagePath(acceptPageUrl: string): string {
     const url = new URL(acceptPageUrl)
@@ -379,6 +391,7 @@ export const realAuth: AuthPort = {
             id: userId,
             name: user.fullName ?? user.primaryEmailAddress?.emailAddress ?? userId,
             email: user.primaryEmailAddress?.emailAddress ?? '',
+            emailVerified: primaryEmailVerified(user),
             role,
             locale,
             // Ambient site claim — never the active org's business.
@@ -469,6 +482,7 @@ export const realAuth: AuthPort = {
             restricted: isRestricted(metadata.restricted, role),
             name: user.fullName ?? null,
             email: user.primaryEmailAddress?.emailAddress ?? '',
+            emailVerified: primaryEmailVerified(user),
         }
     },
 
@@ -590,6 +604,7 @@ export const clerkIdentitySource: ProviderIdentitySource = {
             id: userId,
             name: user.fullName ?? user.primaryEmailAddress?.emailAddress ?? userId,
             email: user.primaryEmailAddress?.emailAddress ?? '',
+            emailVerified: primaryEmailVerified(user),
             locale: localeFrom(user.publicMetadata),
             tenantClaim: tenantClaim(user.publicMetadata),
         }
@@ -608,6 +623,7 @@ export const clerkIdentitySource: ProviderIdentitySource = {
             tenantClaim: tenantClaim(user.publicMetadata),
             name: user.fullName ?? null,
             email: user.primaryEmailAddress?.emailAddress ?? '',
+            emailVerified: primaryEmailVerified(user),
         }
     },
 }

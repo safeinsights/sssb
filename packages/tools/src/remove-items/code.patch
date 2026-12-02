@@ -361,7 +361,7 @@ deleted file mode 100644
 index 24b0962..0000000
 --- a/src/app/api/items/route.test.ts
 +++ /dev/null
-@@ -1,99 +0,0 @@
+@@ -1,100 +0,0 @@
 -import { beforeEach, describe, expect, test, vi } from 'vitest'
 -import type { AuthUser } from '@sssb/kit/ports/auth'
 -import { GET, POST } from './route'
@@ -385,6 +385,7 @@ index 24b0962..0000000
 -        id: 'user-ada',
 -        name: 'Dana Okoye',
 -        email: 'dana.okoye@example.test',
+-        emailVerified: true,
 -        role: 'member',
 -        locale: 'en',
 -        tenantSlug: 'northwind',
