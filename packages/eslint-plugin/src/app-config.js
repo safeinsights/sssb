@@ -50,8 +50,8 @@ const VENDOR_ENTRY = new RegExp(vendorEntrySource)
 // module has a reason to import: it reads the host to route a request and builds no URL a visitor follows. That nothing
 // imports it is the app's to keep: the exception takes the whole file out of the rule, so a helper the proxy exports
 // and a handler imports would carry the raw read into the handler (safeinsights/sssb#393). A route handler is where a visitor's host reaches a stored link
-// or a decision, and `publicOrigin` and `clientAddress` exist for it; and a helper a handler imports would carry the raw
-// read into one, so no other module is let through.
+// or a decision, and `publicOrigin` and `clientAddress` exist for it; so no other module is let through, a helper a
+// handler could import included.
 const APP_EXCEPTION_RULES = ['sssb/no-raw-db-handle', 'sssb/no-raw-request-origin']
 // The app's own proxy, by its path relative to the app: PROXY_FILE alone also matches any directory named `src` below it.
 const APP_PROXY = /^src\/(proxy|middleware)\.[cm]?[jt]sx?$/
@@ -101,7 +101,7 @@ export async function loadAppLintExceptions(appDir) {
             if (typeof file !== 'string' || file.trim() === '') fail(`an entry under \`${rule}\` names no file`)
             if (/[*?]/.test(file)) fail(`\`${file}\` is a glob: an exception names one file`)
             // An empty or `.` segment is refused with `..`: the filesystem and ESLint's matcher fold `src//app` into
-            // `src/app`, but a test on the string as written does not.
+            // `src/app` (a doubled slash), which a test on the string as written does not see.
             if (
                 !file.startsWith('src/') ||
                 file.includes('\\') ||
@@ -336,8 +336,8 @@ export async function appConfig(plugin, options = /** @type {any} */ ({})) {
         // The visitor's origin and address (safeinsights/sssb#131, #132): through @sssb/kit/adapters/edge-headers, never
         // `request.url`'s origin or a forwarded header, in every module of src/ but its tests, which build the requests
         // they send. Behind SssbApp the one names the server's own bind address and the other holds what the visitor
-        // wrote. A named exception in the app's lint-exceptions.mjs lets one module through (never a route handler,
-        // which the loader refuses): the app's dev proxy that reads `Host` to route a request.
+        // wrote. A named exception in the app's lint-exceptions.mjs lets one module through (only the app's
+        // proxy, which the loader checks): its dev proxy that reads `Host` to route a request.
         at('request-origin', {
             files: files('src'),
             ignores: [TEST_FILES, ...exceptions['sssb/no-raw-request-origin']],

@@ -9600,7 +9600,7 @@ message, and the `From` header fallback is covered by no SPF check at all. A for
   check. The showcase's `webhooks/email/route.test.ts`: the route passes the `From` field and Mailgun's verdict, never
   the envelope sender.
 
-## `sssb/no-raw-request-origin` takes a pinned exception for one file, never a route handler (2026-12-02, `feat/raw-request-origin-exceptions`)
+## `sssb/no-raw-request-origin` takes a pinned exception for the app's proxy only (2026-12-02, `feat/raw-request-origin-exceptions`)
 
 An app's dev-only proxy reads the request's `Host` header under `pnpm dev` to send `<name>.localhost` page hosts to a
 simulated route. `publicOrigin` cannot stand in: it answers with the app's own origin, which is the thing the proxy is
@@ -9609,25 +9609,27 @@ telling apart. The rule took no exception, so the app's lint failed and its only
 
 - **One list, a key per rule.** The rule joins `sssb/no-raw-db-handle` under its own key in the app's existing
   `lint-exceptions.mjs`; `APP_EXCEPTION_RULES` in `packages/eslint-plugin/src/app-config.js` gains it, and the loader's
-  shape checks (one existing file under `src`, no glob, no directory, no `..`, a reason) are the same for both. The
+  shape checks (one existing file under `src`, no glob, no directory, no `..`, a reason) are the same for both, bar the
+  empty and `.` segments below. The
   preset puts each rule's files in the `ignores` of that rule's own block, so an entry under one rule exempts nothing
   from the other (pinned by a test: a listed proxy keeps the tenancy ban). `sssb check-fences` lints each entry's file
   and a sibling beside it with code that breaks the rule it is named under (`EXCEPTION_PROBE_CODE` is now keyed by
-  rule: a Host read and a request URL's origin for this one). Rejected: a second file for this rule (`lint-request.mjs`).
+  rule: a forwarded-address read and a request URL's origin for this one). Rejected: a second file for this rule (`lint-request.mjs`).
   It is one more thing for an adopter to find, a second loader to keep in step, and no gain: the file's contract
   ("one file, a reason, no widening") is the same, and the per-rule key already says which fence an entry loosens.
 - **Only the app's proxy may be named, as a hard error when the config loads.** An entry under this rule whose file is
-  not `src/proxy.*` or `src/middleware.*` (`PROXY_FILE`, the pattern the rule already uses to tell the proxy) fails
+  not `src/proxy.*` or `src/middleware.*` at the root of `src` (the pattern the rule uses to tell the proxy, anchored to the
+  app) fails
   `configs.app`, naming the file; a `route.*` file gets a message that points at `publicOrigin` and `clientAddress`.
   The rule's point is the handler: it is where the host reaches a stored link or an audit record's "from". A proxy is
-  different: it reads the host to route and builds no URL a visitor follows, and nothing imports it. The first draft
+  different: it reads the host to route and builds no URL a visitor follows, and no other module has a reason to import it. The first draft
   refused only `src/app/**/route.*` and let any other file be named. Review showed that does not hold the point: a
   helper exempted by name can be imported by a handler (or a handler can re-export from it) and pass lint and
   `check-fences`, the same laundering the raw-handle entries allow. Rejected: any non-handler file (the draft, for that
   reason); leaving it to a reviewer reading each entry's reason; and refusing an imported exempt module with an import
   graph check, which is a new analysis for a need that one file shape meets. It is easy to widen later if an app shows a
   second need. Also refused, for both rules: an empty or `.` segment in an entry (`src//app/...`), because the file
-  system and ESLint's matcher fold it into `src/app/...` while a test of the string as written does not, which let a
+  system and ESLint's matcher fold the doubled slash into `src/app/...` while a test of the string as written does not, which let a
   handler be exempted by a doubled slash. The route-handler test is case-insensitive, for a case-insensitive file system.
   The loader tests the app-relative path against its own anchored pattern, never `PROXY_FILE` (which matches any
   directory named `src`, so `src/lib/src/proxy.ts` passed in a second review round). Residual, accepted: the named proxy
@@ -9639,13 +9641,15 @@ telling apart. The rule took no exception, so the app's lint failed and its only
   proxy read `Host` and still fail for `new URL(request.url).origin` in a way the app can fix, but it doubles the
   fence's surface, and the reason on the entry already tells a reviewer what the file may do. The guide says the file
   should build no URL a visitor follows.
-- **Proofs**, each seen to fail. `tests/lint/app-lint-exceptions.test.ts`: dropping the route refusal turns the four
-  route-handler cases and the check-fences case red; dropping the exception from the request-origin block turns the
-  listed-file cases red; a glob, a directory, a missing file, a path out of the app and a missing reason are refused for
-  this rule too; a page, an `api/_lib` or `lib` helper, `route-table.ts` and a proxy outside the root of `src` are
-  refused as not the proxy, `src/proxy.*` and `src/middleware.*` are named; `src//app/api/hook/route.ts` and its
-  variants are refused for both rules. Dropping the empty-segment test turns 4 tests red, and dropping the proxy-only
-  limit turns 6 red.
+- **Proofs**, each seen to fail (counts are the red tests across `tests/lint/app-lint-exceptions.test.ts` and
+  `tests/lint/check-fences.test.ts`, measured on the final code). Dropping the route-handler message turns 7 red;
+  dropping the empty and `.` segment test, 4; dropping the proxy-only limit, 8; and testing the proxy path unanchored
+  (so `src/lib/src/proxy.ts` passes), 2. Dropping the exception from the request-origin block, and probing a listed
+  proxy with the raw-handle code, are each red as well (listed-file cases, the positive control). The cases: a glob, a
+  directory, a missing file, a path out of the app and a missing reason are refused for this rule too; a page, an
+  `api/_lib` or `lib` helper, `route-table.ts`, a proxy outside the root of `src` and a nested `src/**/src/proxy.ts` are
+  refused as not the proxy; `src/proxy.*` and `src/middleware.*` are named; `src//app/api/hook/route.ts` and its
+  variants are refused for both rules.
   `tests/lint/check-fences.test.ts`: probing a listed proxy with the raw-handle code instead of the origin code turns
   the positive control and the re-enabled-rule case red; a block that widens the entry to `src/**`, one that switches
   the rule off elsewhere, one that re-enables it over the named file, and an `eslint-disable` over a Host read in an
