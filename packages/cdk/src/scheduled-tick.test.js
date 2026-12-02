@@ -2,32 +2,52 @@
 import { Buffer } from 'node:buffer'
 import { TextEncoder } from 'node:util'
 import { describe, expect, it } from 'vitest'
-import { CRON_PATH, cronEvent, handler, TICK_ENV, tick } from './assets/scheduled-tick/index.mjs'
+import {
+    CRON_PATH,
+    cronEvent,
+    handler,
+    MAX_RETRY_AFTER_SECONDS,
+    retryAfterMs,
+    TICK_ENV,
+    tick,
+} from './assets/scheduled-tick/index.mjs'
 
 const NOW = new Date('2026-11-19T03:30:00.000Z')
 const HOST = 'abc123.lambda-url.us-east-1.on.aws'
 
 /**
- * A tick against stand-ins for Secrets Manager and the server, recording what the server was sent.
- * @param {{ secret?: string, answer?: object, functionError?: string }} options
+ * A tick against stand-ins for Secrets Manager and the server, recording what the server was sent and the waits between
+ * attempts. `answers` are the server's answers in turn, the last repeating.
+ * @param {{ secret?: string, answer?: object, answers?: object[], functionError?: string }} options
  */
-function run({ secret = 's3cret', answer = { statusCode: 200, body: '{"ok":true,"spawned":1}' }, functionError } = {}) {
+function run({
+    secret = 's3cret',
+    answer = { statusCode: 200, body: '{"ok":true,"spawned":1}' },
+    answers = [answer],
+    functionError,
+} = {}) {
     /** @type {unknown[]} */
     const sent = []
+    /** @type {number[]} */
+    const waits = []
     const result = tick({
         readSecret: async () => secret,
         invoke: async (payload) => {
             sent.push(JSON.parse(payload))
+            const next = answers[Math.min(sent.length, answers.length) - 1]
             return {
                 ...(functionError && { FunctionError: functionError }),
-                Payload: new TextEncoder().encode(JSON.stringify(answer)),
+                Payload: new TextEncoder().encode(JSON.stringify(next)),
             }
         },
         host: HOST,
         requestId: 'req-1',
         now: NOW,
+        sleep: async (ms) => {
+            waits.push(ms)
+        },
     })
-    return { result, sent }
+    return { result, sent, waits }
 }
 
 describe('the scheduled tick', () => {
@@ -72,6 +92,37 @@ describe('the scheduled tick', () => {
         const missing = run({ secret: '' })
         await expect(missing.result).rejects.toThrow(/the webhook secret has no string value/)
         expect(missing.sent).toEqual([])
+    })
+
+    it('tries a tick the route answers 503 once more, after its Retry-After, and fails if that is a 503 too (#361)', async () => {
+        const busy = {
+            statusCode: 503,
+            headers: { 'retry-after': '5' },
+            body: '{"ok":false,"error":"tick-incomplete"}',
+        }
+        const done = { statusCode: 200, body: '{"ok":true,"spawned":1}' }
+
+        const retried = run({ answers: [busy, done] })
+        await expect(retried.result).resolves.toBe('{"ok":true,"spawned":1}')
+        expect(retried.sent).toHaveLength(2)
+        expect(retried.waits).toEqual([5_000])
+
+        const twice = run({ answers: [busy, busy] })
+        await expect(twice.result).rejects.toThrow(/the cron route answered 503: .*tick-incomplete/)
+        expect(twice.sent).toHaveLength(2)
+
+        // Any other refusal is not tried again.
+        const refused = run({ answers: [{ statusCode: 401, body: '{"error":"unauthorized"}' }, done] })
+        await expect(refused.result).rejects.toThrow(/the cron route answered 401/)
+        expect(refused.sent).toHaveLength(1)
+    })
+
+    it('reads Retry-After as whole seconds, from 1 to the most it waits, and 5 when it says nothing usable', () => {
+        expect(retryAfterMs({ 'Retry-After': '3' })).toBe(3_000)
+        expect(retryAfterMs({ 'retry-after': '0' })).toBe(1_000)
+        expect(retryAfterMs({ 'retry-after': '3600' })).toBe(MAX_RETRY_AFTER_SECONDS * 1000)
+        expect(retryAfterMs({ 'retry-after': 'Wed, 21 Oct 2026 07:28:00 GMT' })).toBe(5_000)
+        expect(retryAfterMs(undefined)).toBe(5_000)
     })
 
     it('as the Lambda entry, reads the secret and invokes the server named in its environment', async () => {

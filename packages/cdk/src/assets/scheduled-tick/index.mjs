@@ -15,6 +15,7 @@ import { Buffer } from 'node:buffer'
 import console from 'node:console'
 import { createRequire } from 'node:module'
 import process from 'node:process'
+import { setTimeout } from 'node:timers'
 import { TextDecoder } from 'node:util'
 
 /** The app's cron route (the guide's dev loop; `@sssb/kit/server-lib/scheduled-tick`). */
@@ -70,30 +71,69 @@ export function cronEvent({ secret, host, requestId, now }) {
 }
 
 /**
+ * How many times one run of the function invokes the server: a tick the route answers with a 503 (a database it could
+ * not reach, or a tick it could not finish, safeinsights/sssb#361) is invoked once more, after the route's
+ * `Retry-After`, while the database the first attempt woke is still awake. Two server invocations of at most 30 seconds
+ * each, and the wait, fit in the function's timeout (`../../scheduled-tick.js`).
+ */
+export const TICK_ATTEMPTS = 2
+
+/** The longest wait between attempts, whatever `Retry-After` says. */
+export const MAX_RETRY_AFTER_SECONDS = 10
+
+/**
+ * The wait a response's `Retry-After` asks for, in milliseconds: a whole number of seconds, between 1 and
+ * `MAX_RETRY_AFTER_SECONDS`, and 5 when it is absent or is not a number of seconds.
+ * @param {Record<string, string> | undefined} headers
+ */
+export function retryAfterMs(headers) {
+    const value = Object.entries(headers ?? {}).find(([name]) => name.toLowerCase() === 'retry-after')?.[1]
+    const seconds = value !== undefined && /^\d+$/.test(value.trim()) ? Number(value.trim()) : 5
+    return Math.min(Math.max(seconds, 1), MAX_RETRY_AFTER_SECONDS) * 1000
+}
+
+/**
  * One tick: read the secret, invoke the server with the cron route's event, and throw unless the route answered 200,
  * so a refused or failed tick is a failed invocation (the Lambda's Errors metric, and its log) rather than a quiet one.
- * Returns the route's body, which holds counts and never the secret.
+ * A 503 is the route asking to be tried again: it is, once (`TICK_ATTEMPTS`), after its `Retry-After`. Returns the
+ * route's body, which holds counts and never the secret.
  * @param {{
  *   readSecret: () => Promise<string | undefined>,
  *   invoke: (payload: string) => Promise<{ FunctionError?: string, Payload?: Uint8Array }>,
  *   host: string,
  *   requestId: string,
  *   now: Date,
+ *   sleep?: (ms: number) => Promise<void>,
  * }} deps
  */
-export async function tick({ readSecret, invoke, host, requestId, now }) {
+export async function tick({ readSecret, invoke, host, requestId, now, sleep = defaultSleep }) {
     const secret = await readSecret()
     if (!secret) throw new Error('the webhook secret has no string value')
-    const result = await invoke(JSON.stringify(cronEvent({ secret, host, requestId, now })))
-    const text = result.Payload ? new TextDecoder().decode(result.Payload) : ''
-    if (result.FunctionError) throw new Error(`the server failed the tick (${result.FunctionError}): ${text}`)
-    /** @type {{ statusCode?: number, body?: string, isBase64Encoded?: boolean }} */
-    const response = JSON.parse(text || '{}')
-    if (response.statusCode !== 200) throw new Error(`the cron route answered ${String(response.statusCode)}`)
-    return response.isBase64Encoded
-        ? Buffer.from(response.body ?? '', 'base64').toString('utf8')
-        : (response.body ?? '')
+    const payload = JSON.stringify(cronEvent({ secret, host, requestId, now }))
+    for (let attempt = 1; ; attempt += 1) {
+        const result = await invoke(payload)
+        const text = result.Payload ? new TextDecoder().decode(result.Payload) : ''
+        if (result.FunctionError) throw new Error(`the server failed the tick (${result.FunctionError}): ${text}`)
+        /** @type {{ statusCode?: number, body?: string, isBase64Encoded?: boolean, headers?: Record<string, string> }} */
+        const response = JSON.parse(text || '{}')
+        const body = response.isBase64Encoded
+            ? Buffer.from(response.body ?? '', 'base64').toString('utf8')
+            : (response.body ?? '')
+        if (response.statusCode === 503 && attempt < TICK_ATTEMPTS) {
+            const wait = retryAfterMs(response.headers)
+            console.log(`scheduled tick: the cron route answered 503, trying again in ${wait / 1000} s: ${body}`)
+            await sleep(wait)
+            continue
+        }
+        if (response.statusCode !== 200) {
+            throw new Error(`the cron route answered ${String(response.statusCode)}: ${body.slice(0, 500)}`)
+        }
+        return body
+    }
 }
+
+/** @param {number} ms */
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /**
  * The runtime's own AWS SDK, loaded when the handler runs (through `createRequire`), so this module loads, and its
