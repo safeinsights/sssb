@@ -10047,3 +10047,9 @@ Slice S6, the last of the plan JP approved on 2026-12-01 (ADR-0016 decision 8). 
   repeat when it finds nothing, or document it as a new erasure). Rejected: changing `requestErasure` in this slice,
   since a kept account can sign in again and make new data, so "already erased" is not a fact the request table can
   state; and leaving the assertion out with no issue.
+- **The Simulator's restore does not show what the replay leaves in the provider** (safeinsights/sssb#398). A Snapshot
+  restores the fake provider's state with the database (only the erasure log and its key are kept), so after a restore and
+  a tick the replay reopens the erasure and finishes it, but the person's teams, brought back with the provider, stay. The
+  end-to-end spec therefore asserts what the Simulator can show (`erasureReplay.reopened`, nothing left open) and not the
+  teams going again. Rejected: keeping the provider's erasure overlay across a restore in this slice, which changes what a
+  Snapshot means for every other spec and adopter; and asserting the teams, which fails by design.
