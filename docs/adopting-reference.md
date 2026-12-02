@@ -764,8 +764,8 @@ it with the rest of the app and nothing deletes it; the showcase carries the sam
   left a drain no time to start anything (`starved` names it), or the jobs port's sweep threw. Running the tick again is
   safe, and `SssbApp`'s tick function does it once, after the `Retry-After`; a scheduler of your own should too.
   `runScheduledTick` itself throws in those cases (`DatabaseUnavailableError`, `ScheduledTickIncompleteError`), so a
-  route that still calls it directly answers 500, not 200 (which `SssbApp`'s function tries again too). The Data API runbook (`docs/runbooks/data-api.md` in SSSB's
-  repository, "A paused cluster") has the numbers.
+  route that still calls it directly answers 500, not 200 (which `SssbApp`'s function tries again too). The Data API
+  runbook (`docs/runbooks/data-api.md` in SSSB's repository, "A paused cluster") has the numbers.
 - **In `pnpm dev`** nothing ticks it unless you ask. The dev server runs no scheduler. Its Simulator panel's Jobs tab
   advances the world clock and runs what is then due, or runs what is due without moving it, once per click. To run
   the route itself, three ways to ask:

@@ -370,14 +370,13 @@ from when that answers. So a tick that finds the cluster paused costs the resume
 is up would, inside two limits that keep it in the server's 30 seconds: no delivery starts after 16 seconds from the
 request's start (what follows one is its POST's 10), and nothing else after 18. With a 14-second resume the sweep gets
 from 14 to 16 seconds, the schedules and the retries what is left before 18, and the deliveries what is left before 16,
-often none.
-The route says how long the wake took (`wakeMs`) and answers 503 with `Retry-After` when the wake failed or did not
-answer by 18 seconds (nothing ran), or when a wake of a second or more left some drain no time to start anything (the
-rest ran). `SssbApp`'s tick function then invokes the server once more after the `Retry-After`, while the cluster is
-awake, and fails only if that attempt is not a 200 either (`packages/cdk/src/assets/scheduled-tick/index.mjs`). The
-tick gives up on its wake at 18 seconds whatever `DATABASE_RESUME_BUDGET_MS` says, so a resume longer than that is a
-503 and a second attempt: keep the cluster from pausing between ticks if that is too often (a tick more often than the cluster's auto-pause delay, or
-minimum capacity above 0).
+often none. The route says how long the wake took (`wakeMs`) and answers 503 with `Retry-After` when the wake failed or
+did not answer by 18 seconds (nothing ran), or when a wake of a second or more left some drain no time to start anything
+(the rest ran). `SssbApp`'s tick function then invokes the server once more after the `Retry-After`, while the cluster
+is awake, and fails only if that attempt is not a 200 either (`packages/cdk/src/assets/scheduled-tick/index.mjs`). The
+tick gives up on its wake at 18 seconds whatever `DATABASE_RESUME_BUDGET_MS` says, so a resume longer than that is a 503
+and a second attempt: keep the cluster from pausing between ticks if that is too often (a tick more often than the
+cluster's auto-pause delay, or minimum capacity above 0).
 
 **Check it live.** Let the cluster pause, then:
 
