@@ -1,5 +1,5 @@
 import { auth } from '@sssb/kit/adapters/index'
-import { authorize } from '@sssb/kit/authz/authorize'
+import { authorize, canInActiveOrg } from '@sssb/kit/authz/authorize'
 import { moveErasure, refusedAsMissing, requestForRoute, requireScope } from '@sssb/kit/server-lib/personal-data-routes'
 import { requireUuidParam, withPortErrors } from '../../../../respond'
 
@@ -26,6 +26,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         } catch (error) {
             throw refusedAsMissing(error)
         }
-        return moveErasure('cancel', user, scope, id, found.state)
+        // A person cancels only while it is waiting or held; an operator from any state it can still be cancelled from.
+        const operator = canInActiveOrg(user, 'approve', 'PersonalDataRequest')
+        return moveErasure('cancel', user, scope, id, operator ? undefined : ['requested', 'held'])
     })
 }

@@ -43,7 +43,8 @@ test('a person asks for a copy of their data and downloads it', async ({ page })
 test('a person asks to be erased, sees when, and cancels it during the hold', async ({ page }) => {
     await signInAs(page, 'person-other-tenant')
     await page.goto('/en/profile')
-    // An erasure a failed earlier run left held on this world is cancelled first.
+    // An erasure a failed earlier run left held on this world is cancelled first (once the section has loaded).
+    await expect(page.getByTestId('your-data')).toBeVisible()
     const leftover = page.getByTestId('your-data-erase-cancel')
     if (await leftover.isVisible()) await leftover.click()
     await page.getByTestId('your-data-erase-open').click()

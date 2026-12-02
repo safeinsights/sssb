@@ -52,6 +52,14 @@ export function PersonalDataGlue() {
         setFound(response.ok ? ((await response.json()) as { found: PersonalDataPersonFound }).found : 'not-found')
     }
 
+    /**
+     * After something was started for a person: the list and the person's card again. The start has happened, so a refresh
+     * that fails is not an error of it (the next poll or lookup corrects the screen).
+     */
+    const afterStart = async () => {
+        await Promise.allSettled([refresh(), looked ? find(looked) : Promise.resolve()])
+    }
+
     /** A move of one request, then the list again. */
     const move = async (requestId: string, action: string, body: unknown = {}) => {
         const response = await post(`/api/personal-data/requests/${requestId}/${action}`, body)
@@ -76,11 +84,11 @@ export function PersonalDataGlue() {
             onCancel={(requestId) => move(requestId, 'cancel')}
             onRequestExportFor={async (userId) => {
                 await post('/api/personal-data/people/export', { userId })
-                await Promise.all([refresh(), looked ? find(looked) : Promise.resolve()])
+                await afterStart()
             }}
             onRequestEraseFor={async (userId) => {
                 await post('/api/personal-data/people/erase', { userId })
-                await Promise.all([refresh(), looked ? find(looked) : Promise.resolve()])
+                await afterStart()
             }}
             onFindAcceptances={async (email) => {
                 const response = await post('/api/personal-data/acceptances', { email }, true)

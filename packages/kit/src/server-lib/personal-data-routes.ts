@@ -191,7 +191,7 @@ export async function redirectToCopy(
 ): Promise<Response> {
     const { url } = await downloadExport(
         { db, storage: storageInUse },
-        { tenantId: scope.tenantId, requestId, actor: sessionActor(user) },
+        { tenantId: scope.tenantId, requestId, actor: sessionActor(user), now: routeNow() },
     )
     return new Response(null, { status: 303, headers: { location: url } })
 }
@@ -205,12 +205,15 @@ export async function moveErasure(
     user: AuthUser,
     scope: { tenantId: string },
     requestId: string,
-    /** For a cancel: the state the route's `authorize` judged, so a request moved meanwhile is a 409, not cancelled. */
-    judged?: PersonalDataRequest['state'],
+    /**
+     * For a cancel: the states this caller may cancel from (a person's own: `requested` and `held`), so a request moved out
+     * of them meanwhile (an operator paused it) is a 409, not cancelled. Absent, any state it can be cancelled from.
+     */
+    from?: readonly PersonalDataRequest['state'][],
 ): Promise<Response> {
     const input = { tenantId: scope.tenantId, requestId, actor: sessionActor(user) }
     if (move === 'cancel') {
-        return moved(await cancelRequest(personalDataDeps(), { ...input, ...(judged && { from: [judged] }) }))
+        return moved(await cancelRequest(personalDataDeps(), { ...input, ...(from && { from }) }))
     }
     return move === 'approve'
         ? moved(await approveRequest(personalDataDeps(), { ...input, now: routeNow() }))

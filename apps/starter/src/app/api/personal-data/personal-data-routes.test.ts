@@ -247,10 +247,10 @@ describe('POST /api/personal-data/requests/[id]/cancel', () => {
     test('the person cancels an erasure they started themselves, while it is held', async () => {
         const response = await cancel(ID)
         expect(response.status).toBe(200)
-        // Only from the state the ability judged: an operator's pause in between is a lost race (409), not a cancel.
+        // Only from the states a person may cancel from: an operator's pause in between is a lost race (409), not a cancel.
         expect(h.cancelRequest).toHaveBeenCalledWith(
             expect.anything(),
-            expect.objectContaining({ tenantId: 'tenant-northwind', requestId: ID, from: ['held'] }),
+            expect.objectContaining({ tenantId: 'tenant-northwind', requestId: ID, from: ['requested', 'held'] }),
         )
     })
 
@@ -279,8 +279,10 @@ describe('POST /api/personal-data/requests/[id]/cancel', () => {
 
     test('an operator cancels any erasure, even one an operator started', async () => {
         h.requireUser.mockResolvedValue(OPERATOR)
-        h.getPersonalDataRequest.mockResolvedValue(row({ requestedBy: 'user-ops' }))
+        h.getPersonalDataRequest.mockResolvedValue(row({ requestedBy: 'user-ops', state: 'paused' }))
         expect((await cancel(ID)).status).toBe(200)
+        // From any state it can still be cancelled from: no narrowing to the one it was read in.
+        expect(h.cancelRequest.mock.calls.at(-1)?.[1]).not.toHaveProperty('from')
     })
 
     test('a copy’s id, an id that cannot be one, and a request that moved meanwhile', async () => {
