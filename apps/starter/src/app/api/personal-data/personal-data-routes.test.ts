@@ -30,7 +30,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({
         withTenant: (_tenantId: string, run: (trx: unknown) => unknown) => {
             const query: Record<string, unknown> = {}
             for (const step of ['selectFrom', 'select', 'where', 'orderBy']) query[step] = () => query
-            query.execute = () => h.tenantOrgs()
+            query['execute'] = () => h.tenantOrgs()
             return run(query)
         },
     },
