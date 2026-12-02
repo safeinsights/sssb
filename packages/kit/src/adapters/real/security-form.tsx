@@ -208,7 +208,7 @@ function needsOf(verification: Verification): readonly ProofNeeded[] | null {
  * it, never for a verification that came back complete with nothing tried. After a refusal that is not a wrong proof the
  * next try starts a new verification, since Clerk may have ended the old one; `reset` does the same on demand.
  */
-function sessionCheck(access: ClerkAccess, level: Level) {
+function sessionCheck(access: ClerkAccess, level: Level, { codeOnly = false }: { codeOnly?: boolean } = {}) {
     const owner = access.user()?.id ?? null
     let current: Verification | null = null
 
@@ -247,8 +247,8 @@ function sessionCheck(access: ClerkAccess, level: Level) {
                     verification = await start()
                     const needs = needsOf(verification)
                     // A new verification that asks for nothing this step can give (or nothing at all) is not passed, and
-                    // a second-factor check is answered with a code and nothing else.
-                    if (!needs || (level === 'second_factor' && verification.status !== 'needs_second_factor')) {
+                    // a code-only check (a removal's, a replacement's) is answered with a code and nothing else.
+                    if (!needs || (codeOnly && verification.status !== 'needs_second_factor')) {
                         current = null
                         return refused('failed')
                     }
@@ -336,14 +336,17 @@ function confirmStep<T>(
 
 /**
  * Runs `call` through Clerk's reverification and hands its value to `finish`. If Clerk asks the person to prove it is
- * them, the answer is a `confirm` instead: the proof is checked at the level Clerk named, then Clerk's `complete()`
- * retries the call, whose answer (or a further request) comes back from that `confirm`. Cancelling it calls Clerk's
- * `cancel()`. A `confirm` called again after its call was already retried runs the whole thing again from the start.
+ * them, the answer is a `confirm` instead: the proof is checked at the level Clerk named (`second_factor` when it names
+ * none), then Clerk's `complete()` retries the call, whose answer comes back from that `confirm`. Cancelling it calls
+ * Clerk's `cancel()`. A `confirm` called again after its call was already retried and refused runs the whole thing again
+ * from the start, after a fresh proof, unless `rerun` is false (a call that carries what the person typed for it, such as
+ * a set-up code, which by then has likely expired): that answers `failed`, and the person starts the step again.
  */
 function reverified<T, R>(
     access: ClerkAccess,
     call: () => Promise<T>,
     finish: (value: T) => Promise<SecondFactorOutcome<R>>,
+    { rerun = true, afterProof: firstAfterProof = false }: { rerun?: boolean; afterProof?: boolean } = {},
 ): Promise<SecondFactorOutcome<R>> {
     type Event =
         { kind: 'value'; value: T } | { kind: 'error'; error: unknown } | { kind: 'asked'; params: NeedsReverification }
@@ -368,7 +371,7 @@ function reverified<T, R>(
         )
 
     /** `afterProof`: the call has already been retried after a proof, so its refusal is not the proof's. */
-    async function follow(afterProof = false): Promise<SecondFactorOutcome<R>> {
+    async function follow(afterProof = firstAfterProof): Promise<SecondFactorOutcome<R>> {
         const event = await next()
         if (event.kind === 'value') return finish(event.value)
         // Clerk's cancellation of a request this adapter dropped lands here too, as a failure. A wrong code after the
@@ -378,7 +381,10 @@ function reverified<T, R>(
             return refused(afterProof && reason === 'invalid-code' ? 'failed' : reason)
         }
         const { params } = event
-        const level = params.level
+        // @clerk/shared 4.50.0 hands no level for the error a clerk-js resource call throws
+        // (`session_reverification_required`: `resolveResult` answers a hint with no config), so a missing level is the
+        // one Clerk's own verification defaults to; a level it does name must be one this adapter knows.
+        const level = params.level ?? 'second_factor'
         if (level !== 'first_factor' && level !== 'second_factor' && level !== 'multi_factor') {
             params.cancel()
             return refused('failed')
@@ -400,7 +406,10 @@ function reverified<T, R>(
             needs,
             check,
             () => {
-                if (retried) return reverified(access, call, finish)
+                if (retried)
+                    return rerun
+                        ? reverified(access, call, finish, { afterProof: true })
+                        : Promise.resolve(refused('failed'))
                 retried = true
                 params.complete()
                 return follow(true)
@@ -451,7 +460,7 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
      * code, and nothing else (a check Clerk would answer with a password alone is refused).
      */
     async function challenge<T>(run: () => Promise<SecondFactorOutcome<T>>): Promise<SecondFactorChallenge<T>> {
-        const check = sessionCheck(access, 'second_factor')
+        const check = sessionCheck(access, 'second_factor', { codeOnly: true })
         try {
             const needs = needsOf(await check.start())
             return needs?.length === 1 && needs[0] === 'code' ? confirmStep(needs, check, run) : refused('failed')
@@ -498,13 +507,18 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
                 () => user.verifyTOTP({ code }),
                 async (totp) => {
                     if (totp?.verified !== true) return refused('failed')
+                    const issued = codesFrom(totp.backupCodes)
                     if (!hadCodes) {
-                        await reloaded(user)
-                        return { status: 'done', value: { backupCodes: codesFrom(totp.backupCodes) ?? [] } }
+                        const after = await reloaded(user)
+                        // Clerk issued a set, or the person has none at all (an instance with backup codes off).
+                        if (issued || after?.backupCodeEnabled !== true)
+                            return { status: 'done', value: { backupCodes: issued ?? [] } }
+                        // Clerk issued none, yet the person holds codes: a set from before, which is replaced below.
                     }
                     owedFor = user.id
                     return newCodes(user)
                 },
+                { rerun: false },
             )
         },
 
@@ -522,10 +536,13 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
                         if (!gone) return refused('failed')
                         // Codes go with the last factor. Clerk may keep the set; if so it is replaced by one nobody sees,
                         // so a set the person printed never works again, even if a later set-up cannot replace it.
+                        // Not while Clerk still counts the codes as a second factor (`twoFactorEnabled`): then they are the
+                        // person's way to finish signing in, and a set nobody has seen would lock them out.
                         if (
                             fresh &&
                             !hasSecondFactor({ secondFactor: stateOf(fresh) }) &&
-                            fresh.backupCodeEnabled === true
+                            fresh.backupCodeEnabled === true &&
+                            fresh.twoFactorEnabled !== true
                         )
                             await fresh.createBackupCode().then(
                                 () => reloaded(user),
