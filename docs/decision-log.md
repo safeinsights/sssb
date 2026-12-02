@@ -9924,51 +9924,6 @@ real, simulated and static-demo clients, and the pages that mount it, are other 
   lands, which leaves a person with a failed read looking at a frozen screen.
 - **A backup code is normalised on entry** (`normalizeBackupCode`: lower case, no spaces or hyphens), as it is shown
   formatted: what a person pastes from the printed `xxxxx-xxxxx` is what the client is given.
-
-## The real security screen: a fresh second-factor check, and Clerk's reverification on SSSB's step (2026-12-02, `feat/second-factor-clerk`)
-
-Slice 4 of second-factor enrolment: `RealSecurityScreen` (`packages/kit/src/adapters/real/security-form.tsx`), the
-`SecondFactorClient` over Clerk's client. Each decision with what was rejected.
-
-- **Removal and replacement begin with a check this adapter starts, at `second_factor`.** The port requires them to
-  begin with `confirm`, and Clerk's `useReverification` asks only when Clerk's server wants a fresh check, which a recent
-  sign-in does not. So the adapter calls `session.startVerification({ level: 'second_factor' })` itself, asks for a code
-  from the app or a backup code, attempts it (`attemptSecondFactorVerification`, `totp` or `backup_code` by the proof's
-  `kind`), and only then calls `disableTOTP` or `createBackupCode`. The person doing either has an authenticator (the
-  screen offers both only then), so a code from it is the proof, as the fake asks. Rejected: `first_factor`, where a
-  stolen password alone would remove the second factor it guards; `multi_factor`, which also asks for a password that an
-  account signed up through a social provider does not have, so it could never remove its own factor; and relying on
-  Clerk's reverification alone, which a fresh session skips, so a session would be enough.
-- **Clerk's reverification is answered on SSSB's step.** `useReverification` is always given `onNeedsReverification`,
-  which is what keeps Clerk's modal shut. The level becomes `needs` (`first_factor` a password, `second_factor` a code,
-  `multi_factor` both); the proof is tried on a verification the adapter starts at that level, and then Clerk's
-  `complete()` retries the call. Cancelling calls Clerk's `cancel()`; a level it does not know, or a check Clerk offers
-  only another way (an emailed code, a passkey), is cancelled and refused `failed`. The needs are read from the
-  verification's status and supported factors, so a check that has taken a password and wants a code asks for the code
-  next. Rejected: Clerk's own modal, which ADR-0003 rules out (one auth UI); and answering a reverification with an
-  emailed code, which the screen's step does not collect (named as a limit in the module).
-- **Every `confirm` takes repeated calls.** The screen calls the same continuation again after a refusal. A wrong proof
-  is tried again on the same verification; another refusal (too many tries, an expired check) starts a new one on the
-  next call; once the check has passed, a later call runs the change again without a new check. A reverification whose
-  call Clerk already retried, called again, runs the whole call from the start. Rejected: a single-use continuation,
-  which would answer the person's second try with `failed`.
-- **Kept codes are replaced at enrolment.** `backupCodeEnabled` is read before `verifyTOTP`; when it was already true
-  (codes Clerk kept through an earlier removal), `createBackupCode` follows at once, through the same reverification, and
-  its codes are the ones shown. If that replacement fails, the next confirmation finishes it without checking the code
-  again (Clerk has already taken it). Rejected: trusting `verifyTOTP`'s answer, which carries codes only for a person who
-  had none, so old codes would live on.
-- **A call that answers without doing is a failure.** clerk-js drops a failed request where it takes the browser to be
-  offline, so each change is checked on what Clerk answered (a secret and a URI, `verified: true`, a non-empty list of
-  codes, a verification whose status moved) and, for a removal, on the user read again (`totpEnabled === false`), with
-  Clerk's own `deleted` only when that read fails. A read that fails after new codes were made does not lose them.
-- **Errors.** `form_code_incorrect` and `form_password_incorrect` are `invalid-code`; HTTP 429, `too_many_requests` and
-  `user_locked` are `too-many-attempts`; anything else is `failed`. Nothing logs a code, a password or a secret.
-- **The client is built once, after mount.** It remembers a replacement still owed, and its calls read the newest user,
-  session and reverification through refs, so a re-render does not lose that; a call before mount is a failure. Rejected:
-  rebuilding it per render (the owed replacement would be forgotten between tries).
-- **Proof of the conformance entry.** `adapters/real/security-form` is in `real-auth-provider`'s `FORMS`. A scratch app
-  whose security page imports it under a layout without `RealAuthProviders` is reported (the check fails), and passes with
-  the provider layout above; with the entry taken out, the same page is not seen at all.
 - **The showcase's static-demo budget is raised, 860000 → 890000, for the picker's second step.** The static demo's
   shell renders `PeoplePicker`, which now imports `SecondFactorStep`: measured on this branch's head, the demo
   (`apps/showcase/dist-demo/index.html`) is 862918 bytes, 858701 with the picker as it was on `int-second-factor`
@@ -9977,3 +9932,67 @@ Slice 4 of second-factor enrolment: `RealSecurityScreen` (`packages/kit/src/adap
   budget's rule, about 3% over what it measures (27082 bytes, 3.1%). Rejected: loading the step with `import()`,
   which the single-file `file://` build inlines anyway; and a render prop for the step, a second way to show it for
   the sake of a budget.
+
+## The real security screen: a fresh second-factor check, and Clerk's reverification on SSSB's step (2026-12-02, `feat/second-factor-clerk`)
+
+Slice 4 of second-factor enrolment: `RealSecurityScreen` (`packages/kit/src/adapters/real/security-form.tsx`), the
+`SecondFactorClient` over Clerk's client. Three review rounds (two Opus, one Fable, plus a Fable reviewer on the
+security questions) shaped what follows. Each decision with what was rejected.
+
+- **Removal and replacement begin with a check this adapter starts, at `second_factor`, answered with a code only.**
+  The port requires them to begin with `confirm`, and Clerk's `useReverification` asks only when Clerk's server wants a
+  fresh check, which a recent sign-in does not. So the adapter calls `session.startVerification({ level:
+'second_factor' })` itself, asks for a code from the app or a backup code, attempts it
+  (`attemptSecondFactorVerification`, `totp` or `backup_code` by the proof's `kind`), and only then calls `disableTOTP` or
+  `createBackupCode`. The person doing either has an authenticator (the screen offers both only then). A verification
+  that is not waiting for a code, at the start or after a restart, is refused. Rejected: `first_factor`, where a stolen
+  password alone would remove the second factor it guards; `multi_factor`, which also asks for a password that an
+  account signed up through a social provider does not have; and relying on Clerk's reverification alone, which a fresh
+  session skips.
+- **Clerk's reverification is answered on SSSB's step.** `useReverification` is always given `onNeedsReverification`,
+  which keeps Clerk's modal shut (`@clerk/shared` 4.50.0 opens it only when that option is absent). The proof is tried on a
+  verification the adapter starts at the level Clerk asks for, and what is asked follows that verification
+  (`first_factor` a password, `second_factor` a code, `multi_factor` both); then Clerk's `complete()` retries the call
+  once, and cancelling calls Clerk's `cancel()`. A level-less request, which is what `@clerk/shared` 4.50.0 delivers for
+  every call that throws `session_reverification_required`, is checked at `second_factor`, the default its type for
+  Clerk's own verification UI documents; whether Clerk answers that with a password for a person who has no second
+  factor yet is for the cutover row. A level it names and this adapter does not know, or a check Clerk offers only
+  another way (an emailed code, a passkey), is cancelled and refused `failed`. Rejected: Clerk's own modal, which
+  ADR-0003 rules out (one auth UI); refusing a level-less request, which (the first round's code did this) would have
+  refused every real reverification; and answering with an emailed code, which the step does not collect.
+- **Every `confirm` takes repeated calls, and a proof is spent once a change fails.** The screen calls the same
+  continuation again after a refusal. A wrong proof (`form_code_incorrect`, `form_password_incorrect`,
+  `form_param_format_invalid`) is tried again on the same verification; another refusal starts a new one on the next
+  call. When the change itself then fails, or throws, the check is not left passed: the next call needs a fresh proof.
+  A cancel, shared with the step a password hands on to, stops a change whose proof was still being tried. A call Clerk
+  retried and refused runs again from the start after a fresh proof, and its refusal is never reported as a wrong proof;
+  a set-up code is not run again (it has likely expired), so that step answers `failed` without checking anything, or,
+  when the set-up got as far as owing codes, replaces them after a fresh proof. Rejected: a single-use continuation,
+  which would answer the person's second try with `failed`; and a passed check that stays passed, which an earlier
+  round showed lets whatever is typed next remove the app.
+- **Each check is bound to the person.** A check records the signed-in user's id when it begins and refuses a try made
+  once the signed-in user or the session's user is someone else (another session became active in the browser).
+- **Kept codes are replaced at enrolment, and retired at the last removal.** Whether the person holds codes is read from
+  the user reloaded before `verifyTOTP` (a failed read counts as holding them), and again after it when Clerk issued no
+  codes; when they hold a set, `createBackupCode` follows at once, through the same reverification, and its codes are
+  the ones shown. If that replacement does not finish, the codes are owed: the next confirmation replaces them after a
+  fresh check, without checking the app's code again (Clerk has taken it). When a removal leaves no second factor and
+  Clerk still holds codes that it no longer counts as one (`twoFactorEnabled` not `true`), they are replaced by a set
+  nobody sees. Rejected: trusting `verifyTOTP`'s answer alone, which carries codes only for a person who had none; and
+  replacing a kept set while Clerk still counts it as a second factor, which would leave the person a sign-in step they
+  hold no code for. Known gap: owed codes live in the screen's memory, so a person who leaves the page before the
+  replacement keeps the old set, unless the removal before already retired it or Clerk dropped it. Persisting the debt
+  would need a server-side record, which this slice does not add; the cutover row checks whether `disableTOTP` drops the
+  codes, which would close it.
+- **A call that answers without doing is a failure.** Each change is checked on what Clerk answered (a secret and a
+  URI, `verified: true`, a non-empty list of codes, a verification whose status moved, one whose status is not one of
+  the three known being dropped) and, for a removal, on the user read again (`totpEnabled === false`), with Clerk's own
+  `deleted` only when that read fails. A read that fails after new codes were made does not lose them.
+- **Errors.** The wrong proofs above are `invalid-code`; HTTP 429, `too_many_requests` and `user_locked` are
+  `too-many-attempts`; anything else is `failed`. Nothing logs a code, a password or a secret.
+- **The client is built once, after mount.** It remembers codes owed from a set-up while the screen is mounted, and its
+  calls read the newest user, session and reverification through refs; a call before mount is a failure. Rejected:
+  rebuilding it per render (the owed replacement would be forgotten between tries).
+- **Proof of the conformance entry.** `adapters/real/security-form` is in `real-auth-provider`'s `FORMS`. A scratch app
+  whose security page imports it under a layout without `RealAuthProviders` is reported (the check fails), and passes with
+  the provider layout above; with the entry taken out, the same page is not seen at all.

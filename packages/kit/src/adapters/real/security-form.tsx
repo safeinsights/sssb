@@ -17,32 +17,43 @@ import type {
 /**
  * The security screen in real mode: `@sssb/kit/components/auth/security-screen` over a `SecondFactorClient` built from
  * Clerk's client (`useUser`, `useSession`, `useReverification`), acting on the signed-in person's own Clerk user and
- * nobody else's. Clerk's own UI never opens: every time Clerk wants the person to prove it is them, the screen's own
- * confirm step asks.
+ * nobody else's. Clerk's own UI never opens: `useReverification` is always given `onNeedsReverification`, and every
+ * time Clerk wants the person to prove it is them, the screen's own confirm step asks.
  *
  * - **State** is the Clerk user's `totpEnabled`, a phone number reserved for second factor, and `backupCodeEnabled`,
  *   each only when exactly `true`, through `secondFactorState`.
  * - **Setting up** is `user.createTOTP()` (the secret and its `otpauth://` URI) and then `user.verifyTOTP({ code })`.
- *   Clerk hands back backup codes from `verifyTOTP` only to a person who has none, so a person who already holds codes
- *   (a set Clerk kept through an earlier removal) gets a new set at once from `user.createBackupCode()`: codes issued
- *   before a removal never work after a new enrolment. That call goes through the same reverification as the others,
- *   so Clerk may ask for a code from the new app first.
+ *   Clerk is expected to hand back backup codes from `verifyTOTP` only to a person who holds none, so whether the
+ *   person holds codes is read from the user, reloaded, before the code is checked (a read that fails counts as
+ *   holding them), and again after it when Clerk issued none. A person who holds codes (a set Clerk kept through an
+ *   earlier removal) gets a new set from `user.createBackupCode()` at once: codes issued before a removal must not
+ *   work after a new enrolment. If that replacement does not finish, the codes are owed: the next confirmation, or the
+ *   same confirm step, replaces them after a fresh check, without checking the app's code again.
  * - **Removing** the authenticator and **replacing** the backup codes always begin with a fresh check the screen asks
  *   for (`SecondFactorChallenge`): `session.startVerification({ level: 'second_factor' })`, answered with a code from
- *   the app or a backup code, and only then `user.disableTOTP()` / `user.createBackupCode()`. A session alone never
- *   removes a factor or renews the codes, however recently it signed in.
- * - **Clerk's reverification** (`useReverification`'s `onNeedsReverification`) becomes a further `confirm`: its level
- *   says what is asked for (`first_factor` a password, `second_factor` a code, `multi_factor` both), the proof is tried
- *   on a verification this adapter starts at that level, and then Clerk's `complete()` retries the call; cancelling the
- *   step calls Clerk's `cancel()`.
+ *   the app or a backup code and nothing else, and only then `user.disableTOTP()` / `user.createBackupCode()`. A session
+ *   alone never removes a factor or renews the codes, however recently it signed in. When the removal leaves no second
+ *   factor and Clerk still holds codes it no longer counts as one (`twoFactorEnabled` not `true`), they are replaced by a
+ *   set nobody sees, so a printed set stops working.
+ * - **Clerk's reverification** (`onNeedsReverification`) becomes a further `confirm`. Its level says what is asked for
+ *   (`first_factor` a password, `second_factor` a code, `multi_factor` both, read from the verification the adapter
+ *   starts at that level). A call that throws Clerk's `session_reverification_required` arrives with no level at all in
+ *   `@clerk/shared` 4.50.0 (`resolveResult` in its `dist/react/index.mjs`), and is checked at `second_factor`, the
+ *   default its type for Clerk's own verification UI documents (`__internal_UserVerificationProps.level`); a person with
+ *   no second factor is then asked for their password, if Clerk answers that check with its first factor. Clerk's
+ *   `complete()` then retries the call once; cancelling the step calls Clerk's `cancel()`.
  *
- * Every `confirm` takes repeated calls until it succeeds or is cancelled: after a wrong code the screen stays on the
- * step and calls the same one again. A Clerk call that answers without moving what it should have (clerk-js drops a
- * failed request where it takes the browser to be offline) is a failure, never a success: each change is checked on
- * what Clerk answered and on the user read again (`user.reload()`). Nothing here logs a code, a password or a secret.
+ * Every `confirm` takes repeated calls until it succeeds or is cancelled: after a wrong proof the screen stays on the
+ * step and calls the same one again, and the proof is tried on the same verification. A change that then does not
+ * happen leaves no passed check behind: the next try needs a fresh proof. Each check is bound to the person signed in
+ * when it began. A Clerk call can answer without doing anything (clerk-js drops a failed request where it takes the
+ * browser to be offline, as ./sign-in-form.tsx records), so each change is checked on what Clerk answered and, for a
+ * removal, on the user read again (`user.reload()`). Nothing here logs a code, a password or a secret.
  *
  * Limits: a check is answered with a password or a code from the app or a backup code. An account Clerk would check
- * only another way (an emailed code, a passkey) is refused (`failed`), never shown Clerk's own modal.
+ * only another way (an emailed code, a passkey) is refused (`failed`), never shown Clerk's own modal. Codes owed from a
+ * set-up live in this screen's memory: a person who leaves the page before they are replaced keeps the old set, unless
+ * the removal before already replaced it (above) or Clerk dropped it (cutover row `auth-dev` checks).
  *
  * AUTHORED — CUTOVER (`auth-dev`): never run against a real Clerk instance. Lives in packages/kit/src/adapters because
  * it imports the vendor SDK; mount it under `RealAuthProviders`, which provides Clerk's hooks.
@@ -206,7 +217,9 @@ function needsOf(verification: Verification): readonly ProofNeeded[] | null {
  * to the person signed in when it was made: a try made once the signed-in user or the session's user is someone else
  * (another session became active) is refused. `complete` is answered only when this try's own proof moved the check to
  * it, never for a verification that came back complete with nothing tried. After a refusal that is not a wrong proof the
- * next try starts a new verification, since Clerk may have ended the old one; `reset` does the same on demand.
+ * next try starts a new verification, since Clerk may have ended the old one; `reset` does the same on demand. A new
+ * verification that wants more than the proof carries (a password before the code) answers with what it needs.
+ * `codeOnly` (a removal's, a replacement's) refuses any verification that is not waiting for a code.
  */
 function sessionCheck(access: ClerkAccess, level: Level, { codeOnly = false }: { codeOnly?: boolean } = {}) {
     const owner = access.user()?.id ?? null
@@ -346,8 +359,9 @@ function confirmStep<T>(
  * them, the answer is a `confirm` instead: the proof is checked at the level Clerk named (`second_factor` when it names
  * none), then Clerk's `complete()` retries the call, whose answer comes back from that `confirm`. Cancelling it calls
  * Clerk's `cancel()`. A `confirm` called again after its call was already retried and refused runs the whole thing again
- * from the start, after a fresh proof, unless `rerun` is false (a call that carries what the person typed for it, such as
- * a set-up code, which by then has likely expired): that answers `failed`, and the person starts the step again.
+ * from the start, after a fresh proof, unless `rerun` says otherwise (a call that carries what the person typed for it,
+ * such as a set-up code, which by then has likely expired): with nothing to run, the step is spent and answers `failed`
+ * to every try, checking nothing, until the person cancels it.
  */
 function reverified<T, R>(
     access: ClerkAccess,
@@ -391,16 +405,17 @@ function reverified<T, R>(
     async function follow(afterProof = firstAfterProof): Promise<SecondFactorOutcome<R>> {
         const event = await next()
         if (event.kind === 'value') return finish(event.value)
-        // Clerk's cancellation of a request this adapter dropped lands here too, as a failure. A wrong code after the
-        // retry is the call's own (a set-up code typed before the check, expired since), never the proof just given.
+        // An error is a refusal. A wrong code after the retry is the call's own (a set-up code typed before the check,
+        // expired since), never the proof just given.
         if (event.kind === 'error') {
             const reason = refusalFor(event.error)
             return refused(afterProof && reason === 'invalid-code' ? 'failed' : reason)
         }
         const { params } = event
         // @clerk/shared 4.50.0 hands no level for the error a clerk-js resource call throws
-        // (`session_reverification_required`: `resolveResult` answers a hint with no config), so a missing level is the
-        // one Clerk's own verification defaults to; a level it does name must be one this adapter knows.
+        // (`session_reverification_required`: `resolveResult` answers a hint with no config), so a missing level is
+        // `second_factor`, the default the type of Clerk's own verification UI documents (module header); a level it does
+        // name must be one this adapter knows.
         const level = params.level ?? 'second_factor'
         if (level !== 'first_factor' && level !== 'second_factor' && level !== 'multi_factor') {
             params.cancel()

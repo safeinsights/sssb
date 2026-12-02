@@ -127,7 +127,8 @@ function verification() {
 /**
  * `useReverification` as @clerk/shared 4.50.0 runs a call with `onNeedsReverification`: when Clerk wants a fresh check it
  * asks once; on `complete` it retries the call once, and a retry that still wants a check comes back as the hint itself,
- * a value, never a second question; on `cancel` the call rejects.
+ * a value, never a second question; on `cancel` the call rejects. A call that throws Clerk's error arrives with no level
+ * (`NeedsCheck(undefined)`); a test that names one stands for a hint answered with its config.
  */
 const reverification = { complete: vi.fn(), cancel: vi.fn() }
 const HINT = { clerk_error: { type: 'forbidden', reason: 'reverification-error' } }
