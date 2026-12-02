@@ -9760,3 +9760,84 @@ later slices build on. Three decisions, each with what was rejected.
   code repeats; a source that only repeats itself throws rather than loop. `hasSecondFactor` needs a `factors` array holding a
   factor it knows, and `secondFactorState` takes only a literal `true`, so a malformed state reads as none. `AuthUser` does not say that THIS session passed a second step: it says what
   the provider holds. The fake store's writers arrive with the Simulator's routes in the next slice; this one reads.
+
+## Second factors in the simulated world: the store's writers, its routes and client, and the sign-in step (2026-12-02, `feat/second-factor-fake`)
+
+The second slice of second-factor enrolment on `int-second-factor`: the fake side of the plan's decisions 4, 5, 7 and 8,
+and the calls this slice made itself, each with what was rejected.
+
+- **Every proof goes through one function, and the replay floor cannot be left out.** The fake store
+  (`adapters/fake/second-factor-store.ts`) accepts a code from an enrolled person only in `checkProof` (its private
+  `proofStep`), which sign-in, removal and renewal all call. An authenticator code is checked by `verifyAfterStep`, a
+  wrapper over `verifyTotp` whose `afterStep` is a required number (the stored `lastStep`, or `-1`), so no caller can
+  forget it; the accepted step is stored. A code is a backup code when it says so (`kind: 'backup'`) or is not six
+  digits; it is normalised, matched and removed. Rejected: calling `verifyTotp` at each call site, where an omitted
+  `afterStep` silently allows a replay.
+- **Removing and renewing always ask for a code first (decision 5).** The shared port patch makes their first answer a
+  `SecondFactorChallenge`, never `done`; the Simulator's `remove` and `backup-codes` answer `{ status: 'confirm', needs:
+['code'] }` without a proof (or a refusal when the change cannot start: no authenticator, or locked out), and act with
+  `{ proof }`. Removal deletes the secret, any pending one, the replay floor and every backup-code hash, so a code
+  issued before a removal never works after a new setup (decision 4's invariant). Rejected: asking for no proof on a
+  fresh session, which would let anyone at an unlocked screen remove the factor.
+- **Backup codes are kept as salted SHA-256 hashes.** A per-person random salt beside the hashes,
+  `sha256(salt + ':' + code)`, compared with `timingSafeEqual` over every hash without stopping at a match; the codes are
+  returned once and never stored or logged. Rejected: a slow hash (scrypt or argon2), which buys nothing for a code of
+  about 49 bits held in a developer's data directory and slows every test; and unsalted hashes, which make the same code
+  the same hash for two people.
+- **Five wrong codes in a row lock a person out for five minutes.** `failedAttempts` and `lockedUntil` per person,
+  counted by `checkProof` and `confirmAuthenticator` alike; a locked-out try is refused `too-many-attempts` without its
+  code being looked at or counted, a right code clears the count, and reaching the limit starts the count again for
+  after the lockout. Constants `MAX_FAILED_ATTEMPTS` and `LOCKOUT_MS`, tested with an injected clock. Rejected: a
+  lockout that grows with each round (more to explain for a simulated world); and none, which lets a six-digit code be
+  guessed in about a million tries.
+- **The wall clock, not the world clock.** Codes and lockouts use `Date.now()`: the codes are an authenticator app's,
+  and the app on a phone (or a Playwright spec's `totpCode`) does not follow the Simulator's clock. Rejected:
+  `worldNow()`, under which advancing the world clock would make every phone's code wrong.
+- **One change at a time per process.** Every writer is one read-check-write inside `serialised`, a promise queue, then
+  `writeJsonAtomic`; two requests cannot both consume one code (tested with four at once, under the lockout's limit). A simulated world is one dev
+  server; two processes on one data directory are not guarded. Rejected: a lock file, for a case no simulated world has.
+- **A broken store keeps people out, never lets them in.** Whether sign-in asks for a code is decided by
+  `signInChallengeFor`, wider than `secondFactorStateFor` on purpose: an entry holding a `secret` of any value, or one
+  that is not an object, is asked, and `checkProof` takes no code against a secret it cannot read, a replay floor that
+  is not an integer, or hashes and a salt of the wrong shape; a count or a lockout that is not a number reads as locked.
+  `AuthUser.secondFactor` keeps slice 1's narrower reading, so such a person shows no factor but cannot pass the step:
+  the safe direction to disagree in. Rejected: reading a broken entry as no factor, which would sign its person in.
+- **The self-only routes read no person (decision 7).** `server-lib/simulated-second-factor.ts`, registered in the
+  catch-all's `ROUTES` under `second-factor/{state,start,confirm,remove,backup-codes}`, acts on `auth.requireUser()`'s
+  id; only `code`, `proof.code` and `proof.kind` are read. A test per route sends a body naming another person
+  (`personId`, `userId`, `email`) and checks the other person's record is untouched, and each route is 404 when not
+  simulated. A refusal is answered with a 4xx as well (422 a wrong code, 429 locked out, 409 anything else) so a log
+  shows it; the client reads the body. Rejected: an `authorize(...)` call, whose `User` rule grants a person with the
+  role `none` nothing under a fixed org source (the plan's reasoning).
+- **The simulated client** (`@sssb/kit/adapters/fake/second-factor-client`, its one new `exports` entry) uses `fetch`
+  alone, sends `content-type: application/json` on every POST, and reads an answer it does not recognise, a network
+  failure or a 5xx as `refused` `failed`. A removal or renewal that the server answers `done` before any proof was asked
+  is reported as `failed`, so the client keeps `SecondFactorChallenge`'s promise even against a wrong server.
+- **The sign-in twin decides from the store (decision 8).** `devSignIn(personId, proof?)` answers `complete`,
+  `needs-second-factor` with the factors (the authenticator, and `backup` while codes remain), or `refused`, and writes
+  a session only on `complete`. A proof for a person with no factor is not looked at.
+- **The bypass is a kit-internal function, not an argument.** The Simulator's "become this person" and a demo preset's
+  viewpoint call `signInAsWorldControl` (`adapters/fake/world-sign-in.ts`), which has no `exports` entry, so no app
+  route can reach it; the session writing both sign-ins share moved to `adapters/fake/session.ts`, internal too.
+  Rejected: a `skipSecondFactor` flag on the exported `devSignIn`, which any app route could pass.
+- **A route written before the second step refuses by writing no session.** An app whose dev sign-in route still calls
+  `devSignIn(personId)` and answers 200 whatever comes back leaves an enrolled person unsigned: the old picker
+  navigates, and the page sends them back to sign-in. The new route answers a non-2xx for anything but `complete`, so
+  an old picker against it shows a refusal. Rejected: throwing from `devSignIn` when no proof is given, which makes the
+  old route answer 403 but leaves the new route no way to learn the factors without a second function or a sentinel
+  argument; the outcome (no session) is the same.
+- **The scaffold change is Action `optional`.** Nothing changes for an app until one of its simulated people sets up a
+  second factor, which needs the security screen a later scaffold adds; until the route and glue are applied, such a
+  person cannot sign in through the picker, never signs in without a code. Rejected: `required`, which would tell
+  every adopter their app breaks on upgrade when it does not.
+- **The picker shows the existing `SecondFactorStep`.** `onPick` may resolve `{ secondFactor }`, and `onVerify` answers
+  `true`, `false` or `'too-many-attempts'`; a lockout returns to the list with one new line of copy,
+  `auth.pickerTooManyAttempts`, because the step's generic error ("check the code") would send a locked-out developer
+  to retry for five minutes. `pickerChallenge(body)`, exported beside it, reads the route's challenge, so neither app's
+  glue repeats the parsing. Rejected: a second copy of the step for the picker.
+- **The People tab shows the code the fake takes now.** `currentAuthenticatorCode` gives the current step's code, or the
+  next step's once the current one is spent (the window takes one step ahead), or nothing. Its route,
+  `second-factor/code?person=`, takes a person from the query: the world's own control, as "become this person" already
+  signs the operator in as anyone with no code. `PeopleApp` takes the code from an `authenticatorCode` callback its host
+  supplies, so the static demo can supply its own later. Rejected: putting the code in the `summary` poll, which would
+  send every enrolled person's code to every Simulator poll whether or not the People tab is open.
