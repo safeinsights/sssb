@@ -110,7 +110,8 @@ import ts from 'typescript'
  *   (`abilityActorFromCredential`, `machineActor`) are judged as a helper is, by what they are handed;
  * - SSSB's `requirePersonCaller` (`@sssb/kit/server-lib/person-caller`, imported from that module), in a route: it
  *   verifies the token in the request it is handed, or reads the session, so the request it is handed is not judged; its
- *   verifier must be a name imported from another module (`personCallerRefusal`);
+ *   verifier must be a name imported from another module or a namespace import's member, and it is called directly
+ *   (not through `.call`, `.apply` or `.bind`) with no spread argument (`personCallerRefusal`);
  * - the `actor` or `identity` of the function `withServiceCaller` is handed in a route, destructured as a plain field
  *   (`withServiceCaller(async ({ actor }) => …)`) or read off a whole parameter (`ctx.actor`), neither reassigned:
  *   the wrapper builds them from the key it verified, and is trusted as the gate `service/` requires is. Its `request`

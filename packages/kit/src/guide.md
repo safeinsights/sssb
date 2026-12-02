@@ -150,11 +150,13 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `@sssb/kit/server-lib/person-caller`, inside `withPortErrors`, and authorizes its `actor`:
   `const { actor, tenantId, org } = await requirePersonCaller(request, cliTokens)`, then
   `authorize(actor, action, subject)`. The verifier (`PersonCredentialVerifier`, `{ header, verify }`) lives in a
-  module of its own and is imported by name; one written in the route fails the check. Its `header` is `x-` and
+  module of its own and is imported by name (or as a namespace import's member, never a property of an imported
+  object); one written in the route fails the check. Its `header` is `x-` and
   lowercase letters, digits and hyphens, never `Authorization`, which the distribution replaces; `verify(token)` returns
   the person, tenant, org and credential (`kind` one of your `AppPersonCredentialKind`s, `id` the token row's), or null.
   With the header present the token decides: one that does not verify, or a person no longer a member, is a 401, never
-  the session. Without it, the session is read. The cross-site guard still runs first, so a token caller sends a JSON
+  the session. Without it, the session is read. Revoke a person's tokens when they leave a tenant: their standing is
+  re-read by org, never which tenant their account names. The cross-site guard still runs first, so a token caller sends a JSON
   body on a POST, PUT or PATCH. Never resolve a token in a helper of your own: one that reads the header through
   `headers()` inside itself passes the check unseen, which is the shape this rule replaces. A login trade (a route that
   turns a one-time code a signed-in person approved into a token) acts as nobody: name it in `authz-exemptions.mjs`

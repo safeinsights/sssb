@@ -27,7 +27,7 @@ declare const fromOneRow: unique symbol
  * person's standing by slug (the auth port names orgs that way) and applies it to the id every sameOrg
  * check compares, so a pair taken from two places could carry one org's role into another's.
  *
- * BRANDED: {@link orgIdentityForSlug} is the only producer, so a hand-paired `{ id, slug }` literal does
+ * BRANDED: {@link orgIdentityForSlug} and {@link orgIdentityForId} are the only producers, so a hand-paired `{ id, slug }` literal does
  * not compile where one is expected. (A test may cast one; an app that casts has chosen to.)
  */
 export interface OrgIdentity {

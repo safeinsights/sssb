@@ -863,7 +863,9 @@ export async function POST(request: Request): Promise<Response> {
 ```
 
 - **The verifier is yours**, `{ header, verify }` (`PersonCredentialVerifier`), in a module of its own and imported by
-  name: the authorization check refuses one written in the route, which could return anyone. `header` is `x-` and
+  name, or as a member of a namespace import (`import * as tokens from …`, then `tokens.cli`): the authorization check
+  refuses one written in the route, which could return anyone, and a property of an imported object, which any module
+  can replace. `header` is `x-` and
   lowercase letters, digits and hyphens (`x-acme-token`): a header no browser sends of its own, and one that reaches
   your server through `SssbApp`'s distribution, which signs every origin request in `Authorization` and so replaces
   whatever a caller sent there. `verify(token)` looks the token up (by a hash, compared in constant time) and returns
@@ -876,7 +878,8 @@ export async function POST(request: Request): Promise<Response> {
   Without the header, the session is read, as `auth.requireUser()` would.
 - **The person's standing is read on every call**, through `abilityActorFromCredential`: a token caller removed or
   demoted is judged as they are now. Their actor never wields `manageAll`, and reaches a session-only subject only where
-  your `nonSessionAdministration` names the token's kind.
+  your `nonSessionAdministration` names the token's kind. Which tenant the person's account names is not re-read (no
+  port call reads another account's tenant): revoke a person's tokens when they leave a tenant.
 - **The cross-site guard still runs first** (`withPortErrors`), for both callers. A command-line tool sends no
   `Sec-Fetch-Site`, and sends a JSON body on a POST, PUT or PATCH; a file goes through a storage upload target, as a
   browser's does.

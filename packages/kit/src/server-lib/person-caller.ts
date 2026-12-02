@@ -23,8 +23,9 @@ import { AuthRequiredError, NotFoundError } from '../ports/errors'
  * ```
  *
  * The authorization scan (@sssb/kit/authz/route-scan.ts, "WHOSE ACTOR") takes what this returns for the caller, as it
- * takes `auth.requireUser()`'s, when it is THIS function, imported from this module, and its verifier is a name
- * imported from another module (a function written in the route could return anyone).
+ * takes `auth.requireUser()`'s, when it is THIS function, imported from this module and called directly with no spread
+ * argument, and its verifier is a name imported from another module or a namespace import's member (a function written
+ * in the route could return anyone).
  *
  * Which credential, in this order:
  *
@@ -37,10 +38,10 @@ import { AuthRequiredError, NotFoundError } from '../ports/errors'
  * - Otherwise the session (`auth.requireUser()`, `AuthRequiredError` when signed out), acting in its active org.
  *
  * Only the verifier's own header is read, never `Authorization`: behind SSSB's distribution that header is
- * CloudFront's signature of the origin request (../service-auth/credential.ts), and in front of it a `Bearer` there
- * may be the auth provider's own session token. The header's name is `x-` and lowercase letters, digits and hyphens: a
- * header no browser sends of its own, and one a page on another origin cannot set without a CORS preflight, which no
- * route of an SSSB app answers.
+ * CloudFront's signature of the origin request (`presentedCredential`'s comment, ../service-auth/credential.ts), and in
+ * front of it a `Bearer` there may be the auth provider's own session token. The header's name is `x-` and lowercase
+ * letters, digits and hyphens: a header no browser sends of its own, and one a page on another origin cannot set
+ * without a CORS preflight, which fails unless the route answers it with `Access-Control-Allow-Origin` and credentials.
  *
  * The cross-site guard is the route's, as for every mutation: call this inside `withPortErrors(request, …)`, which
  * runs `refuseCrossSite` first, for both callers. A session caller needs it (the cookie is sent by the browser on its
@@ -51,7 +52,10 @@ import { AuthRequiredError, NotFoundError } from '../ports/errors'
  * The person's standing is read on every call, for both: a token caller's through `abilityActorFromCredential`
  * (removed or demoted, they are judged as they are now), a session's through the session. A token caller's actor
  * never wields `manageAll`, and reaches a session-only subject only where the app's `nonSessionAdministration` widens
- * it to the token's kind (@sssb/kit/core/abilities).
+ * it to the token's kind (@sssb/kit/core/abilities). What is NOT re-read for a token caller is which tenant the
+ * person's account names: the auth port reads a member's standing by org, and no port call reads another account's
+ * tenant, so a person whose account moves to another tenant keeps a token bound to an org of the old one for as long
+ * as their membership of that org stands. Revoke a person's tokens when they leave a tenant.
  *
  * Issuing, storing and revoking tokens is the app's (SSSB owns none yet: safeinsights/sssb#108). The verifier is the
  * one place a token becomes a person, so a kit-owned token store would plug in here as a verifier of its own.

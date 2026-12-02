@@ -9719,7 +9719,7 @@ sign-in) could not tell whether the address was confirmed: `AuthUser` carried `e
 
 An app whose routes take either a person's session or a personal API token its command-line tool sends in a header had
 no honest way through the authorization scan's actor rule (safeinsights/sssb#364's "WHOSE ACTOR", 0.12.0). The rule
-refuses a helper handed the request, so the app's one caller resolver failed every route, and the 2026-11-25 entry's way
+refuses a helper handed the request, so the app's one caller resolver failed every route, and the 2026-12-01 entry's way
 through ("resolve the caller with the session") does not exist for a token. `abilityActorFromCredential`, which the
 rule's hint names, is judged by what it is handed and failed the same way. What passed was a dodge: a helper that reads
 `headers()` inside itself, out of the scan's sight.
@@ -9757,6 +9757,12 @@ rule's hint names, is judged by what it is handed and failed the same way. What 
   Unlike `presentedCredential` (the machine callers' reader), there is no `Authorization: Bearer` fallback. An `x-`
   name is one no browser sends of its own and that a page on another origin cannot set without a preflight. The check
   is at call time and throws (a 500), as `machineActor`'s kind check does.
+- **A token caller's tenant is the token's, not re-read.** The auth port reads a member's standing by org
+  (`getMember`), and no call reads another account's tenant, so a person whose account moves to another tenant keeps a
+  token bound to an org of the old one while that membership stands; their session, which names the new tenant, would
+  be refused there. Rejected: a new auth-port method to read an account's tenant, a port change every adapter (and an
+  app's own adapter) would have to make for a case the app can close by revoking the person's tokens, which the guide
+  and the adopting reference now say.
 - **The actor is `abilityActorFromCredential`'s.** Standing re-read on every call, never `manageAll`, a session-only
   subject reached only through `nonSessionAdministration`. The verifier returns ids (`tenantId`, `orgId`) and the kit
   reads the org's `OrgIdentity` itself, from one row within that tenant (`orgIdentityForId`, added beside
@@ -9764,7 +9770,10 @@ rule's hint names, is judged by what it is handed and failed the same way. What 
   `session` or `inbound-email`, a malformed kind, an empty user or credential id, or ids that are not uuids.
 - **The scan pins it as it pins `authorize`:** the name `requirePersonCaller` imported from that module, under any local
   name or through a namespace import; an app's function of the same name, a local look-alike, a default import or
-  another export of the module aliased to the name is a helper handed the request, refused as before. A route's only:
+  another export of the module aliased to the name is a helper handed the request, refused as before. A spread among
+  its arguments (which moves which one is the verifier) and a call through `.call`, `.apply` or `.bind` are refused,
+  and so is a verifier that is a property of a named import's object (any module can replace it; a namespace import's
+  member cannot be). A route's only:
   a page or a Server Action has no request of its own and a browser sends no token header on either. The request it is
   handed is not judged, since a token it carries is verified wherever it came from. Like `authorize`'s, the pin is by
   specifier: a tsconfig `paths` entry that sends `@sssb/kit/server-lib/person-caller` to a file of the app's is not
@@ -9784,4 +9793,6 @@ rule's hint names, is judged by what it is handed and failed the same way. What 
   handed the request (`route-scan.test.ts`, "refuses a function of the same name that is not SSSB's"); with its verifier
   check removed it passes a verifier written in the route ("refuses a verifier that is not a name imported"); the
   resolver falling back to the session on a token that does not verify fails `person-caller.test.ts` ("is
-  AuthRequiredError, never the session"). The fixture's `dockets/badged/route.ts` is the reference route.
+  AuthRequiredError, never the session"); with the spread check or the `.call` check removed, a call that hands it a
+  verifier written in the route passes ("refuses a spread among its arguments, and a call through .call, .apply or
+  .bind"). The fixture's `dockets/badged/route.ts` is the reference route.
