@@ -9617,8 +9617,8 @@ route still answered 200. Reported by an adopter's review of 0.10.1.
   is 18. With a 14-second wake: sweep to 16, schedules and retries to 18, deliveries to 16.
     - The first draft gave them 8 seconds (a leeway of 6, last start 22). The review found that too thin on exactly the
       ticks it serves: a paused database usually means a new server too (the tick's clock starts after Next has loaded
-      the route), the Data API driver holds a throttled statement for up to its resume budget, and an in-process job
-      runs inside its spawn.
+      the route), the Data API driver holds a transaction's start through a throttle for up to its resume budget, and an
+      in-process job runs inside its spawn.
     - Rejected: **scaling the whole 16-second plan into what is left after the wake.** A 14-second wake would leave the
       schedules half a second, one tenant's listing on the Data API, so the fix would pass a test on a fake clock and
       fail live.

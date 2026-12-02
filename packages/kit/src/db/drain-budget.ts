@@ -67,8 +67,8 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
 
 /*
  * The default windows in which each drain may START work. They are sized to the server's 30-second limit (@sssb/cdk's
- * `SssbApp`, the server function's `timeout` in `packages/cdk/src/sssb-app.js` in SSSB's repository; the tick runs inside the cron route's request): the
- * jobs port's sweep first (`SWEEP_WINDOW_MS`, its first 2 seconds, safeinsights/sssb#252), then schedules, then job
+ * `SssbApp`, the server function's `timeout` in `packages/cdk/src/sssb-app.js` in SSSB's repository; the tick runs
+ * inside the cron route's request): the jobs port's sweep first (`SWEEP_WINDOW_MS`, its first 2 seconds, safeinsights/sssb#252), then schedules, then job
  * retries, then deliveries, so schedules may start work until 6 seconds, retries until 10 and deliveries until 16. A
  * delivery started at 16 seconds may take the POST's 10 (`WEBHOOK_TIMEOUT_MS`, ../server-lib/webhook-dispatch.ts) plus
  * its claim, record and audit transactions, which leaves about four seconds for those, the drain's other queries (its
@@ -100,8 +100,8 @@ export const DELIVERIES_WINDOW_MS = 16_000
  * seconds. What follows a delivery's start is its POST's 10 seconds and about four of transactions; what follows a
  * spawn's or a retry's start is its transactions, the runner's start call and, for a retry that fails to start, the
  * notification of its end, and on a tick that found the database asleep the server is often new too. Twelve seconds
- * leaves room for that, and for a statement the RDS Data API driver holds for a throttle. So with the defaults nothing
- * starts after 18 seconds.
+ * leaves room for that, and for a transaction's start that the RDS Data API driver holds through a throttle
+ * (`mayResend`, ../adapters/real/rds-data-dialect.ts). So with the defaults nothing starts after 18 seconds.
  */
 export const START_LEEWAY_MS = 2_000
 

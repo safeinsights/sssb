@@ -739,8 +739,8 @@ it with the rest of the app and nothing deletes it; the showcase carries the sam
   yours, as for your other secrets. Without the option nothing in a deployment ticks the route: the `scheduled-tick`
   row of the [cutover checklist](cutover-checklist.md).
 - **How much one tick does** is bounded, so a backlog cannot run the route past the server's 30-second limit: a tick's
-  sweep for lost jobs fails at most 100, starting none after its first 2 seconds (each window counted from the
-  database's wake, below) (a CodeBuild read already under way
+  sweep for lost jobs fails at most 100, starting none after its first 2 seconds (this window, the schedules' and the
+  retries' counted from the database's wake, below) (a CodeBuild read already under way
   may run past them: safeinsights/sssb#267); it spawns at most 100 due schedules, in
   its first 6 seconds, starts at most 100 due job retries (a failed attempt of a
   kind whose `jobRetry` lets it retry, once its delay has passed), none after 10 seconds, and attempts at most 100 due

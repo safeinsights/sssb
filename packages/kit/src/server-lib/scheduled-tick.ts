@@ -149,7 +149,8 @@ export interface TickBudget {
     /**
      * Milliseconds from the tick's start, the request's, after which no delivery is attempted: what follows the last
      * delivery (its POST's 10 seconds) has to fit in the server's limit however long the wake took. A server whose limit
-     * differs sets this to its limit less 14 seconds, and the other windows move with it.
+     * differs sets this to its limit less 14 seconds, and the latest start of the sweep, the schedules and the retries
+     * (`START_LEEWAY_MS` after it) moves with it.
      */
     deliveriesWindowMs: number
 }
@@ -286,8 +287,8 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
 }
 
 /**
- * The tick's wake: one small read of `tenants` (the table every drain lists first), through the transport's wait for a database that is resuming, given up on after
- * `giveUpMs` (wall-clock milliseconds). Any failure is a `DatabaseUnavailableError`: a read that small failing says only
+ * The tick's wake: one small read of `tenants` (the table every drain lists first), through the transport's wait for a
+ * database that is resuming, given up on after `giveUpMs` (wall-clock milliseconds). Any failure is a `DatabaseUnavailableError`: a read that small failing says only
  * that the database cannot be used now. A wake given up on may still settle later, and nothing waits for it.
  */
 async function wakeDatabase(database: DbPort, giveUpMs: number): Promise<void> {
@@ -336,12 +337,14 @@ async function wakeDatabase(database: DbPort, giveUpMs: number): Promise<void> {
 /**
  * Runs one tick (`runScheduledTick`) and answers it as an app's cron route does: 200 with `{ ok: true, ...result }`; or,
  * for a tick the scheduler should try again, a 503 with `Retry-After`: `{ ok: false, error: 'database-unavailable',
- * reason }` when the wake failed (nothing ran), and `{ ok: false, error: 'tick-incomplete', starved, sweepFailed,
- * ...result }` when the tick ran and cannot say it did its work. Both are logged as a warning. Any other error is
- * thrown, for the route's own wrapper (or Next's 500).
+ * reason }` when the wake failed (nothing ran) or a drain met the database unavailable (what ran before it is not
+ * reported), and `{ ok: false, error: 'tick-incomplete', starved, sweepFailed, ...result }` when the tick ran and cannot
+ * say it did its work. Both are logged as a warning. Any other error is thrown, for the route's own wrapper (or Next's
+ * 500).
  *
- * The route is `export const POST = withWebhookSecret(() => scheduledTickResponse())`; SSSB's scheduled-tick function
- * (`@sssb/cdk`'s `scheduledTick`) fails on any answer but a 200, so the tick is run again.
+ * The route is `export const POST = withWebhookSecret(() => scheduledTickResponse())`. SSSB's scheduled-tick function
+ * (`@sssb/cdk`'s `scheduledTick`) invokes the server once more on a 503 (or a 500), after its `Retry-After`, and fails
+ * when that answer is not a 200 either; the next tick then runs on schedule.
  */
 export async function scheduledTickResponse(options?: ScheduledTickOptions): Promise<Response> {
     try {
