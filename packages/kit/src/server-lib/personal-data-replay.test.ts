@@ -144,8 +144,13 @@ function worldOf(client: PGlite): World {
 const nobody = { findAccount: async () => null }
 
 const opened: World[] = []
+// The client is closed too: the dialect's destroy is a no-op (../adapters/fake/pglite-dialect.ts), so a restored world
+// left open keeps its whole database in memory until the file ends, and dozens of them took CI's runner past its memory.
 afterEach(async () => {
-    for (const world of opened.splice(0)) await world.db.destroy()
+    for (const world of opened.splice(0)) {
+        await world.db.destroy()
+        await world.client.close()
+    }
 })
 
 /** A loaded copy of `dump`: the restore. */
@@ -207,6 +212,7 @@ beforeAll(async () => {
     ).id
     base = await world.client.dumpDataDir('none')
     await world.db.destroy()
+    await world.client.close()
 })
 
 /** The provider: accounts by id and address, which a test may delete (the provider's own erasure). */

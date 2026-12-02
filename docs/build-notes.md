@@ -2468,12 +2468,13 @@ argument, since those paths are the world's data at run time and never code. To 
 starter and read the "Turbopack build encountered N warnings" block; each warning carries its import trace. The one
 left, `adapters/fake/data-dir.ts`'s `dataDir`, predates this and leaves the packed consumer's standalone clean.
 
-## The unit run on CI uses two workers (2026-12-01, `fix/data-requests-restore-export`)
+## A test's pglite world is closed with its client, not only its Kysely handle (2026-12-01, `fix/data-requests-restore-export`)
 
-After the personal-data slices met on `int-data-requests` (the surfaces' suites and the restore slice's), CI's
-`lint-typecheck-unit` job was shut down by the runner partway through the unit run three times in a row, at different
-tests, while each branch alone had passed. Run locally with three workers (Vitest's default on GitHub's four-core
-runner for a public repository), the coverage run's node processes peaked at about 17 GB, against the runner's 16 GB:
-many suites open pglite worlds of their own, and the v8 coverage adds to each worker. The root `vitest.config.ts` now
-sets `maxWorkers: 2` when `CI` is set, trading some minutes for headroom. Locally the default stands. If the job is
-shut down again, look first at which suites hold pglite worlds open across tests, then at the worker count.
+After the personal-data slices met on `int-data-requests`, CI's `lint-typecheck-unit` job was shut down by the runner
+partway through the unit run four times in a row, at different tests, each time while
+`server-lib/personal-data-replay.test.ts` was still running, though each branch alone had passed. The cause:
+`PGliteDialect`'s `destroy` is a deliberate no-op (`packages/kit/src/adapters/fake/pglite-dialect.ts`), so the file's
+`afterEach`, which called only `db.destroy()`, left every restored world's whole database in memory until the file
+ended. Run alone with coverage, the file's node processes peaked at about 17 GB; with `client.close()` beside
+`db.destroy()`, at about 4 GB. Capping CI at two workers did not help, and was reverted. A test that opens a pglite
+world per test closes the client itself; the conformance check's copies already did.

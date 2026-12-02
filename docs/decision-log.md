@@ -10113,7 +10113,3 @@ Slice S6, the last of the plan JP approved on 2026-12-01 (ADR-0016 decision 8). 
   safeinsights/sssb#390, whose entry above names its `runPersonalDataWork`, now removed): one function holds the order
   for the scheduled tick and for a simulated world, with the registry's dependencies built once by
   `tickPersonalDataDeps`. A test drives the Simulator's clock and run-due after a restore and finds no copy built.
-- **CI's unit run uses two workers** (the root `vitest.config.ts`, when `CI` is set): with the surfaces slice merged, the
-  whole unit run passed the runner's 16 GB with three and the runner was shut down three times. Rejected: a larger
-  runner, a settings change outside the repository; and splitting the job, which changes required check names. The
-  build notes have the measurement.
