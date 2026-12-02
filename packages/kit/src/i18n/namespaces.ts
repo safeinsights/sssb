@@ -31,4 +31,7 @@ export const FRAMEWORK_NAMESPACES = [
     'webhooks',
     'jobTimeline',
     'personalData',
+    'yourData',
+    'personalDataRequests',
+    'heldNotice',
 ] as const

@@ -1,0 +1,78 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+import { PersonalDataRequestsScreen } from '@sssb/kit/components/personal-data/requests-screen'
+import type {
+    PersonalDataAcceptanceHit,
+    PersonalDataOperatorRow,
+    PersonalDataPersonFound,
+} from '@sssb/kit/core/personal-data-view'
+
+/** One POST with a JSON body; a refusal rejects, so the screen keeps its state and shows its error. */
+async function post(path: string, body: unknown = {}): Promise<Response> {
+    const response = await fetch(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+    })
+    if (!response.ok && response.status !== 404) throw new Error(`POST ${path} answered ${response.status}`)
+    return response
+}
+
+/** The operators' personal-data page: what the screen shows is read from the app's routes, which authorize each call. */
+export function PersonalDataGlue() {
+    const [requests, setRequests] = useState<PersonalDataOperatorRow[]>([])
+    const [found, setFound] = useState<PersonalDataPersonFound | null | 'not-found'>(null)
+    const [acceptanceHits, setAcceptanceHits] = useState<PersonalDataAcceptanceHit[] | null>(null)
+
+    const refresh = useCallback(async () => {
+        const response = await fetch('/api/personal-data/requests')
+        if (!response.ok) return
+        setRequests(((await response.json()) as { requests: PersonalDataOperatorRow[] }).requests)
+    }, [])
+
+    useEffect(() => {
+        // Sets state only once the response lands: the "sync with an external system" case.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        void refresh()
+    }, [refresh])
+
+    /** A move of one request, then the list again. */
+    const move = async (requestId: string, action: string, body: unknown = {}) => {
+        const response = await post(`/api/personal-data/requests/${requestId}/${action}`, body)
+        if (!response.ok) throw new Error(`${action} answered ${response.status}`)
+        await refresh()
+    }
+
+    return (
+        <PersonalDataRequestsScreen
+            requests={requests}
+            found={found}
+            acceptanceHits={acceptanceHits}
+            onFind={async (email) => {
+                const response = await post('/api/personal-data/find', { email })
+                setFound(
+                    response.ok ? ((await response.json()) as { found: PersonalDataPersonFound }).found : 'not-found',
+                )
+            }}
+            onApprove={(requestId) => move(requestId, 'approve')}
+            onPause={(requestId, reason) => move(requestId, 'pause', { reason })}
+            onResume={(requestId) => move(requestId, 'resume')}
+            onCancel={(requestId) => move(requestId, 'cancel')}
+            onRequestExportFor={async (userId) => {
+                await post('/api/personal-data/people/export', { userId })
+                await refresh()
+            }}
+            onRequestEraseFor={async (userId) => {
+                await post('/api/personal-data/people/erase', { userId })
+                await refresh()
+            }}
+            onFindAcceptances={async (email) => {
+                const response = await post('/api/personal-data/acceptances', { email })
+                setAcceptanceHits(
+                    response.ok ? ((await response.json()) as { hits: PersonalDataAcceptanceHit[] }).hits : [],
+                )
+            }}
+        />
+    )
+}
