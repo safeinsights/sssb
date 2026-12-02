@@ -166,6 +166,13 @@ const NON_SESSION_HINT =
  * runs the guard itself, and the simulated upload endpoint takes a multipart form or a file's bytes, authenticated by the
  * HMAC fields of the target an authorized route minted. Every entry is backed by a fixture route that passes its gate
  * without the guard, as the exemptions above are.
+ *
+ * An app cannot add an entry here. Its own simulated-only route that must take a form (a stand-in for something a
+ * browser posts one to) is not spared the guard: it opens, right after its simulated-mode 404, with the form-accepting
+ * one, `refuseCrossSiteAcceptingForms`, which keeps the cross-site rule and relaxes only the content type, and which the
+ * scan accepts under that name nowhere else (./route-scan.ts `RootScanner.opensWithGuard`; the fixture's
+ * `simulator/gate/route.ts`). Names are matched, not modules (`gateName`): an app module that re-exports it as
+ * `refuseCrossSite` passes as the strict guard anywhere, as any function exported under that name always has.
  */
 export const MUTATION_GUARD: MutationGuard = {
     reason:

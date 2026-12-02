@@ -347,8 +347,10 @@ export interface HandlerFacts {
      * first statement, after an opening simulated-mode 404 with no `else`, is the guard's idiom on its own first
      * parameter (`const refused = refuseCrossSite(request)` then `if (refused) return refused`), or
      * `return withPortErrors(request, …)` on that parameter, whose other arguments are function literals or names,
-     * where that imported wrapper opens with the idiom on its own first parameter. No parameter of the handler or the
-     * wrapper may run code (a default). Names are matched, not modules (`gateName`).
+     * where that imported wrapper opens with the idiom on its own first parameter. A handler that opens with the
+     * simulated-mode 404 may instead follow it with the same idiom on the form-accepting guard
+     * (`refuseCrossSiteAcceptingForms`, `CrossSiteGuardNames.simulatedFormGuard`), and no other handler may. No
+     * parameter of the handler or the wrapper may run code (a default). Names are matched, not modules (`gateName`).
      */
     reachesCrossSiteGuard: boolean
     /**
@@ -403,14 +405,21 @@ export interface ScanOptions {
 /**
  * The names `HandlerFacts.reachesCrossSiteGuard` reads: the guard (`refuseCrossSite`, `@sssb/kit/server-lib/cross-site`)
  * and the wrappers that may carry it (`withPortErrors`, the app's own, in its `src/app/api/respond.ts`), which the scan
- * follows to their declaration through the imports.
+ * follows to their declaration through the imports; and the guard that also lets a form through
+ * (`refuseCrossSiteAcceptingForms`), which counts only right after an opening simulated-mode 404.
  */
 export interface CrossSiteGuardNames {
     guard: string
     wrappers: readonly string[]
+    /** Absent: no handler may open with a form-accepting guard. */
+    simulatedFormGuard?: string
 }
 
-const CROSS_SITE_GUARD: CrossSiteGuardNames = { guard: 'refuseCrossSite', wrappers: ['withPortErrors'] }
+const CROSS_SITE_GUARD: CrossSiteGuardNames = {
+    guard: 'refuseCrossSite',
+    wrappers: ['withPortErrors'],
+    simulatedFormGuard: 'refuseCrossSiteAcceptingForms',
+}
 
 /** Every route file under every root, each with its exported handlers analysed. */
 export function scanRoutes(roots: readonly ScanRoot[], options: ScanOptions = {}): ScannedRoute[] {
@@ -1074,7 +1083,9 @@ function judgeCrossSite(
         `handler's own first parameter, where withPortErrors is imported (the app's, from its ` +
         `src/app/api/respond.ts) and itself opens with the guard on its first parameter, or the guard itself: ` +
         `\`const refused = refuseCrossSite(request)\` then \`if (refused) return refused\` (refuseCrossSite from ` +
-        `@sssb/kit/server-lib/cross-site). ${guard.reason}` +
+        `@sssb/kit/server-lib/cross-site). A handler that opens with the simulated-mode 404 and must take a form (a ` +
+        `stand-in for something a browser posts one to) may use \`refuseCrossSiteAcceptingForms\` in that idiom ` +
+        `instead, right after the 404; no other handler may. ${guard.reason}` +
         `${notMachine} If your withPortErrors was written before the guard, copy the guard's two lines in as its first ` +
         `statements, as SSSB's starter has them. Nothing may run before the guard: a body read, a write, a branch that ` +
         `returns early, a Request built anew, a parameter default, an argument to the wrapper other than a function or a ` +
@@ -1751,6 +1762,10 @@ class RootScanner {
         const first = statements[at]
         if (first === undefined) return false
         if (guardIdiomAt(src, statements, at, request, this.crossSite.guard)) return true
+        // The form-accepting guard, only after the 404 that makes the handler nothing in a real build (`at` is 1 only
+        // when the handler opens with it): a simulated-only stand-in for something a browser posts a form to.
+        const form = this.crossSite.simulatedFormGuard
+        if (at === 1 && form !== undefined && guardIdiomAt(src, statements, at, request, form)) return true
         return (
             ts.isReturnStatement(first) &&
             first.expression !== undefined &&

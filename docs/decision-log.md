@@ -9715,6 +9715,52 @@ sign-in) could not tell whether the address was confirmed: `AuthUser` carried `e
   provider's value on, unverified included, to `getCurrentUser` and `getMember`, and a single tenancy over the
   provider's organizations to `getCurrentUser`.
 
+## A simulated-only route may take a form behind the cross-site rule: `refuseCrossSiteAcceptingForms` (2026-12-02, `feat/simulated-form-posts`)
+
+The 0.11.0 guard check (`MUTATION_GUARD`, the 2026-12-01 entry "Every cookie-authenticated mutation passes one
+cross-site guard") makes every mutation open with `refuseCrossSite`, directly or through `withPortErrors`, and
+`refuseCrossSite` answers 415 to a body that is not `application/json`. An app's simulated-only stand-in for an edge
+gate, a route that opens with the simulated-mode 404 and must take the gate's password form as a form-encoded POST
+because the deployed gate does, had no passing shape: the check spares only SSSB's own Simulator catch-all and the
+simulated upload endpoint, and an app cannot add an entry to it.
+
+- **A sibling guard, not an exemption.** `refuseCrossSiteAcceptingForms(request)` (`@sssb/kit/server-lib/cross-site`)
+  is `refuseCrossSite` with its first rule unchanged (403 to a mutation whose `Sec-Fetch-Site` is present and neither
+  `same-origin` nor `none`) and its second relaxed: a POST, PUT or PATCH may be `application/json`,
+  `application/x-www-form-urlencoded` or `multipart/form-data`; anything else, `text/plain` and no type included, is
+  415 `json-or-form-only`. Rejected: an app-declared guard exemption gated on the simulated-mode 404 (the request's
+  first option), which drops the cross-site rule along with the content type. Rejected: sparing any `simulator/` route
+  that opens with the 404 and takes no session (its second), for the same reason, and because "takes no session" is
+  not something the scan can see. A simulated build can be hosted (safeinsights/sssb#203), so "simulated only" is not
+  a reason to drop the `Sec-Fetch-Site` check.
+- **A new function, not an option on `refuseCrossSite`.** The scan matches the guard by name; an option would make the
+  idiom's argument list part of what it judges, and `refuseCrossSite(request, { forms: true })` would read like the
+  ordinary guard wherever it appeared. A second name is one the scan can refuse everywhere but one place.
+- **Accepted only right after the simulated-mode 404.** The check counts its idiom (the same two lines,
+  `const refused = refuseCrossSiteAcceptingForms(request)` then `if (refused) return refused`) only as the handler's
+  second statement, after an opening `if (!isSimulated) return …` with no `else` that the scan already proves inert
+  (`opensWithSimulated404`). Not before the 404, not after another statement, not without it, and not as what a
+  `withPortErrors` opens with. Rejected: also requiring a `simulator/` path. The 404 is what makes the route nothing in
+  a real build; the path adds nothing to that, and a simulated route outside `simulator/` (a dev sign-in) needs its
+  own authorization exemption anyway. The guide says to put such a route under `simulator/`, where the same 404
+  exempts it from `authorize(...)`.
+- **What is given up:** where the browser sends no `Sec-Fetch-Site` (over plain HTTP to a host other than localhost,
+  such as a dev server reached by its LAN address or a simulated build hosted without TLS, and in a browser older than
+  the major ones' March 2023 releases), a form a page on another origin posts reaches such a route, with the simulated
+  session's `SameSite=Lax` cookie when the page is same-site. On a hosted simulated build that is a login forgery on the
+  gate's stand-in, or whatever the app puts behind the route, against a seeded world. The guide says to read the body
+  with `formData()` only, since a page can send a JSON body labelled a form.
+- **Names, not modules, as for the strict guard.** An app module that re-exports `refuseCrossSiteAcceptingForms` as
+  `refuseCrossSite`, or exports its own `isSimulated = true`, passes the check (both reviewers of the branch reproduced
+  it). Any function exported as `refuseCrossSite` always passed, and ADR-0012's scan catches a route that lost its gate,
+  not one written to fool it. Rejected: resolving the strict guard's import through re-exports to refuse the relaxed
+  one, and pinning `isSimulated` to the kit's module for this branch only, each a module-resolution rule the scan's
+  other gates do not have, for a shape no route reaches by accident.
+- **Proofs**, each seen failing first: with the "right after the 404" condition removed, `route-scan.test.ts`'s "fails
+  it without the 404" and "fails it before the 404" go red; `cross-site.test.ts` pins the 403 on a cross-site form
+  ("keeps the cross-site rule") and the 415 on `text/plain`. The fixture's `simulator/gate/route.ts` is the reference
+  route, pinned by `authorized-mutations.test.ts`.
+
 ## A route's person caller, by the session or a token of the app's own: `requirePersonCaller` (2026-12-02, `feat/person-credential-callers`)
 
 An app whose routes take either a person's session or a personal API token its command-line tool sends in a header had

@@ -342,7 +342,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   runs the cross-site guard itself. A simulated-only POST route of your own (a dev sign-in, a Simulator route you add)
   returns `withPortErrors(request, …)` right after that first line, so the guard refuses what a page on another site
   sends to a developer's machine without a preflight. The check asks this of every mutation under
-  `src/app/api/simulator/` but the catch-all's, whose guard is in SSSB's handler.
+  `src/app/api/simulator/` but the catch-all's, whose guard is in SSSB's handler. A simulated-only stand-in for
+  something a browser posts a form to (an edge gate's password form) opens instead with the 404, then
+  `const refused = refuseCrossSiteAcceptingForms(request)` and `if (refused) return refused` (from
+  `@sssb/kit/server-lib/cross-site`): the same 403 to another site, and a form or multipart body let through; read the
+  body with `request.formData()`, never `request.json()`, which a page can reach with a JSON body labelled a form. The check
+  accepts that guard only right after the 404, so it never reaches a real build; put the route under
+  `src/app/api/simulator/`, where the 404 also exempts it from `authorize(...)`. A simulated build can be hosted, which
+  is why the cross-site rule stays.
 - In a linked git worktree the app's ports are derived per checkout, so parallel sessions never adopt each other's dev
   server; `pnpm exec sssb port`, run from the app, prints its port. An app declares its port slot in its package.json,
   `"sssb": { "port": { "name": "ledger", "default": 3800 } }`, and reads its override from `LEDGER_PORT`; its scripts and
