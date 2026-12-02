@@ -1,5 +1,318 @@
 # @sssb/kit
 
+## 0.15.0
+
+### Minor Changes
+
+- 6b12062: ### The auth port finds, un-invites, removes and deletes an account
+
+    **Kind.** seam
+
+    **Action.** required
+
+    **What changed.** `AuthPort` gains five methods for personal-data requests (ADR-0016): `findAccount(tenantSlug, { id }
+| { email })`, which throws `AmbiguousAccountError` (`@sssb/kit/ports/errors`) when two accounts of the tenant hold the
+    address; `revokeInvites(email, orgSlugs)`, which revokes the pending invitations to one address (`email` is a single
+    string, not a list) in each of the given orgs; `memberOrgs(tenantSlug, userId, orgSlugs)`, which of the given orgs the account
+    belongs to; `removeFromOrgs(tenantSlug, userId, orgSlugs)`; and `deleteAccount(tenantSlug, userId, orgSlugs)`. Each is
+    confined to the tenant it is given, and none authorizes anything. An erasure calls `revokeInvites` once per address
+    and team, a few calls at once, so a double must not lose a revocation when two calls overlap.
+
+    **To adopt.** A test double of your own typed as `AuthPort` needs the five methods: it no longer compiles without them.
+    The setting that says what an erasure does to the provider's account has its own entry.
+
+- c646159: ### An erasure log in storage, its key, and the replay after a backup restore
+
+    **Kind.** operator
+
+    **Action.** required
+
+    **What changed.** Every finished erasure now writes an entry to storage at
+    `personal-data-log/<tenant id>/<request id>.json`, holding keyed hashes of the person's id and addresses (under the new
+    secret `ERASURE_LOG_KEY`), the evidence pseudonym and the day, and nothing in the clear. The scheduled tick reads the log
+    and erases again anyone a database restore brought back, under the same pseudonym (its answer gains `erasureReplay`).
+    `findErasedPseudonyms` (`@sssb/kit/server-lib/personal-data`) finds the pseudonym of a disputed agreement acceptance
+    from the address a person gives. A real deployment that uses storage now requires the key; `SssbApp` creates it in
+    Secrets Manager and gives the server its ARN, `ERASURE_LOG_KEY_SECRET_ARN`, and `@sssb/tools`' deployment check
+    (`secretGrantProblems`) now allows the server's read on that one secret beside the cluster's own, and nothing more.
+
+    **To adopt.** On `SssbApp`, deploy the stack (`cdk deploy`) before the new server code: it creates the secret and sets
+    the variable. Elsewhere, set `ERASURE_LOG_KEY` on the server to a random string of at least 32 characters, from a
+    secret store, and keep it: an erasure logged under a lost or rotated key is never replayed after a restore. Every process that boots the real
+    registry with storage needs the key, or the ARN and the right to read it: the server, and a CodeBuild job runner too;
+    `@sssb/tools`' deployment check accepts the read on the server's role alone, so a stack whose runner is given the key
+    fails it until safeinsights/sssb#405 is settled.
+    With `params.ports.storage` `none`, nothing is required and no log is kept. Then work through the cutover rows
+    `erasure-log-key` and `erasure-restore-drill`, and say in your privacy notice how long database backups are kept.
+
+- 6ae3252: ### A copy of a person's data
+
+    **Kind.** seam
+
+    **Action.** required
+
+    **What changed.** A person can be given a copy of their data. `requestExport` and `downloadExport` join
+    `@sssb/kit/server-lib/personal-data`; the scheduled tick builds the copy (a zip of JSON sections, the app hook's files
+    and a README), stores it, tells the person by a new notification, `personal-data.export-ready`, and deletes it after
+    seven days. A copy is made only where the app uses storage: under storage `none`, `requestExport` refuses and
+    `sssb doctor` (`@sssb/tools`) reports that export is unavailable. Every entry in an app's personal-data inventory says
+    what it exports: `export` is required, with no `null`. The conformance suite's `personal-data` check builds each seed person's
+    copy and fails one that misses a row that names them, holds a row that does not, or holds another seed person's id or
+    address outside the rows that name them. A new ability action, `download`, admits only the person whose copy it is,
+    never an operator.
+
+    **To adopt.** Give every entry of `src/app-config/personal-data.ts` an `export` with a section and an explicit column
+    list, never a secret:
+
+    ```ts
+    export: { section: 'items', columns: ['id', 'org_id', 'title', 'created_at'] },
+    ```
+
+    and give each section a title and a description in both catalogs, under your app's own namespace
+    `personalDataSections`:
+
+    ```json
+    "personalDataSections": { "items": { "title": "Items", "description": "The items you created." } }
+    ```
+
+    adding `personalDataSections` to your app's namespace list. Name no two sections alike but for case, and none like one
+    of the framework's (`notifications`, `activity` and the rest) but for case. If your `export` hook returns sections or
+    files, hold them to the same rule; its file paths are relative, each once, ignoring case. Read the guide's "Personal data" section for the routes.
+
+    **Now deletable.** A hand-written script that gathers a person's rows into a file for a data-access request.
+
+- 4530aa2: ### A required personal-data inventory, and the erasure service
+
+    **Kind.** seam
+
+    **Action.** required
+
+    **What changed.** A new required seam module, `@sssb/app-config/personal-data`, exports `personalData:
+AppPersonalData` (`@sssb/kit/core/personal-data`): the app's policy for erasing a person and for giving a person a copy
+    of their data, and every table of the app classified. The conformance suite's new `personal-data` check fails a table
+    the inventory does not classify, an entry `app_user` cannot carry out, and an erasure of a seed person that leaves
+    their id or an address behind or changes anyone else's rows. The service that carries an erasure out is
+    `@sssb/kit/server-lib/personal-data` (`requestErasure`, `approveRequest`, `pauseRequest`, `resumeRequest`,
+    `cancelRequest`, `runPersonalDataRequest`), and the scheduled tick resumes due requests in a drain of its own (its
+    answer gains `personalData`). New ability actions `erase`, `export`, `approve`, `pause`, `resume` and `cancel`, a new base
+    subject `PersonalDataRequest`, a framework notification kind `personal-data.erasure-held`, and six audit verbs.
+    `User` is now an administrative subject: `User: update` needs a session, as `Membership` and `Org` do.
+
+    **To adopt.** Write `src/app-config/personal-data.ts`. For each table your migrations create, either list it in
+    `tables` (which columns name the person, by `id` or `email`; what each kept column becomes: `pseudonym`, `unlinked`,
+    `blank` or `null`; whether rows are kept or deleted; and what goes into the person's copy), or name it in
+    `noPersonalData`, or in `covers` when your `erase` hook takes care of it:
+
+    ```ts
+    import type { AppPersonalData } from '@sssb/kit/core/personal-data'
+
+    export const personalData: AppPersonalData = {
+        policy: { selfErase: 'immediate', holdDays: 14, notifyDuringHold: 'operators', selfExport: true },
+        tables: [
+            {
+                table: 'items',
+                match: { created_by_user_id: 'id' },
+                erase: { created_by_user_id: 'unlinked' },
+                rows: 'keep',
+                export: { section: 'items', columns: ['id', 'title', 'created_at'] },
+            },
+        ],
+        noPersonalData: [],
+        covers: [],
+    }
+    ```
+
+    An app with no personal data of its own writes `tables: []` and lists its tables in `noPersonalData`. A table that
+    refuses `app_user` the UPDATE or DELETE its entry needs either gets the grant, or an eraser generated by its migration
+    (`createPersonEraser`, `@sssb/kit/db/person-eraser`) and `eraser: 'generated'` in its entry. A person acting
+    through another credential than a session who was authorized on `User: update` now needs a session, unless the app
+    widens `User` to that credential (`nonSessionAdministration`); erasing and exporting oneself always need one. Read the guide's "Personal data" section.
+
+    **Now deletable.** A hand-kept list of the tables and columns that hold a person's data, and a script that erases a
+    person from them by hand.
+
+- 0037343: ### Screens for a person's data, the routes' helpers, and the Simulator's clock
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** Three router-agnostic screens, with copy in both catalogs and Ladle stories:
+    `@sssb/kit/components/personal-data/your-data-section` (`YourDataSection`: ask for a copy and download it, erase with the
+    address typed in full, see a held erasure's date and cancel it; what it offers follows the policy),
+    `.../requests-screen` (`PersonalDataRequestsScreen`, for operators: find a person by address, list the open requests,
+    approve, pause with a reason, resume and cancel, ask for someone's copy, start someone's erasure, find a disputed
+    agreement acceptance; it has no download) and `.../held-notice-screen` (`PersonalDataHeldNoticeScreen`, where a team
+    admin pauses a held erasure). Their view models are `@sssb/kit/core/personal-data-view`; the server builds them with
+    `@sssb/kit/server-lib/personal-data-views`, and `@sssb/kit/server-lib/personal-data-routes` gives a route the service's
+    dependencies, the session's tenant and org, and the person's own view. `NotificationBell` takes an optional `hrefFor`,
+    so a notice can link to a page. The Simulator's clock advance and run-due now run due erasures and copies, and the
+    replay after a restore, as the scheduled tick does.
+
+    **To adopt.** Nothing breaks. An app with people to erase adds routes in the shape the generated app's
+    `src/app/api/personal-data/` shows (each opens with `withPortErrors(request, …)`, authorizes on its own path, then calls
+    `@sssb/kit/server-lib/personal-data`) and mounts `YourDataSection` on its profile page; the guide's "Personal data"
+    section says how, and the `personal-data` recipe in SSSB's repository composes the routes, the hook and an outside tool.
+
+### Patch Changes
+
+- d219103: ### What an erasure does to the identity provider's account
+
+    **Kind.** operator
+
+    **Action.** optional
+
+    **What changed.** A new auth setting, `params.auth.accountErasure` (`AUTH_ACCOUNT_ERASURE`), says what an erasure does
+    to the identity provider's account: `'keep'` (the default) leaves it and removes only your app's footprint (its
+    memberships of your teams, its invitations, the team it last had open); `'delete'` deletes it, unless the account also
+    belongs to an org outside your tenant's. Under a fixed org source (`params.auth.orgSource: 'fixed'`, a single tenancy)
+    your tenant has no provider orgs to place an account by, so `'delete'` deletes only an account whose tenant claim names
+    your tenant, and keeps one that claims none, which on a shared instance may be another product's user, as under
+    `'keep'`; set the claim on your people's accounts if you want theirs deleted. Under the provider's org source the
+    account's orgs decide, claimed or not. `SssbApp` checks the value at synth, and the server at boot.
+
+    **To adopt.** Nothing, unless you want erased accounts deleted from your identity provider: set
+    `params.auth.accountErasure: 'delete'` in `config/params.ts`, and only if your app owns its provider instance (never on
+    one shared with another product).
+
+- d219103: ### An erasure deletes the notices of its own hold (migration 0024)
+
+    **Kind.** migration
+
+    **Action.** none
+
+    **What changed.** Framework migration 0024 replaces `sssb_erase_person` so that an erasure deletes the notices other
+    people received while it was held (`personal-data.erasure-held` whose payload names the running request), instead of only
+    replacing the person's address in them: once the erasure runs they serve no purpose, and kept beside the request they
+    would tie its unlinked token to its pseudonym. Notices of another request (an earlier, cancelled erasure) keep their
+    address replaced, as before. The function's signature, guards and return keys are unchanged; the migration names only
+    the function, so it runs the same before or after your own migrations.
+
+- b75cd0b: ### An erasure keeps what became of the account, and step 3's progress (migration 0025)
+
+    **Kind.** migration
+
+    **Action.** none
+
+    **What changed.** Framework migration 0025 adds two nullable columns to `personal_data_requests`. `account_outcome`
+    holds what an erasure's first pass did to the person's identity-provider account: `deleted`, `kept` or `absent`, as the
+    auth port's `deleteAccount` answered, or `unknown` from just before a call that may delete the account until an answer
+    that says more (a call that failed or was cut off may have deleted it); a CHECK admits those four and NULL. The settle
+    pass records it in the `personal-data.erased` audit event's detail as `account` (`{ "account": "deleted" }`); an
+    erasure replayed after a backup restore from before its first pass reached that step records no `account`.
+    `step3_done` (`text[]`) holds the invitation revocations the current pass's step 3 has finished, one
+    `<team slug> <address>` each, so a run released at its deadline, or failing, goes on where it stopped; it is cleared
+    when the request moves to `settling` and to `done`. The table's existing grants cover both columns. The migration names
+    only the table it alters, so it runs the same before or after your own migrations.
+
+- 5ccf948: ### Erasers for an app's own append-only tables
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** Three new subpaths. `@sssb/kit/db/person-eraser` generates, from an app migration, a narrow
+    `SECURITY DEFINER` function that erases a person from one of the app's own tables, under the same rules as the
+    framework's eraser: tenant-confined, equality matches only, `app_user` alone may run it, and only for a running erase
+    request. `@sssb/kit/db/person-eraser-proofs`
+    proves it from the app's `rls-proofs.ts`. `@sssb/kit/db/personal-data` runs the erasers and keeps personal-data
+    requests.
+
+    **To adopt.** For a table that refuses `app_user` an UPDATE or a DELETE and names a person, describe it in the
+    migration that creates it, then generate and prove its eraser:
+
+    ```ts
+    import { createPersonEraser, dropPersonEraser, type PersonEraserSpec } from '@sssb/kit/db/person-eraser'
+
+    export const ledgerEntriesEraser = {
+        table: 'ledger_entries',
+        match: { posted_by: 'id', posted_by_email: 'email' },
+        erase: { posted_by: 'pseudonym', posted_by_email: 'unlinked', memo: 'blank' },
+        rows: 'keep',
+    } as const satisfies PersonEraserSpec
+
+    export async function up(db: Kysely<any>) {
+        // ...create the table, its grant and its policy...
+        await createPersonEraser(db, ledgerEntriesEraser)
+    }
+    ```
+
+    and in `src/app-config/db/rls-proofs.ts`,
+    `await provePersonEraser(context, ledgerEntriesEraser, { row: ({ orgId }) => ({ org_id: orgId, memo: 'a memo' }) })`
+    with `provePersonEraser` from `@sssb/kit/db/person-eraser-proofs`. The eraser runs only for a running erase request
+    that names the person and its replacements (the proof opens one for itself); the personal-data service runs it during
+    an erasure. Give the table the tenant policy `FOR ALL` with no `TO`, as the generated app's first
+    table has: a policy the migrating role falls outside of leaves the eraser matching nothing, which
+    `provePersonEraser` reports in the contract tests' non-superuser owner pass.
+
+    **Now deletable.** A hand-written `SECURITY DEFINER` function that lets the application role rewrite or delete a
+    person's rows in an append-only table.
+
+- 6ae3252: ### The size bound on a copy of a person's data
+
+    **Kind.** operator
+
+    **Action.** optional
+
+    **What changed.** A copy of a person's data is built in the server's memory and refused past
+    `PERSONAL_DATA_EXPORT_MAX_BYTES` bytes (25 MiB by default). A malformed value stops the server at boot. The cutover row
+    `personal-data-export-size` covers measuring it.
+
+    **To adopt.** Nothing, unless a person's copy can be larger: then set `PERSONAL_DATA_EXPORT_MAX_BYTES` on the server to
+    a whole number of bytes the function's memory can hold. `SssbApp` has no prop for it yet
+    (safeinsights/sssb#382). A copy must also be read and zipped within 10 seconds (`exportBudgetMs`, counted from the end
+    of the run's replay of its tenant's erasure log) and, in the scheduled tick, by 27 seconds from the tick's start,
+    whichever comes first, or the export fails `export.timeout` and, after five attempts, ends blocked; that budget is not
+    a server setting.
+
+- 5ccf948: ### Personal-data requests table and the person eraser (migration 0023)
+
+    **Kind.** migration
+
+    **Action.** none
+
+    **What changed.** Framework migration 0023 adds the tenant table `personal_data_requests` (FORCE row-level security,
+    SELECT, INSERT and UPDATE for `app_user`, no DELETE) and two functions. `sssb_erase_person` is a `SECURITY DEFINER`
+    function only `app_user` may run, and only for an erase request of the tenant that is running or settling. It cuts one person out
+    of the framework's tables in the tenant `withTenant` set: their notifications and preferences deleted, their agreement
+    acceptances and audit rows kept under a pseudonym, and their jobs, schedules, webhook endpoints, webhook payloads and
+    inbound mail unlinked. `sssb_jsonb_replace_strings` is the pure helper it walks JSON with. The personal-data service
+    calls the eraser during an erasure's run. The migration names only the objects it creates and
+    the framework tables the eraser writes, so it runs the same before or after your own migrations.
+
+- d12a3e3: ### The tick bounds an erasure's run, runs exports after the erasure replay, and an export's run replays its tenant's log first
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** The scheduled tick runs erasures (until 18 seconds), then the replay of erasures after a backup
+    restore (until 20), then exports (until 21). Before it makes a copy, an export's run, in the tick or called directly,
+    replays its own tenant's erasure log (at most 20 entries, starting none after 3 seconds) unless the tick has already found that
+    log clean, and makes no copy until every erasure a restore undid there is open again: otherwise it gives its claim back
+    with no attempt spent, the row's `last_error` says `export.replay`, and the tick counts the export as `deferred`. An
+    export's run cancels only beside an erasure of the person that is running or settling, not one in its hold (whose
+    own run deletes the copy later); `downloadExport` refuses a copy beside such an erasure, and the tick expires it early.
+    A copy's build has 10 seconds from the end of that replay and, in the tick, never runs past 27 seconds from the
+    tick's start. An erasure's run starts no step, and no identity-provider call (the lookups of the person's addresses
+    included), past 19 seconds from the tick's start (`PERSONAL_DATA_ERASE_DEADLINE_MS`): it releases the request where it
+    is, due at once with no attempt spent, the row's `last_error` says `erase.deadline`, and the tick counts it `deferred`
+    in `personalData`; a later tick goes on where it stopped, every step being idempotent and step 3 keeping its progress
+    on the row. A release straight after a release backs off only when the run between them made no progress (finished
+    none of step 3's calls): it then keeps its attempt and is due after the backoff, so a request that never fits in a
+    tick shows on its row and stops taking every tick's erasure window. An erasure the backup held from before its first
+    pass, whose own entry is in the erasure log, is not run until the replay resumes it: it is released untouched, due at once, its
+    `last_error` `erase.replay`, counted `deferred`, for the tick's replay to resume. An erasure's claim counts an attempt,
+    as an export's does, and a run that ends well gives it back, so a run the server cuts off backs off and shows on the
+    row. The replay's read of a tenant's values stops at its deadline too,
+    leaving the entry for a later tick and counting it `deferred` in `erasureReplay`. The tick's answer has `personalDataExports` beside
+    `personalData` (the erasures alone). The personal-data work runs after the tick's wake of the database, never before it or between its parts, and its
+    windows count from the tick's start, not from the wake, so its deadlines stay inside the server's 30 seconds after
+    any wake. What it leaves, a later tick runs; it is not among the drains a cold tick reports as starved.
+
+    **To adopt.** Nothing, unless a test of your cron route compares the tick's answer exactly (`toEqual`): add
+    `personalDataExports`, or compare with `toMatchObject` as the generated app does.
+
 ## 0.14.0
 
 ### Minor Changes
