@@ -1002,9 +1002,11 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
   source they are placed in the home org again, as anyone the provider signs in is.
 - **`'delete'`**: an erasure also deletes the account, as its last step, unless the account also belongs to an org
   outside your tenant's (under a fixed org source, to any provider org at all), which deleting it would take from that
-  org too: then it is kept, as under `'keep'`. Under a single tenancy only an account whose tenant claim names your
-  tenant is deleted; one that claims none (on a shared instance it may be another product's user) is kept, so set the
-  claim on your people's accounts if you want them deleted. Only for an instance your app owns.
+  org too: then it is kept, as under `'keep'`. Under a fixed org source your tenant has no provider orgs to place an
+  account by, so only an account whose tenant claim names your tenant is deleted; one that claims none (on a shared
+  instance it may be another product's user) is kept, so set the claim on your people's accounts if you want them
+  deleted. Under the provider's org source the account's orgs decide, claimed or not. Only for an instance your app
+  owns.
 
 The auth port's `findAccount`, `memberOrgs`, `removeFromOrgs` and `deleteAccount` are what an erasure calls for the
 account, and `revokeInvites` for its addresses; each is confined to the tenant it is given, so an account whose tenant
@@ -1012,7 +1014,8 @@ claim names another tenant is never found, removed or deleted, and only the tena
 addresses the provider has verified count. None of them authorizes anything: the route that starts an erasure does.
 Under a single tenancy an account that claims no tenant is found too, so on a shared instance your operators, finding a
 person by address or id, see the name and verified addresses of any such account, another product's users included,
-and may erase one (its account is kept) or ask for its copy, which only that person can download.
+and may erase one (under a fixed org source its account is kept; under the provider's, `'delete'` deletes it unless it
+is in an org outside your tenant's) or ask for its copy, which only that person can download.
 
 **Your routes must authorize reads.** A session's org says where a person is placed, not that they may read there: with
 a fixed org source, every user the provider signs in is placed in your home org. A route that lists the org's data by

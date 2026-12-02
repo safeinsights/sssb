@@ -89,10 +89,12 @@ function normalEmail(email: string): string {
  *
  * **The tenant.** In a multi tenancy an account belongs to the tenant its claim names, and to no tenant when it names
  * none; in a single tenancy, to the configured tenant when it names that one or none (the guard sessions get). Any
- * other account does not exist for the call: `findAccount` answers null, `removeFromOrgs` 0, `deleteAccount` `absent`.
- * Without this, an operator of one tenant on a shared multi-tenant instance could erase another tenant's person.
+ * other account does not exist for the call: `findAccount` answers null, `removeFromOrgs` 0, `memberOrgs` none,
+ * `deleteAccount` `absent`. Without this, an operator of one tenant on a shared multi-tenant instance could erase
+ * another tenant's person.
  *
- * **A fixed org source** has no provider orgs or invitations: `revokeInvites` and `removeFromOrgs` answer 0.
+ * **A fixed org source** has no provider orgs or invitations: `revokeInvites` and `removeFromOrgs` answer 0, and
+ * `memberOrgs` none.
  *
  * **`removeFromOrgs` and `memberOrgs` are confined by the orgs they are given**, the tenant's own, so they also reach
  * an account that claims no tenant (an invitee whose claim was never written), never one that claims another.

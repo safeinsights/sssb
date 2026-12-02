@@ -37,8 +37,9 @@ const KEPT_AUTH_FILES = [DEV_SECRET_FILE, ERASURE_LOG_KEY_FILE]
  * identity provider is not in a database's backup, so a restore leaves it as it is, and the tick's replay rightly does
  * not take the provider's half of an erasure again (safeinsights/sssb#398). Like the erasure log beside it, a snapshot
  * neither saves them nor restores them. A reset is a new world, and wipes them. The fake's people (`people.json`) and
- * their profile edits still come back with a restore: a snapshot is the Simulator's checkpoint of a world, and an
- * erased person's account stays out of every list through the overlay's `deleted`.
+ * their profile edits still come back with a restore: a snapshot is the Simulator's checkpoint of a world, and the
+ * overlay still applies to them: an account an erasure deleted stays out of every list (`deleted`), and one it kept
+ * stays off the teams it was removed from (`leftOrgs`).
  */
 const RESTORE_KEPT_AUTH_FILES = ['erasure.json', 'invites.json']
 
@@ -224,8 +225,9 @@ export async function saveSnapshot(name: string): Promise<void> {
         for (const dir of LIVE_DIRS) {
             const src = liveDirPath(dir)
             if (existsSync(/*turbopackIgnore: true*/ src)) {
-                // Never the erasure log, nor the fake provider's erasure overlay: neither object storage nor the
-                // identity provider is part of a database's backup.
+                // Never the erasure log, nor the fake provider's erasure overlay and invitations
+                // (RESTORE_KEPT_AUTH_FILES): neither object storage nor the identity provider is part of a database's
+                // backup.
                 cpSync(src, path.join(/*turbopackIgnore: true*/ dest, dir), {
                     recursive: true,
                     filter: (file) => !inErasureLog(file) && !(dir === 'auth' && restoreKeptAuthFile(src, file)),
@@ -250,7 +252,8 @@ export async function deleteSnapshot(name: string): Promise<void> {
 
 /** Restores a named snapshot: validates it exists, closes pglite, wipes LIVE_DIRS (preserving the
  *  dev-secret and the erasure log's key like reset does, and the erasure log itself and the fake provider's
- *  erasure overlay, which a restore of a database never touches), then copies each saved directory back. */
+ *  erasure overlay and invitations, which a restore of a database never touches), then copies each saved directory
+ *  back. */
 export async function restoreSnapshot(name: string): Promise<void> {
     assertValidSnapshotName(name)
     return serialize(async () => {

@@ -140,8 +140,8 @@ export interface PersonalDataRunDeps {
      * repair of an unannounced hold, before the person's addresses are read and between their lookups, and before each
      * of steps 2 to 6; past it the run releases the request where it is (`held`, `running` or `settling`), due at
      * once, with no attempt spent and `last_error` `erase.deadline` (outcome `skipped`, reason `erase.deadline`); a run
-     * released again straight after a release keeps its attempt and backs off as a failure does. The step or call in
-     * flight is never cut short. Absent, no deadline.
+     * released again straight after a release, having finished none of step 3's calls, keeps its attempt and backs off
+     * as a failure does. The step or call in flight is never cut short. Absent, no deadline.
      */
     eraseDeadline?: number | undefined
     /**
@@ -1450,8 +1450,8 @@ export async function runPersonalDataRequest(
         step = 'finish'
         // Recorded before the move: a move that then fails runs the settle pass again and records it twice, which is
         // better than a done erasure with no event. Recorded as the request still names its subject (`auditActor`).
-        // With what became of the account on the first pass (`deleted`, `kept`, `absent`), where this request's own
-        // first pass reached it: not on a replay of a request restored from before then.
+        // With what became of the account on the first pass (`deleted`, `kept`, `absent`, or `unknown`), where this
+        // request's own first pass reached it: not on a replay of a request restored from before then.
         await audit(db, tenantId, request, VERB.erased, null, {
             ...(request.accountOutcome !== null && { detail: { account: request.accountOutcome } }),
         })

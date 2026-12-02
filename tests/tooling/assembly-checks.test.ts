@@ -685,8 +685,9 @@ describe("the erasure log's key", () => {
         expect(secretGrantProblems({ ...t, Build: other })).toEqual([])
     })
 
-    // Naming the role is not running as it: only a resource of a type that runs as a role, where it names one, is
-    // (review round 2, G5, G13, G14).
+    // Naming the role is not running as it for the few types known to run no code (RUNS_NO_CODE: policies, an alarm, a
+    // dashboard, a KMS key), and a resource that names another role runs as that one (review rounds 2 and 3, G5, G13,
+    // G14).
     it.each([
         [
             'a bucket policy granting the server’s role',
@@ -735,7 +736,7 @@ describe("the erasure log's key", () => {
     })
 
     // SssbApp under a construct id of its own prefixes every logical id: the server is the function that names the key
-    // (review round 2, the idapp repro).
+    // and sets SSSB_EDGE (review rounds 2 and 3, the idapp repro).
     it('finds the server by the key it names, whatever its logical id', () => {
         const renamed = withKey([readKey])
         renamed['AppServer1A2B3C4D'] = renamed['ServerFn']!

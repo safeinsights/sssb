@@ -108,7 +108,7 @@ export type AccountLookup = { id: string } | { email: string }
 /**
  * What `deleteAccount` did: `deleted`, the identity provider's account is gone; `kept`, the account stays (the
  * deployment keeps provider accounts, `AUTH_ACCOUNT_ERASURE=keep`, the default, or the account also belongs to an org
- * outside the tenant's), and at most the remembered team SSSB wrote to it for this tenant was cleared; `absent`, there
+ * outside the tenant's, or, under a fixed org source, its claim does not name the tenant), and at most the remembered team SSSB wrote to it for this tenant was cleared; `absent`, there
  * is no such account in this tenant (never was, already deleted, or it belongs to another tenant).
  */
 export type AccountDeletion = 'deleted' | 'kept' | 'absent'

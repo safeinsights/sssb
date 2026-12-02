@@ -92,8 +92,9 @@ function listDynamicPeople(): SeedPerson[] {
 /**
  * What personal-data requests have done to the simulated world's accounts (ADR-0016), as an overlay, since a seed
  * person is static: `deleted`, the accounts an erasure deleted (`AUTH_ACCOUNT_ERASURE=delete`), gone from every list
- * and every session; `leftOrgs`, the orgs an erasure removed a kept account from. Under `auth/`, so Snapshots and a
- * world reset cover it with the rest of the world's people.
+ * and every session; `leftOrgs`, the orgs an erasure removed a kept account from. Under `auth/`, so a world reset wipes
+ * it with the rest of the world's people; a Snapshot neither saves nor restores it, as a database's backup leaves the
+ * identity provider (`RESTORE_KEPT_AUTH_FILES`, ./simulator-admin.ts).
  */
 interface ErasureOverlay {
     deleted: string[]

@@ -16,11 +16,17 @@ with no attempt spent, the row's `last_error` says `export.replay`, and the tick
 export's run cancels only beside an erasure of the person that is running or settling, not one in its hold (whose
 own run deletes the copy later); `downloadExport` refuses a copy beside such an erasure, and the tick expires it early.
 A copy's build has 10 seconds from the end of that replay and, in the tick, never runs past 27 seconds from the
-tick's start. An erasure's run starts no step, and no identity-provider call, past 19 seconds from the tick's start
-(`PERSONAL_DATA_ERASE_DEADLINE_MS`): it releases the request where it is, due at once with no attempt spent, the row's
-`last_error` says `erase.deadline`, and the tick counts it `deferred` in `personalData`; a later tick runs it again,
-every step being idempotent. An erasure's claim counts an attempt, as an export's does, and a run that ends well gives it back, so a run
-the server cuts off backs off and shows on the row. The replay's read of a tenant's values stops at its deadline too,
+tick's start. An erasure's run starts no step, and no identity-provider call (the lookups of the person's addresses
+included), past 19 seconds from the tick's start (`PERSONAL_DATA_ERASE_DEADLINE_MS`): it releases the request where it
+is, due at once with no attempt spent, the row's `last_error` says `erase.deadline`, and the tick counts it `deferred`
+in `personalData`; a later tick goes on where it stopped, every step being idempotent and step 3 keeping its progress
+on the row. A release straight after a release backs off only when the run between them made no progress (finished
+none of step 3's calls): it then keeps its attempt and is due after the backoff, so a request that never fits in a
+tick shows on its row and stops taking every tick's erasure window. An erasure the backup held from before its first
+pass, whose own entry is in the erasure log, is not run until the replay resumes it: it is released untouched, due at once, its
+`last_error` `erase.replay`, counted `deferred`, for the tick's replay to resume. An erasure's claim counts an attempt,
+as an export's does, and a run that ends well gives it back, so a run the server cuts off backs off and shows on the
+row. The replay's read of a tenant's values stops at its deadline too,
 leaving the entry for a later tick and counting it `deferred` in `erasureReplay`. The tick's answer has `personalDataExports` beside
 `personalData` (the erasures alone).
 

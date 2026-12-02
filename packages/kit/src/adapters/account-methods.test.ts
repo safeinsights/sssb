@@ -360,7 +360,8 @@ describe.each(ADAPTERS)('the personal-data methods of %s', (_name, make) => {
         await world.invite('gone@example.test', 'depot')
         await world.invite('also-gone@example.test', 'annex')
         await world.invite('stays@example.test', 'depot')
-        // The erasure's run revokes a person's addresses a few at a time, each call over every team of the tenant.
+        // The erasure's run makes a few revocations at once (an address and a team per call): two calls at once, here
+        // each over every team, must lose neither.
         const counts = await Promise.all([
             world.port.revokeInvites('Gone@example.test', HARBOR_ORGS),
             world.port.revokeInvites('also-gone@example.test', HARBOR_ORGS),

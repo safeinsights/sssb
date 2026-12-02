@@ -83,7 +83,8 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
  * their window; exports last, so an export a restore brought back meets the erasure the replay has just reopened (and
  * where the replay did not reach its tenant, the export's run replays that tenant's log itself first). An erasure's run
  * checks `PERSONAL_DATA_ERASE_DEADLINE_MS` (19 seconds from the tick's start) between its steps and between its
- * identity-provider calls, and past it releases the request, due again, with no attempt spent: one started at 18 seconds
+ * identity-provider calls, and past it releases the request, due again, with no attempt spent (unless it was released
+ * straight before and finished none of step 3's calls since: then it backs off): one started at 18 seconds
  * has a second before it, and whatever slow provider it meets, the replay and the exports keep part of their windows
  * (one provider call, or one step, may run past it: none is cut short). An export run that would make a copy may first replay its tenant's erasure log (at
  * most 20 entries, starting none after 3 seconds from the run's start; ../server-lib/personal-data.ts), then makes its
@@ -121,7 +122,8 @@ export const PERSONAL_DATA_WINDOW_MS = 18_000
  * so a provider slower than the tick cannot take the replay's and the exports' windows, nor run the tick into the
  * server's 30 seconds (the tick passes it as the runs' `eraseDeadline`, ../server-lib/personal-data.ts). Past it the run
  * releases the request (`last_error` `erase.deadline`, no attempt spent, due at once; a release straight after a
- * release keeps its attempt and backs off), and a later tick goes on where it stopped, every step being idempotent. What it does not bound is the step or call already started when it passes.
+ * release, with none of step 3's calls finished between them, keeps its attempt and backs off), and a later tick goes
+ * on where it stopped, every step being idempotent. What it does not bound is the step or call already started when it passes.
  */
 export const PERSONAL_DATA_ERASE_DEADLINE_MS = 19_000
 /**
