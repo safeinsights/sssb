@@ -9714,3 +9714,49 @@ sign-in) could not tell whether the address was confirmed: `AuthUser` carried `e
   and the identity source, and an accepted invitation is. `adapters/configured-auth.test.ts`: a fixed org source passes the
   provider's value on, unverified included, to `getCurrentUser` and `getMember`, and a single tenancy over the
   provider's organizations to `getCurrentUser`.
+
+## Second factors: the client port, a pure-TS TOTP and AuthUser's state (2026-12-02, `feat/second-factor-core`)
+
+The first slice of second-factor enrolment on `int-second-factor` (carved out of safeinsights/sssb#102): the shapes the
+later slices build on. Three decisions, each with what was rejected.
+
+- **Enrolment is a browser-side client port, and the server gets state only.** `SecondFactorClient`
+  (`@sssb/kit/ports/second-factor`, types only) has `read`, `startAuthenticator`, `confirmAuthenticator(code)`,
+  `removeAuthenticator` and `regenerateBackupCodes`, each answering with an outcome that is `done`, `confirm` (needs a
+  password and/or a code, with the call carried on in `confirm(proof)` and a `cancel()`) or `refused`. It names no
+  account: every implementation acts on the signed-in person, so there is no argument through which one person's
+  factor could be reached for another's. The names are SSSB's (authenticator, backup codes, confirm), not a vendor's.
+  `AuthPort`, the request-scoped port, gains nothing but the state it reads back. Rejected: enrolment methods on
+  `AuthPort`, because the identity provider has no server-side call that creates or checks a TOTP, so its real adapter
+  would throw on half the port; and `AuthPort` methods for the fake with a separate client for real mode, which gives
+  one capability two shapes. Three implementations follow in later slices (real over the provider's client, simulated
+  over the Simulator's routes, and the static demo's in memory); a future provider is a fourth and changes nothing else.
+- **TOTP is pure TypeScript, not Web Crypto.** `core/totp.ts` (RFC 6238 over RFC 4226, 30-second steps, 6 digits,
+  HMAC-SHA1, base32 per RFC 4648, the `otpauth://` URI, and `verifyTotp` with a window of one step either side and an
+  `afterStep` that refuses a code at or before the last step accepted, RFC 6238 §5.2) sits on `core/sha1.ts`, an
+  internal SHA-1 and HMAC-SHA1 with no `exports` entry. This departs from the issue's wording on purpose and follows
+  `core/webhook-hmac.ts`: the same module has to run in the fake adapter on the server and in the `file://` static demo,
+  where Web Crypto is async and not a reliable secure context. Randomness stays the caller's (`generateTotpSecret` takes
+  the source), so the secret and the backup codes come from `crypto.getRandomValues` where there is one. When one code
+  matches two steps in the window (about three chances in a million at the default window) the later step counts, so the other cannot replay it. The
+  RFC 4226 Appendix D and RFC 6238 Appendix B vectors pin it, and `sha1.ts` is cross-checked against `node:crypto`.
+  `totpCode` is exported from `@sssb/kit/testing/e2e` (with `sha1.ts` and `totp.ts` on its build's allowed set, both
+  seam-free), so a Playwright spec reads the secret off the setup screen and computes the code. Rejected: `otplib` and
+  similar, which are server-only or need Node's `Buffer`; and SHA-256 or SHA-512, which not every authenticator app
+  accepts.
+- **`AuthUser.secondFactor` is optional, fail-closed, and backup codes never count.** `{ factors: readonly
+('authenticator' | 'phone')[]; backupCodes: boolean }`, built in one place, `secondFactorState` in
+  `core/second-factor.ts`, which lists factors in a fixed order and makes `backupCodes` false whenever there are none.
+  `hasSecondFactor(user)` is `factors.length > 0` and reads an absent field as no factor. The real adapter reads the
+  Clerk user it already fetches (`totpEnabled`, a phone number with `reservedForSecondFactor`, `backupCodeEnabled`,
+  each only when exactly `true`), so the state is truthful even though enrolling a phone is out of scope; the fake reads
+  `second-factor.json` in its data directory; a single tenancy keeps the adapter's, and a fixed org source passes the
+  identity source's through `ProviderIdentity.secondFactor`. Optional, as `MemberStanding.emailVerified` is, so a test
+  double or an app-supplied auth adapter written before it still type-checks, and the same rule: absent means no.
+  Rejected: a required field, a breaking seam change for no gain in safety (a stand-in that says nothing already reads
+  as no factor, the fail-closed side); and a stored `enabled` boolean beside `factors`, which could disagree with it.
+- **Smaller calls.** Backup codes are ten codes of ten characters from an alphabet without `0`, `o`, `1`, `i` and `l`,
+  drawn by rejection sampling (a byte of 248 or more is thrown away, so no character is likelier) and redrawn when a
+  code repeats; a source that only repeats itself throws rather than loop. `hasSecondFactor` needs a `factors` array holding a
+  factor it knows, and `secondFactorState` takes only a literal `true`, so a malformed state reads as none. `AuthUser` does not say that THIS session passed a second step: it says what
+  the provider holds. The fake store's writers arrive with the Simulator's routes in the next slice; this one reads.

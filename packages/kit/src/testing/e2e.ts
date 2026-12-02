@@ -13,3 +13,4 @@
  * Add a name here only if it is seam-free, and add its file to the build's allowed set deliberately.
  */
 export { WEBHOOK_REPLAY_TOLERANCE_MS, verifyWebhookSignature } from '../core/webhook-hmac'
+export { TOTP_PERIOD_SECONDS, totpCode } from '../core/totp'
