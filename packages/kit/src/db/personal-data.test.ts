@@ -9,6 +9,8 @@ import {
     erasePersonFromTable,
     erasePersonRows,
     FRAMEWORK_ERASURE_COUNTS,
+    listOpenPersonalDataRequests,
+    listPersonalDataRequestsOfPerson,
     newErasureToken,
     OPEN_PERSONAL_DATA_REQUEST_STATES,
     openPersonalDataRequest,
@@ -159,5 +161,58 @@ describe('personal-data requests', () => {
         await expect(erasePersonFromTable(port, tenantId, 'Docket Watches', input)).rejects.toThrow(
             /not a person eraser's name/,
         )
+    })
+
+    it("lists a person's own requests newest first and the tenant's open ones oldest first, each in its tenant alone", async () => {
+        const [other] = await db
+            .insertInto('tenants')
+            .values({ slug: 'lakeside', name: 'Lakeside' })
+            .returning('id')
+            .execute()
+        const row = (tenant: string, over: Record<string, unknown>) => ({
+            tenant_id: tenant,
+            requested_by: 'fixture-lister',
+            ...over,
+        })
+        const at = (n: number) => new Date(Date.UTC(2026, 11, n)).toISOString()
+        await db
+            .insertInto('personal_data_requests')
+            .values([
+                row(tenantId, { kind: 'export', state: 'done', subject_user_id: 'fixture-lister', created_at: at(1) }),
+                row(tenantId, { kind: 'erase', state: 'held', subject_user_id: 'fixture-lister', created_at: at(2) }),
+                row(tenantId, {
+                    kind: 'export',
+                    state: 'blocked',
+                    subject_user_id: 'fixture-other',
+                    created_at: at(3),
+                }),
+                row(tenantId, {
+                    kind: 'erase',
+                    state: 'cancelled',
+                    subject_user_id: 'fixture-third',
+                    created_at: at(4),
+                }),
+                // The same person's id in another tenant: never listed here.
+                row(other!.id, { kind: 'erase', state: 'held', subject_user_id: 'fixture-lister', created_at: at(5) }),
+            ] as never)
+            .execute()
+
+        const own = await listPersonalDataRequestsOfPerson(port, tenantId, 'fixture-lister')
+        expect(own.map((r) => [r.kind, r.state])).toEqual([
+            ['erase', 'held'],
+            ['export', 'done'],
+        ])
+        expect(await listPersonalDataRequestsOfPerson(port, tenantId, 'fixture-never-asked')).toEqual([])
+
+        const open = await listOpenPersonalDataRequests(port, tenantId)
+        const mine = open.filter((r) =>
+            ['fixture-lister', 'fixture-other', 'fixture-third'].includes(r.subjectUserId ?? ''),
+        )
+        // Open ones only (a done copy and a cancelled erasure are not), oldest first, this tenant's alone.
+        expect(mine.map((r) => [r.subjectUserId, r.state])).toEqual([
+            ['fixture-lister', 'held'],
+            ['fixture-other', 'blocked'],
+        ])
+        expect(await listOpenPersonalDataRequests(port, tenantId, 1)).toHaveLength(1)
     })
 })
