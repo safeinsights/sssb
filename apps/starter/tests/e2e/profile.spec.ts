@@ -1,0 +1,61 @@
+import { expect, test, type Page } from '@playwright/test'
+
+/**
+ * The page every app that keeps personal data owes (safeinsights/sssb#101): a person asks for a copy of their data and
+ * downloads it, and asks to be erased and changes their mind. Wes (`person-other-tenant`) is used so that no other spec's
+ * person is touched; the erasure is cancelled during its hold, so nobody is erased and the world is left as it was found.
+ *
+ * Scheduled work only runs when something ticks it; here the Simulator's run-due does.
+ */
+
+async function signInAs(page: Page, personId: string) {
+    await page.goto('/en/signin')
+    await page.getByTestId(`person-${personId}`).click()
+    await page.waitForURL('**/dashboard')
+}
+
+test('a person asks for a copy of their data and downloads it', async ({ page }) => {
+    await signInAs(page, 'person-other-tenant')
+    await page.goto('/en/profile')
+    await expect(page.getByTestId('your-data')).toBeVisible()
+
+    // A copy left over from an earlier run on this world is already downloadable: ask only when there is none.
+    const request = page.getByTestId('your-data-export-request')
+    if (await request.isVisible()) {
+        await expect(async () => {
+            await request.click({ timeout: 2_000 })
+            await expect(page.getByTestId('your-data-export-status')).toBeVisible({ timeout: 2_000 })
+        }).toPass()
+        const due = await page.request.post('/api/simulator/schedules/run-due', { data: {} })
+        expect(due.ok()).toBeTruthy()
+        await page.reload()
+    }
+    await expect(page.getByTestId('your-data-export-download')).toBeVisible()
+
+    const view = (await (await page.request.get('/api/personal-data')).json()) as { export: { requestId: string } }
+    const download = await page.request.get(`/api/personal-data/export/${view.export.requestId}/download`, {
+        maxRedirects: 0,
+    })
+    expect(download.status()).toBe(303)
+    expect(download.headers()['location']).toBeTruthy()
+})
+
+test('a person asks to be erased, sees when, and cancels it during the hold', async ({ page }) => {
+    await signInAs(page, 'person-other-tenant')
+    await page.goto('/en/profile')
+    await page.getByTestId('your-data-erase-open').click()
+
+    // The submit stays disabled until the address is typed in full.
+    await page.getByTestId('your-data-erase-confirm-input').fill('someone.else@example.test')
+    await expect(page.getByTestId('your-data-erase-submit')).toBeDisabled()
+    await expect(async () => {
+        await page.getByTestId('your-data-erase-confirm-input').fill('wes.westgate@example.test')
+        await expect(page.getByTestId('your-data-erase-submit')).toBeEnabled({ timeout: 1_000 })
+    }).toPass()
+    await page.getByTestId('your-data-erase-submit').click()
+
+    // The starter's policy holds it for days: the person is told when, and may cancel.
+    await expect(page.getByTestId('your-data-erase-status')).toHaveAttribute('data-state', 'held')
+    await page.getByTestId('your-data-erase-cancel').click()
+    await expect(page.getByTestId('your-data-erase-open')).toBeVisible()
+})

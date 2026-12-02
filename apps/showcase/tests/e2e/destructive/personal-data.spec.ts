@@ -1,0 +1,195 @@
+import { expect, test, type Page } from '@playwright/test'
+import { pickOrg } from '../support/org-switcher'
+import { signInAs } from '../support/people'
+
+/**
+ * A person's data (safeinsights/sssb#101, ADR-0016): a copy of it, and erasure, end to end through the routes and the
+ * kit's screens, in the simulated world. DESTRUCTIVE: an erasure tombstones a seed person and a restore rewrites the
+ * world, so this lives in the post-chromium destructive project and resets the world at the start of each test and after
+ * the last (as the access-gates spec does).
+ *
+ * The cast, from the seed: Marisol (`person-member`) is a member of the frontline desk; Dana (`person-admin`) is its
+ * admin; Olive (`person-operator`) acts in the operators' org. The showcase's policy: a person's erasure waits for an
+ * operator's approval, is then held for 7 days, and the person's team admins are told while it is held.
+ *
+ * Scheduled work only runs when something ticks it. Here the Simulator does: moving its clock past a hold runs what is
+ * due, the erasure and the replay after a restore included, as the scheduled tick does.
+ */
+
+const DAY_MS = 86_400_000
+const HOUR_MS = 3_600_000
+const MARISOL = 'marisol.vega@example.test'
+
+test.describe.configure({ mode: 'serial' })
+
+async function reset(page: Page) {
+    const response = await page.request.post('/api/simulator/reset', { data: {} })
+    expect(response.ok()).toBeTruthy()
+}
+
+test.beforeEach(async ({ page }) => {
+    await signInAs(page, 'person-admin')
+    await reset(page)
+})
+
+test.afterAll(async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ baseURL })
+    try {
+        await context.request.post('/api/simulator/reset', { data: {} })
+    } finally {
+        await context.close()
+    }
+})
+
+/** Moves the world's clock, which runs everything that is then due: the personal-data drain and the replay too. */
+async function advance(page: Page, deltaMs: number) {
+    const response = await page.request.post('/api/simulator/clock', { data: { action: 'advance', deltaMs } })
+    expect(response.ok()).toBeTruthy()
+}
+
+/** Runs what is due now, without moving the clock. */
+async function runDue(page: Page) {
+    const response = await page.request.post('/api/simulator/schedules/run-due', { data: {} })
+    expect(response.ok()).toBeTruthy()
+}
+
+async function peopleKeys(page: Page): Promise<string[]> {
+    const response = await page.request.get('/api/simulator/summary')
+    expect(response.ok()).toBeTruthy()
+    return ((await response.json()) as { people: { key: string }[] }).people.map((person) => person.key)
+}
+
+/** Types the person's address and submits the erase form on their profile (hydration-safe, as the other specs). */
+async function askToBeErased(page: Page, email: string) {
+    await page.goto('/en/profile')
+    await page.getByTestId('your-data-erase-open').click()
+    await expect(async () => {
+        await page.getByTestId('your-data-erase-confirm-input').fill(email)
+        await expect(page.getByTestId('your-data-erase-submit')).toBeEnabled({ timeout: 1_000 })
+    }).toPass()
+    await page.getByTestId('your-data-erase-submit').click()
+}
+
+const requestRow = (page: Page, state: string) =>
+    page.locator(`[data-testid="personal-data-request-row"][data-state="${state}"]`)
+
+test('a person asks for a copy and downloads it; an operator is refused it', async ({ page }) => {
+    await signInAs(page, 'person-member')
+    await page.goto('/en/profile')
+    await expect(async () => {
+        await page.getByTestId('your-data-export-request').click({ timeout: 2_000 })
+        await expect(page.getByTestId('your-data-export-status')).toBeVisible({ timeout: 2_000 })
+    }).toPass()
+
+    // The scheduled tick makes the copy; here the Simulator runs what is due.
+    await runDue(page)
+    await page.reload()
+    await expect(page.getByTestId('your-data-export-download')).toBeVisible()
+
+    const view = (await (await page.request.get('/api/personal-data')).json()) as { export: { requestId: string } }
+    const url = `/api/personal-data/export/${view.export.requestId}/download`
+    const download = await page.request.get(url, { maxRedirects: 0 })
+    expect(download.status()).toBe(303)
+    expect(download.headers()['location']).toBeTruthy()
+
+    // An operator may ask for someone's copy, never download it: the same 404 a missing copy gets.
+    await signInAs(page, 'person-operator')
+    const refused = await page.request.get(url, { maxRedirects: 0 })
+    const missing = await page.request.get('/api/personal-data/export/00000000-0000-4000-8000-000000000000/download', {
+        maxRedirects: 0,
+    })
+    expect(refused.status()).toBe(404)
+    expect({ status: refused.status(), body: await refused.text() }).toEqual({
+        status: missing.status(),
+        body: await missing.text(),
+    })
+})
+
+test('an erasure is asked for, approved, paused by the team admin, resumed by an operator, then run after its hold', async ({
+    page,
+}) => {
+    // The person asks; the app's policy has an operator approve it first.
+    await signInAs(page, 'person-member')
+    await askToBeErased(page, MARISOL)
+    await expect(page.getByTestId('your-data-erase-status')).toHaveAttribute('data-state', 'requested')
+
+    // The operator approves it: held for the app's days.
+    await signInAs(page, 'person-operator')
+    await page.goto('/en/personal-data')
+    await expect(requestRow(page, 'requested')).toHaveCount(1)
+    await requestRow(page, 'requested').getByTestId('personal-data-approve').click()
+    await expect(requestRow(page, 'held')).toHaveCount(1)
+
+    // Their team's admin is told, follows the notice to its page, and pauses it.
+    await signInAs(page, 'person-admin')
+    await page.getByTestId('notification-bell').click()
+    await expect(page.getByTestId('notification-link').first()).toBeVisible()
+    await page.getByTestId('notification-link').first().click()
+    await page.waitForURL('**/personal-data/requests/**')
+    await page.getByTestId('held-notice-reason').click()
+    await page.getByRole('option', { name: 'Handing over their work' }).click()
+    await page.getByTestId('held-notice-pause').click()
+    await expect(page.getByTestId('held-notice-paused')).toBeVisible()
+
+    // A paused erasure does not run, however long it waits; the operator resumes it.
+    await advance(page, 8 * DAY_MS)
+    await signInAs(page, 'person-operator')
+    await page.goto('/en/personal-data')
+    await expect(requestRow(page, 'paused')).toHaveCount(1)
+    await requestRow(page, 'paused').getByTestId('personal-data-resume').click()
+    await expect(requestRow(page, 'held')).toHaveCount(1)
+
+    // After the hold, the first pass erases; the settle pass 15 minutes later finishes it.
+    await advance(page, HOUR_MS)
+    await advance(page, HOUR_MS)
+    expect(await peopleKeys(page)).not.toContain('person:person-member')
+
+    // Gone from the team's member list; the agreement they accepted is kept, under a pseudonym the operators find again
+    // by the address the person gives.
+    await signInAs(page, 'person-admin')
+    await page.goto('/en/org')
+    await pickOrg(page, 'frontline')
+    await expect(page.getByTestId(`member-${MARISOL}`)).toHaveCount(0)
+    const found = await page.request.post('/api/personal-data/acceptances', { data: { email: MARISOL } })
+    // Dana is a team admin, not an operator: she may not read the log.
+    expect(found.status()).toBe(403)
+    await signInAs(page, 'person-operator')
+    const hits = (await (
+        await page.request.post('/api/personal-data/acceptances', { data: { email: MARISOL } })
+    ).json()) as { hits: { pseudonym: string; acceptances: unknown[] }[] }
+    expect(hits.hits).toHaveLength(1)
+    expect(hits.hits[0]!.pseudonym).toMatch(/^erased:/)
+    expect(hits.hits[0]!.acceptances.length).toBeGreaterThan(0)
+
+    // A second erasure of the same person is a no-op: nobody is there to erase, and nothing is opened.
+    const again = await page.request.post('/api/personal-data/people/erase', { data: { userId: 'person-member' } })
+    expect(again.status()).toBe(404)
+    await page.goto('/en/personal-data')
+    await expect(page.getByTestId('personal-data-requests-empty')).toBeVisible()
+})
+
+test('snapshots: save, erase, restore, tick, and the person is erased again', async ({ page }) => {
+    await signInAs(page, 'person-operator')
+    const saved = await page.request.post('/api/simulator/snapshots', { data: { name: 'before-erasure' } })
+    expect(saved.ok()).toBeTruthy()
+
+    // An operator starts the erasure; after the hold it runs, and the person is gone.
+    const started = await page.request.post('/api/personal-data/people/erase', { data: { userId: 'person-member' } })
+    expect(started.ok()).toBeTruthy()
+    await advance(page, 8 * DAY_MS)
+    await advance(page, HOUR_MS)
+    expect(await peopleKeys(page)).not.toContain('person:person-member')
+
+    // The world is restored to before the erasure: the person is back, as a database restored from a backup brings
+    // them back. The erasure log is storage, which a restore does not touch.
+    const restored = await page.request.post('/api/simulator/snapshots/restore', { data: { name: 'before-erasure' } })
+    expect(restored.ok()).toBeTruthy()
+    expect(await peopleKeys(page)).toContain('person:person-member')
+
+    // The next tick replays the log: the replay reopens the erasure, the drain after it runs it, and the settle pass
+    // finishes it.
+    await runDue(page)
+    await advance(page, HOUR_MS)
+    await advance(page, HOUR_MS)
+    expect(await peopleKeys(page)).not.toContain('person:person-member')
+})
