@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import type { SecondFactorState } from '@sssb/kit/core/second-factor'
 import type { NotificationChannel, NotificationKind, NotificationPrefRow } from '@sssb/kit/core/notifications'
 import { AcceptancesSection, type AcceptanceItem } from '@sssb/kit/components/agreements/acceptances-section'
 import { ProfileScreen, type ProfileValues } from '@sssb/kit/components/profile-screen'
@@ -12,12 +13,14 @@ export function ProfileGlue({
     locales,
     locale,
     acceptances,
+    secondFactor,
 }: {
     initial: ProfileValues
     email: string
     locales: string[]
     locale: string
     acceptances: AcceptanceItem[]
+    secondFactor: SecondFactorState
 }) {
     const [prefs, setPrefs] = useState<NotificationPrefRow[]>([])
 
@@ -51,6 +54,8 @@ export function ProfileGlue({
             initial={initial}
             email={email}
             locales={locales}
+            secondFactor={secondFactor}
+            onSecurity={() => window.location.assign(`/${locale}/security`)}
             onSave={async (values) => {
                 const response = await fetch('/api/profile', {
                     method: 'POST',

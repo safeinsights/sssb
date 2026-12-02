@@ -27,6 +27,7 @@ export default async function ProfilePage({ params }: { params: Promise<{ locale
             locales={[...LOCALES]}
             locale={locale}
             acceptances={acceptances}
+            secondFactor={user.secondFactor ?? { factors: [], backupCodes: false }}
         />
     )
 }

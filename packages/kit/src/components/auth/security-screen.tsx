@@ -177,6 +177,9 @@ export function SecurityScreen({
                     pending.current = null
                     cancel()
                     setView({ name: 'overview' })
+                    // What the call that asked behind this step did before it asked (a set-up whose code was taken and
+                    // whose backup codes then wanted a proof) shows now, not at the next reload.
+                    void refresh()
                 },
                 submit: async (proof) => {
                     if (locked.current) return

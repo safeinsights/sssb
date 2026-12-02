@@ -100,6 +100,7 @@ export function HeaderGlue({
                         <UserMenu
                             user={user}
                             onProfile={() => window.location.assign(`/${locale}/profile`)}
+                            onSecurity={() => window.location.assign(`/${locale}/security`)}
                             onSignOut={() => {
                                 void fetch('/api/auth/signout', {
                                     method: 'POST',
