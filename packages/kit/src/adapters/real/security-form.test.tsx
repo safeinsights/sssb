@@ -16,11 +16,12 @@ import type { SecondFactorOutcome, SecondFactorProof } from '../../ports/second-
 
 /** Clerk's API error, as `isClerkAPIResponseError` recognises it. */
 class ApiError extends Error {
-    constructor(
-        readonly status: number,
-        readonly errors: { code: string }[],
-    ) {
+    readonly status: number
+    readonly errors: { code: string }[]
+    constructor(status: number, errors: { code: string }[]) {
         super(errors.map((entry) => entry.code).join(', '))
+        this.status = status
+        this.errors = errors
     }
 }
 const apiError = (code: string, status = 422) => new ApiError(status, [{ code }])
@@ -43,8 +44,10 @@ const ENROL_CODES = ['enrolcode1', 'enrolcode2']
 /** Which Clerk calls want a fresh check before they run, and at which level; consumed as each is asked for. */
 let asks: Partial<Record<'createTOTP' | 'verifyTOTP' | 'disableTOTP' | 'createBackupCode', Level[]>> = {}
 class NeedsCheck extends Error {
-    constructor(readonly level: Level | undefined) {
+    readonly level: Level | undefined
+    constructor(level: Level | undefined) {
         super('reverification')
+        this.level = level
     }
 }
 function wantsCheck(call: keyof typeof asks): void {
