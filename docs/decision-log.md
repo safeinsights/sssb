@@ -9654,3 +9654,51 @@ telling apart. The rule took no exception, so the app's lint failed and its only
   the positive control and the re-enabled-rule case red; a block that widens the entry to `src/**`, one that switches
   the rule off elsewhere, one that re-enables it over the named file, and an `eslint-disable` over a Host read in an
   unnamed module are each reported.
+## `emailVerified` on the user, not on the member list (2026-12-02, `feat/auth-email-verified`)
+
+safeinsights/sssb#367. An app that grants by email address (an admin pre-authorizes an address to receive a role at
+sign-in) could not tell whether the address was confirmed: `AuthUser` carried `email` and nothing else.
+
+- **A required `emailVerified: boolean` on `AuthUser` and `ProviderIdentity`.** Rejected: optional (`emailVerified?`),
+  which would make the safe reading depend on every caller writing `=== true`, and would let a stand-in that forgets it
+  type-check. Required makes every builder of an `AuthUser` say. The cost is a seam break (a test double with no field
+  fails to compile), which the changeset files as a `minor`, Action `required`, and which is cheap to fix.
+- **The Clerk adapter reads the PRIMARY address only, and only the status `verified`.** The issue left open whether a
+  verified secondary address counts. It does not: `email` is the primary address, and a grant by address is a grant to
+  that address, so a verified second address of an account whose primary one is unconfirmed would say "verified" about an
+  address nothing was checked on. Every other reading is `false` (`unverified`, `expired`, `failed`, `transferable`, a
+  status Clerk adds later, a different case, no verification object, no primary address): a closed set of one.
+- **A fixed org source treats an unverified address no differently.** The issue asked. `emailVerified` is the
+  provider's word about an address, not a fact about org placement: the fixed source places everyone in the home org
+  and reads no role from the provider, and a grant by address is the app's, made on its own data. The fixed source's
+  `getCurrentUser` and `getMember` pass the provider's value through. Rejected: refusing or demoting an unverified
+  person there, which would be SSSB deciding policy the app owns.
+- **`getMember` carries it; `listMembers` does not.** `MemberStanding` already comes from a call that reads the user
+  (`users.getUser`), so the field costs nothing there, and a grant for a person who arrived by credential (an inbound
+  email, a token) is decided from exactly that read. It is optional in the type, as `name` and `email` are, so a
+  stand-in written before it type-checks, and absent reads as `false`. `Membership` (the member list) does not get
+  it: Clerk's organization membership (`OrganizationMembershipPublicUserData`, `@clerk/backend` 3.33.1) holds a person's
+  `identifier`, names, image and `user_id` and no verification status, so carrying it would be
+  one `getUser` per member (an N+1 on a call that already pages), and an invited row is an address with no account at
+  all, which no provider has verified. Rejected: the N+1; and a `Membership.emailVerified` that was `false` for invited
+  rows and unknown for the rest, which says nothing true. The guide says to decide a grant from the person's session or
+  standing, never a member list.
+- **Seeded people are verified by default, and can be seeded unverified.** `SeedPerson.emailVerified?: boolean`, read as
+  `true` when left out, so no seed or world changes (`packages/seed`, the starter's seed and the fixture's are
+  untouched), and `false` is one line in a seed for an app that wants to exercise the refusing path. The fake's
+  `acceptInvite` makes a verified person: the invitation was sent to that address, and the fake has no sign-up that
+  could leave it unconfirmed. Rejected:
+  `emailVerified` required on `SeedPerson`, which would touch every seed an adopter has for a flag nearly all leave
+  true; and a Simulator control to flip it, which is a UI for a seed-time fact.
+- **The static demo changes nothing.** It builds no `AuthUser` (its world signs a `SeedPerson` in directly), so the
+  field has nothing to report there; a seed's `emailVerified` is read by the fake adapter only.
+- **Proofs**, each measured by weakening the rule and watching the named test turn red.
+  `packages/kit/src/adapters/real/auth-email-verified.test.ts`, for each of the four reads that carry it: `verified`
+  alone is true, and each of ten other readings (a status of `unverified`, `expired`, `failed`, `transferable`, one not
+  yet known and one differently cased; a null status; a verification with no status; a null verification; none) is
+  false, as is an account with no primary address, and a verified secondary address does not lift an unverified
+  primary one.
+  `adapters/fake/auth.test.ts`: a seeded person is verified, a seed that says `false` is not on the user, the standing
+  and the identity source, and an accepted invitation is. `adapters/configured-auth.test.ts`: a fixed org source passes the
+  provider's value on, unverified included, to `getCurrentUser` and `getMember`, and a single tenancy over the
+  provider's organizations to `getCurrentUser`.

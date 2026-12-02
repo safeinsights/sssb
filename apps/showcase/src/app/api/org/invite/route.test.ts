@@ -23,6 +23,7 @@ const ADMIN: AuthUser = {
     id: 'user-ada',
     name: 'Dana Okoye',
     email: 'dana.okoye@example.test',
+    emailVerified: true,
     role: 'admin',
     locale: 'en',
     tenantSlug: 'northwind',

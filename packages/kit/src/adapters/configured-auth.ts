@@ -9,6 +9,8 @@ export interface ProviderIdentity {
     id: string
     name: string
     email: string
+    /** `AuthUser.emailVerified`: the primary address is verified by the provider, `false` when unknown. */
+    emailVerified: boolean
     locale: Locale
     /**
      * The account's tenant claim under the metadata key: the slug it names, `undefined` when it names none (the key is
@@ -19,7 +21,9 @@ export interface ProviderIdentity {
 }
 
 /** Another account, as `getMember` needs it: its tenant claim, and how to reach it. */
-export type ProviderAccount = Pick<ProviderIdentity, 'tenantClaim' | 'email'> & { name: string | null }
+export type ProviderAccount = Pick<ProviderIdentity, 'tenantClaim' | 'email' | 'emailVerified'> & {
+    name: string | null
+}
 
 /** What the auth settings need from an adapter beyond its port: the provider's facts, with no org or role in them. */
 export interface ProviderIdentitySource {
@@ -100,6 +104,7 @@ export function configuredAuth(
                     id: identity.id,
                     name: identity.name,
                     email: identity.email,
+                    emailVerified: identity.emailVerified,
                     locale: identity.locale,
                     role: fixed.role,
                     // A fixed org source needs a single tenancy (refused above otherwise).
@@ -154,7 +159,13 @@ export function configuredAuth(
             if (orgSlug !== fixed.homeOrgSlug) return null
             const account = await source.account(userId)
             if (!account || !admitted(account.tenantClaim)) return null
-            return { role: fixed.role, restricted: fixedRestricted, name: account.name, email: account.email }
+            return {
+                role: fixed.role,
+                restricted: fixedRestricted,
+                name: account.name,
+                email: account.email,
+                emailVerified: account.emailVerified,
+            }
         },
 
         async listMembers(orgSlug: string): Promise<Membership[]> {
