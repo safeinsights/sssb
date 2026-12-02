@@ -6,7 +6,10 @@ import { type ErasureReplayResult, runErasureReplay } from './personal-data-repl
 
 /** What the scheduled tick's personal-data work did, and left, half by half. */
 export interface PersonalDataTickResult {
-    /** The erasure half of the drain; an erasure released at its deadline (`erase.deadline`) counts as `deferred`. */
+    /**
+     * The erasure half of the drain; an erasure released at its deadline (`erase.deadline`), or left for the replay to
+     * resume (`erase.replay`), counts as `deferred`.
+     */
     erasures: PersonalDataDrainResult
     /** The replay after a backup restore; null where no erasure log is kept (storage `none`). */
     erasureReplay: ErasureReplayResult | null

@@ -444,15 +444,17 @@ describe("the erasure log's key", () => {
         Type: 'AWS::IAM::Policy',
         Properties: { Roles: roles.map(ref), PolicyDocument: { Statement: statements } },
     })
+    /** What SssbApp sets on its server alone, beside the key: the server is the function that names both. */
+    const EDGE = { SSSB_EDGE: 'cloudfront' }
     /**
-     * SssbApp's shape: the server (`ServerFn`, under SssbApp's `Default` id) naming the key, its role's own policy
-     * holding `statements`, and the migrator beside it. `extra` adds or replaces resources.
+     * SssbApp's shape: the server (`ServerFn`, under SssbApp's `Default` id) naming the key and setting `SSSB_EDGE`, its
+     * role's own policy holding `statements`, and the migrator beside it. `extra` adds or replaces resources.
      */
     const withKey = (statements: Statement[], arn: unknown = ref('Key'), extra: Resources = {}) =>
         template(goodStatements, {
             Key: { Type: 'AWS::SecretsManager::Secret', Properties: GENERATED },
             Other: { Type: 'AWS::SecretsManager::Secret', Properties: GENERATED },
-            ServerFn: fn('ServerRole', { ERASURE_LOG_KEY_SECRET_ARN: arn }),
+            ServerFn: fn('ServerRole', { ERASURE_LOG_KEY_SECRET_ARN: arn, ...EDGE }),
             ServerRole: { Type: 'AWS::IAM::Role', Properties: {} },
             ServerPolicy: policy(['ServerRole'], statements),
             MigratorFn: fn('MigratorRole'),
@@ -523,7 +525,7 @@ describe("the erasure log's key", () => {
 
     it('refuses the key when it cannot tell which function is the server', () => {
         const t = withKey([readKey], ref('Key'), {
-            ServerTwoFn: fn('ServerTwoRole', { ERASURE_LOG_KEY_SECRET_ARN: ref('Key') }),
+            ServerTwoFn: fn('ServerTwoRole', { ERASURE_LOG_KEY_SECRET_ARN: ref('Key'), ...EDGE }),
             ServerTwoRole: { Type: 'AWS::IAM::Role', Properties: {} },
         })
         expect(secretGrantProblems(t)).toContain(MESSAGE)
@@ -650,6 +652,23 @@ describe("the erasure log's key", () => {
         expect(problems.some((problem) => problem.includes(`Runner (${type})`))).toBe(true)
     })
 
+    // Every type is read but a few known not to run code as a role: one this check has never heard of, naming the
+    // server's role anywhere in its properties, may run as it (review round 3, H1 and H2).
+    it.each([
+        [
+            'a Synthetics canary',
+            'AWS::Synthetics::Canary',
+            { ExecutionRoleArn: roleOf('ServerRole'), Code: { Handler: 'i.h', Script: 'x' } },
+        ],
+        ['a SAM function', 'AWS::Serverless::Function', { Role: roleOf('ServerRole'), InlineCode: 'x' }],
+        ['a type the check has never heard of', 'AWS::Future::Runner', { Deep: [{ As: ref('ServerRole') }] }],
+    ])('refuses the key when %s names the server’s role', (_, type, properties) => {
+        const t = withKey([readKey], ref('Key'), { Runner: { Type: type, Properties: properties } })
+        const problems = secretGrantProblems(t)
+        expect(problems).toContain(MESSAGE)
+        expect(problems.some((problem) => problem.includes(`Runner (${type})`))).toBe(true)
+    })
+
     // A name the role's RoleName gives it can be written out in full, where no token shows (review round 2, G3).
     it.each([
         ['a literal ARN', 'arn:aws:iam::111111111111:role/app-server'],
@@ -688,6 +707,23 @@ describe("the erasure log's key", () => {
             { Type: 'AWS::CloudWatch::Alarm', Properties: { AlarmDescription: 'ServerRole errors' } },
         ],
         [
+            'a dashboard whose body names it',
+            { Type: 'AWS::CloudWatch::Dashboard', Properties: { DashboardBody: '{"title":"ServerRole"}' } },
+        ],
+        [
+            'a key policy letting it decrypt',
+            {
+                Type: 'AWS::KMS::Key',
+                Properties: {
+                    KeyPolicy: {
+                        Statement: [
+                            { Effect: 'Allow', Principal: { AWS: roleOf('ServerRole') }, Action: 'kms:Decrypt' },
+                        ],
+                    },
+                },
+            },
+        ],
+        [
             'a schedule invoking the server on a role of its own',
             {
                 Type: 'AWS::Scheduler::Schedule',
@@ -714,15 +750,52 @@ describe("the erasure log's key", () => {
     it('says so when it finds no single server function', () => {
         const two = secretGrantProblems(
             withKey([readKey], ref('Key'), {
-                WorkerFn: fn('WorkerRole', { ERASURE_LOG_KEY_SECRET_ARN: ref('Key') }),
+                WorkerFn: fn('WorkerRole', { ERASURE_LOG_KEY_SECRET_ARN: ref('Key'), ...EDGE }),
                 WorkerRole: { Type: 'AWS::IAM::Role', Properties: {} },
             }),
         )
         expect(two).toContain(MESSAGE)
         expect(
             two.some((problem) =>
-                problem.includes('several Lambda functions name ERASURE_LOG_KEY_SECRET_ARN: ServerFn, WorkerFn'),
+                problem.includes(
+                    'several Lambda functions name ERASURE_LOG_KEY_SECRET_ARN and set SSSB_EDGE: ServerFn, WorkerFn',
+                ),
             ),
         ).toBe(true)
+    })
+
+    // Naming the key is not enough to be the server: it also sets what SssbApp sets on its server alone, so another
+    // function (or the Migrator) naming a generated secret, where the server names no key (storage `none`), is not taken
+    // for it (review round 3, H3 and H4).
+    it.each([
+        [
+            'another function names it and reads it',
+            {
+                ReporterFn: fn('ReporterRole', { ERASURE_LOG_KEY_SECRET_ARN: ref('Key') }),
+                ReporterRole: { Type: 'AWS::IAM::Role', Properties: {} },
+                ReporterPolicy: policy(['ReporterRole'], [readKey]),
+            },
+        ],
+        [
+            'the Migrator names it and reads it',
+            {
+                MigratorFn: fn('MigratorRole', { ERASURE_LOG_KEY_SECRET_ARN: ref('Key') }),
+                MigratorPolicy: policy(['MigratorRole'], [readKey]),
+            },
+        ],
+    ])('refuses the key where the server names none and %s', (_, extra) => {
+        const t = withKey([], ref('Key'), { ServerFn: fn('ServerRole', EDGE), ...extra })
+        const problems = secretGrantProblems(t)
+        expect(problems).toContain(MESSAGE)
+        expect(problems.some((problem) => problem.includes('names ERASURE_LOG_KEY_SECRET_ARN sets SSSB_EDGE'))).toBe(
+            true,
+        )
+    })
+
+    it('takes no function for the server by the key alone', () => {
+        const plain = withKey([readKey], ref('Key'), {
+            ServerFn: fn('ServerRole', { ERASURE_LOG_KEY_SECRET_ARN: ref('Key') }),
+        })
+        expect(secretGrantProblems(plain)).toContain(MESSAGE)
     })
 })

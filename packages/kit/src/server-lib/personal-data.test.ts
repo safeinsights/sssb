@@ -1248,6 +1248,66 @@ describe('runPersonalDataRequest', () => {
         }
     })
 
+    it('resumes step 3 where a run released at its deadline stopped, and the settle pass repeats it in full (R3-B)', async () => {
+        const extra = Array.from({ length: 43 }, (_, i) => `fixture-many-${i}`)
+        const added = await db
+            .insertInto('organizations')
+            .values(extra.map((slug) => ({ tenant_id: harbor, slug, name: slug })))
+            .returning('id')
+            .execute()
+        try {
+            const { request } = await operatorRequest(person, zero)
+            const email = `p${counter}@example.test`
+            const teams = ['annex', 'depot', ...extra, 'steward']
+            const revoked = () => auth.calls.filter((call) => call.startsWith('revoke:'))
+            auth.step3.delayMs = 20
+            let when = T0
+            const perRun: number[] = []
+            for (let run = 0; run < 12; run += 1) {
+                const before = revoked().length
+                const outcome = await runPersonalDataRequest(
+                    port,
+                    harbor,
+                    request.id,
+                    { ...deps(zero), eraseDeadline: Date.now() + 100 },
+                    when,
+                )
+                perRun.push(revoked().length - before)
+                if (outcome.outcome === 'settling') break
+                expect(outcome).toEqual({ outcome: 'skipped', state: 'running', reason: 'erase.deadline' })
+                const row = await reread(request.id)
+                // A release that made progress gives its attempt back and is due at once, however many came before.
+                expect(row).toMatchObject({ attempts: 0, nextRunAt: when.toISOString() })
+                expect(row.step3Done?.length).toBe(revoked().length)
+                when = new Date(when.getTime() + 1_000)
+            }
+            // Each run went on where the last stopped: every team asked once, by several runs, and then steps 4 to 6.
+            expect(perRun.length).toBeGreaterThan(2)
+            // Every run released mid-step made progress (the last may have found step 3 already finished).
+            expect(perRun.slice(0, -1).every((count) => count > 0)).toBe(true)
+            expect(revoked().sort()).toEqual(teams.map((team) => `revoke:${email}@${team}`).sort())
+            expect(auth.calls).toContain('delete')
+            expect(await dockets(person)).toHaveLength(0)
+            expect(await reread(request.id)).toMatchObject({ state: 'settling', step3Done: null })
+            // The settle pass asks every team again, and ends with nothing of step 3 kept on the row.
+            auth.step3.delayMs = 0
+            const firstPass = revoked().length
+            const settle = new Date(when.getTime() + PERSONAL_DATA_SETTLE_MS)
+            expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), settle)).outcome).toBe('done')
+            expect(revoked().slice(firstPass).sort()).toEqual(teams.map((team) => `revoke:${email}@${team}`).sort())
+            expect(await reread(request.id)).toMatchObject({ state: 'done', step3Done: null })
+        } finally {
+            await db
+                .deleteFrom('organizations')
+                .where(
+                    'id',
+                    'in',
+                    added.map((row) => row.id),
+                )
+                .execute()
+        }
+    })
+
     it('takes the person off only the teams they are in, and revokes invitations an address and a team per call, a few at a time', async () => {
         const extra = Array.from({ length: 6 }, (_, i) => `fixture-yard-${i}`)
         const added = await db

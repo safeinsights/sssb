@@ -197,6 +197,19 @@ async function proveRequestTable({ db, appDb, dbPort, expect, alphaTenantId, dem
     })
     expect(held?.state).toBe('held')
     expect(held?.holdUntil).toBe('2030-01-01T00:00:00.000Z')
+    // step 3's progress (0025): app_user writes it and clears it on a move, a text[] that round-trips on every transport
+    const progressed = await transitionPersonalDataRequest(dbPort, alphaTenantId, alphaRow!.id, {
+        from: 'held',
+        to: 'held',
+        fields: { step3Done: ['depot a@example.test', 'steward a@example.test'] },
+    })
+    expect(JSON.stringify(progressed?.step3Done)).toBe('["depot a@example.test","steward a@example.test"]')
+    const unprogressed = await transitionPersonalDataRequest(dbPort, alphaTenantId, alphaRow!.id, {
+        from: 'held',
+        to: 'held',
+        fields: { step3Done: null },
+    })
+    expect(unprogressed?.step3Done).toBe(null)
     const again = await transitionPersonalDataRequest(dbPort, alphaTenantId, alphaRow!.id, {
         from: 'requested',
         to: 'held',

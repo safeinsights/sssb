@@ -350,52 +350,41 @@ function clusterOf(all) {
 const ERASURE_LOG_KEY_READ = ['secretsmanager:GetSecretValue', 'secretsmanager:DescribeSecret']
 
 /**
- * The resources other than a Lambda function that can run as a role (or hand one to whatever they run), and the
- * properties where each names it: `*` for a type whose role may sit anywhere in its properties (a nested stack's
- * parameters, a pipeline's or a delivery stream's many). A resource of a type not listed is not taken to run as a role
- * because it names one: a bucket policy that grants the role, an alarm whose description names it.
- * @type {Record<string, readonly string[]>}
+ * The resource types known NOT to run code as a role, which may name the server's role without running as it: a
+ * resource policy that lets the role in (a bucket's, a topic's, a queue's, a KMS key's, a secret's, which this file
+ * judges for the cluster's secret and the key itself), an alarm, a dashboard or a log group that names it, and the IAM
+ * policies themselves (`POLICY_TYPES`), whose grants `placedGrantsOf` reads. Every other type is scanned, all its
+ * properties (`serverOf`): one this check has never heard of that names the role may run as it. The template's
+ * `Outputs` are not resources, and are not read.
  */
-const RUNS_AS_ROLE = {
-    'AWS::Amplify::App': ['IAMServiceRole'],
-    'AWS::ApiGateway::Method': ['Integration'],
-    'AWS::AppRunner::Service': ['InstanceConfiguration', 'SourceConfiguration'],
-    'AWS::AppSync::DataSource': ['ServiceRoleArn'],
-    'AWS::Batch::ComputeEnvironment': ['ServiceRole', 'ComputeResources'],
-    'AWS::Batch::JobDefinition': ['*'],
-    'AWS::Bedrock::Agent': ['AgentResourceRoleArn'],
-    'AWS::CloudFormation::Stack': ['*'],
-    'AWS::CodeBuild::Project': ['ServiceRole'],
-    'AWS::CodePipeline::Pipeline': ['*'],
-    'AWS::Cognito::IdentityPoolRoleAttachment': ['Roles', 'RoleMappings'],
-    'AWS::EC2::Instance': ['IamInstanceProfile'],
-    'AWS::ECS::Service': ['Role'],
-    'AWS::ECS::TaskDefinition': ['TaskRoleArn', 'ExecutionRoleArn'],
-    'AWS::EKS::Cluster': ['RoleArn'],
-    'AWS::EKS::Nodegroup': ['NodeRole'],
-    'AWS::EKS::PodIdentityAssociation': ['RoleArn'],
-    'AWS::EMR::Cluster': ['JobFlowRole', 'ServiceRole'],
-    'AWS::Events::Rule': ['RoleArn', 'Targets'],
-    'AWS::Glue::Crawler': ['Role'],
-    'AWS::Glue::Job': ['Role'],
-    'AWS::IAM::InstanceProfile': ['Roles'],
-    'AWS::IoT::TopicRule': ['*'],
-    'AWS::KinesisFirehose::DeliveryStream': ['*'],
-    'AWS::Logs::Destination': ['RoleArn'],
-    'AWS::Logs::SubscriptionFilter': ['RoleArn'],
-    'AWS::MWAA::Environment': ['ExecutionRoleArn'],
-    'AWS::Pipes::Pipe': ['RoleArn'],
-    'AWS::SageMaker::Model': ['ExecutionRoleArn'],
-    'AWS::SageMaker::NotebookInstance': ['RoleArn'],
-    'AWS::Scheduler::Schedule': ['Target'],
-    'AWS::StepFunctions::StateMachine': ['RoleArn'],
-    'AWS::Transfer::User': ['Role'],
+const RUNS_NO_CODE = new Set([
+    'AWS::S3::BucketPolicy',
+    'AWS::SNS::TopicPolicy',
+    'AWS::SQS::QueuePolicy',
+    'AWS::KMS::Key',
+    'AWS::SecretsManager::ResourcePolicy',
+    'AWS::CloudWatch::Alarm',
+    'AWS::CloudWatch::Dashboard',
+    'AWS::Logs::LogGroup',
+    ...POLICY_TYPES,
+])
+
+/** What `SssbApp` sets on its server alone (and `@sssb/kit` reads there): the server names it beside the key. */
+const SERVER_MARKER = 'SSSB_EDGE'
+
+/**
+ * A Lambda function's environment variables, where it has any.
+ * @param {Resource} fn
+ * @returns {Record<string, unknown> | undefined}
+ */
+function variablesOf(fn) {
+    return /** @type {{ Variables?: Record<string, unknown> } | undefined} */ (fn.Properties?.Environment)?.Variables
 }
 
 /**
- * Whether `value` (a property of a resource that can run as a role) names the role `roleId`: by its logical id, as a
- * token (`Ref`, `Fn::GetAtt`, `${Role.Arn}` in a `Fn::Sub`), or by the `RoleName` the stack gives it, as written in a
- * literal ARN or a bare name.
+ * Whether `value` (a resource's properties) names the role `roleId`: by its logical id, as a token (`Ref`,
+ * `Fn::GetAtt`, `${Role.Arn}` in a `Fn::Sub`), or by the `RoleName` the stack gives it, as written in a literal ARN or a
+ * bare name.
  * @param {unknown} value
  * @param {string} roleId
  * @param {unknown} roleName
@@ -410,28 +399,28 @@ function namesRole(value, roleId, roleName) {
 }
 
 /**
- * The server function: the ONE Lambda function whose environment names `ERASURE_LOG_KEY_SECRET_ARN` (as `SssbApp`
- * builds it, under whatever construct id), or, where none does, the ONE whose logical id starts with `Server` (CDK's
- * provider functions aside, as `lambdaFunction` finds it); with the role it runs as, when that role is an
- * `AWS::IAM::Role` of the stack that nothing else runs as. Another function whose `Role` is not exactly a `Fn::GetAtt` of
- * a role of the stack (a `Fn::Sub` or `Fn::Join` of the server's, an ARN the check cannot place) may run as it, and so
- * may a resource of a type that runs as a role (`RUNS_AS_ROLE`: a CodeBuild project's `ServiceRole`, a state machine's
- * `RoleArn`, an instance profile's `Roles`, an ECS task definition's roles, ...) that names it there (`namesRole`).
- * Otherwise `why` says what was found: then nothing is the erasure log's key, and a grant on it fails.
+ * The server function: the ONE Lambda function whose environment names `ERASURE_LOG_KEY_SECRET_ARN` and sets
+ * `SERVER_MARKER` (`SSSB_EDGE`), as `SssbApp` builds it under whatever construct id (`keyed`: the key it names is the
+ * erasure log's); or, where none does, the ONE whose logical id starts with `Server` (CDK's provider functions aside,
+ * as `lambdaFunction` finds it), whose variable names no key even where it has one. A function that names the variable
+ * without the marker (the Migrator, another of the adopter's) is never the server. With the role it runs as, when that
+ * role is an `AWS::IAM::Role` of the stack that nothing else runs as. Another function whose `Role` is not exactly a
+ * `Fn::GetAtt` of a role of the stack (a `Fn::Sub` or `Fn::Join` of the server's, an ARN the check cannot place) may run
+ * as it, and so may any other resource that names it anywhere in its properties (`namesRole`), unless its type is one
+ * known to run no code (`RUNS_NO_CODE`). Otherwise `why` says what was found: then nothing is the erasure log's key, and
+ * a grant on it fails.
  * @param {Resources} all
- * @returns {{ server: { fn: Resource, roleId: string } } | { why: string }}
+ * @returns {{ server: { fn: Resource, roleId: string, keyed: boolean } } | { why: string }}
  */
 function serverOf(all) {
     const functions = Object.entries(all).filter(([, r]) => r.Type === 'AWS::Lambda::Function')
-    const naming = functions.filter(
-        ([, r]) =>
-            /** @type {{ Variables?: Record<string, unknown> } | undefined} */ (r.Properties?.Environment)?.Variables?.[
-                'ERASURE_LOG_KEY_SECRET_ARN'
-            ] !== undefined,
-    )
+    const naming = functions.filter(([, r]) => {
+        const variables = variablesOf(r)
+        return variables?.['ERASURE_LOG_KEY_SECRET_ARN'] !== undefined && variables[SERVER_MARKER] !== undefined
+    })
     if (naming.length > 1) {
         return {
-            why: `several Lambda functions name ERASURE_LOG_KEY_SECRET_ARN: ${naming.map(([id]) => id).join(', ')}`,
+            why: `several Lambda functions name ERASURE_LOG_KEY_SECRET_ARN and set ${SERVER_MARKER}: ${naming.map(([id]) => id).join(', ')}`,
         }
     }
     const servers =
@@ -450,31 +439,29 @@ function serverOf(all) {
         .filter(([id, r]) => {
             if (id === serverId || id === roleId) return false
             if (r.Type === 'AWS::Lambda::Function') return roleOf(all, r) === undefined || roleOf(all, r) === roleId
-            const where = RUNS_AS_ROLE[r.Type]
-            if (where === undefined) return false
-            const props = r.Properties ?? {}
-            return where.some((key) => namesRole(key === '*' ? props : props[key], roleId, roleName))
+            if (RUNS_NO_CODE.has(r.Type)) return false
+            return namesRole(r.Properties ?? {}, roleId, roleName)
         })
         .map(([id, r]) => `${id} (${r.Type})`)
     if (sharing.length > 0) return { why: `may run as the server’s role ${roleId}: ${sharing.join(', ')}` }
-    return { server: { fn, roleId } }
+    return { server: { fn, roleId, keyed: naming.length === 1 } }
 }
 
 /**
  * The erasure log's key (@sssb/kit's `adapters/real/erasure-log-key.ts`, ADR-0016 decision 7), and the role that may
- * read it: the `AWS::SecretsManager::Secret` the SERVER function's `ERASURE_LOG_KEY_SECRET_ARN` names, as exactly
+ * read it: the `AWS::SecretsManager::Secret` the SERVER function's (`keyed`) `ERASURE_LOG_KEY_SECRET_ARN` names, as exactly
  * `{ Ref: <id> }`, which the stack generates (`GenerateSecretString`, and no `SecretString`: a value supplied from
  * elsewhere is a key someone outside the stack has had), and the server's role (`serverOf`). Undefined where there is
  * none (an app with storage `none`), or any of that does not hold. Another function's variable names no key. The
  * owner's decision of 2026-12-01 (docs/decision-log.md in SSSB's repository): the server's read on this secret is the one
  * Secrets Manager grant allowed beside the cluster's own.
  * @param {Resources} all
- * @param {{ fn: Resource, roleId: string }} server
+ * @param {{ fn: Resource, roleId: string, keyed: boolean }} server
  * @returns {{ keyId: string, roleId: string } | undefined}
  */
 function erasureLogKeyOf(all, server) {
-    const env = /** @type {{ Variables?: Record<string, unknown> } | undefined} */ (server.fn.Properties?.Environment)
-    const value = env?.Variables?.['ERASURE_LOG_KEY_SECRET_ARN']
+    if (!server.keyed) return undefined
+    const value = variablesOf(server.fn)?.['ERASURE_LOG_KEY_SECRET_ARN']
     if (value === null || typeof value !== 'object' || Object.keys(value).length !== 1) return undefined
     const keyId = /** @type {{ Ref?: unknown }} */ (value).Ref
     if (typeof keyId !== 'string') return undefined
@@ -599,16 +586,20 @@ export function secretGrantProblems(resources) {
         problems.push(
             'every Secrets Manager grant names the cluster’s own secret, or reads the erasure log’s key, alone',
         )
-        // Where a function names a key but no single server could be told apart, say why: the grant alone reads as a
-        // wrong statement.
-        const namesKey = Object.values(resources).some(
-            (r) =>
-                r.Type === 'AWS::Lambda::Function' &&
-                /** @type {{ Variables?: Record<string, unknown> } | undefined} */ (r.Properties?.Environment)
-                    ?.Variables?.['ERASURE_LOG_KEY_SECRET_ARN'] !== undefined,
-        )
-        if ('why' in found && namesKey) {
-            problems.push(`the erasure log’s key is read by one server function, on a role of its own: ${found.why}`)
+        // Where a function names a key but no single server could be told apart, or none that names one is the server,
+        // say why: the grant alone reads as a wrong statement.
+        const namingKey = Object.entries(resources)
+            .filter(([, r]) => r.Type === 'AWS::Lambda::Function')
+            .filter(([, r]) => variablesOf(r)?.['ERASURE_LOG_KEY_SECRET_ARN'] !== undefined)
+            .map(([id]) => id)
+        const why =
+            'why' in found
+                ? found.why
+                : found.server.keyed
+                  ? undefined
+                  : `no function that names ERASURE_LOG_KEY_SECRET_ARN sets ${SERVER_MARKER}, as SssbApp’s server does: ${namingKey.join(', ')}`
+        if (why !== undefined && namingKey.length > 0) {
+            problems.push(`the erasure log’s key is read by one server function, on a role of its own: ${why}`)
         }
     }
     if (key !== undefined) {

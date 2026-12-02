@@ -94,10 +94,11 @@ import { ERASURE_REPLAY_ACTOR, type ErasureLogVerdicts, recordReplayEvent } from
  * predates the erasure, so it is the erased person's (safeinsights/sssb#101, A-2). Rows written since the restore by
  * the address's new holder, before that first pass, are erased with them; its settle pass asks the provider again, as
  * any does. The first pass of another open erasure of the person that the replay converged on keeps them alike. The run
- * knows a replay by `requested_by`, by a `-replayed` event naming the request itself, or, on a first pass the drain
- * reaches before the replay, by a signed entry already stored for it (it then records the `-replayed` event itself,
- * `found: 'restored'`, and keeps the entry's addresses as the replay's run does). The first pass of another open
- * erasure revokes no invitation to an address the entry alone kept: it may be the address's new holder's.
+ * knows a replay by `requested_by`, or by a `-replayed` event naming the request itself. A request the backup held
+ * from before its first pass, which the drain reaches before the replay has resumed it, the run knows by a signed entry
+ * already stored for it, and does not run: it leaves it, untouched and due, for this replay to resume (`erase.replay`).
+ * The first pass of another open erasure revokes no invitation to an address the entry alone kept: it may be the
+ * address's new holder's.
  *
  * WHAT IT NEVER DOES. It acts only on an entry this deployment's key wrote for its own tenant and request, only on values
  * whose keyed hashes the entry holds, and only in the entry's tenant: the hashes are scoped to the tenant, and every read

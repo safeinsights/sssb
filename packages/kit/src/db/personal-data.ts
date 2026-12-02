@@ -143,6 +143,11 @@ export interface PersonalDataRequest {
      * answer is written (a call that failed or was cut off may have deleted it); null until then, and on an export.
      */
     accountOutcome: ErasureAccountOutcome | null
+    /**
+     * The invitation revocations the current pass's step 3 has finished, `<team slug> <address>` each (0025), which a
+     * later run of the pass skips; null outside step 3 of a pass (cleared at `settling` and `done`), and on an export.
+     */
+    step3Done: string[] | null
 }
 
 /** What an erasure's first pass left of the person's account: `deleteAccount`'s answer, or `unknown` (0025). */
@@ -171,6 +176,7 @@ function toRequest(row: Selectable<DB['personal_data_requests']>): PersonalDataR
         updatedAt: toIso(row.updated_at),
         completedAt: isoOrNull(row.completed_at),
         accountOutcome: row.account_outcome as ErasureAccountOutcome | null,
+        step3Done: row.step3_done === null ? null : [...row.step3_done],
     }
 }
 
@@ -192,6 +198,7 @@ export interface PersonalDataRequestFields {
     artifactKey?: string | null
     expiresAt?: Date | string | null
     accountOutcome?: ErasureAccountOutcome | null
+    step3Done?: readonly string[] | null
 }
 
 /** The columns `PersonalDataRequestFields` sets. */
@@ -208,6 +215,7 @@ type FieldColumns = Pick<
     | 'artifact_key'
     | 'expires_at'
     | 'account_outcome'
+    | 'step3_done'
 >
 
 function columnsOf(fields: PersonalDataRequestFields): FieldColumns {
@@ -223,6 +231,7 @@ function columnsOf(fields: PersonalDataRequestFields): FieldColumns {
     if (fields.artifactKey !== undefined) columns.artifact_key = fields.artifactKey
     if (fields.expiresAt !== undefined) columns.expires_at = fields.expiresAt
     if (fields.accountOutcome !== undefined) columns.account_outcome = fields.accountOutcome
+    if (fields.step3Done !== undefined) columns.step3_done = fields.step3Done === null ? null : [...fields.step3Done]
     return columns
 }
 
