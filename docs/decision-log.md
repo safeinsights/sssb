@@ -9629,6 +9629,11 @@ telling apart. The rule took no exception, so the app's lint failed and its only
   second need. Also refused, for both rules: an empty or `.` segment in an entry (`src//app/...`), because the file
   system and ESLint's matcher fold it into `src/app/...` while a test of the string as written does not, which let a
   handler be exempted by a doubled slash. The route-handler test is case-insensitive, for a case-insensitive file system.
+  The loader tests the app-relative path against its own anchored pattern, never `PROXY_FILE` (which matches any
+  directory named `src`, so `src/lib/src/proxy.ts` passed in a second review round). Residual, accepted: the named proxy
+  can itself export a helper that a route imports, and the exception covers the whole file, so nothing reports it.
+  That is the same class as the raw-handle entries (the entry proves a file, not what imports it); filed as
+  safeinsights/sssb#393 with an import ban as the proposed fix.
 - **The entry takes the whole rule off for its file**, the `Host` read and a URL built on `request.url` alike.
   Rejected: an exception for the header read alone (an options object on the rule, or two rule ids). It would let the
   proxy read `Host` and still fail for `new URL(request.url).origin` in a way the app can fix, but it doubles the

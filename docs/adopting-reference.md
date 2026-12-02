@@ -534,7 +534,7 @@ file (the `Host` read and a URL built on `request.url` alike), so the file shoul
 Entries follow the same rules as above, and more: the config load refuses any other file, and says so. A route
 handler (any file named `route.*`) is where a host reaches a stored link or a decision, which the rule is there to
 stop; a helper a handler imports would carry the raw read into it. So use `publicOrigin` and `clientAddress` there,
-and keep the raw read in the proxy, which nothing imports. An empty or `.` segment in the path is refused
+and keep the raw read in the proxy: the entry covers the whole file, so a helper it exports for a handler to import would carry the raw read there unreported. An empty or `.` segment in the path is refused
 for either rule, since the file system and ESLint's matcher read it as the path without it. `sssb check-fences`
 lints the named file and a sibling beside it, so an entry that exempts more than its file, or that a later block of
 yours leaves reporting anyway, is reported. A listed module that reads `getDb()` stays banned by the other rule: an

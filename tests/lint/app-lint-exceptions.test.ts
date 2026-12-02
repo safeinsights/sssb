@@ -175,6 +175,8 @@ describe('sssb/no-raw-request-origin takes an exception for one file, and for no
         ['a helper under src/app/api', 'src/app/api/_lib/host.ts'],
         ['a helper a route could import', 'src/lib/host.ts'],
         ['a proxy that is not at the root of src', 'src/lib/proxy.ts'],
+        ['a nested src directory holding a proxy.ts', 'src/lib/src/proxy.ts'],
+        ['a nested src directory holding a middleware.ts', 'src/app/api/hook/src/middleware.ts'],
         ['a file that merely begins with route', 'src/app/api/hook/route-table.ts'],
     ])('%s is refused: only the proxy may be named', async (_case, file) => {
         const root = tree('acme', originEntry(file), [file])
