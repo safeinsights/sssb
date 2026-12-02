@@ -9599,3 +9599,57 @@ message, and the `From` header fallback is covered by no SPF check at all. A for
   handler sees `fromEmail` null and the claimed address apart; an authenticated stranger is declined by the membership
   check. The showcase's `webhooks/email/route.test.ts`: the route passes the `From` field and Mailgun's verdict, never
   the envelope sender.
+
+## The scheduled tick wakes the database first, and asks to be run again when it cannot finish (2026-12-01, `fix/tick-wakes-database-first`)
+
+safeinsights/sssb#361: on a Data API cluster that pauses, the bounded tick counted its drain windows from its start, and
+its first database call waited 12 to 14 seconds for the resume, past the schedules' 6. It spawned nothing, and answered 200. Reported by an adopter's review of 0.10.1.
+
+- **The wake is the tick's first call, and the sweep's, the schedules' and the retries' windows count from its answer.**
+  `runScheduledTick` sends one `select 1` through the transport (the Data API driver's resume wait included) before any
+  drain, and reads "now" for what is due after it. Each window keeps its length, closes no earlier than it would from
+  the tick's start (so a tick on a database that is up is the tick it was), and no later than `START_LEEWAY_MS` (6 s)
+  after the deliveries' window. The deliveries' window still counts from the request's start: what follows a delivery's
+  start (its POST's 10 seconds and about four of transactions) is the longest tail, and it must end inside 30 seconds
+  whatever the wake took. A sweep, a spawn or a retry is given 8 seconds after its start, which is why the last start
+  is 22. With a 14-second wake: sweep to 16, schedules to 20, retries to 22, deliveries to 16.
+    - Rejected: **scaling the whole 16-second plan into what is left after the wake.** A 14-second wake would leave the
+      schedules half a second, one tenant's listing on the Data API, so the fix would pass a test on a fake clock and
+      fail live.
+    - Rejected: **every window shifted and clamped at 16**, the old last start for everything. The same squeeze, for a
+      tail only deliveries have.
+    - Rejected: **skipping a cold tick outright and answering 503**, so the retry runs on a warm cluster. The issue asks
+      that the 14-second tick spawn its schedule, and a scheduler that never retries would then never run one.
+- **The wake is given up on at the last start** (22 s), as `DatabaseUnavailableError('timed-out')`, so a resume budget
+  set above the default cannot run the tick past the server's limit. Any other failure of the wake is
+  `DatabaseUnavailableError('unavailable')` (the `pg` transport's connection errors are not port errors): a `select 1`
+  that fails says only that the database cannot be used now.
+- **A tick that ran but cannot say it did its work throws `ScheduledTickIncompleteError` after the drains**, carrying
+  their counts: a drain that stopped on its window having started nothing, after a wake of a second or more
+  (`COLD_WAKE_MS`, when the resume wait's first probe goes out), or a jobs port's sweep that threw. Under a second, a
+  drain left without time is the bound working, as before, and the next tick takes its rows. At a second or more, the
+  next tick is likely to find the database asleep again and lose the same window, so starved deliveries would never go
+  out on a cluster that pauses between ticks.
+    - Rejected: **503 whenever a cold tick left work for want of time.** A drain that started some of its rows has made
+      progress; asking for a rerun then would fail the tick function on every cold tick with a backlog.
+- **A caught sweep failure is now a 503 too.** SSSB's runners catch their own failures per tenant and log them, so this
+  reaches only a jobs port that throws, an app's own; before, it was a `console.warn` in a 200 that no one reads, and
+  lost jobs stayed `running`. The drains still run first, as before.
+- **The answer is the kit's, the route is one line.** `scheduledTickResponse` (same module) answers 200
+  `{ ok: true, …result }`, or 503 with `Retry-After: 5` and `{ ok: false, error: 'database-unavailable', reason }` or
+  `{ ok: false, error: 'tick-incomplete', starved, sweepFailed, …result }`. Both apps' routes are
+  `withWebhookSecret(() => scheduledTickResponse())`. `runScheduledTick` throws rather than returning a failure, so an
+  app whose route still spreads its result answers 500, never a 200 for a tick that did not run.
+    - Rejected: **fields on the result for the route to read** (`ok: false` in a 200). An unchanged route would spread
+      them into a 200, the silence the issue is about.
+- **`SssbApp`'s tick function tries a 503 once more, after its `Retry-After`** (bounded to 1-10 seconds), and its
+  timeout goes from one minute to two to fit two server invocations and the wait. Lambda's own retries stay off
+  (`retryAttempts: 0`, the earlier decision), so a 401 or a server crash is still one failed invocation and one alarm;
+  only the route's request to be run again is honoured, within the same run, while the database the first attempt woke
+  is awake.
+    - Rejected: **turning Lambda's asynchronous retries back on.** They retry every failure, a 401 included, a minute
+      and three minutes later, and each failed attempt counts on the Errors alarm even when the retry succeeds.
+- **The result gains `wakeMs`**, the wake's duration on the tick's clock. The starter's route test matches the body
+  with `toMatchObject`, so it is unaffected; an app whose test pins the whole body (as the showcase's does) adds it.
+- **Not verified live** (no AWS calls): a tick against a paused cluster. The Data API runbook's "A paused cluster" and
+  the `scheduled-tick` cutover row say what to record.

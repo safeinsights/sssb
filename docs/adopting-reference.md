@@ -719,8 +719,9 @@ SSSB itself" below).
 SSSB's recurring work only advances when something ticks it. `job_schedules` (a digest, a reminder) and outbound
 webhook retries are drained by one function, `runScheduledTick` (`@sssb/kit/server-lib/scheduled-tick`), and the route
 that calls it lives in the app you keep: `apps/<app>/src/app/api/webhooks/cron/route.ts`,
-`export const POST = withWebhookSecret(…)`. The generator writes it with the rest of the app and nothing deletes it;
-the showcase carries the same route over the same function.
+`export const POST = withWebhookSecret(() => scheduledTickResponse())`. `scheduledTickResponse` (same module) runs the
+tick and answers 200 with what it did, or 503 with `Retry-After` for a tick to run again (below). The generator writes
+it with the rest of the app and nothing deletes it; the showcase carries the same route over the same function.
 
 - **Who may call it** is a machine, not a person. The route is guarded by the shared webhook secret, sent in
   `x-sssb-webhook-secret` (compared in constant time; anything else is an opaque 401 before the tick runs).
@@ -738,7 +739,8 @@ the showcase carries the same route over the same function.
   yours, as for your other secrets. Without the option nothing in a deployment ticks the route: the `scheduled-tick`
   row of the [cutover checklist](cutover-checklist.md).
 - **How much one tick does** is bounded, so a backlog cannot run the route past the server's 30-second limit: a tick's
-  sweep for lost jobs fails at most 100, starting none after its first 2 seconds (a CodeBuild read already under way
+  sweep for lost jobs fails at most 100, starting none after its first 2 seconds (each window counted from the
+  database's wake, below) (a CodeBuild read already under way
   may run past them: safeinsights/sssb#267); it spawns at most 100 due schedules, in
   its first 6 seconds, starts at most 100 due job retries (a failed attempt of a
   kind whose `jobRetry` lets it retry, once its delay has passed), none after 10 seconds, and attempts at most 100 due
@@ -751,6 +753,19 @@ the showcase carries the same route over the same function.
   route's JSON says how much it left (`deferred`, at least that many, for schedules and inside `retries` and
   `deliveries`; the sweep's is not reported) and why (`stoppedBy`: `'items'`, `'time'` or `null`). A server with a different limit passes its own
   bounds: `runScheduledTick({ budget: { maxDeliveries: 50, deliveriesWindowMs: 40_000 } })`, every field optional, and one that is not a usable bound (`NaN`, `0`) throws.
+- **The database is woken first** (safeinsights/sssb#361): the tick's first call is a `select 1`, through the RDS Data
+  API driver's wait for a paused cluster, and the sweep's, the schedules' and the retries' windows count from when it
+  answers, so a 14-second resume costs them none of their time. Two limits keep the tick in the server's 30 seconds
+  however long the wake took: no delivery starts after the deliveries' window, counted from the request's start, and
+  nothing else more than 6 seconds after it, 22 seconds with the defaults. The route's JSON says how long the wake took
+  (`wakeMs`). It answers **503** with `Retry-After: 5` when the wake failed or did not answer by then
+  (`{ ok: false, error: 'database-unavailable', reason }`, nothing ran), and when the tick ran but cannot say it did its
+  work (`{ ok: false, error: 'tick-incomplete', starved, sweepFailed, … }`, with the counts): a wake of a second or more
+  left a drain no time to start anything (`starved` names it), or the jobs port's sweep threw. Running the tick again is
+  safe, and `SssbApp`'s tick function does it once, after the `Retry-After`; a scheduler of your own should too.
+  `runScheduledTick` itself throws in those cases (`DatabaseUnavailableError`, `ScheduledTickIncompleteError`), so a
+  route that still calls it directly answers 500, not 200. The Data API runbook (`docs/runbooks/data-api.md` in SSSB's
+  repository, "A paused cluster") has the numbers.
 - **In `pnpm dev`** nothing ticks it unless you ask. The dev server runs no scheduler. Its Simulator panel's Jobs tab
   advances the world clock and runs what is then due, or runs what is due without moving it, once per click. To run
   the route itself, three ways to ask:
