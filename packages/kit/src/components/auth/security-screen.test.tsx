@@ -539,8 +539,28 @@ describe('proof before a change', () => {
         expect(asked.confirm).not.toHaveBeenCalled()
         expect(id(container, 'confirm-identity')).toBeNull()
         expect(buttons(container)).toEqual([copy.securityRemove, copy.securityNewBackupCodes])
-        expect(client.read).not.toHaveBeenCalled()
+        // The state is read again (a step cancelled may sit behind a change already made), but nothing is announced.
+        expect(client.read).toHaveBeenCalledTimes(1)
         expect(onChanged).not.toHaveBeenCalled()
+    })
+
+    it('reads the state again when the person cancels a step the app was set up behind', async () => {
+        const state = { current: NONE }
+        const { container, client, onChanged } = await render(NONE, { state })
+        // The app's code was taken, and what followed (new backup codes) asked for a proof the person then cancels.
+        const asked = challenge<{ backupCodes: readonly string[] }>(['code'])
+        client.confirmAuthenticator.mockResolvedValueOnce(asked)
+        await click(container, 'security-set-up')
+        await type(container, 'security-code', '123456')
+        await submit(container)
+        state.current = APP
+        await click(container, 'confirm-identity-cancel')
+        expect(asked.cancel).toHaveBeenCalledTimes(1)
+        expect(client.read).toHaveBeenCalledTimes(1)
+        expect(id(container, 'security-authenticator-status')?.textContent).toBe(copy.securityAuthenticatorOn)
+        expect(buttons(container)).toEqual([copy.securityRemove, copy.securityNewBackupCodes])
+        // The state is not what it was when the screen opened, so the caller hears of it.
+        expect(onChanged).toHaveBeenCalledTimes(1)
     })
 
     it('cancels a challenge it is left holding', async () => {

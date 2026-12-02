@@ -54,6 +54,12 @@ function dropChallenge(outcome: { cancel(): void }) {
     }
 }
 
+/** Whether two states say the same: the same factors, in order, and the same answer on backup codes. */
+const sameState = (a: SecondFactorState, b: SecondFactorState) =>
+    a.backupCodes === b.backupCodes &&
+    a.factors.length === b.factors.length &&
+    a.factors.every((f, i) => f === b.factors[i])
+
 /** What the screen shows after a change it knows the result of, until the client has been read again. */
 const withAuthenticator = (state: SecondFactorState, authenticator: boolean) =>
     secondFactorState({
@@ -123,16 +129,23 @@ export function SecurityScreen({
 
     /** Reads can overlap (a change, then Try again): only the newest one's answer is shown. */
     const reads = useRef(0)
-    async function refresh() {
+    /** The state on screen, for comparing with a read. */
+    const shownState = useRef(state)
+    useEffect(() => {
+        shownState.current = state
+    }, [state])
+    /** The state read, when it was read and is the newest read's answer; `null` otherwise. */
+    async function refresh(): Promise<SecondFactorState | null> {
         const read = ++reads.current
         const next = await attempt(() => client.read())
-        if (!alive.current || read !== reads.current) return
+        if (!alive.current || read !== reads.current) return null
         if ('status' in next) {
             setReadFailed(true)
-        } else {
-            setReadFailed(false)
-            setState(next)
+            return null
         }
+        setReadFailed(false)
+        setState(next)
+        return next
     }
 
     /**
@@ -177,6 +190,13 @@ export function SecurityScreen({
                     pending.current = null
                     cancel()
                     setView({ name: 'overview' })
+                    // What the call that asked behind this step did before it asked (a set-up whose code was taken and
+                    // whose backup codes then wanted a proof) shows now, not at the next reload, and the caller hears of
+                    // it when the state is not what it was.
+                    const before = shownState.current
+                    void refresh().then((next) => {
+                        if (next && alive.current && !sameState(before, next)) onChanged?.()
+                    })
                 },
                 submit: async (proof) => {
                     if (locked.current) return

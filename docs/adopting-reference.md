@@ -308,8 +308,9 @@ world added NEXT TO `northwind` and `westgate` therefore puts both on every sign
 `@sssb/kit` needs the starter's names: SSSB's own tests run against `packages/kit/test-fixture` in SSSB's repository.
 What does read them by literal id is yours to change in the same commit:
 
-- `apps/<app>/tests/e2e/items.spec.ts` and `simulator.spec.ts` sign in as `person-owner` and `person-other-tenant`
-  and assert the tenant names (`sssb remove-items` deletes the first); `apps/<app>/tests/demo-static/static-shell.spec.ts` signs in as `person-owner` and
+- `apps/<app>/tests/e2e/items.spec.ts`, `simulator.spec.ts` and `security.spec.ts` sign in as `person-owner`,
+  `person-other-tenant` and `person-teammate`, and the first two assert the tenant names (`sssb remove-items` deletes the
+  first); `apps/<app>/tests/demo-static/static-shell.spec.ts` signs in as `person-owner` and
   `person-teammate` and asserts their names.
 - `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name a real seed org.
 
@@ -476,7 +477,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 155 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 109 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 110 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -1041,6 +1042,28 @@ The same settings run in `pnpm dev` when your dev environment sets `AUTH_TENANCY
 the simulated world then places its seeded people the same way. With a single tenancy, seed them in that tenant; with a
 fixed org source, seed each with a membership (the simulated sign-in needs one; the org source then places them in
 the home org whatever it names).
+
+### The security page: a person's own second factor
+
+The generated app carries a security page, `apps/<app>/src/app/[locale]/(protected)/security/` (the starter's is
+`apps/starter/src/app/[locale]/(protected)/security/page.tsx`, with a client glue beside it): a person sets up an
+authenticator app (a QR code, its secret as text, a code that proves the app has it), is shown ten backup codes once,
+and can replace the codes or remove the app, proving it is them again first. The header's user menu links to it
+(`onSecurity` in `header-glue.tsx`, and `securityHref` on `RealUserMenu` in the protected layout). The page reads only
+the session: everything it changes is the signed-in person's own, and its client names no account.
+
+- **Simulated mode** needs nothing: the page runs the screen (`@sssb/kit/components/auth/security-screen`) over the
+  Simulator's routes, `pnpm dev` and the static demo included. A person who sets one up is then asked for a code when
+  they sign in through the picker, and the Simulator's People tab shows the code their app would give.
+- **Real mode** loads `RealSecurityScreen` (`@sssb/kit/adapters/real/security-form`) with `import()`, under
+  `RealAuthProviders`, and needs the Clerk instance's authenticator-app and backup-code multi-factor strategies turned
+  on. It has run only with Clerk faked; cutover row `auth-dev` lists the live walk and what to note.
+- **To adopt it in an app generated before it existed**, copy the starter's `security/` directory and the two link
+  lines described above (`.changeset/second-factor-security-page.md` in SSSB's repository says which files).
+  An app with a profile page passes `onSecurity` and the person's `secondFactor` to `ProfileScreen`.
+- **What it does not do**: it does not require a second factor. `hasSecondFactor(user)` (`@sssb/kit/core/second-factor`)
+  says whether a person has one, for your own layout to act on; requiring one for everyone or a role is
+  safeinsights/sssb#421.
 
 ### What `SssbApp`'s distribution decides for you
 

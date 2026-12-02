@@ -9996,3 +9996,52 @@ security questions) shaped what follows. Each decision with what was rejected.
 - **Proof of the conformance entry.** `adapters/real/security-form` is in `real-auth-provider`'s `FORMS`. A scratch app
   whose security page imports it under a layout without `RealAuthProviders` is reported (the check fails), and passes with
   the provider layout above; with the entry taken out, the same page is not seen at all.
+
+## Wiring the security page into both apps, the static demo and e2e (2026-12-02, `feat/second-factor-wiring`)
+
+Slice 5 of second-factor enrolment on `int-second-factor` (decisions 6 to 9 of the approved plan): what connects the
+screen (slice 3), the simulated provider (slice 2) and the Clerk client (slice 4) to the apps. Each choice with what
+was rejected.
+
+- **Real mode mounts `RealSecurityScreen` from the page, with no `onChanged`.** A server page cannot hand a client
+  component a function, and a client glue may not import the vendor adapter statically, so the page loads the real screen
+  with `await import()` and renders it as it is: it reads the person's state from Clerk's client itself and needs no
+  refresh of the server's. Simulated mode renders a client glue that passes `onChanged={() => router.refresh()}`, so the
+  server's view (the profile's status line) follows. Rejected: a router refresh inside the real adapter, which would put
+  `next/navigation` into a module that is otherwise Clerk's client alone; and a client glue that loads the real screen
+  itself, which the `real-auth-provider` check and the page scan are built to see in the page.
+- **The page's fallback state is an inline literal, not `NO_SECOND_FACTOR`.** The page scan lets a page name the session
+  and few other things; an imported constant would make it a page that must authorize. `{ factors: [], backupCodes:
+false }` is the same value written where it is used. Rejected: an exemption, or a change to the scan.
+- **The demo world keeps each person's factor in `demo-static/second-factors.ts`**, a pure module with the same rules as
+  the simulated provider's store (a code is good once and only for a step after the last accepted one, 5 wrong codes
+  lock a person out for 5 minutes, single-use backup codes, a removal ends the codes, removal and renewal always ask for a
+  proof first) and a client that acts on whoever is signed in when a call is made. It is the world's own state, reset with
+  the world; presets and "become this person" stay bypasses, as the simulated world's are. Rejected: reusing the
+  simulated store (Node's `crypto` and files); and a demo that fakes the screen's answers without rules, which would
+  prove nothing the unit tests do not.
+- **`verifySignIn` refuses a person who was not asked for a code.** The module's `verifySignIn` answers `ok` for a person
+  with no authenticator, as the simulated sign-in does for one who needs no proof, so the world checks `signInChallenge`
+  first and refuses otherwise: the second step cannot be used to sign in a person the first step let through, or one who
+  never had a challenge. `world.signIn` returns the challenge instead of signing in (the shell hands the picker a promise of it, so the
+  world's own callers stay synchronous).
+- **The e2e specs take the enrolment code from the current step and the sign-in's from the next.** The plan said to use
+  `Date.now() + TOTP_PERIOD_SECONDS * 1000` for the setup, but the fake refuses a code at or before the last step it
+  took, and a second code more than one step ahead is outside its window, so setting up with the next step would leave
+  the next sign-in waiting up to 30 seconds. Setting up with the current step and signing in with the next needs no
+  wait. Backup codes carry the later proofs, so no spec types a second wrong code. A retried spec finds the person
+  already enrolled and fails again, not a pass; so the simulated apps' specs use a person no other spec signs in as through the
+  picker (the starter's `person-teammate`, the showcase's `person-guest`, whom the other specs only switch to from the
+  Simulator, which asks for no code), so a spec that fails part-way poisons only itself.
+- **The profile's Security card is on the showcase's profile only.** The starter has no profile page (decision 6), so its
+  security page is reached from the user menu. Rejected: a profile page for the starter, for one card.
+- **Budgets.** The showcase's static demo measures 915114 bytes with the screen, the QR code and the demo's second
+  factors (862918 before), so its budget moves 890000 → 942000 (26886 bytes, 2.8%, about slice 2's 3%). The starter's
+  measures 837465, 2535 under its 840000, which is no room for an app's screen; its number is again room to grow to the
+  showcase's demo size, rounded up, 920000 (`apps/starter/DEMO-SIZE.md`). Rejected: loading the screen with
+  `import()` in the demo, which the single-file `file://` build inlines anyway.
+- **Cancel reads the state again.** Cancelling a proof step went to the overview without reading, so a set-up whose code
+  was taken but whose backup-code replacement was then cancelled showed the app as off until a reload (a hand-over from
+  slice 4). The screen's numbered reads make a slow answer harmless.
+- **Filed, not done:** backup codes "owed" a replacement in real mode live only in the screen's memory
+  (safeinsights/sssb#420); requiring a second factor for everyone or a role (safeinsights/sssb#421).

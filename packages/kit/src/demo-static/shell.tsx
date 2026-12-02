@@ -10,6 +10,7 @@ import { AppHeader } from '../components/app-header'
 import { AcceptInviteScreen, type AcceptInviteState } from '../components/auth/accept-invite-screen'
 import { OrgSwitcher } from '../components/auth/org-switcher'
 import { PeoplePicker } from '../components/auth/people-picker'
+import { SecurityScreen } from '../components/auth/security-screen'
 import { SignInScreen } from '../components/auth/sign-in-screen'
 import { UserMenu } from '../components/auth/user-menu'
 import { SimulatorPanel, type SimulatorExtraTab } from '../components/simulator/simulator-panel'
@@ -132,7 +133,8 @@ export function DemoShell({
                         role: p.memberships[0]?.role ?? '',
                         tenantName: findTenant(p.tenantSlug)?.name ?? p.tenantSlug,
                     }))}
-                    onPick={world.signIn}
+                    onPick={(personId) => Promise.resolve(world.signIn(personId))}
+                    onVerify={world.verifySignIn}
                 />
             }
         />
@@ -187,10 +189,21 @@ export function DemoShell({
                 return welcome
             case 'dashboard':
                 return dashboard(person)
+            case 'security':
+                // Keyed by person: the screen starts from the state it is given, so another person gets a screen of their own.
+                return (
+                    <SecurityScreen
+                        key={person.id}
+                        client={world.secondFactorClient}
+                        initial={world.secondFactorState}
+                    />
+                )
             case 'profile':
                 return (
                     <ProfileScreen
                         initial={{ name, locale }}
+                        secondFactor={world.secondFactorState}
+                        onSecurity={() => go('security')}
                         email={person.email}
                         locales={[...LOCALES]}
                         onSave={async (values) => {
@@ -317,6 +330,7 @@ export function DemoShell({
                                 <UserMenu
                                     user={{ name, email: person.email }}
                                     onProfile={() => go('profile')}
+                                    onSecurity={() => go('security')}
                                     onSignOut={world.signOut}
                                 />
                             </>
@@ -338,6 +352,7 @@ export function DemoShell({
                 people={world.people}
                 viewpoint={world.viewpoint}
                 signedIn={!!person}
+                authenticatorCode={world.authenticatorCode}
                 onSelect={world.selectPerson}
                 onLocaleChange={(next) => onLocaleChange(next as Locale)}
                 notices={world.notices}
