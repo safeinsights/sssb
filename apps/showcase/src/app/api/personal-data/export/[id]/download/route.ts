@@ -2,6 +2,7 @@ import { auth } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
 import {
     redirectToCopy,
+    refuseCrossSiteDownload,
     refusedAsMissing,
     requestForRoute,
     requireScope,
@@ -16,6 +17,8 @@ import { requireUuidParam, withPortErrors } from '../../../../respond'
  */
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }): Promise<Response> {
     return withPortErrors(request, async () => {
+        const refused = refuseCrossSiteDownload(request)
+        if (refused) return refused
         const user = await auth.requireUser()
         const id = requireUuidParam((await context.params).id)
         const scope = await requireScope(user)

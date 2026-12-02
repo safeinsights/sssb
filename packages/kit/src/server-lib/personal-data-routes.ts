@@ -181,6 +181,19 @@ export async function askForErasure(
 }
 
 /**
+ * Refuses a request to the download route that another site made the person's browser send (`Sec-Fetch-Site`
+ * `cross-site` or `same-site`): a link on a page or in a mail would otherwise have the signed-in owner's browser fetch
+ * their copy and write an audit row, which nobody asked for. A navigation from the app itself is `same-origin`, a typed
+ * address `none`, and a caller that sends no such header (a machine, an older browser) is let through to the route's own
+ * checks. The cross-site guard of `withPortErrors` covers mutations only (`@sssb/kit/server-lib/cross-site`).
+ */
+export function refuseCrossSiteDownload(request: Request): Response | null {
+    const site = request.headers.get('sec-fetch-site')
+    if (site === null || site === 'same-origin' || site === 'none') return null
+    return Response.json({ error: 'cross-site' }, { status: 403 })
+}
+
+/**
  * Sends the person to a short-lived link to their copy (a 303), after the route has read the request and authorized
  * `download` on it. The service answers anyone but the subject the one not-found answer again.
  */
@@ -193,7 +206,8 @@ export async function redirectToCopy(
         { db, storage: storageInUse },
         { tenantId: scope.tenantId, requestId, actor: sessionActor(user), now: routeNow() },
     )
-    return new Response(null, { status: 303, headers: { location: url } })
+    // Never kept by a cache: the link is signed for five minutes and the download is audited.
+    return new Response(null, { status: 303, headers: { location: url, 'cache-control': 'no-store' } })
 }
 
 /**

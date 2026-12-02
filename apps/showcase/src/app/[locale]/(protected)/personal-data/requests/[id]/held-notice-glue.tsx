@@ -15,7 +15,7 @@ export function HeldNoticeGlue({ requestId }: { requestId: string }) {
 
     useEffect(() => {
         // Sets state only once the response lands: the "sync with an external system" case.
-        void fetch(`/api/personal-data/requests/${requestId}`)
+        void fetch(`/api/personal-data/requests/${encodeURIComponent(requestId)}`)
             .then(async (response) =>
                 response.ok ? ((await response.json()) as { notice: PersonalDataHeldNotice }).notice : null,
             )
@@ -32,7 +32,7 @@ export function HeldNoticeGlue({ requestId }: { requestId: string }) {
             notice={notice}
             paused={paused}
             onPause={async (reason) => {
-                const response = await fetch(`/api/personal-data/requests/${requestId}/pause`, {
+                const response = await fetch(`/api/personal-data/requests/${encodeURIComponent(requestId)}/pause`, {
                     method: 'POST',
                     headers: { 'content-type': 'application/json' },
                     body: JSON.stringify({ reason }),

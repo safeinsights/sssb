@@ -207,6 +207,28 @@ describe('GET /api/personal-data/export/[id]/download (a copy goes to the person
         expect(h.downloadExport).toHaveBeenCalledOnce()
     })
 
+    test('a download another site sent the person’s browser to is refused, and the link is never cached', async () => {
+        h.getPersonalDataRequest.mockResolvedValue(exportRow())
+        for (const site of ['cross-site', 'same-site']) {
+            const refused = await getDownload(
+                new Request(`http://localhost/api/personal-data/export/${ID}/download`, {
+                    headers: { 'sec-fetch-site': site },
+                }),
+                params(ID),
+            )
+            expect(refused.status).toBe(403)
+        }
+        expect(h.downloadExport).not.toHaveBeenCalled()
+        const own = await getDownload(
+            new Request(`http://localhost/api/personal-data/export/${ID}/download`, {
+                headers: { 'sec-fetch-site': 'same-origin' },
+            }),
+            params(ID),
+        )
+        expect(own.status).toBe(303)
+        expect(own.headers.get('cache-control')).toBe('no-store')
+    })
+
     test('an OPERATOR is refused someone else’s copy, and told what a missing copy is told', async () => {
         h.requireUser.mockResolvedValue(OPERATOR)
         h.getPersonalDataRequest.mockResolvedValue(exportRow())
