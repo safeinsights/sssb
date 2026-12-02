@@ -307,7 +307,10 @@ describe('secondFactor', () => {
     test('says the authenticator and the backup codes of the signed-in person, and no one else', async () => {
         await store({ 'fixture-lead': { secret: 'JBSWY3DPEHPK3PXP', backupCodeHashes: ['h'] } })
         const { devSignIn, fakeAuth, fakeIdentitySource } = await import('./auth')
-        await devSignIn('fixture-lead')
+        const { signInAsWorldControl } = await import('./world-sign-in')
+        // The world's own control: devSignIn would ask this person for a code.
+        cookieStore.clear()
+        await signInAsWorldControl('fixture-lead')
         const expected = { factors: ['authenticator'], backupCodes: true }
         expect(await fakeAuth.getCurrentUser()).toMatchObject({ id: 'fixture-lead', secondFactor: expected })
         expect(await fakeIdentitySource.current()).toMatchObject({ secondFactor: expected })
@@ -323,5 +326,117 @@ describe('secondFactor', () => {
         const { devSignIn, fakeAuth } = await import('./auth')
         await devSignIn('fixture-lead')
         expect(await fakeAuth.getCurrentUser()).toMatchObject({ secondFactor: { factors: [], backupCodes: false } })
+    })
+})
+
+// The fake's sign-in twin: a person who set up an authenticator is signed in only with a code the store takes.
+describe('devSignIn — the second factor', () => {
+    const T = Date.now()
+
+    async function reset(): Promise<void> {
+        const { rmSync } = await import('node:fs')
+        const { dataDir } = await import('./data-dir')
+        rmSync(`${dataDir('auth')}/second-factor.json`, { force: true })
+        cookieStore.clear()
+    }
+
+    async function enrol(personId: string): Promise<{ secret: string; backupCodes: string[] }> {
+        const { startAuthenticator, confirmAuthenticator } = await import('./second-factor-store')
+        const { totpCode } = await import('../../core/totp')
+        const started = await startAuthenticator(personId, `${personId}@example.test`)
+        if (started.status !== 'done') throw new Error('start refused')
+        const confirmed = await confirmAuthenticator(personId, totpCode(started.value.secret, T))
+        if (confirmed.status !== 'done') throw new Error('confirm refused')
+        return { secret: started.value.secret, backupCodes: confirmed.value.backupCodes }
+    }
+
+    const signedIn = async () => (await (await import('./auth')).fakeAuth.getCurrentUser())?.id ?? null
+
+    test('signs a person with no second factor straight in, any proof unread', async () => {
+        await reset()
+        const { devSignIn } = await import('./auth')
+        expect(await devSignIn('fixture-crew')).toEqual({ status: 'complete' })
+        expect(await signedIn()).toBe('fixture-crew')
+        cookieStore.clear()
+        expect(await devSignIn('fixture-crew', { code: 'anything' })).toEqual({ status: 'complete' })
+    })
+
+    test('asks a person with an authenticator for a code, and writes no session without one', async () => {
+        await reset()
+        await enrol('fixture-lead')
+        const { devSignIn } = await import('./auth')
+        expect(await devSignIn('fixture-lead')).toEqual({
+            status: 'needs-second-factor',
+            factors: ['authenticator', 'backup'],
+        })
+        expect(cookieStore.size).toBe(0)
+        expect(await signedIn()).toBeNull()
+    })
+
+    test('signs them in with the next code, once: the same code again is refused', async () => {
+        await reset()
+        const { secret } = await enrol('fixture-lead')
+        const { totpCode } = await import('../../core/totp')
+        const { devSignIn } = await import('./auth')
+        const code = totpCode(secret, T + 30_000)
+        expect(await devSignIn('fixture-lead', { code })).toEqual({ status: 'complete' })
+        expect(await signedIn()).toBe('fixture-lead')
+        cookieStore.clear()
+        expect(await devSignIn('fixture-lead', { code })).toEqual({ status: 'refused', reason: 'invalid-code' })
+        expect(cookieStore.size).toBe(0)
+    })
+
+    test('signs them in with a backup code once, and refuses a wrong code without a session', async () => {
+        await reset()
+        const { backupCodes } = await enrol('fixture-lead')
+        const { devSignIn } = await import('./auth')
+        expect(await devSignIn('fixture-lead', { code: '000000' })).toEqual({
+            status: 'refused',
+            reason: 'invalid-code',
+        })
+        expect(cookieStore.size).toBe(0)
+        expect(await devSignIn('fixture-lead', { code: backupCodes[0]!, kind: 'backup' })).toEqual({
+            status: 'complete',
+        })
+        cookieStore.clear()
+        expect(await devSignIn('fixture-lead', { code: backupCodes[0]! })).toEqual({
+            status: 'refused',
+            reason: 'invalid-code',
+        })
+    })
+
+    test('locks a person out after too many wrong codes', async () => {
+        await reset()
+        const { secret } = await enrol('fixture-lead')
+        const { MAX_FAILED_ATTEMPTS } = await import('./second-factor-store')
+        const { totpCode } = await import('../../core/totp')
+        const { devSignIn } = await import('./auth')
+        for (let i = 0; i < MAX_FAILED_ATTEMPTS; i++) await devSignIn('fixture-lead', { code: '000000' })
+        expect(await devSignIn('fixture-lead', { code: totpCode(secret, T + 30_000) })).toEqual({
+            status: 'refused',
+            reason: 'too-many-attempts',
+        })
+        expect(cookieStore.size).toBe(0)
+    })
+
+    test('decides from the store, never from what the person says: a broken entry is asked, and refused', async () => {
+        await reset()
+        const { mkdirSync, writeFileSync } = await import('node:fs')
+        const { dataDir } = await import('./data-dir')
+        mkdirSync(dataDir('auth'), { recursive: true })
+        writeFileSync(`${dataDir('auth')}/second-factor.json`, JSON.stringify({ 'fixture-lead': { secret: 7 } }))
+        const { devSignIn } = await import('./auth')
+        expect(await devSignIn('fixture-lead')).toMatchObject({ status: 'needs-second-factor' })
+        expect((await devSignIn('fixture-lead', { code: '123456' })).status).toBe('refused')
+        expect(cookieStore.size).toBe(0)
+    })
+
+    test("the world's own control signs anyone in without a code", async () => {
+        await reset()
+        await enrol('fixture-lead')
+        const { signInAsWorldControl } = await import('./world-sign-in')
+        await signInAsWorldControl('fixture-lead')
+        expect(await signedIn()).toBe('fixture-lead')
+        await expect(signInAsWorldControl('nobody')).rejects.toThrow(/unknown person/)
     })
 })
