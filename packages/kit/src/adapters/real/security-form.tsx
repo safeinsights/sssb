@@ -4,7 +4,7 @@ import { useReverification, useSession, useUser } from '@clerk/nextjs'
 import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
 import { useEffect, useMemo, useRef } from 'react'
 import { SecurityScreen } from '../../components/auth/security-screen'
-import { secondFactorState, type SecondFactorState } from '../../core/second-factor'
+import { hasSecondFactor, secondFactorState, type SecondFactorState } from '../../core/second-factor'
 import type {
     AuthenticatorKey,
     ProofNeeded,
@@ -61,7 +61,7 @@ export function RealSecurityScreen({ initial, onChanged }: { initial: SecondFact
     const reverify = useReverification((call: () => Promise<unknown>) => call(), {
         onNeedsReverification: (params) => {
             const listener = asked.current
-            // Nobody is waiting (the run already ended): drop it, so Clerk neither retries the call nor shows its own UI.
+            // No run is waiting for it: drop it, so Clerk neither retries the call nor shows its own UI.
             if (listener) listener(params)
             else params.cancel()
         },
@@ -81,7 +81,9 @@ export function RealSecurityScreen({ initial, onChanged }: { initial: SecondFact
             session: () => latest.current.session,
             run: (call, listen) => {
                 asked.current = listen
-                return run.current(call) as Promise<never>
+                return (run.current(call) as Promise<never>).finally(() => {
+                    if (asked.current === listen) asked.current = null
+                })
             },
         })
     }, [])
@@ -110,6 +112,9 @@ type Refusal = Extract<SecondFactorOutcome<never>, { status: 'refused' }>['reaso
 type Refused = { status: 'refused'; reason: Refusal }
 type Confirm<T> = Extract<SecondFactorOutcome<T>, { status: 'confirm' }>
 
+/** The statuses of a session verification this adapter acts on. */
+const KNOWN_STATUS: ReadonlySet<unknown> = new Set(['needs_first_factor', 'needs_second_factor', 'complete'])
+
 /** What `useReverification` hands `onNeedsReverification`. */
 export interface NeedsReverification {
     level: Level | undefined
@@ -131,7 +136,7 @@ export interface ClerkAccess {
 const refused = (reason: Refusal): Refused => ({ status: 'refused', reason })
 
 /** A code or a password Clerk did not take. */
-const WRONG_PROOF = new Set(['form_code_incorrect', 'form_password_incorrect'])
+const WRONG_PROOF = new Set(['form_code_incorrect', 'form_password_incorrect', 'form_param_format_invalid'])
 /** Clerk refusing because there have been too many tries. */
 const TOO_MANY = new Set(['user_locked', 'too_many_requests'])
 
@@ -197,49 +202,87 @@ function needsOf(verification: Verification): readonly ProofNeeded[] | null {
 
 /**
  * A fresh check of the person on Clerk's session, at `level`, carried through as many tries as it takes. `attempt`
- * answers `complete`, the next step's needs (a password was taken and Clerk now wants a code), or a refusal; after a
- * refusal that is not a wrong proof the next try starts a new verification, since Clerk may have ended the old one.
+ * answers `complete`, the next step's needs (a password was taken and Clerk now wants a code), or a refusal. It is bound
+ * to the person signed in when it was made: a try made once the signed-in user or the session's user is someone else
+ * (another session became active) is refused. `complete` is answered only when this try's own proof moved the check to
+ * it, never for a verification that came back complete with nothing tried. After a refusal that is not a wrong proof the
+ * next try starts a new verification, since Clerk may have ended the old one; `reset` does the same on demand.
  */
 function sessionCheck(access: ClerkAccess, level: Level) {
+    const owner = access.user()?.id ?? null
     let current: Verification | null = null
 
-    async function start(): Promise<Verification> {
+    /** Keeps a verification only while its status is one this adapter knows; a dropped call's answer is not kept. */
+    function keep(verification: Verification): Verification {
+        current = KNOWN_STATUS.has(verification?.status) ? verification : null
+        return verification
+    }
+
+    /** The session to check on, while it and the signed-in user are still the person this check was made for. */
+    function ownSession(): ClerkSession | null {
         const session = access.session()
-        if (!session) throw new Error('no session')
-        current = await session.startVerification({ level })
-        return current
+        if (!session || owner === null) return null
+        return access.user()?.id === owner && session.user?.id === owner ? session : null
+    }
+
+    async function start(): Promise<Verification> {
+        const session = ownSession()
+        if (!session) throw new Error('not the person this check was made for')
+        return keep(await session.startVerification({ level }))
     }
 
     return {
         start,
+        reset() {
+            current = null
+        },
         async attempt(
             proof: SecondFactorProof,
         ): Promise<{ status: 'complete' } | { status: 'needs'; needs: readonly ProofNeeded[] } | Refused> {
-            const session = access.session()
+            const session = ownSession()
             if (!session) return refused('failed')
             try {
-                let verification = current ?? (await start())
+                let verification = current
+                if (!verification) {
+                    verification = await start()
+                    const needs = needsOf(verification)
+                    // A new verification that asks for nothing this step can give (or nothing at all) is not passed, and
+                    // a second-factor check is answered with a code and nothing else.
+                    if (!needs || (level === 'second_factor' && verification.status !== 'needs_second_factor')) {
+                        current = null
+                        return refused('failed')
+                    }
+                    // It may want more than the step on screen asked for (a password before the code): ask for it.
+                    if (needs.some((need) => (need === 'password' ? !proof.password : !proof.code)))
+                        return { status: 'needs', needs }
+                }
+                let moved = false
                 if (verification.status === 'needs_first_factor') {
                     if (!proof.password) return refused('failed')
-                    const before = verification.status
-                    verification = current = await session.attemptFirstFactorVerification({
-                        strategy: 'password',
-                        password: proof.password,
-                    })
+                    verification = keep(
+                        await session.attemptFirstFactorVerification({
+                            strategy: 'password',
+                            password: proof.password,
+                        }),
+                    )
                     // A wrong password throws; one that answers without moving the check was never taken.
-                    if (verification.status === before) return refused('failed')
+                    if (verification.status === 'needs_first_factor') return refused('failed')
+                    moved = true
                 }
                 if (verification.status === 'needs_second_factor') {
                     if (!proof.code) {
                         const needs = needsOf(verification)
                         return needs ? { status: 'needs', needs } : refused('failed')
                     }
-                    verification = current = await session.attemptSecondFactorVerification({
-                        strategy: proof.kind === 'backup' ? 'backup_code' : 'totp',
-                        code: proof.code,
-                    })
+                    verification = keep(
+                        await session.attemptSecondFactorVerification({
+                            strategy: proof.kind === 'backup' ? 'backup_code' : 'totp',
+                            code: proof.code,
+                        }),
+                    )
+                    moved = true
                 }
-                return verification.status === 'complete' ? { status: 'complete' } : refused('failed')
+                return moved && verification.status === 'complete' ? { status: 'complete' } : refused('failed')
             } catch (error) {
                 const reason = refusalFor(error)
                 if (reason !== 'invalid-code') current = null
@@ -251,33 +294,41 @@ function sessionCheck(access: ClerkAccess, level: Level) {
 
 /**
  * The step that asks for `needs`, checks the proof with `check`, and then runs `then`. It takes repeated calls: a wrong
- * proof is tried again on the same check, and once the check has passed a later call runs `then` again without asking
- * Clerk for a new one (`then` failed, say, and the person tries once more). After `cancel` it answers `failed`.
+ * proof is tried again on the same check. A change that did not happen (`then` refused) leaves no passed check behind:
+ * the next try needs a fresh proof on a new verification. A step it hands on to (the code after a password) shares its
+ * cancellation, and a cancel that arrives while a proof is being tried stops the change from running; after `cancel`
+ * every call answers `failed`.
  */
 function confirmStep<T>(
     needs: readonly ProofNeeded[],
     check: ReturnType<typeof sessionCheck>,
     then: () => Promise<SecondFactorOutcome<T>>,
     onCancel: () => void = () => {},
+    chain: { cancelled: boolean } = { cancelled: false },
 ): Confirm<T> {
     let passed = false
-    let cancelled = false
     return {
         status: 'confirm',
         needs,
         async confirm(proof) {
-            if (cancelled) return refused('failed')
+            if (chain.cancelled) return refused('failed')
             if (!passed) {
                 const result = await check.attempt(proof)
+                if (chain.cancelled) return refused('failed')
                 if (result.status === 'refused') return result
-                if (result.status === 'needs') return confirmStep(result.needs, check, then, onCancel)
+                if (result.status === 'needs') return confirmStep(result.needs, check, then, onCancel, chain)
                 passed = true
             }
-            return then()
+            const outcome = await then()
+            if (outcome.status === 'refused') {
+                passed = false
+                check.reset()
+            }
+            return outcome
         },
         cancel() {
-            if (cancelled) return
-            cancelled = true
+            if (chain.cancelled) return
+            chain.cancelled = true
             onCancel()
         },
     }
@@ -316,11 +367,16 @@ function reverified<T, R>(
             (error: unknown) => push({ kind: 'error', error }),
         )
 
-    async function follow(): Promise<SecondFactorOutcome<R>> {
+    /** `afterProof`: the call has already been retried after a proof, so its refusal is not the proof's. */
+    async function follow(afterProof = false): Promise<SecondFactorOutcome<R>> {
         const event = await next()
         if (event.kind === 'value') return finish(event.value)
-        // Clerk's cancellation of a request this adapter dropped lands here too, as a failure.
-        if (event.kind === 'error') return refused(refusalFor(event.error))
+        // Clerk's cancellation of a request this adapter dropped lands here too, as a failure. A wrong code after the
+        // retry is the call's own (a set-up code typed before the check, expired since), never the proof just given.
+        if (event.kind === 'error') {
+            const reason = refusalFor(event.error)
+            return refused(afterProof && reason === 'invalid-code' ? 'failed' : reason)
+        }
         const { params } = event
         const level = params.level
         if (level !== 'first_factor' && level !== 'second_factor' && level !== 'multi_factor') {
@@ -347,7 +403,7 @@ function reverified<T, R>(
                 if (retried) return reverified(access, call, finish)
                 retried = true
                 params.complete()
-                return follow()
+                return follow(true)
             },
             () => {
                 if (!retried) params.cancel()
@@ -361,10 +417,11 @@ function reverified<T, R>(
 /** The client over Clerk: see `RealSecurityScreen`. Exported for its tests, which fake Clerk's hooks. */
 export function realClient(access: ClerkAccess): SecondFactorClient {
     /**
-     * A set-up whose code Clerk took but whose new backup codes are still owed (the person already had codes, and
-     * replacing them did not finish): the next confirmation replaces them without checking a code again.
+     * The person whose set-up Clerk took but whose new backup codes are still owed (they already had codes, and replacing
+     * them did not finish), or null. The next confirmation for that same person replaces them, after a fresh check: the
+     * app's code is not checked again (Clerk has taken it), and the session alone never renews the codes.
      */
-    let owed = false
+    let owedFor: string | null = null
 
     const signedIn = () => {
         const user = access.user()
@@ -381,7 +438,7 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
                 const codes = codesFrom(created?.codes)
                 if (!codes) return refused('failed')
                 // Whatever set the person held before is gone now: nothing is owed any more.
-                owed = false
+                owedFor = null
                 // The codes are the person's only copy: a read that fails afterwards must not lose them.
                 await reloaded(user)
                 return { status: 'done', value: { backupCodes: codes } }
@@ -389,12 +446,15 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
         )
     }
 
-    /** A change that begins with a fresh second-factor check, whatever the session's age. */
+    /**
+     * A change that begins with a fresh second-factor check, whatever the session's age: a code from the app or a backup
+     * code, and nothing else (a check Clerk would answer with a password alone is refused).
+     */
     async function challenge<T>(run: () => Promise<SecondFactorOutcome<T>>): Promise<SecondFactorChallenge<T>> {
         const check = sessionCheck(access, 'second_factor')
         try {
             const needs = needsOf(await check.start())
-            return needs ? confirmStep(needs, check, run) : refused('failed')
+            return needs?.length === 1 && needs[0] === 'code' ? confirmStep(needs, check, run) : refused('failed')
         } catch (error) {
             return refused(refusalFor(error))
         }
@@ -408,7 +468,6 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
         },
 
         async startAuthenticator() {
-            owed = false
             const user = access.user()
             if (!user) return refused('failed')
             return reverified(
@@ -419,6 +478,8 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
                     const uri = totp?.uri
                     if (typeof secret !== 'string' || !secret || typeof uri !== 'string' || !uri)
                         return refused('failed')
+                    // A new secret is a new set-up: whether codes are owed is decided again when it is confirmed.
+                    owedFor = null
                     return { status: 'done', value: { secret, uri } }
                 },
             )
@@ -427,9 +488,11 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
         async confirmAuthenticator(code) {
             const user = access.user()
             if (!user) return refused('failed')
-            if (owed) return newCodes(user)
-            // Read before the code is checked: Clerk's answer says nothing of codes the person already held.
-            const hadCodes = user.backupCodeEnabled === true
+            if (owedFor !== null && owedFor === user.id) return challenge(() => newCodes(user))
+            // Read again before the code is checked, since Clerk's answer says nothing of codes the person already held.
+            // A read that fails counts as holding codes: replacing a set is safe, leaving an old one alive is not.
+            const fresh = await reloaded(user)
+            const hadCodes = fresh ? fresh.backupCodeEnabled === true : true
             return reverified(
                 access,
                 () => user.verifyTOTP({ code }),
@@ -439,7 +502,7 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
                         await reloaded(user)
                         return { status: 'done', value: { backupCodes: codesFrom(totp.backupCodes) ?? [] } }
                     }
-                    owed = true
+                    owedFor = user.id
                     return newCodes(user)
                 },
             )
@@ -456,7 +519,19 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
                         const fresh = await reloaded(user)
                         // The user read again says; without it, Clerk's own answer that the secret is gone.
                         const gone = fresh ? fresh.totpEnabled === false : deleted?.deleted === true
-                        return gone ? { status: 'done', value: undefined } : refused('failed')
+                        if (!gone) return refused('failed')
+                        // Codes go with the last factor. Clerk may keep the set; if so it is replaced by one nobody sees,
+                        // so a set the person printed never works again, even if a later set-up cannot replace it.
+                        if (
+                            fresh &&
+                            !hasSecondFactor({ secondFactor: stateOf(fresh) }) &&
+                            fresh.backupCodeEnabled === true
+                        )
+                            await fresh.createBackupCode().then(
+                                () => reloaded(user),
+                                () => {},
+                            )
+                        return { status: 'done', value: undefined }
                     },
                 ),
             )
