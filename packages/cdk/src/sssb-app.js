@@ -13,6 +13,7 @@ import { kitDirOf, kitVersionOf, resolveAppsKit } from '@sssb/tools/kit'
 import { databaseNameFor, SLUG } from './database-name.js'
 import { FORWARDED_HOST_SOURCE } from './forwarded-host.js'
 import { authEnvironment } from './auth-tenancy.js'
+import { PERSONAL_DATA_COPY_EXPIRY_DAYS, PERSONAL_DATA_COPY_PREFIX } from './personal-data-lifecycle.js'
 import { portsEnvironment } from './optional-ports.js'
 import { addScheduledTick } from './scheduled-tick.js'
 
@@ -519,6 +520,11 @@ export class SssbApp extends Construct {
         // its logical id, is the same whenever it exists (the stateful logical ids snapshot). Switching an existing
         // deployment to `none` or `s3-compatible` removes it from the stack: in production its removal policy retains it, orphaned with
         // its objects; elsewhere it is emptied and deleted, as on the stack's own deletion.
+        // Its one lifecycle rule is a backstop for copies of a person's data (safeinsights/sssb#388): a copy whose export
+        // row a database restore lost is deleted by nothing else, so everything under `personal-data/` expires a little
+        // past a copy's life (./personal-data-lifecycle.js). A non-current version, should the bucket ever be versioned,
+        // goes a day after it stops being current, so a deleted copy does not linger as one. Nothing else in the bucket
+        // expires: the erasure log (`personal-data-log/`) must outlive every backup.
         const storageBucket = storesObjects
             ? new aws_s3.Bucket(this, 'StorageBucket', {
                   blockPublicAccess: aws_s3.BlockPublicAccess.BLOCK_ALL,
@@ -526,6 +532,13 @@ export class SssbApp extends Construct {
                   encryption: aws_s3.BucketEncryption.S3_MANAGED,
                   removalPolicy,
                   autoDeleteObjects: !isProd,
+                  lifecycleRules: [
+                      {
+                          prefix: PERSONAL_DATA_COPY_PREFIX,
+                          expiration: cdk.Duration.days(PERSONAL_DATA_COPY_EXPIRY_DAYS),
+                          noncurrentVersionExpiration: cdk.Duration.days(1),
+                      },
+                  ],
               })
             : undefined
 

@@ -70,20 +70,23 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
  * 30-second limit (@sssb/cdk's `SssbApp`, `packages/cdk/src/sssb-app.js:526` in SSSB's repository; the tick runs inside
  * the cron route's request), counted from the start of the request: the jobs port's sweep first (`SWEEP_WINDOW_MS`, its
  * first 2 seconds, safeinsights/sssb#252), then schedules, then job retries, then deliveries, then personal-data
- * requests, so schedules may start work until 6 seconds, retries until 10, deliveries until 16 and personal-data
- * requests until 18. A delivery started at 16 seconds
- * may take the POST's 10 (`WEBHOOK_TIMEOUT_MS`, ../server-lib/webhook-dispatch.ts) plus its claim, record and audit
- * transactions, which leaves about four seconds for those, the drain's other queries (its listing stops halfway, `LISTING_SHARE`), and the
- * response. Giving each drain a window of its own means none can spend the whole tick: retries always get from where
- * schedules stopped until 10 seconds, deliveries from there until 16. The personal-data drain comes last and starts
- * work only while the deliveries left its window open: an erasure waits days in its hold and backs off for minutes
- * after a failure, and an export a tick leaves is run by a later one, so a tick whose deliveries ran long costs them
- * little, while a delivery is waited on now. A personal-data run started at 18 seconds has 12 left: an erasure's for
- * its handful of identity-provider calls, its database transactions and its deletes of the person's copies; an
- * export's for its reads, the app's export hook and the zip (checked between them against its `exportBudgetMs`, 10
- * seconds by default), and its put to storage
- * (`runPersonalDataRequest`, ../server-lib/personal-data.ts), none of which a window can bound, as a POST cannot be;
- * a run cut off by the server's limit stays claimed until its backoff, then runs again, every step being
+ * erasures, then the replay after a backup restore, then exports, so schedules may start work until 6 seconds, retries
+ * until 10, deliveries until 16, erasures until 18, the replay until 20 and exports until 21. A delivery started at 16
+ * seconds may take the POST's 10 (`WEBHOOK_TIMEOUT_MS`, ../server-lib/webhook-dispatch.ts) plus its claim, record and
+ * audit transactions, which leaves about four seconds for those, the drain's other queries (its listing stops halfway,
+ * `LISTING_SHARE`), and the response. Giving each drain a window of its own means none can spend the whole tick:
+ * retries always get from where schedules stopped until 10 seconds, deliveries from there until 16. The personal-data
+ * work comes last and starts only while the deliveries left its windows open: an erasure waits days in its hold and
+ * backs off for minutes after a failure, and an export a tick leaves is run by a later one, so a tick whose deliveries
+ * ran long costs them little, while a delivery is waited on now. It is one drain run in two halves around the replay
+ * (../server-lib/personal-data-tick.ts, safeinsights/sssb#388): erasures first, so the replay's listing never takes
+ * their window; exports last, so an export a restore brought back meets the erasure the replay has just reopened. An
+ * erasure run started at 18 seconds has 12 left for its handful of identity-provider calls, its database transactions
+ * and its deletes of the person's copies. An export run started at 21 seconds has 9: at most 6 for its reads, the
+ * app's export hook and the zip (its `exportBudgetMs`, 6 seconds by default, checked between them and before the put),
+ * which leaves 3 for the put of a copy no larger than its size bound, the move to `done`, its audit, the notice and the
+ * response. None of it can a window bound (`runPersonalDataRequest`, ../server-lib/personal-data.ts), as a POST cannot
+ * be; a run cut off by the server's limit stays claimed until its backoff, then runs again, every step being
  * idempotent. A schedule's spawn and a retry's start under the
  * in-process jobs runner run the job itself (`jobs.start`), which no window can bound; such work belongs on a runner
  * with compute of its own. A change to the server's timeout has to change these too.
@@ -99,16 +102,26 @@ export const SCHEDULES_WINDOW_MS = 6_000
 export const RETRIES_WINDOW_MS = 10_000
 /** How long after the tick's start the deliveries drain may start a delivery. */
 export const DELIVERIES_WINDOW_MS = 16_000
-/** How long after the tick's start the personal-data drain may start a request's run (safeinsights/sssb#101). */
+/**
+ * How long after the tick's start the personal-data drain's erasure half may start an erasure's run
+ * (safeinsights/sssb#101). Until safeinsights/sssb#388 it bounded exports too; they have their own window now,
+ * `PERSONAL_DATA_EXPORTS_WINDOW_MS`.
+ */
 export const PERSONAL_DATA_WINDOW_MS = 18_000
 /**
  * How long after the tick's start the replay after a backup restore may replay an erasure-log entry
- * (`runErasureReplay`, ../server-lib/personal-data-replay.ts): it runs last, after the personal-data drain, in what that
- * drain leaves until 20 seconds, so its work (a listing of every tenant's log, which grows with the erasures ever made,
- * and after a restore a read of each tenant's distinct person values) never takes the erasures' window. It starts no
- * erasure: a request it reopens is run by the next tick's drain.
+ * (`runErasureReplay`, ../server-lib/personal-data-replay.ts): it runs after the erasures, in what they leave until 20
+ * seconds, so its work (a listing of every tenant's log, which grows with the erasures ever made, and after a restore a
+ * read of each tenant's distinct person values) never takes the erasures' window. It starts no erasure: a request it
+ * reopens is run by the next tick's erasure half.
  */
 export const ERASURE_REPLAY_WINDOW_MS = 20_000
+/**
+ * How long after the tick's start the personal-data drain's export half may start an export's run (safeinsights/sssb#388):
+ * last, after the replay, in what it leaves until 21 seconds. 21 seconds plus the run's default time budget (6 seconds)
+ * leaves 3 of the server's 30 for the put, the move to `done`, the notice and the response.
+ */
+export const PERSONAL_DATA_EXPORTS_WINDOW_MS = 21_000
 
 /**
  * The share of a bounded drain's window, from the moment it starts to its deadline, in which it may list tenants: half.

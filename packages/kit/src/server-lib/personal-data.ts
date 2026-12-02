@@ -38,6 +38,7 @@ import type { DbPort } from '../ports/db'
 import { ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
 import { buildArchive } from './personal-data-archive'
+import { exportPrefix, PERSONAL_DATA_EXPORT_SETTLE_MS, PERSONAL_DATA_EXPORT_TTL_MS } from './personal-data-export-keys'
 import {
     type ErasureLogDeps,
     entrySignedWith,
@@ -113,7 +114,8 @@ export interface PersonalDataRunDeps {
      */
     exportMaxBytes?: number | undefined
     /**
-     * How long, in milliseconds, an export's run may take to make the copy, from its start: 10 seconds unless given.
+     * How long, in milliseconds, an export's run may take to make the copy, from its start: 6 seconds unless given (the
+     * tick's export window plus this leaves room for the put inside the server's 30 seconds, ../db/drain-budget.ts).
      * Checked after the sections are read, after the export hook returns, and before the copy is stored; past it the run
      * stores nothing and fails (`export.timeout`), retried after a backoff, until the export's attempts run out.
      */
@@ -794,15 +796,9 @@ async function deleteCopy(storage: StoragePort | null | undefined, key: string):
     }
 }
 
-/** Where an export's copies are stored: each run's under a key of its own, below the export's prefix. */
-const exportPrefix = (tenantId: string, requestId: string): string => `personal-data/${tenantId}/${requestId}/`
-
-/**
- * How long after an export ended (`cancelled` or `expired`, from its `completed_at`) its cleanup run keeps it due, even
- * with nothing under its prefix: a put by a run that was cut off may still land within it. Only after it, with the
- * prefix empty, does the cleanup forget the export's key and its subject.
- */
-export const PERSONAL_DATA_EXPORT_SETTLE_MS = 30 * 60_000
+// Where an export's copies are stored, how long a copy is kept, and the cleanup's settle window: in a module of their
+// own, which a storage lifecycle rule's check reads (./personal-data-export-keys.ts, safeinsights/sssb#388).
+export { PERSONAL_DATA_EXPORT_SETTLE_MS, PERSONAL_DATA_EXPORT_TTL_MS }
 
 /** When an export moved to an end (`cancelled`, `expired`) first runs its cleanup: the first backoff, 1 minute. */
 const cleanupAt = (now: Date): Date => backoff(now, 1)
@@ -1213,9 +1209,6 @@ export async function runPersonalDataRequest(
 /** The largest copy the run makes unless told otherwise: 25 MiB of zip. */
 export const PERSONAL_DATA_EXPORT_MAX_BYTES = 25 * 1024 * 1024
 
-/** How long a copy is kept once it is made: 7 days. */
-export const PERSONAL_DATA_EXPORT_TTL_MS = 7 * DAY_MS
-
 /** How long a download link `downloadExport` answers stays valid: 5 minutes. */
 export const PERSONAL_DATA_EXPORT_URL_SECONDS = 300
 
@@ -1410,8 +1403,12 @@ function isExportDue(request: PersonalDataRequest, now: Date): boolean {
     return request.nextRunAt !== null && Date.parse(request.nextRunAt) <= now.getTime()
 }
 
-/** How long a run may take to make a copy unless told otherwise: 10 seconds. */
-const PERSONAL_DATA_EXPORT_BUDGET_MS = 10_000
+/**
+ * How long a run may take to make a copy unless told otherwise: 6 seconds (10 until safeinsights/sssb#388 moved the
+ * tick's exports after the replay, to start until 21 seconds: 21 + 6 leaves 3 of the server's 30 for the put, the move
+ * to `done`, the notice and the response; ../db/drain-budget.ts).
+ */
+const PERSONAL_DATA_EXPORT_BUDGET_MS = 6_000
 
 /** How many runs an export to make gets: the next claim blocks it (`export.timeout`). */
 const PERSONAL_DATA_EXPORT_MAX_ATTEMPTS = 5

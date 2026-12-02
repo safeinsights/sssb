@@ -114,6 +114,26 @@ describe('runDuePersonalDataRequests', () => {
         expect(result).toEqual({ ran: 10, failed: 0, deferred: 0, stoppedBy: null })
     })
 
+    it('starts only the kinds it is asked for: the tick runs erasures before the replay and exports after it', async () => {
+        const erase = await request('harbor', 'held', PAST)
+        const settling = await request('lakeside', 'settling', PAST)
+        const make = await request('harbor', 'requested', PAST, 'export')
+        const expire = await request('lakeside', 'done', PAST, 'export')
+
+        const erasures = recorder()
+        expect(await runDuePersonalDataRequests(port, T0, erasures.run, undefined, ['erase'])).toEqual({
+            ran: 2,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: null,
+        })
+        expect(erasures.ran.map(([, id]) => id).sort()).toEqual([erase, settling].sort())
+
+        const exports = recorder()
+        expect(await runDuePersonalDataRequests(port, T0, exports.run, undefined, ['export'])).toMatchObject({ ran: 2 })
+        expect(exports.ran.map(([, id]) => id).sort()).toEqual([make, expire].sort())
+    })
+
     it('counts a failed run, and a run that throws, without stopping the others', async () => {
         const failing = await request('harbor', 'running', PAST)
         const throwing = await request('harbor', 'running', PAST)

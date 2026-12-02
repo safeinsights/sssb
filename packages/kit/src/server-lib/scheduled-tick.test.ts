@@ -149,6 +149,33 @@ async function insertErasure(holdUntil: Date, announced = true, subject = 'fixtu
     return row.id
 }
 
+/** An export of harbor asked for a minute ago, of a person the identity provider does not know; returns its id. */
+async function insertExport(subject: string): Promise<string> {
+    const { fakeDb } = await import('../adapters/fake/db')
+    await fakeDb.ready()
+    const tenant = await fakeDb
+        .getDb()
+        .selectFrom('tenants')
+        .select('id')
+        .where('slug', '=', 'harbor')
+        .executeTakeFirstOrThrow()
+    const row = await fakeDb
+        .getDb()
+        .insertInto('personal_data_requests')
+        .values({
+            tenant_id: tenant.id,
+            kind: 'export',
+            state: 'requested',
+            subject_user_id: subject,
+            subject_emails: [],
+            requested_by: subject,
+            next_run_at: new Date(Date.now() - 60_000),
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+    return row.id
+}
+
 async function erasureState(id: string): Promise<string | undefined> {
     const { fakeDb } = await import('../adapters/fake/db')
     const row = await fakeDb
@@ -337,7 +364,7 @@ describe('runScheduledTick', () => {
         expect(state.sweepBudget, 'no sweep ran').toBeUndefined()
     })
 
-    test('runs a due personal-data erasure, last, in a window of its own (safeinsights/sssb#101)', async () => {
+    test('runs a due personal-data erasure in a window of its own (safeinsights/sssb#101)', async () => {
         const { runScheduledTick } = await import('./scheduled-tick')
         const id = await insertErasure(new Date(Date.now() - 60_000))
 
@@ -353,7 +380,7 @@ describe('runScheduledTick', () => {
         expect(await erasureState(id), 'the first pass ran; the settle pass is 15 minutes away').toBe('settling')
     })
 
-    test('replays the erasure log after the personal-data drain, in a window of its own (safeinsights/sssb#101)', async () => {
+    test('replays the erasure log after the erasures, in a window of its own (safeinsights/sssb#101)', async () => {
         const { runScheduledTick } = await import('./scheduled-tick')
         // Past a 4-second replay window, the replay starts nothing; within its default window it lists every tenant's
         // log (none here) and replays nothing.
@@ -378,6 +405,28 @@ describe('runScheduledTick', () => {
             deferred: 0,
             stoppedBy: null,
         })
+    })
+
+    test('runs due exports last, after the replay, in a window of their own (safeinsights/sssb#388)', async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const id = await insertExport('fixture-export-only')
+
+        // Past a 4-second export window, the export half starts nothing; the erasure half keeps its own window.
+        let readings = 0
+        const clock = () => (readings++ === 0 ? 0 : 5_000)
+        const late = await runScheduledTick({ budget: { personalDataExportsWindowMs: 4_000 }, clock })
+        expect(late.personalDataExports).toEqual({ ran: 0, failed: 0, deferred: 0, stoppedBy: 'time' })
+        expect(late.personalData, 'the erasure half does not run an export').toEqual({
+            ran: 0,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: null,
+        })
+        expect(await erasureState(id)).toBe('requested')
+
+        const result = await runScheduledTick()
+        expect(result.personalDataExports).toEqual({ ran: 1, failed: 0, deferred: 0, stoppedBy: null })
+        expect(await erasureState(id), 'the provider does not know the person').toBe('cancelled')
     })
 
     test('announces a held erasure whose hold was never announced, and holds it again, rather than erasing (safeinsights/sssb#101)', async () => {

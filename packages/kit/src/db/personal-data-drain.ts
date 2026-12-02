@@ -7,7 +7,7 @@ import {
     listingLimit,
     resolveDrainBudget,
 } from './drain-budget'
-import type { PersonalDataRequestState } from './personal-data'
+import type { PersonalDataRequestKind, PersonalDataRequestState } from './personal-data'
 
 /**
  * The scheduled tick's personal-data drain (safeinsights/sssb#101): it starts every request that is due, an erasure or
@@ -20,6 +20,10 @@ import type { PersonalDataRequestState } from './personal-data'
  * running one at its backoff, a done one at its copy's expiry, a blocked one 7 days after it blocked (to be cancelled),
  * and an ended (`cancelled`, `expired`) one at its cleanup run, until that has confirmed its copies gone. The run claims
  * the request before it works on it, so a request two overlapping ticks both list runs once.
+ *
+ * The tick calls it twice, a kind at a time (`kinds`), around the replay after a backup restore
+ * (../server-lib/personal-data-tick.ts, safeinsights/sssb#388): erasures before the replay, exports after it, so an
+ * export a restore brought back meets the erasure the replay has just reopened and is cancelled, never built.
  */
 
 /** The states the drain starts an erasure from. */
@@ -54,18 +58,26 @@ export interface PersonalDataDrainResult extends DrainLeft {
     failed: number
 }
 
+/** Both kinds: what a caller that names none drains. */
+const ALL_KINDS: readonly PersonalDataRequestKind[] = ['erase', 'export']
+
 /**
- * Starts every due request of every tenant, at most `budget.maxItems` of them and none after its deadline, one
- * tenant's in turn. A run that throws, which the service's own isolation should never let happen, counts as failed
- * and stops nothing: the request stays due and a later tick takes it again.
+ * Starts every due request of every tenant, of the `kinds` given (both unless said), at most `budget.maxItems` of them
+ * and none after its deadline, one tenant's in turn. A run that throws, which the service's own isolation should never
+ * let happen, counts as failed and stops nothing: the request stays due and a later tick takes it again.
  */
 export async function runDuePersonalDataRequests(
     db: DbPort,
     now: Date,
     run: (tenantId: string, requestId: string) => Promise<PersonalDataRunCount>,
     budget?: DrainBudget,
+    kinds: readonly PersonalDataRequestKind[] = ALL_KINDS,
 ): Promise<PersonalDataDrainResult> {
     const limit = resolveDrainBudget(budget)
+    const due = [
+        ...(kinds.includes('erase') ? [{ kind: 'erase' as const, states: DUE_STATES }] : []),
+        ...(kinds.includes('export') ? [{ kind: 'export' as const, states: EXPORT_DUE_STATES }] : []),
+    ]
     const counts = { ran: 0, failed: 0 }
     if (!beforeDeadline(limit)) return { ...counts, deferred: 0, stoppedBy: 'time' }
     await db.ready()
@@ -81,10 +93,9 @@ export async function runDuePersonalDataRequests(
                     .select('id')
                     .where('tenant_id', '=', tenantId)
                     .where((eb) =>
-                        eb.or([
-                            eb.and([eb('kind', '=', 'erase'), eb('state', 'in', DUE_STATES)]),
-                            eb.and([eb('kind', '=', 'export'), eb('state', 'in', EXPORT_DUE_STATES)]),
-                        ]),
+                        eb.or(
+                            due.map(({ kind, states }) => eb.and([eb('kind', '=', kind), eb('state', 'in', states)])),
+                        ),
                     )
                     .where('next_run_at', 'is not', null)
                     .where('next_run_at', '<=', now)

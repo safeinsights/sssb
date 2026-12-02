@@ -10,7 +10,8 @@ import { getPersonalDataRequest } from '../db/personal-data'
 import type { DB } from '../db/schema'
 import type { Account } from '../ports/auth'
 import type { DbPort } from '../ports/db'
-import { PreconditionFailedError } from '../ports/errors'
+import type { EmailMessage } from '../ports/email'
+import { NotFoundError, PreconditionFailedError } from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
 import { expectPersonErased } from '../testing/person-erased'
 import {
@@ -24,16 +25,23 @@ import {
 } from './erasure-log'
 import {
     cancelRequest,
+    downloadExport,
     findErasedPseudonyms,
     PERSONAL_DATA_SETTLE_MS,
     type PersonalDataDeps,
     requestErasure,
+    requestExport,
     runPersonalDataRequest,
 } from './personal-data'
 import { ERASURE_REPLAY_ACTOR, runErasureReplay, staleEntries } from './personal-data-replay'
+import { runPersonalDataTick } from './personal-data-tick'
 
-// The notification fan-out's deferred channels reach the adapter registry; nobody is notified here anyway.
-vi.mock('./defer', () => ({ deferAfterResponse: async () => undefined }))
+// The notification fan-out's email channel runs inline, so a test that hands a run notify deps (the export after a
+// restore) sees any email it sends; every other test passes `notify: null`, and nobody is notified.
+vi.mock('./defer', () => ({ deferAfterResponse: async (_label: string, fn: () => Promise<void>) => fn() }))
+vi.mock('next-intl/server', () => ({
+    getTranslations: async () => (key: string) => key,
+}))
 
 /*
  * THE REPLAY AFTER A BACKUP RESTORE, on pglite (safeinsights/sssb#101, ADR-0016 decision 7; the plan's first level of
@@ -70,7 +78,8 @@ function memoryStore() {
         async delete(keys) {
             for (const key of keys) objects.delete(key)
         },
-        getSignedDownloadUrl: () => Promise.reject(new Error('not used')),
+        // Signs whatever it is asked to: whether a copy may be downloaded is `downloadExport`'s to say.
+        getSignedDownloadUrl: async (key: string) => `https://store.example.test/${key}`,
         createUploadTarget: () => Promise.reject(new Error('not used')),
         copy: () => Promise.reject(new Error('not used')),
         head: () => Promise.reject(new Error('not used')),
@@ -1289,4 +1298,106 @@ describe('the replay after a backup restore', () => {
         await expectPersonErased(restored.db, harbor, { id: 'fixture-moved', emails: ['old@example.test'] })
         expect(await staleEntries(restored.port, log, harbor)).toEqual([])
     })
+})
+
+describe('an export after a backup restore (safeinsights/sssb#388)', () => {
+    it.each(['requested', 'running'] as const)(
+        'builds no copy for a person erased since the backup, whose export the backup holds %s, in the tick the replay reopens their erasure',
+        async (held) => {
+            const original = await restore(base)
+            const store = memoryStore()
+            const log = { storage: store.storage, key: async () => KEY }
+            const { accounts, auth } = provider()
+            const person = `fixture-exported-${held}`
+            const email = `${held}@example.test`
+            accounts.set(person, { id: person, name: 'Gone', emails: [email] })
+            await givePersonRows(original, person, email)
+            const { request: asked } = await requestExport(depsOf(original, auth, log), {
+                tenantId: harbor,
+                orgId: orgs['depot']!,
+                actor: OPERATOR,
+                by: 'operator',
+                subjectUserId: person,
+                now: T0,
+            })
+            expect(asked.state).toBe('requested')
+            if (held === 'running') {
+                // A run the server's limit cut off after its move to `running`: due again at its claim's backoff.
+                await original.db
+                    .updateTable('personal_data_requests')
+                    .set({ state: 'running', next_run_at: T0 })
+                    .where('id', '=', asked.id)
+                    .execute()
+            }
+            const backup = await original.client.dumpDataDir('none')
+
+            // Erased after the backup: the erasure's step 2 ends the export, and the log keeps their entry.
+            const { request: erasure, settled } = await eraseFully(depsOf(original, auth, log), person, 0)
+            expect(settled.outcome).toBe('done')
+            expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+
+            // The restore brings the export back as it was, and no erase request. The provider kept the account
+            // (`accountErasure: 'keep'`), so nothing but an open erasure would stop the build.
+            const restored = await restore(backup)
+            expect(await getPersonalDataRequest(restored.port, harbor, asked.id)).toMatchObject({ state: held })
+            expect(
+                await restored.db
+                    .selectFrom('personal_data_requests')
+                    .select('id')
+                    .where('kind', '=', 'erase')
+                    .execute(),
+            ).toEqual([])
+            expect(accounts.has(person)).toBe(true)
+
+            // One tick's personal-data work, as `runScheduledTick` runs it, with a notifier that records.
+            const sent: EmailMessage[] = []
+            const deps: PersonalDataDeps = {
+                ...depsOf(restored, auth, log),
+                notify: {
+                    db: restored.port,
+                    email: {
+                        send: async (message: EmailMessage) => {
+                            sent.push(message)
+                        },
+                    },
+                    sms: async () => undefined,
+                },
+                publicOrigin: () => 'https://app.example.test',
+            }
+            const later = at(DAY_MS)
+            const tick = await runPersonalDataTick(restored.port, later, deps)
+            expect(tick.erasureReplay).toMatchObject({ reopened: 1, failed: 0 })
+            expect(tick.exports).toMatchObject({ ran: 1, failed: 0 })
+
+            // No copy stored, nobody told, nothing to download.
+            expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+            expect(
+                await restored.db
+                    .selectFrom('notifications')
+                    .select('recipient_user_id')
+                    .where('kind', '=', 'personal-data.export-ready')
+                    .execute(),
+            ).toEqual([])
+            expect(sent).toEqual([])
+            await expect(
+                downloadExport(deps, { tenantId: harbor, requestId: asked.id, actor: { userId: person }, now: later }),
+            ).rejects.toBeInstanceOf(NotFoundError)
+            // Cancelled by the run's own check for an open erasure, before anything was read.
+            expect(await getPersonalDataRequest(restored.port, harbor, asked.id)).toMatchObject({ state: 'cancelled' })
+            const cancelled = await restored.db
+                .selectFrom('audit_events')
+                .select('detail')
+                .where('subject_id', '=', asked.id)
+                .where('action', '=', 'personal-data.export-cancelled')
+                .execute()
+            expect(cancelled).toEqual([{ detail: { reason: 'erasure' } }])
+            // The replay reopened the erasure under its logged id and pseudonym, for the next tick's erasure half.
+            expect(await getPersonalDataRequest(restored.port, harbor, erasure.id)).toMatchObject({
+                kind: 'erase',
+                state: 'running',
+                pseudonym: erasure.pseudonym,
+                subjectUserId: person,
+            })
+        },
+    )
 })
