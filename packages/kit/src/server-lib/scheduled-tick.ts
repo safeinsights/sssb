@@ -294,7 +294,12 @@ async function wakeDatabase(database: DbPort, giveUpMs: number): Promise<void> {
     const started = Date.now()
     const woken = (async () => {
         await database.ready()
-        await database.getDb().selectFrom('tenants').select('id').limit(1).execute()
+        await database
+            .getDb()
+            .selectFrom('tenants')
+            .select('id')
+            .limit((eb) => eb.lit(1))
+            .execute()
     })()
     woken.catch(() => undefined)
     let timer: ReturnType<typeof setTimeout> | undefined
