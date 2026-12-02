@@ -50,6 +50,22 @@ export async function orgIdentityForSlug(db: DbPort, tenantId: string, orgSlug: 
 }
 
 /**
+ * {@link OrgIdentity} for an org's uuid within a tenant, from one row; null when the tenant has no such org. What a
+ * credential that stores the org's id (a personal API token's row) is resolved with (@sssb/kit/server-lib/person-caller).
+ */
+export async function orgIdentityForId(db: DbPort, tenantId: string, orgId: string): Promise<OrgIdentity | null> {
+    await db.ready()
+    const row = await db
+        .getDb()
+        .selectFrom('organizations')
+        .select(['id', 'slug'])
+        .where('tenant_id', '=', tenantId)
+        .where('id', '=', orgId)
+        .executeTakeFirst()
+    return row ? ({ id: row.id, slug: row.slug } as OrgIdentity) : null
+}
+
+/**
  * Resolves an org uuid back to its slug + name — the reverse of orgIdForSlug, same cross-tenant raw read.
  * Used by the scheduled digest handler, which knows its job's org_id but needs the slug to
  * list the org's members (`auth.listMembers`) and the name for the digest copy. Null when the org is gone.
