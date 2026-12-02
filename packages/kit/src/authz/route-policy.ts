@@ -168,7 +168,9 @@ const NON_SESSION_HINT =
  * An app cannot add an entry here. Its own simulated-only route that must take a form (a stand-in for something a
  * browser posts one to) is not spared the guard: it opens, right after its simulated-mode 404, with the form-accepting
  * one, `refuseCrossSiteAcceptingForms`, which keeps the cross-site rule and relaxes only the content type, and which the
- * scan accepts nowhere else (./route-scan.ts `RootScanner.opensWithGuard`; the fixture's `simulator/gate/route.ts`).
+ * scan accepts under that name nowhere else (./route-scan.ts `RootScanner.opensWithGuard`; the fixture's
+ * `simulator/gate/route.ts`). Names are matched, not modules (`gateName`): an app module that re-exports it as
+ * `refuseCrossSite` passes as the strict guard anywhere, as any function exported under that name always has.
  */
 export const MUTATION_GUARD: MutationGuard = {
     reason:

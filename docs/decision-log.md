@@ -9744,10 +9744,18 @@ simulated upload endpoint, and an app cannot add an entry to it.
   a real build; the path adds nothing to that, and a simulated route outside `simulator/` (a dev sign-in) needs its
   own authorization exemption anyway. The guide says to put such a route under `simulator/`, where the same 404
   exempts it from `authorize(...)`.
-- **What is given up:** a browser that sends no `Sec-Fetch-Site` (no major one since March 2023, and none over plain
-  HTTP to a host other than localhost) would carry a form a page on another origin posts to such a route, on a hosted
-  simulated build. A simulated build's people and data are a seeded world, and the route stands in for a gate, not a
-  product mutation.
+- **What is given up:** where the browser sends no `Sec-Fetch-Site` (over plain HTTP to a host other than localhost,
+  such as a dev server reached by its LAN address or a simulated build hosted without TLS, and in a browser older than
+  the major ones' March 2023 releases), a form a page on another origin posts reaches such a route, with the simulated
+  session's `SameSite=Lax` cookie when the page is same-site. On a hosted simulated build that is a login forgery on the
+  gate's stand-in, or whatever the app puts behind the route, against a seeded world. The guide says to read the body
+  with `formData()` only, since a page can send a JSON body labelled a form.
+- **Names, not modules, as for the strict guard.** An app module that re-exports `refuseCrossSiteAcceptingForms` as
+  `refuseCrossSite`, or exports its own `isSimulated = true`, passes the check (both reviewers of the branch reproduced
+  it). Any function exported as `refuseCrossSite` always passed, and ADR-0012's scan catches a route that lost its gate,
+  not one written to fool it. Rejected: resolving the strict guard's import through re-exports to refuse the relaxed
+  one, and pinning `isSimulated` to the kit's module for this branch only, each a module-resolution rule the scan's
+  other gates do not have, for a shape no route reaches by accident.
 - **Proofs**, each seen failing first: with the "right after the 404" condition removed, `route-scan.test.ts`'s "fails
   it without the 404" and "fails it before the 404" go red; `cross-site.test.ts` pins the 403 on a cross-site form
   ("keeps the cross-site rule") and the 415 on `text/plain`. The fixture's `simulator/gate/route.ts` is the reference

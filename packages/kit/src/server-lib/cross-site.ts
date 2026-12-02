@@ -42,8 +42,10 @@ export function refuseCrossSite(request: Request): Response | null {
  * POST, PUT or PATCH whose `Content-Type` is `application/json`, `application/x-www-form-urlencoded` or
  * `multipart/form-data` passes, any other (`text/plain` included, and none) is 415 `{ error: 'json-or-form-only' }`.
  *
- * What the relaxation gives up: a browser that sends no `Sec-Fetch-Site` (none of the major ones since March 2023,
- * and none over plain HTTP to a host other than localhost) would carry a form posted from a page on another origin.
+ * What the relaxation gives up: a browser sends `Sec-Fetch-Site` only to a potentially trustworthy origin (HTTPS, or
+ * localhost), and a browser older than the major ones' March 2023 releases sends none. Over plain HTTP to another host
+ * (a dev server reached by its LAN address, a simulated build hosted without TLS), or from such a browser, a form a page
+ * on another origin posts reaches the route, with the simulated session's cookie when that page is same-site.
  * That is why the conformance suite's `authz-mutations` check accepts it only in a route whose handler opens with the
  * simulated-mode 404 (`if (!isSimulated) return …`), which is nothing in a real build, and in no other: anywhere else a
  * mutation opens with `refuseCrossSite`, directly or through `withPortErrors` (`@sssb/kit/authz/route-policy`,

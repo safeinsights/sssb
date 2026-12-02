@@ -329,7 +329,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `src/app/api/simulator/` but the catch-all's, whose guard is in SSSB's handler. A simulated-only stand-in for
   something a browser posts a form to (an edge gate's password form) opens instead with the 404, then
   `const refused = refuseCrossSiteAcceptingForms(request)` and `if (refused) return refused` (from
-  `@sssb/kit/server-lib/cross-site`): the same 403 to another site, and a form or multipart body let through. The check
+  `@sssb/kit/server-lib/cross-site`): the same 403 to another site, and a form or multipart body let through; read the
+  body with `request.formData()`, never `request.json()`, which a page can reach with a JSON body labelled a form. The check
   accepts that guard only right after the 404, so it never reaches a real build; put the route under
   `src/app/api/simulator/`, where the 404 also exempts it from `authorize(...)`. A simulated build can be hosted, which
   is why the cross-site rule stays.

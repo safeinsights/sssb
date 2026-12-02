@@ -114,4 +114,10 @@ describe('refuseCrossSiteAcceptingForms (a simulated-only route that takes a for
         const headers = { 'sec-fetch-site': 'cross-site', 'content-type': 'text/plain' }
         expect(await refusal(refuseCrossSiteAcceptingForms(request('GET', headers)))).toBeNull()
     })
+
+    test('a form with no Sec-Fetch-Site passes (the case the relaxation gives up), and a DELETE needs no type', async () => {
+        const form = { 'content-type': 'application/x-www-form-urlencoded' }
+        expect(await refusal(refuseCrossSiteAcceptingForms(request('POST', form)))).toBeNull()
+        expect(await refusal(refuseCrossSiteAcceptingForms(request('DELETE')))).toBeNull()
+    })
 })
