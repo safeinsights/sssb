@@ -68,7 +68,7 @@ export async function sessionScope(user: AuthUser): Promise<{ tenantId: string; 
  * Whether the signed-in person may cancel `request` (the ability rule: an erasure they started themselves, while it is
  * `requested` or `held`), for the screen's button. The cancel route authorizes again.
  */
-export function personMayCancel(user: AuthUser, orgId: string, request: PersonalDataRequest): boolean {
+function personMayCancel(user: AuthUser, orgId: string, request: PersonalDataRequest): boolean {
     return defineAbilitiesFor(abilityActorFromUser(user, orgId)).can('cancel', {
         type: 'PersonalDataRequest',
         orgId,

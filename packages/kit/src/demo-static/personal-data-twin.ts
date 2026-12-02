@@ -38,7 +38,7 @@ import type { DemoAcceptance, DemoAgreement, DemoInvite, DemoJob, DemoNotificati
 const DAY_MS = 86_400_000
 
 /** How long a copy stays downloadable (`PERSONAL_DATA_EXPORT_TTL_MS` in the service). */
-export const DEMO_EXPORT_TTL_MS = 7 * DAY_MS
+const DEMO_EXPORT_TTL_MS = 7 * DAY_MS
 
 /** A pause reason is a short code, as the request table takes them. */
 const CODE = /^[a-z0-9._-]{1,64}$/
@@ -385,7 +385,7 @@ export function cancelErasure(
 }
 
 /** Whether the actor may cancel `request`, by the ability model. */
-export function mayCancel(actor: PersonalDataActor, request: DemoPersonalDataRequest): boolean {
+function mayCancel(actor: PersonalDataActor, request: DemoPersonalDataRequest): boolean {
     return abilityOf(actor).can('cancel', {
         type: 'PersonalDataRequest',
         orgId: actor.orgSlug,
