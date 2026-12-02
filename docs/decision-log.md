@@ -9603,7 +9603,8 @@ message, and the `From` header fallback is covered by no SPF check at all. A for
 ## The scheduled tick wakes the database first, and asks to be run again when it cannot finish (2026-12-01, `fix/tick-wakes-database-first`)
 
 safeinsights/sssb#361: on a Data API cluster that pauses, the bounded tick counted its drain windows from its start, and
-its first database call waited 12 to 14 seconds for the resume, past the schedules' 6. It spawned nothing, and answered 200. Reported by an adopter's review of 0.10.1.
+its first database call waited 12 to 14 seconds for the resume, past the schedules' 6. It spawned nothing, and the
+route still answered 200. Reported by an adopter's review of 0.10.1.
 
 - **The wake is the tick's first call, and the sweep's, the schedules' and the retries' windows count from its answer.**
   `runScheduledTick` sends one small read (a row of `tenants`, its `limit` inline so the Data API driver infers no
