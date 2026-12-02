@@ -494,13 +494,16 @@ describe('removing the authenticator and replacing the backup codes always ask f
         // A Clerk method that throws before it returns a promise makes the change itself reject: here the user read
         // after the removal answers with one whose `createBackupCode` does, while the account keeps its app.
         user.disableTOTP.mockImplementationOnce(async () => ({ object: 'totp', deleted: true }))
-        user.reload.mockImplementationOnce(async () => ({
-            ...user,
-            totpEnabled: false,
-            createBackupCode: () => {
-                throw new Error('synchronous failure')
-            },
-        }))
+        user.reload.mockImplementationOnce(
+            async () =>
+                ({
+                    ...user,
+                    totpEnabled: false,
+                    createBackupCode: () => {
+                        throw new Error('synchronous failure')
+                    },
+                }) as never,
+        )
         expect(await step.confirm({ code: GOOD_CODE })).toEqual({ status: 'refused', reason: 'failed' })
         // No passed check is left behind: anything but a right code is refused.
         expect(await step.confirm({ code: 'garbage' })).toEqual({ status: 'refused', reason: 'invalid-code' })
