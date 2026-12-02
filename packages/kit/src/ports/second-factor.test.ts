@@ -48,7 +48,7 @@ function standIn(): SecondFactorClient {
 async function settle<T>(
     outcome: SecondFactorOutcome<T>,
     proof: { code: string },
-): Promise<{ status: 'done'; value: T } | { status: 'refused'; reason: 'invalid-code' | 'failed' }> {
+): Promise<Exclude<SecondFactorOutcome<T>, { status: 'confirm' }>> {
     let current = outcome
     while (current.status === 'confirm') current = await current.confirm(proof)
     return current
@@ -70,5 +70,15 @@ describe('SecondFactorClient', () => {
         if (removal.status === 'confirm') expect(removal.needs).toEqual(['code'])
         expect(await settle(removal, { code: '123456' })).toEqual({ status: 'done', value: undefined })
         expect(await client.read()).toEqual({ factors: [], backupCodes: false })
+    })
+
+    it('never lets a sensitive change be done without a proof: its first answer cannot be done', () => {
+        const removeAtOnce: SecondFactorClient['removeAuthenticator'] = async () =>
+            // @ts-expect-error -- a removal must ask for a proof (confirm) or refuse; it is never done on the session alone
+            ({ status: 'done', value: undefined })
+        const regenerateAtOnce: SecondFactorClient['regenerateBackupCodes'] = async () =>
+            // @ts-expect-error -- the same for replacing the backup codes
+            ({ status: 'done', value: { backupCodes: [] } })
+        expect([removeAtOnce, regenerateAtOnce]).toHaveLength(2)
     })
 })

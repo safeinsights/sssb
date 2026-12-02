@@ -50,7 +50,8 @@ export type ProofNeeded = 'password' | 'code'
  * How a call ends. `done` carries its result. `confirm` says the change needs the person to prove it is them first:
  * collect what `needs` names and call `confirm(proof)`, which is the call carried on and answers with the next
  * outcome (done, refused, or asking again); `cancel()` drops it. `refused` says why it did not happen: `invalid-code`
- * for a code that was wrong, expired or already used, `failed` for anything else.
+ * for a code that was wrong, expired or already used, `too-many-attempts` while the person is locked out after too many
+ * wrong codes, `failed` for anything else.
  */
 export type SecondFactorOutcome<T> =
     | { status: 'done'; value: T }
@@ -60,7 +61,16 @@ export type SecondFactorOutcome<T> =
           confirm(proof: SecondFactorProof): Promise<SecondFactorOutcome<T>>
           cancel(): void
       }
-    | { status: 'refused'; reason: 'invalid-code' | 'failed' }
+    | { status: 'refused'; reason: 'invalid-code' | 'too-many-attempts' | 'failed' }
+
+/**
+ * How a sensitive change (removing the authenticator, replacing the backup codes) begins: never `done`. The person is
+ * always asked to prove it is them first, so a change cannot happen on a session alone, whatever the implementation;
+ * `confirm(proof)` then answers with the full outcome. `refused` here is a change that cannot start at all
+ * (`too-many-attempts` while locked out, `failed`).
+ */
+export type SecondFactorChallenge<T> =
+    Extract<SecondFactorOutcome<T>, { status: 'confirm' }> | Extract<SecondFactorOutcome<T>, { status: 'refused' }>
 
 /** The signed-in person's own second factor. */
 export interface SecondFactorClient {
@@ -74,7 +84,7 @@ export interface SecondFactorClient {
      */
     confirmAuthenticator(code: string): Promise<SecondFactorOutcome<{ backupCodes: readonly string[] }>>
     /** Removes the authenticator. Backup codes go with the last factor, and codes issued before never work again. */
-    removeAuthenticator(): Promise<SecondFactorOutcome<void>>
+    removeAuthenticator(): Promise<SecondFactorChallenge<void>>
     /** Replaces the whole set of backup codes with a new one, shown once. */
-    regenerateBackupCodes(): Promise<SecondFactorOutcome<{ backupCodes: readonly string[] }>>
+    regenerateBackupCodes(): Promise<SecondFactorChallenge<{ backupCodes: readonly string[] }>>
 }

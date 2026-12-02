@@ -2,7 +2,7 @@
 
 import { Avatar, Menu, UnstyledButton, VisuallyHidden } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { SignOutIcon, UserIcon } from './auth-icons'
+import { ShieldIcon, SignOutIcon, UserIcon } from './auth-icons'
 import { avatarInitials } from './initials'
 import { PreviewRow } from './preview-row'
 
@@ -18,12 +18,15 @@ export interface MenuUser {
 export function UserMenu({
     user,
     onProfile,
+    onSecurity,
     onSignOut,
 }: {
     user: MenuUser
     /** Omit in an app that mounts no profile route — the entry is then not offered at all, which is
      *  the UI form of ADR-0012's "unused capability = empty registration". */
     onProfile?: () => void
+    /** Omit in an app that mounts no security screen: the entry is then not offered, as `onProfile`'s. */
+    onSecurity?: () => void
     onSignOut: () => void
 }) {
     const t = useTranslations('auth')
@@ -61,6 +64,11 @@ export function UserMenu({
                 {onProfile ? (
                     <Menu.Item leftSection={<UserIcon />} onClick={onProfile} data-testid="menu-profile">
                         {t('profileLink')}
+                    </Menu.Item>
+                ) : null}
+                {onSecurity ? (
+                    <Menu.Item leftSection={<ShieldIcon />} onClick={onSecurity} data-testid="menu-security">
+                        {t('securityTitle')}
                     </Menu.Item>
                 ) : null}
                 <Menu.Item leftSection={<SignOutIcon />} onClick={onSignOut} data-testid="menu-signout">
