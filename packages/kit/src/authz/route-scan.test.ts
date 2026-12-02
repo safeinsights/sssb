@@ -5367,6 +5367,54 @@ describe('the cross-site guard', () => {
             }
         })
 
+        describe('a simulated-only route that takes a form: refuseCrossSiteAcceptingForms', () => {
+            const FORM_GUARD =
+                "import { refuseCrossSiteAcceptingForms } from '@sssb/kit/server-lib/cross-site'\n" +
+                "import { isSimulated } from '@sssb/kit/adapters/index'\n"
+            const IDIOM = 'const refused = refuseCrossSiteAcceptingForms(request)\n    if (refused) return refused\n'
+            const NOT_FOUND = 'if (!isSimulated) return new Response(null, { status: 404 })\n    '
+            const route = (body: string) =>
+                `${FORM_GUARD}export async function POST(request: Request) {\n    ${body}    return new Response('gate')\n}\n`
+
+            it('passes it right after the simulated-mode 404, under simulator/ (where authorization is exempt too)', () => {
+                const verdicts = judgeTree(
+                    { 'simulator/edge/route.ts': route(NOT_FOUND + IDIOM) },
+                    'simulator/edge/route.ts',
+                )
+                expect(verdicts['POST']).toBeUndefined()
+            })
+
+            it.each([
+                ['without the 404', IDIOM],
+                ['before the 404', `${IDIOM}    ${NOT_FOUND}`],
+                [
+                    'with an else on the 404',
+                    `if (!isSimulated) return new Response(null, { status: 404 })\n    else console.warn('x')\n    ${IDIOM}`,
+                ],
+                ['after another statement', `${NOT_FOUND}console.warn('x')\n    ${IDIOM}`],
+            ])('fails it %s', (_, body) => {
+                const verdicts = judgeTree({ 'simulator/edge/route.ts': route(body) }, 'simulator/edge/route.ts')
+                expect(verdicts['POST']).toMatch(/is a mutation that does not open with the cross-site guard/)
+            })
+
+            it('is not the guard a withPortErrors may open with: a route returning that wrapper still fails', () => {
+                const verdicts = judgeTree(
+                    {
+                        'things/route.ts':
+                            AUTHZ +
+                            "import { withPortErrors } from '../respond'\n" +
+                            `export async function POST(request: Request) { return withPortErrors(request, async () => { ${CREATE}; return Response.json({}) }) }\n`,
+                        'respond.ts':
+                            "import { refuseCrossSiteAcceptingForms } from '@sssb/kit/server-lib/cross-site'\n" +
+                            'export async function withPortErrors(request: Request, fn: () => Promise<Response>) {\n' +
+                            '    const refused = refuseCrossSiteAcceptingForms(request)\n    if (refused) return refused\n    return fn()\n}\n',
+                    },
+                    'things/route.ts',
+                )
+                expect(verdicts['POST']).toMatch(/is a mutation that does not open with the cross-site guard/)
+            })
+        })
+
         it('fails a session route that authorization exempts (auth/org): the guard is about who sent it', () => {
             const verdicts = judgeTree(
                 {

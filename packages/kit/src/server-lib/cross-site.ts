@@ -31,23 +31,59 @@
  * (./simulator-api.ts) runs the guard where the scan cannot see it.
  */
 export function refuseCrossSite(request: Request): Response | null {
+    return refuse(request, JSON_ONLY)
+}
+
+/**
+ * The cross-site guard of a SIMULATED-ONLY route that stands in for something a browser posts a form to (a deployed
+ * edge gate's password form, say): `refuseCrossSite`'s first rule unchanged, a 403 to a mutation whose
+ * `Sec-Fetch-Site` is present and neither `same-origin` nor `none`, and its second relaxed to let a form through: a
+ * POST, PUT or PATCH whose `Content-Type` is `application/json`, `application/x-www-form-urlencoded` or
+ * `multipart/form-data` passes, any other (`text/plain` included, and none) is 415 `{ error: 'json-or-form-only' }`.
+ *
+ * What the relaxation gives up: a browser that sends no `Sec-Fetch-Site` (none of the major ones since March 2023,
+ * and none over plain HTTP to a host other than localhost) would carry a form posted from a page on another origin.
+ * That is why the conformance suite's `authz-mutations` check accepts it only in a route whose handler opens with the
+ * simulated-mode 404 (`if (!isSimulated) return …`), which is nothing in a real build, and in no other: anywhere else a
+ * mutation opens with `refuseCrossSite`, directly or through `withPortErrors` (`@sssb/kit/authz/route-policy`,
+ * `MUTATION_GUARD`). A simulated build can be hosted, so the cross-site rule stays.
+ */
+export function refuseCrossSiteAcceptingForms(request: Request): Response | null {
+    return refuse(request, JSON_OR_FORM)
+}
+
+interface BodyRule {
+    types: ReadonlySet<string>
+    error: string
+}
+
+const JSON_ONLY: BodyRule = { types: new Set(['application/json']), error: 'json-only' }
+const JSON_OR_FORM: BodyRule = {
+    types: new Set(['application/json', 'application/x-www-form-urlencoded', 'multipart/form-data']),
+    error: 'json-or-form-only',
+}
+
+function refuse(request: Request, body: BodyRule): Response | null {
     const method = request.method.toUpperCase()
     if (!MUTATING.has(method)) return null
     const site = request.headers.get('sec-fetch-site')?.trim().toLowerCase()
     if (site !== undefined && site !== 'same-origin' && site !== 'none') {
         return Response.json({ error: 'cross-site' }, { status: 403 })
     }
-    if (method !== 'DELETE' && !isJsonContentType(request.headers.get('content-type'))) {
-        return Response.json({ error: 'json-only' }, { status: 415 })
+    if (method !== 'DELETE' && !body.types.has(mediaType(request.headers.get('content-type')))) {
+        return Response.json({ error: body.error }, { status: 415 })
     }
     return null
 }
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
-/** `application/json`, with or without parameters (`; charset=utf-8`), and nothing else: not `application/json-seq`. */
-function isJsonContentType(header: string | null): boolean {
-    if (header === null) return false
+/**
+ * The media type of a `Content-Type`, lowercased, without its parameters (`; charset=utf-8`, `; boundary=…`), or `''`
+ * when there is none. Compared whole, so `application/json-seq` is not `application/json`.
+ */
+function mediaType(header: string | null): string {
+    if (header === null) return ''
     const [type = ''] = header.split(';', 1)
-    return type.trim().toLowerCase() === 'application/json'
+    return type.trim().toLowerCase()
 }
