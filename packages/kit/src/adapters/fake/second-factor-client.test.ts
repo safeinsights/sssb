@@ -72,6 +72,8 @@ describe('simulatedSecondFactorClient', () => {
         const failed = { status: 'refused', reason: 'failed' }
         stubFetch(() => json({ status: 'done', value: { backupCodes: [7] } }))
         expect(await client.confirmAuthenticator('1')).toEqual(failed)
+        stubFetch(() => json({ status: 'done', value: { backupCodes: ['a'] } }, 409))
+        expect(await client.confirmAuthenticator('1')).toEqual(failed)
         stubFetch(() => json({ status: 'refused', reason: 'something-else' }))
         expect(await client.confirmAuthenticator('1')).toEqual(failed)
         stubFetch(() => json({ status: 'done', value: { backupCodes: [] } }, 503))

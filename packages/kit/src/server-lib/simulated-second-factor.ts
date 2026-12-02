@@ -66,15 +66,27 @@ function isCode(value: unknown): value is string {
     return typeof value === 'string' && value.length > 0 && value.length <= MAX_CODE_LENGTH
 }
 
-/** The body's `proof`: absent (`undefined`), well formed, or `null` when it is there but is not one. */
-function readProof(body: Record<string, unknown> | null): SecondFactorProof | undefined | null {
+/** A code that is a string but cannot be one (empty, or past `MAX_CODE_LENGTH`): a wrong code, not a malformed body. */
+function isWrongCode(value: unknown): boolean {
+    return typeof value === 'string' && !isCode(value)
+}
+
+/** A wrong code refused without a look at the store: it counts towards no lockout, as it could match nothing. */
+const WRONG_CODE: Outcome = { status: 'refused', reason: 'invalid-code' }
+
+/**
+ * The body's `proof`: absent (`undefined`), well formed, `'wrong-code'` when its code is a string that cannot be one,
+ * or `null` when it is there but is not a proof at all.
+ */
+function readProof(body: Record<string, unknown> | null): SecondFactorProof | undefined | 'wrong-code' | null {
     if (!body || !Object.hasOwn(body, 'proof') || body['proof'] === undefined) return undefined
     const proof = body['proof']
     if (typeof proof !== 'object' || proof === null || Array.isArray(proof)) return null
     const code: unknown = (proof as Record<string, unknown>)['code']
     const kind: unknown = (proof as Record<string, unknown>)['kind']
-    if (!isCode(code)) return null
     if (kind !== undefined && kind !== 'authenticator' && kind !== 'backup') return null
+    if (isWrongCode(code)) return 'wrong-code'
+    if (!isCode(code)) return null
     return kind === undefined ? { code } : { code, kind }
 }
 
@@ -94,6 +106,7 @@ async function start(): Promise<Response> {
 async function confirm(request: Request): Promise<Response> {
     const user = await auth.requireUser()
     const code = (await jsonObject(request))?.['code']
+    if (isWrongCode(code)) return answer(WRONG_CODE)
     if (!isCode(code)) return invalidPayload()
     return fromStore(await confirmAuthenticator(user.id, code))
 }
@@ -109,6 +122,7 @@ async function sensitive<T>(
     const user = await auth.requireUser()
     const proof = readProof(await jsonObject(request))
     if (proof === null) return invalidPayload()
+    if (proof === 'wrong-code') return answer(WRONG_CODE)
     if (proof === undefined) {
         const cannot = proofCanStart(user.id)
         return answer(cannot ? { status: 'refused', reason: cannot } : { status: 'confirm', needs: ['code'] })

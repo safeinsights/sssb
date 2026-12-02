@@ -18,7 +18,8 @@ import type {
  *
  * Every POST sends `content-type: application/json`, which the routes' cross-site guard asks for. A removal or a
  * renewal first answers `confirm` (a code is asked for), and that outcome's `confirm(proof)` posts again with the proof.
- * A network failure, a 5xx, or an answer that is not an outcome of the expected shape is `refused` with `failed`.
+ * A network failure, a 5xx, an answer that is not an outcome of the expected shape, and a `done` with a status that is
+ * not a success are `refused` with `failed`.
  */
 export function simulatedSecondFactorClient(basePath: string = '/api/simulator/second-factor'): SecondFactorClient {
     const post = (path: string, body: unknown) =>
@@ -43,12 +44,15 @@ export function simulatedSecondFactorClient(basePath: string = '/api/simulator/s
 
 type Post = (path: string, body: unknown) => Promise<Response>
 
-/** The body of a call, or `null` when it could not be made or the server failed (a network error, a 5xx, no JSON). */
-async function bodyOf(call: () => Promise<Response>): Promise<unknown> {
+/**
+ * The answer of a call: its body, and whether its status was a success. `null` when it could not be made or the server
+ * failed (a network error, a 5xx, no JSON).
+ */
+async function answerOf(call: () => Promise<Response>): Promise<{ ok: boolean; body: unknown } | null> {
     try {
         const response = await call()
         if (response.status >= 500) return null
-        return await response.json()
+        return { ok: response.ok, body: await response.json() }
     } catch {
         return null
     }
@@ -90,12 +94,13 @@ async function outcome<T>(
     isValue: (value: unknown) => value is T,
     again?: (proof: SecondFactorProof) => Promise<SecondFactorOutcome<T>>,
 ): Promise<SecondFactorOutcome<T>> {
-    const body = await bodyOf(call)
-    if (!isRecord(body)) return FAILED
+    const answer = await answerOf(call)
+    const body = answer?.body
+    if (!answer || !isRecord(body)) return FAILED
     if (body['status'] === 'done') {
-        // A `void` result arrives as no `value` at all.
+        // A `void` result arrives as no `value` at all. Done is believed only from a success status.
         const value = body['value']
-        return isValue(value) ? { status: 'done', value } : FAILED
+        return answer.ok && isValue(value) ? { status: 'done', value } : FAILED
     }
     if (isRefusal(body)) return { status: 'refused', reason: body['reason'] }
     const needs = needsOf(body['needs'])

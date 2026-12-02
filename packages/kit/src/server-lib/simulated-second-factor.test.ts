@@ -137,7 +137,12 @@ describe('setting up', () => {
         expect(wrong.status).toBe(422)
         expect(await wrong.json()).toEqual({ status: 'refused', reason: 'invalid-code' })
         expect((await call('second-factor/confirm', { code: 7 })).status).toBe(400)
-        expect((await call('second-factor/confirm', { code: 'x'.repeat(65) })).status).toBe(400)
+        // A code that cannot be one is a wrong code, answered as one.
+        for (const code of ['', 'x'.repeat(65)]) {
+            const answer = await call('second-factor/confirm', { code })
+            expect(answer.status).toBe(422)
+            expect(await answer.json()).toEqual({ status: 'refused', reason: 'invalid-code' })
+        }
     })
 
     test('a body naming another person sets up the caller alone', async () => {
@@ -191,6 +196,7 @@ describe('removing and renewing', () => {
         expect(await wrong.json()).toEqual({ status: 'refused', reason: 'invalid-code' })
         expect((await call('second-factor/remove', { proof: 'abc' })).status).toBe(400)
         expect((await call('second-factor/remove', { proof: { code: '123456', kind: 'sms' } })).status).toBe(400)
+        expect((await call('second-factor/remove', { proof: { code: '' } })).status).toBe(422)
         expect((await stateOf('fixture-lead')).factors).toEqual(['authenticator'])
     })
 

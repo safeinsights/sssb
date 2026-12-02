@@ -112,21 +112,28 @@ export function signInChallengeFor(personId: string): { factors: ('authenticator
     const entry = entryObject(raw)
     if (entry === null) return { factors: ['authenticator'] }
     if (!holdsSecret(entry)) return null
-    return { factors: usableBackupHashes(entry).length > 0 ? ['authenticator', 'backup'] : ['authenticator'] }
+    const backup = usableSecret(entry.secret) && usableBackupHashes(entry).length > 0
+    return { factors: backup ? ['authenticator', 'backup'] : ['authenticator'] }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // One change at a time
 
-let queue: Promise<unknown> = Promise.resolve()
+/**
+ * The queue's tail, kept on `globalThis` (as ./db.ts keeps its database) so that every copy of this module a dev server
+ * loads, the app's dev sign-in route's and the Simulator catch-all's, and one hot reload's and the next's, shares ONE
+ * queue: two queues would let a sign-in and a removal read the same file before either writes.
+ */
+const QUEUE = Symbol.for('sssb.fake.second-factor-store.queue')
+const shared = globalThis as unknown as { [QUEUE]?: Promise<unknown> }
 
 /**
  * Runs `change` after every change queued before it has finished, so its read, its check and its write are one step
  * no other change in this process can fall between. A change that throws does not stop the ones after it.
  */
 function serialised<T>(change: () => Promise<T>): Promise<T> {
-    const run = queue.then(change, change)
-    queue = run.catch(() => undefined)
+    const run = (shared[QUEUE] ?? Promise.resolve()).then(change, change)
+    shared[QUEUE] = run.catch(() => undefined)
     return run
 }
 
@@ -282,6 +289,11 @@ function proofStep(
     // Not enrolled, or an entry this store cannot read: nothing to check against.
     if (!entry || !holdsSecret(entry)) return { result: { ok: false, reason: 'failed' } }
     if (isLockedOut(entry, now)) return { result: { ok: false, reason: 'too-many-attempts' } }
+    // An authenticator this store cannot read, or a replay floor it cannot trust, takes no code of either kind: a
+    // backup code stands in for a factor only while there is one.
+    const floor = replayFloorOf(entry)
+    const secret = entry.secret
+    if (floor === null || !usableSecret(secret)) return { result: { ok: false, reason: 'failed' } }
     const code: unknown = proof.code
     if (typeof code !== 'string' || code.trim() === '') {
         return { result: { ok: false, reason: 'invalid-code' }, next: afterFailure(entry, now) }
@@ -294,10 +306,8 @@ function proofStep(
         return { result: { ok: true }, next: { ...afterSuccess(entry), backupCodeHashes: left } }
     }
 
-    const floor = replayFloorOf(entry)
-    const secret = entry.secret
-    const verified = floor !== null && usableSecret(secret) ? verifyAfterStep(secret, code, now, floor) : null
-    if (!verified?.ok) return { result: { ok: false, reason: 'invalid-code' }, next: afterFailure(entry, now) }
+    const verified = verifyAfterStep(secret, code, now, floor)
+    if (!verified.ok) return { result: { ok: false, reason: 'invalid-code' }, next: afterFailure(entry, now) }
     return { result: { ok: true }, next: { ...afterSuccess(entry), lastStep: verified.step } }
 }
 

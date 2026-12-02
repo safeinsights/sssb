@@ -167,6 +167,39 @@ describe('PeoplePicker, a person with a second factor', () => {
     })
 })
 
+describe('PeoplePicker, two picks in flight', () => {
+    it('opens the step for the latest pick, whichever answer arrives last', async () => {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        const answers = new Map<string, (value: PickerChallenge) => void>()
+        const verify = vi.fn(async () => true)
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        const two = [...people, { id: 'p2', name: 'Sam', role: 'member', tenantName: 'Harbor' }]
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={enFramework}>
+                    <MantineProvider>
+                        <PeoplePicker
+                            people={two}
+                            onPick={(id) => new Promise((resolve) => answers.set(id, resolve))}
+                            onVerify={verify}
+                        />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => root.unmount())
+        await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="person-p1"]')!.click())
+        await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="person-p2"]')!.click())
+        await act(async () => answers.get('p2')!(challenge))
+        await act(async () => answers.get('p1')!(challenge))
+        await submitCode(container, '123456')
+        expect(verify).toHaveBeenCalledWith('p2', 'authenticator', '123456')
+        expect(verify).not.toHaveBeenCalledWith('p1', expect.anything(), expect.anything())
+    })
+})
+
 describe('pickerChallenge', () => {
     it("reads a dev sign-in route's challenge, keeping only the factors the picker takes a code for", () => {
         expect(

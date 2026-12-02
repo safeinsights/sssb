@@ -359,8 +359,23 @@ describe('a store holding garbage stays fail-closed', () => {
 
     test('a replay floor that is not an integer takes no authenticator code', async () => {
         write({ a: { secret: SECRET, lastStep: 'x' } })
-        expect(await checkProof('a', { code: totpCode(SECRET, T0) }, T0)).toEqual({ ok: false, reason: 'invalid-code' })
+        expect(await checkProof('a', { code: totpCode(SECRET, T0) }, T0)).toEqual({ ok: false, reason: 'failed' })
         expect(currentAuthenticatorCode('a', T0)).toBeNull()
+    })
+
+    test('a backup code is refused, and not offered, while the authenticator behind it cannot be read', async () => {
+        const { createHash } = await import('node:crypto')
+        const hash = createHash('sha256').update('salt:abcdefghjk').digest('hex')
+        write({ a: { secret: 123, backupCodeSalt: 'salt', backupCodeHashes: [hash] } })
+        expect(signInChallengeFor('a')).toEqual({ factors: ['authenticator'] })
+        expect(await checkProof('a', { code: 'abcde-fghjk' }, T0)).toEqual({ ok: false, reason: 'failed' })
+        expect(await removeAuthenticator('a', { code: 'abcde-fghjk' }, T0)).toEqual({
+            status: 'refused',
+            reason: 'failed',
+        })
+        // And the same well-formed hash is taken once the secret is readable: the refusal above is the secret's.
+        write({ a: { secret: SECRET, backupCodeSalt: 'salt', backupCodeHashes: [hash] } })
+        expect(await checkProof('a', { code: 'abcde-fghjk' }, T0)).toEqual({ ok: true })
     })
 
     test('a count or a lockout that is not a number locks the person out', async () => {

@@ -2,7 +2,7 @@
 
 import { Button, Stack, Text } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { type SecondFactor, type SecondFactorKind, SecondFactorStep } from './second-factor-step'
 
 export interface PickerPerson {
@@ -72,6 +72,8 @@ export function PeoplePicker({
     const [busy, setBusy] = useState<string | null>(null)
     const [challenge, setChallenge] = useState<{ personId: string; factors: Factors } | null>(null)
     const [lockedOut, setLockedOut] = useState(false)
+    /** The latest pick: an answer to an earlier one, arriving late, is dropped, so it cannot open a step for its person. */
+    const latestPick = useRef(0)
 
     function backToList() {
         setChallenge(null)
@@ -122,12 +124,14 @@ export function PeoplePicker({
                         </Text>
                     }
                     onClick={() => {
+                        const pick = ++latestPick.current
                         setBusy(person.id)
                         setLockedOut(false)
                         const result = onPick(person.id)
                         if (result) {
                             result.then(
                                 (outcome) => {
+                                    if (pick !== latestPick.current) return
                                     if (outcome === false) setBusy(null)
                                     if (typeof outcome !== 'object' || outcome === null) return
                                     const factors = challengeFactors(outcome)
@@ -135,7 +139,9 @@ export function PeoplePicker({
                                     if (factors && onVerify) setChallenge({ personId: person.id, factors })
                                     else setBusy(null)
                                 },
-                                () => setBusy(null),
+                                () => {
+                                    if (pick === latestPick.current) setBusy(null)
+                                },
                             )
                         }
                     }}
