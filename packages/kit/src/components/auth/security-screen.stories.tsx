@@ -74,7 +74,7 @@ export const PhoneManagedElsewhere = () => <Screen initial={PHONE} />
 
 const noop = () => {}
 
-/** The QR code, the secret in groups of four and the code field. A code is refused. */
+/** The QR code, the secret in groups of four and the code field. */
 export const Setup = () => (
     <AuthenticatorSetup secretKey={KEY} error={null} busy={false} onConfirm={async () => {}} onCancel={noop} />
 )

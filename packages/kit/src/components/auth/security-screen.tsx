@@ -146,9 +146,11 @@ export function SecurityScreen({
     ) {
         if (outcome.status === 'confirm') {
             // A challenge that names nothing this screen can ask for cannot be answered: fail closed.
-            const known = outcome.needs.some((need) => need === 'password' || need === 'code')
+            const known =
+                outcome.needs.length > 0 && outcome.needs.every((need) => need === 'password' || need === 'code')
             if (!alive.current || !known) {
                 dropChallenge(outcome)
+                pending.current = null
                 if (alive.current) then.refused('failed')
                 return
             }
@@ -167,7 +169,7 @@ export function SecurityScreen({
             setView({
                 name: 'confirm',
                 id,
-                needs: outcome.needs.filter((need) => need === 'password' || need === 'code'),
+                needs: outcome.needs,
                 error: null,
                 cancel: () => {
                     pending.current = null
@@ -193,7 +195,14 @@ export function SecurityScreen({
                                 : current,
                         )
                     } else {
-                        settle(next, then)
+                        // Only a challenge it cannot show comes back here as a refusal, and the step it came from is spent.
+                        settle(next, {
+                            done: then.done,
+                            refused: (reason) => {
+                                setView({ name: 'overview' })
+                                setNotice(reason)
+                            },
+                        })
                     }
                 },
             })

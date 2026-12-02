@@ -9816,3 +9816,14 @@ real, simulated and static-demo clients, and the pages that mount it, are other 
   instead of leaving a stale overview. The proof's fields are emptied after every submission, so a wrong one is retyped
   and a right one is not kept. After a view change, focus goes to the new view's heading (the setup and proof steps focus
   their first field), so a screen reader hears it.
+- **Challenges the screen cannot keep (found in review).** A challenge that arrives after the person has left, or that
+  follows a proof answered after they left, is cancelled, never left open; a `cancel()` that throws does not strand the
+  step; and a challenge whose `needs` is empty or names anything but `password` and `code` is refused as `failed` and
+  cancelled, since a form that cannot collect what is asked is a Confirm button that proves nothing. Rejected: asking for
+  only the needs it knows, which loops on a client that refuses every attempt.
+- **The overview shows the known result at once.** After a setup or a removal the screen applies the result it knows
+  (an app on or off, backup codes with the last factor) and then reads the client; reads are numbered and only the
+  newest is shown, so a slow older read cannot put the old state back. Rejected: holding the buttons until the read
+  lands, which leaves a person with a failed read looking at a frozen screen.
+- **A backup code is normalised on entry** (`normalizeBackupCode`: lower case, no spaces or hyphens), as it is shown
+  formatted: what a person pastes from the printed `xxxxx-xxxxx` is what the client is given.

@@ -623,16 +623,39 @@ describe('a challenge the screen cannot keep', () => {
         expect(id(container, 'security-remove')).not.toBeNull()
     })
 
-    it('is refused, and cancelled, when it asks for nothing the screen can collect', async () => {
-        const { container, client } = await render(APP)
-        const asked = challenge<void>([])
-        client.removeAuthenticator.mockResolvedValueOnce(asked)
-        await click(container, 'security-remove')
-        await click(container, 'security-remove-confirm')
+    it.each([[[]], [['webauthn']], [['password', 'webauthn']]] as const)(
+        'is refused, and cancelled, when it asks for what the screen cannot collect: %j',
+        async (needs) => {
+            const { container, client } = await render(APP)
+            const asked = challenge<void>(needs as unknown as readonly ('password' | 'code')[])
+            client.removeAuthenticator.mockResolvedValueOnce(asked)
+            await click(container, 'security-remove')
+            await click(container, 'security-remove-confirm')
+            expect(id(container, 'confirm-identity')).toBeNull()
+            expect(alertText(container)).toBe(copy.securityActionFailed)
+            expect(asked.cancel).toHaveBeenCalledTimes(1)
+            expect(asked.confirm).not.toHaveBeenCalled()
+        },
+    )
+
+    it("leaves a spent proof step, and drops the unusable challenge, when one follows the person's proof", async () => {
+        const screen = await render(NONE)
+        const { container, client } = screen
+        const unusable = challenge<{ backupCodes: readonly string[] }>(['webauthn' as 'code'])
+        const first = challenge<{ backupCodes: readonly string[] }>(['code'], unusable)
+        client.confirmAuthenticator.mockResolvedValueOnce(first)
+        await click(container, 'security-set-up')
+        await type(container, 'security-code', '123456')
+        await submit(container)
+        await type(container, 'confirm-identity-code', '654321')
+        await submit(container)
         expect(id(container, 'confirm-identity')).toBeNull()
         expect(alertText(container)).toBe(copy.securityActionFailed)
-        expect(asked.cancel).toHaveBeenCalledTimes(1)
-        expect(asked.confirm).not.toHaveBeenCalled()
+        expect(unusable.cancel).toHaveBeenCalledTimes(1)
+        // Nothing is left to cancel, or to answer again, when the person goes.
+        screen.unmount()
+        expect(first.cancel).not.toHaveBeenCalled()
+        expect(first.confirm).toHaveBeenCalledTimes(1)
     })
 })
 
@@ -647,6 +670,16 @@ describe('what the overview shows after a change', () => {
         await submit(container)
         expect(buttons(container)).toEqual([copy.securitySetUp])
         expect(id(container, 'security-authenticator-status')?.textContent).toBe(copy.securityAuthenticatorOff)
+    })
+
+    it('shows an app just set up at once, before the client has been read again', async () => {
+        const screen = await render(NONE)
+        screen.client.read.mockReturnValue(new Promise(() => {}))
+        await setUp(screen)
+        await act(async () => (screen.container.querySelector('input[type="checkbox"]') as HTMLInputElement).click())
+        await click(screen.container, 'security-done')
+        expect(id(screen.container, 'security-authenticator-status')?.textContent).toBe(copy.securityAuthenticatorOn)
+        expect(buttons(screen.container)).toEqual([copy.securityRemove, copy.securityNewBackupCodes])
     })
 
     it('is the newest read, whichever answers last', async () => {
