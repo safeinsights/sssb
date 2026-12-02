@@ -128,6 +128,7 @@ function toUser(person: SeedPerson, activeOrgSlug: string): AuthUser {
         id: person.id,
         name: override.name ?? person.name,
         email: person.email,
+        emailVerified: person.emailVerified !== false,
         role,
         locale: override.locale ?? person.locale,
         // Ambient site: a person's tenant is fixed, never the active org's business.
@@ -300,6 +301,7 @@ export const fakeAuth: AuthPort = {
             restricted: isRestricted(person.restricted, membership.role),
             name: readOverrides()[person.id]?.name ?? person.name,
             email: person.email,
+            emailVerified: person.emailVerified !== false,
         }
     },
 
@@ -357,6 +359,7 @@ export const fakeIdentitySource: ProviderIdentitySource = {
             id: user.id,
             name: user.name,
             email: user.email,
+            emailVerified: user.emailVerified,
             locale: user.locale,
             // An empty claim is no claim, as Clerk's adapter reads it.
             tenantClaim: session.person.tenantSlug || undefined,
@@ -366,7 +369,12 @@ export const fakeIdentitySource: ProviderIdentitySource = {
         const person = findPerson(userId)
         if (!person) return null
         const name = readOverrides()[person.id]?.name ?? person.name
-        return { tenantClaim: person.tenantSlug || undefined, name, email: person.email }
+        return {
+            tenantClaim: person.tenantSlug || undefined,
+            name,
+            email: person.email,
+            emailVerified: person.emailVerified !== false,
+        }
     },
 }
 

@@ -116,6 +116,7 @@ describe("Clerk's identity source, for the auth settings", () => {
             id: 'user_1',
             name: 'Ada Lane',
             email: 'ada@example.test',
+            emailVerified: false,
             locale: 'es',
             tenantClaim: 'harbor',
         })
@@ -137,6 +138,7 @@ describe("Clerk's identity source, for the auth settings", () => {
             tenantClaim: 'harbor',
             name: 'Lee Live',
             email: 'lee@example.test',
+            emailVerified: false,
         })
         expect(await clerkIdentitySource.account('user_banned')).toBeNull()
         expect(await clerkIdentitySource.account('user_unknown')).toBeNull()

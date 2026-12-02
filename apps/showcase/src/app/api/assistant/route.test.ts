@@ -29,6 +29,7 @@ const USER: AuthUser = {
     id: 'user-ada',
     name: 'Dana Okoye',
     email: 'dana.okoye@example.test',
+    emailVerified: true,
     role: 'member',
     locale: 'en',
     tenantSlug: 'northwind',
