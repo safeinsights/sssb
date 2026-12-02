@@ -26,6 +26,13 @@ None yet: this app's own changes go here.
 
 ## How it started (SSSB's history for the starter)
 
+Raised 2026-12-02, 920000 → 980000, merging v0.15.0 into the second-factor work. The two lines had each raised the
+number from 840000 on their own (to 910000 for the personal-data screens, to 920000 for the security screen);
+together they grew the starter's demo to 894972 bytes and the showcase's to 973006. The number keeps its rule, room
+to grow to the size of SSSB's showcase rounded up: 980000 leaves 85028 bytes (8.6%). Built with the Mantine pruning
+taken out, the starter's demo is 1039199 bytes and `check:demo-size` exits 1 on it, so the number still sits below
+the unpruned starter.
+
 Raised 2026-12-02, 840000 → 920000, for the security screen. The demo's second-factor screen, its QR code and the
 sign-in step grew the starter's demo to 837465 bytes, 2535 under the old number (0.3%), which is no room for an
 app's own screen. The number is again room to grow the starter to the size of SSSB's showcase's demo (915114 bytes),

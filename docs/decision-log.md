@@ -11150,3 +11150,34 @@ rule's hint names, is judged by what it is handed and failed the same way. What 
   AuthRequiredError, never the session"); with the spread check or the `.call` check removed, a call that hands it a
   verifier written in the route passes ("refuses a spread among its arguments, and a call through .call, .apply or
   .bind"). The fixture's `dockets/badged/route.ts` is the reference route.
+
+## Merging v0.15.0 into the second-factor work (2026-12-02, `chore/second-factor-merge-main-0.15`)
+
+`main` at v0.15.0 (0.14.0's person-caller rules and route-scan changes, and 0.15.0's personal data, safeinsights/sssb#101)
+merged into `int-second-factor` with a merge commit. Fourteen files conflicted; each side's behaviour is kept in all of
+them. The calls the resolution made, with what was rejected:
+
+- **Both links, everywhere a person reaches their account.** The starter's header menu passes both `onProfile` and
+  `onSecurity`, and the protected layout passes `RealUserMenu` both `profileHref` and `securityHref`. The starter's own
+  profile page (0.15.0's, one "Your data" card) gains no Security card: the menu reaches the page, and the kit's
+  `ProfileScreen`, which has that card, is the showcase's. Rejected: a Security card on the starter's profile, a scaffold
+  change neither line asked for.
+- **An erasure that deletes the account forgets its second factor.** The fake's `deleteAccount` (0.15.0) did not touch
+  the second-factor store (this line), so an erased person's TOTP secret, backup-code hashes and lockout stayed in
+  `auth/second-factor.json`. It now calls the store's `forgetSecondFactor`, in the store's one queue, so no sign-in or
+  set-up writes the entry back. An erasure that keeps the account (`keep`, the default) leaves its factor, as the
+  provider keeps the account and its factors: the person still signs in. The static demo's erasure, which always
+  removes the person, forgets theirs through the second-factor twin's `forget`. Real mode needs nothing: deleting the
+  Clerk user takes its factors with it. Rejected: dropping the factor on a kept account too, which would sign out of
+  their second step a person the erasure left able to sign in.
+- **The static-demo budgets, measured after the merge.** Each line had raised both from the same base on its own
+  (the showcase's to 935000 for personal data and to 942000 for second factors; the starter's to 910000 and 920000).
+  Together they measure 973006 bytes (showcase) and 894972 (starter). The showcase's goes to 1002000, its 3% rule
+  (28994 bytes, 2.8% of the number, as `check:demo-size` reports it); the starter's to 980000, its own rule of room to grow to the showcase's size rounded up, and
+  `apps/starter/DEMO-SIZE.md` records that the unpruned starter (1039199) still fails it. Rejected: the larger of the two
+  old numbers, which the merged demo exceeds.
+- **Counts.** 167 published subpaths (155 + 0.15.0's 12) and 132 internal modules, recounted from the exports map and
+  `public-surface.test.ts`.
+- **Records kept in date order.** ADR-0003's two addenda (2026-12-01, the port's account methods; 2026-12-02, enrolment)
+  and the cutover rows (0.15.0's three new rows, this line's `auth-dev` clause) are both kept; the decision log is
+  additions only against both parents.
