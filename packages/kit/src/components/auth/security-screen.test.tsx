@@ -85,9 +85,9 @@ afterEach(() => {
 })
 
 async function render(
-    initial: SecondFactorState,
+    initial: SecondFactorState | undefined,
     {
-        state = { current: initial },
+        state = { current: initial ?? NONE },
         locale = 'en',
         strict = false,
     }: { state?: { current: SecondFactorState }; locale?: 'en' | 'es'; strict?: boolean } = {},
@@ -146,6 +146,12 @@ async function setUp(screen: Awaited<ReturnType<typeof render>>) {
 }
 
 describe('the overview', () => {
+    it('opens on no factor when the caller passes no state, as an absent field reads', async () => {
+        const { container } = await render(undefined, { state: { current: APP } })
+        expect(id(container, 'security-authenticator-status')?.textContent).toBe(copy.securityAuthenticatorOff)
+        expect(buttons(container)).toEqual([copy.securitySetUp])
+    })
+
     it('offers only Set up when nothing is set up, and mentions no backup codes', async () => {
         const { container } = await render(NONE)
         expect(text(container)).toContain(copy.securityAuthenticatorOff)

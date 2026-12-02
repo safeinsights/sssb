@@ -58,7 +58,14 @@ import type {
  * AUTHORED — CUTOVER (`auth-dev`): never run against a real Clerk instance. Lives in packages/kit/src/adapters because
  * it imports the vendor SDK; mount it under `RealAuthProviders`, which provides Clerk's hooks.
  */
-export function RealSecurityScreen({ initial, onChanged }: { initial: SecondFactorState; onChanged?: () => void }) {
+export function RealSecurityScreen({
+    initial,
+    onChanged,
+}: {
+    /** The signed-in user's `secondFactor`; left out, the screen opens on no factor (`SecurityScreen`). */
+    initial?: SecondFactorState | undefined
+    onChanged?: () => void
+}) {
     const { user } = useUser()
     const { session } = useSession()
     /** The newest user and session, read when a call is made rather than when the client was built. */

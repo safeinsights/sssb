@@ -3,7 +3,7 @@
 import { Button, Card, Container, Group, Stack, Text, Title } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
-import { hasSecondFactor, secondFactorState, type SecondFactorState } from '../../core/second-factor'
+import { hasSecondFactor, NO_SECOND_FACTOR, secondFactorState, type SecondFactorState } from '../../core/second-factor'
 import type {
     AuthenticatorKey,
     SecondFactorChallenge,
@@ -78,7 +78,9 @@ const withAuthenticator = (state: SecondFactorState, authenticator: boolean) =>
  * answers a challenge by itself, never calls `confirm` twice at once, and cancels a challenge it is leaving or that
  * arrives after it has been left.
  *
- * `initial` is the state when the screen opens; after every change the screen reads the client again. `onChanged` is
+ * `initial` is the state when the screen opens (pass the signed-in user's `secondFactor`). Left out, as it is for a user
+ * whose auth adapter does not say, the screen opens on no factor, the reading `hasSecondFactor` gives an absent field
+ * (SSSB's own adapters always set it). After every change the screen reads the client again. `onChanged` is
  * called once a change is complete: for new backup codes that is when the person is done with them, never while they
  * are on screen, so a caller that refreshes its page in answer cannot take them away unseen.
  *
@@ -91,11 +93,11 @@ export function SecurityScreen({
     onChanged,
 }: {
     client: SecondFactorClient
-    initial: SecondFactorState
+    initial?: SecondFactorState | undefined
     onChanged?: () => void
 }) {
     const t = useTranslations('auth')
-    const [state, setState] = useState(initial)
+    const [state, setState] = useState(initial ?? NO_SECOND_FACTOR)
     const [view, setView] = useState<View>({ name: 'overview' })
     const [busy, setBusy] = useState(false)
     const [notice, setNotice] = useState<Notice>(null)
