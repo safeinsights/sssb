@@ -1174,7 +1174,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         link.href = url
         link.download = `copy-${new Date(worldNowMs()).toISOString().slice(0, 10)}.zip`
         link.click()
-        setTimeout(() => URL.revokeObjectURL(url), 0)
+        // Long enough for every browser to have started the download from the link.
+        setTimeout(() => URL.revokeObjectURL(url), 30_000)
     }
 
     const personalDataTwin: DemoPersonalData = {

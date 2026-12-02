@@ -27,6 +27,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({
     db: {},
     storageInUse: null,
     erasureLog: null,
+    isSimulated: false,
 }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))

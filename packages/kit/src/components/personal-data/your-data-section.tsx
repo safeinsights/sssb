@@ -161,7 +161,17 @@ export function YourDataSection({
                                             color="red"
                                             disabled={!canConfirm || busy}
                                             data-testid="your-data-erase-submit"
-                                            onClick={() => void run(() => onRequestErase(typed))}
+                                            onClick={() =>
+                                                void run(
+                                                    () => onRequestErase(typed),
+                                                    // Closed again once asked: if the erasure later leaves the view (an
+                                                    // operator cancels it), the opener comes back, not a typed address.
+                                                    () => {
+                                                        setConfirmOpen(false)
+                                                        setTyped('')
+                                                    },
+                                                )
+                                            }
                                         >
                                             {t('eraseSubmit')}
                                         </Button>

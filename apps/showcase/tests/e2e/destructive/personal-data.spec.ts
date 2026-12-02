@@ -122,8 +122,13 @@ test('an erasure is asked for, approved, paused by the team admin, resumed by an
 
     // Their team's admin is told, follows the notice to its page, and pauses it.
     await signInAs(page, 'person-admin')
-    await page.getByTestId('notification-bell').click()
-    await expect(page.getByTestId('notification-link').first()).toBeVisible()
+    // Opened hydration-safe: a click on the bell before React hydrates the header is swallowed with no error.
+    await expect(async () => {
+        if (!(await page.getByTestId('notification-link').first().isVisible())) {
+            await page.getByTestId('notification-bell').click({ timeout: 2_000 })
+        }
+        await expect(page.getByTestId('notification-link').first()).toBeVisible({ timeout: 2_000 })
+    }).toPass()
     await page.getByTestId('notification-link').first().click()
     await page.waitForURL('**/personal-data/requests/**')
     await page.getByTestId('held-notice-reason').click()
@@ -186,8 +191,8 @@ test('snapshots: save, erase, restore, tick, and the person is erased again', as
     expect(restored.ok()).toBeTruthy()
     expect(await peopleKeys(page)).toContain('person:person-member')
 
-    // The next tick replays the log: the replay reopens the erasure, the drain after it runs it, and the settle pass
-    // finishes it.
+    // The next tick replays the log: the replay reopens the erasure, and the ticks after it (the drain runs before the
+    // replay in one tick) run it, then its settle pass finishes it.
     await runDue(page)
     await advance(page, HOUR_MS)
     await advance(page, HOUR_MS)

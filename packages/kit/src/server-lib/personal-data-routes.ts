@@ -1,5 +1,6 @@
 import { personalData } from '@sssb/app-config/personal-data'
-import { auth, db, erasureLog, storageInUse } from '../adapters/index'
+import { worldNow } from '../adapters/fake/clock'
+import { auth, db, erasureLog, isSimulated, storageInUse } from '../adapters/index'
 import { abilityActorFromUser } from '../authz/authorize'
 import { defineAbilitiesFor } from '../core/abilities'
 import type { PersonalDataSelfView } from '../core/personal-data-view'
@@ -51,6 +52,15 @@ export function personalDataDeps(): PersonalDataDeps {
     }
 }
 
+/**
+ * "Now" for a route that opens or approves a request: the world's clock in a simulated world (real time plus the offset a
+ * demo advanced it by), so a hold counted from here is the one the Simulator's clock then runs it by, as the scheduled tick's
+ * `now` is (./scheduled-tick.ts); the real time otherwise. `worldNow()` is reached only behind `isSimulated`.
+ */
+export function routeNow(): Date {
+    return isSimulated ? worldNow() : new Date()
+}
+
 /** The signed-in person as the service's actor: a session, which is what its abilities were judged on. */
 export function sessionActor(user: AuthUser): PersonalDataActor {
     return { userId: user.id, credential: { kind: 'session', id: null } }
@@ -91,7 +101,7 @@ export async function selfViewFor(
         hasStorage: storageInUse !== null,
         requests,
         mayCancel: (request) => personMayCancel(user, scope.orgId, request),
-        ...(now && { now }),
+        now: now ?? routeNow(),
     })
 }
 
@@ -143,6 +153,7 @@ export async function askForCopy(
         const { request } = await requestExport(personalDataDeps(), {
             ...scope,
             actor: sessionActor(user),
+            now: routeNow(),
             ...input,
         })
         return moved(request)
@@ -160,7 +171,12 @@ export async function askForErasure(
     scope: { tenantId: string; orgId: string },
     input: { by: 'self' | 'operator'; subjectUserId: string },
 ): Promise<Response> {
-    const { request } = await requestErasure(personalDataDeps(), { ...scope, actor: sessionActor(user), ...input })
+    const { request } = await requestErasure(personalDataDeps(), {
+        ...scope,
+        actor: sessionActor(user),
+        now: routeNow(),
+        ...input,
+    })
     return moved(request)
 }
 
@@ -196,5 +212,7 @@ export async function moveErasure(
     if (move === 'cancel') {
         return moved(await cancelRequest(personalDataDeps(), { ...input, ...(judged && { from: [judged] }) }))
     }
-    return moved(await (move === 'approve' ? approveRequest : resumeRequest)(personalDataDeps(), input))
+    return move === 'approve'
+        ? moved(await approveRequest(personalDataDeps(), { ...input, now: routeNow() }))
+        : moved(await resumeRequest(personalDataDeps(), input))
 }

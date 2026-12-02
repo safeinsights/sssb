@@ -38,8 +38,12 @@ export function ProfileGlue({
     const [yourData, setYourData] = useState<PersonalDataSelfView | null>(null)
 
     const refreshYourData = useCallback(async () => {
-        const response = await fetch('/api/personal-data')
-        if (response.ok) setYourData((await response.json()) as PersonalDataSelfView)
+        try {
+            const response = await fetch('/api/personal-data')
+            if (response.ok) setYourData((await response.json()) as PersonalDataSelfView)
+        } catch {
+            // A flaky network is a section that waits for the next poll, not an unhandled rejection or a false error.
+        }
     }, [])
 
     useEffect(() => {

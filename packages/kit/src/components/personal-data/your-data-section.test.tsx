@@ -124,6 +124,18 @@ describe('YourDataSection', () => {
         expect(screen.props.onRequestErase).toHaveBeenCalledWith('  ada.KEEPER@example.test ')
     })
 
+    it('closes the confirm box and drops the typed address once the erasure is asked, so a cancelled one starts clean', async () => {
+        const screen = await mount(base)
+        await screen.click('your-data-erase-open')
+        await screen.type('ada.keeper@example.test')
+        await screen.click('your-data-erase-submit')
+        expect(screen.props.onRequestErase).toHaveBeenCalledOnce()
+        // The view (props) is the parent's to change; with the erasure gone again, the opener is back and nothing is typed.
+        expect(screen.get('your-data-erase-confirm')).toBeNull()
+        await screen.click('your-data-erase-open')
+        expect(screen.get<HTMLInputElement>('your-data-erase-confirm-input')!.value).toBe('')
+    })
+
     it('explains what happens, by what the app offers', async () => {
         const held = await mount(base)
         await held.click('your-data-erase-open')

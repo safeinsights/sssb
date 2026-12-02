@@ -37,6 +37,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({
     auth: { requireUser: h.requireUser, listMembers: h.listMembers, findAccount: h.findAccount },
     db: {},
     storageInUse: null,
+    isSimulated: false,
     get erasureLog() {
         return h.erasureLog.current
     },

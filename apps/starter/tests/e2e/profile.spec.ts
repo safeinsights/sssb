@@ -18,17 +18,18 @@ test('a person asks for a copy of their data and downloads it', async ({ page })
     await page.goto('/en/profile')
     await expect(page.getByTestId('your-data')).toBeVisible()
 
-    // A copy left over from an earlier run on this world is already downloadable: ask only when there is none.
+    // A copy left over from an earlier run on this world may be downloadable, or still being made: ask only when there
+    // is none, then let the Simulator run what is due (a no-op when nothing is).
     const request = page.getByTestId('your-data-export-request')
     if (await request.isVisible()) {
         await expect(async () => {
             await request.click({ timeout: 2_000 })
             await expect(page.getByTestId('your-data-export-status')).toBeVisible({ timeout: 2_000 })
         }).toPass()
-        const due = await page.request.post('/api/simulator/schedules/run-due', { data: {} })
-        expect(due.ok()).toBeTruthy()
-        await page.reload()
     }
+    const due = await page.request.post('/api/simulator/schedules/run-due', { data: {} })
+    expect(due.ok()).toBeTruthy()
+    await page.reload()
     await expect(page.getByTestId('your-data-export-download')).toBeVisible()
 
     const view = (await (await page.request.get('/api/personal-data')).json()) as { export: { requestId: string } }
@@ -42,6 +43,9 @@ test('a person asks for a copy of their data and downloads it', async ({ page })
 test('a person asks to be erased, sees when, and cancels it during the hold', async ({ page }) => {
     await signInAs(page, 'person-other-tenant')
     await page.goto('/en/profile')
+    // An erasure a failed earlier run left held on this world is cancelled first.
+    const leftover = page.getByTestId('your-data-erase-cancel')
+    if (await leftover.isVisible()) await leftover.click()
     await page.getByTestId('your-data-erase-open').click()
 
     // The submit stays disabled until the address is typed in full.
