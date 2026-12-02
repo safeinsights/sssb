@@ -305,21 +305,28 @@ function confirmStep<T>(
     then: () => Promise<SecondFactorOutcome<T>>,
     onCancel: () => void = () => {},
     chain: { cancelled: boolean } = { cancelled: false },
+    /** True once nothing a proof could carry on is left (the step is spent): it then answers `failed` and checks nothing. */
+    spent: () => boolean = () => false,
 ): Confirm<T> {
     let passed = false
     return {
         status: 'confirm',
         needs,
         async confirm(proof) {
-            if (chain.cancelled) return refused('failed')
+            if (chain.cancelled || spent()) return refused('failed')
             if (!passed) {
                 const result = await check.attempt(proof)
                 if (chain.cancelled) return refused('failed')
                 if (result.status === 'refused') return result
-                if (result.status === 'needs') return confirmStep(result.needs, check, then, onCancel, chain)
+                if (result.status === 'needs') return confirmStep(result.needs, check, then, onCancel, chain, spent)
                 passed = true
             }
-            const outcome = await then()
+            let outcome: SecondFactorOutcome<T>
+            try {
+                outcome = await then()
+            } catch {
+                outcome = refused('failed')
+            }
             if (outcome.status === 'refused') {
                 passed = false
                 check.reset()
@@ -346,7 +353,17 @@ function reverified<T, R>(
     access: ClerkAccess,
     call: () => Promise<T>,
     finish: (value: T) => Promise<SecondFactorOutcome<R>>,
-    { rerun = true, afterProof: firstAfterProof = false }: { rerun?: boolean; afterProof?: boolean } = {},
+    {
+        rerun = true,
+        afterProof: firstAfterProof = false,
+    }: {
+        /**
+         * What a `confirm` runs after the call was retried and refused: the call again from the start (`true`), nothing
+         * (`false`), or what this function hands back, read when it is needed (nothing when it hands back null).
+         */
+        rerun?: boolean | (() => (() => Promise<SecondFactorOutcome<R>>) | null)
+        afterProof?: boolean
+    } = {},
 ): Promise<SecondFactorOutcome<R>> {
     type Event =
         { kind: 'value'; value: T } | { kind: 'error'; error: unknown } | { kind: 'asked'; params: NeedsReverification }
@@ -402,14 +419,17 @@ function reverified<T, R>(
             return refused('failed')
         }
         let retried = false
+        const again = (): (() => Promise<SecondFactorOutcome<R>>) | null =>
+            typeof rerun === 'function'
+                ? rerun()
+                : rerun
+                  ? () => reverified(access, call, finish, { rerun, afterProof: true })
+                  : null
         return confirmStep(
             needs,
             check,
             () => {
-                if (retried)
-                    return rerun
-                        ? reverified(access, call, finish, { afterProof: true })
-                        : Promise.resolve(refused('failed'))
+                if (retried) return again()?.() ?? Promise.resolve(refused('failed'))
                 retried = true
                 params.complete()
                 return follow(true)
@@ -417,6 +437,8 @@ function reverified<T, R>(
             () => {
                 if (!retried) params.cancel()
             },
+            undefined,
+            () => retried && again() === null,
         )
     }
 
@@ -510,15 +532,17 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
                     const issued = codesFrom(totp.backupCodes)
                     if (!hadCodes) {
                         const after = await reloaded(user)
-                        // Clerk issued a set, or the person has none at all (an instance with backup codes off).
-                        if (issued || after?.backupCodeEnabled !== true)
+                        // Clerk issued a set, or the person, read again, has none at all (an instance with backup codes
+                        // off). A read that fails counts as holding codes, as above.
+                        if (issued || (after !== null && after.backupCodeEnabled !== true))
                             return { status: 'done', value: { backupCodes: issued ?? [] } }
                         // Clerk issued none, yet the person holds codes: a set from before, which is replaced below.
                     }
                     owedFor = user.id
                     return newCodes(user)
                 },
-                { rerun: false },
+                // The set-up code is not tried again (by then it has likely expired); codes still owed are replaced.
+                { rerun: () => (owedFor === user.id ? () => newCodes(user) : null) },
             )
         },
 

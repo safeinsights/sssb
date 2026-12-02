@@ -309,6 +309,30 @@ describe('setting up an authenticator', () => {
         expect(user.createBackupCode).not.toHaveBeenCalled()
     })
 
+    it('replaces codes when Clerk issued none and the user cannot be read again after the code was taken', async () => {
+        const c = await client()
+        await c.startAuthenticator()
+        user.verifyTOTP.mockImplementationOnce(async () => {
+            user.totpEnabled = true
+            return { verified: true }
+        })
+        // The read before the code says no codes; the read after fails.
+        user.reload.mockImplementationOnce(async () => user).mockRejectedValueOnce(new Error('network down'))
+        expect(await c.confirmAuthenticator(GOOD_CODE)).toEqual({ status: 'done', value: { backupCodes: NEW_CODES } })
+    })
+
+    it('starts a new set-up fresh: codes owed from an abandoned one do not skip checking the new code', async () => {
+        user.backupCodeEnabled = true
+        user.createBackupCode.mockRejectedValueOnce(new Error('network down'))
+        const c = await client()
+        await c.startAuthenticator()
+        expect(await c.confirmAuthenticator(GOOD_CODE)).toEqual({ status: 'refused', reason: 'failed' })
+        // The person leaves the set-up and begins another (say, after removing the app again).
+        await c.startAuthenticator()
+        expect(await c.confirmAuthenticator(GOOD_CODE)).toEqual({ status: 'done', value: { backupCodes: NEW_CODES } })
+        expect(user.verifyTOTP).toHaveBeenCalledTimes(2)
+    })
+
     it('replaces codes when the user cannot be read again before the code is checked', async () => {
         const c = await client()
         await c.startAuthenticator()
@@ -444,6 +468,41 @@ describe('removing the authenticator and replacing the backup codes always ask f
         })
         expect(await step.confirm({ code: '000000' })).toEqual({ status: 'refused', reason: 'failed' })
         expect(user.disableTOTP).not.toHaveBeenCalled()
+    })
+
+    it('refuses a restarted removal check that Clerk would answer with a password alone', async () => {
+        const c = await client()
+        const step = confirming(await c.removeAuthenticator())
+        session.attemptSecondFactorVerification.mockRejectedValueOnce(new Error('network down'))
+        expect(await step.confirm({ code: GOOD_CODE })).toEqual({ status: 'refused', reason: 'failed' })
+        session.startVerification.mockImplementationOnce(async ({ level }) => {
+            session.current = { level, status: 'needs_first_factor' }
+            return verification()
+        })
+        expect(await step.confirm({ password: GOOD_PASSWORD, code: GOOD_CODE })).toEqual({
+            status: 'refused',
+            reason: 'failed',
+        })
+        expect(session.attemptFirstFactorVerification).not.toHaveBeenCalled()
+        expect(user.disableTOTP).not.toHaveBeenCalled()
+    })
+
+    it('asks for a fresh proof when the change throws rather than refuses', async () => {
+        const c = await client()
+        const step = confirming(await c.removeAuthenticator())
+        // A Clerk method that throws before it returns a promise makes the change itself reject: here the user read
+        // after the removal answers with one whose `createBackupCode` does, while the account keeps its app.
+        user.disableTOTP.mockImplementationOnce(async () => ({ object: 'totp', deleted: true }))
+        user.reload.mockImplementationOnce(async () => ({
+            ...user,
+            totpEnabled: false,
+            createBackupCode: () => {
+                throw new Error('synchronous failure')
+            },
+        }))
+        expect(await step.confirm({ code: GOOD_CODE })).toEqual({ status: 'refused', reason: 'failed' })
+        // No passed check is left behind: anything but a right code is refused.
+        expect(await step.confirm({ code: 'garbage' })).toEqual({ status: 'refused', reason: 'invalid-code' })
     })
 
     it('refuses a removal check that Clerk would answer with a password alone', async () => {
@@ -639,6 +698,28 @@ describe("Clerk's reverification becomes the screen's confirm step, never Clerk'
         const step = confirming(await c.confirmAuthenticator(GOOD_CODE))
         expect(await step.confirm({ password: GOOD_PASSWORD })).toEqual({ status: 'refused', reason: 'failed' })
         expect(await step.confirm({ password: GOOD_PASSWORD })).toEqual({ status: 'refused', reason: 'failed' })
+        expect(user.verifyTOTP).toHaveBeenCalledTimes(2)
+        // The spent step checks nothing more: no proof is used up on a step that cannot succeed.
+        expect(session.startVerification).toHaveBeenCalledTimes(1)
+        expect(session.attemptFirstFactorVerification).toHaveBeenCalledTimes(1)
+    })
+
+    it('replaces owed codes from the same step, after a fresh proof, when the retried set-up got as far as owing them', async () => {
+        user.backupCodeEnabled = true
+        const c = await client()
+        user.verifyTOTP.mockImplementationOnce(async () => {
+            throw new NeedsCheck('first_factor')
+        })
+        user.createBackupCode.mockRejectedValueOnce(new Error('network down'))
+        const step = confirming(await c.confirmAuthenticator(GOOD_CODE))
+        expect(await step.confirm({ password: GOOD_PASSWORD })).toEqual({ status: 'refused', reason: 'failed' })
+        expect(user.totpEnabled).toBe(true)
+        expect(await step.confirm({ password: 'wrong' })).toEqual({ status: 'refused', reason: 'invalid-code' })
+        expect(user.createBackupCode).toHaveBeenCalledTimes(1)
+        expect(await step.confirm({ password: GOOD_PASSWORD })).toEqual({
+            status: 'done',
+            value: { backupCodes: NEW_CODES },
+        })
         expect(user.verifyTOTP).toHaveBeenCalledTimes(2)
     })
 
