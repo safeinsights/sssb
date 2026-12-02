@@ -11,6 +11,7 @@ import {
     totpStep,
     verifyTotp,
 } from './totp'
+import * as e2e from '../testing/e2e'
 
 const ascii = (text: string) => new TextEncoder().encode(text)
 /** RFC 4226 Appendix D's and RFC 6238 Appendix B's SHA-1 secret: the ASCII string "12345678901234567890". */
@@ -284,5 +285,12 @@ describe('otpauthUri', () => {
         expect(parsed.searchParams.get('issuer')).toBe('A:B&c=d')
         expect(parsed.searchParams.get('secret')).toBe('ABC')
         expect(parsed.searchParams.get('period')).toBe('30')
+    })
+})
+
+describe('@sssb/kit/testing/e2e', () => {
+    it('hands a Playwright spec the same totpCode and period', () => {
+        expect(e2e.totpCode).toBe(totpCode)
+        expect(e2e.TOTP_PERIOD_SECONDS).toBe(TOTP_PERIOD_SECONDS)
     })
 })
