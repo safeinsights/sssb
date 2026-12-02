@@ -9623,7 +9623,8 @@ sign-in) could not tell whether the address was confirmed: `AuthUser` carried `e
   (`users.getUser`), so the field costs nothing there, and a grant for a person who arrived by credential (an inbound
   email, a token) is decided from exactly that read. It is optional in the type, as `name` and `email` are, so a
   stand-in written before it type-checks, and absent reads as `false`. `Membership` (the member list) does not get
-  it: Clerk's organization membership lists a person's `identifier` and no verification status, so carrying it would be
+  it: Clerk's organization membership (`OrganizationMembershipPublicUserData`, `@clerk/backend` 3.33.1) holds a person's
+  `identifier`, names, image and `user_id` and no verification status, so carrying it would be
   one `getUser` per member (an N+1 on a call that already pages), and an invited row is an address with no account at
   all, which no provider has verified. Rejected: the N+1; and a `Membership.emailVerified` that was `false` for invited
   rows and unknown for the rest, which says nothing true. The guide says to decide a grant from the person's session or
@@ -9631,7 +9632,8 @@ sign-in) could not tell whether the address was confirmed: `AuthUser` carried `e
 - **Seeded people are verified by default, and can be seeded unverified.** `SeedPerson.emailVerified?: boolean`, read as
   `true` when left out, so no seed or world changes (`packages/seed`, the starter's seed and the fixture's are
   untouched), and `false` is one line in a seed for an app that wants to exercise the refusing path. The fake's
-  `acceptInvite` makes a verified person: Clerk's ticket sign-up proves the invitee controls the address. Rejected:
+  `acceptInvite` makes a verified person: the invitation was sent to that address, and the fake has no sign-up that
+  could leave it unconfirmed. Rejected:
   `emailVerified` required on `SeedPerson`, which would touch every seed an adopter has for a flag nearly all leave
   true; and a Simulator control to flip it, which is a UI for a seed-time fact.
 - **The static demo changes nothing.** It builds no `AuthUser` (its world signs a `SeedPerson` in directly), so the
@@ -9643,5 +9645,6 @@ sign-in) could not tell whether the address was confirmed: `AuthUser` carried `e
   false, as is an account with no primary address, and a verified secondary address does not lift an unverified
   primary one.
   `adapters/fake/auth.test.ts`: a seeded person is verified, a seed that says `false` is not on the user, the standing
-  and the identity source, and an accepted invitation is. `adapters/configured-auth.test.ts`: a fixed org source and a
-  single tenancy pass the provider's value on, unverified included, to `getCurrentUser` and `getMember`.
+  and the identity source, and an accepted invitation is. `adapters/configured-auth.test.ts`: a fixed org source passes the
+  provider's value on, unverified included, to `getCurrentUser` and `getMember`, and a single tenancy over the
+  provider's organizations to `getCurrentUser`.
