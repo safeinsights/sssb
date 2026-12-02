@@ -9714,3 +9714,85 @@ sign-in) could not tell whether the address was confirmed: `AuthUser` carried `e
   and the identity source, and an accepted invitation is. `adapters/configured-auth.test.ts`: a fixed org source passes the
   provider's value on, unverified included, to `getCurrentUser` and `getMember`, and a single tenancy over the
   provider's organizations to `getCurrentUser`.
+
+## A route's person caller, by the session or a token of the app's own: `requirePersonCaller` (2026-12-02, `feat/person-credential-callers`)
+
+An app whose routes take either a person's session or a personal API token its command-line tool sends in a header had
+no honest way through the authorization scan's actor rule (safeinsights/sssb#364's "WHOSE ACTOR", 0.12.0). The rule
+refuses a helper handed the request, so the app's one caller resolver failed every route, and the 2026-12-01 entry's way
+through ("resolve the caller with the session") does not exist for a token. `abilityActorFromCredential`, which the
+rule's hint names, is judged by what it is handed and failed the same way. What passed was a dodge: a helper that reads
+`headers()` inside itself, out of the scan's sight.
+
+- **A resolver the route calls, not a wrapper the route is.** `requirePersonCaller(request, verifier)`
+  (`@sssb/kit/server-lib/person-caller`) returns `{ actor, tenantId, org, user }`, called inside the app's
+  `withPortErrors` as `auth.requireUser()` is, and the scan takes its result for the caller as it takes
+  `auth.requireUser()`'s. Rejected: `withPersonCredential(handler)`, a kit wrapper handing its function the actor, as
+  `withServiceCaller` does (the shape the request proposed). A kit wrapper cannot reach the app's error mapping
+  (`mapPortErrors` and `InvalidPayloadError` are the app's, in its `respond.ts`), so it would either carry a second copy
+  of it or make every route nest `withPortErrors` inside it; and the cross-site guard check would need a new kind of
+  entry for it, a wrapper that runs the guard on one of its two paths. As a call inside `withPortErrors`, the guard
+  check, the error mapping and the guide's guard rule stay exactly as they are, and converting a session route is one
+  line.
+- **The cross-site guard runs for both callers.** It is `withPortErrors`'s, before the resolver. A session caller needs
+  it; a token caller passes it by sending what a command-line tool sends anyway, no `Sec-Fetch-Site` and a JSON body.
+  Rejected: sparing the token path, which only a wrapper could do (the guard runs before anything knows which caller
+  it is). The cost is that a token caller cannot post a form or a file's bytes to such a route; an upload goes through a
+  storage upload target, as a browser's does.
+- **The verifier is a parameter, not a seam module.** `PersonCredentialVerifier`, `{ header, verify(token) }`, is
+  handed to each call, and the scan requires it to be a name imported from another module (or a namespace import's
+  member), so it is written once, where the app's tokens are, and a verifier written in the route (which could return
+  anyone) fails. Rejected: a seam module (`@sssb/app-config/person-credentials`). A new seam module is a file every app
+  must add, so it could not be optional; an optional export of an existing one has no right home, since `abilities.ts`
+  is imported by the pure core and the static demo, which a verifier's database read would drag in; and one verifier
+  per app would not fit an app with two kinds of token.
+- **Which credential.** The verifier's header present, even empty, decides: a token that does not verify, is bound to an
+  org that is gone (or not in the token's tenant), or whose person is no longer a member there is `AuthRequiredError`, a
+  401, and the session is not read. A request carrying both a token and a session cookie is the token's person (a page
+  of the app's own that sends a token sends its cookie too, so refusing both would refuse it). Without the header, the
+  session. Rejected: falling back to the session on a bad token, which would let a stale tool act as whoever is signed
+  in on the machine.
+- **Only the verifier's own header, `x-` and lowercase.** Never `Authorization`: behind `SssbApp`'s distribution it is
+  CloudFront's signature of the origin request, and a `Bearer` there may be the auth provider's own session token.
+  Unlike `presentedCredential` (the machine callers' reader), there is no `Authorization: Bearer` fallback. An `x-`
+  name is one no browser sends of its own and that a page on another origin cannot set without a preflight. The check
+  is at call time and throws (a 500), as `machineActor`'s kind check does.
+- **A token caller's tenant is the token's, not re-read.** The auth port reads a member's standing by org
+  (`getMember`), and no call reads another account's tenant, so a person whose account moves to another tenant keeps a
+  token bound to an org of the old one while that membership stands; their session, which names the new tenant, would
+  be refused there. Rejected: a new auth-port method to read an account's tenant, a port change every adapter (and an
+  app's own adapter) would have to make for a case the app can close by revoking the person's tokens, which the guide
+  and the adopting reference now say.
+- **The actor is `abilityActorFromCredential`'s.** Standing re-read on every call, never `manageAll`, a session-only
+  subject reached only through `nonSessionAdministration`. The verifier returns ids (`tenantId`, `orgId`) and the kit
+  reads the org's `OrgIdentity` itself, from one row within that tenant (`orgIdentityForId`, added beside
+  `orgIdentityForSlug`), so a verifier cannot pair one org's slug with another's id. It throws (a 500) on a kind of
+  `session` or `inbound-email`, a malformed kind, an empty user or credential id, or ids that are not uuids.
+- **The scan pins it as it pins `authorize`:** the name `requirePersonCaller` imported from that module, under any local
+  name or through a namespace import; an app's function of the same name, a local look-alike, a default import or
+  another export of the module aliased to the name is a helper handed the request, refused as before. A spread among
+  its arguments (which moves which one is the verifier) and a call through `.call`, `.apply` or `.bind` are refused,
+  and so is a verifier that is a property of a named import's object (any module can replace it; a namespace import's
+  member cannot be). A route's only:
+  a page or a Server Action has no request of its own and a browser sends no token header on either. The request it is
+  handed is not judged, since a token it carries is verified wherever it came from. Like `authorize`'s, the pin is by
+  specifier: a tsconfig `paths` entry that sends `@sssb/kit/server-lib/person-caller` to a file of the app's is not
+  seen (ADR-0012: the scan catches a route that lost its gate, not one written to fool it).
+- **A helper that reads `headers()` inside itself stays trusted unseen.** It is the trust the scan gives every imported
+  helper (`auth.requireUser()` reads cookies the same way), and refusing it would refuse every app's session helper.
+  The guide now says not to resolve a token in a helper of your own, and names `requirePersonCaller` as the shape.
+- **Login trades are an app exemption, not this resolver's job.** A route that turns a one-time code a signed-in person
+  approved into a token acts as nobody: `authorize` runs where the code was approved, with the session. The trade names
+  an entry in the app's `authz-exemptions.mjs` with a `calls` gate on the function that redeems the code, as the
+  framework's `auth/accept-invite/route.ts` rests on possession of the invite token. A handler whose exemption's gate
+  holds passes whatever its `authorize` calls are handed, so the actor rule does not flag it. No issue: nothing more
+  needs building.
+- **Kit-owned tokens stay out** (safeinsights/sssb#108). When SSSB issues and stores tokens, its verifier is a
+  `PersonCredentialVerifier` the app imports and hands this same call.
+- **Proofs**, each seen failing first: the scan with its module pin removed passes an app's `requirePersonCaller`
+  handed the request (`route-scan.test.ts`, "refuses a function of the same name that is not SSSB's"); with its verifier
+  check removed it passes a verifier written in the route ("refuses a verifier that is not a name imported"); the
+  resolver falling back to the session on a token that does not verify fails `person-caller.test.ts` ("is
+  AuthRequiredError, never the session"); with the spread check or the `.call` check removed, a call that hands it a
+  verifier written in the route passes ("refuses a spread among its arguments, and a call through .call, .apply or
+  .bind"). The fixture's `dockets/badged/route.ts` is the reference route.

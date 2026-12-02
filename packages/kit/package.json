@@ -155,6 +155,7 @@
         "./server-lib/invite": "./src/server-lib/invite.ts",
         "./server-lib/notify": "./src/server-lib/notify.ts",
         "./server-lib/notify-deps": "./src/server-lib/notify-deps.ts",
+        "./server-lib/person-caller": "./src/server-lib/person-caller.ts",
         "./server-lib/preset-operations": "./src/server-lib/preset-operations.ts",
         "./server-lib/scheduled-tick": "./src/server-lib/scheduled-tick.ts",
         "./server-lib/simulator-api": "./src/server-lib/simulator-api.ts",
