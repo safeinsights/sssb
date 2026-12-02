@@ -7,6 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type {
     SimulatorAgreements,
     SimulatorAudit,
+    SimulatorAuthenticatorCode,
     SimulatorEvents,
     SimulatorFlags,
     SimulatorHooks,
@@ -81,6 +82,12 @@ function post(path: string, body: unknown = {}): Promise<Response> {
 async function getJson<T>(path: string): Promise<T | null> {
     const response = await fetch(`${API}/${path}`)
     return response.ok ? ((await response.json()) as T) : null
+}
+
+/** The People tab's readout: the code a person's authenticator app would show now (`second-factor/code`), or none. */
+async function authenticatorCode(key: string): Promise<string | null> {
+    const body = await getJson<SimulatorAuthenticatorCode>(`second-factor/code?person=${encodeURIComponent(key)}`)
+    return typeof body?.code === 'string' ? body.code : null
 }
 
 /**
@@ -722,6 +729,7 @@ export function SimulatorHost({
                     viewpoint={summary.viewpoint}
                     signedIn={summary.signedIn}
                     onSelect={handleSelect}
+                    authenticatorCode={authenticatorCode}
                     onRefresh={refresh}
                     onExpandedChange={(value) => {
                         setExpanded(value)

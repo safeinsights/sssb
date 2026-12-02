@@ -34,6 +34,7 @@
         "./adapters/fake/jobs": "./src/adapters/fake/jobs.ts",
         "./adapters/fake/llm": "./src/adapters/fake/llm.ts",
         "./adapters/fake/service-auth": "./src/adapters/fake/service-auth.ts",
+        "./adapters/fake/second-factor-client": "./src/adapters/fake/second-factor-client.ts",
         "./adapters/fake/sms": "./src/adapters/fake/sms.ts",
         "./adapters/fake/storage": "./src/adapters/fake/storage.ts",
         "./adapters/fake/webhooks": "./src/adapters/fake/webhooks.ts",

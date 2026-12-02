@@ -1,0 +1,256 @@
+// @vitest-environment node
+import { rmSync } from 'node:fs'
+import path from 'node:path'
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { totpCode } from '../core/totp'
+import { makeTestTmpDir } from '../testing/tmp-dir'
+
+// The simulated identity provider's second-factor routes, through the Simulator's catch-all (./simulator-api.ts), with
+// the same throwaway data directory, mocked cookie jar and run-mode switch as ./simulator-api.test.ts. Every route acts
+// on the session's person: a body naming anyone else changes nothing but the caller's own record.
+const tmp = makeTestTmpDir('app-simulated-second-factor-')
+beforeAll(() => {
+    process.env['APP_DATA_DIR'] = tmp
+})
+afterAll(() => {
+    delete process.env['APP_DATA_DIR']
+})
+
+const mode = vi.hoisted(() => ({ simulated: true }))
+const cookieStore = new Map<string, { value: string }>()
+vi.mock('next/headers', () => ({
+    cookies: async () => ({
+        get: (name: string) => cookieStore.get(name),
+        set: (name: string, value: string) => cookieStore.set(name, { value }),
+        delete: (name: string) => cookieStore.delete(name),
+    }),
+}))
+vi.mock('../adapters/index', async () => ({
+    get isSimulated() {
+        return mode.simulated
+    },
+    auth: (await import('../adapters/fake/auth')).fakeAuth,
+    db: (await import('../adapters/fake/db')).fakeDb,
+    jobs: (await import('../adapters/fake/jobs')).fakeJobs,
+    email: (await import('../adapters/fake/email')).fakeEmail,
+    analytics: (await import('../adapters/fake/analytics')).fakeAnalytics,
+}))
+vi.mock('next-intl/server', () => ({
+    getTranslations: async () => (key: string) => key,
+}))
+
+const ORIGIN = 'http://localhost:3000/api/simulator'
+
+async function call(route: string, json?: unknown): Promise<Response> {
+    const { simulatorApi } = await import('./simulator-api')
+    const request = new Request(`${ORIGIN}/${route}`, {
+        ...(json === undefined
+            ? {}
+            : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(json) }),
+    })
+    const segments = route.split('?')[0]!.split('/')
+    return simulatorApi(request, { params: Promise.resolve({ path: segments }) })
+}
+
+async function signInAs(personId: string): Promise<void> {
+    cookieStore.clear()
+    const { signInAsWorldControl } = await import('../adapters/fake/world-sign-in')
+    await signInAsWorldControl(personId)
+}
+
+/** Sets the signed-in person up through the routes, and answers their secret and backup codes. */
+async function enrolThroughRoutes(): Promise<{ secret: string; backupCodes: string[] }> {
+    const started = (await (await call('second-factor/start', {})).json()) as { value: { secret: string } }
+    const confirmed = await call('second-factor/confirm', { code: totpCode(started.value.secret, Date.now()) })
+    expect(confirmed.status).toBe(200)
+    const body = (await confirmed.json()) as { value: { backupCodes: string[] } }
+    return { secret: started.value.secret, backupCodes: body.value.backupCodes }
+}
+
+async function emailOf(personId: string): Promise<string> {
+    const { listAllPeople } = await import('../adapters/fake/auth')
+    return listAllPeople().find((person) => person.id === personId)!.email
+}
+
+async function stateOf(personId: string) {
+    const { secondFactorStateFor } = await import('../adapters/fake/second-factor-store')
+    return secondFactorStateFor(personId)
+}
+
+const NAMES_SOMEONE_ELSE = { personId: 'fixture-hand', userId: 'fixture-hand', email: 'hand@example.test' }
+
+beforeAll(async () => {
+    await import('./simulator-api')
+}, 120_000)
+
+beforeEach(async () => {
+    mode.simulated = true
+    cookieStore.clear()
+    const { dataDir } = await import('../adapters/fake/data-dir')
+    rmSync(path.join(dataDir('auth'), 'second-factor.json'), { force: true })
+})
+
+const ROUTES: [string, unknown][] = [
+    ['second-factor/state', undefined],
+    ['second-factor/start', {}],
+    ['second-factor/confirm', { code: '123456' }],
+    ['second-factor/remove', {}],
+    ['second-factor/backup-codes', {}],
+]
+
+describe('the gate', () => {
+    test.each(ROUTES)('%s is 404 when the world is not simulated', async (route, json) => {
+        await signInAs('fixture-lead')
+        mode.simulated = false
+        expect((await call(route, json)).status).toBe(404)
+    })
+
+    test.each(ROUTES)('%s is 401 signed out', async (route, json) => {
+        expect((await call(route, json)).status).toBe(401)
+    })
+})
+
+describe('setting up', () => {
+    test('start, confirm and state act on the session person, and the codes come back once', async () => {
+        await signInAs('fixture-lead')
+        expect(await (await call('second-factor/state')).json()).toEqual({ factors: [], backupCodes: false })
+        const started = await call('second-factor/start', {})
+        expect(started.status).toBe(200)
+        const key = (await started.json()) as { status: string; value: { secret: string; uri: string } }
+        expect(key.status).toBe('done')
+        expect(key.value.uri).toContain(encodeURIComponent(await emailOf('fixture-lead')))
+        const { backupCodes } = await (async () => {
+            const confirmed = await call('second-factor/confirm', { code: totpCode(key.value.secret, Date.now()) })
+            return ((await confirmed.json()) as { value: { backupCodes: string[] } }).value
+        })()
+        expect(backupCodes).toHaveLength(10)
+        expect(await (await call('second-factor/state')).json()).toEqual({
+            factors: ['authenticator'],
+            backupCodes: true,
+        })
+    })
+
+    test('a wrong code is refused with 422, and a body that is not a code with 400', async () => {
+        await signInAs('fixture-lead')
+        await call('second-factor/start', {})
+        const wrong = await call('second-factor/confirm', { code: '000000' })
+        expect(wrong.status).toBe(422)
+        expect(await wrong.json()).toEqual({ status: 'refused', reason: 'invalid-code' })
+        expect((await call('second-factor/confirm', { code: 7 })).status).toBe(400)
+        expect((await call('second-factor/confirm', { code: 'x'.repeat(65) })).status).toBe(400)
+    })
+
+    test('a body naming another person sets up the caller alone', async () => {
+        await signInAs('fixture-lead')
+        const started = (await (await call('second-factor/start', NAMES_SOMEONE_ELSE)).json()) as {
+            value: { secret: string; uri: string }
+        }
+        expect(started.value.uri).toContain(encodeURIComponent(await emailOf('fixture-lead')))
+        expect(started.value.uri).not.toContain(encodeURIComponent(await emailOf('fixture-hand')))
+        const confirmed = await call('second-factor/confirm', {
+            ...NAMES_SOMEONE_ELSE,
+            code: totpCode(started.value.secret, Date.now()),
+        })
+        expect(confirmed.status).toBe(200)
+        expect((await stateOf('fixture-lead')).factors).toEqual(['authenticator'])
+        expect((await stateOf('fixture-hand')).factors).toEqual([])
+    })
+
+    test('state answers the caller, whatever the query names', async () => {
+        await signInAs('fixture-lead')
+        await enrolThroughRoutes()
+        await signInAs('fixture-hand')
+        const answer = await call('second-factor/state?personId=fixture-lead&person=person:fixture-lead')
+        expect(await answer.json()).toEqual({ factors: [], backupCodes: false })
+    })
+})
+
+describe('removing and renewing', () => {
+    test('remove asks for a code first, and with one removes the caller only, whatever the body names', async () => {
+        await signInAs('fixture-hand')
+        await enrolThroughRoutes()
+        await signInAs('fixture-lead')
+        const { backupCodes } = await enrolThroughRoutes()
+
+        const first = await call('second-factor/remove', NAMES_SOMEONE_ELSE)
+        expect(first.status).toBe(200)
+        expect(await first.json()).toEqual({ status: 'confirm', needs: ['code'] })
+        expect((await stateOf('fixture-lead')).factors).toEqual(['authenticator'])
+
+        const done = await call('second-factor/remove', { ...NAMES_SOMEONE_ELSE, proof: { code: backupCodes[0] } })
+        expect(await done.json()).toEqual({ status: 'done' })
+        expect((await stateOf('fixture-lead')).factors).toEqual([])
+        expect((await stateOf('fixture-hand')).factors).toEqual(['authenticator'])
+    })
+
+    test('a wrong proof is refused and changes nothing; a proof of the wrong shape is 400', async () => {
+        await signInAs('fixture-lead')
+        await enrolThroughRoutes()
+        const wrong = await call('second-factor/remove', { proof: { code: '000000' } })
+        expect(wrong.status).toBe(422)
+        expect(await wrong.json()).toEqual({ status: 'refused', reason: 'invalid-code' })
+        expect((await call('second-factor/remove', { proof: 'abc' })).status).toBe(400)
+        expect((await call('second-factor/remove', { proof: { code: '123456', kind: 'sms' } })).status).toBe(400)
+        expect((await stateOf('fixture-lead')).factors).toEqual(['authenticator'])
+    })
+
+    test('backup codes: a code first, then a new set for the caller only', async () => {
+        await signInAs('fixture-hand')
+        const hand = await enrolThroughRoutes()
+        await signInAs('fixture-lead')
+        const { backupCodes } = await enrolThroughRoutes()
+
+        expect(await (await call('second-factor/backup-codes', NAMES_SOMEONE_ELSE)).json()).toEqual({
+            status: 'confirm',
+            needs: ['code'],
+        })
+        const renewed = await call('second-factor/backup-codes', {
+            ...NAMES_SOMEONE_ELSE,
+            proof: { code: backupCodes[0], kind: 'backup' },
+        })
+        const body = (await renewed.json()) as { status: string; value: { backupCodes: string[] } }
+        expect(body.status).toBe('done')
+        expect(body.value.backupCodes).toHaveLength(10)
+
+        // The other person's codes are as they were: one still signs them in.
+        const { checkProof } = await import('../adapters/fake/second-factor-store')
+        expect(await checkProof('fixture-hand', { code: hand.backupCodes[0]! })).toEqual({ ok: true })
+    })
+
+    test('a person with nothing set up is refused at once, never asked for a code', async () => {
+        await signInAs('fixture-lead')
+        for (const route of ['second-factor/remove', 'second-factor/backup-codes']) {
+            const answer = await call(route, {})
+            expect(answer.status).toBe(409)
+            expect(await answer.json()).toEqual({ status: 'refused', reason: 'failed' })
+        }
+    })
+})
+
+describe('the People tab readout (the world control)', () => {
+    test('says who has an authenticator, and the code it shows now, which signs them in', async () => {
+        await signInAs('fixture-lead')
+        await enrolThroughRoutes()
+        const summary = (await (await call('summary')).json()) as {
+            people: { key: string; authenticator?: boolean }[]
+        }
+        expect(summary.people.find((person) => person.key === 'person:fixture-lead')?.authenticator).toBe(true)
+        expect(summary.people.find((person) => person.key === 'person:fixture-hand')?.authenticator).toBe(false)
+
+        const code = (await (await call('second-factor/code?person=person:fixture-lead')).json()) as {
+            code: string | null
+        }
+        expect(code.code).toMatch(/^\d{6}$/)
+        const { checkProof } = await import('../adapters/fake/second-factor-store')
+        expect(await checkProof('fixture-lead', { code: code.code! })).toEqual({ ok: true })
+
+        expect(await (await call('second-factor/code?person=person:fixture-hand')).json()).toEqual({ code: null })
+        expect((await call('second-factor/code?person=person:nobody')).status).toBe(400)
+        expect((await call('second-factor/code?person=invited:x')).status).toBe(400)
+    })
+
+    test('is 404 when the world is not simulated', async () => {
+        mode.simulated = false
+        expect((await call('second-factor/code?person=person:fixture-lead')).status).toBe(404)
+    })
+})

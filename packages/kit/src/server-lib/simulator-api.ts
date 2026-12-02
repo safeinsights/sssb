@@ -4,10 +4,11 @@ import { auth, db, isSimulated, jobs } from '../adapters/index'
 import { bumpWorldAgreement, listWorldAgreements } from '../adapters/fake/agreements'
 import { KNOWN_FLAGS, listCapturedEvents, readFlags, setFlag } from '../adapters/fake/analytics'
 import { listWorldAuditEvents } from '../adapters/fake/audit'
-import { devSignIn, findInvite, listAllPeople, readInvites } from '../adapters/fake/auth'
+import { findInvite, listAllPeople, readInvites } from '../adapters/fake/auth'
 import { advanceClockMs, readClockOffsetMs, resetClock, worldNow } from '../adapters/fake/clock'
 import { type CaughtEmail, clearCaughtEmails, listCaughtEmails } from '../adapters/fake/email'
 import { JOBS_HELD_FLAG, listWorldJobs, runPendingJobs } from '../adapters/fake/jobs'
+import { currentAuthenticatorCode, secondFactorStateFor } from '../adapters/fake/second-factor-store'
 import { listCaughtSms } from '../adapters/fake/sms'
 import {
     type PersonKey,
@@ -24,6 +25,7 @@ import {
     saveSnapshot,
 } from '../adapters/fake/simulator-admin'
 import { listCaughtWebhooks, readFailingEndpoints, setEndpointFailing } from '../adapters/fake/webhooks'
+import { signInAsWorldControl } from '../adapters/fake/world-sign-in'
 import type { ScrubResult } from '../components/simulator/errors-app'
 import type { AnalyticsEvent, AuditEntry } from '../components/simulator/events-app'
 import type { HookDeliveryRow, HookEndpointRow } from '../components/simulator/hooks-app'
@@ -50,18 +52,21 @@ import { scrubEvent } from '../observability/scrub'
 import { AuthRequiredError, ForbiddenError, NotFoundError } from '../ports/errors'
 import { refuseCrossSite } from './cross-site'
 import { applyDemoPreset } from './demo-presets'
+import { SECOND_FACTOR_ROUTES } from './simulated-second-factor'
 import { dispatchWebhook } from './webhook-dispatch'
 
 /**
  * The Simulator panel's server side, as one handler an app mounts at `src/app/api/simulator/[...path]/route.ts`
  * (`@sssb/kit/components/simulator/simulator-host` is the client that calls it). It serves the tabs a new app uses
- * first: People (`summary`, `viewpoint`), Mail (`mail`, `mail/clear`, `mail/seen`) and Jobs with the world clock
+ * first: People (`summary`, `viewpoint`, and `second-factor/code`, a person's current authenticator code), Mail (`mail`, `mail/clear`, `mail/seen`) and Jobs with the world clock
  * (`jobs`, `jobs/run-pending`, `schedules`, `clock`, `schedules/run-due`); and Snapshots, the world's knobs: a reset
  * (`reset`), named snapshots (`snapshots`, `snapshots/restore`, `snapshots/delete`), the feature flags (`flags`), the
  * access-gate agreements (`agreements`, `agreements/bump`) and the app's demo presets (`presets`), which with a reset
  * and a restore are also how a tour starts its world; and the subsystems' tabs, which watch what the world did:
  * Events (`events`, with `audit` beneath it), Messages (`messages`), inbound mail beside the Mail tab (`inbound`,
- * `inbound/compose`), Hooks (`webhooks`, `webhooks/fail`, `webhooks/run-due`) and Errors (`error-scenario`). Any other
+ * `inbound/compose`), Hooks (`webhooks`, `webhooks/fail`, `webhooks/run-due`) and Errors (`error-scenario`); and the
+ * simulated identity provider's second factor for the signed-in person (`second-factor/*`,
+ * ./simulated-second-factor.ts), which is no tab: the security screen's simulated client calls it. Any other
  * path answers 404, so an app that
  * keeps route files of its own under `api/simulator/` still owns them: Next routes a static segment before a
  * catch-all.
@@ -202,6 +207,9 @@ const ROUTES: Readonly<Record<string, Readonly<{ GET?: Handler; POST?: Handler }
     'webhooks/fail': { POST: webhookFail },
     'webhooks/run-due': { POST: webhookRunDue },
     'error-scenario': { GET: errorScenario },
+    'second-factor/code': { GET: authenticatorCode },
+    // The signed-in person's own second factor, which the simulated client calls (./simulated-second-factor.ts).
+    ...SECOND_FACTOR_ROUTES,
 }
 
 /** The one handler behind `src/app/api/simulator/[...path]/route.ts`: GET and POST both call it. */
@@ -263,6 +271,7 @@ async function summary(): Promise<Response> {
             status: 'active',
             hasAccount: true,
             unreadMail: unreadFor(key, person.email),
+            authenticator: secondFactorStateFor(person.id).factors.includes('authenticator'),
         }
     })
     const invited: Person[] = readInvites().map((invite) => {
@@ -305,11 +314,32 @@ async function viewpoint(request: Request): Promise<Response> {
 
     const personId = person.slice('person:'.length)
     if (!listAllPeople().some((candidate) => candidate.id === personId)) return badRequest('unknown person')
-    // devSignIn restores the person's remembered tenant and writes the viewpoint cookie.
-    await devSignIn(personId)
+    // The world's own control, not a sign-in: no second factor is asked (../adapters/fake/world-sign-in.ts). It
+    // restores the person's remembered tenant and writes the viewpoint cookie.
+    await signInAsWorldControl(personId)
     // `lastPath` is recorded from a page-view beacon's body, so it is caller data, and the client navigates to it.
     const lastPath = sameOriginPath(readSimulatorState().people[person as PersonKey]?.lastPath)
     return Response.json({ redirectTo: lastPath ?? `/${locale}/dashboard` })
+}
+
+/** GET `second-factor/code`: what `authenticatorCode` answers. */
+export interface SimulatorAuthenticatorCode {
+    code: string | null
+}
+
+/**
+ * GET `second-factor/code?person=person:<id>`: the code that person's authenticator app would show now, which the fake
+ * takes (`currentAuthenticatorCode`), for the People tab's readout; `null` when they have none. It takes a person from
+ * the query, unlike the self-only `second-factor/*` routes: THE SIMULATED WORLD'S OWN CONTROL, as `viewpoint` ("become
+ * this person") is, which already signs the operator in as anyone with no code at all.
+ */
+async function authenticatorCode(request: Request): Promise<Response> {
+    const person = new URL(request.url).searchParams.get('person')
+    if (!person?.startsWith('person:')) return badRequest('unsupported person key')
+    const personId = person.slice('person:'.length)
+    if (!listAllPeople().some((candidate) => candidate.id === personId)) return badRequest('unknown person')
+    const body: SimulatorAuthenticatorCode = { code: currentAuthenticatorCode(personId) }
+    return Response.json(body)
 }
 
 function toMailItems(emails: CaughtEmail[]): MailItem[] {
