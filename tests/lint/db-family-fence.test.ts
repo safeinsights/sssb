@@ -53,6 +53,8 @@ const MIGRATIONS = [
     '0020_job_runner_ref',
     '0021_schedule_failures',
     '0023_personal_data',
+    '0024_erase_held_notices',
+    '0025_erasure_account_outcome',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */

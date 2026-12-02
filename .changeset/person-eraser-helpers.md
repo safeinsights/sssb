@@ -37,8 +37,8 @@ export async function up(db: Kysely<any>) {
 and in `src/app-config/db/rls-proofs.ts`,
 `await provePersonEraser(context, ledgerEntriesEraser, { row: ({ orgId }) => ({ org_id: orgId, memo: 'a memo' }) })`
 with `provePersonEraser` from `@sssb/kit/db/person-eraser-proofs`. The eraser runs only for a running erase request
-that names the person and its replacements (the proof opens one for itself); nothing runs it until the request service
-arrives in a later release. Give the table the tenant policy `FOR ALL` with no `TO`, as the generated app's first
+that names the person and its replacements (the proof opens one for itself); the personal-data service runs it during
+an erasure. Give the table the tenant policy `FOR ALL` with no `TO`, as the generated app's first
 table has: a policy the migrating role falls outside of leaves the eraser matching nothing, which
 `provePersonEraser` reports in the contract tests' non-superuser owner pass.
 

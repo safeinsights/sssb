@@ -24,6 +24,8 @@ import type { DemoAcceptance, DemoAgreement, DemoInvite, DemoJob, DemoNotificati
  * state. The service itself cannot be bundled (it reaches the database and the adapter registry), so what is here is a
  * twin, not a port, and it differs where the demo has no server:
  *
+ * - IT BEHAVES LIKE `accountErasure: 'delete'`: the person's account goes with their data, whatever the app's own
+ *   setting (`keep`, which keeps the account and removes it from its orgs, is not modelled).
  * - NO BACKGROUND DRAIN. A `held` erasure whose `holdUntil` the WORLD clock passes runs when the clock is advanced
  *   (or "Run due" is pressed), as the schedules and retries do; there is no `running` or `settling` state, the 15
  *   minute settle pass, the app's `precheck` or `erase` hooks, or erasure log. The run is one step, in memory.
@@ -533,11 +535,18 @@ function replaceNaming(erased: DemoErasedPerson, value: unknown, replacement: st
     return value
 }
 
+/** The `requestId` a hold notice's payload carries, if it has one. */
+function heldRequestId(payload: unknown): unknown {
+    return typeof payload === 'object' && payload !== null ? (payload as { requestId?: unknown }).requestId : undefined
+}
+
 /**
  * What an erasure does to each table the world holds, as functions of the rows (the twin of `sssb_erase_person`, plus the
  * app's inventory through the composition root). Each is idempotent, so a second erasure of the same person changes
  * nothing:
- * - their notifications and preferences are deleted; other people's notifications naming them keep the unlinked token;
+ * - their notifications and preferences are deleted, and so are the hold notices (`personal-data.erasure-held`) of the
+ *   request that is running, in anyone's inbox; other notifications naming them keep the unlinked token (a notice of
+ *   another request included);
  * - their agreement acceptances are KEPT, as evidence, under the pseudonym;
  * - audit rows naming them are kept, with the pseudonym;
  * - jobs they started, and mail they sent in, keep the unlinked token (mail they sent loses its subject);
@@ -547,9 +556,10 @@ function replaceNaming(erased: DemoErasedPerson, value: unknown, replacement: st
 export function erasureOf(erased: DemoErasedPerson) {
     const { personId, pseudonym, unlinked } = erased
     return {
-        notifications: (rows: DemoNotification[]): DemoNotification[] =>
+        notifications: (rows: DemoNotification[], running: string): DemoNotification[] =>
             rows
                 .filter((row) => row.recipientPersonId !== personId)
+                .filter((row) => !(row.kind === VERB.held && heldRequestId(row.payload) === running))
                 .map((row) => ({
                     ...row,
                     payload: replaceNaming(erased, row.payload, unlinked) as DemoNotification['payload'],

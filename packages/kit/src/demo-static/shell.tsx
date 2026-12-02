@@ -325,11 +325,13 @@ export function DemoShell({
                                         .map((n) => ({ readAt: n.readAt })),
                                 )}
                                 onOpen={world.markNotificationsRead}
-                                hrefFor={(item) =>
-                                    item.kind === 'personal-data.erasure-held'
-                                        ? `#/personal-data/held/${(item.payload as { requestId: string }).requestId}`
-                                        : null
-                                }
+                                hrefFor={(item) => {
+                                    if (item.kind === 'personal-data.erasure-held') {
+                                        return `#/personal-data/held/${(item.payload as { requestId: string }).requestId}`
+                                    }
+                                    // A copy that is ready is downloaded from the profile, as the app's own bell links it.
+                                    return item.kind === 'personal-data.export-ready' ? '#/profile' : null
+                                }}
                             />
                         }
                         nav={

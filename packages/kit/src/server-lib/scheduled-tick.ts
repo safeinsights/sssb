@@ -5,6 +5,7 @@ import {
     DEFAULT_DRAIN_MAX_ITEMS,
     DELIVERIES_WINDOW_MS,
     ERASURE_REPLAY_WINDOW_MS,
+    PERSONAL_DATA_ERASE_DEADLINE_MS,
     PERSONAL_DATA_EXPORT_DEADLINE_MS,
     PERSONAL_DATA_EXPORTS_WINDOW_MS,
     PERSONAL_DATA_WINDOW_MS,
@@ -154,7 +155,8 @@ export async function runScheduledTick(
     } = {},
 ): Promise<ScheduledTickResult> {
     // The wall clock at the start, which the server's time limit counts from whatever `clock` a test passes: an export's
-    // run may be making its copy until `PERSONAL_DATA_EXPORT_DEADLINE_MS` after it.
+    // run may be making its copy until `PERSONAL_DATA_EXPORT_DEADLINE_MS` after it, and an erasure's run starts no step
+    // after `PERSONAL_DATA_ERASE_DEADLINE_MS`.
     const wallStart = Date.now()
     const clock = options.clock ?? Date.now
     const startedAt = clock()
@@ -236,7 +238,7 @@ export async function runScheduledTick(
     const personal = await runPersonalDataTick(
         db,
         now,
-        tickPersonalDataDeps(wallStart + PERSONAL_DATA_EXPORT_DEADLINE_MS),
+        tickPersonalDataDeps(wallStart + PERSONAL_DATA_EXPORT_DEADLINE_MS, wallStart + PERSONAL_DATA_ERASE_DEADLINE_MS),
         {
             erasures: drainBudget(budget.maxPersonalData, budget.personalDataWindowMs),
             replay: drainBudget(budget.maxErasureReplay, budget.erasureReplayWindowMs),
@@ -273,13 +275,13 @@ export async function notifyRetryEnd(input: { tenantId: string; jobId: string })
 
 /**
  * What a run of the tick's personal-data work needs, from the registry (safeinsights/sssb#101): the scheduled tick
- * passes its export deadline, and the Simulator's clock and run-due controls none, as they run under no server limit.
- * The fan-out's dependencies are built only when a notice is to go out. An export's size bound and the origin its email
- * links on are the server's (`PUBLIC_ORIGIN`: the tick has no request to read one from). The registry's ports are read
- * when a run (or the replay) first needs them, never before: an app's route test that mocks the registry with only the
- * database and the jobs port still runs a tick with nothing personal due.
+ * passes its export and erasure deadlines, and the Simulator's clock and run-due controls none, as they run under no
+ * server limit. The fan-out's dependencies are built only when a notice is to go out. An export's size bound and the
+ * origin its email links on are the server's (`PUBLIC_ORIGIN`: the tick has no request to read one from). The
+ * registry's ports are read when a run (or the replay) first needs them, never before: an app's route test that mocks
+ * the registry with only the database and the jobs port still runs a tick with nothing personal due.
  */
-export function tickPersonalDataDeps(exportDeadline?: number): PersonalDataRunDeps {
+export function tickPersonalDataDeps(exportDeadline?: number, eraseDeadline?: number): PersonalDataRunDeps {
     return {
         get auth() {
             return auth
@@ -293,6 +295,7 @@ export function tickPersonalDataDeps(exportDeadline?: number): PersonalDataRunDe
             return personalDataExportMaxBytes
         },
         ...(exportDeadline !== undefined && { exportDeadline }),
+        ...(eraseDeadline !== undefined && { eraseDeadline }),
         publicOrigin: () => publicOrigin(),
     }
 }

@@ -1,5 +1,6 @@
 ---
 '@sssb/create': patch
+'@sssb/tools': patch
 ---
 
 ### The starter labels the sections of a person's copy

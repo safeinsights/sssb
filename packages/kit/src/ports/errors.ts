@@ -112,3 +112,18 @@ export class CutoverPendingError extends Error {
         this.name = 'CutoverPendingError'
     }
 }
+
+/**
+ * Thrown by the auth port's `findAccount` when two accounts of the tenant hold the address it was asked for and the port
+ * will not choose between them: the caller finds the person by id instead. A route answers it 409 (`ambiguous`). The
+ * runs treat it as any failed lookup: the replay tries the entry's next address, and leaves the entry stale when none
+ * names the account (../server-lib/personal-data-replay.ts, `loggedHolder`); an erasure's run fails and is retried,
+ * but for an address a log entry kept, which it erases rows by and revokes nothing for (`runAddresses` in
+ * ../server-lib/personal-data.ts). It says nothing of the accounts, so no address or id leaks.
+ */
+export class AmbiguousAccountError extends Error {
+    constructor(message = 'more than one account in this tenant holds that address; find the account by its id') {
+        super(message)
+        this.name = 'AmbiguousAccountError'
+    }
+}

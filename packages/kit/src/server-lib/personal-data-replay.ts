@@ -1,4 +1,5 @@
 import { personalData } from '@sssb/app-config/personal-data'
+import type { Transaction } from 'kysely'
 import type { AnyAppPersonalData } from '../core/personal-data'
 import {
     beforeDeadline,
@@ -15,11 +16,13 @@ import {
     newErasureToken,
     openPersonalDataRequest,
     reviveCancelledErasure,
+    type PersonalDataRequest,
     type PersonalDataRequestState,
     transitionPersonalDataRequest,
 } from '../db/personal-data'
 import {
     allTenantIds,
+    CandidateScanStoppedError,
     FRAMEWORK_PERSON_COLUMNS,
     inventoryPersonColumns,
     LOGGED_REQUESTS_CHUNK,
@@ -27,6 +30,7 @@ import {
     personCandidates,
 } from '../db/personal-data-replay'
 import { tenantSlugForId } from '../db/personal-data-lookups'
+import type { DB } from '../db/schema'
 import type { AuthPort } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import {
@@ -65,9 +69,11 @@ import { ERASURE_REPLAY_ACTOR, type ErasureLogVerdicts, recordReplayEvent } from
  *
  * - The request is there, before its run (the backup caught it during its hold, say): it must name the entry's person
  *   (its subject's id, or one of its addresses, hashes to one the entry holds), and is moved to `running` at once, due
- *   now, with the addresses the entry matched among the tenant's values added to its own and a `-replayed` event. The
- *   person already had their hold and was erased once, so it is neither held again nor prechecked, and nobody can
- *   cancel it. A cancelled one whose person has opened another erasure since is left, and that one is run instead.
+ *   now, with the addresses the entry matched among the tenant's values added to its own and a `-replayed` event, the
+ *   move and the event in one transaction (where the event cannot be written, the request stays where it was, and a
+ *   later tick resumes it). The person already had their hold and was erased once, so it is neither held again nor
+ *   prechecked, and nobody can cancel it. A cancelled one whose person has opened another erasure since is left, and
+ *   that one is run instead.
  * - It is there, cancelled, with its subject nulled by another erasure of the person since: whatever the tenant still
  *   holds that the entry names (an address the person no longer has, say) is erased under it again (revived, with a
  *   `-replayed` event); with nothing left, it is closed `done`.
@@ -81,17 +87,23 @@ import { ERASURE_REPLAY_ACTOR, type ErasureLogVerdicts, recordReplayEvent } from
  * - Only addresses matched, not the id: the provider is asked whose account holds each address now, and that account's
  *   id is taken only when it hashes to the id the entry logged (an account the provider kept, `accountErasure: 'keep'`).
  *   Otherwise the request names a stand-in id (`replay-<uuid>`) that no row holds, and only the rows naming the
- *   addresses are erased: an address someone else holds now is never theirs to lose, and the run drops it, as every run
- *   drops an address another account holds. A lookup that fails, with no address resolved, fails the entry (retried).
+ *   addresses are erased. A lookup that fails, with no address resolved, fails the entry (retried).
  * - Nothing matched (the backup is from before the person had any rows): the request is reopened and closed `done` at
  *   once, with a `-requested` event that says `matched: false`.
  *
  * THE RUN OF A REPLAY leaves the provider alone (no team removal, no invitation revoked, no account deleted, none of the
  * account's present addresses taken): the provider was not restored, so its half was done when the person was first
- * erased, and whatever the provider holds now (a membership the person took up again) is not the erased one's. The run
- * knows a replay by `requested_by`, by a `-replayed` event naming the request itself, or, on a first pass the drain
- * reaches before the replay, by a signed entry already stored for it (it then records the `-replayed` event itself,
- * `found: 'log'`).
+ * erased, and whatever the provider holds now (a membership the person took up again) is not the erased one's. Its first
+ * pass keeps every address the entry holds the hash of, even one another account holds now (an account deleted under
+ * `accountErasure: 'delete'`, its address registered since by someone else): in a restored database every row naming it
+ * predates the erasure, so it is the erased person's (safeinsights/sssb#101, A-2). Rows written since the restore by
+ * the address's new holder, before that first pass, are erased with them; its settle pass asks the provider again, as
+ * any does. The first pass of another open erasure of the person that the replay converged on keeps them alike. The run
+ * knows a replay by `requested_by`, or by a `-replayed` event naming the request itself. A request the backup held
+ * from before its first pass, which the drain reaches before the replay has resumed it, the run knows by a signed entry
+ * already stored for it, and does not run: it leaves it, untouched and due, for this replay to resume (`erase.replay`).
+ * The first pass of another open erasure revokes no invitation to an address the entry alone kept: it may be the
+ * address's new holder's.
  *
  * WHAT IT NEVER DOES. It acts only on an entry this deployment's key wrote for its own tenant and request, only on values
  * whose keyed hashes the entry holds, and only in the entry's tenant: the hashes are scoped to the tenant, and every read
@@ -101,11 +113,13 @@ import { ERASURE_REPLAY_ACTOR, type ErasureLogVerdicts, recordReplayEvent } from
  * query per `LOGGED_REQUESTS_CHUNK` ids for which are current), its stale entries are queued (shuffled, then bounded),
  * and they run one tenant's in turn until `maxItems` or the deadline. A tenant whose listing fails counts as `failed` and
  * is listed again next tick. A tenant's values are read (in pages, `CANDIDATES_PAGE`) and hashed at most once per
- * replay (the tick's, or an export run's of its tenant), when it has a stale entry. The listing grows with every
- * erasure ever logged, restore or not. The deadline is checked between tenants and between entries, and within a
- * tenant's listing after the store's list call and before each query for which entries are current: past it, that
- * tenant's listing stops, nothing of it is replayed, and it is not clean (a store's own list call, and one tenant's
- * read of its values, are not cut short).
+ * replay (the tick's, or an export run's of its tenant), when it has a stale entry, each (table, column) once for the
+ * ids and the addresses it may hold. The listing grows with every erasure ever logged, restore or not. The deadline is
+ * checked between tenants and between entries, within a tenant's listing after the store's list call and before each
+ * query for which entries are current, and within the read of a tenant's values before each page: past it, that
+ * tenant's listing or read stops, nothing more of it is replayed (an entry whose values were being read is left stale,
+ * never taken for "nothing matched", and counts as `deferred`), and it is not clean. No query, and no store's list
+ * call, is cut short (safeinsights/sssb#101, C-H2).
  *
  * THE TICK'S VERDICTS. Given the tick's verdicts (`ErasureLogVerdicts`, ./personal-data.ts), the replay records each
  * tenant it found clean (listed, every stale entry replayed) and each where a listing or an entry failed, so the tick's
@@ -241,11 +255,13 @@ async function replayTenants(
     const cut = new Set<string>()
     const replayed = (tenantId: string) => left.set(tenantId, (left.get(tenantId) ?? 0) - 1)
     const perTenant = listingLimit(limit)
+    // Entries left stale because the read of their tenant's values stopped at the deadline.
+    let stopped = 0
     const hashed = new Map<string, Promise<HashedCandidates>>()
-    const candidatesOf = (tenantId: string): Promise<HashedCandidates> => {
+    const candidatesOf = (tenantId: string, key: string): Promise<HashedCandidates> => {
         let found = hashed.get(tenantId)
         if (!found) {
-            found = hashCandidates(db, tenantId, deps)
+            found = hashCandidates(db, tenantId, deps, key, () => !beforeDeadline(limit))
             hashed.set(tenantId, found)
         }
         return found
@@ -294,6 +310,13 @@ async function replayTenants(
                     )
                 } else counts.skipped += 1
             } catch (error) {
+                if (error instanceof CandidateScanStoppedError) {
+                    // The deadline, not a failure: the entry stays stale, the tenant is not clean, and a later replay
+                    // reads its values again.
+                    stopped += 1
+                    cut.add(tenantId)
+                    return
+                }
                 counts.failed += 1
                 failedIn.add(tenantId)
                 // The ids only: never a value of the entry, nor the error's message, which may quote one.
@@ -303,10 +326,13 @@ async function replayTenants(
             }
         },
     )
-    // A listing the deadline stopped is the deadline stopping the replay, whatever else was left.
+    // A listing or a read the deadline stopped is the deadline stopping the replay, whatever else was left.
     return {
         counts,
-        drained: cut.size > 0 && drained.stoppedBy === null ? { ...drained, stoppedBy: 'time' } : drained,
+        drained: {
+            deferred: drained.deferred + stopped,
+            stoppedBy: cut.size > 0 && drained.stoppedBy === null ? 'time' : drained.stoppedBy,
+        },
         left,
         failedIn,
         cut,
@@ -342,14 +368,25 @@ async function staleEntriesWithin(
     return ids.filter((id) => !current.has(id)).sort()
 }
 
-/** Every value of the tenant that could name a person, keyed by its hash under the log's key. */
-async function hashCandidates(db: DbPort, tenantId: string, deps: ErasureReplayDeps): Promise<HashedCandidates> {
+/**
+ * Every value of the tenant that could name a person, keyed by its hash under the log's `key` (the entry's caller has
+ * read it). Throws `CandidateScanStoppedError` once `stop` says so before a read.
+ */
+async function hashCandidates(
+    db: DbPort,
+    tenantId: string,
+    deps: ErasureReplayDeps,
+    key: string,
+    stop?: () => boolean,
+): Promise<HashedCandidates> {
     const inventory = deps.inventory ?? personalData
-    const key = await deps.erasureLog.key()
-    const found = await personCandidates(db, tenantId, [
-        ...FRAMEWORK_PERSON_COLUMNS,
-        ...inventoryPersonColumns(inventory),
-    ])
+    const found = await personCandidates(
+        db,
+        tenantId,
+        [...FRAMEWORK_PERSON_COLUMNS, ...inventoryPersonColumns(inventory)],
+        undefined,
+        stop,
+    )
     return {
         ids: new Map([...found.ids].map((id) => [hashErasedId(key, tenantId, id), id])),
         emails: new Map([...found.emails].map((email) => [hashErasedAddress(key, tenantId, email), email])),
@@ -368,7 +405,8 @@ async function replayEntry(
     requestId: string,
     deps: ErasureReplayDeps,
     now: Date,
-    candidatesOf: (tenantId: string) => Promise<HashedCandidates> = (id) => hashCandidates(db, id, deps),
+    candidatesOf: (tenantId: string, key: string) => Promise<HashedCandidates> = (id, key) =>
+        hashCandidates(db, id, deps, key),
 ): Promise<ErasureReplayOutcome> {
     const entry = await readErasureLogEntry(deps.erasureLog.storage, erasureLogObjectKey(tenantId, requestId))
     if (!entry) return 'unreadable'
@@ -380,7 +418,7 @@ async function replayEntry(
     const there = await loggedRequests(db, tenantId, [requestId], [entry.pseudonym])
     const own = there.find((row) => row.id === requestId) ?? there.find((row) => row.pseudonym === entry.pseudonym)
     if (own && CURRENT_STATES.includes(own.state)) return 'current'
-    const candidates = await candidatesOf(tenantId)
+    const candidates = await candidatesOf(tenantId, key)
     let userId = candidates.ids.get(entry.user) ?? null
     const emails = [
         ...new Set(
@@ -404,31 +442,40 @@ async function replayEntry(
         // their finished ones). Whatever the restored database still holds that the entry names (an address the person
         // had then and not since, say) is erased under this request again; with nothing left, it is closed. Either
         // way the entry is current, and read no more.
+        // Each move and its `-replayed` event are one transaction (`withEvent`): both are written, or neither is.
+        const replayed = { from: 'cancelled', logged: entry.requestId }
         if (!matched) {
-            const closed = await transitionPersonalDataRequest(db, tenantId, own.id, { from: 'cancelled', to: 'done' })
-            if (!closed) return 'current'
-            await recordReplayEvent(db, tenantId, closed, 'replayed', { from: 'cancelled', logged: entry.requestId })
-            return 'reconciled'
+            const closed = await withEvent(db, tenantId, replayed, (port) =>
+                transitionPersonalDataRequest(port, tenantId, own.id, { from: 'cancelled', to: 'done' }),
+            )
+            return closed ? 'reconciled' : 'current'
         }
+        const moving = { event: false }
         const reviveAs = (subject: string) =>
-            reviveCancelledErasure(db, tenantId, own.id, {
-                subjectUserId: subject,
-                subjectEmails: emails,
-                unlinked: newErasureToken(),
-                nextRunAt: now,
-            })
+            withEvent(
+                db,
+                tenantId,
+                replayed,
+                (port) =>
+                    reviveCancelledErasure(port, tenantId, own.id, {
+                        subjectUserId: subject,
+                        subjectEmails: emails,
+                        unlinked: newErasureToken(),
+                        nextRunAt: now,
+                    }),
+                moving,
+            )
         let revived: Awaited<ReturnType<typeof reviveAs>>
         try {
             revived = await reviveAs(subjectUserId)
         } catch (error) {
             // The person has another erasure open (the open index admits one per subject), which erases them by their
-            // id: this one takes the addresses alone, under a stand-in.
-            if (userId === null) throw error
+            // id: this one takes the addresses alone, under a stand-in. Not where the event failed: the revival was
+            // rolled back with it, and a later tick revives it again.
+            if (userId === null || moving.event) throw error
             revived = await reviveAs(`replay-${newErasureToken().slice('erased:'.length)}`)
         }
-        if (!revived) return 'current'
-        await recordReplayEvent(db, tenantId, revived, 'replayed', { from: 'cancelled', logged: entry.requestId })
-        return 'resumed'
+        return revived ? 'resumed' : 'current'
     }
     let opened: Awaited<ReturnType<typeof openPersonalDataRequest>>
     try {
@@ -504,22 +551,36 @@ async function resumeRestored(
         throw new Error("SSSB personal data: a logged erasure's request names someone the entry does not")
     }
     let moved: Awaited<ReturnType<typeof transitionPersonalDataRequest>>
+    // The move and its `-replayed` event are one transaction (`withEvent`): a request the run finds `running` carries
+    // the event that marks it the replay's, or the move was rolled back with the event and the request is still where
+    // it was, for a later tick to resume. The same holds on the request the replay converges on, whose event names this
+    // entry (`logged`).
+    const moving = { event: false }
     try {
-        moved = await transitionPersonalDataRequest(db, tenantId, row.id, {
-            from: row.state,
-            to: 'running',
-            fields: {
-                nextRunAt: now,
-                pauseReason: null,
-                lastError: null,
-                attempts: 0,
-                subjectEmails: [...new Set([...own.map((email) => email.toLowerCase()), ...emails])].sort(),
-                // A fresh unlinked token: nothing was written with the old one in this database (the erasure never ran
-                // here), and a cancelled request no longer has one.
-                unlinked: newErasureToken(),
-            },
-        })
+        moved = await withEvent(
+            db,
+            tenantId,
+            { from: row.state, logged: entry.requestId },
+            (port) =>
+                transitionPersonalDataRequest(port, tenantId, row.id, {
+                    from: row.state,
+                    to: 'running',
+                    fields: {
+                        nextRunAt: now,
+                        pauseReason: null,
+                        lastError: null,
+                        attempts: 0,
+                        subjectEmails: [...new Set([...own.map((email) => email.toLowerCase()), ...emails])].sort(),
+                        // A fresh unlinked token: nothing was written with the old one in this database (the erasure
+                        // never ran here), and a cancelled request no longer has one.
+                        unlinked: newErasureToken(),
+                    },
+                }),
+            moving,
+        )
     } catch (error) {
+        // The event failed: nothing was written, and a later tick resumes the request.
+        if (moving.event) throw error
         // A cancelled request whose person has opened another erasure since: the open index admits one. That one is
         // the person's erasure to run; this entry is replayed under its own row once it is no longer open.
         const open =
@@ -536,8 +597,54 @@ async function resumeRestored(
         if (after && CURRENT_STATES.includes(after.state)) return 'current'
         throw new Error("SSSB personal data: a logged erasure's request moved while the replay resumed it")
     }
-    await recordReplayEvent(db, tenantId, moved, 'replayed', { from: row.state, logged: entry.requestId })
     return 'resumed'
+}
+
+/**
+ * A move of the replay's (`move`, given a port) and, when it moved a request, that request's `-replayed` event with
+ * `detail`, in ONE tenant transaction: both commit, or neither does. A request the replay moved on without its event
+ * would be taken by the run for a first pass of its own (`log`, ./personal-data.ts), which keeps no address by the
+ * entry. Sets `moving.event` once the move is done and the event is being written, so a caller can tell a failed event
+ * (nothing written, retried by a later tick) from a failed move.
+ */
+async function withEvent(
+    db: DbPort,
+    tenantId: string,
+    detail: Record<string, string>,
+    move: (port: DbPort) => Promise<PersonalDataRequest | null>,
+    moving: { event: boolean } = { event: false },
+): Promise<PersonalDataRequest | null> {
+    return inOneTransaction(db, tenantId, async (port) => {
+        const moved = await move(port)
+        if (!moved) return null
+        moving.event = true
+        await recordReplayEvent(port, tenantId, moved, 'replayed', detail)
+        return moved
+    })
+}
+
+/**
+ * `work` inside one transaction of `tenantId`'s: the port it is handed runs every `withTenant` in that transaction (and
+ * refuses another tenant), so the db functions it calls with that port commit together or not at all.
+ */
+async function inOneTransaction<T>(db: DbPort, tenantId: string, work: (port: DbPort) => Promise<T>): Promise<T> {
+    return db.withTenant(tenantId, (trx) => {
+        const now = db.now?.bind(db)
+        const port: DbPort = {
+            isolation: db.isolation,
+            getDb: () => trx,
+            withTenant: <U>(id: string, fn: (inner: Transaction<DB>) => Promise<U>): Promise<U> => {
+                if (id !== tenantId) {
+                    return Promise.reject(new Error('SSSB personal data: one transaction holds one tenant'))
+                }
+                return fn(trx)
+            },
+            ready: () => db.ready(),
+            migrateToLatest: () => db.migrateToLatest(),
+            ...(now && { now }),
+        }
+        return work(port)
+    })
 }
 
 /**

@@ -15,5 +15,6 @@ lifecycle configuration: the deploy that adds this rule replaces whatever rules 
 `PutBucketLifecycleConfiguration` replaces a bucket's configuration whole), so a rule added by hand outside the stack
 is lost: add it in the stack instead, with `addLifecycleRule` on the construct's `storageBucket`.
 
-**To adopt.** Nothing on `SssbApp`: the next deploy adds the rule. A deployment that brings its own bucket adds an
+**To adopt.** A deploy replaces any lifecycle rule added to the bucket by hand: move such a rule into the stack first.
+Otherwise nothing on `SssbApp`: the next deploy adds the rule. A deployment that brings its own bucket adds an
 expiration rule on the prefix `personal-data/` after 8 days, and none on `personal-data-log/`.

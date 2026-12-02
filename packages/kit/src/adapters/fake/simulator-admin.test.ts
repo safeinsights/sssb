@@ -22,19 +22,21 @@ describe('simulator-admin snapshots', () => {
         const emailsDir = dataDir('emails')
         const authDir = dataDir('auth')
         writeFileSync(path.join(emailsDir, 'email-1.json'), JSON.stringify({ to: 'a@example.test' }))
-        writeFileSync(path.join(authDir, 'invites.json'), JSON.stringify([{ id: 'invite-1' }]))
+        writeFileSync(path.join(authDir, 'profile-overrides.json'), JSON.stringify({ 'person-1': { name: 'A' } }))
 
         await saveSnapshot('checkpoint-a')
 
         // mutate the world after the snapshot was taken
         writeFileSync(path.join(emailsDir, 'email-2.json'), JSON.stringify({ to: 'b@example.test' }))
-        writeFileSync(path.join(authDir, 'invites.json'), JSON.stringify([{ id: 'invite-1' }, { id: 'invite-2' }]))
+        writeFileSync(path.join(authDir, 'profile-overrides.json'), JSON.stringify({ 'person-1': { name: 'B' } }))
 
         await restoreSnapshot('checkpoint-a')
 
         expect(existsSync(path.join(emailsDir, 'email-1.json'))).toBe(true)
         expect(existsSync(path.join(emailsDir, 'email-2.json'))).toBe(false)
-        expect(JSON.parse(readFileSync(path.join(authDir, 'invites.json'), 'utf8'))).toEqual([{ id: 'invite-1' }])
+        expect(JSON.parse(readFileSync(path.join(authDir, 'profile-overrides.json'), 'utf8'))).toEqual({
+            'person-1': { name: 'A' },
+        })
     })
 
     test('listSnapshots reports saved snapshots with a timestamp, newest first', async () => {
@@ -167,6 +169,69 @@ describe('simulator-admin snapshots', () => {
         await resetWorld()
         expect(existsSync(path.join(dataDir('storage'), 'personal-data-log'))).toBe(false)
         expect(await devErasureLogKey()).toBe(key)
+    })
+
+    test("a restore keeps the fake provider's erasure overlay, as a database restore leaves the provider; a reset wipes it", async () => {
+        const { dataDir } = await import('./data-dir')
+        const { resetWorld, restoreSnapshot, saveSnapshot } = await import('./simulator-admin')
+        const { listAllPeople } = await import('./auth')
+        // A deployment's identity provider is not in a database's backup: after a restore, what an erasure did to the
+        // person's account stands, and the replay does not take the provider's half again (safeinsights/sssb#398).
+        const member = listAllPeople().find((person) => person.memberships.length > 0)!
+        const team = member.memberships[0]!.orgSlug
+        const teams = () =>
+            listAllPeople()
+                .find((person) => person.id === member.id)
+                ?.memberships.map((m) => m.orgSlug)
+        const overlay = path.join(dataDir('auth'), 'erasure.json')
+
+        await saveSnapshot('before-provider-erasure')
+        // What an erasure's `removeFromOrgs` writes to the fake provider (./auth.ts), written here as it is, so the
+        // test does not depend on the port's tenant confinement.
+        writeFileSync(overlay, JSON.stringify({ deleted: [], leftOrgs: { [member.id]: [team] } }))
+        expect(teams()).not.toContain(team)
+        await saveSnapshot('after-provider-erasure')
+        expect(existsSync(path.join(dataDir('snapshots'), 'after-provider-erasure', 'auth', 'erasure.json'))).toBe(
+            false,
+        )
+
+        await restoreSnapshot('before-provider-erasure')
+        expect(teams()).not.toContain(team)
+        const live = readFileSync(overlay, 'utf8')
+        // A snapshot that holds an overlay (saved before it was kept out of snapshots): the live one stands.
+        writeFileSync(path.join(dataDir('snapshots'), 'before-provider-erasure', 'auth', 'erasure.json'), '{}')
+        await restoreSnapshot('before-provider-erasure')
+        expect(readFileSync(overlay, 'utf8')).toBe(live)
+
+        // A reset is a new world: the provider's people come back whole.
+        await resetWorld()
+        expect(existsSync(overlay)).toBe(false)
+        expect(teams()).toContain(team)
+    })
+
+    test("a restore keeps the fake provider's invitations as an erasure left them, and still restores its people; a reset wipes them", async () => {
+        const { dataDir } = await import('./data-dir')
+        const { resetWorld, restoreSnapshot, saveSnapshot } = await import('./simulator-admin')
+        const authDir = dataDir('auth')
+        const invites = path.join(authDir, 'invites.json')
+        const people = path.join(authDir, 'people.json')
+        const pending = [
+            { id: 'invite-gone', email: 'gone@example.test', role: 'member', orgSlug: 'depot', invitedAt: '' },
+        ]
+        writeFileSync(invites, JSON.stringify(pending))
+        writeFileSync(people, JSON.stringify([]))
+        await saveSnapshot('before-revocation')
+        // What an erasure's `revokeInvites` leaves in the provider, and a person who joined after the snapshot.
+        writeFileSync(invites, JSON.stringify([]))
+        writeFileSync(people, JSON.stringify([{ id: 'person-later' }]))
+
+        await restoreSnapshot('before-revocation')
+        // A deployment's identity provider is not in a database's backup: the revoked invitation stays revoked.
+        expect(JSON.parse(readFileSync(invites, 'utf8'))).toEqual([])
+        expect(JSON.parse(readFileSync(people, 'utf8'))).toEqual([])
+
+        await resetWorld()
+        expect(existsSync(invites)).toBe(false)
     })
 
     test('a wipe that failed after setting the erasure log aside puts it back before the next one', async () => {

@@ -2,7 +2,12 @@
 // happy-dom (the default here) drops the forbidden `sec-*` request headers the cross-site guard reads.
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
-import { DatabaseUnavailableError, ForbiddenError, PreconditionFailedError } from '@sssb/kit/ports/errors'
+import {
+    AmbiguousAccountError,
+    DatabaseUnavailableError,
+    ForbiddenError,
+    PreconditionFailedError,
+} from '@sssb/kit/ports/errors'
 import { GET as getRequests } from './requests/route'
 import { GET as getHeldNotice } from './requests/[id]/route'
 import { POST as postApprove } from './requests/[id]/approve/route'
@@ -290,10 +295,11 @@ describe('the operators’ lookups and starts', () => {
         })
         h.findAccount.mockResolvedValue(null)
         expect((await postFind(post('/api/personal-data/find', { email: 'nobody@example.test' }))).status).toBe(404)
-        h.findAccount.mockRejectedValue(
-            new Error('more than one account in this tenant holds that address; find the account by its id'),
-        )
+        h.findAccount.mockRejectedValue(new AmbiguousAccountError())
         expect((await postFind(post('/api/personal-data/find', { email: 'twice@example.test' }))).status).toBe(409)
+        // Matched by its class, never its text: a plain error that says the same words is not the port's refusal.
+        h.findAccount.mockRejectedValue(new Error('more than one account in this tenant holds that address'))
+        await expect(postFind(post('/api/personal-data/find', { email: 'text@example.test' }))).rejects.toThrow()
         // Any other failure keeps its own answer: the provider down is not an ambiguous address.
         h.findAccount.mockRejectedValue(new DatabaseUnavailableError('resuming', 'the database is waking'))
         vi.spyOn(console, 'warn').mockImplementation(() => undefined)

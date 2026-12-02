@@ -214,23 +214,23 @@ test('snapshots: save, erase, restore, and the tick replays the erasure', async 
     await advance(page, HOUR_MS)
     await expectMarisolErased(page)
 
-    // The world is restored to before the erasure: the person is back, as a database restored from a backup brings
-    // them back. The erasure log is storage, which a restore does not touch.
+    // The world is restored to before the erasure: her rows are back, as a database restored from a backup brings them
+    // back. The erasure log is storage, and the identity provider is no part of a database's backup, so a restore
+    // touches neither: her teams stay gone (safeinsights/sssb#398).
     const restored = await page.request.post('/api/simulator/snapshots/restore', { data: { name: 'before-erasure' } })
     expect(restored.ok()).toBeTruthy()
-    expect((await marisolTeams(page)).length).toBeGreaterThan(0)
+    expect(await marisolTeams(page)).toEqual([])
 
     // The next tick replays the log: the replay reopens the erasure, and the ticks after it (the drain runs before the
-    // replay in one tick) run it, then its settle pass finishes it. What the Simulator cannot show is her teams going
-    // again: the fake identity provider is part of a Snapshot (a deployment's provider is not part of a database's
-    // backup), so her teams came back with the restore and the replay, which does not take the provider's half twice,
-    // leaves them. safeinsights/sssb#398.
+    // replay in one tick) run it, then its settle pass finishes it. It does not take the provider's half again, which
+    // the restore left as it was.
     const replayed = await runDue(page)
     expect(replayed.erasureReplay?.reopened).toBe(1)
     await advance(page, HOUR_MS)
     await advance(page, HOUR_MS)
     const open = (await (await page.request.get('/api/personal-data/requests')).json()) as { requests: unknown[] }
     expect(open.requests).toHaveLength(0)
+    await expectMarisolErased(page)
 })
 
 // safeinsights/sssb#396: the provider keeps the account (the default), so a second erasure of a person already erased

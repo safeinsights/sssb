@@ -108,4 +108,14 @@ describe('the static demo shell and personal data', () => {
         await route(`#/personal-data/held/${requestId}`)
         expect(page().querySelector('[data-testid="held-notice-none"]')).not.toBeNull()
     })
+
+    it('links a ready copy in the bell to the profile, as the held notice links its page', async () => {
+        const { world, page } = await mount()
+        await act(async () => world.current.signIn('fixture-steward'))
+        await act(async () => world.current.personalData.requestExportFor('fixture-crew'))
+        await act(async () => world.current.signIn('fixture-crew'))
+        await act(async () => page().querySelector<HTMLElement>('[data-testid="notification-bell"]')?.click())
+        const links = [...page().ownerDocument.querySelectorAll<HTMLAnchorElement>('[data-testid="notification-link"]')]
+        expect(links.map((a) => a.getAttribute('href'))).toContain('#/profile')
+    })
 })

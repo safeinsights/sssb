@@ -2,6 +2,7 @@ import { people } from '@sssb/app-config/seed'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type { AuthPort } from '../ports/auth'
+import { AmbiguousAccountError } from '../ports/errors'
 import type { AuthSettings } from './auth-tenancy'
 import { accountMethods, configuredAuth, type ProviderAccountRecord, type ProviderAccounts } from './configured-auth'
 
@@ -343,6 +344,33 @@ describe.each(ADAPTERS)('the personal-data methods of %s', (_name, make) => {
         expect(await port.getMember('depot', 'fixture-hand')).not.toBeNull()
     })
 
+    it('answers which of the given orgs the account belongs to, in their order, and none through another tenant', async () => {
+        const { port } = await make()
+        expect(await port.memberOrgs('harbor', 'fixture-hand', ['steward', 'annex', 'depot', 'no-such-org'])).toEqual([
+            'annex',
+            'depot',
+        ])
+        expect(await port.memberOrgs('harbor', 'fixture-hand', ['steward'])).toEqual([])
+        expect(await port.memberOrgs('lakeside', 'fixture-hand', HARBOR_ORGS)).toEqual([])
+        expect(await port.memberOrgs('harbor', 'nobody', HARBOR_ORGS)).toEqual([])
+    })
+
+    it('revokes the invitations to two addresses in calls made at once, losing neither', async () => {
+        const world = await make()
+        await world.invite('gone@example.test', 'depot')
+        await world.invite('also-gone@example.test', 'annex')
+        await world.invite('stays@example.test', 'depot')
+        // The erasure's run makes a few revocations at once (an address and a team per call): two calls at once, here
+        // each over every team, must lose neither.
+        const counts = await Promise.all([
+            world.port.revokeInvites('Gone@example.test', HARBOR_ORGS),
+            world.port.revokeInvites('also-gone@example.test', HARBOR_ORGS),
+        ])
+        expect(counts).toEqual([1, 1])
+        expect(await world.pendingIn('depot')).toEqual(['stays@example.test'])
+        expect(await world.pendingIn('annex')).toEqual([])
+    })
+
     it('keeps the account by default, and says so', async () => {
         const { port } = await make()
         expect(await port.deleteAccount('harbor', 'fixture-crew', HARBOR_ORGS)).toBe('kept')
@@ -605,6 +633,7 @@ describe('accountMethods', () => {
         )
         expect(await methods.revokeInvites('u@example.test', ['depot'])).toBe(0)
         expect(await methods.removeFromOrgs('harbor', 'u1', ['depot'])).toBe(0)
+        expect(await methods.memberOrgs('harbor', 'u1', ['depot'])).toEqual([])
         expect(provider.calls).toEqual([])
     })
 
@@ -626,9 +655,10 @@ describe('accountMethods', () => {
     it('refuses to choose between two accounts of the tenant on one address', async () => {
         const twin: ProviderAccountRecord = { ...CLAIMED, id: 'u4' }
         const methods = accountMethods(standIn([CLAIMED, twin]), settings({}))
-        await expect(methods.findAccount('harbor', { email: 'v@example.test' })).rejects.toThrow(
-            /more than one account/,
-        )
+        const refused = methods.findAccount('harbor', { email: 'v@example.test' })
+        await expect(refused).rejects.toThrow(/more than one account/)
+        // Typed, so a route answers it without matching the message (the showcase's find route: 409).
+        await expect(refused).rejects.toBeInstanceOf(AmbiguousAccountError)
     })
 
     it("does not count another tenant's holder of the address as a second account", async () => {
@@ -661,13 +691,14 @@ describe('accountMethods', () => {
             const methods = accountMethods(provider, settings({ tenancy, accountErasure: 'delete' }))
             expect(await methods.findAccount('harbor', { id: 'u1' })).toBeNull()
             expect(await methods.removeFromOrgs('harbor', 'u1', ['depot'])).toBe(0)
+            expect(await methods.memberOrgs('harbor', 'u1', ['depot'])).toEqual([])
             expect(await methods.deleteAccount('harbor', 'u1', ['depot'])).toBe('absent')
             expect(provider.calls).toEqual([])
         }
     })
 
-    it('in a single tenancy, removes and deletes an unclaimed account, never one of another tenant', async () => {
-        const provider = standIn([SHARED, OTHER])
+    it('in a single tenancy, removes and deletes an unclaimed account under the provider’s org source, never one of another tenant', async () => {
+        const provider = standIn([SHARED, OTHER, CLAIMED])
         const methods = accountMethods(
             provider,
             settings({ tenancy: { kind: 'single', tenantSlug: 'harbor' }, accountErasure: 'delete' }),
@@ -675,9 +706,42 @@ describe('accountMethods', () => {
         expect(await methods.removeFromOrgs('harbor', 'u3', ['depot'])).toBe(0)
         expect(await methods.deleteAccount('harbor', 'u3', ['depot'])).toBe('absent')
         expect(provider.calls).toEqual([])
+        // Under the provider's org source the provider's orgs say where an account belongs: one in no org outside the
+        // tenant's goes, claimed or not (the coordinator's ruling of 2026-12-01 on safeinsights/sssb#101, A-4).
         expect(await methods.removeFromOrgs('harbor', 'u1', ['depot'])).toBe(2)
         expect(await methods.deleteAccount('harbor', 'u1', ['depot'])).toBe('deleted')
-        expect(provider.calls).toEqual(['removeFromOrgs', 'deleteAccount'])
+        expect(await methods.deleteAccount('harbor', 'u2', ['depot'])).toBe('deleted')
+        expect(provider.calls).toEqual(['removeFromOrgs', 'deleteAccount', 'deleteAccount'])
+    })
+
+    // Who `deleteAccount` deletes under `delete`, by org source (the coordinator's ruling of 2026-12-01 on
+    // safeinsights/sssb#101, A-4). A FIXED source has no provider orgs of the tenant's to tell an account of this app from
+    // another product's on a shared instance, so only the claim does; the PROVIDER's source has them, so the merged rule
+    // holds: delete unless the account belongs to an org outside the tenant's.
+    const single = { kind: 'single', tenantSlug: 'harbor' } as const
+    const fixedSource = { kind: 'fixed', homeOrgSlug: 'main', role: 'none' } as const
+    it.each([
+        ['fixed, single tenancy, unclaimed', fixedSource, SHARED, [], 'kept'],
+        [
+            'fixed, single tenancy, claiming the tenant',
+            fixedSource,
+            { ...SHARED, tenantClaim: 'harbor' },
+            [],
+            'deleted',
+        ],
+        ['provider, single tenancy, unclaimed', { kind: 'provider' } as const, SHARED, ['main'], 'deleted'],
+        [
+            'provider, single tenancy, in an org elsewhere',
+            { kind: 'provider' } as const,
+            CLAIMED,
+            ['main', 'yard'],
+            'kept',
+        ],
+    ] as const)('under delete, %s', async (_, orgSource, record, orgs, expected) => {
+        const provider = standIn([record], [...orgs])
+        const methods = accountMethods(provider, settings({ tenancy: single, orgSource, accountErasure: 'delete' }))
+        expect(await methods.deleteAccount('harbor', record.id, ['main'])).toBe(expected)
+        expect(provider.calls.includes('deleteAccount')).toBe(expected === 'deleted')
     })
 
     it('in a single tenancy, takes an unclaimed account off no team of a tenant it does not serve', async () => {
@@ -700,7 +764,19 @@ describe('accountMethods', () => {
         // `main` is the tenant's home org in its own rows, and another product's org of the same slug in the provider.
         expect(await methods.deleteAccount('harbor', 'u1', ['main'])).toBe('kept')
         expect(provider.calls).toEqual(['clearAppData:'])
-        const alone = standIn([SHARED])
+        // An unclaimed account in no provider org is kept too, under a fixed source; one claiming the tenant goes.
+        const unclaimed = standIn([SHARED])
+        expect(
+            await accountMethods(
+                unclaimed,
+                settings({
+                    tenancy: { kind: 'single', tenantSlug: 'harbor' },
+                    orgSource: { kind: 'fixed', homeOrgSlug: 'main', role: 'none' },
+                    accountErasure: 'delete',
+                }),
+            ).deleteAccount('harbor', 'u1', ['main']),
+        ).toBe('kept')
+        const alone = standIn([{ ...SHARED, tenantClaim: 'harbor' }])
         const deleting = accountMethods(
             alone,
             settings({

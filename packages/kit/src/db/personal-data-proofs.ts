@@ -102,13 +102,14 @@ async function proveRequestTable({ db, appDb, dbPort, expect, alphaTenantId, dem
     )
     expect(/permission denied/.test(deleted)).toBe(true)
 
-    // the CHECKs: a kind, a state, and codes that cannot carry free text
+    // the CHECKs: a kind, a state, codes that cannot carry free text, and an account outcome that is one of four (0025)
     for (const [label, values] of [
         ['kind', { kind: 'forget' }],
         ['state', { state: 'gone' }],
         ['pause_reason', { pause_reason: 'Handing over: ask Alex at alex@example.test' }],
         ['last_error', { last_error: 'x'.repeat(65) }],
         ['attempts', { attempts: -1 }],
+        ['account_outcome', { account_outcome: 'deleted for alex@example.test' }],
     ] as const) {
         const refused = await thrown(() =>
             runWithTenant(appDb, alphaTenantId, (trx) =>
@@ -119,6 +120,18 @@ async function proveRequestTable({ db, appDb, dbPort, expect, alphaTenantId, dem
             ),
         )
         expect(`${label} check: ${/check constraint/.test(refused)}`).toBe(`${label} check: true`)
+    }
+    // ...and each account outcome an erasure's first pass may leave is admitted, `unknown` included (0025)
+    for (const outcome of ['deleted', 'kept', 'absent', 'unknown']) {
+        const admitted = await thrown(() =>
+            runWithTenant(appDb, alphaTenantId, (trx) =>
+                trx
+                    .insertInto('personal_data_requests')
+                    .values({ tenant_id: alphaTenantId, kind: 'export', requested_by: 'x', account_outcome: outcome })
+                    .execute(),
+            ),
+        )
+        expect(`account_outcome ${outcome}: ${admitted}`).toBe(`account_outcome ${outcome}: `)
     }
 
     // the open index: a second OPEN erase for the same person in the same tenant is refused...
@@ -184,6 +197,19 @@ async function proveRequestTable({ db, appDb, dbPort, expect, alphaTenantId, dem
     })
     expect(held?.state).toBe('held')
     expect(held?.holdUntil).toBe('2030-01-01T00:00:00.000Z')
+    // step 3's progress (0025): app_user writes it and clears it on a move, a text[] that round-trips on every transport
+    const progressed = await transitionPersonalDataRequest(dbPort, alphaTenantId, alphaRow!.id, {
+        from: 'held',
+        to: 'held',
+        fields: { step3Done: ['depot a@example.test', 'steward a@example.test'] },
+    })
+    expect(JSON.stringify(progressed?.step3Done)).toBe('["depot a@example.test","steward a@example.test"]')
+    const unprogressed = await transitionPersonalDataRequest(dbPort, alphaTenantId, alphaRow!.id, {
+        from: 'held',
+        to: 'held',
+        fields: { step3Done: null },
+    })
+    expect(unprogressed?.step3Done).toBe(null)
     const again = await transitionPersonalDataRequest(dbPort, alphaTenantId, alphaRow!.id, {
         from: 'requested',
         to: 'held',
@@ -603,6 +629,29 @@ async function proveErasePerson(context: RlsProofContext) {
         { ...input, emails: [person.email, person.second] },
         person.id,
     )
+    // The notices of THIS erasure's hold, sent to the people `notifyDuringHold` names: deleted, since the request's id
+    // in each would join the unlinked token that replaces the address to the request's pseudonym (safeinsights/sssb#101,
+    // A-1). A notice of another request is someone else's row naming them, and only has the address replaced: an
+    // earlier, cancelled erasure of the person's, and another person's. The same request id in the other tenant is
+    // not this request.
+    const heldNotice = async (tenantId: string, orgId: string, requestId: string, email: string) => {
+        const [row] = await db
+            .insertInto('notifications')
+            .values({
+                tenant_id: tenantId,
+                org_id: orgId,
+                recipient_user_id: other.id,
+                kind: 'personal-data.erasure-held',
+                payload: jsonb({ requestId, email, holdUntil: '2026-12-08' }),
+            })
+            .returning('id')
+            .execute()
+        return row!.id
+    }
+    const heldThis = await heldNotice(alphaTenantId, alphaOrgId, running, person.email.toLowerCase())
+    const heldEarlier = await heldNotice(alphaTenantId, alphaOrgId, alpha.cancelledErase, person.second)
+    await heldNotice(alphaTenantId, alphaOrgId, randomUUID(), other.email)
+    await heldNotice(demoTenantId, demoOrgId, running, person.email.toLowerCase())
 
     const alphaBefore = await snapshot(alphaTenantId)
     const demoBefore = await snapshot(demoTenantId)
@@ -624,7 +673,7 @@ async function proveErasePerson(context: RlsProofContext) {
     const counts = await erasePersonRows(dbPort, alphaTenantId, input)
     expect(JSON.stringify(counts)).toBe(
         JSON.stringify({
-            notifications: 1,
+            notifications: 2,
             notification_prefs: 1,
             agreement_acceptances: 3,
             audit_events: 6,
@@ -633,7 +682,7 @@ async function proveErasePerson(context: RlsProofContext) {
             webhook_endpoints: 1,
             webhook_deliveries: 1,
             inbound_emails: 3,
-            notifications_redacted: 1,
+            notifications_redacted: 2,
             personal_data_requests: 4,
         }),
     )
@@ -749,8 +798,20 @@ async function proveErasePerson(context: RlsProofContext) {
         }),
     )
 
+    // the notices of this erasure's hold: gone; a notice of an earlier erasure of theirs: the address unlinked
+    const heldLeft = await db.selectFrom('notifications').select('id').where('id', '=', heldThis).execute()
+    expect(`the hold's own notice deleted: ${heldLeft.length === 0}`).toBe("the hold's own notice deleted: true")
+    const earlier = await one(
+        db.selectFrom('notifications').selectAll().where('id', '=', heldEarlier).executeTakeFirst(),
+    )
+    expect(JSON.stringify(earlier.payload)).toBe(
+        JSON.stringify({ email: unlinked, holdUntil: '2026-12-08', requestId: alpha.cancelledErase }),
+    )
+
     // Nothing else in the tenant changed: every row not named above is as it was, the other person's above all.
     const changed = new Set([
+        `notifications:${heldThis}`,
+        `notifications:${heldEarlier}`,
         `notifications:${alpha.own}`,
         `agreement_acceptances:${alpha.witnessed}`,
         `audit_events:${alpha.actorByAddress}`,

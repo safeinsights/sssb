@@ -49,9 +49,12 @@ const EXPORT_DUE_STATES: readonly PersonalDataRequestState[] = [
 ]
 
 /**
- * How one run ended, as the drain counts it. `failed`: a step threw, and the request is backed off. `deferred`: an
- * export whose run left it due for a later tick, reading nothing of the person and spending no attempt, because it
- * waits for its tenant's erasure log to be replayed (`last_error` `export.replay`).
+ * How one run ended, as the drain counts it. `failed`: a step threw, and the request is backed off. `deferred`: a run
+ * that left its request for a later tick, skipped with a reason: an export that waits for its tenant's erasure log to
+ * be replayed (`last_error` `export.replay`, nothing of the person read, no attempt spent); an erasure released at its
+ * deadline (`last_error` `erase.deadline`: no attempt spent and due at once, but for a release straight after a
+ * release that finished none of step 3's calls, which keeps its attempt and is backed off); or an erasure left for the
+ * replay after a backup restore to resume (`last_error` `erase.replay`, no attempt spent).
  */
 export type PersonalDataRunCount = 'ran' | 'failed' | 'deferred'
 

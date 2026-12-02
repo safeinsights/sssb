@@ -25,7 +25,7 @@ import {
     type ProviderAccounts,
     type ProviderIdentitySource,
 } from '../configured-auth'
-import { writeFileAtomicSync, writeJsonAtomic } from './atomic-write'
+import { writeFileAtomicSync, writeJsonAtomic, writeJsonAtomicSync } from './atomic-write'
 import { forgetActiveOrg, forgetPerson, readSimulatorState, updatePersonState, writeViewpointCookie } from './simulator'
 import { dataDir } from './data-dir'
 
@@ -92,8 +92,9 @@ function listDynamicPeople(): SeedPerson[] {
 /**
  * What personal-data requests have done to the simulated world's accounts (ADR-0016), as an overlay, since a seed
  * person is static: `deleted`, the accounts an erasure deleted (`AUTH_ACCOUNT_ERASURE=delete`), gone from every list
- * and every session; `leftOrgs`, the orgs an erasure removed a kept account from. Under `auth/`, so Snapshots and a
- * world reset cover it with the rest of the world's people.
+ * and every session; `leftOrgs`, the orgs an erasure removed a kept account from. Under `auth/`, so a world reset wipes
+ * it with the rest of the world's people; a Snapshot neither saves nor restores it, as a database's backup leaves the
+ * identity provider (`RESTORE_KEPT_AUTH_FILES`, ./simulator-admin.ts).
  */
 interface ErasureOverlay {
     deleted: string[]
@@ -382,6 +383,7 @@ export const fakeAuth: AuthPort = {
     findAccount: (tenantSlug, lookup) => fakeAccountMethods().findAccount(tenantSlug, lookup),
     revokeInvites: (email, orgSlugs) => fakeAccountMethods().revokeInvites(email, orgSlugs),
     removeFromOrgs: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().removeFromOrgs(tenantSlug, userId, orgSlugs),
+    memberOrgs: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().memberOrgs(tenantSlug, userId, orgSlugs),
     deleteAccount: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().deleteAccount(tenantSlug, userId, orgSlugs),
 }
 
@@ -405,7 +407,9 @@ const fakeAccounts: ProviderAccounts = {
         const kept = all.filter(
             (invite) => !(orgSlugs.includes(invite.orgSlug) && invite.email.toLowerCase() === email),
         )
-        if (kept.length !== all.length) await writeJsonAtomic(invitesFile(), kept)
+        // Read and written with no await between: the erasure's run revokes a few addresses at once, and two calls
+        // interleaved on the one file would each write back the invitation the other revoked.
+        if (kept.length !== all.length) writeJsonAtomicSync(invitesFile(), kept)
         return all.length - kept.length
     },
     async removeFromOrgs(userId, orgSlugs) {

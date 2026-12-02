@@ -1,3 +1,4 @@
+import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
 import { worldNow } from '../adapters/fake/clock'
 import { auth, db, erasureLog, isSimulated, storageInUse } from '../adapters/index'
@@ -11,6 +12,7 @@ import {
     type PersonalDataRequestKind,
 } from '../db/personal-data'
 import { orgIdForSlug } from '../db/org-lookup'
+import { tenantOrgs } from '../db/personal-data-lookups'
 import { tenantIdForSlug } from '../db/tenant-lookup'
 import type { AuthUser } from '../ports/auth'
 import { ForbiddenError, NotFoundError } from '../ports/errors'
@@ -105,8 +107,21 @@ export async function selfViewFor(
     })
 }
 
-/** The session's tenant and active org, or `NotFoundError` (a 404) when either no longer exists. */
+/**
+ * The session's tenant and active org, or `NotFoundError` (a 404) when either no longer exists. A person with no active
+ * org (no membership: the session names none) is still a person of the tenant, with their own data: the request is
+ * recorded in the org the service uses for a request's later events (the tenant's operator org, else its first org),
+ * so self-service does not need a membership. An active org that names no org (it was deleted) stays a 404.
+ */
 export async function requireScope(user: AuthUser): Promise<{ tenantId: string; orgId: string }> {
+    if (user.orgSlug === '') {
+        const tenantId = await tenantIdForSlug(db, user.tenantSlug)
+        if (!tenantId) throw new NotFoundError()
+        const orgs = await tenantOrgs(db, tenantId)
+        const org = orgs.find((o) => o.slug === staffOrgSlug) ?? orgs[0]
+        if (!org) throw new NotFoundError()
+        return { tenantId, orgId: org.id }
+    }
     const scope = await sessionScope(user)
     if (!scope) throw new NotFoundError()
     return scope

@@ -1129,7 +1129,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             const erased = erasedPersonOf(request, allPeople)
             if (!erased) continue
             const erase = erasureOf(erased)
-            setNotifications(erase.notifications)
+            setNotifications((rows) => erase.notifications(rows, request.id))
             setNotifPrefs(erase.notifPrefs)
             setAcceptances(erase.acceptances)
             setAuditEntries(erase.audit)

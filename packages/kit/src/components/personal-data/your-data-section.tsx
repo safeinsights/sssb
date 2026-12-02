@@ -53,6 +53,8 @@ export function YourDataSection({
 
     const exp = view.export
     const erase = view.erase
+    // An open erasure refuses a new copy on the server (409); the screen does not offer one, and says why.
+    const erasing = erase !== null
     const canConfirm = typed.trim().toLowerCase() === view.email.trim().toLowerCase()
 
     return (
@@ -66,7 +68,12 @@ export function YourDataSection({
                         <Title order={3} size="h4">
                             {t('exportHeading')}
                         </Title>
-                        {exp === null || exp.state === 'expired' || exp.state === 'cancelled' ? (
+                        {erasing && (exp === null || exp.state === 'expired' || exp.state === 'cancelled') ? (
+                            <Text size="sm" c="gray.7" data-testid="your-data-export-erasing">
+                                {t('exportErasing')}
+                            </Text>
+                        ) : null}
+                        {!erasing && (exp === null || exp.state === 'expired' || exp.state === 'cancelled') ? (
                             <>
                                 <Text size="sm" c="gray.7">
                                     {t('exportHint')}
@@ -122,11 +129,17 @@ export function YourDataSection({
                                     {t('exportBlocked')}
                                     {exp.tooLarge ? ` ${t('exportTooLarge')}` : ''}
                                 </Text>
-                                <RequestCopyButton
-                                    label={t('exportRequest')}
-                                    busy={busy}
-                                    onClick={() => void run(onRequestExport)}
-                                />
+                                {erasing ? (
+                                    <Text size="sm" c="gray.7" data-testid="your-data-export-erasing">
+                                        {t('exportErasing')}
+                                    </Text>
+                                ) : (
+                                    <RequestCopyButton
+                                        label={t('exportRequest')}
+                                        busy={busy}
+                                        onClick={() => void run(onRequestExport)}
+                                    />
+                                )}
                             </>
                         ) : null}
                     </Stack>

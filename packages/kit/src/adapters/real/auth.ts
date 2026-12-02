@@ -570,6 +570,7 @@ export const realAuth: AuthPort = {
     revokeInvites: (email, orgSlugs) => clerkAccountMethods().revokeInvites(email, orgSlugs),
     removeFromOrgs: (tenantSlug, userId, orgSlugs) =>
         clerkAccountMethods().removeFromOrgs(tenantSlug, userId, orgSlugs),
+    memberOrgs: (tenantSlug, userId, orgSlugs) => clerkAccountMethods().memberOrgs(tenantSlug, userId, orgSlugs),
     deleteAccount: (tenantSlug, userId, orgSlugs) => clerkAccountMethods().deleteAccount(tenantSlug, userId, orgSlugs),
 }
 

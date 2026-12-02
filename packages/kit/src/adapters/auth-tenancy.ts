@@ -26,7 +26,8 @@
  *   to it when that is one of the tenant's. Safe on an instance shared with another product, where deleting the account
  *   would remove the person from that product too.
  * - `delete`: the erasure also deletes the account, as its last step, unless the account also belongs to an org outside
- *   the tenant's (`deleteAccount` then keeps it). For an app that owns its instance.
+ *   the tenant's, or, under a fixed org source, its tenant claim does not name the tenant (`deleteAccount` then keeps
+ *   it; ./configured-auth.ts). For an app that owns its instance.
  *
  * One pairing is refused: a fixed org source needs a single tenancy. It reads nothing from the provider about orgs or
  * roles, so with a multi tenancy the tenant claim in the provider's metadata would be the only thing deciding whose

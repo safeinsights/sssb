@@ -108,7 +108,7 @@ export type AccountLookup = { id: string } | { email: string }
 /**
  * What `deleteAccount` did: `deleted`, the identity provider's account is gone; `kept`, the account stays (the
  * deployment keeps provider accounts, `AUTH_ACCOUNT_ERASURE=keep`, the default, or the account also belongs to an org
- * outside the tenant's), and at most the remembered team SSSB wrote to it for this tenant was cleared; `absent`, there
+ * outside the tenant's, or, under a fixed org source, its claim does not name the tenant), and at most the remembered team SSSB wrote to it for this tenant was cleared; `absent`, there
  * is no such account in this tenant (never was, already deleted, or it belongs to another tenant).
  */
 export type AccountDeletion = 'deleted' | 'kept' | 'absent'
@@ -177,6 +177,13 @@ export interface AuthPort {
      */
     revokeInvites(email: string, orgSlugs: readonly string[]): Promise<number>
     /**
+     * Which of `orgSlugs` (the tenant's orgs, as for `revokeInvites`) the account belongs to, in their order: what an
+     * erasure takes the person off (`removeFromOrgs`), asked of the provider once rather than once per org of the
+     * tenant. Confined as `removeFromOrgs` is: none for an account that claims another tenant, and none under a fixed
+     * org source.
+     */
+    memberOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<string[]>
+    /**
      * Removes the account from each of `orgSlugs` it belongs to, and returns how many. A person kept by the provider
      * (`AUTH_ACCOUNT_ERASURE=keep`) then has no team of this tenant left. The orgs confine it, so it acts on an account
      * of this tenant and on one that claims no tenant at all (an invitee whose claim was never written; in a single
@@ -190,7 +197,10 @@ export interface AuthPort {
      * (another tenant's, or another product's on a shared instance), which deleting it would take from that org too:
      * then, and under `keep` (the default), it leaves the account, clears the remembered team SSSB wrote to it when
      * that is one of `orgSlugs`, and answers `kept`. Under a fixed org source no provider org is the tenant's, so any
-     * provider membership keeps the account. Idempotent: a second call answers `absent` or `kept`.
+     * provider membership keeps the account, and it deletes only an account whose claim names the tenant: one a single
+     * tenancy admits for claiming none may be another product's user on a shared instance, so it is kept. Under the
+     * provider's org source the account's orgs place it, claimed or not. Idempotent: a second call answers `absent` or
+     * `kept`.
      */
     deleteAccount(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<AccountDeletion>
 }

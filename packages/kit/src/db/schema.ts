@@ -249,6 +249,10 @@ interface PersonalDataRequestsTable {
     created_at: Generated<string>
     updated_at: Generated<string>
     completed_at: Date | string | null
+    /** An erasure's account after its first pass's `deleteAccount`: deleted, kept, absent or unknown (CHECK, 0025). */
+    account_outcome: string | null
+    /** The current pass's finished step-3 calls, `<team slug> <address>` (`text[]`, 0025); NULL outside a pass. */
+    step3_done: string[] | null
 }
 
 interface ServiceKeysTable {

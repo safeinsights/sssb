@@ -249,7 +249,7 @@ describe('what an erasure does to the tables', () => {
                 createdAt: 't',
             },
         ] as never
-        const left = erase.notifications(notifications)
+        const left = erase.notifications(notifications, 'running')
         expect(left).toHaveLength(1)
         expect(left[0]?.payload).toMatchObject({ email: erased.unlinked, requestId: 'r' })
         expect(erase.notifPrefs({ 'gone:depot': [], 'other:depot': [] })).toEqual({ 'other:depot': [] })
@@ -269,6 +269,23 @@ describe('what an erasure does to the tables', () => {
             },
         ]
         expect(erase.inbound(mail)[0]).toMatchObject({ fromEmail: erased.unlinked, subject: '', error: null })
+    })
+
+    it('deletes the held notices of the running request, and only replaces the address in those of another', () => {
+        const held = (id: string, requestId: string) => ({
+            id,
+            recipientPersonId: 'other',
+            orgSlug: 'depot',
+            kind: 'personal-data.erasure-held',
+            payload: { requestId, email: 'gone@example.test', holdUntil: '2026-01-01' },
+            readAt: null,
+            createdAt: 't',
+        })
+        const rows = [held('a', 'running'), held('b', 'earlier')] as never
+        const left = erase.notifications(rows, 'running')
+        expect(left.map((row) => row.id)).toEqual(['b'])
+        expect(left[0]?.payload).toMatchObject({ requestId: 'earlier', email: erased.unlinked })
+        expect(erase.notifications(left, 'running')).toEqual(left)
     })
 
     it('revokes pending invitations to their address, and unlinks the jobs they started', () => {
