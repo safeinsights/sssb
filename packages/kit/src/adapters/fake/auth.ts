@@ -393,10 +393,10 @@ export const fakeAuth: AuthPort = {
     memberOrgs: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().memberOrgs(tenantSlug, userId, orgSlugs),
     async deleteAccount(tenantSlug, userId, orgSlugs) {
         const deletion = await fakeAccountMethods().deleteAccount(tenantSlug, userId, orgSlugs)
-        // A run that stopped after the tombstone (written first, so no sign-in falls between) and before the second
-        // factor was forgotten answers `absent` the next time, since the account is gone: forget it then. Only for an
-        // account an erasure deleted, never one that is merely another tenant's.
-        if (deletion === 'absent' && readErasure().deleted.includes(userId)) await forgetSecondFactor(userId)
+        // A run that stopped after the tombstone (written first, so no sign-in falls between) and before the rest was
+        // removed answers `absent` the next time, since the account is gone: finish it then. Only for an account an
+        // erasure deleted, never one that is merely another tenant's.
+        if (deletion === 'absent' && readErasure().deleted.includes(userId)) await forgetDeletedAccount(userId)
         return deletion
     },
 }
@@ -450,23 +450,32 @@ const fakeAccounts: ProviderAccounts = {
         overlay.deleted = [...new Set([...overlay.deleted, userId])]
         delete overlay.leftOrgs[userId]
         await writeJsonAtomic(erasureFile(), overlay)
-        const dynamic = listDynamicPeople()
-        if (dynamic.some((person) => person.id === userId)) {
-            await writeJsonAtomic(
-                peopleFile(),
-                dynamic.filter((person) => person.id !== userId),
-            )
-        }
-        const overrides = readOverrides()
-        if (overrides[userId]) {
-            delete overrides[userId]
-            await writeJsonAtomic(overridesFile(), overrides)
-        }
-        forgetPerson(`person:${userId}`)
-        // The account's second factor goes with it, as the provider's own record of it would.
-        await forgetSecondFactor(userId)
+        await forgetDeletedAccount(userId)
         return 'deleted'
     },
+}
+
+/**
+ * What deleting an account removes after its tombstone, each step a no-op when already done: an invitee's record, the
+ * profile edits, the Simulator's state of the person, and their second factor, which goes with the account as the
+ * provider's own record of it would. Run again by `fakeAuth.deleteAccount` for an account already tombstoned, so a run
+ * that stopped part-way finishes on the next.
+ */
+async function forgetDeletedAccount(userId: string): Promise<void> {
+    const dynamic = listDynamicPeople()
+    if (dynamic.some((person) => person.id === userId)) {
+        await writeJsonAtomic(
+            peopleFile(),
+            dynamic.filter((person) => person.id !== userId),
+        )
+    }
+    const overrides = readOverrides()
+    if (overrides[userId]) {
+        delete overrides[userId]
+        await writeJsonAtomic(overridesFile(), overrides)
+    }
+    forgetPerson(`person:${userId}`)
+    await forgetSecondFactor(userId)
 }
 
 function accountRecord(person: SeedPerson): ProviderAccountRecord {

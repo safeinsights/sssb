@@ -495,7 +495,7 @@ describe('deleting an account', () => {
         }
     })
 
-    test('forgets it on a later run when an earlier one stopped after the tombstone and before the factor', async () => {
+    test('finishes the deletion, the factor included, on a later run when an earlier one stopped after the tombstone', async () => {
         vi.stubEnv('AUTH_ACCOUNT_ERASURE', 'delete')
         try {
             const id = await enrolledNewcomer('stopped-newcomer@example.test')
@@ -513,6 +513,9 @@ describe('deleting an account', () => {
 
             expect(await fakeAuth.deleteAccount('harbor', id, ['depot'])).toBe('absent')
             expect(Object.hasOwn(readSecondFactorStore(), id)).toBe(false)
+            // The rest of what the deletion removes is finished too: the invitee's own record.
+            const people = JSON.parse(readFileSync(`${dataDir('auth')}/people.json`, 'utf8')) as { id: string }[]
+            expect(people.some((person) => person.id === id)).toBe(false)
         } finally {
             vi.unstubAllEnvs()
         }

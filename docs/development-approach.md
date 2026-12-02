@@ -307,7 +307,12 @@ _Hooks_ (outbound webhooks) is the cross-tenant view of every org's webhook endp
 deliveries, with the signed body/header inspectable per delivery, a per-endpoint failure toggle, and a
 "deliver due now" control that drains on the same ticks as Jobs' schedule runner;
 _Actors_ (below) runs simulated counterparties that drive that same job timeline
-autonomously; _Snapshots_ snapshots and restores the entire world — world state is `.data/`, so a snapshot is a directory copy — except the fake identity provider's own state (its erasures, its invitations and its people's second factors), which a deployment's database backup would not hold either: a restore leaves second-factor enrolments, spent codes and lockouts as they are, and only a world reset clears them. It also loads the app's **demo presets** (below), plus an **Agreements** section (access gates): every tenant's agreements with
+autonomously; _Snapshots_ snapshots and restores the entire world — world state is `.data/`, so a snapshot is
+a directory copy — except three of the fake identity provider's files (its erasure overlay, its invitations
+and its people's second factors) and the erasure log, which a deployment's database backup would not hold
+either: a restore leaves second-factor enrolments, spent codes and lockouts as they are, and only a world
+reset (or loading a demo preset, which starts with one) clears them. It also loads the app's **demo presets**
+(below), plus an **Agreements** section (access gates): every tenant's agreements with
 acceptance tallies and a version-bump control that re-arms the gate for everyone still on an older
 version, the same "section, not a new tab" call the Events audit trail made. One surface serves demo'ers
 and developers alike: the friendly skin is what a stakeholder

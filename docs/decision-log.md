@@ -11186,10 +11186,7 @@ them. The calls the resolution made, with what was rejected:
 
 The Fable reviewer's notes on the v0.15.0 merge, closed here:
 
-- **An erasure stopped after its tombstone still forgets the factor.** The merge's entry accepted that a run which
-  stopped between the fake's tombstone and `forgetSecondFactor` left the entry for good, since a retry finds the account
-  absent. The fake's `deleteAccount` now forgets the factor whenever the answer is `absent` and the erasure overlay lists
-  the id as deleted; an id that is absent for any other reason (another tenant's, or none) is left alone. The tombstone
+- **An erasure stopped after its tombstone finishes on the next run, the factor included.** The merge's entry accepted that a run which stopped between the fake's tombstone and `forgetSecondFactor` left the entry for good, since a retry finds the account absent; the same was true of the rest of what the deletion removes (an invitee's record, the profile edits, the Simulator's state of the person). The port's `fakeAuth.deleteAccount` now runs that whole idempotent tail (`forgetDeletedAccount`) whenever the answer is `absent` and the erasure overlay lists the id as deleted; an id that is absent for any other reason (another tenant's, or none) is left alone. A store file that is not a map now makes every retry throw until it is mended, where a retry used to answer `absent` and move on: that fails closed, as the first attempt did, and supersedes the merge entry's "accepted". The tombstone
   still comes first, so no sign-in falls between. Rejected: forgetting the factor before the tombstone, which opens that
   window.
 - **What a restore means is said where snapshots are described** (`docs/development-approach.md`): the fake provider's
