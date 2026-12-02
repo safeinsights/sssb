@@ -60,6 +60,35 @@ export function publicOrigin(request?: HasHeaders & { readonly url: string }): s
 }
 
 /**
+ * The hostname (lowercase, no port) the browser addressed this request to, for a check that only NARROWS what it may
+ * do, never for a URL the app builds (that is `publicOrigin`'s); null when it cannot be read. Never `PUBLIC_ORIGIN`,
+ * which names where the app is served from, not where this request went.
+ *
+ * - Behind `SssbApp` (`SSSB_EDGE=cloudfront`): the forwarded host the distribution's function wrote, and only on a
+ *   request shown to have crossed it (`publicOrigin`'s rule), since `Host` there is the server's own Function URL.
+ * - Anywhere else: `Host`, which no page can choose (in `pnpm dev`, `request.url` names the bind address instead), or
+ *   `request.url`'s host when there is no `Host`.
+ *
+ * A client other than a browser can write `Host` as it likes, so this proves nothing about such a client.
+ */
+export function addressedHost(request: HasHeaders & { readonly url: string }): string | null {
+    return addressedHostFrom(process.env, request)
+}
+
+/** {@link addressedHost} against an explicit environment, for tests and for the boot check's shape. */
+export function addressedHostFrom(env: Env, request: HasHeaders & { readonly url: string }): string | null {
+    try {
+        if (behindSssbEdge(env)) {
+            return new URL(publicOriginFrom({ ...env, PUBLIC_ORIGIN: undefined }, request)).hostname
+        }
+        const host = request.headers.get('host')
+        return new URL(host === null ? request.url : `http://${host.trim()}`).hostname
+    } catch {
+        return null
+    }
+}
+
+/**
  * The address the visitor connects from (`198.51.100.7`, `2001:db8::1`), for what keys on it: a rate limit, a
  * lockout, an audit record's "from". `undefined` where the server cannot know it: in `pnpm dev`, on a server that is
  * not behind `SssbApp` (`SSSB_EDGE` unset), and on a request that did not cross the distribution. A caller must treat

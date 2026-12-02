@@ -10771,3 +10771,68 @@ rule's hint names, is judged by what it is handed and failed the same way. What 
   AuthRequiredError, never the session"); with the spread check or the `.call` check removed, a call that hands it a
   verifier written in the route passes ("refuses a spread among its arguments, and a call through .call, .apply or
   .bind"). The fixture's `dockets/badged/route.ts` is the reference route.
+
+## A simulated-only form route may take a sibling host's same-site navigation: `siblingsOf` (2026-12-02, `feat/simulated-sibling-form-posts`)
+
+An app that serves many hosts under one parent domain, made per run in dev and e2e, has a page on one host post a
+form to another. Its pages send no referrer, so the post arrives with `Origin: null`. In production a CDN function
+checks it; in dev and e2e the app's simulated-only stand-in for that function runs 0.14.0's
+`refuseCrossSiteAcceptingForms`, which answers 403 to every post that is not same-origin. JP chose, on 2026-12-02, a
+parent-domain rule over a list of exact origins: same-site only, cross-site still refused.
+
+- **The request's premise was wrong for `*.localhost`, measured.** The request said browsers send a post from
+  `list.localhost` to `page1.localhost` as `same-site`. In Chromium (the desktop app's pane, against a loopback header
+  echo, 2026-12-02) it is `cross-site`: `localhost` is not on the public suffix list, so the default rule makes it the
+  suffix and each `<name>.localhost` a site of its own. The same post between `list.pages.localhost` and
+  `page1.pages.localhost` is `same-site`, `navigate`, `Origin: null`. So the approved rule holds with a two-label
+  parent, and the app moves its dev and e2e hosts to `<name>.pages.localhost`; it confirmed it can. Rejected: also
+  admitting a cross-site post with a non-null sibling `Origin`, which is not the rule approved, and which the app's
+  pages (sending no referrer, so `Origin: null`) would not have used anyway.
+- **An option on the guard the scan already places.** `refuseCrossSiteAcceptingForms(request, { siblingsOf:
+'pages.localhost' })`. The scan accepts the call with this one option exactly where it accepts the call without it,
+  right after the simulated-mode 404, and nowhere else. Rejected: a sibling function, which would need the same
+  position rule written twice; the option keeps one guard whose relaxations are both visible at the call.
+- **The parent is a string literal at the call, read by the scan.** The option must be an object literal holding
+  `siblingsOf` alone, its value a string literal (or a template with no substitution) that passes
+  `parentDomainProblem`, the guard's own check. A name, a substitution, a spread, a second property or a value from the
+  request fails the check, and the guard throws (a 500) on a bad domain whatever reaches it. Rejected: reading the
+  parent from configuration (`config/params.ts`), which the scan could not see, so a hosted build's environment could
+  widen what a route accepts without the route changing. The cost: one literal per route. Rejected too: a list of
+  parents, which nothing needs yet.
+- **What passes.** Only `same-site`, and only when all hold: `Sec-Fetch-Mode` is `navigate`; the route was addressed on
+  a host exactly one label under the parent; `Origin` is `null` or such a host on the app's own scheme and port; a
+  `Referer`, if present, is one label under the parent on that scheme and port. `cross-site` is always 403;
+  `same-origin`, `none` and no header behave as without the option; the body rule is unchanged; a same-site post with
+  no `Origin` header is refused.
+- **The route's own host, from the request only.** `addressedHost` (`@sssb/kit/adapters/edge-headers`): behind
+  `SssbApp` the forwarded host its function wrote, on a request shown to have crossed it; anywhere else `Host`, or
+  `request.url`'s host when there is no `Host` (`next dev` builds `request.url` from its bind address, so `Host` is
+  what names the sibling there). Never `PUBLIC_ORIGIN`, which names where the app is served from: a review found that,
+  read as a second candidate, it vouched for every request whatever domain it arrived on. A page cannot choose `Host`;
+  a client that is not a browser can, but carries no person's cookie. Without this check, a route written for
+  `pages.localhost` and served on a hosted domain would take any same-site page's `Origin: null` post there.
+- **Ports: the app's own scheme and port, for a post that names itself.** A non-null `Origin` and a `Referer` must
+  carry `publicOrigin(request)`'s scheme and port (in dev `request.url`'s, the server's own port; behind `SssbApp`
+  `https` on 443; `PUBLIC_ORIGIN`'s when set). When `publicOrigin` throws, the post is refused. Rejected: any port.
+  Rejected: an exact port argument, which a per-run port cannot write as a literal.
+- **Validation without the public suffix list.** `parentDomainProblem` refuses non-strings, wildcards, uppercase,
+  leading, trailing or doubled dots, labels that are not letters, digits and hyphens, names longer than 253
+  characters, a last label with no letter (an IP address), and every single label, `localhost` included (a public
+  suffix to browsers). A multi-label public suffix (`co.uk`, `github.io`) is not recognised; under one, siblings are
+  cross-site again, so the option lets nothing through and fails closed. Rejected: bundling the public suffix list.
+- **What `Origin: null` gives up, stated in the guide and the changeset.** Such a post names no host, port or depth;
+  the guard knows only that the browser called it same-site, so the port and depth checks bind only a page that names
+  itself. Same-site is every host, any depth, any port, of the parent's site. Under `pages.localhost` (itself a site),
+  a page another program on the machine serves under it, on any port, can post (measured). Under a subdomain of a
+  registrable domain other products share, any of their pages can, which is the shape of the advisory 0.11.0 fixed.
+  The guide says to choose a parent that is the whole site. Rejected: refusing `Origin: null`, which refuses the app's
+  own posts.
+- **Proofs**, each seen failing first. In `cross-site.test.ts`: without the navigation check, a same-site `fetch`, a
+  `no-cors` post and one with no `Sec-Fetch-Mode` pass; without the `Referer` check, an off-domain, other-port,
+  two-label, malformed or user-info `Referer` passes; without the port check, another port or scheme passes; allowing
+  any depth lets two labels pass; without the own-host check, a route served off the parent, on the parent itself or
+  two labels under it passes; with single labels allowed again, `localhost` passes. In `edge-headers.test.ts`, with
+  `PUBLIC_ORIGIN` read again behind the edge, "never PUBLIC_ORIGIN" fails. In `route-scan.test.ts`: with the option
+  check accepting anything, eleven option shapes pass that must fail; without the domain validation, a public suffix,
+  a wildcard and an IP pass. The option outside the simulated-only position, and on the strict `refuseCrossSite`,
+  fail. The fixture's `simulator/sibling-gate/route.ts` is the reference route.
