@@ -308,8 +308,9 @@ world added NEXT TO `northwind` and `westgate` therefore puts both on every sign
 `@sssb/kit` needs the starter's names: SSSB's own tests run against `packages/kit/test-fixture` in SSSB's repository.
 What does read them by literal id is yours to change in the same commit:
 
-- `apps/<app>/tests/e2e/items.spec.ts` and `simulator.spec.ts` sign in as `person-owner` and `person-other-tenant`
-  and assert the tenant names (`sssb remove-items` deletes the first); `apps/<app>/tests/demo-static/static-shell.spec.ts` signs in as `person-owner` and
+- `apps/<app>/tests/e2e/items.spec.ts`, `simulator.spec.ts` and `security.spec.ts` sign in as `person-owner`,
+  `person-other-tenant` and `person-teammate`, and the first two assert the tenant names (`sssb remove-items` deletes the
+  first); `apps/<app>/tests/demo-static/static-shell.spec.ts` signs in as `person-owner` and
   `person-teammate` and asserts their names.
 - `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name a real seed org.
 
