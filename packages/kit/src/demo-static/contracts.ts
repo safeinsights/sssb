@@ -9,7 +9,11 @@ import type { ScheduleRowLike } from '../components/simulator/jobs-app'
 import type { MailItem } from '../components/simulator/mail-app'
 import type { SmsMessageRow } from '../components/simulator/messages-app'
 import type { FeatureFlag } from '../components/simulator/snapshots-app'
+import type { PickerChallenge, PickerVerifyResult } from '../components/auth/people-picker'
+import type { SecondFactorKind } from '../components/auth/second-factor-step'
 import type { PendingAgreement } from '../core/agreements'
+import type { SecondFactorState } from '../core/second-factor'
+import type { SecondFactorClient } from '../ports/second-factor'
 import type { JobNotify, JobRetry } from '../core/jobs'
 import type {
     NotificationChannel,
@@ -181,7 +185,19 @@ export interface DemoWorld {
     allPeople: SeedPerson[]
     orgsForActivePerson: SeedOrg[]
     roleInOrg: (person: SeedPerson, orgSlug: string) => PersonRole
-    signIn: (personId: string) => void
+    /**
+     * Signs the person in, or, for one with an authenticator app, answers the second step the sign-in asks for
+     * (`PeoplePicker`'s `onPick` takes that answer) and signs no one in until `verifySignIn` takes a code.
+     */
+    signIn: (personId: string) => Promise<void | PickerChallenge>
+    /** The code for a second step `signIn` asked for: signs the person in when taken (`PeoplePicker`'s `onVerify`). */
+    verifySignIn: (personId: string, kind: SecondFactorKind, code: string) => Promise<PickerVerifyResult>
+    /** The signed-in person's own second factor, as the security screen and the profile's status line read it. */
+    secondFactorState: SecondFactorState
+    /** The security screen's client, acting on the person signed in when a call is made, and no one else. */
+    secondFactorClient: SecondFactorClient
+    /** The code an authenticator app would show for a Simulator People-tab key (`person:<id>`) now, or none. */
+    authenticatorCode: (key: string) => Promise<string | null>
     signOut: () => void
     saveProfile: (values: { name: string }) => void
 

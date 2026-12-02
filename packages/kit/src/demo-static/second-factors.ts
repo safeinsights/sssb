@@ -137,7 +137,12 @@ export function createDemoSecondFactors(
      * Checks `proof` for an enrolled person, the ONE place a code from one is accepted (sign-in, removal and
      * regeneration all come through here, so the replay floor, single use and the attempt limit hold for each).
      */
-    function checkProof(personId: string, proof: SecondFactorProof): { ok: true } | { ok: false; reason: Refusal } {
+    function checkProof(
+        personId: string,
+        proof: SecondFactorProof,
+        /** False when the caller changes the entry further and announces the change itself. */
+        announceSuccess: boolean,
+    ): { ok: true } | { ok: false; reason: Refusal } {
         const entry = entries.get(personId)
         // Not enrolled: nothing to check against.
         if (!entry?.secret) return { ok: false, reason: 'failed' }
@@ -157,7 +162,7 @@ export function createDemoSecondFactors(
             }
             entry.codes.delete(normalised)
             succeed(entry)
-            changed()
+            if (announceSuccess) changed()
             return { ok: true }
         }
         // The replay floor is ALWAYS passed: a code at or before the last accepted step is refused.
@@ -169,7 +174,7 @@ export function createDemoSecondFactors(
         }
         entry.lastStep = verified.step
         succeed(entry)
-        changed()
+        if (announceSuccess) changed()
         return { ok: true }
     }
 
@@ -215,7 +220,7 @@ export function createDemoSecondFactors(
     }
 
     function remove(personId: string, proof: SecondFactorProof): Outcome<void> {
-        const checked = checkProof(personId, proof)
+        const checked = checkProof(personId, proof, false)
         if (!checked.ok) return { status: 'refused', reason: checked.reason }
         // Everything goes: the secret, any pending one, the replay floor and every backup code.
         entries.delete(personId)
@@ -224,7 +229,7 @@ export function createDemoSecondFactors(
     }
 
     function regenerate(personId: string, proof: SecondFactorProof): Outcome<{ backupCodes: string[] }> {
-        const checked = checkProof(personId, proof)
+        const checked = checkProof(personId, proof, false)
         const entry = entries.get(personId)
         if (!checked.ok || !entry) return { status: 'refused', reason: checked.ok ? 'failed' : checked.reason }
         const backupCodes = issueBackupCodes(entry)
@@ -252,7 +257,7 @@ export function createDemoSecondFactors(
     ): 'ok' | 'invalid-code' | 'too-many-attempts' {
         // As the fake's sign-in: a person with no authenticator is asked for nothing, so any proof is not looked at.
         if (!entries.get(personId)?.secret) return 'ok'
-        const checked = checkProof(personId, { code, kind })
+        const checked = checkProof(personId, { code, kind }, true)
         if (checked.ok) return 'ok'
         // `failed` cannot happen for a person who has an authenticator; it is refused like a wrong code.
         return checked.reason === 'too-many-attempts' ? 'too-many-attempts' : 'invalid-code'

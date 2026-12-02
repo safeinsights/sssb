@@ -1,0 +1,114 @@
+import path from 'node:path'
+import { expect, test, type Page } from '@playwright/test'
+import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
+
+/**
+ * The same walk as the simulated app's security spec, from `file://`: set up an authenticator app, sign in with a code
+ * and with a backup code, replace the backup codes and remove the app, every sensitive change asking for a proof first.
+ * The demo's world keeps the factors in memory, so each test starts with none, and the Simulator's People tab shows the
+ * code the person's app would give, which is how the sign-in's code is read without a phone.
+ */
+const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
+const PERSON = 'person-owner'
+const KEY = PERSON.replace(/^person-/, '')
+
+const codeField = (page: Page) => page.locator('[data-testid="second-factor-step"] input[name="code"]')
+
+async function startSignIn(page: Page) {
+    await page.getByTestId('dashboard-link').click()
+    await page.getByTestId(`person-${PERSON}`).click()
+}
+
+async function signOut(page: Page) {
+    await page.getByTestId('user-menu').click()
+    await page.getByTestId('menu-signout').click()
+    await expect(page.getByTestId('dashboard-link')).toBeVisible()
+}
+
+async function proveWithBackupCode(page: Page, code: string) {
+    await expect(page.getByTestId('confirm-identity')).toBeVisible()
+    await page.getByTestId('confirm-identity-switch').click()
+    await page.getByTestId('confirm-identity-code').fill(code)
+    await page.getByTestId('confirm-identity-code').press('Enter')
+}
+
+async function shownBackupCodes(page: Page): Promise<string[]> {
+    const items = page.getByTestId('security-backup-codes').locator('li')
+    await expect(items.first()).toBeVisible()
+    return (await items.allTextContents()).map((text) => text.trim())
+}
+
+async function saveBackupCodes(page: Page) {
+    await page.getByTestId('security-backup-saved').check()
+    await page.getByTestId('security-done').click()
+    await expect(page.getByTestId('security-backup-codes')).toHaveCount(0)
+}
+
+test('set up an authenticator app, sign in with it and a backup code, replace the codes and remove it', async ({
+    page,
+}) => {
+    await page.goto(indexUrl)
+    await startSignIn(page)
+    await expect(page.getByTestId('signed-in-as')).toBeVisible()
+
+    await page.getByTestId('user-menu').click()
+    await page.getByTestId('menu-security').click()
+    await page.getByTestId('security-set-up').click()
+    const secret = (await page.getByTestId('security-secret').textContent())!.trim()
+    expect(secret).toMatch(/^[A-Z2-7]{32}$/)
+    await page.getByTestId('security-code').fill(totpCode(secret, Date.now()))
+    await page.getByTestId('security-code').press('Enter')
+    const first = await shownBackupCodes(page)
+    expect(first).toHaveLength(10)
+    await saveBackupCodes(page)
+    await expect(page.getByTestId('security-remove')).toBeVisible()
+
+    // Signing in again asks for a code, and signs no one in without one.
+    await signOut(page)
+    await startSignIn(page)
+    await expect(page.getByTestId('second-factor-step')).toBeVisible()
+    await expect(page.getByTestId('signed-in-as')).toHaveCount(0)
+    // The Simulator's People tab shows the code the app would give now.
+    await page.getByTestId('simulator-pill').click()
+    await expect(page.getByTestId(`authenticator-code-${KEY}`)).toContainText(/\d{6}/)
+    await codeField(page).fill(totpCode(secret, Date.now() + TOTP_PERIOD_SECONDS * 1000))
+    await codeField(page).press('Enter')
+    await expect(page.getByTestId('signed-in-as')).toBeVisible()
+
+    // A backup code signs in once.
+    await signOut(page)
+    await startSignIn(page)
+    await page.getByTestId('second-factor-choose-backup').click()
+    await codeField(page).fill(first[0]!)
+    await codeField(page).press('Enter')
+    await expect(page.getByTestId('signed-in-as')).toBeVisible()
+    await signOut(page)
+    await startSignIn(page)
+    await page.getByTestId('second-factor-choose-backup').click()
+    await codeField(page).fill(first[0]!)
+    await codeField(page).press('Enter')
+    await expect(page.getByRole('alert')).toBeVisible()
+    await expect(page.getByTestId('signed-in-as')).toHaveCount(0)
+    await codeField(page).fill(first[1]!)
+    await codeField(page).press('Enter')
+    await expect(page.getByTestId('signed-in-as')).toBeVisible()
+
+    // New backup codes ask first, and replace the set.
+    await page.getByTestId('user-menu').click()
+    await page.getByTestId('menu-security').click()
+    await page.getByTestId('security-new-codes').click()
+    await expect(page.getByTestId('security-backup-codes')).toHaveCount(0)
+    await proveWithBackupCode(page, first[2]!)
+    const second = await shownBackupCodes(page)
+    expect(second.some((code) => first.includes(code))).toBe(false)
+    await saveBackupCodes(page)
+
+    // Removing asks first too, and ends the codes with the app.
+    await page.getByTestId('security-remove').click()
+    await page.getByTestId('security-remove-confirm').click()
+    await proveWithBackupCode(page, second[0]!)
+    await expect(page.getByTestId('security-set-up')).toBeVisible()
+    await signOut(page)
+    await startSignIn(page)
+    await expect(page.getByTestId('signed-in-as')).toBeVisible()
+})
