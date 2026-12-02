@@ -44,9 +44,9 @@ async function proveWithBackupCode(page: Page, code: string) {
 
 /** The codes on the backup-codes panel, as shown (`xxxxx-xxxxx`). */
 async function shownBackupCodes(page: Page): Promise<string[]> {
-    const items = page.getByTestId('security-backup-codes').locator('li')
-    await expect(items.first()).toBeVisible()
-    return (await items.allTextContents()).map((text) => text.trim())
+    const listed = page.getByTestId('security-backup-codes').locator('li')
+    await expect(listed.first()).toBeVisible()
+    return (await listed.allTextContents()).map((text) => text.trim())
 }
 
 async function saveBackupCodes(page: Page) {
