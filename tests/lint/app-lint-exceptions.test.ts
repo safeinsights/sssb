@@ -169,7 +169,7 @@ describe('sssb/no-raw-request-origin takes an exception for one file, and for no
         },
     )
 
-    // A module a handler can import carries the raw read into it, so only the proxy, which nothing imports, is named.
+    // A module a handler can import carries the raw read into it, so only the proxy, which no other module has a reason to import, is named.
     it.each([
         ['a page', 'src/app/[locale]/page.tsx'],
         ['a helper under src/app/api', 'src/app/api/_lib/host.ts'],
