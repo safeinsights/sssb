@@ -1908,9 +1908,10 @@ function guardIdiomAt(
 
 /**
  * The form guard's one option the check accepts (`refuseCrossSiteAcceptingForms(request, { siblingsOf: 'pages.localhost' })`,
- * @sssb/kit/server-lib/cross-site): an object literal with that property alone, its value a string literal that is a
- * parent domain the guard accepts (`parentDomainProblem`). Not a name, a template with substitutions, a spread or a
- * value from the request: the parent is the route's own, read here.
+ * @sssb/kit/server-lib/cross-site): an object literal with that property alone, its value a string literal or a template
+ * with no substitution (through parentheses or a type assertion, which change no value) that is a parent domain the
+ * guard accepts (`parentDomainProblem`, the guard's own check on the same text). Not a name, a template with
+ * substitutions, a spread or a value from the request: the parent is the route's own, read here.
  */
 function isSiblingsOption(e: ts.Expression): boolean {
     const options = unwrap(e)

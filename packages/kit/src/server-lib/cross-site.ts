@@ -53,24 +53,32 @@ export function refuseCrossSite(request: Request): Response | null {
  * `MUTATION_GUARD`). A simulated build can be hosted, so the cross-site rule stays.
  *
  * SIBLING HOSTS (`options.siblingsOf`). An app that serves many hosts under one parent domain, where a page on one
- * posts a form to another (`list.localhost` to `page1.localhost`), declares that parent, and a SAME-SITE post is let
- * through when it is a sibling's form navigation, and only then:
+ * posts a form to another (`list.pages.localhost` to `page1.pages.localhost`), declares that parent, and a SAME-SITE
+ * post is let through when it is a sibling's form navigation, and only then:
  *
  * - `Sec-Fetch-Mode` is `navigate` (a form submitted as a page load, never a `fetch`);
- * - `Origin` is `null`, or exactly one label under the parent (`http://page1.localhost:3100`) with the scheme and port
- *   of the app's own server (`publicOrigin`): every port on a host is the same site, so a page served by another
- *   program on the same machine would otherwise pass;
+ * - the route itself was addressed on a host exactly one label under the parent (`addressedHost`: the `Host` the
+ *   browser sent, or behind `SssbApp` the forwarded host; never `PUBLIC_ORIGIN`), so a build served on another domain
+ *   takes no sibling's post whatever its literal says;
+ * - `Origin` is `null`, or a host exactly one label under the parent (`http://list.pages.localhost:3100`) on the app's
+ *   own scheme and port (`publicOrigin`'s);
  * - a `Referer`, if there is one, is likewise one label under the parent, on the app's own scheme and port.
  *
  * Any other same-site post is 403 `cross-site` as before; a cross-site one always is; `same-origin`, `none` and no
  * header behave as without the option. The parent is a literal the route writes, which the check reads, never a value
- * from the request (`parentDomainProblem` says what it may be).
+ * from the request (`parentDomainProblem` says what it may be). It is at least two labels: browsers treat a single
+ * label, `localhost` included, as a public suffix, so `list.localhost` and `page1.localhost` are two sites and a post
+ * between them is `cross-site` (measured in Chromium, 2026-12-02), which this option never lets through.
  *
- * What `Origin: null` gives up: a page that sends no referrer posts with `Origin: null`, which names no host, so for
- * such a post the guard knows only that the browser called it same-site. Every host of the parent's registrable domain
- * is the same site, so the guarantee "one label under the parent" holds for it only where the parent IS that whole
- * site: `localhost`, or a registrable domain the app alone serves. Under a parent that is a subdomain of a domain other
- * products share (`pages.example.org` beside `other.example.org`), any of their pages can post here with `Origin: null`.
+ * What `Origin: null` gives up: a page that sends no referrer posts with `Origin: null`, which names no host, port or
+ * depth, so for such a post the guard knows only that the browser called it same-site. The port and depth checks bind
+ * only a page that names itself. Same-site is every host, at any depth and on any port, of the parent's site:
+ *
+ * - under `<app>.localhost` (`localhost` being a public suffix, `pages.localhost` is itself a site), a page served by
+ *   any other program on the same machine on a host under `pages.localhost`, on any port, can post here;
+ * - under a subdomain of a registrable domain other products share (`pages.example.org` beside `other.example.org`),
+ *   any of their pages can, which is the shape of the sibling-subdomain advisory 0.11.0 fixed. Choose a parent that is
+ *   the whole site: `<app>.localhost`, or a registrable domain only the app serves.
  */
 export function refuseCrossSiteAcceptingForms(request: Request, options?: AcceptingFormsOptions): Response | null {
     if (options === undefined) return refuse(request, JSON_OR_FORM)
@@ -85,8 +93,8 @@ export function refuseCrossSiteAcceptingForms(request: Request, options?: Accept
 export interface AcceptingFormsOptions {
     /**
      * The parent domain whose hosts, exactly one label under it, may post a same-site form navigation to the route:
-     * `'localhost'` for `<name>.localhost`. A literal (the conformance suite's `authz-mutations` check reads it), never
-     * a value from the request.
+     * `'pages.localhost'` for `<name>.pages.localhost`. At least two labels. A literal (the conformance suite's
+     * `authz-mutations` check reads it), never a value from the request.
      */
     siblingsOf: string
 }
@@ -96,9 +104,10 @@ const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 /**
  * Why `domain` cannot be a parent of sibling hosts, or null when it can: a lowercase domain name of letters, digits and
  * hyphens, at most 253 characters, no wildcard, no leading or trailing dot, a last label with a letter in it (not an IP
- * address), and more than one label, but for `localhost`: a single label is a top-level domain, a public suffix every
- * site under it shares. A public suffix of more labels (`co.uk`, `github.io`) is not recognised: SSSB ships no copy of
- * the public suffix list, and the literal is the route's own, read in review.
+ * address), and more than one label: browsers treat a single label, `localhost` included, as a public suffix, so its
+ * hosts are each a site of their own and a post between them is cross-site. A public suffix of more labels (`co.uk`,
+ * `github.io`) is not recognised, since SSSB ships no copy of the public suffix list; under one, siblings are again
+ * cross-site, so the option lets nothing through there and fails closed.
  */
 export function parentDomainProblem(domain: unknown): string | null {
     if (typeof domain !== 'string' || domain === '') return 'is not a domain name'
