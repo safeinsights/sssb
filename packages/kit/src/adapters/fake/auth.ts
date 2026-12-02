@@ -391,7 +391,14 @@ export const fakeAuth: AuthPort = {
     revokeInvites: (email, orgSlugs) => fakeAccountMethods().revokeInvites(email, orgSlugs),
     removeFromOrgs: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().removeFromOrgs(tenantSlug, userId, orgSlugs),
     memberOrgs: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().memberOrgs(tenantSlug, userId, orgSlugs),
-    deleteAccount: (tenantSlug, userId, orgSlugs) => fakeAccountMethods().deleteAccount(tenantSlug, userId, orgSlugs),
+    async deleteAccount(tenantSlug, userId, orgSlugs) {
+        const deletion = await fakeAccountMethods().deleteAccount(tenantSlug, userId, orgSlugs)
+        // A run that stopped after the tombstone (written first, so no sign-in falls between) and before the second
+        // factor was forgotten answers `absent` the next time, since the account is gone: forget it then. Only for an
+        // account an erasure deleted, never one that is merely another tenant's.
+        if (deletion === 'absent' && readErasure().deleted.includes(userId)) await forgetSecondFactor(userId)
+        return deletion
+    },
 }
 
 /**
