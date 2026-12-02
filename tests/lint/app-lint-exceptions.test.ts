@@ -144,6 +144,7 @@ describe('sssb/no-raw-request-origin takes an exception for one file, and for no
 
     it.each([
         ['a route handler', 'src/app/api/hook/route.ts'],
+        ['a route.ts anywhere in src', 'src/lib/route.ts'],
         ['a route handler under a dynamic segment', 'src/app/[locale]/admin/route.tsx'],
         ['a route handler of any extension', 'src/app/api/hook/route.mts'],
         ['a route handler a route group wraps', 'src/app/(site)/feed.xml/route.js'],
@@ -160,20 +161,54 @@ describe('sssb/no-raw-request-origin takes an exception for one file, and for no
         await expect(sssb.configs.app({ root: path.join(root, 'apps/acme') })).resolves.toBeDefined()
     })
 
+    it.each(['src/proxy.ts', 'src/proxy.mts', 'src/middleware.js', 'src/middleware.tsx'])(
+        'the app’s proxy %s may be named',
+        async (file) => {
+            const root = tree('acme', originEntry(file), [file])
+            await expect(sssb.configs.app({ root: path.join(root, 'apps/acme') })).resolves.toBeDefined()
+        },
+    )
+
+    // A module a handler can import carries the raw read into it, so only the proxy, which nothing imports, is named.
     it.each([
-        ['a page, which is not a handler', 'src/app/[locale]/page.tsx'],
-        ['a helper under src/app/api, which is not a handler', 'src/app/api/_lib/host.ts'],
+        ['a page', 'src/app/[locale]/page.tsx'],
+        ['a helper under src/app/api', 'src/app/api/_lib/host.ts'],
+        ['a helper a route could import', 'src/lib/host.ts'],
+        ['a proxy that is not at the root of src', 'src/lib/proxy.ts'],
         ['a file that merely begins with route', 'src/app/api/hook/route-table.ts'],
-        ['a module outside src/app', 'src/lib/route.ts'],
-    ])('%s may be named', async (_case, file) => {
+    ])('%s is refused: only the proxy may be named', async (_case, file) => {
         const root = tree('acme', originEntry(file), [file])
-        await expect(sssb.configs.app({ root: path.join(root, 'apps/acme') })).resolves.toBeDefined()
+        await expect(sssb.configs.app({ root: path.join(root, 'apps/acme') })).rejects.toThrow(/is not the app's proxy/)
+    })
+
+    // ESLint's matcher and the filesystem fold `src//app` into `src/app`, so an entry written that way would exempt the
+    // real handler without its string ever starting with `src/app/`. Every rule refuses the empty and `.` segments.
+    it.each([
+        ['an empty segment before app', 'src//app/api/hook/route.ts'],
+        ['an empty segment', 'src/app//api/hook/route.ts'],
+        ['a dot segment', 'src/./app/api/hook/route.ts'],
+        ['a leading dot segment', './src/proxy.ts'],
+        ['a trailing slash', 'src/app/'],
+    ])('%s is refused for either rule', async (_case, file) => {
+        const root = tree('acme', originEntry(file), ['src/app/api/hook/route.ts', 'src/proxy.ts'])
+        await expect(sssb.configs.app({ root: path.join(root, 'apps/acme') })).rejects.toThrow(
+            /path under the app's src/,
+        )
+        const db = tree('acme', entry(file), ['src/app/api/hook/route.ts', 'src/proxy.ts'])
+        await expect(sssb.configs.app({ root: path.join(db, 'apps/acme') })).rejects.toThrow(/path under the app's src/)
+    })
+
+    it('a route handler in a differently cased directory is still a route handler', async () => {
+        const file = 'src/App/api/hook/route.ts'
+        const root = tree('acme', originEntry(file), [file])
+        await expect(sssb.configs.app({ root: path.join(root, 'apps/acme') })).rejects.toThrow(/route handler/)
     })
 
     it.each([
         ['a glob', originEntry('src/*.ts'), [], /is a glob/],
         ['a directory', originEntry('src'), ['src/proxy.ts'], /path under|names no file/],
-        ['a directory under src', originEntry('src/lib'), ['src/lib/a.ts'], /names no file/],
+        ['a directory under src', originEntry('src/lib'), ['src/lib/a.ts'], /is not the app's proxy/],
+        ['the proxy as a directory', originEntry('src/proxy.ts'), ['src/proxy.ts/a.ts'], /names no file/],
         ['a file that does not exist', originEntry('src/proxy.ts'), [], /names no file/],
         ['a path out of the app', originEntry('src/../proxy.ts'), ['proxy.ts'], /path under the app's src/],
         ['no reason', originEntry('src/proxy.ts', ' '), ['src/proxy.ts'], /needs a reason/],

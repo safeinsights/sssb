@@ -29,7 +29,7 @@ import jsxA11y from 'eslint-plugin-jsx-a11y'
 import reactPlugin from 'eslint-plugin-react'
 import reactHooksPlugin from 'eslint-plugin-react-hooks'
 import typescriptEslint from 'typescript-eslint'
-import { SRC_EXT, STORY_FILES, TEST_FILES, vendorEntryShapes, vendorEntrySource } from './patterns.js'
+import { PROXY_FILE, SRC_EXT, STORY_FILES, TEST_FILES, vendorEntryShapes, vendorEntrySource } from './patterns.js'
 
 const VENDOR_ENTRY = new RegExp(vendorEntrySource)
 
@@ -45,20 +45,24 @@ const VENDOR_ENTRY = new RegExp(vendorEntrySource)
 // not a glob).
 //
 // One file serves every rule that takes exceptions, each under its own key. The fence's point differs by rule, so a
-// rule may also refuse a kind of file outright (REFUSED_FILES): `sssb/no-raw-request-origin` takes no entry for a route
-// handler, because a handler is where a visitor's host reaches a stored link or a decision, and `publicOrigin` and
-// `clientAddress` exist for it. What the rule lets through is the app's proxy, a module that reads the host to route a
-// request and builds no URL a visitor follows.
+// rule may also limit WHICH file an entry may name (FILE_LIMITS). `sssb/no-raw-request-origin` takes an entry only for
+// the app's proxy (`src/proxy.*`, or `src/middleware.*`), the module Next loads and nothing imports: it reads the host to
+// route a request and builds no URL a visitor follows. A route handler is where a visitor's host reaches a stored link
+// or a decision, and `publicOrigin` and `clientAddress` exist for it; and a helper a handler imports would carry the raw
+// read into one, so no other module is let through.
 const APP_EXCEPTION_RULES = ['sssb/no-raw-db-handle', 'sssb/no-raw-request-origin']
-/** A file no entry of the rule may name, with what to do instead. */
-const REFUSED_FILES = {
-    'sssb/no-raw-request-origin': {
-        test: (file) => file.startsWith('src/app/') && /^route\.[^/]*$/.test(file.slice(file.lastIndexOf('/') + 1)),
-        why: (file) =>
-            `\`${file}\` is a route handler, which takes no exception to sssb/no-raw-request-origin: read the visitor's ` +
-            'origin with publicOrigin(request) and their address with clientAddress(request) from ' +
-            '@sssb/kit/adapters/edge-headers',
-    },
+const isRouteFile = (file) => /^route\.[^/]*$/i.test(file.slice(file.lastIndexOf('/') + 1))
+/** What a rule's entries may name beyond the common shape: a message for the file it refuses, or undefined. */
+const FILE_LIMITS = {
+    'sssb/no-raw-request-origin': (file) =>
+        isRouteFile(file)
+            ? `\`${file}\` is a route handler, which takes no exception to sssb/no-raw-request-origin: read the ` +
+              "visitor's origin with publicOrigin(request) and their address with clientAddress(request) from " +
+              '@sssb/kit/adapters/edge-headers'
+            : PROXY_FILE.test(file)
+              ? undefined
+              : `\`${file}\` is not the app's proxy: sssb/no-raw-request-origin takes an entry for src/proxy.* ` +
+                '(or src/middleware.*) only',
 }
 // The backslash is a glob special too: it escapes the character after it, so a literal one must be escaped itself,
 // or a name holding one would match a different path (a directory read from disk may have one on POSIX).
@@ -92,11 +96,17 @@ export async function loadAppLintExceptions(appDir) {
             const { file, reason } = entry ?? {}
             if (typeof file !== 'string' || file.trim() === '') fail(`an entry under \`${rule}\` names no file`)
             if (/[*?]/.test(file)) fail(`\`${file}\` is a glob: an exception names one file`)
-            if (!file.startsWith('src/') || file.includes('\\') || file.split('/').includes('..')) {
+            // An empty or `.` segment is refused with `..`: the filesystem and ESLint's matcher fold `src//app` into
+            // `src/app`, but a test on the string as written does not.
+            if (
+                !file.startsWith('src/') ||
+                file.includes('\\') ||
+                file.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')
+            ) {
                 fail(`\`${file}\` must be a path under the app's src/, relative to the app, with / separators`)
             }
-            const refused = REFUSED_FILES[rule]
-            if (refused?.test(file)) fail(refused.why(file))
+            const refused = FILE_LIMITS[rule]?.(file)
+            if (refused) fail(refused)
             const target = join(appDir, file)
             if (!existsSync(target) || !statSync(target).isFile()) {
                 fail(`\`${file}\` names no file: an exception names one existing file, never a directory`)
