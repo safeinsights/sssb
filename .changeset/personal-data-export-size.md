@@ -14,5 +14,5 @@
 
 **To adopt.** Nothing, unless a person's copy can be larger: then set `PERSONAL_DATA_EXPORT_MAX_BYTES` on the server to
 a whole number of bytes the function's memory can hold. `SssbApp` has no prop for it yet
-(safeinsights/sssb#382). A copy must also be read and zipped within 10 seconds of its run's start, or the export fails `export.timeout` and,
+(safeinsights/sssb#382). A copy must also be read and zipped within 6 seconds of its run's start, or the export fails `export.timeout` and,
 after five attempts, ends blocked; that budget is not a server setting.

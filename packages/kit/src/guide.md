@@ -148,6 +148,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   own erasure) and the person's cancel of a request they started, while it is `requested` or `held`. The service
   refuses anyone pausing their own erasure, and checks a team admin's pause itself; who may cancel is the ability
   check's alone. The scheduled tick does the erasing, so a request moves on only where something ticks.
+- Copies of people's data are stored under `personal-data/` in the app's bucket. `SssbApp` gives its bucket a lifecycle
+  rule that expires them after 8 days, which removes a copy a database restore left without its row; a bucket you bring
+  yourself needs the same rule on that prefix, and none on `personal-data-log/`, the erasure log.
 - Under a fixed org source there are no team admins and no operators: the app's own admins start and approve requests
   through the app's own route, authorizing on a subject of the app's own.
 - Every finished erasure is logged in storage, keyed with `ERASURE_LOG_KEY` and holding nothing in the clear, and the

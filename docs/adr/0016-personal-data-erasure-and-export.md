@@ -281,3 +281,21 @@ Decision 6 is built as written, with these specifics.
   erasure never reaches step 5 while a copy is stored.
 - **After a restore** an export the backup holds can be built for a person erased since, before the replay reopens
   their erasure, and a copy whose request the restore lost is never deleted: safeinsights/sssb#388.
+
+## Addendum (2026-12-01): exports after the replay, and a backstop for copies a restore orphans
+
+Two gaps between the export and the replay after a backup restore (safeinsights/sssb#388), closed on the owner's
+decision of 2026-12-01:
+
+- **The tick runs erasures, then the replay, then exports.** The personal-data drain is one drain run in two halves
+  under windows of their own: erasure runs may start until 18 seconds, the replay until 20, export runs (build,
+  cleanup, expiry) until 21. An export the backup held in `requested` or `running`, for a person erased after the
+  backup, now meets the erase request the replay has just reopened, and the export's own open-erasure check cancels it:
+  no copy is built, stored or announced. To keep an export started at 21 seconds inside the server's 30, its build
+  budget (`exportBudgetMs`) is 6 seconds by default, not the 10 the addendum on the export said.
+- **The bucket expires copies after 8 days.** Object storage is not restored with the database, so a copy made after
+  the backup can lose its row, and every deletion path starts from a row. `SssbApp`'s storage bucket gains a lifecycle
+  rule that expires objects under `personal-data/` after 8 days (the copy's 7 days plus the cleanup's 30-minute settle
+  window, rounded up), non-current versions included, and nothing else: the erasure log under `personal-data-log/` is
+  outside the prefix. A deployment that brings its own bucket adds the same rule. A sweep of row-less copies was not
+  built: nothing reads a copy without its row, and the rule bounds its life.

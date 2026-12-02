@@ -9762,3 +9762,25 @@ Calls made in building it, several of them changed by three review rounds:
 - **`sssb doctor` does not report storage `none` yet.** Doctor reads no app's `config/params.ts` today (it is
   TypeScript, and doctor is plain JavaScript that loads none), so the report needs a reader of its own; the server says
   it at boot instead (the registry's `erasureLog`). safeinsights/sssb#384. Rejected: a text match on `params.ts`.
+
+## Personal data, the restore and the export: exports after the replay, and a bucket backstop (2026-12-01, `fix/data-requests-restore-export`, safeinsights/sssb#388)
+
+The owner chose on 2026-12-01 to close safeinsights/sssb#388 on `int-data-requests` as a small slice. Calls made:
+
+- **One drain, run in two halves around the replay**: erasures (until 18 s), the replay (until 20 s), exports (until
+  21 s), through `runPersonalDataTick` (`server-lib/personal-data-tick.ts`), which the tick calls and the restore test
+  drives. A restored export then meets the erase request the replay reopened, and is cancelled by the checks it
+  already has. Rejected: the export run consulting the erasure log's staleness itself, which lists the tenant's whole
+  log on every export and duplicates the replay's matching; and running the replay first, which puts its growing
+  listing ahead of the erasures.
+- **The export's default build budget is 6 seconds**, down from 10, so an export started at 21 seconds still leaves time
+  for its put, its move to `done`, its notice and the response inside the server's 30.
+- **The tick's answer keeps `personalData` for the erasure half and adds `personalDataExports`.** Rejected: one merged
+  count, which would hide which half stopped.
+- **`SssbApp`'s storage bucket expires `personal-data/` after 8 days**, `ceil((7 days + 30 minutes) / 1 day)`, defined
+  once in `packages/cdk/src/personal-data-lifecycle.js` and held to the kit's constants by a repository test, which also
+  holds the prefix apart from `personal-data-log/`, `exports/` and `attachments/`. Non-current versions expire after a
+  day, though the bucket is not versioned. The rule changes the bucket in place: the stateful logical ids are unchanged.
+  Rejected: a sweep of row-less copies, since nothing reads a copy without its row and the rule bounds its life.
+- **The kit's export constants and the copy prefix moved into `server-lib/personal-data-export-keys.ts`**, which
+  imports nothing, so a repository test can bundle them; `@sssb/kit/server-lib/personal-data` still exports them.
