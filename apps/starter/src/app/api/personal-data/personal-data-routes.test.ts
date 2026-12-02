@@ -13,24 +13,27 @@ import { POST as postCancel } from './requests/[id]/cancel/route'
 // faked. Low-entropy fixture ids and slugs (gitleaks): no hex, no real UUIDs but the shape the routes check.
 const h = vi.hoisted(() => ({
     requireUser: vi.fn(),
-    sessionScope: vi.fn(),
-    selfViewFor: vi.fn(),
+    tenantIdForSlug: vi.fn(),
+    orgIdForSlug: vi.fn(),
+    listPersonalDataRequestsOfPerson: vi.fn(),
     getPersonalDataRequest: vi.fn(),
     requestExport: vi.fn(),
     requestErasure: vi.fn(),
     cancelRequest: vi.fn(),
     downloadExport: vi.fn(),
 }))
-vi.mock('@sssb/kit/adapters/index', () => ({ auth: { requireUser: h.requireUser }, db: {}, storageInUse: null }))
+vi.mock('@sssb/kit/adapters/index', () => ({
+    auth: { requireUser: h.requireUser },
+    db: {},
+    storageInUse: null,
+    erasureLog: null,
+}))
+vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
+vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
 vi.mock('@sssb/kit/db/personal-data', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@sssb/kit/db/personal-data')>()),
     getPersonalDataRequest: h.getPersonalDataRequest,
-}))
-vi.mock('@sssb/kit/server-lib/personal-data-routes', () => ({
-    personalDataDeps: () => ({}),
-    sessionActor: (user: AuthUser) => ({ userId: user.id, credential: { kind: 'session', id: null } }),
-    sessionScope: h.sessionScope,
-    selfViewFor: h.selfViewFor,
+    listPersonalDataRequestsOfPerson: h.listPersonalDataRequestsOfPerson,
 }))
 vi.mock('@sssb/kit/server-lib/personal-data', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@sssb/kit/server-lib/personal-data')>()),
@@ -86,8 +89,9 @@ function row(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
     for (const fn of Object.values(h)) fn.mockReset()
     h.requireUser.mockResolvedValue(user())
-    h.sessionScope.mockResolvedValue({ tenantId: 'tenant-northwind', orgId: 'org-frontline' })
-    h.selfViewFor.mockResolvedValue({ email: 'dana.okoye@example.test', offers: {}, erase: null, export: null })
+    h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
+    h.orgIdForSlug.mockResolvedValue('org-frontline')
+    h.listPersonalDataRequestsOfPerson.mockResolvedValue([])
     h.getPersonalDataRequest.mockResolvedValue(row())
     h.requestExport.mockResolvedValue({ request: { id: ID, state: 'requested' }, created: true })
     h.requestErasure.mockResolvedValue({ request: { id: ID, state: 'held' }, created: true })
@@ -99,8 +103,18 @@ describe('GET /api/personal-data (the signed-in person’s own view)', () => {
     test('answers the view of the session’s own person', async () => {
         const response = await getView(get('/api/personal-data'))
         expect(response.status).toBe(200)
-        expect(await response.json()).toMatchObject({ email: 'dana.okoye@example.test' })
-        expect(h.selfViewFor).toHaveBeenCalledWith(user(), { tenantId: 'tenant-northwind', orgId: 'org-frontline' })
+        expect(await response.json()).toMatchObject({
+            email: 'dana.okoye@example.test',
+            offers: { export: false },
+            erase: null,
+            export: null,
+        })
+        // Read for the session's own person, in the session's own tenant.
+        expect(h.listPersonalDataRequestsOfPerson).toHaveBeenCalledWith(
+            expect.anything(),
+            'tenant-northwind',
+            'user-ada',
+        )
     })
 
     test('a person with the role none (no standing) still reads their own', async () => {
@@ -112,7 +126,7 @@ describe('GET /api/personal-data (the signed-in person’s own view)', () => {
         h.requireUser.mockRejectedValue(new AuthRequiredError())
         expect((await getView(get('/api/personal-data'))).status).toBe(401)
         h.requireUser.mockResolvedValue(user())
-        h.sessionScope.mockResolvedValue(null)
+        h.orgIdForSlug.mockResolvedValue(null)
         expect((await getView(get('/api/personal-data'))).status).toBe(404)
     })
 })

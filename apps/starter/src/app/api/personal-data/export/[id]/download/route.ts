@@ -1,9 +1,11 @@
-import { auth, db, storageInUse } from '@sssb/kit/adapters/index'
+import { auth } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
-import { getPersonalDataRequest } from '@sssb/kit/db/personal-data'
-import { ForbiddenError, NotFoundError } from '@sssb/kit/ports/errors'
-import { downloadExport } from '@sssb/kit/server-lib/personal-data'
-import { sessionActor, sessionScope } from '@sssb/kit/server-lib/personal-data-routes'
+import {
+    redirectToCopy,
+    refusedAsMissing,
+    requestForRoute,
+    requireScope,
+} from '@sssb/kit/server-lib/personal-data-routes'
 import { requireUuidParam, withPortErrors } from '../../../../respond'
 
 /**
@@ -16,23 +18,17 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const id = requireUuidParam((await context.params).id)
-        const scope = await sessionScope(user)
-        if (!scope) return Response.json({ error: 'unknown org' }, { status: 404 })
-        const found = await getPersonalDataRequest(db, scope.tenantId, id)
+        const scope = await requireScope(user)
         // A missing copy and a refusal below are the one NotFoundError, so withPortErrors gives both one answer.
-        if (!found || found.kind !== 'export') throw new NotFoundError()
+        const found = await requestForRoute(scope, id, 'export')
         try {
             authorize(user, scope.orgId, 'download', {
                 type: 'PersonalDataRequest',
-                ownerId: found.subjectUserId ?? undefined,
+                ...(found.subjectUserId !== null && { ownerId: found.subjectUserId }),
             })
         } catch (error) {
-            throw error instanceof ForbiddenError ? new NotFoundError() : error
+            throw refusedAsMissing(error)
         }
-        const { url } = await downloadExport(
-            { db, storage: storageInUse },
-            { tenantId: scope.tenantId, requestId: id, actor: sessionActor(user) },
-        )
-        return new Response(null, { status: 303, headers: { location: url } })
+        return redirectToCopy(user, scope, id)
     })
 }

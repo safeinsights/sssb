@@ -3,11 +3,27 @@ import { auth, db, erasureLog, storageInUse } from '../adapters/index'
 import { abilityActorFromUser } from '../authz/authorize'
 import { defineAbilitiesFor } from '../core/abilities'
 import type { PersonalDataSelfView } from '../core/personal-data-view'
-import { listPersonalDataRequestsOfPerson, type PersonalDataRequest } from '../db/personal-data'
+import {
+    getPersonalDataRequest,
+    listPersonalDataRequestsOfPerson,
+    type PersonalDataRequest,
+    type PersonalDataRequestKind,
+} from '../db/personal-data'
 import { orgIdForSlug } from '../db/org-lookup'
 import { tenantIdForSlug } from '../db/tenant-lookup'
 import type { AuthUser } from '../ports/auth'
-import type { PersonalDataActor, PersonalDataDeps } from './personal-data'
+import { ForbiddenError, NotFoundError } from '../ports/errors'
+import {
+    approveRequest,
+    cancelRequest,
+    downloadExport,
+    type PersonalDataActor,
+    type PersonalDataDeps,
+    PersonalDataExportUnavailableError,
+    requestErasure,
+    requestExport,
+    resumeRequest,
+} from './personal-data'
 import { buildSelfView } from './personal-data-views'
 
 /**
@@ -77,4 +93,103 @@ export async function selfViewFor(
         mayCancel: (request) => personMayCancel(user, scope.orgId, request),
         ...(now && { now }),
     })
+}
+
+/** The session's tenant and active org, or `NotFoundError` (a 404) when either no longer exists. */
+export async function requireScope(user: AuthUser): Promise<{ tenantId: string; orgId: string }> {
+    const scope = await sessionScope(user)
+    if (!scope) throw new NotFoundError()
+    return scope
+}
+
+/**
+ * The request of this id and kind in the tenant, or `NotFoundError`: who may act on a request often depends on the request
+ * (whom it is about, who started it, its state), so a route reads it before it authorizes. A missing request and one of
+ * the other kind are the one answer.
+ */
+export async function requestForRoute(
+    scope: { tenantId: string },
+    id: string,
+    kind: PersonalDataRequestKind,
+): Promise<PersonalDataRequest> {
+    const found = await getPersonalDataRequest(db, scope.tenantId, id)
+    if (!found || found.kind !== kind) throw new NotFoundError()
+    return found
+}
+
+/**
+ * What a route throws from a refused `authorize` where the request was read first: the refusal is answered as a missing
+ * request is, so no id can be probed. Any other error is itself. Use as `throw refusedAsMissing(error)` in a `catch`
+ * that always rethrows.
+ */
+export function refusedAsMissing(error: unknown): unknown {
+    return error instanceof ForbiddenError ? new NotFoundError() : error
+}
+
+/** What a request-moving route answers: the request's id and where it is now. */
+const moved = (request: { id: string; state: string }): Response =>
+    Response.json({ ok: true, requestId: request.id, state: request.state })
+
+/**
+ * Asks for a copy of `subjectUserId`'s data (the route has authorized it: `by: 'self'` for the person's own, `'operator'`
+ * for an operator's), and answers 501 where the app keeps no storage: a fact of the deployment, not of the request.
+ */
+export async function askForCopy(
+    user: AuthUser,
+    scope: { tenantId: string; orgId: string },
+    input: { by: 'self' | 'operator'; subjectUserId: string },
+): Promise<Response> {
+    try {
+        const { request } = await requestExport(personalDataDeps(), {
+            ...scope,
+            actor: sessionActor(user),
+            ...input,
+        })
+        return moved(request)
+    } catch (error) {
+        if (error instanceof PersonalDataExportUnavailableError) {
+            return Response.json({ error: 'export-unavailable' }, { status: 501 })
+        }
+        throw error
+    }
+}
+
+/** Asks for the erasure of `subjectUserId` (the route has authorized it), held, or waiting for approval, as the policy says. */
+export async function askForErasure(
+    user: AuthUser,
+    scope: { tenantId: string; orgId: string },
+    input: { by: 'self' | 'operator'; subjectUserId: string },
+): Promise<Response> {
+    const { request } = await requestErasure(personalDataDeps(), { ...scope, actor: sessionActor(user), ...input })
+    return moved(request)
+}
+
+/**
+ * Sends the person to a short-lived link to their copy (a 303), after the route has read the request and authorized
+ * `download` on it. The service answers anyone but the subject the one not-found answer again.
+ */
+export async function redirectToCopy(
+    user: AuthUser,
+    scope: { tenantId: string },
+    requestId: string,
+): Promise<Response> {
+    const { url } = await downloadExport(
+        { db, storage: storageInUse },
+        { tenantId: scope.tenantId, requestId, actor: sessionActor(user) },
+    )
+    return new Response(null, { status: 303, headers: { location: url } })
+}
+
+/**
+ * Cancels, approves or resumes an erasure (the route has authorized the move). The service does not look at who asks:
+ * the route's `authorize` is the whole check.
+ */
+export async function moveErasure(
+    move: 'cancel' | 'approve' | 'resume',
+    user: AuthUser,
+    scope: { tenantId: string },
+    requestId: string,
+): Promise<Response> {
+    const service = { cancel: cancelRequest, approve: approveRequest, resume: resumeRequest }[move]
+    return moved(await service(personalDataDeps(), { tenantId: scope.tenantId, requestId, actor: sessionActor(user) }))
 }

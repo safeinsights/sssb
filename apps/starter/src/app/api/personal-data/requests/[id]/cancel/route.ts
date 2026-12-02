@@ -1,9 +1,6 @@
-import { auth, db } from '@sssb/kit/adapters/index'
+import { auth } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
-import { getPersonalDataRequest } from '@sssb/kit/db/personal-data'
-import { ForbiddenError, NotFoundError } from '@sssb/kit/ports/errors'
-import { cancelRequest } from '@sssb/kit/server-lib/personal-data'
-import { personalDataDeps, sessionActor, sessionScope } from '@sssb/kit/server-lib/personal-data-routes'
+import { moveErasure, refusedAsMissing, requestForRoute, requireScope } from '@sssb/kit/server-lib/personal-data-routes'
 import { requireUuidParam, withPortErrors } from '../../../../respond'
 
 /**
@@ -16,26 +13,19 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const id = requireUuidParam((await context.params).id)
-        const scope = await sessionScope(user)
-        if (!scope) return Response.json({ error: 'unknown org' }, { status: 404 })
-        const found = await getPersonalDataRequest(db, scope.tenantId, id)
-        if (!found || found.kind !== 'erase') throw new NotFoundError()
+        const scope = await requireScope(user)
+        const found = await requestForRoute(scope, id, 'erase')
         try {
             authorize(user, scope.orgId, 'cancel', {
                 type: 'PersonalDataRequest',
                 orgId: scope.orgId,
-                ownerId: found.subjectUserId ?? undefined,
+                ...(found.subjectUserId !== null && { ownerId: found.subjectUserId }),
                 requestedBy: found.requestedBy,
                 requestState: found.state,
             })
         } catch (error) {
-            throw error instanceof ForbiddenError ? new NotFoundError() : error
+            throw refusedAsMissing(error)
         }
-        const cancelled = await cancelRequest(personalDataDeps(), {
-            tenantId: scope.tenantId,
-            requestId: id,
-            actor: sessionActor(user),
-        })
-        return Response.json({ ok: true, requestId: cancelled.id, state: cancelled.state })
+        return moveErasure('cancel', user, scope, id)
     })
 }

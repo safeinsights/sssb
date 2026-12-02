@@ -19,7 +19,8 @@ const h = vi.hoisted(() => ({
     requireUser: vi.fn(),
     listMembers: vi.fn(),
     findAccount: vi.fn(),
-    sessionScope: vi.fn(),
+    tenantIdForSlug: vi.fn(),
+    orgIdForSlug: vi.fn(),
     getPersonalDataRequest: vi.fn(),
     listOpenPersonalDataRequests: vi.fn(),
     listPersonalDataRequestsOfPerson: vi.fn(),
@@ -33,8 +34,9 @@ const h = vi.hoisted(() => ({
     erasureLog: { current: null as unknown },
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({
-    auth: { requireUser: h.requireUser, listMembers: h.listMembers },
+    auth: { requireUser: h.requireUser, listMembers: h.listMembers, findAccount: h.findAccount },
     db: {},
+    storageInUse: null,
     get erasureLog() {
         return h.erasureLog.current
     },
@@ -45,12 +47,9 @@ vi.mock('@sssb/kit/db/personal-data', async (importOriginal) => ({
     listOpenPersonalDataRequests: h.listOpenPersonalDataRequests,
     listPersonalDataRequestsOfPerson: h.listPersonalDataRequestsOfPerson,
 }))
+vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
+vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
 vi.mock('@sssb/kit/db/agreements', () => ({ listUserAcceptanceRecords: h.listUserAcceptanceRecords }))
-vi.mock('@sssb/kit/server-lib/personal-data-routes', () => ({
-    personalDataDeps: () => ({ auth: { findAccount: h.findAccount } }),
-    sessionActor: (user: AuthUser) => ({ userId: user.id, credential: { kind: 'session', id: null } }),
-    sessionScope: h.sessionScope,
-}))
 vi.mock('@sssb/kit/server-lib/personal-data', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@sssb/kit/server-lib/personal-data')>()),
     approveRequest: h.approveRequest,
@@ -110,7 +109,8 @@ beforeEach(() => {
     for (const [key, fn] of Object.entries(h)) if (key !== 'erasureLog') (fn as ReturnType<typeof vi.fn>).mockReset()
     h.erasureLog.current = null
     h.requireUser.mockResolvedValue(OPERATOR)
-    h.sessionScope.mockResolvedValue({ tenantId: 'tenant-northwind', orgId: 'org-frontline' })
+    h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
+    h.orgIdForSlug.mockResolvedValue('org-frontline')
     h.getPersonalDataRequest.mockResolvedValue(held())
     h.listOpenPersonalDataRequests.mockResolvedValue([held()])
     h.listPersonalDataRequestsOfPerson.mockResolvedValue([])

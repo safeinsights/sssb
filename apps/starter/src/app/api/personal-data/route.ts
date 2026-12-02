@@ -1,6 +1,6 @@
 import { auth } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
-import { sessionScope, selfViewFor } from '@sssb/kit/server-lib/personal-data-routes'
+import { requireScope, selfViewFor } from '@sssb/kit/server-lib/personal-data-routes'
 import { withPortErrors } from '../respond'
 
 /**
@@ -11,8 +11,7 @@ import { withPortErrors } from '../respond'
 export async function GET(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {
         const user = await auth.requireUser()
-        const scope = await sessionScope(user)
-        if (!scope) return Response.json({ error: 'unknown org' }, { status: 404 })
+        const scope = await requireScope(user)
         // A read of the person's own account: the self-only subject, which any signed-in person holds for themselves.
         authorize(user, scope.orgId, 'update', { type: 'User', ownerId: user.id })
         return Response.json(await selfViewFor(user, scope))

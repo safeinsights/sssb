@@ -1,7 +1,6 @@
 import { auth } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
-import { resumeRequest } from '@sssb/kit/server-lib/personal-data'
-import { personalDataDeps, sessionActor, sessionScope } from '@sssb/kit/server-lib/personal-data-routes'
+import { moveErasure, requireScope } from '@sssb/kit/server-lib/personal-data-routes'
 import { requireUuidParam, withPortErrors } from '../../../../respond'
 
 /**
@@ -13,14 +12,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const id = requireUuidParam((await context.params).id)
-        const scope = await sessionScope(user)
-        if (!scope) return Response.json({ error: 'unknown org' }, { status: 404 })
+        const scope = await requireScope(user)
         authorize(user, scope.orgId, 'resume', { type: 'PersonalDataRequest', orgId: scope.orgId })
-        const moved = await resumeRequest(personalDataDeps(), {
-            tenantId: scope.tenantId,
-            requestId: id,
-            actor: sessionActor(user),
-        })
-        return Response.json({ ok: true, requestId: moved.id, state: moved.state })
+        return moveErasure('resume', user, scope, id)
     })
 }
