@@ -281,3 +281,55 @@ Decision 6 is built as written, with these specifics.
   erasure never reaches step 5 while a copy is stored.
 - **After a restore** an export the backup holds can be built for a person erased since, before the replay reopens
   their erasure, and a copy whose request the restore lost is never deleted: safeinsights/sssb#388.
+
+## Addendum (2026-12-01): exports after the replay, and a backstop for copies a restore orphans
+
+Two gaps between the export and the replay after a backup restore (safeinsights/sssb#388), closed on the owner's
+decision of 2026-12-01. The two addenda above stay as written; where this one differs from them, it supersedes them:
+the export addendum's time budget counted from the run's start, its run's checks for an "open" erasure and its download
+rule; and the replay addendum's replay "after the personal-data drain" and its listing that the deadline never cuts.
+
+- **The tick runs erasures, then the replay, then exports** (`runPersonalDataTick`,
+  `server-lib/personal-data-tick.ts`). The personal-data drain is one drain run in two halves under windows of their
+  own: erasure runs may start until 18 seconds, the replay until 20, export runs (build, cleanup, expiry) until 21. An
+  export the backup held in `requested` or `running`, for a person erased after the backup, meets the erase request the
+  replay has just reopened (`running`), and the run's check cancels it (`erasure`) before anything is read.
+- **The guard is in the export's run, not the tick.** The tick's replay can be cut short by its bound or its window,
+  and a run can be called outside the tick. So where a log is kept, a run that would make a copy first replays its own
+  tenant's log (`replayTenantErasureLog`: at most 20 stale entries, starting none after 3 seconds from the run's start
+  or within a second of the tick's export deadline). It makes the copy only when that comes back clean (the log listed,
+  every stale entry replayed, none failed, none left) with a second still left before the deadline. Otherwise it gives
+  its claim back: the attempt the claim counted returned, the export due as it was, nothing of the person read, the
+  row's `last_error` `export.replay`, and a warning naming the tenant where the log was not clean. A run whose caller
+  leaves `erasureLog` out fails before anything is read.
+- **One verdict per tenant per tick.** The tick's replay records each tenant it found clean or failing, and the first
+  export run in a tenant it did not finish records its own. A clean tenant's log is not listed again in that tick; in
+  one that is not clean, the tick's other exports are not claimed (their rows say `export.replay`) and one warning says
+  so. Every export left waiting this way counts as `deferred` in the tick's `personalDataExports`.
+- **The build's time.** `exportBudgetMs` is still 10 seconds by default, now counted from the end of the run's replay,
+  and the tick passes an `exportDeadline` 27 seconds from its start (`PERSONAL_DATA_EXPORT_DEADLINE_MS`), which leaves 3
+  of the server's 30 for the put, the move to `done`, its audit, the notice and the response. A run's budget is the
+  lesser of the two. A run with under a second left does not start its build: at its start it claims nothing; after its
+  replay it gives its claim back (`export.replay`). Either way no attempt is spent.
+- **Running or settling, not merely open.** The run's three erasure checks, `downloadExport` and the early expiry
+  act only beside an erasure of the person that is `running` or `settling` (`ERASING_STATES`). `downloadExport` refuses
+  a copy beside one with the same not-found answer, and the export half lists a `done` export beside one before its
+  copy's time is up and expires it, unless an earlier such expiry failed and backed it off. During an erasure's hold the
+  person keeps, and may download, the copy they asked for before it; the erasure's step 2 deletes it when it runs.
+  `requestExport` still refuses while any erasure of the person is open.
+- **Accepted.** Between a restore and the first replay that reopens the person's erasure, a `done` export the restore
+  brought back for a person erased since can still be downloaded: `downloadExport` does not read the log. That stretch
+  ends, at the latest, at the first replay that covers the tenant: the tick's, or any export run's there. Outside the
+  tick, a run never makes a copy in a tenant whose log takes over 3 seconds to list; only the tick, whose own replay
+  has a longer window and leaves its runs a clean verdict, builds there. A tenant whose log holds an object that is not
+  an entry, or an entry this key did not write, builds no export until it is removed, warned every tick.
+- **The replay's listing stops at its deadline**, checked after the store's list call and before each query for which
+  entries are current; a tenant's listing it stops is not clean. The store's list call, and a tenant's read of its
+  values, are still not cut short.
+- **The bucket expires copies after 8 days.** Object storage is not restored with the database, so a copy made after
+  the backup can lose its row, and every deletion path starts from a row. `SssbApp`'s storage bucket gains a lifecycle
+  rule that expires objects under `personal-data/` after 8 days (the copy's 7 days plus the cleanup's 30-minute settle
+  window, rounded up), non-current versions after a day, and nothing else: the erasure log under `personal-data-log/` is
+  outside the prefix. CloudFormation now owns the bucket's lifecycle configuration, so the deploy that adds the rule
+  replaces any rule added to the bucket by hand. A deployment that brings its own bucket adds the same rule. A sweep of
+  row-less copies was not built: nothing reads a copy without its row, and the rule bounds its life.

@@ -40,14 +40,17 @@ import {
     listErasureLog,
     readErasureLogEntry,
 } from './erasure-log'
-import { ERASURE_REPLAY_ACTOR, recordReplayEvent } from './personal-data'
+import { ERASURE_REPLAY_ACTOR, type ErasureLogVerdicts, recordReplayEvent } from './personal-data'
 
 /**
  * THE REPLAY AFTER A BACKUP RESTORE (safeinsights/sssb#101, ADR-0016 decision 7). A restore brings back everyone erased
  * since the backup was taken. The erasure log (./erasure-log.ts) lives in storage, which a database restore does not
- * touch, so it still names each of them. The scheduled tick runs this last, after the personal-data drain
- * (./scheduled-tick.ts), and a request it reopens is erased through the normal run (`runPersonalDataRequest`,
- * ./personal-data.ts) by the next tick's drain.
+ * touch, so it still names each of them. The scheduled tick runs this between the personal-data drain's erasure half
+ * and its export half (`runErasureReplay`, called by ./personal-data-tick.ts), and a request it reopens is erased
+ * through the normal run (`runPersonalDataRequest`, ./personal-data.ts) by the next tick's drain. An export's run also
+ * replays its own tenant's log, the same way, before it makes a copy (`replayTenantErasureLog`), wherever it runs: in
+ * a tick where the tick's replay left that tenant without a verdict, and on every run outside a tick
+ * (safeinsights/sssb#388).
  *
  * WHAT IS CURRENT. A request's entry is written at the end of its first pass, once the person's rows are erased, and
  * kept as it is by the settle pass (`writeErasureLogEntry` never replaces one). So in a database that was not restored to
@@ -97,9 +100,17 @@ import { ERASURE_REPLAY_ACTOR, recordReplayEvent } from './personal-data'
  * BOUNDED AND FAIR as the tick's drains are (../db/drain-budget.ts): each tenant's log is listed (one list call, then one
  * query per `LOGGED_REQUESTS_CHUNK` ids for which are current), its stale entries are queued (shuffled, then bounded),
  * and they run one tenant's in turn until `maxItems` or the deadline. A tenant whose listing fails counts as `failed` and
- * is listed again next tick. A tenant's values are read (in pages, `CANDIDATES_PAGE`) and hashed at most once per tick,
- * when it has a stale entry. The listing grows with every erasure ever logged, restore or not, and neither it nor one
- * tenant's read of its values is cut short by the deadline, which is checked between tenants and between entries.
+ * is listed again next tick. A tenant's values are read (in pages, `CANDIDATES_PAGE`) and hashed at most once per
+ * replay (the tick's, or an export run's of its tenant), when it has a stale entry. The listing grows with every
+ * erasure ever logged, restore or not. The deadline is checked between tenants and between entries, and within a
+ * tenant's listing after the store's list call and before each query for which entries are current: past it, that
+ * tenant's listing stops, nothing of it is replayed, and it is not clean (a store's own list call, and one tenant's
+ * read of its values, are not cut short).
+ *
+ * THE TICK'S VERDICTS. Given the tick's verdicts (`ErasureLogVerdicts`, ./personal-data.ts), the replay records each
+ * tenant it found clean (listed, every stale entry replayed) and each where a listing or an entry failed, so the tick's
+ * export runs there neither list the log again nor try what just failed. A tenant it did not finish (its bound, its
+ * deadline) gets no verdict: the first export run there replays the rest itself.
  */
 
 /** Who the replay is, as a request's `requested_by` and its events' actor (./personal-data.ts, where the run reads it). */
@@ -167,11 +178,68 @@ export async function runErasureReplay(
     now: Date,
     deps: ErasureReplayDeps,
     budget?: DrainBudget,
+    verdicts?: ErasureLogVerdicts,
 ): Promise<ErasureReplayResult> {
     const limit = resolveDrainBudget(budget)
-    const counts = { reopened: 0, resumed: 0, reconciled: 0, skipped: 0, failed: 0 }
-    if (!beforeDeadline(limit)) return { ...counts, deferred: 0, stoppedBy: 'time' }
+    if (!beforeDeadline(limit)) {
+        return { reopened: 0, resumed: 0, reconciled: 0, skipped: 0, failed: 0, deferred: 0, stoppedBy: 'time' }
+    }
     const tenants = await allTenantIds(db)
+    const { counts, drained, left, failedIn, cut } = await replayTenants(db, now, deps, tenants, limit)
+    if (verdicts) {
+        for (const { id } of tenants) {
+            // Failed: not clean, and not tried again this tick. Clean: not listed again this tick. Neither (left by the
+            // bound or the deadline, or never listed): no verdict, for the tick's export runs to replay the rest.
+            if (failedIn.has(id)) verdicts.set(id, { clean: false, told: false })
+            else if (left.get(id) === 0 && !cut.has(id)) verdicts.set(id, { clean: true, told: false })
+        }
+    }
+    return { ...counts, ...drained }
+}
+
+/**
+ * Replays the stale entries of one tenant's erasure log, at most `budget.maxItems` of them and none after its deadline:
+ * what an export's run does before it makes a copy (`runPersonalDataRequest`, safeinsights/sssb#388). True only when
+ * the tenant is CLEAN: its log listed without failure, and every stale entry replayed (reopened, resumed, reconciled,
+ * or found current), none left by the bound or the deadline and none failed; so every erasure a restore undid in the
+ * tenant is open again.
+ */
+export async function replayTenantErasureLog(
+    db: DbPort,
+    tenantId: string,
+    now: Date,
+    deps: ErasureReplayDeps,
+    budget: DrainBudget,
+): Promise<boolean> {
+    const limit = resolveDrainBudget(budget)
+    if (!beforeDeadline(limit)) return false
+    const { left, failedIn, cut } = await replayTenants(db, now, deps, [{ id: tenantId }], limit)
+    return left.get(tenantId) === 0 && !failedIn.has(tenantId) && !cut.has(tenantId)
+}
+
+/**
+ * The replay of `tenants`, one tenant's entries in turn, within `limit`: its counts, what it left (`drained`), and per
+ * tenant the stale entries not replayed (`left`; a tenant never listed has none there), whether its listing or an
+ * entry failed (`failedIn`), and whether its listing stopped at the deadline (`cut`).
+ */
+async function replayTenants(
+    db: DbPort,
+    now: Date,
+    deps: ErasureReplayDeps,
+    tenants: readonly { id: string }[],
+    limit: DrainBudget,
+): Promise<{
+    counts: Omit<ErasureReplayResult, keyof DrainLeft>
+    drained: DrainLeft
+    left: ReadonlyMap<string, number>
+    failedIn: ReadonlySet<string>
+    cut: ReadonlySet<string>
+}> {
+    const counts = { reopened: 0, resumed: 0, reconciled: 0, skipped: 0, failed: 0 }
+    const left = new Map<string, number>()
+    const failedIn = new Set<string>()
+    const cut = new Set<string>()
+    const replayed = (tenantId: string) => left.set(tenantId, (left.get(tenantId) ?? 0) - 1)
     const perTenant = listingLimit(limit)
     const hashed = new Map<string, Promise<HashedCandidates>>()
     const candidatesOf = (tenantId: string): Promise<HashedCandidates> => {
@@ -182,12 +250,19 @@ export async function runErasureReplay(
         }
         return found
     }
-    const left = await drainFairly(
+    const drained = await drainFairly(
         tenants,
         limit,
         async (tenantId) => {
             try {
-                const stale = await staleEntries(db, deps.erasureLog, tenantId)
+                const stale = await staleEntriesWithin(db, deps.erasureLog, tenantId, limit)
+                if (stale === null) {
+                    // Listed past the deadline: nothing of it runs now, and it is not clean (a later run lists it again).
+                    cut.add(tenantId)
+                    return []
+                }
+                // All of them, listed or not: an entry the listing limit leaves keeps the tenant from being clean.
+                left.set(tenantId, stale.length)
                 // Shuffled before the bound, so entries that stay stale (one failing every tick) cannot take a tenant's
                 // whole share tick after tick.
                 return perTenant === null ? stale : shuffled(stale, limit, (id) => id).slice(0, perTenant)
@@ -195,6 +270,7 @@ export async function runErasureReplay(
                 // One tenant's listing (the store, or the database) failing must not fail the tick, nor the drains after
                 // the replay: counted, said, and listed again next tick.
                 counts.failed += 1
+                failedIn.add(tenantId)
                 console.warn(
                     `SSSB personal data: the erasure log of tenant ${tenantId} could not be listed (${error instanceof Error ? error.name : 'error'})`,
                 )
@@ -205,18 +281,21 @@ export async function runErasureReplay(
         async (requestId, tenantId) => {
             try {
                 const outcome = await replayEntry(db, tenantId, requestId, deps, now, candidatesOf)
+                if (outcome !== 'unreadable') replayed(tenantId)
                 if (outcome === 'reopened') counts.reopened += 1
                 else if (outcome === 'resumed') counts.resumed += 1
                 else if (outcome === 'reconciled') counts.reconciled += 1
                 else if (outcome === 'unreadable') {
                     // Never taken for "nothing to do": the person it logged would stay back after a restore.
                     counts.failed += 1
+                    failedIn.add(tenantId)
                     console.warn(
                         `SSSB personal data: erasure ${requestId} in tenant ${tenantId} has a log object that is not an entry`,
                     )
                 } else counts.skipped += 1
             } catch (error) {
                 counts.failed += 1
+                failedIn.add(tenantId)
                 // The ids only: never a value of the entry, nor the error's message, which may quote one.
                 console.warn(
                     `SSSB personal data: the replay of erasure ${requestId} in tenant ${tenantId} failed (${error instanceof Error ? error.name : 'error'})`,
@@ -224,15 +303,38 @@ export async function runErasureReplay(
             }
         },
     )
-    return { ...counts, ...left }
+    // A listing the deadline stopped is the deadline stopping the replay, whatever else was left.
+    return {
+        counts,
+        drained: cut.size > 0 && drained.stoppedBy === null ? { ...drained, stoppedBy: 'time' } : drained,
+        left,
+        failedIn,
+        cut,
+    }
 }
 
 /** The tenant's log entries whose request is not current, by request id, in id order. */
 export async function staleEntries(db: DbPort, log: ErasureLogDeps, tenantId: string): Promise<string[]> {
+    // Never null: with no deadline, nothing stops the listing.
+    return (await staleEntriesWithin(db, log, tenantId, resolveDrainBudget(undefined)))!
+}
+
+/**
+ * `staleEntries`, within `limit`'s deadline: checked once the store has listed the log and before each query for which
+ * of its entries are current; null once it has passed (the store's own list call is not cut short).
+ */
+async function staleEntriesWithin(
+    db: DbPort,
+    log: ErasureLogDeps,
+    tenantId: string,
+    limit: DrainBudget,
+): Promise<string[] | null> {
     const ids = await listErasureLog(log.storage, tenantId)
+    if (!beforeDeadline(limit)) return null
     if (ids.length === 0) return []
     const current = new Set<string>()
     for (let i = 0; i < ids.length; i += LOGGED_REQUESTS_CHUNK) {
+        if (i > 0 && !beforeDeadline(limit)) return null
         for (const row of await loggedRequests(db, tenantId, ids.slice(i, i + LOGGED_REQUESTS_CHUNK))) {
             if (CURRENT_STATES.includes(row.state)) current.add(row.id)
         }

@@ -1,7 +1,7 @@
 import type { PGlite } from '@electric-sql/pglite'
 import { personalData } from '@sssb/app-config/personal-data'
 import { Kysely } from 'kysely'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
 import { family } from '../db/family'
 import { migrateRegistryToLatest } from '../db/migrate'
@@ -10,9 +10,11 @@ import { getPersonalDataRequest } from '../db/personal-data'
 import type { DB } from '../db/schema'
 import type { Account } from '../ports/auth'
 import type { DbPort } from '../ports/db'
-import { PreconditionFailedError } from '../ports/errors'
+import type { EmailMessage } from '../ports/email'
+import { NotFoundError, PreconditionFailedError } from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
 import { expectPersonErased } from '../testing/person-erased'
+import { makeTestTmpDir } from '../testing/tmp-dir'
 import {
     ERASURE_LOG_PREFIX,
     type ErasureLogDeps,
@@ -24,16 +26,53 @@ import {
 } from './erasure-log'
 import {
     cancelRequest,
+    downloadExport,
     findErasedPseudonyms,
     PERSONAL_DATA_SETTLE_MS,
     type PersonalDataDeps,
     requestErasure,
+    requestExport,
     runPersonalDataRequest,
 } from './personal-data'
 import { ERASURE_REPLAY_ACTOR, runErasureReplay, staleEntries } from './personal-data-replay'
+import { runPersonalDataTick } from './personal-data-tick'
 
-// The notification fan-out's deferred channels reach the adapter registry; nobody is notified here anyway.
-vi.mock('./defer', () => ({ deferAfterResponse: async () => undefined }))
+// The notification fan-out's email channel runs inline, so a test that hands a run notify deps (the export after a
+// restore) sees any email it sends; every other test passes `notify: null`, and nobody is notified.
+vi.mock('./defer', () => ({ deferAfterResponse: async (_label: string, fn: () => Promise<void>) => fn() }))
+vi.mock('next-intl/server', () => ({
+    getTranslations: async () => (key: string) => key,
+}))
+// The adapter registry the Simulator's clock reads its ports from (`tickPersonalDataDeps`, `simulatorApi`'s drains),
+// pointed by the Simulator's test at a restored world; no other test here reaches it.
+const registry = vi.hoisted(() => ({
+    db: null as unknown,
+    auth: null as unknown,
+    storage: null as unknown,
+    erasureLog: null as unknown,
+    email: null as unknown,
+}))
+vi.mock('../adapters/index', () => ({
+    isSimulated: true,
+    get db() {
+        return registry.db
+    },
+    get auth() {
+        return registry.auth
+    },
+    get storageInUse() {
+        return registry.storage
+    },
+    get erasureLog() {
+        return registry.erasureLog
+    },
+    get email() {
+        return registry.email
+    },
+    // Asked for nothing: the world holds no schedule and no retry for the clock's other drains to start.
+    jobs: {},
+    personalDataExportMaxBytes: 1_000_000,
+}))
 
 /*
  * THE REPLAY AFTER A BACKUP RESTORE, on pglite (safeinsights/sssb#101, ADR-0016 decision 7; the plan's first level of
@@ -70,7 +109,8 @@ function memoryStore() {
         async delete(keys) {
             for (const key of keys) objects.delete(key)
         },
-        getSignedDownloadUrl: () => Promise.reject(new Error('not used')),
+        // Signs whatever it is asked to: whether a copy may be downloaded is `downloadExport`'s to say.
+        getSignedDownloadUrl: async (key: string) => `https://store.example.test/${key}`,
         createUploadTarget: () => Promise.reject(new Error('not used')),
         copy: () => Promise.reject(new Error('not used')),
         head: () => Promise.reject(new Error('not used')),
@@ -104,8 +144,13 @@ function worldOf(client: PGlite): World {
 const nobody = { findAccount: async () => null }
 
 const opened: World[] = []
+// The client is closed too: the dialect's destroy is a no-op (../adapters/fake/pglite-dialect.ts), so a restored world
+// left open keeps its whole database in memory until the file ends, and dozens of them took CI's runner past its memory.
 afterEach(async () => {
-    for (const world of opened.splice(0)) await world.db.destroy()
+    for (const world of opened.splice(0)) {
+        await world.db.destroy()
+        await world.client.close()
+    }
 })
 
 /** A loaded copy of `dump`: the restore. */
@@ -167,6 +212,7 @@ beforeAll(async () => {
     ).id
     base = await world.client.dumpDataDir('none')
     await world.db.destroy()
+    await world.client.close()
 })
 
 /** The provider: accounts by id and address, which a test may delete (the provider's own erasure). */
@@ -1288,5 +1334,919 @@ describe('the replay after a backup restore', () => {
         expect(outcomes).toEqual(['settling', 'done'])
         await expectPersonErased(restored.db, harbor, { id: 'fixture-moved', emails: ['old@example.test'] })
         expect(await staleEntries(restored.port, log, harbor)).toEqual([])
+    })
+})
+
+describe('an export after a backup restore (safeinsights/sssb#388)', () => {
+    it.each(['requested', 'running'] as const)(
+        'builds no copy for a person erased since the backup, whose export the backup holds %s, in the tick the replay reopens their erasure',
+        async (held) => {
+            const original = await restore(base)
+            const store = memoryStore()
+            const log = { storage: store.storage, key: async () => KEY }
+            const { accounts, auth } = provider()
+            const person = `fixture-exported-${held}`
+            const email = `${held}@example.test`
+            accounts.set(person, { id: person, name: 'Gone', emails: [email] })
+            await givePersonRows(original, person, email)
+            const { request: asked } = await requestExport(depsOf(original, auth, log), {
+                tenantId: harbor,
+                orgId: orgs['depot']!,
+                actor: OPERATOR,
+                by: 'operator',
+                subjectUserId: person,
+                now: T0,
+            })
+            expect(asked.state).toBe('requested')
+            if (held === 'running') {
+                // A run the server's limit cut off after its move to `running`: due again at its claim's backoff.
+                await original.db
+                    .updateTable('personal_data_requests')
+                    .set({ state: 'running', next_run_at: T0 })
+                    .where('id', '=', asked.id)
+                    .execute()
+            }
+            const backup = await original.client.dumpDataDir('none')
+
+            // Erased after the backup: the erasure's step 2 ends the export, and the log keeps their entry.
+            const { request: erasure, settled } = await eraseFully(depsOf(original, auth, log), person, 0)
+            expect(settled.outcome).toBe('done')
+            expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+
+            // The restore brings the export back as it was, and no erase request. The provider kept the account
+            // (`accountErasure: 'keep'`), so nothing but an open erasure would stop the build.
+            const restored = await restore(backup)
+            expect(await getPersonalDataRequest(restored.port, harbor, asked.id)).toMatchObject({ state: held })
+            expect(
+                await restored.db
+                    .selectFrom('personal_data_requests')
+                    .select('id')
+                    .where('kind', '=', 'erase')
+                    .execute(),
+            ).toEqual([])
+            expect(accounts.has(person)).toBe(true)
+
+            // One tick's personal-data work, as `runScheduledTick` runs it, with a notifier that records.
+            const sent: EmailMessage[] = []
+            const deps: PersonalDataDeps = {
+                ...depsOf(restored, auth, log),
+                notify: {
+                    db: restored.port,
+                    email: {
+                        send: async (message: EmailMessage) => {
+                            sent.push(message)
+                        },
+                    },
+                    sms: async () => undefined,
+                },
+                publicOrigin: () => 'https://app.example.test',
+            }
+            const later = at(DAY_MS)
+            const tick = await runPersonalDataTick(restored.port, later, deps)
+            expect(tick.erasureReplay).toMatchObject({ reopened: 1, failed: 0 })
+            expect(tick.exports).toMatchObject({ ran: 1, failed: 0 })
+
+            // No copy stored, nobody told, nothing to download.
+            expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+            expect(
+                await restored.db
+                    .selectFrom('notifications')
+                    .select('recipient_user_id')
+                    .where('kind', '=', 'personal-data.export-ready')
+                    .execute(),
+            ).toEqual([])
+            expect(sent).toEqual([])
+            await expect(
+                downloadExport(deps, { tenantId: harbor, requestId: asked.id, actor: { userId: person }, now: later }),
+            ).rejects.toBeInstanceOf(NotFoundError)
+            // Cancelled by the run's own check for an open erasure, before anything was read.
+            expect(await getPersonalDataRequest(restored.port, harbor, asked.id)).toMatchObject({ state: 'cancelled' })
+            const cancelled = await restored.db
+                .selectFrom('audit_events')
+                .select('detail')
+                .where('subject_id', '=', asked.id)
+                .where('action', '=', 'personal-data.export-cancelled')
+                .execute()
+            expect(cancelled).toEqual([{ detail: { reason: 'erasure' } }])
+            // The replay reopened the erasure under its logged id and pseudonym, for the next tick's erasure half.
+            expect(await getPersonalDataRequest(restored.port, harbor, erasure.id)).toMatchObject({
+                kind: 'erase',
+                state: 'running',
+                pseudonym: erasure.pseudonym,
+                subjectUserId: person,
+            })
+        },
+    )
+})
+
+describe("the Simulator's clock after a backup restore runs the tick's order: no copy for a tenant the replay has not covered (safeinsights/sssb#388)", () => {
+    // The Simulator keeps its clock under the data directory: a scratch one, so nothing is written into the repo.
+    const dataDir = makeTestTmpDir('app-simulator-restore-export-')
+    // The Simulator's host and everything it imports load once, here, not inside the first test's own timeout.
+    beforeAll(async () => {
+        process.env['APP_DATA_DIR'] = dataDir
+        await import('./simulator-api')
+    }, 120_000)
+    afterEach(() => {
+        vi.useRealTimers()
+        registry.db = registry.auth = registry.storage = registry.erasureLog = registry.email = null
+    })
+    afterAll(() => {
+        delete process.env['APP_DATA_DIR']
+    })
+
+    /** POSTs `path` to the Simulator's host, as its pages do. */
+    async function simulator(path: string, json: unknown): Promise<Response> {
+        const { simulatorApi } = await import('./simulator-api')
+        const request = new Request(`http://localhost:3000/api/simulator/${path}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(json),
+        })
+        return simulatorApi(request, { params: Promise.resolve({ path: path.split('/') }) })
+    }
+
+    it.each([
+        ['the clock moved a day', 'clock', { action: 'advance', deltaMs: DAY_MS }, T0],
+        ['run-due a day later', 'schedules/run-due', {}, at(DAY_MS)],
+    ] as const)(
+        'builds no copy for a person erased since the backup, whose export the backup holds requested: %s',
+        async (_name, path, body, realNow) => {
+            const original = await restore(base)
+            const store = memoryStore()
+            const log = { storage: store.storage, key: async () => KEY }
+            const { accounts, auth } = provider()
+            const person = 'fixture-exported-simulator'
+            const email = 'simulator@example.test'
+            accounts.set(person, { id: person, name: 'Gone', emails: [email] })
+            await givePersonRows(original, person, email)
+            const { request: asked } = await requestExport(depsOf(original, auth, log), {
+                tenantId: harbor,
+                orgId: orgs['depot']!,
+                actor: OPERATOR,
+                by: 'operator',
+                subjectUserId: person,
+                now: T0,
+            })
+            const backup = await original.client.dumpDataDir('none')
+            const { request: erasure, settled } = await eraseFully(depsOf(original, auth, log), person, 0)
+            expect(settled.outcome).toBe('done')
+
+            // The restore brings the export back `requested`, and no erase request: only the log says the person is
+            // erased, and nothing but the replay's reopened erasure stops the build.
+            const restored = await restore(backup)
+            expect(await getPersonalDataRequest(restored.port, harbor, asked.id)).toMatchObject({
+                state: 'requested',
+            })
+            expect(
+                await restored.db
+                    .selectFrom('personal_data_requests')
+                    .select('id')
+                    .where('kind', '=', 'erase')
+                    .execute(),
+            ).toEqual([])
+
+            // The registry the Simulator's clock reads its ports from: the restored world, the log's store as the
+            // app's storage, and a mailbox that records.
+            const sent: EmailMessage[] = []
+            registry.db = restored.port
+            registry.auth = auth
+            registry.storage = store.storage
+            registry.erasureLog = log
+            registry.email = {
+                send: async (message: EmailMessage) => {
+                    sent.push(message)
+                },
+            }
+            vi.useFakeTimers({ toFake: ['Date'], now: realNow })
+
+            const response = await simulator(path, body)
+            expect(response.status).toBe(200)
+            expect(await response.json()).toMatchObject({
+                ok: true,
+                erasureReplay: { reopened: 1, failed: 0 },
+                personalDataExports: { ran: 1, failed: 0 },
+            })
+
+            // No copy stored, nobody told.
+            expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+            expect(
+                await restored.db
+                    .selectFrom('notifications')
+                    .select('recipient_user_id')
+                    .where('kind', '=', 'personal-data.export-ready')
+                    .execute(),
+            ).toEqual([])
+            expect(sent).toEqual([])
+            await expect(
+                downloadExport(depsOf(restored, auth, log), {
+                    tenantId: harbor,
+                    requestId: asked.id,
+                    actor: { userId: person },
+                    now: at(DAY_MS),
+                }),
+            ).rejects.toBeInstanceOf(NotFoundError)
+            // Cancelled by the run's check for an open erasure, which the replay reopened before the export half ran.
+            expect(await getPersonalDataRequest(restored.port, harbor, asked.id)).toMatchObject({ state: 'cancelled' })
+            expect(
+                await restored.db
+                    .selectFrom('audit_events')
+                    .select('detail')
+                    .where('subject_id', '=', asked.id)
+                    .where('action', '=', 'personal-data.export-cancelled')
+                    .execute(),
+            ).toEqual([{ detail: { reason: 'erasure' } }])
+            expect(await getPersonalDataRequest(restored.port, harbor, erasure.id)).toMatchObject({
+                kind: 'erase',
+                state: 'running',
+                pseudonym: erasure.pseudonym,
+                subjectUserId: person,
+            })
+        },
+    )
+})
+
+describe("an export's run replays its tenant's erasure log before it makes a copy (safeinsights/sssb#388)", () => {
+    /** A provider of `provider()` that also knows one person of lakeside, who has no erasure in the log. */
+    function withLakesidePerson(auth: ReturnType<typeof provider>['auth'], id: string): PersonalDataDeps['auth'] {
+        const account: Account = { id, name: 'Lakeside', emails: [`${id}@example.test`] }
+        return {
+            ...auth,
+            async findAccount(tenantSlug: string, lookup: { id: string } | { email: string }) {
+                if (tenantSlug === 'lakeside') return 'id' in lookup && lookup.id === id ? account : null
+                return auth.findAccount(tenantSlug, lookup)
+            },
+        }
+    }
+
+    /**
+     * Harbor's people, each with an export `requested` in the backup and erased (to `done`, logged) after it; then the
+     * restore, where each export is back and no erasure is; and, in the restored database, an export asked for by a
+     * lakeside person whose tenant's log holds nothing.
+     */
+    async function restoredWithExports(people: string[]) {
+        const original = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth: harborAuth } = provider()
+        const auth = withLakesidePerson(harborAuth, 'fixture-lakeside')
+        const asked: Record<string, string> = {}
+        for (const person of people) {
+            const email = `${person}@example.test`
+            accounts.set(person, { id: person, name: 'Gone', emails: [email] })
+            await givePersonRows(original, person, email)
+            const { request } = await requestExport(depsOf(original, auth, log), {
+                tenantId: harbor,
+                orgId: orgs['depot']!,
+                actor: OPERATOR,
+                by: 'operator',
+                subjectUserId: person,
+                now: T0,
+            })
+            asked[person] = request.id
+        }
+        const backup = await original.client.dumpDataDir('none')
+        for (const person of people) {
+            expect((await eraseFully(depsOf(original, auth, log), person, 0)).settled.outcome).toBe('done')
+        }
+        const restored = await restore(backup)
+        const deps = depsOf(restored, auth, log)
+        const { request: other } = await requestExport(deps, {
+            tenantId: lakeside,
+            orgId: orgs['wharf']!,
+            actor: OPERATOR,
+            by: 'operator',
+            subjectUserId: 'fixture-lakeside',
+            now: T0,
+        })
+        return { restored, store, deps, asked, other: other.id }
+    }
+
+    /** Harbor's exports are not made: no copy, still `requested`, never claimed (no attempt spent), still due. */
+    async function expectNoneBuilt(
+        world: World,
+        store: ReturnType<typeof memoryStore>,
+        deps: PersonalDataDeps,
+        asked: Record<string, string>,
+    ) {
+        expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+        for (const [person, id] of Object.entries(asked)) {
+            expect(await getPersonalDataRequest(world.port, harbor, id), person).toMatchObject({
+                state: 'requested',
+                attempts: 0,
+                nextRunAt: T0.toISOString(),
+            })
+            await expect(
+                downloadExport(deps, { tenantId: harbor, requestId: id, actor: { userId: person }, now: at(DAY_MS) }),
+            ).rejects.toBeInstanceOf(NotFoundError)
+        }
+    }
+
+    /**
+     * Harbor's exports met the erasure their own run's replay reopened: each cancelled (`erasure`) before anything was
+     * read, no copy, nothing to download, and the person's erasure `running`, for the next tick's erasure half.
+     */
+    async function expectCancelledForErasure(
+        world: World,
+        store: ReturnType<typeof memoryStore>,
+        deps: PersonalDataDeps,
+        asked: Record<string, string>,
+    ) {
+        expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+        for (const [person, id] of Object.entries(asked)) {
+            expect(await getPersonalDataRequest(world.port, harbor, id), person).toMatchObject({ state: 'cancelled' })
+            const cancelled = await world.db
+                .selectFrom('audit_events')
+                .select('detail')
+                .where('subject_id', '=', id)
+                .where('action', '=', 'personal-data.export-cancelled')
+                .execute()
+            expect(cancelled, person).toEqual([{ detail: { reason: 'erasure' } }])
+            const erasure = await world.db
+                .selectFrom('personal_data_requests')
+                .select('state')
+                .where('kind', '=', 'erase')
+                .where('subject_user_id', '=', person)
+                .execute()
+            expect(erasure, person).toEqual([{ state: 'running' }])
+            await expect(
+                downloadExport(deps, { tenantId: harbor, requestId: id, actor: { userId: person }, now: at(DAY_MS) }),
+            ).rejects.toBeInstanceOf(NotFoundError)
+        }
+    }
+
+    it("makes no copy for a person whose entry the tick's replay left (its item bound, A1): the export's run replays it and cancels; a tenant with no log entries builds", async () => {
+        const { restored, store, deps, asked, other } = await restoredWithExports([
+            'fixture-bound-1',
+            'fixture-bound-2',
+        ])
+        const tick = await runPersonalDataTick(restored.port, at(DAY_MS), deps, {
+            replay: { maxItems: 1, deadline: 20_000, clock: () => 0 },
+        })
+        expect(tick.erasureReplay).toMatchObject({ reopened: 1, failed: 0, stoppedBy: 'items' })
+        // Both, in the same tick: the entry the bound left was replayed by its export's own run.
+        await expectCancelledForErasure(restored, store, deps, asked)
+        expect(await getPersonalDataRequest(restored.port, lakeside, other)).toMatchObject({ state: 'done' })
+        expect(await store.storage.list(`personal-data/${lakeside}/`)).toHaveLength(1)
+    })
+
+    it("makes no copy when the tick's replay never started (its window closed, A2): each export's run replays its tenant first", async () => {
+        const { restored, store, deps, asked, other } = await restoredWithExports(['fixture-gap'])
+        // The erasure half ran until 20.5 s: past the replay's window (20 s), inside the exports' (21 s).
+        const clock = () => 20_500
+        const tick = await runPersonalDataTick(restored.port, at(DAY_MS), deps, {
+            erasures: { maxItems: 100, deadline: 18_000, clock },
+            replay: { maxItems: 100, deadline: 20_000, clock },
+            exports: { maxItems: 100, deadline: 21_000, clock },
+        })
+        expect(tick.erasureReplay).toMatchObject({ reopened: 0, stoppedBy: 'time' })
+        await expectCancelledForErasure(restored, store, deps, asked)
+        // Lakeside's log holds nothing: its export is made in the same tick.
+        expect(await getPersonalDataRequest(restored.port, lakeside, other)).toMatchObject({ state: 'done' })
+    })
+
+    it("makes nothing in a tenant whose log cannot be listed (A3), says so naming the tenant, and makes the others' in the same tick", async () => {
+        const { restored, store, deps, asked, other } = await restoredWithExports(['fixture-blip'])
+        const list = store.storage.list.bind(store.storage)
+        let failing = true
+        store.storage.list = async (prefix: string) => {
+            if (failing && prefix.startsWith(`${ERASURE_LOG_PREFIX}${harbor}/`)) throw new Error('store unavailable')
+            return list(prefix)
+        }
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        let warnings: string[]
+        try {
+            const tick = await runPersonalDataTick(restored.port, at(DAY_MS), deps)
+            expect(tick.erasureReplay).toMatchObject({ reopened: 0, failed: 1 })
+            warnings = warn.mock.calls.map((call) => String(call[0]))
+        } finally {
+            warn.mockRestore()
+        }
+        await expectNoneBuilt(restored, store, deps, asked)
+        expect(await getPersonalDataRequest(restored.port, lakeside, other)).toMatchObject({ state: 'done' })
+        const withheld = warnings.filter((line) => line.includes('no export') && line.includes(harbor))
+        expect(withheld).toHaveLength(1)
+        expect(warnings.filter((line) => line.includes('no export') && line.includes(lakeside))).toEqual([])
+        expect(warnings.join('\n')).not.toContain('fixture-blip')
+
+        // Once the store answers, the export's run replays harbor's log, and meets the reopened erasure.
+        failing = false
+        await runPersonalDataTick(restored.port, at(DAY_MS + 60_000), deps)
+        await expectCancelledForErasure(restored, store, deps, asked)
+    })
+
+    it('makes no copy of an export asked for again between the listing and its run, while its tenant cannot be replayed', async () => {
+        const { restored, store, deps, asked } = await restoredWithExports(['fixture-rearmed'])
+        const id = asked['fixture-rearmed']!
+        // Blocked (too large, say) and due to be cancelled: the export half lists it in every tenant.
+        await restored.db
+            .updateTable('personal_data_requests')
+            .set({ state: 'blocked', last_error: 'export.too-large', next_run_at: T0 })
+            .where('id', '=', id)
+            .execute()
+        // Harbor's log cannot be listed this tick.
+        const list = store.storage.list.bind(store.storage)
+        store.storage.list = async (prefix: string) => {
+            if (prefix.startsWith(`${ERASURE_LOG_PREFIX}${harbor}/`)) throw new Error('store unavailable')
+            return list(prefix)
+        }
+        // Just after the export half lists it, the person asks for it again: `requested`, due now.
+        let armed = true
+        const port: DbPort = {
+            ...restored.port,
+            withTenant: async (tenantId, fn) => {
+                const result = await restored.port.withTenant(tenantId, fn)
+                if (armed && Array.isArray(result) && result.some((row) => (row as { id?: string })?.id === id)) {
+                    armed = false
+                    await requestExport(deps, {
+                        tenantId: harbor,
+                        orgId: orgs['depot']!,
+                        actor: { userId: 'fixture-rearmed', credential: { kind: 'session', id: null } },
+                        by: 'self',
+                        subjectUserId: 'fixture-rearmed',
+                        now: at(DAY_MS),
+                    })
+                }
+                return result
+            },
+        }
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+            await runPersonalDataTick(port, at(DAY_MS), deps)
+        } finally {
+            warn.mockRestore()
+        }
+        expect(armed, 'the export half listed it').toBe(false)
+        expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+        expect(await getPersonalDataRequest(restored.port, harbor, id)).toMatchObject({
+            state: 'requested',
+            attempts: 0,
+        })
+    })
+
+    it('makes no copy when a run is called directly after a restore, with no tick since (a route after its response)', async () => {
+        const { restored, store, deps, asked } = await restoredWithExports(['fixture-direct'])
+        const id = asked['fixture-direct']!
+        expect(await runPersonalDataRequest(restored.port, harbor, id, deps, at(DAY_MS))).toEqual({
+            outcome: 'cancelled',
+            reason: 'erasure',
+        })
+        await expectCancelledForErasure(restored, store, deps, asked)
+    })
+
+    it.each(['items', 'time'] as const)(
+        "releases an export, due and no attempt spent, when its run's replay of the tenant is cut short by its %s bound; a later run makes it",
+        async (bound) => {
+            const world = await restore(base)
+            const store = memoryStore()
+            const { accounts, auth } = provider()
+            let wall = Date.parse('2026-12-01T12:00:00.000Z')
+            const log: ErasureLogDeps = {
+                storage: store.storage,
+                // Each use of the key takes 2 s of the wall clock, under the time bound (`Date.now`, spied below).
+                key: async () => {
+                    if (bound === 'time') wall += 2_000
+                    return KEY
+                },
+            }
+            const person = 'fixture-bounded'
+            accounts.set(person, { id: person, name: 'Kept', emails: ['bounded@example.test'] })
+            const deps = depsOf(world, auth, log)
+            const { request } = await requestExport(deps, {
+                tenantId: harbor,
+                orgId: orgs['depot']!,
+                actor: OPERATOR,
+                by: 'operator',
+                subjectUserId: person,
+                now: T0,
+            })
+            // Stale entries naming nobody the tenant holds (each is reopened and closed): more than one run replays
+            // (20), or more than its 3 s let it.
+            const { writeErasureLogEntry } = await import('./erasure-log')
+            for (let i = 0; i < (bound === 'items' ? 21 : 2); i++) {
+                await writeErasureLogEntry(log, {
+                    tenantId: harbor,
+                    requestId: crypto.randomUUID(),
+                    userId: `fixture-gone-${i}`,
+                    emails: [],
+                    pseudonym: `erased:${crypto.randomUUID()}`,
+                    now: T0,
+                })
+            }
+            const now = vi.spyOn(Date, 'now').mockImplementation(() => wall)
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+            let warnings: string[]
+            try {
+                expect(await runPersonalDataRequest(world.port, harbor, request.id, deps, at(DAY_MS))).toEqual({
+                    outcome: 'skipped',
+                    state: 'requested',
+                    reason: 'export.replay',
+                })
+                warnings = warn.mock.calls.map((call) => String(call[0]))
+            } finally {
+                warn.mockRestore()
+                now.mockRestore()
+            }
+            expect(await getPersonalDataRequest(world.port, harbor, request.id)).toMatchObject({
+                state: 'requested',
+                attempts: 0,
+                nextRunAt: T0.toISOString(),
+                lastError: 'export.replay',
+            })
+            expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+            expect(warnings.filter((line) => line.includes('no export') && line.includes(harbor))).toHaveLength(1)
+            expect(warnings.join('\n')).not.toContain(person)
+            expect(await staleEntries(world.port, log, harbor)).toHaveLength(1)
+
+            // The next run replays what was left, and makes the copy.
+            expect(await runPersonalDataRequest(world.port, harbor, request.id, deps, at(DAY_MS))).toEqual({
+                outcome: 'done',
+            })
+            expect(await store.storage.list(`personal-data/${harbor}/`)).toHaveLength(1)
+        },
+    )
+})
+
+describe('a done export whose person a later timeline erased (safeinsights/sssb#388, case B)', () => {
+    it('is refused for download and its copy deleted in the tick whose replay reopens the erasure', async () => {
+        const original = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        const person = 'fixture-twice'
+        accounts.set(person, { id: person, name: 'Gone', emails: ['twice@example.test'] })
+        await givePersonRows(original, person, 'twice@example.test')
+        const before = await original.client.dumpDataDir('none')
+        const { request: asked } = await requestExport(depsOf(original, auth, log), {
+            tenantId: harbor,
+            orgId: orgs['depot']!,
+            actor: OPERATOR,
+            by: 'operator',
+            subjectUserId: person,
+            now: T0,
+        })
+        await runPersonalDataTick(original.port, T0, depsOf(original, auth, log))
+        expect(await getPersonalDataRequest(original.port, harbor, asked.id)).toMatchObject({ state: 'done' })
+        const after = await original.client.dumpDataDir('none')
+        const [copy] = await store.storage.list(`personal-data/${harbor}/`)
+        expect(copy).toBeDefined()
+
+        // Restored too far back (the export's row is lost), and the person erased there: the erasure never saw the
+        // export, so its copy stays in the bucket.
+        const first = await restore(before)
+        expect((await eraseFully(depsOf(first, auth, log), person, 0)).settled.outcome).toBe('done')
+        expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([copy])
+
+        // Restored again, to the newer backup: the done export is back, its copy still stored.
+        const second = await restore(after)
+        const deps = depsOf(second, auth, log)
+        const later = at(DAY_MS)
+        const tick = await runPersonalDataTick(second.port, later, deps)
+        expect(tick.erasureReplay).toMatchObject({ reopened: 1, failed: 0 })
+
+        // In that tick: refused, expired, and the copy deleted.
+        await expect(
+            downloadExport(deps, { tenantId: harbor, requestId: asked.id, actor: { userId: person }, now: later }),
+        ).rejects.toBeInstanceOf(NotFoundError)
+        expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+        expect(await getPersonalDataRequest(second.port, harbor, asked.id)).toMatchObject({ state: 'expired' })
+        const ended = await second.db
+            .selectFrom('audit_events')
+            .select('action')
+            .where('subject_id', '=', asked.id)
+            .where('action', '=', 'personal-data.export-expired')
+            .execute()
+        expect(ended).toHaveLength(1)
+    })
+})
+
+describe("an export's run leaves its build the time its replay took, and a tick replays a tenant's log once (safeinsights/sssb#388)", () => {
+    const HOUR = 3_600_000
+
+    /** An object in harbor's log that is not an entry: stale for good, so harbor is never clean while it is there. */
+    const strayKey = (i: number) =>
+        `${ERASURE_LOG_PREFIX}${harbor}/11111111-1111-4111-8111-${String(i).padStart(12, '0')}.json`
+
+    /** A store whose log listings are counted by tenant. */
+    function countedStore() {
+        const store = memoryStore()
+        const lists = new Map<string, number>()
+        const list = store.storage.list.bind(store.storage)
+        store.storage.list = async (prefix: string) => {
+            if (prefix.startsWith(ERASURE_LOG_PREFIX)) {
+                const tenantId = prefix.slice(ERASURE_LOG_PREFIX.length).split('/')[0]!
+                lists.set(tenantId, (lists.get(tenantId) ?? 0) + 1)
+            }
+            return list(prefix)
+        }
+        return { store, lists }
+    }
+
+    /** `count` people of harbor, each with an export asked for at T0 (nothing of anyone in the log). */
+    async function exportsOf(world: World, count: number, log: ErasureLogDeps) {
+        const { accounts, auth } = provider()
+        const deps = depsOf(world, auth, log)
+        const ids: string[] = []
+        for (let i = 0; i < count; i++) {
+            const person = `fixture-many-${i}`
+            accounts.set(person, { id: person, name: 'Here', emails: [`many${i}@example.test`] })
+            const { request } = await requestExport(deps, {
+                tenantId: harbor,
+                orgId: orgs['depot']!,
+                actor: OPERATOR,
+                by: 'operator',
+                subjectUserId: person,
+                now: T0,
+            })
+            ids.push(request.id)
+        }
+        return { deps, ids }
+    }
+
+    /** Released by its run (or passed over in a tick): due as it was, no attempt spent, the reason on the row. */
+    async function expectWaiting(world: World, id: string) {
+        expect(await getPersonalDataRequest(world.port, harbor, id)).toMatchObject({
+            state: 'requested',
+            attempts: 0,
+            lastError: 'export.replay',
+            nextRunAt: T0.toISOString(),
+        })
+    }
+
+    const released = { outcome: 'skipped', state: 'requested', reason: 'export.replay' }
+    const noExport = (warn: { mock: { calls: unknown[][] } }) =>
+        warn.mock.calls
+            .map((call) => String(call[0]))
+            .filter((line) => line.includes('no export') && line.includes(harbor))
+
+    it.each([
+        {
+            name: 'a run with no deadline (a route after its response), listing in 10.5 s',
+            listMs: 10_500,
+            toDeadline: null,
+        },
+        { name: "a tick's run 6 s before its deadline, listing in 5.5 s", listMs: 5_500, toDeadline: 6_000 },
+    ])(
+        "releases a healthy tenant's export, no attempt spent, while its log lists past the replay's time ($name); it builds once the listing is fast",
+        async ({ listMs, toDeadline }) => {
+            const world = await restore(base)
+            const store = memoryStore()
+            const timing = { listMs, skew: 0 }
+            const list = store.storage.list.bind(store.storage)
+            store.storage.list = async (prefix: string) => {
+                if (prefix.startsWith(ERASURE_LOG_PREFIX)) timing.skew += timing.listMs
+                return list(prefix)
+            }
+            const log = { storage: store.storage, key: async () => KEY }
+            const { deps, ids } = await exportsOf(world, 1, log)
+            const id = ids[0]!
+            const real = Date.now.bind(Date)
+            const now = vi.spyOn(Date, 'now').mockImplementation(() => real() + timing.skew)
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+            const runAt = (ms: number) =>
+                runPersonalDataRequest(
+                    world.port,
+                    harbor,
+                    id,
+                    { ...deps, ...(toDeadline !== null && { exportDeadline: Date.now() + toDeadline }) },
+                    at(ms),
+                )
+            try {
+                // More runs than an export has attempts: none is spent, so it is never blocked for the listing.
+                for (let i = 1; i <= 7; i++) expect(await runAt(i * HOUR)).toEqual(released)
+                await expectWaiting(world, id)
+                expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
+                timing.listMs = 0
+                expect(await runAt(8 * HOUR)).toEqual({ outcome: 'done' })
+            } finally {
+                now.mockRestore()
+                warn.mockRestore()
+            }
+            expect(await getPersonalDataRequest(world.port, harbor, id)).toMatchObject({
+                state: 'done',
+                attempts: 1,
+                lastError: null,
+            })
+        },
+    )
+
+    /**
+     * A bystander's export asked for before the backup; after it, someone else of harbor erased (and logged); then the
+     * restore. Each use of the log's key takes `timing.keyMs` of the wall clock (`Date.now`, spied by the caller).
+     */
+    async function bystander() {
+        const original = await restore(base)
+        const store = memoryStore()
+        const timing = { keyMs: 0, skew: 0 }
+        const log: ErasureLogDeps = {
+            storage: store.storage,
+            key: async () => {
+                timing.skew += timing.keyMs
+                return KEY
+            },
+        }
+        const { accounts, auth } = provider()
+        for (const person of ['fixture-erased', 'fixture-bystander']) {
+            accounts.set(person, { id: person, name: 'P', emails: [`${person}@example.test`] })
+            await givePersonRows(original, person, `${person}@example.test`)
+        }
+        const { request } = await requestExport(depsOf(original, auth, log), {
+            tenantId: harbor,
+            orgId: orgs['depot']!,
+            actor: OPERATOR,
+            by: 'operator',
+            subjectUserId: 'fixture-bystander',
+            now: T0,
+        })
+        const backup = await original.client.dumpDataDir('none')
+        expect((await eraseFully(depsOf(original, auth, log), 'fixture-erased', 0)).settled.outcome).toBe('done')
+        const restored = await restore(backup)
+        const real = Date.now.bind(Date)
+        const now = vi.spyOn(Date, 'now').mockImplementation(() => real() + timing.skew)
+        return { restored, store, timing, deps: depsOf(restored, auth, log), id: request.id, now }
+    }
+
+    it("releases a bystander's export whose clean replay of someone else left it under a second of the tick: never export.timeout; the next run makes it", async () => {
+        const { restored, store, timing, deps, id, now } = await bystander()
+        try {
+            timing.keyMs = 3_000
+            expect(
+                await runPersonalDataRequest(
+                    restored.port,
+                    harbor,
+                    id,
+                    { ...deps, exportDeadline: Date.now() + 5_000 },
+                    at(DAY_MS),
+                ),
+            ).toEqual(released)
+            await expectWaiting(restored, id)
+            // The replay itself was done: the erased person's erasure is open again.
+            const erasure = await restored.db
+                .selectFrom('personal_data_requests')
+                .select('state')
+                .where('kind', '=', 'erase')
+                .where('subject_user_id', '=', 'fixture-erased')
+                .execute()
+            expect(erasure).toEqual([{ state: 'running' }])
+            timing.keyMs = 0
+            expect(
+                await runPersonalDataRequest(
+                    restored.port,
+                    harbor,
+                    id,
+                    { ...deps, exportDeadline: Date.now() + 5_000 },
+                    at(DAY_MS + HOUR),
+                ),
+            ).toEqual({ outcome: 'done' })
+        } finally {
+            now.mockRestore()
+        }
+        expect(await store.storage.list(`personal-data/${harbor}/${id}/`)).toHaveLength(1)
+        expect(await getPersonalDataRequest(restored.port, harbor, id)).toMatchObject({ attempts: 1, lastError: null })
+    })
+
+    it('gives the build its whole budget after a clean replay that ran long, in a run with no deadline', async () => {
+        const { restored, timing, deps, id, now } = await bystander()
+        try {
+            // The one entry's replay takes 11 s (two uses of the key): more than the build's 10 s budget.
+            timing.keyMs = 5_500
+            expect(await runPersonalDataRequest(restored.port, harbor, id, deps, at(DAY_MS))).toEqual({
+                outcome: 'done',
+            })
+        } finally {
+            now.mockRestore()
+        }
+    })
+
+    it.each([0, 25])(
+        "lists harbor's log once in a tick with six due exports, %i objects in it that are not entries",
+        async (strays) => {
+            const world = await restore(base)
+            const { store, lists } = countedStore()
+            const log = { storage: store.storage, key: async () => KEY }
+            const { deps, ids } = await exportsOf(world, 6, log)
+            for (let i = 0; i < strays; i++) await store.storage.put(strayKey(i), '{}', 'application/json')
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+            try {
+                const tick = await runPersonalDataTick(world.port, at(DAY_MS), deps)
+                expect(lists.get(harbor)).toBe(1)
+                if (strays === 0) {
+                    expect(tick.exports).toMatchObject({ ran: 6, failed: 0, deferred: 0 })
+                    for (const id of ids) {
+                        expect(await getPersonalDataRequest(world.port, harbor, id)).toMatchObject({ state: 'done' })
+                    }
+                    return
+                }
+                expect(tick.exports).toMatchObject({ ran: 0, failed: 0, deferred: 6 })
+                for (const id of ids) await expectWaiting(world, id)
+                expect(noExport(warn)).toHaveLength(1)
+                // Once per tick, every tick.
+                const next = await runPersonalDataTick(world.port, at(DAY_MS + HOUR), deps)
+                expect(next.exports).toMatchObject({ ran: 0, failed: 0, deferred: 6 })
+                expect(lists.get(harbor)).toBe(2)
+                expect(noExport(warn)).toHaveLength(2)
+            } finally {
+                warn.mockRestore()
+            }
+        },
+    )
+
+    it("keeps the verdict of the first export run that replays a tenant for the tick's other runs there, when the tick's own replay never started", async () => {
+        const world = await restore(base)
+        const { store, lists } = countedStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { deps, ids } = await exportsOf(world, 3, log)
+        for (let i = 0; i < 2; i++) await store.storage.put(strayKey(i), '{}', 'application/json')
+        // The erasure half ran until 20.5 s: past the replay's window (20 s), inside the exports' (21 s).
+        const clock = () => 20_500
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+            const tick = await runPersonalDataTick(world.port, at(DAY_MS), deps, {
+                erasures: { maxItems: 100, deadline: 18_000, clock },
+                replay: { maxItems: 100, deadline: 20_000, clock },
+                exports: { maxItems: 100, deadline: 21_000, clock },
+            })
+            expect(tick.erasureReplay).toMatchObject({ stoppedBy: 'time' })
+            expect(tick.exports).toMatchObject({ ran: 0, failed: 0, deferred: 3 })
+            expect(lists.get(harbor)).toBe(1)
+            expect(noExport(warn)).toHaveLength(1)
+        } finally {
+            warn.mockRestore()
+        }
+        for (const id of ids) await expectWaiting(world, id)
+    })
+
+    it('says on the row why an export waits behind an object that is not an entry, tick after tick, and builds it once the object is gone', async () => {
+        const world = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { deps, ids } = await exportsOf(world, 1, log)
+        const id = ids[0]!
+        await store.storage.put(strayKey(1), '{}', 'application/json')
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+            for (let i = 1; i <= 3; i++) {
+                const tick = await runPersonalDataTick(world.port, at(i * DAY_MS), deps)
+                expect(tick.exports).toMatchObject({ ran: 0, failed: 0, deferred: 1 })
+                await expectWaiting(world, id)
+            }
+            await store.storage.delete([strayKey(1)])
+            // While it builds, the row no longer says it waits.
+            let building: string | null | undefined
+            const inventory = {
+                ...personalData,
+                export: async () => {
+                    building = (await getPersonalDataRequest(world.port, harbor, id))?.lastError
+                    return {}
+                },
+            }
+            const tick = await runPersonalDataTick(world.port, at(4 * DAY_MS), { ...deps, inventory })
+            expect(tick.exports).toMatchObject({ ran: 1, failed: 0, deferred: 0 })
+            expect(building).toBeNull()
+        } finally {
+            warn.mockRestore()
+        }
+        expect(await getPersonalDataRequest(world.port, harbor, id)).toMatchObject({
+            state: 'done',
+            attempts: 1,
+            lastError: null,
+        })
+    })
+
+    it('puts back the attempts of the row it claimed when it releases it, not those it first read', async () => {
+        const world = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { deps, ids } = await exportsOf(world, 1, log)
+        const id = ids[0]!
+        await store.storage.put(strayKey(1), '{}', 'application/json')
+        // Between the run's read of the export and its claim, another writer leaves it due with 3 attempts spent.
+        let reads = 0
+        const port: DbPort = {
+            ...world.port,
+            withTenant: async (tenantId, fn) => {
+                const result = await world.port.withTenant(tenantId, fn)
+                reads += 1
+                if (reads === 1) {
+                    await world.db
+                        .updateTable('personal_data_requests')
+                        .set({ attempts: 3 })
+                        .where('id', '=', id)
+                        .execute()
+                }
+                return result
+            },
+        }
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+            expect(await runPersonalDataRequest(port, harbor, id, deps, at(DAY_MS))).toEqual(released)
+        } finally {
+            warn.mockRestore()
+        }
+        expect(await getPersonalDataRequest(world.port, harbor, id)).toMatchObject({
+            state: 'requested',
+            attempts: 3,
+            nextRunAt: T0.toISOString(),
+        })
     })
 })

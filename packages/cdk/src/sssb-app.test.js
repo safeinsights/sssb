@@ -937,6 +937,29 @@ describe('the storage port', () => {
             },
         )
 
+        it('expires copies of personal data under `personal-data/` after 8 days, and nothing else (safeinsights/sssb#388)', () => {
+            const { all } = synthesize({ appDir, slug, transport, bundle: false, production })
+            const bucket = /** @type {{ Properties: Record<string, any> }} */ (all[STORAGE_BUCKET_ID])
+            // A backstop for a copy whose export row a database restore lost: 7 days plus the cleanup's settle window,
+            // rounded up to whole days; a non-current version (were the bucket ever versioned) a day after it stops being
+            // current. The bucket is not versioned, so no rule for delete markers.
+            expect(bucket.Properties['LifecycleConfiguration']).toEqual({
+                Rules: [
+                    {
+                        Prefix: 'personal-data/',
+                        ExpirationInDays: 8,
+                        NoncurrentVersionExpiration: { NoncurrentDays: 1 },
+                        Status: 'Enabled',
+                    },
+                ],
+            })
+            expect(bucket.Properties['VersioningConfiguration']).toBeUndefined()
+            // The CDN's bucket is left alone.
+            expect(
+                /** @type {any} */ (all['AssetsBucket5CB76180']).Properties['LifecycleConfiguration'],
+            ).toBeUndefined()
+        })
+
         it.each(['none', 's3-compatible'])(
             'storage %s builds no bucket, sets no STORAGE_BUCKET, grants the server no S3, and keeps every other stateful id',
             (choice) => {

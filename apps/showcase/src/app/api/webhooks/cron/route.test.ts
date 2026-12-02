@@ -59,6 +59,7 @@ describe('POST /api/webhooks/cron', () => {
             retries: { stoppedBy: unknown }
             deliveries: { stoppedBy: unknown }
             personalData: { stoppedBy: unknown }
+            personalDataExports: { stoppedBy: unknown }
         }
         expect(body).toEqual({
             ok: true,
@@ -86,6 +87,12 @@ describe('POST /api/webhooks/cron', () => {
                 stoppedBy: body.personalData.stoppedBy,
             },
             erasureReplay: null,
+            personalDataExports: {
+                ran: expect.any(Number),
+                failed: expect.any(Number),
+                deferred: expect.any(Number),
+                stoppedBy: body.personalDataExports.stoppedBy,
+            },
         })
     })
 })

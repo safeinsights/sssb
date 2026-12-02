@@ -107,11 +107,31 @@ describe('runDuePersonalDataRequests', () => {
         await request('harbor', 'expired', null, 'export') // finished, its copies deleted
         await request('harbor', 'cancelled', null, 'export') // finished, its copies deleted
         const { ran, run } = recorder()
-        const result = await runDuePersonalDataRequests(port, T0, run)
+        const result = await runDuePersonalDataRequests(port, T0, run, undefined, ['erase', 'export'])
         expect(ran.map(([, id]) => id).sort()).toEqual([...due].sort())
         expect(ran.find(([, id]) => id === due[3])![0]).toBe(tenants['lakeside'])
         expect(ran.find(([, id]) => id === due[6])![0]).toBe(tenants['lakeside'])
         expect(result).toEqual({ ran: 10, failed: 0, deferred: 0, stoppedBy: null })
+    })
+
+    it('starts only the kinds it is asked for: the tick runs erasures before the replay and exports after it', async () => {
+        const erase = await request('harbor', 'held', PAST)
+        const settling = await request('lakeside', 'settling', PAST)
+        const make = await request('harbor', 'requested', PAST, 'export')
+        const expire = await request('lakeside', 'done', PAST, 'export')
+
+        const erasures = recorder()
+        expect(await runDuePersonalDataRequests(port, T0, erasures.run, undefined, ['erase'])).toEqual({
+            ran: 2,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: null,
+        })
+        expect(erasures.ran.map(([, id]) => id).sort()).toEqual([erase, settling].sort())
+
+        const exports = recorder()
+        expect(await runDuePersonalDataRequests(port, T0, exports.run, undefined, ['export'])).toMatchObject({ ran: 2 })
+        expect(exports.ran.map(([, id]) => id).sort()).toEqual([make, expire].sort())
     })
 
     it('counts a failed run, and a run that throws, without stopping the others', async () => {
@@ -119,7 +139,7 @@ describe('runDuePersonalDataRequests', () => {
         const throwing = await request('harbor', 'running', PAST)
         await request('lakeside', 'held', PAST)
         const { ran, run } = recorder([failing], [throwing])
-        const result = await runDuePersonalDataRequests(port, T0, run)
+        const result = await runDuePersonalDataRequests(port, T0, run, undefined, ['erase', 'export'])
         expect(ran).toHaveLength(3)
         expect(result).toMatchObject({ ran: 1, failed: 2 })
     })
@@ -128,11 +148,13 @@ describe('runDuePersonalDataRequests', () => {
         for (let i = 0; i < 3; i++) await request('harbor', 'held', PAST)
         await request('lakeside', 'held', PAST)
         const { ran, run } = recorder()
-        const result = await runDuePersonalDataRequests(port, T0, run, {
-            maxItems: 2,
-            deadline: Number.POSITIVE_INFINITY,
-            random: () => 0,
-        })
+        const result = await runDuePersonalDataRequests(
+            port,
+            T0,
+            run,
+            { maxItems: 2, deadline: Number.POSITIVE_INFINITY, random: () => 0 },
+            ['erase'],
+        )
         expect(result).toMatchObject({ ran: 2, stoppedBy: 'items' })
         expect(result.deferred).toBeGreaterThan(0)
         // One of each tenant's: lakeside's single request is not left behind harbor's three.
@@ -142,8 +164,65 @@ describe('runDuePersonalDataRequests', () => {
     it('starts nothing once its window has passed', async () => {
         await request('harbor', 'held', PAST)
         const { ran, run } = recorder()
-        const result = await runDuePersonalDataRequests(port, T0, run, { maxItems: 10, deadline: 0, clock: () => 1 })
+        const result = await runDuePersonalDataRequests(port, T0, run, { maxItems: 10, deadline: 0, clock: () => 1 }, [
+            'erase',
+            'export',
+        ])
         expect(ran).toEqual([])
         expect(result).toEqual({ ran: 0, failed: 0, deferred: 0, stoppedBy: 'time' })
+    })
+})
+
+describe('the export half (safeinsights/sssb#388)', () => {
+    it("lists every due export in every tenant, one to make included: whether it may be made is its run's to say", async () => {
+        const due = [
+            await request('harbor', 'requested', PAST, 'export'),
+            await request('harbor', 'running', PAST, 'export'),
+            await request('harbor', 'done', PAST, 'export'),
+            await request('harbor', 'blocked', PAST, 'export'),
+            await request('harbor', 'cancelled', PAST, 'export'),
+            await request('harbor', 'expired', PAST, 'export'),
+            await request('lakeside', 'requested', PAST, 'export'),
+        ]
+        const { ran, run } = recorder()
+        await runDuePersonalDataRequests(port, T0, run, undefined, ['export'])
+        expect(ran.map(([, id]) => id).sort()).toEqual([...due].sort())
+    })
+
+    it("lists a done export whose person's erasure is running, though its copy's time is not up, and not one whose erasure is held", async () => {
+        const later = new Date(T0.getTime() + 86_400_000)
+        const insert = (kind: 'erase' | 'export', state: PersonalDataRequestState, subject: string, nextRunAt: Date) =>
+            db
+                .insertInto('personal_data_requests')
+                .values({
+                    tenant_id: tenants['harbor']!,
+                    kind,
+                    state,
+                    subject_user_id: subject,
+                    requested_by: 'fixture-steward',
+                    next_run_at: nextRunAt,
+                })
+                .returning('id')
+                .executeTakeFirstOrThrow()
+        const erased = await insert('export', 'done', 'fixture-being-erased', later)
+        await insert('erase', 'running', 'fixture-being-erased', later)
+        await insert('export', 'done', 'fixture-on-hold', later)
+        await insert('erase', 'held', 'fixture-on-hold', later)
+        await insert('export', 'done', 'fixture-kept', later)
+        // An early expiry whose move failed: backed off (`last_error` set), it waits for its next run like any failure.
+        const backedOff = await insert('export', 'done', 'fixture-backed-off', later)
+        await insert('erase', 'running', 'fixture-backed-off', later)
+        await db
+            .updateTable('personal_data_requests')
+            .set({ last_error: 'export.expire' })
+            .where('id', '=', backedOff.id)
+            .execute()
+        const { ran, run } = recorder()
+        await runDuePersonalDataRequests(port, T0, run, undefined, ['export'])
+        expect(ran.map(([, id]) => id)).toEqual([erased.id])
+        // The erasure half lists no export.
+        const erasures = recorder()
+        await runDuePersonalDataRequests(port, T0, erasures.run, undefined, ['erase'])
+        expect(erasures.ran).toEqual([])
     })
 })

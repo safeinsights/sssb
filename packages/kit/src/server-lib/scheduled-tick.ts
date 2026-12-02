@@ -5,19 +5,21 @@ import {
     DEFAULT_DRAIN_MAX_ITEMS,
     DELIVERIES_WINDOW_MS,
     ERASURE_REPLAY_WINDOW_MS,
+    PERSONAL_DATA_EXPORT_DEADLINE_MS,
+    PERSONAL_DATA_EXPORTS_WINDOW_MS,
     PERSONAL_DATA_WINDOW_MS,
     RETRIES_WINDOW_MS,
     SCHEDULES_WINDOW_MS,
     SWEEP_WINDOW_MS,
-    type DrainBudget,
     resolveDrainBudget,
 } from '../db/drain-budget'
 import { runDueRetries } from '../db/jobs'
-import { runDuePersonalDataRequests } from '../db/personal-data-drain'
+import type { PersonalDataDrainResult } from '../db/personal-data-drain'
 import { runDueSchedules } from '../db/schedules'
 import { runDueDeliveries } from '../db/webhooks'
-import { runPersonalDataRequest } from './personal-data'
-import { type ErasureReplayResult, runErasureReplay } from './personal-data-replay'
+import type { PersonalDataRunDeps } from './personal-data'
+import type { ErasureReplayResult } from './personal-data-replay'
+import { runPersonalDataTick } from './personal-data-tick'
 import { dispatchWebhook } from './webhook-dispatch'
 
 /**
@@ -40,11 +42,13 @@ import { dispatchWebhook } from './webhook-dispatch'
  *
  * The same tick runs due personal-data erasures (safeinsights/sssb#101): a held one whose hold is over, a failed or
  * blocked one whose backoff has run out, and a settling one's settle pass (`runPersonalDataRequest`,
- * ./personal-data.ts); and due exports: a copy of a person's data to make (or to try again after a backoff), one whose
- * 7 days are up to delete, a blocked one nobody asked for again in 7 days to cancel, and an ended one's cleanup run.
- *
- * Last, where an erasure log is kept (storage is not `none`), it replays the log after a backup restore
- * (`runErasureReplay`, ./personal-data-replay.ts): everyone the restore brought back gets an erasure due at once.
+ * ./personal-data.ts). Then, where an erasure log is kept (storage is not `none`), it replays the log after a backup
+ * restore (`runErasureReplay`, ./personal-data-replay.ts): everyone the restore brought back gets an erasure due at
+ * once. Last, due exports: a copy of a person's data to make (or to try again after a backoff), one whose 7 days are up
+ * to delete, a blocked one nobody asked for again in 7 days to cancel, and an ended one's cleanup run. Exports come
+ * after the replay so that one a restore brought back meets the erasure the replay reopened, and is cancelled; where
+ * the replay did not reach its tenant, the export's run replays that tenant's log itself before it makes a copy
+ * (`runPersonalDataTick`, ./personal-data-tick.ts, safeinsights/sssb#388).
  *
  * A tick is BOUNDED (safeinsights/sssb#97): each drain starts at most a set number of rows and none after its window,
  * taking each tenant's due rows in turn so one tenant's backlog or slow endpoint cannot starve the rest
@@ -69,13 +73,18 @@ export interface ScheduledTickResult {
     retries: Awaited<ReturnType<typeof runDueRetries>>
     /** What the delivery drain did, and left (`runDueDeliveries`'s own result). */
     deliveries: Awaited<ReturnType<typeof runDueDeliveries>>
-    /** What the personal-data drain did, and left (`runDuePersonalDataRequests`'s own result). */
-    personalData: Awaited<ReturnType<typeof runDuePersonalDataRequests>>
+    /**
+     * What the personal-data drain's erasure half did, and left (`runDuePersonalDataRequests`'s own result). Until
+     * safeinsights/sssb#388 it counted exports too; they are `personalDataExports` now.
+     */
+    personalData: PersonalDataDrainResult
     /**
      * What the replay after a backup restore did, and left (`runErasureReplay`, ./personal-data-replay.ts); null where
      * no erasure log is kept (storage `none`).
      */
     erasureReplay: ErasureReplayResult | null
+    /** What the personal-data drain's export half, after the replay, did, and left (safeinsights/sssb#388). */
+    personalDataExports: PersonalDataDrainResult
 }
 
 /**
@@ -99,10 +108,14 @@ export interface TickBudget {
     retriesWindowMs: number
     /** Milliseconds from the tick's start after which no delivery is attempted. */
     deliveriesWindowMs: number
-    /** The most due personal-data requests one tick runs (safeinsights/sssb#101); optional, as `maxSweep`. */
+    /** The most due personal-data erasures one tick runs (safeinsights/sssb#101); optional, as `maxSweep`. */
     maxPersonalData?: number
-    /** Milliseconds from the tick's start after which no personal-data request is run; optional, as `maxSweep`. */
+    /** Milliseconds from the tick's start after which no personal-data erasure is run; optional, as `maxSweep`. */
     personalDataWindowMs?: number
+    /** The most due personal-data exports one tick runs (safeinsights/sssb#388); optional, as `maxSweep`. */
+    maxPersonalDataExports?: number
+    /** Milliseconds from the tick's start after which no personal-data export is run; optional, as `maxSweep`. */
+    personalDataExportsWindowMs?: number
     /** The most erasure-log entries one tick replays (safeinsights/sssb#101); optional, as `maxSweep`. */
     maxErasureReplay?: number
     /** Milliseconds from the tick's start after which no erasure-log entry is replayed; optional, as `maxSweep`. */
@@ -120,13 +133,15 @@ const DEFAULT_TICK_BUDGET: Required<TickBudget> = {
     deliveriesWindowMs: DELIVERIES_WINDOW_MS,
     maxPersonalData: DEFAULT_DRAIN_MAX_ITEMS,
     personalDataWindowMs: PERSONAL_DATA_WINDOW_MS,
+    maxPersonalDataExports: DEFAULT_DRAIN_MAX_ITEMS,
+    personalDataExportsWindowMs: PERSONAL_DATA_EXPORTS_WINDOW_MS,
     maxErasureReplay: DEFAULT_DRAIN_MAX_ITEMS,
     erasureReplayWindowMs: ERASURE_REPLAY_WINDOW_MS,
 }
 
 /**
  * Runs one tick: the jobs port's sweep, then the due schedules, then the due job retries, then the due deliveries, then
- * the due personal-data requests, each drain bounded by
+ * the due personal-data erasures, the replay after a backup restore and the due exports, each drain bounded by
  * `options.budget` (the defaults, for any value left out) and fair across tenants. `options.clock` is the wall clock
  * the windows are read against, `Date.now` unless a test passes its own; it never sets "now" for what is due. `options.random`
  * is the draws that shuffle the tenants and their rows, `Math.random` unless a test passes its own.
@@ -138,6 +153,9 @@ export async function runScheduledTick(
         random?: () => number
     } = {},
 ): Promise<ScheduledTickResult> {
+    // The wall clock at the start, which the server's time limit counts from whatever `clock` a test passes: an export's
+    // run may be making its copy until `PERSONAL_DATA_EXPORT_DEADLINE_MS` after it.
+    const wallStart = Date.now()
     const clock = options.clock ?? Date.now
     const startedAt = clock()
     // Field by field, so a field given as `undefined` (an unset environment value, say) means the default, never a hole.
@@ -153,6 +171,9 @@ export async function runScheduledTick(
         deliveriesWindowMs: given.deliveriesWindowMs ?? DEFAULT_TICK_BUDGET.deliveriesWindowMs,
         maxPersonalData: given.maxPersonalData ?? DEFAULT_TICK_BUDGET.maxPersonalData,
         personalDataWindowMs: given.personalDataWindowMs ?? DEFAULT_TICK_BUDGET.personalDataWindowMs,
+        maxPersonalDataExports: given.maxPersonalDataExports ?? DEFAULT_TICK_BUDGET.maxPersonalDataExports,
+        personalDataExportsWindowMs:
+            given.personalDataExportsWindowMs ?? DEFAULT_TICK_BUDGET.personalDataExportsWindowMs,
         maxErasureReplay: given.maxErasureReplay ?? DEFAULT_TICK_BUDGET.maxErasureReplay,
         erasureReplayWindowMs: given.erasureReplayWindowMs ?? DEFAULT_TICK_BUDGET.erasureReplayWindowMs,
     }
@@ -201,65 +222,38 @@ export async function runScheduledTick(
         clock,
         ...(options.random && { random: options.random }),
     })
-    // An erasure waits days in its hold, and an export one tick leaves a later tick runs, so the drain takes what the
-    // deliveries leave of its window (../db/drain-budget.ts). Then the replay after a backup restore, in what the drains
-    // leave of its own window: a request it reopens is due at once, for the next tick's drain. After the drain, so its
-    // listing (which grows with the log) never takes the erasures' window.
-    const { personalData, erasureReplay } = await runPersonalDataWork(now, {
-        personalData: {
-            maxItems: budget.maxPersonalData,
-            deadline: startedAt + budget.personalDataWindowMs,
-            clock,
-            ...(options.random && { random: options.random }),
-        },
-        replay: {
-            maxItems: budget.maxErasureReplay,
-            deadline: startedAt + budget.erasureReplayWindowMs,
-            clock,
-            ...(options.random && { random: options.random }),
-        },
+    // An erasure waits days in its hold, and an export one tick leaves a later tick runs, so the personal-data work takes
+    // what the deliveries leave of its windows (../db/drain-budget.ts): the erasures, the replay after a backup restore
+    // (a request it reopens is due at once, for the next tick's erasures), then the exports, so that one a restore
+    // brought back meets the erasure the replay reopened, or its run replays its tenant's log first where the replay
+    // did not reach it (./personal-data-tick.ts).
+    const drainBudget = (maxItems: number, windowMs: number) => ({
+        maxItems,
+        deadline: startedAt + windowMs,
+        clock,
+        ...(options.random && { random: options.random }),
     })
-    return { spawned, failed, deferred, stoppedBy, retries, deliveries, personalData, erasureReplay }
-}
-
-/**
- * The personal-data half of a tick (safeinsights/sssb#101): the due erasures and exports run, then the erasure log's
- * replay after a backup restore. The scheduled tick calls it with its windows; the Simulator's clock and run-due
- * controls call it with none, as they run no server limit (`../server-lib/simulator-api.ts`).
- */
-export async function runPersonalDataWork(
-    now: Date,
-    budgets: { personalData?: DrainBudget; replay?: DrainBudget } = {},
-): Promise<{
-    personalData: Awaited<ReturnType<typeof runDuePersonalDataRequests>>
-    erasureReplay: ErasureReplayResult | null
-}> {
-    const personalData = await runDuePersonalDataRequests(
+    const personal = await runPersonalDataTick(
         db,
         now,
-        async (tenantId, requestId) => {
-            const run = await runPersonalDataRequest(
-                db,
-                tenantId,
-                requestId,
-                // The fan-out's dependencies are built only when a notice is to go out. An export's size bound and the
-                // origin its email links on are the server's (`PUBLIC_ORIGIN`: the tick has no request to read one from).
-                {
-                    auth,
-                    storage: storageInUse,
-                    erasureLog,
-                    notify: async () => (await import('./notify-deps')).makeNotifyDeps(),
-                    exportMaxBytes: personalDataExportMaxBytes,
-                    publicOrigin: () => publicOrigin(),
-                },
-                now,
-            )
-            return run.outcome === 'failed' ? 'failed' : 'ran'
+        tickPersonalDataDeps(wallStart + PERSONAL_DATA_EXPORT_DEADLINE_MS),
+        {
+            erasures: drainBudget(budget.maxPersonalData, budget.personalDataWindowMs),
+            replay: drainBudget(budget.maxErasureReplay, budget.erasureReplayWindowMs),
+            exports: drainBudget(budget.maxPersonalDataExports, budget.personalDataExportsWindowMs),
         },
-        budgets.personalData,
     )
-    const erasureReplay = erasureLog ? await runErasureReplay(db, now, { erasureLog, auth }, budgets.replay) : null
-    return { personalData, erasureReplay }
+    return {
+        spawned,
+        failed,
+        deferred,
+        stoppedBy,
+        retries,
+        deliveries,
+        personalData: personal.erasures,
+        erasureReplay: personal.erasureReplay,
+        personalDataExports: personal.exports,
+    }
 }
 
 /**
@@ -275,4 +269,30 @@ export async function notifyRetryEnd(input: { tenantId: string; jobId: string })
         import('../adapters/index'),
     ])
     await notifyJobTerminal(await makeNotifyDeps(), auth, { ...input, status: 'failed' })
+}
+
+/**
+ * What a run of the tick's personal-data work needs, from the registry (safeinsights/sssb#101): the scheduled tick
+ * passes its export deadline, and the Simulator's clock and run-due controls none, as they run under no server limit.
+ * The fan-out's dependencies are built only when a notice is to go out. An export's size bound and the origin its email
+ * links on are the server's (`PUBLIC_ORIGIN`: the tick has no request to read one from). The registry's ports are read
+ * when a run (or the replay) first needs them, never before: an app's route test that mocks the registry with only the
+ * database and the jobs port still runs a tick with nothing personal due.
+ */
+export function tickPersonalDataDeps(exportDeadline?: number): PersonalDataRunDeps {
+    return {
+        get auth() {
+            return auth
+        },
+        get storage() {
+            return storageInUse
+        },
+        erasureLog,
+        notify: async () => (await import('./notify-deps')).makeNotifyDeps(),
+        get exportMaxBytes() {
+            return personalDataExportMaxBytes
+        },
+        ...(exportDeadline !== undefined && { exportDeadline }),
+        publicOrigin: () => publicOrigin(),
+    }
 }

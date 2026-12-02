@@ -152,6 +152,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   own erasure) and the person's cancel of a request they started, while it is `requested` or `held`. The service
   refuses anyone pausing their own erasure, and checks a team admin's pause itself; who may cancel is the ability
   check's alone. The scheduled tick does the erasing, so a request moves on only where something ticks.
+- Copies of people's data are stored under `personal-data/` in the app's bucket. `SssbApp` gives its bucket a lifecycle
+  rule that expires them after 8 days, which removes a copy a database restore left without its row; a bucket you bring
+  yourself needs the same rule on that prefix, and none on `personal-data-log/`, the erasure log.
 - Under a fixed org source there are no team admins and no operators: the app's own admins start and approve requests
   through the app's own route, authorizing on a subject of the app's own.
 - Every finished erasure is logged in storage, keyed with `ERASURE_LOG_KEY` and holding nothing in the clear, and the
@@ -176,7 +179,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `authorize(user, orgId, 'download', { type: 'PersonalDataRequest', ownerId: request.subjectUserId })`, `request` being
   the export read with `getPersonalDataRequest` (`@sssb/kit/db/personal-data`); that admits the person alone, never an
   operator. The service gives every other caller of `downloadExport` the same not-found answer. The scheduled tick
-  makes the copy, tells the person, and deletes it seven days later.
+  makes the copy, tells the person, and deletes it seven days later. Before it makes one, an export's run replays the
+  tenant's erasure log, so whoever a database restore brought back is being erased again first; while that log cannot
+  be replayed in full, no copy is made in the tenant (the export waits, its `last_error` `export.replay`). While an
+  erasure of the person is running or settling, no copy is made or handed out, and a made one is deleted; during the
+  erasure's hold the person keeps the copy they asked for before it.
 - The app owes its people the surfaces. The generated app has them: `src/app/api/personal-data/` holds the routes
   (`route.ts` reads the person's own view, `export/route.ts` asks for a copy, `export/[id]/download/route.ts` sends them
   to it, `erase/route.ts` asks for erasure with the address typed in full, `requests/[id]/cancel/route.ts` cancels one
