@@ -141,10 +141,24 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   neither does a `.then(...)` chained after it.
 - The actor `authorize(...)` is handed is the caller the handler resolved for its own request, or the call does not
   count: `const user = await auth.requireUser()` (or `auth.getCurrentUser()`) in the handler, `abilityActorFromUser`
-  over such a user, a service route's `withServiceCaller` `actor`, a helper imported from another module that is handed
-  nothing of the request (`await currentUser()`; no parameter, body, `headers()` or `cookies()`), or a module-level
-  value. Never a parameter of the handler or of another wrapper's function, a value read from the request
-  (`(await request.json()).user`), or one captured from an enclosing function.
+  over such a user, a service route's `withServiceCaller` `actor`, the `actor` of `requirePersonCaller` (the next rule),
+  a helper imported from another module that is handed nothing of the request (`await currentUser()`; no parameter,
+  body, `headers()` or `cookies()`), or a module-level value. Never a parameter of the handler or of another wrapper's
+  function, a value read from the request (`(await request.json()).user`), or one captured from an enclosing function.
+- A route a person may call with a token of your own in a header (a command-line tool's personal API token) as well as
+  with the session resolves the caller with `requirePersonCaller(request, verifier)` from
+  `@sssb/kit/server-lib/person-caller`, inside `withPortErrors`, and authorizes its `actor`:
+  `const { actor, tenantId, org } = await requirePersonCaller(request, cliTokens)`, then
+  `authorize(actor, action, subject)`. The verifier (`PersonCredentialVerifier`, `{ header, verify }`) lives in a
+  module of its own and is imported by name; one written in the route fails the check. Its `header` is `x-` and
+  lowercase letters, digits and hyphens, never `Authorization`, which the distribution replaces; `verify(token)` returns
+  the person, tenant, org and credential (`kind` one of your `AppPersonCredentialKind`s, `id` the token row's), or null.
+  With the header present the token decides: one that does not verify, or a person no longer a member, is a 401, never
+  the session. Without it, the session is read. The cross-site guard still runs first, so a token caller sends a JSON
+  body on a POST, PUT or PATCH. Never resolve a token in a helper of your own: one that reads the header through
+  `headers()` inside itself passes the check unseen, which is the shape this rule replaces. A login trade (a route that
+  turns a one-time code a signed-in person approved into a token) acts as nobody: name it in `authz-exemptions.mjs`
+  with a `calls` gate on the function that redeems the code.
 - The check proves that a handler can reach `authorize(...)`, not that every path through it does, nor that it
   comes before the mutation. Call it before the mutation and before any `try` (except one whose `catch` always
   rethrows, as in the next rule), on a path every request takes: after `auth.requireUser()` and the lookups that give it the org, never
