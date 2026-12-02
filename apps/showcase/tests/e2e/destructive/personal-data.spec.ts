@@ -61,15 +61,16 @@ async function advance(page: Page, deltaMs: number) {
 const ranDue: unknown[] = []
 
 /**
- * Expects Marisol gone from the world's people. When she is not, says where her erasure stands (the operators' list,
- * when the caller may read it) and what the clock's advances ran: a request blocked on a step shows its error.
+ * Expects Marisol erased: in no team of the world's people. The showcase keeps the identity provider's account (the
+ * default, `accountErasure: 'keep'`), so she is still listed, with no team left. When she has one, says where her
+ * erasure stands (the operators' list, when the caller may read it) and what the clock's advances ran: a request blocked
+ * on a step shows its error.
  */
 async function expectMarisolErased(page: Page) {
-    const keys = await peopleKeys(page)
-    if (!keys.includes('person:person-member')) return
+    if ((await marisolTeams(page)).length === 0) return
     const open = await page.request.get('/api/personal-data/requests')
     throw new Error(
-        `Marisol is still there. Open requests: ${open.ok() ? JSON.stringify(await open.json()) : open.status()}; ` +
+        `Marisol is still in a team. Open requests: ${open.ok() ? JSON.stringify(await open.json()) : open.status()}; ` +
             `what the advances ran: ${JSON.stringify(ranDue)}`,
     )
 }
@@ -80,10 +81,12 @@ async function runDue(page: Page) {
     expect(response.ok()).toBeTruthy()
 }
 
-async function peopleKeys(page: Page): Promise<string[]> {
+/** The teams the world's people list gives Marisol: none once she is erased (her account is kept, her teams are not). */
+async function marisolTeams(page: Page): Promise<string[]> {
     const response = await page.request.get('/api/simulator/summary')
     expect(response.ok()).toBeTruthy()
-    return ((await response.json()) as { people: { key: string }[] }).people.map((person) => person.key)
+    const people = ((await response.json()) as { people: { key: string; orgs: { orgSlug: string }[] }[] }).people
+    return people.find((person) => person.key === 'person:person-member')?.orgs.map((org) => org.orgSlug) ?? []
 }
 
 /** Types the person's address and submits the erase form on their profile (hydration-safe, as the other specs). */
@@ -205,18 +208,18 @@ test('snapshots: save, erase, restore, tick, and the person is erased again', as
     const saved = await page.request.post('/api/simulator/snapshots', { data: { name: 'before-erasure' } })
     expect(saved.ok()).toBeTruthy()
 
-    // An operator starts the erasure; after the hold it runs, and the person is gone.
+    // An operator starts the erasure; after the hold it runs, and the person is in no team.
     const started = await page.request.post('/api/personal-data/people/erase', { data: { userId: 'person-member' } })
     expect(started.ok()).toBeTruthy()
     await advance(page, 8 * DAY_MS)
     await advance(page, HOUR_MS)
-    expect(await peopleKeys(page)).not.toContain('person:person-member')
+    await expectMarisolErased(page)
 
     // The world is restored to before the erasure: the person is back, as a database restored from a backup brings
     // them back. The erasure log is storage, which a restore does not touch.
     const restored = await page.request.post('/api/simulator/snapshots/restore', { data: { name: 'before-erasure' } })
     expect(restored.ok()).toBeTruthy()
-    expect(await peopleKeys(page)).toContain('person:person-member')
+    expect((await marisolTeams(page)).length).toBeGreaterThan(0)
 
     // The next tick replays the log: the replay reopens the erasure, and the ticks after it (the drain runs before the
     // replay in one tick) run it, then its settle pass finishes it.
