@@ -236,3 +236,15 @@ built. The sign-in half now is: the real form shows a second step for a factor t
 Enrolling, removing and requiring a factor remain the seam the Decision and the Consequences describe, gate included,
 and the `auth` port has not grown: the step runs wholly in Clerk's client, as the password does, and nothing server-side
 asks about factors yet. `safeinsights/sssb#102` plans those. The step has not run against a real Clerk instance (`auth-dev`).
+
+## Addendum (2026-12-02): enrolment is built
+
+A person can now set up and remove an authenticator app and replace their backup codes, on SSSB's own screen. The
+vendor-free screen is `packages/kit/src/components/auth/security-screen.tsx`, over the browser-side port
+`SecondFactorClient` (`packages/kit/src/ports/second-factor.ts`); the real client is
+`packages/kit/src/adapters/real/security-form.tsx` (`RealSecurityScreen`), which runs wholly in Clerk's client:
+`user.createTOTP`, `verifyTOTP`, `disableTOTP` and `createBackupCode`, with Clerk's reverification answered by the screen's
+own confirm step (`useReverification`'s `onNeedsReverification`), so Clerk's own UI never shows. The server learns what
+a person has through `AuthUser.secondFactor`; the `auth` port has no enrolment methods. `RealUserMenu` links to the page
+(`securityHref`), and the `real-auth-provider` conformance check counts the form. Requiring a factor stays a seam. None of
+it has run against a real Clerk instance (`auth-dev`).
