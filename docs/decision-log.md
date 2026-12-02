@@ -10030,12 +10030,14 @@ false }` is the same value written where it is used. Rejected: an exemption, or 
   took, and a second code more than one step ahead is outside its window, so setting up with the next step would leave
   the next sign-in waiting up to 30 seconds. Setting up with the current step and signing in with the next needs no
   wait. Backup codes carry the later proofs, so no spec types a second wrong code. A retried spec finds the person
-  already enrolled and fails, which Playwright's retry would turn into a second failure, not a pass.
+  already enrolled and fails again, not a pass; so the simulated apps' specs use a person no other spec signs in as through the
+  picker (the starter's `person-teammate`, the showcase's `person-guest`, whom the other specs only switch to from the
+  Simulator, which asks for no code), so a spec that fails part-way poisons only itself.
 - **The profile's Security card is on the showcase's profile only.** The starter has no profile page (decision 6), so its
   security page is reached from the user menu. Rejected: a profile page for the starter, for one card.
-- **Budgets.** The showcase's static demo measures 914843 bytes with the screen, the QR code and the demo's second
-  factors (862918 before), so its budget moves 890000 → 942000 (27157 bytes, 2.8%, about slice 2's 3%). The starter's
-  measures 837194, 2806 under its 840000, which is no room for an app's screen; its number is again room to grow to the
+- **Budgets.** The showcase's static demo measures 915114 bytes with the screen, the QR code and the demo's second
+  factors (862918 before), so its budget moves 890000 → 942000 (26886 bytes, 2.8%, about slice 2's 3%). The starter's
+  measures 837465, 2535 under its 840000, which is no room for an app's screen; its number is again room to grow to the
   showcase's demo size, rounded up, 920000 (`apps/starter/DEMO-SIZE.md`). Rejected: loading the screen with
   `import()` in the demo, which the single-file `file://` build inlines anyway.
 - **Cancel reads the state again.** Cancelling a proof step went to the overview without reading, so a set-up whose code
