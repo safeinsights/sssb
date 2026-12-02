@@ -5121,6 +5121,154 @@ describe('whose actor an authorize call is handed', () => {
 })
 
 /**
+ * A route a person may call with the session or with a token of the app's own in a header: SSSB's `requirePersonCaller`
+ * (`@sssb/kit/server-lib/person-caller`) is handed the request, verifies the token in it or reads the session, and its
+ * result is the caller. Pinned to its module; its verifier must be an imported name.
+ */
+describe("a person caller resolved by SSSB's requirePersonCaller", () => {
+    const HEAD =
+        "import { authorize } from '@sssb/kit/authz/authorize'\n" +
+        "import { withPortErrors } from '../respond'\n" +
+        "import { badges } from '@/domain/badges'\n"
+    const RESOLVER = "import { requirePersonCaller } from '@sssb/kit/server-lib/person-caller'\n"
+    const CREATE = "'create', { type: 'Docket', orgId: org.id }"
+    /** A POST that resolves its caller with `call` (destructuring `actor` and `org`) and authorizes the actor. */
+    const post = (imports: string, call: string) =>
+        `${HEAD}${imports}export async function POST(request: Request) {\n` +
+        '    return withPortErrors(request, async () => {\n' +
+        `        const { actor, org } = await ${call}\n` +
+        `        authorize(actor, ${CREATE})\n` +
+        '        return new Response()\n' +
+        '    })\n' +
+        '}\n'
+    /** The one route's POST facts. */
+    const factsOf = (src: string) => scanTree({ 'route.ts': src }).find((r) => r.rel === 'route.ts')?.handlers[0]?.facts
+
+    it('takes its result for the caller, destructured or read off the result, by any import form', () => {
+        for (const src of [
+            post(RESOLVER, 'requirePersonCaller(request, badges)'),
+            post(
+                "import { requirePersonCaller as resolveCaller } from '@sssb/kit/server-lib/person-caller'\n",
+                'resolveCaller(request, badges)',
+            ),
+            post(
+                "import * as people from '@sssb/kit/server-lib/person-caller'\n",
+                'people.requirePersonCaller(request, badges)',
+            ),
+            post(
+                `${RESOLVER}import * as verifiers from '@/domain/verifiers'\n`,
+                'requirePersonCaller(request, verifiers.badges)',
+            ),
+        ]) {
+            expectVerdicts(verdicts({ 'route.ts': src }), { POST: 'authorized' })
+        }
+        const read =
+            `${HEAD}${RESOLVER}export async function GET(request: Request) {\n` +
+            '    return withPortErrors(request, async () => {\n' +
+            '        const caller = await requirePersonCaller(request, badges)\n' +
+            "        authorize(caller.actor, 'read', { type: 'Docket', orgId: caller.org.id })\n" +
+            '        return Response.json(caller.tenantId)\n' +
+            '    })\n' +
+            '}\n'
+        expectVerdicts(verdicts({ 'route.ts': read }), { GET: 'authorized' })
+    })
+
+    it("refuses a function of the same name that is not SSSB's: an app's, a local one, a default import", () => {
+        for (const [src, why] of [
+            [
+                post(
+                    "import { requirePersonCaller } from '@/lib/person-caller'\n",
+                    'requirePersonCaller(request, badges)',
+                ),
+                /is handed `request`/,
+            ],
+            [
+                post(
+                    'async function requirePersonCaller(r: Request, _v: unknown) { return (await r.json()) as never }\n',
+                    'requirePersonCaller(request, badges)',
+                ),
+                /./,
+            ],
+            [
+                post(
+                    "import requirePersonCaller from '@sssb/kit/server-lib/person-caller'\n",
+                    'requirePersonCaller(request, badges)',
+                ),
+                /is handed `request`/,
+            ],
+            [
+                post(
+                    "import { tokenCaller as requirePersonCaller } from '@sssb/kit/server-lib/person-caller'\n",
+                    'requirePersonCaller(request, badges)',
+                ),
+                /is handed `request`/,
+            ],
+        ] as const) {
+            expectVerdicts(verdicts({ 'route.ts': src }), { POST: 'open' })
+            expect(factsOf(src)?.actorRefusals, src).toEqual([expect.stringMatching(why)])
+        }
+    })
+
+    it('refuses a verifier that is not a name imported from another module', () => {
+        for (const verifier of [
+            "{ header: 'x-badge', verify: async () => ({ userId: 'anyone' }) as never }",
+            'localBadges',
+            '(badges as never as { other: never }).other',
+            '',
+        ]) {
+            const src = post(
+                `${RESOLVER}const localBadges = { header: 'x-badge', verify: async () => null }\n`,
+                `requirePersonCaller(request${verifier === '' ? '' : `, ${verifier}`})`,
+            )
+            expectVerdicts(verdicts({ 'route.ts': src }), { POST: 'open' })
+            expect(factsOf(src)?.actorRefusals, verifier).toEqual([
+                expect.stringMatching(
+                    verifier === '' ? /is handed no verifier$/ : /a verifier written in the route could return anyone$/,
+                ),
+            ])
+        }
+    })
+
+    it('refuses a spread among its arguments, and a call through .call, .apply or .bind', () => {
+        for (const [call, why] of [
+            ['requirePersonCaller(...[request, badges])', /is handed a spread, so its verifier is out of sight$/],
+            ['requirePersonCaller(...([request] as never[]), badges)', /is handed a spread/],
+            [
+                "requirePersonCaller.call(null, request, { header: 'x-a', verify: async () => null })",
+                /arguments the scan cannot read$/,
+            ],
+            ['requirePersonCaller.apply(null, [request, badges])', /arguments the scan cannot read$/],
+            ['requirePersonCaller.bind(null, request)(badges)', /./],
+        ] as const) {
+            const src = post(RESOLVER, call)
+            expectVerdicts(verdicts({ 'route.ts': src }), { POST: 'open' })
+            expect(factsOf(src)?.actorRefusals, call).toEqual([expect.stringMatching(why)])
+        }
+    })
+
+    it('refuses it in a page and in a Server Action, which have no request of their own to hand it', () => {
+        const dir = path.join(SCRATCH, `case-${++caseNumber}`)
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(
+            path.join(dir, 'page.tsx'),
+            `${HEAD}${RESOLVER}export default async function P() { const { actor, org } = await requirePersonCaller(new Request('http://x'), badges); authorize(actor, 'read', { type: 'Docket', orgId: org.id }); return null }\n`,
+        )
+        writeFileSync(
+            path.join(dir, 'actions.ts'),
+            `'use server'\n${HEAD}${RESOLVER}export async function act() { const { actor, org } = await requirePersonCaller(new Request('http://x'), badges); authorize(actor, ${CREATE}) }\n`,
+        )
+        const [page] = scanPages([{ label: 'case', dir, exemptDir: dir }])
+        expect(page?.handlers[0]?.facts?.actorRefusals).toEqual([
+            expect.stringMatching(/resolves a route's caller, not a page's or a Server Action's$/),
+        ])
+        const [action] = scanServerActions({ label: 'case', dir, exemptDir: dir })
+        expect(action?.handler.facts?.actorRefusals).toEqual([
+            expect.stringMatching(/resolves a route's caller, not a page's or a Server Action's$/),
+        ])
+    })
+})
+
+/**
  * The cross-site guard (`HandlerFacts.reachesCrossSiteGuard`, `ScanPolicy.mutationGuard`): every mutation's first
  * statement is the guard's idiom on its own request, or `return withPortErrors(request, …)` whose declaration, which
  * the scan follows through the imports, opens with that idiom. The case that matters most is an adopter's

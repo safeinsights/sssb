@@ -144,7 +144,9 @@ const NON_SESSION_HINT =
     'A caller that is not a session authorizes its actor with the three-argument form, ' +
     'authorize(actor, action, subject): a service key via abilityActorFromService (withServiceCaller passes it as ' +
     'ctx.actor), a machine the app verifies via machineActor, or a person holding a non-session credential (a ' +
-    'personal API token) via abilityActorFromCredential. The `service/` exemption was retired (ADR-0012 addendum, 2026-11-16).'
+    "personal API token in a header of the app's own) via requirePersonCaller(request, verifier) from " +
+    '@sssb/kit/server-lib/person-caller, which resolves the session instead when the request carries no token. The ' +
+    '`service/` exemption was retired (ADR-0012 addendum, 2026-11-16).'
 
 /**
  * THE CROSS-SITE GUARD every mutating route handler (POST, PUT, PATCH, DELETE) opens with
