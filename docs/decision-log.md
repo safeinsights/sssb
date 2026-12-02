@@ -9857,3 +9857,70 @@ and the calls this slice made itself, each with what was rejected.
   and last seven days). Each is a simulated world's, whose operator can already sign in as anyone, so none is worth
   its machinery here; the real identity provider enforces its own. A world reset racing a store write is
   safeinsights/sssb#415.
+
+## The security screen: vendor-free, over a client prop (2026-12-02, `feat/second-factor-screen`)
+
+The third slice of second-factor enrolment on `int-second-factor` (decision 6 of the approved plan): the screen a person
+uses to set up, remove and renew their second factor. It is presentation only. It builds no adapter and wires no app:
+`SecurityScreen({ client, initial, onChanged? })` takes a `SecondFactorClient` (`@sssb/kit/ports/second-factor`), and the
+real, simulated and static-demo clients, and the pages that mount it, are other slices'.
+
+- **The shape.** `SecurityScreen` (`@sssb/kit/components/auth/security-screen`, the one new `exports` entry) is the
+  overview (authenticator app, text message, backup codes) and moves between it and four views: setup, confirm, remove
+  and backup codes. Its parts are internal modules beside it: `AuthenticatorSetup` (a QR code of the key's URI, the secret
+  in groups of four with a copy button, a six-digit field that takes focus), `BackupCodesPanel`, `ConfirmIdentityStep`,
+  and a `CopyButton`. A person is never asked for proof by the screen's own rule: it shows `ConfirmIdentityStep` for
+  exactly what a `confirm` outcome's `needs` names (a password, a code with a switch between the app and a backup code)
+  and calls `confirm(proof)` with what was typed, and the next outcome is handled the same way, so a client that asks
+  twice is asked twice. Rejected: a screen that decides when proof is due (it would copy a provider's rules, and a
+  client that wants none would still get a prompt); and a modal instead of a view (focus and the back button are simpler
+  with one view at a time).
+- **A refused proof stays on the step.** `invalid-code`, `too-many-attempts` and `failed` from `confirm(proof)` show
+  their message on the same step, the fields are emptied, and the person tries again or cancels. This calls the same
+  `confirm` again after a refusal, which the port's text does not forbid but does not promise either; a client whose
+  `confirm` is single-use answers the second call with `failed`, which the screen shows. Rejected: dropping back to the
+  overview on any refusal, which makes a mistyped code cost the whole flow, and is not how the sign-in step behaves.
+- **No proof, no change, nothing answered for the person.** The screen calls the client only for what a person pressed;
+  it never calls `confirm` unprompted, never twice at once (a ref holds the call, since React's state lags a double
+  click), and cancels a challenge it leaves (Cancel, and unmounting). Cancel is held while a proof is being tried, so an
+  answer, which may carry backup codes, never arrives for a flow the person has left. A rejection from the client is a
+  `failed`, never an unhandled error. Removing asks twice by design: a question that names what goes (the app, and every
+  backup code when it is the last second factor; only the app when a text message stays) and then the client's own
+  challenge.
+- **Backup codes live in one piece of state.** They are held in the screen's state while the panel shows them, formatted
+  with `formatBackupCode` in monospace with a "copy all" button and a plain statement that they are shown once and each
+  works once; Done stays disabled until the person ticks "I have saved them", and on Done the state holds nothing of them.
+  They go into no URL, log, storage or attribute, and the stories' codes are made up. Rejected: offering to show them
+  again, which the client could not honour (the provider shows them once) and which would mean keeping them.
+- **`onChanged` waits for the codes.** After a change the screen reads the client again at once, so the overview behind is
+  right, but `onChanged` is called when a removal is complete and, for new backup codes, when the person presses Done,
+  never while the codes are on screen. A caller that answers by refreshing its page would otherwise remount the screen
+  and take codes away that were never seen. Rejected: calling it the moment the change is done (the brief's plain
+  reading), for that reason; the cost is that closing the tab before Done leaves the caller unnotified.
+- **QR library.** `qrcode.react` 4.x (ISC) is a `dependencies` entry of `@sssb/kit`, drawn as an SVG, so there is no
+  canvas and no image to fetch. The drawing is `aria-hidden` under a `role="img"` that the catalog names. Rejected:
+  generating the matrix ourselves (a Reed-Solomon encoder is the wrong thing to own for one screen).
+- **The product word stays "backup code"**, the one the sign-in step already shows (`codeLabelBackup`), and the port's
+  `'backup'` kind. Rejected: "recovery code", which would be two names for one thing on adjacent screens.
+- **Entries into it.** `UserMenu` takes an optional `onSecurity`, a "Security" item between Profile and Sign out, absent
+  when not given, as `onProfile` is. `ProfileScreen`'s Security card is a status line and a Manage button, rendered only
+  when `onSecurity` is given; the "arrives in a later slice" placeholder and `profile.securitySoon` are gone. Rejected:
+  filling the card with the screen itself, as the plan decided: the starter has no profile page, and a page of its own
+  gives a later gate somewhere to send a person.
+- **Smaller calls.** A phone factor is shown as set up and managed elsewhere, with no action; "Set up" is offered
+  whenever there is no authenticator app, and "New backup codes" only with one (a person with a text message and no app
+  has no codes this screen can renew). A state that cannot be read after a change says so with a way to try again,
+  instead of leaving a stale overview. The proof's fields are emptied after every submission, so a wrong one is retyped
+  and a right one is not kept. After a view change, focus goes to the new view's heading (the setup and proof steps focus
+  their first field), so a screen reader hears it.
+- **Challenges the screen cannot keep (found in review).** A challenge that arrives after the person has left, or that
+  follows a proof answered after they left, is cancelled, never left open; a `cancel()` that throws does not strand the
+  step; and a challenge whose `needs` is empty or names anything but `password` and `code` is refused as `failed` and
+  cancelled, since a form that cannot collect what is asked is a Confirm button that proves nothing. Rejected: asking for
+  only the needs it knows, which loops on a client that refuses every attempt.
+- **The overview shows the known result at once.** After a setup or a removal the screen applies the result it knows
+  (an app on or off, backup codes with the last factor) and then reads the client; reads are numbered and only the
+  newest is shown, so a slow older read cannot put the old state back. Rejected: holding the buttons until the read
+  lands, which leaves a person with a failed read looking at a frozen screen.
+- **A backup code is normalised on entry** (`normalizeBackupCode`: lower case, no spaces or hyphens), as it is shown
+  formatted: what a person pastes from the printed `xxxxx-xxxxx` is what the client is given.
