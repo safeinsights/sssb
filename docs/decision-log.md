@@ -10073,12 +10073,9 @@ findings; this entry records how each was closed where a choice was made, with w
 - **The page's adoption steps say the dev sign-in change comes first** (F4), in the changeset and in
   `docs/adopting-reference.md`, which now points at the release notes' "Scaffold changes to apply by hand" rather than a
   changeset file that `changeset version` deletes.
-- **The showcase's security spec cleans up after itself** (F11). Every seed person in the showcase is signed in as by
-  some other spec, so no person is free for it to own; instead it keeps the backup codes it has not used, and an
-  `afterEach` signs in with one and removes the app with another when the walk stops part-way, so neither a retry nor the
+- **The showcase's security spec cleans up after itself** (F11). Each of the showcase's six seed people is named by some other spec (the destructive project's access-gates spec picks `person-guest` itself), so no person is free for it to own; instead it remembers the app's secret, the last time step it used and the backup codes known to be unused, and an `afterEach` signs in and removes the app with them when the walk stops part-way, pressing Remove until the page answers as the walk's other buttons are pressed, so neither a retry nor the
   destructive project's access-gates spec (which picks `person-guest` through the picker) meets a second step. Rejected:
-  a new seed person for one spec, which every picker would then list. The starter's spec needs none: no other starter
-  spec picks `person-teammate`.
+  a new seed person for one spec, which every picker would then list. The starter's spec is left as it is: no other starter spec picks `person-teammate`, so a walk that stops part-way costs only that spec's own retries, which fail with it; a clean-up there would ship to every generated app for that alone.
 - **The starter's demo budget stays 920000** (question 6). It follows the starter's own rule, room to grow to the
   showcase's size, rounded up; the 3% rule is the showcase's. Its record now shows the stated invariant again: built with
   the Mantine pruning taken out, the starter's demo is 982538 bytes and `check:demo-size` exits 1 on it. The entry moved
@@ -10087,7 +10084,7 @@ findings; this entry records how each was closed where a choice was made, with w
 - **Accepted, not changed** (question 6): the static demo's sign-in challenge is not bound to the person it was issued
   for, since the code is checked against the person signed in; the People tab's code readout is reachable signed out, as
   the Simulator's "become this person" already is; anyone at the simulated picker can keep a person locked out.
-  **Filed or noted:** sessions from before a set-up outlive it in real mode (an issue); a snapshot restore rewinds the
+  **Filed or noted:** sessions from before a set-up outlive it in real mode (safeinsights/sssb#424); a snapshot restore rewinds the
   fake's second-factor store (a comment on safeinsights/sssb#415); the security page answers a re-check with a password
   or a code only (a comment on safeinsights/sssb#195).
 - **Two corrections to earlier entries, which stay as written.** The bullet "The showcase's static-demo budget is
