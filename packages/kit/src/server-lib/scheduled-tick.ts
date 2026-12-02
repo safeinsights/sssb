@@ -58,7 +58,8 @@ import { dispatchWebhook } from './webhook-dispatch'
  * A tick is BOUNDED (safeinsights/sssb#97): each drain starts at most a set number of rows and none after its window,
  * taking each tenant's due rows in turn so one tenant's backlog or slow endpoint cannot starve the rest
  * (../db/drain-budget.ts). What a tick leaves stays due and the next tick takes it; the result says how much was left
- * (`deferred`) and why (`stoppedBy`), for schedules, for job retries and for deliveries.
+ * (`deferred`) and why (`stoppedBy`), for schedules, for job retries, for deliveries and for each part of the
+ * personal-data work.
  *
  * A tick WAKES THE DATABASE FIRST (safeinsights/sssb#361): one small read, through whatever wait the transport makes
  * for a paused database (the RDS Data API driver's resume wait, `DATABASE_RESUME_BUDGET_MS`, 18 seconds by default), and
@@ -110,7 +111,7 @@ export interface ScheduledTickResult {
 }
 
 /** The parts of a tick, in the order it runs them. */
-export type TickDrain = 'sweep' | 'schedules' | 'retries' | 'deliveries' | 'personal-data'
+export type TickDrain = 'sweep' | 'schedules' | 'retries' | 'deliveries'
 
 /**
  * A tick that ran, and must not be reported as done (safeinsights/sssb#361): the wake took long enough
@@ -382,19 +383,9 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         if (startedNothing(deliveries, deliveries.delivered + deliveries.failed + deliveries.dead)) {
             starved.push('deliveries')
         }
-        // The personal-data work as one: its erasures, its replay (where a log is kept) or its exports stopped on their
-        // window having started nothing. An erasure waits days, but a database that sleeps between ticks would lose the
-        // same window on the next tick too, and a person's erasure has a deadline of its own.
-        const replayStarted = (left: ErasureReplayResult) =>
-            left.reopened + left.resumed + left.reconciled + left.skipped + left.failed
-        if (
-            startedNothing(personal.erasures, personal.erasures.ran + personal.erasures.failed) ||
-            (personal.erasureReplay !== null &&
-                startedNothing(personal.erasureReplay, replayStarted(personal.erasureReplay))) ||
-            startedNothing(personal.exports, personal.exports.ran + personal.exports.failed)
-        ) {
-            starved.push('personal-data')
-        }
+        // Not the personal-data work: its windows count from the request's start and, with the defaults, close no earlier
+        // than the wake is given up on, so a wake that answered leaves them open, and what closes them is the drains before it; a later
+        // tick runs what it leaves (../db/drain-budget.ts).
     }
     if (starved.length > 0 || sweepFailed) throw new ScheduledTickIncompleteError(result, { starved, sweepFailed })
     return result

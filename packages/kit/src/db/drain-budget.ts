@@ -80,8 +80,9 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
  * its hold and backs off for minutes after a failure, and an export a tick leaves is run by a later one, so a tick whose
  * deliveries ran long costs them little, while a delivery is waited on now. Its windows count from the request's start,
  * as the deliveries' does, not from the wake, since what follows their starts has to fit in the server's limit (below);
- * after a long wake they are what is left, and a tick whose wake left them nothing to start is incomplete
- * (`ScheduledTickIncompleteError`, ../server-lib/scheduled-tick.ts), as one that starved the other drains is. It is one
+ * after a long wake they are what is left. With the defaults they close no earlier than the wake is given up on (18 seconds), so a
+ * wake that answered leaves them open; what a tick leaves, a later one runs, and they are not among the drains a cold
+ * tick reports as starved (`ScheduledTickIncompleteError`, ../server-lib/scheduled-tick.ts). It is one
  * drain run in two halves around the replay (../server-lib/personal-data-tick.ts, safeinsights/sssb#388): erasures
  * first, so the replay's listing never takes their window; exports last, so an export a restore brought back meets the
  * erasure the replay has just reopened (and where the replay did not reach its tenant, the export's run replays that

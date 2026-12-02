@@ -10617,19 +10617,22 @@ sign-in) could not tell whether the address was confirmed: `AuthUser` carried `e
   does not run. A tick that ran and is incomplete (`ScheduledTickIncompleteError`) has run the personal-data work
   before it says so, and its 503 body carries the personal-data results with the rest; the retry runs them again,
   safely, since every claim is fenced and every step idempotent.
-- **A cold tick that left the personal-data work nothing to start is incomplete too.** `TickDrain` gains
-  `'personal-data'`: after a wake of `COLD_WAKE_MS` or more, the tick counts the personal-data work as starved when its
-  erasures, its replay (where a log is kept) or its exports stopped on their window having started nothing, and
-  answers 503 so the scheduler tries again while the database is up. An erasure waits days, but a database that
-  sleeps between ticks would lose the same window on every tick, and a person's erasure has a deadline the app answers for.
-  Rejected: leaving it out of `starved`, as main's four drains were listed before the personal-data work existed on
-  main, which would let a cluster that always sleeps between ticks starve erasures without a word. Tests: main's
-  "a wake that ends past every window" now names `personal-data` too, and a new test has a 5-second wake past a
-  4-second erasure window answer 503 with `starved: ['personal-data']` and the personal-data results, and the same
-  window missed after a wake under a second return normally; both were red with the rule taken out. Three of the
-  branch's window tests had a clock that jumped 5 seconds at its second reading, which is now the wake: their wake now
-  answers at once. Main's windows test (`scheduled-tick-windows.test.ts`) records the personal-data work's three
-  deadlines too, and finds them at 18, 20 and 21 seconds from the start after every wake it tries.
+- **The personal-data work is not among the drains a cold tick reports as starved.** Main's tick answers 503
+  (`tick-incomplete`) after a wake of `COLD_WAKE_MS` or more when the sweep, the schedules, the retries or the
+  deliveries stopped on their window having started nothing; `TickDrain` keeps main's four. The personal-data windows
+  count from the request's start and, with the defaults, close no earlier than the wake is given up on (18 seconds), so
+  a wake that answered leaves them open, and what closes them is the drains before them, the deliveries' 10-second POSTs
+  above all. What a tick leaves, a later one runs. Rejected: naming `personal-data` in `starved` when its erasures, its
+  replay or its exports stopped on their window having started nothing, as first built in this merge. Its review
+  showed it could not tell a wake from a delivery: a 1.5-second wake followed by one delivery that ran to 26 seconds
+  answered 503 naming `personal-data` on an app with nothing personal due (the same tick after a 50 ms wake answered
+  200), and every such cold tick would cost a second invocation of the server. Counting only a wake that itself closed
+  a window was rejected too: with the defaults the wake is given up on no later than the erasures' window closes (both at 18 seconds), so it would never fire. Tests: a 5-second wake past a 4-second erasure window returns 200 with the personal-data results and
+  leaves the erasure for a later tick (red with the rule in); main's "a wake that ends past every window" names its
+  four drains. Three of the branch's window tests had a clock that jumped 5 seconds at its second reading, which is
+  now the wake: their wake now answers at once. Main's windows test (`scheduled-tick-windows.test.ts`) records the
+  personal-data work's three deadlines too, and finds them at 18, 20 and 21 seconds from the start after every wake it
+  tries.
 - **`tickPersonalDataDeps` reads the erasure log from the registry only when a run needs it**, as it already did the
   other ports and as its doc said: main's windows test mocks the registry without `erasureLog`, and the eager read
   threw there.

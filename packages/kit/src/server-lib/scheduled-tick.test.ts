@@ -466,7 +466,6 @@ describe('runScheduledTick', () => {
             'schedules',
             'retries',
             'deliveries',
-            'personal-data',
         ])
         expect(state.sweeps).toEqual([])
         expect(firedFor(id)).toBe(0)
@@ -487,11 +486,9 @@ describe('runScheduledTick', () => {
         expect(result).toMatchObject({ spawned: 0, stoppedBy: 'time', deliveries: { stoppedBy: 'time' } })
     })
 
-    test('a cold wake that leaves the personal-data work no time is incomplete too, and says so with what it did', async () => {
-        const { ScheduledTickIncompleteError, runScheduledTick, scheduledTickResponse } =
-            await import('./scheduled-tick')
+    test("a cold wake that closes the personal-data work's windows leaves it for a later tick, and is not a 503", async () => {
+        const { runScheduledTick, scheduledTickResponse } = await import('./scheduled-tick')
         const id = await insertErasure(new Date(Date.now() - 60_000), true, 'fixture-wake-cold')
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         // A 5-second wake, past a 4-second erasure window counted from the request's start; every other window is open.
         let t = 0
         state.db = await slowFirstQuery(() => {
@@ -499,35 +496,19 @@ describe('runScheduledTick', () => {
         })
         const budget = { personalDataWindowMs: 4_000 }
 
-        const error = await runScheduledTick({ clock: () => t, budget }).catch((caught: unknown) => caught)
-        expect(error).toBeInstanceOf(ScheduledTickIncompleteError)
-        const incomplete = error as InstanceType<typeof ScheduledTickIncompleteError>
-        expect(incomplete.starved).toEqual(['personal-data'])
-        expect(incomplete.result.personalData).toMatchObject({ ran: 0, stoppedBy: 'time' })
-        expect(await erasureState(id)).toBe('held')
+        const result = await runScheduledTick({ clock: () => t, budget })
+        expect(result.personalData).toMatchObject({ ran: 0, stoppedBy: 'time' })
+        expect(await erasureState(id), 'a later tick runs it').toBe('held')
 
-        // The route answers 503 with the personal-data results beside the rest.
+        // The route answers 200: the personal-data work is not among the drains a cold tick reports as starved, since
+        // its windows count from the request's start and what closes them is as often the deliveries as the wake.
         t = 0
         state.db = await slowFirstQuery(() => {
             t = 5_000
         })
         const response = await scheduledTickResponse({ clock: () => t, budget })
-        expect(response.status).toBe(503)
-        expect(await response.json()).toMatchObject({
-            ok: false,
-            error: 'tick-incomplete',
-            starved: ['personal-data'],
-            personalData: { stoppedBy: 'time' },
-        })
-        expect(warn).toHaveBeenCalled()
-
-        // The same window missed after a wake under a second is the bound working: the next tick runs the erasure.
-        t = 0
-        state.db = await slowFirstQuery(() => {
-            t = 900
-        })
-        const warm = await runScheduledTick({ clock: () => t, budget: { personalDataWindowMs: 800 } })
-        expect(warm.personalData).toMatchObject({ ran: 0, stoppedBy: 'time' })
+        expect(response.status).toBe(200)
+        expect(await response.json()).toMatchObject({ ok: true, personalData: { stoppedBy: 'time' } })
     })
 
     test("a sweep that throws does not stop the drains, and the tick reports it: the route's 503 (#361)", async () => {
