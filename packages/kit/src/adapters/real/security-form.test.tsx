@@ -687,7 +687,7 @@ describe("Clerk's reverification becomes the screen's confirm step, never Clerk'
         expect(reverification.cancel).toHaveBeenCalledTimes(2)
     })
 
-    it('does not run a set-up code again after Clerk retried it and refused it: the person starts the step again', async () => {
+    it('does not run a set-up code again after Clerk retried it and refused it: the step is spent', async () => {
         const c = await client()
         user.verifyTOTP
             .mockImplementationOnce(async () => {
