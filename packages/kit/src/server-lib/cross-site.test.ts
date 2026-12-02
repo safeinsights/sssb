@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, test } from 'vitest'
-import { refuseCrossSite, refuseCrossSiteAcceptingForms } from './cross-site'
+import { parentDomainProblem, refuseCrossSite, refuseCrossSiteAcceptingForms } from './cross-site'
 
 function request(method: string, headers: Record<string, string> = {}): Request {
     return new Request('https://app.example.test/api/things', { method, headers })
@@ -119,5 +119,93 @@ describe('refuseCrossSiteAcceptingForms (a simulated-only route that takes a for
         const form = { 'content-type': 'application/x-www-form-urlencoded' }
         expect(await refusal(refuseCrossSiteAcceptingForms(request('POST', form)))).toBeNull()
         expect(await refusal(refuseCrossSiteAcceptingForms(request('DELETE')))).toBeNull()
+    })
+})
+
+describe('refuseCrossSiteAcceptingForms with siblingsOf (a same-site form navigation from a sibling host)', () => {
+    const TARGET = 'http://page1.localhost:3100/api/simulator/gate'
+    const SIBLINGS = { siblingsOf: 'localhost' }
+    /** A form POST to the target, as a browser sends one from `from` (its headers merged over a sibling's navigation). */
+    function post(headers: Record<string, string | undefined> = {}): Request {
+        const base: Record<string, string | undefined> = {
+            'content-type': 'application/x-www-form-urlencoded',
+            'sec-fetch-site': 'same-site',
+            'sec-fetch-mode': 'navigate',
+            origin: 'http://list.localhost:3100',
+            ...headers,
+        }
+        const sent = Object.fromEntries(Object.entries(base).filter((e): e is [string, string] => e[1] !== undefined))
+        return new Request(TARGET, { method: 'POST', headers: sent })
+    }
+    const guard = (request: Request) => refusal(refuseCrossSiteAcceptingForms(request, SIBLINGS))
+    const CROSS_SITE = [403, { error: 'cross-site' }]
+
+    test.each([
+        ['a sibling Origin', {}],
+        ["Origin 'null' (a page that sends no referrer)", { origin: 'null' }],
+        ['a sibling Referer beside a sibling Origin', { referer: 'http://list.localhost:3100/items?x=1' }],
+        ["a sibling Referer beside Origin 'null'", { origin: 'null', referer: 'http://list.localhost:3100/' }],
+        ['multipart', { 'content-type': 'multipart/form-data; boundary=x' }],
+    ])('passes %s', async (_, headers) => {
+        expect(await guard(post(headers))).toBeNull()
+    })
+
+    test.each([
+        ['a cross-site post', { 'sec-fetch-site': 'cross-site' }],
+        ["a cross-site post with Origin 'null'", { 'sec-fetch-site': 'cross-site', origin: 'null' }],
+        ['a same-site post that is not a navigation (a fetch)', { 'sec-fetch-mode': 'cors' }],
+        ['a same-site no-cors fetch', { 'sec-fetch-mode': 'no-cors', origin: 'null' }],
+        ['a same-site post with no Sec-Fetch-Mode', { 'sec-fetch-mode': undefined }],
+        ['an Origin two labels under the parent', { origin: 'http://a.list.localhost:3100' }],
+        ['the parent itself as Origin', { origin: 'http://localhost:3100' }],
+        ['an Origin under another parent', { origin: 'http://list.example.test:3100' }],
+        ['an Origin that only ends in the parent', { origin: 'http://evillocalhost:3100' }],
+        ['an Origin on another port', { origin: 'http://list.localhost:5173' }],
+        ['an Origin on another scheme', { origin: 'https://list.localhost:3100' }],
+        ['an Origin with a path', { origin: 'http://list.localhost:3100/x' }],
+        ['no Origin at all', { origin: undefined }],
+        ['a Referer off the domain', { referer: 'http://other.example.test/' }],
+        ["a Referer off the domain beside Origin 'null'", { origin: 'null', referer: 'http://other.example.test/' }],
+        ['a Referer on another port', { referer: 'http://list.localhost:8080/' }],
+        ['a Referer two labels under the parent', { referer: 'http://a.list.localhost:3100/' }],
+        ['a Referer that is not a URL', { referer: 'nonsense' }],
+        ['a Referer with user info', { referer: 'http://user@list.localhost:3100/' }],
+    ])('refuses %s with 403', async (_, headers) => {
+        expect(await guard(post(headers))).toEqual(CROSS_SITE)
+    })
+
+    test('without the option, a sibling navigation is 403 as before', async () => {
+        expect(await refusal(refuseCrossSiteAcceptingForms(post()))).toEqual(CROSS_SITE)
+    })
+
+    test('same-origin and no Sec-Fetch-Site behave as without the option; the body rule still holds', async () => {
+        expect(
+            await guard(post({ 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors', origin: undefined })),
+        ).toBeNull()
+        expect(
+            await guard(post({ 'sec-fetch-site': undefined, 'sec-fetch-mode': undefined, origin: undefined })),
+        ).toBeNull()
+        expect(await guard(post({ 'content-type': 'text/plain' }))).toEqual([415, { error: 'json-or-form-only' }])
+    })
+
+    test.each([
+        'com',
+        'org',
+        'test',
+        '*.localhost',
+        'Localhost',
+        '.localhost',
+        'localhost.',
+        '127.0.0.1',
+        '',
+        'a..b',
+        '-a.example',
+    ])('a parent domain of %j is refused: the call throws (a 500), whatever the request', (siblingsOf) => {
+        expect(parentDomainProblem(siblingsOf)).not.toBeNull()
+        expect(() => refuseCrossSiteAcceptingForms(post(), { siblingsOf })).toThrow(/siblingsOf/)
+    })
+
+    test.each(['localhost', 'pages.example.org', 'app.test'])('a parent domain of %j is accepted', (domain) => {
+        expect(parentDomainProblem(domain)).toBeNull()
     })
 })

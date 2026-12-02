@@ -1,3 +1,4 @@
+import { publicOrigin } from '../adapters/edge-headers'
 /**
  * The cross-site guard every cookie-authenticated mutation runs first: `refuseCrossSite(request)` answers a
  * request a page on another origin could have made the browser send, or returns null.
@@ -50,9 +51,68 @@ export function refuseCrossSite(request: Request): Response | null {
  * simulated-mode 404 (`if (!isSimulated) return …`), which is nothing in a real build, and in no other: anywhere else a
  * mutation opens with `refuseCrossSite`, directly or through `withPortErrors` (`@sssb/kit/authz/route-policy`,
  * `MUTATION_GUARD`). A simulated build can be hosted, so the cross-site rule stays.
+ *
+ * SIBLING HOSTS (`options.siblingsOf`). An app that serves many hosts under one parent domain, where a page on one
+ * posts a form to another (`list.localhost` to `page1.localhost`), declares that parent, and a SAME-SITE post is let
+ * through when it is a sibling's form navigation, and only then:
+ *
+ * - `Sec-Fetch-Mode` is `navigate` (a form submitted as a page load, never a `fetch`);
+ * - `Origin` is `null`, or exactly one label under the parent (`http://page1.localhost:3100`) with the scheme and port
+ *   of the app's own server (`publicOrigin`): every port on a host is the same site, so a page served by another
+ *   program on the same machine would otherwise pass;
+ * - a `Referer`, if there is one, is likewise one label under the parent, on the app's own scheme and port.
+ *
+ * Any other same-site post is 403 `cross-site` as before; a cross-site one always is; `same-origin`, `none` and no
+ * header behave as without the option. The parent is a literal the route writes, which the check reads, never a value
+ * from the request (`parentDomainProblem` says what it may be).
+ *
+ * What `Origin: null` gives up: a page that sends no referrer posts with `Origin: null`, which names no host, so for
+ * such a post the guard knows only that the browser called it same-site. Every host of the parent's registrable domain
+ * is the same site, so the guarantee "one label under the parent" holds for it only where the parent IS that whole
+ * site: `localhost`, or a registrable domain the app alone serves. Under a parent that is a subdomain of a domain other
+ * products share (`pages.example.org` beside `other.example.org`), any of their pages can post here with `Origin: null`.
  */
-export function refuseCrossSiteAcceptingForms(request: Request): Response | null {
-    return refuse(request, JSON_OR_FORM)
+export function refuseCrossSiteAcceptingForms(request: Request, options?: AcceptingFormsOptions): Response | null {
+    if (options === undefined) return refuse(request, JSON_OR_FORM)
+    const problem = parentDomainProblem(options.siblingsOf)
+    if (problem !== null) {
+        throw new Error(`refuseCrossSiteAcceptingForms: siblingsOf ${JSON.stringify(options.siblingsOf)} ${problem}`)
+    }
+    return refuse(request, JSON_OR_FORM, options.siblingsOf)
+}
+
+/** What a simulated-only form route lets through besides its own origin (`refuseCrossSiteAcceptingForms`). */
+export interface AcceptingFormsOptions {
+    /**
+     * The parent domain whose hosts, exactly one label under it, may post a same-site form navigation to the route:
+     * `'localhost'` for `<name>.localhost`. A literal (the conformance suite's `authz-mutations` check reads it), never
+     * a value from the request.
+     */
+    siblingsOf: string
+}
+
+const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+
+/**
+ * Why `domain` cannot be a parent of sibling hosts, or null when it can: a lowercase domain name of letters, digits and
+ * hyphens, at most 253 characters, no wildcard, no leading or trailing dot, a last label with a letter in it (not an IP
+ * address), and more than one label, but for `localhost`: a single label is a top-level domain, a public suffix every
+ * site under it shares. A public suffix of more labels (`co.uk`, `github.io`) is not recognised: SSSB ships no copy of
+ * the public suffix list, and the literal is the route's own, read in review.
+ */
+export function parentDomainProblem(domain: unknown): string | null {
+    if (typeof domain !== 'string' || domain === '') return 'is not a domain name'
+    if (domain.includes('*')) return 'is a wildcard: name the parent domain itself'
+    if (domain.length > 253) return 'is longer than a domain name may be'
+    const labels = domain.split('.')
+    if (!labels.every((label) => LABEL.test(label))) {
+        return 'is not a lowercase domain name of letters, digits and hyphens, with no leading or trailing dot'
+    }
+    if (!/[a-z]/.test(labels[labels.length - 1] ?? '')) return 'is an IP address, not a domain name'
+    if (labels.length === 1 && domain !== 'localhost') {
+        return 'is a top-level domain, a public suffix: name the domain the app serves its hosts under'
+    }
+    return null
 }
 
 interface BodyRule {
@@ -66,11 +126,12 @@ const JSON_OR_FORM: BodyRule = {
     error: 'json-or-form-only',
 }
 
-function refuse(request: Request, body: BodyRule): Response | null {
+function refuse(request: Request, body: BodyRule, siblingsOf?: string): Response | null {
     const method = request.method.toUpperCase()
     if (!MUTATING.has(method)) return null
     const site = request.headers.get('sec-fetch-site')?.trim().toLowerCase()
-    if (site !== undefined && site !== 'same-origin' && site !== 'none') {
+    const sibling = site === 'same-site' && siblingsOf !== undefined && isSiblingNavigation(request, siblingsOf)
+    if (site !== undefined && site !== 'same-origin' && site !== 'none' && !sibling) {
         return Response.json({ error: 'cross-site' }, { status: 403 })
     }
     if (method !== 'DELETE' && !body.types.has(mediaType(request.headers.get('content-type')))) {
@@ -80,6 +141,51 @@ function refuse(request: Request, body: BodyRule): Response | null {
 }
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+/** A same-site request that is a form navigation from a host one label under `parent` (`refuseCrossSiteAcceptingForms`). */
+function isSiblingNavigation(request: Request, parent: string): boolean {
+    if (request.headers.get('sec-fetch-mode')?.trim().toLowerCase() !== 'navigate') return false
+    const own = ownSchemeAndPort(request)
+    if (own === null) return false
+    const origin = request.headers.get('origin')
+    if (origin === null) return false
+    if (origin.trim() !== 'null' && !isSiblingUrl(origin, parent, own, true)) return false
+    const referer = request.headers.get('referer')
+    return referer === null || isSiblingUrl(referer, parent, own, false)
+}
+
+/** The app's own scheme and port (`http:3100`, `https:443`), from `publicOrigin`; null when it cannot say. */
+function ownSchemeAndPort(request: Request): string | null {
+    try {
+        return schemeAndPort(new URL(publicOrigin(request)))
+    } catch {
+        return null
+    }
+}
+
+function schemeAndPort(url: URL): string {
+    return `${url.protocol}${url.port || (url.protocol === 'https:' ? '443' : '80')}`
+}
+
+/**
+ * Whether `value` is a URL on a host exactly one label under `parent`, over `http` or `https`, on the app's own scheme
+ * and port (`own`), with no user info; an `Origin` (`bare`) also with nothing after its port.
+ */
+function isSiblingUrl(value: string, parent: string, own: string, bare: boolean): boolean {
+    let url: URL
+    try {
+        url = new URL(value.trim())
+    } catch {
+        return false
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+    if (url.username !== '' || url.password !== '') return false
+    if (bare && url.origin !== value.trim()) return false
+    if (schemeAndPort(url) !== own) return false
+    const host = url.hostname
+    if (!host.endsWith(`.${parent}`)) return false
+    return LABEL.test(host.slice(0, -(parent.length + 1)))
+}
 
 /**
  * The media type of a `Content-Type`, lowercased, without its parameters (`; charset=utf-8`, `; boundary=…`), or `''`
