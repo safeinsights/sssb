@@ -405,7 +405,7 @@ describe("the fake's erased person", () => {
         await devSignIn('fixture-crew')
         await fakeAuth.removeFromOrgs('harbor', 'fixture-crew', HARBOR_ORGS)
         const user = await fakeAuth.getCurrentUser()
-        expect(user).toMatchObject({ id: 'fixture-crew', orgSlug: '', role: 'guest' })
+        expect(user).toMatchObject({ id: 'fixture-crew', orgSlug: '', role: 'none' })
         expect(await fakeAuth.listMyOrgs()).toEqual([])
     })
 })

@@ -178,8 +178,11 @@ test('manual service caller drives a held export job queued -> running -> comple
 test('manual inbound webhook completes a second held export job, idempotently', async ({ page }) => {
     const { request } = page
 
-    // A second held export job, parked queued.
-    await signInAsAdaInResearch(page)
+    // A second held export job, parked queued, on a team no service caller manages, so the builder's pool (the
+    // jobs a CodeBuild build would run) holds it.
+    await signInAs(page, 'person-admin')
+    const pinned = await request.post('/api/auth/org', { data: { orgSlug: 'platform' } })
+    expect(pinned.ok(), 'pin active org to platform').toBeTruthy()
     await enableJobsHeld(request)
     const noteRes = await request.post('/api/tickets', { data: { subject: `svc-flow-webhook-${Date.now()}` } })
     expect(noteRes.ok(), 'add a ticket to export').toBeTruthy()
@@ -187,25 +190,36 @@ test('manual inbound webhook completes a second held export job, idempotently', 
     expect((await productJob(request, jobId))?.status, 'job parks queued in the held world').toBe('queued')
 
     // The webhook is addressed by (tenantId, jobId); mint an org token only to learn the tenant and
-    // org ids (values the real build would already hold), then fetch the shared inbound-webhook secret.
-    const { tenantId, orgId } = await mintToken(request, 'frontline')
-    const secretRes = await request.get('/api/simulator/webhook-secret')
-    expect(secretRes.ok(), 'reveal webhook secret').toBeTruthy()
-    const { secret } = (await secretRes.json()) as { secret: string }
+    // org ids (values the real build would already hold). The build's credential is its job's own completion
+    // token, which the builds pool hands out as the runner hands a CodeBuild build its JOB_COMPLETION_TOKEN.
+    const { tenantId, orgId } = await mintToken(request, 'platform')
+    const buildsRes = await request.get('/api/simulator/actors/builds')
+    expect(buildsRes.ok(), 'list pending builds').toBeTruthy()
+    const { builds } = (await buildsRes.json()) as { builds: { jobId: string; completionToken: string }[] }
+    const build = builds.find((b) => b.jobId === jobId)
+    expect(build, 'the held job is a pending build').toBeTruthy()
+    const secret = build!.completionToken
 
     const resultKey = `exports/${tenantId}/${orgId}/${jobId}.csv`
     const payload = { jobId, tenantId, status: 'completed' as const, resultKey }
+
+    // The shared secret, the cron route's credential, completes nothing (safeinsights/sssb#329).
+    const sharedRes = await request.get('/api/simulator/webhook-secret')
+    expect(sharedRes.ok(), 'reveal webhook secret').toBeTruthy()
+    const { secret: shared } = (await sharedRes.json()) as { secret: string }
+    const withShared = await request.post('/api/webhooks/jobs', { headers: bearer(shared), data: payload })
+    expect(withShared.status(), 'the shared secret -> 401').toBe(401)
 
     // Wrong secret -> opaque 401, no state change.
     const badSecret = await request.post('/api/webhooks/jobs', { headers: bearer('not-the-secret'), data: payload })
     expect(badSecret.status(), 'wrong secret -> 401').toBe(401)
     expect((await badSecret.json()).error).toBe('unauthorized')
 
-    // Right secret -> 200, applied (not idempotent). Completing a still-queued job walks it through
+    // The build's own token -> 200, applied (not idempotent). Completing a still-queued job walks it through
     // running first, so the timeline always reads queued -> running -> completed; the running hop the
     // webhook synthesizes carries the message 'completion webhook'.
     const applied = await request.post('/api/webhooks/jobs', { headers: bearer(secret), data: payload })
-    expect(applied.status(), 'right secret -> 200').toBe(200)
+    expect(applied.status(), "the build's own token -> 200").toBe(200)
     expect(await applied.json()).toEqual({ ok: true, idempotent: false })
 
     const done = await productJob(request, jobId)

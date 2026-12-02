@@ -212,6 +212,16 @@ describe('listPendingBuilds (builder-console pool)', () => {
             expect(builds.find((b) => b.jobId === otherJob)?.orgSlug).toBe('wharf')
             const times = builds.map((b) => b.createdAt)
             expect([...times].sort()).toEqual(times)
+            // Each build carries the token for its own job alone, as a real build's JOB_COMPLETION_TOKEN
+            // (safeinsights/sssb#329).
+            const { devWebhookSecret } = await import('./service-auth')
+            const { readJobCompletionToken } = await import('../../service-auth/job-completion')
+            for (const build of builds) {
+                expect(readJobCompletionToken(devWebhookSecret(), build.completionToken)).toEqual({
+                    tenantId: build.tenantId,
+                    jobId: build.jobId,
+                })
+            }
         } finally {
             setFlag(JOBS_HELD_FLAG, false)
         }

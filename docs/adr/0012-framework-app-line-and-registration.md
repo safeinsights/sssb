@@ -1281,3 +1281,64 @@ failure now names the ways through, inline or a module the entry lists.
 call) was checked before the reads-nothing pass, so an inline-headers CORS `OPTIONS` under `api/service/` failed with
 no way through. A read that names nothing but inert values reads no data, so the wrapper that builds the actor it would
 authorize adds nothing: the pass now comes first. Every other read there, and every mutation, still needs the wrapper.
+
+## Addendum (2026-12-01): no exemption for a model-calling route
+
+safeinsights/sssb#362. The framework's exemption map exempted every `assistant/route.ts` whose handler reached
+`llm.complete`, `llm.stream` or `llm.runToolLoop`, as "a stateless LLM call" whose read tools stay in the caller's own
+active org. Since reads are judged (the 2026-11-27 addendum), that reason is the one the guide rejects: the session's
+org says where a person is placed, not that they may read there, and the role `none` is placed with no standing. A
+route at that path that handed the org's rows to the model passed with no `authorize`, in any app, because the entry
+is matched by path in every root. Its gate, an `llm.*` call, proved the route was the model-calling kind and said
+nothing about whether it read.
+
+The entry is removed, not narrowed. A model call over org data is an org-scoped read, authorized as any read is
+(`authorize(user, orgId, 'read', subject)`), and a model call that reads nothing org-scoped passes as any read that
+reads nothing does, or authorizes. The showcase's assistant route already authorized its read; the fixture's
+`assistant/route.ts` now does too, and stays as the scan's model-calling read. The `calls` kind above is no longer
+used by an assistant entry.
+
+## Addendum (2026-12-01, later): an `authorize` call counts only with the caller it resolved
+
+safeinsights/sssb#364. The scan checked an `authorize` call's callee and never its arguments, so it counted a call
+whatever actor it was handed. Three idiomatic shapes passed with an actor the handler did not resolve: an inline
+`'use server'` function in a page that authorizes the `user` the page got from `auth.requireUser()` while rendering
+(Next encrypts the closed-over value into the page and replays it on every call, so a person removed, demoted or
+signed out since keeps the action), a `'use server'` export that authorizes its own `user` parameter (the client
+sends it), and a route that authorizes a `user` read from `request.json()`. The "Which action" paragraph above reads
+the action argument as an expression the scan does not evaluate; the actor is now evaluated, as provenance only.
+
+**The rule.** The first argument is traced through the handler's locals (every value one is bound to: initializer,
+destructuring default, each simple assignment to a `let`, and its own element of an awaited `Promise.all([…])`),
+property reads, element reads whose key brings in nothing of the request, `await`, ternaries and `&&`, `||`, `??`,
+to where it was bound. It counts when it comes from the session (`requireUser` or `getCurrentUser` called on an
+import, or on an ambient `declare` the file never assigns), from `abilityActorFromUser` or `abilityActorFromService`
+whose first argument counts, from the `actor` or `identity` `withServiceCaller` hands its function, from a helper imported from another module (SSSB's other builders included) that is handed nothing of the
+request, from a function of the same file every `return` of which counts (its parameters bound to what the call hands
+them, unless it reassigns them), or from a module-level value. "Nothing of the request" means no parameter, `this`,
+`arguments`, captured value, `next/headers` (its `headers()` or `cookies()`, a namespace import, or it loaded by
+`import()` or `require()`) or module-level name the file assigns, directly or through a local, a module-level value or
+a function or class of the file that reads one. It does not count from a parameter of the handler, the page or the
+Server Action
+(directly, or through the action's wrapper, which passes on the client's arguments), from another route wrapper's
+parameter (a wrapper may hand on the request), from a name captured from an enclosing function the walk did not run,
+from a callback's parameter (a list's element, a promise's value), from a parameter the function reassigns, from the
+request, from a value built in place, or from a local written in a way the scan does not follow or declared twice. A
+trace past a depth or step budget is refused, and a function is walked under a bounded number of bindings, so no file
+can run the scan out of stack or time. A refused call is named in the failure.
+
+**Decisions.** The issue left open whether an app's own helper counts (`const user = await currentUser()`). It does:
+an app wraps the session that way, and the helper's code is out of sight as every imported helper's is, so it is
+trusted to resolve the caller as `requireUser` does. What it is handed is judged instead, so `parse(await
+request.json())` is refused, and so is a helper handed the request to read a bearer token from: such a route resolves
+the caller with a wrapper that verifies it, as `withServiceCaller` does. A module-level value counts, against the
+issue's "bound inside the handler": it is bound once when the module loads, so it is neither the client's nor another
+request's, and a fixed machine actor (`const SYSTEM = machineActor({ … })`) is a legitimate one; a module-level `let`
+or `var` the file assigns is refused, since it can hold another request's caller. Only `withServiceCaller`'s `actor`
+and `identity` are trusted among wrappers' parameters: it builds them from the key it verified, and under `service/` the required gate proves
+the handler is that wrapper. Another wrapper (`withPortErrors`) may hand its function the request.
+
+**What it does not prove.** As with every gate, the KIND of actor: a helper that returns whatever it finds, or a
+module that exports a mutable caller, is out of sight, and a write through a property (`Object.assign(user, body)`,
+`session.user = body.user`) is not followed. The scan still proves may-reach, so one call with a resolved actor beside
+another with a refused one passes.

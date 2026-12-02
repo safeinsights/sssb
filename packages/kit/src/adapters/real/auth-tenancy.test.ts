@@ -95,16 +95,15 @@ describe('the Clerk adapter, multi-tenant', () => {
 })
 
 describe("a membership's role, as Clerk holds it", () => {
-    // A membership whose role string is already `none` is read as `none`: no standing, refused every org read. Before
-    // the role existed it was no role and fell back to `guest`. Kept deliberately (fail closed): SSSB never writes
-    // `none` on a membership (an invite cannot grant it), so it is an operator's own word, and reading it as `guest`
-    // would grant more than they wrote.
-    it('reads none as none, with no standing, and an unknown role as guest', async () => {
+    // A membership whose role string is already `none` is read as `none`: no standing, refused every org read. SSSB
+    // never writes `none` on a membership (an invite cannot grant it), so it is an operator's own word. A role this app
+    // does not know is `none` too (safeinsights/sssb#332): it used to be `guest`, which has standing and creates Jobs.
+    it('reads none as none, with no standing, and an unknown role as none too', async () => {
         const { realAuth } = await import('./auth')
         h.membershipRole = 'none'
         expect(await realAuth.getCurrentUser()).toMatchObject({ role: 'none', restricted: true })
         h.membershipRole = 'owner'
-        expect(await realAuth.getCurrentUser()).toMatchObject({ role: 'guest', restricted: false })
+        expect(await realAuth.getCurrentUser()).toMatchObject({ role: 'none', restricted: true })
     })
 })
 

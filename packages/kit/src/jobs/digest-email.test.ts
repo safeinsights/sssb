@@ -221,6 +221,16 @@ describe('digestEmailHandler', () => {
         expect(caught[0]?.subject).toBe('Your Harbor Depot digest')
     })
 
+    it('in a deployment, never addresses a member without standing (the role none)', async () => {
+        const { tenantId, orgId } = await depotIds()
+        const { auth } = providerWith([
+            { id: 'u-none', name: 'Nat', email: 'none@org.test', role: 'none', status: 'active' },
+            { id: 'u-member', name: 'Mo', email: 'member@org.test', role: 'member', status: 'active' },
+        ])
+        await runReal(tenantId, orgId, auth)
+        expect((await sentEmails()).map((sent) => sent.to)).toEqual(['member@org.test'])
+    })
+
     it('in a deployment, falls back to the first active member when the team has no admin', async () => {
         const { tenantId, orgId } = await depotIds()
         const { auth } = providerWith([

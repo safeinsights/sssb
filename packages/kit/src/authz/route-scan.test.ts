@@ -18,8 +18,10 @@ import {
     isPageFileName,
     isReadVerb,
     judge,
+    judgeServerAction,
     scanPages,
     scanRoutes,
+    scanServerActions,
 } from './route-scan'
 import { FRAMEWORK_POLICY } from './route-policy'
 
@@ -1099,9 +1101,17 @@ describe("what counts as a handler's own path", () => {
         {
             name: 'a local function named authorize that calls the real one',
             files: {
-                'route.ts': `import { authorize as real } from '@sssb/kit/authz/authorize'\n${DECLS}function authorize(...a: never[]) { real(...a) }\nexport async function POST() { ${CALL} }`,
+                'route.ts': `import { authorize as real } from '@sssb/kit/authz/authorize'\n${DECLS}function authorize(who: never, ...rest: never[]) { real(who, ...rest) }\nexport async function POST() { ${CALL} }`,
             },
             expect: 'authorized',
+        },
+        {
+            // safeinsights/sssb#364: the actor is the first argument, and a spread hides which one that is.
+            name: 'a local function named authorize that spreads what it is handed into the real one',
+            files: {
+                'route.ts': `import { authorize as real } from '@sssb/kit/authz/authorize'\n${DECLS}function authorize(...a: never[]) { real(...a) }\nexport async function POST() { ${CALL} }`,
+            },
+            expect: 'open',
         },
         {
             name: 'authorize imported from another module',
@@ -1224,7 +1234,7 @@ describe("what counts as a handler's own path", () => {
 
     it('reads a route.js the same way', () => {
         const route = scanTree({
-            'route.js': `${AUTHORIZE}export async function POST() { authorize() }\nexport function DELETE() {}`,
+            'route.js': `${AUTHORIZE}import { auth } from './auth'\nexport async function POST() { authorize(await auth.requireUser()) }\nexport function DELETE() {}`,
         })[0]
         expect(route?.handlers.map((h) => [h.verb, outcome(h)])).toEqual([
             ['POST', 'authorized'],
@@ -4563,6 +4573,550 @@ describe('the page shapes the authorization review found failing (Z1), and a pre
         expect(verdict['GET']).toMatch(
             /must also satisfy: the handler is itself a call to an imported withServiceCaller/,
         )
+    })
+})
+
+/**
+ * safeinsights/sssb#364: an `authorize` call counts only with the caller the handler resolved for its own request (the
+ * header's "WHOSE ACTOR"). The first three cases are the review's probe shapes, each of which passed before.
+ */
+describe('whose actor an authorize call is handed', () => {
+    const KIT =
+        "import { authorize } from '@sssb/kit/authz/authorize'\nimport { auth } from '@sssb/kit/adapters/index'\n"
+    const DELETE_ITEM = "authorize(user, user.orgSlug, 'delete', { type: 'Item', orgId: user.orgSlug })"
+
+    /** Every Server Action under a fresh tree, each with its facts and its failure (if any). */
+    function actions(files: Record<string, string>) {
+        const dir = path.join(SCRATCH, `case-${++caseNumber}`)
+        for (const [rel, src] of Object.entries(files)) {
+            mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true })
+            writeFileSync(path.join(dir, rel), src)
+        }
+        return scanServerActions({ label: 'case', dir, exemptDir: dir }).map((action) => ({
+            name: action.name,
+            facts: action.handler.facts,
+            failure: judgeServerAction(action),
+        }))
+    }
+
+    const PAGE_CLOSURE =
+        `${KIT}import { removeItem } from '@/domain/items'\n` +
+        'export default async function Page() {\n' +
+        '    const user = await auth.requireUser()\n' +
+        '    async function remove(form: FormData) {\n' +
+        "        'use server'\n" +
+        `        ${DELETE_ITEM}\n` +
+        "        await removeItem(String(form.get('id')))\n" +
+        '    }\n' +
+        '    return <form action={remove}><button /></form>\n' +
+        '}\n'
+
+    it('fails an inline page action that authorizes the user the page resolved while rendering (the closure)', () => {
+        const [action] = actions({ 'page.tsx': PAGE_CLOSURE })
+        expect(action?.name).toBe('remove (line 6)')
+        expect(action?.facts?.reachesAuthorize).toBe(false)
+        expect(action?.facts?.actorRefusals).toEqual([
+            expect.stringMatching(
+                /^`authorize\(user, .*\(line 8\): `user` is captured from an enclosing function \(`Page`/,
+            ),
+        ])
+        expect(action?.failure).toMatch(
+            /does not reach authorize.*It does call authorize\(\.\.\.\), but not with the caller/,
+        )
+        // The page itself still authorizes nothing and reads the session only: it is not what this case is about.
+    })
+
+    it('passes the same inline action when it resolves the caller itself', () => {
+        const [action] = actions({
+            'page.tsx': PAGE_CLOSURE.replace(
+                "        'use server'\n",
+                "        'use server'\n        const user = await auth.requireUser()\n",
+            ),
+        })
+        expect(action?.facts).toMatchObject({ reachesAuthorize: true, actorRefusals: [] })
+        expect(action?.failure).toBeUndefined()
+    })
+
+    it("fails a 'use server' export that authorizes its own user parameter (the client sends it)", () => {
+        const [action] = actions({
+            'actions.ts':
+                `'use server'\n${KIT}import type { AuthUser } from '@sssb/kit/ports/auth'\nimport { deleteItem } from '@/domain/items'\n` +
+                `export async function removeItem(user: AuthUser, id: string) { ${DELETE_ITEM}; await deleteItem(id) }\n`,
+        })
+        expect(action?.facts?.reachesAuthorize).toBe(false)
+        expect(action?.facts?.actorRefusals).toEqual([
+            expect.stringMatching(/`user` is a parameter of the Server Action: the client sends it$/),
+        ])
+        expect(action?.failure).toMatch(/Never authorize a parameter of the handler or the action/)
+    })
+
+    it("passes the 'use server' export that resolves the caller, and fails one whose wrapper passes on the client's", () => {
+        const [resolved, wrapped] = actions({
+            'actions.ts':
+                `'use server'\n${KIT}import { withAction } from '@/lib/actions'\nimport { deleteItem } from '@/domain/items'\n` +
+                `export async function removeItem(id: string) { const user = await auth.requireUser(); ${DELETE_ITEM}; await deleteItem(id) }\n` +
+                `export const dropItem = withAction(async (user: never, id: string) => { ${DELETE_ITEM}; await deleteItem(id) })\n`,
+        })
+        expect(resolved?.failure).toBeUndefined()
+        expect(wrapped?.facts?.actorRefusals).toEqual([
+            expect.stringMatching(/`user` is a parameter of the function the action's wrapper calls/),
+        ])
+    })
+
+    it("fails a route that authorizes a user read from the request's body", () => {
+        const route = `${KIT}export async function POST(request: Request) {\n    const { user } = await request.json()\n    ${DELETE_ITEM}\n    return Response.json({})\n}\n`
+        expectVerdicts(verdicts({ 'route.ts': route }), { POST: 'open' })
+        const facts = factsOf(route)
+        expect(facts.actorRefusals).toEqual([
+            expect.stringMatching(
+                /`request\.json\(…\)` reads it: `request` is a parameter of the handler: Next fills it from the request$/,
+            ),
+        ])
+    })
+
+    type Case = { name: string; body: string; prelude?: string; expect: Outcome }
+    const cases: Case[] = [
+        // Accepted: the session, a builder, a route wrapper's own parameter, an app's helper, a module-level value.
+        {
+            name: 'auth.requireUser()',
+            body: `const user = await auth.requireUser(); ${DELETE_ITEM}`,
+            expect: 'authorized',
+        },
+        {
+            name: "auth.getCurrentUser(), after the page's null check",
+            body: `const user = await auth.getCurrentUser(); if (!user) return new Response(null, { status: 401 }); ${DELETE_ITEM}`,
+            expect: 'authorized',
+        },
+        {
+            name: 'the session read inline as the argument',
+            body: "authorize(await auth.requireUser(), 'depot', 'delete', { type: 'Item', orgId: 'depot' })",
+            expect: 'authorized',
+        },
+        {
+            name: 'abilityActorFromUser of the resolved user',
+            prelude: "import { abilityActorFromUser } from '@sssb/kit/authz/authorize'\n",
+            body: "const user = await auth.requireUser(); authorize(abilityActorFromUser(user, 'depot'), 'delete', { type: 'Item', orgId: 'depot' })",
+            expect: 'authorized',
+        },
+        {
+            name: "abilityActorFromUser of the request's body",
+            prelude: "import { abilityActorFromUser } from '@sssb/kit/authz/authorize'\n",
+            body: "const body = await request.json(); authorize(abilityActorFromUser(body.user, 'depot'), 'delete', { type: 'Item', orgId: 'depot' })",
+            expect: 'open',
+        },
+        {
+            name: "an awaited helper of the app's own, handed nothing",
+            prelude: "import { currentUser } from '@/lib/session'\n",
+            body: `const user = await currentUser(); ${DELETE_ITEM}`,
+            expect: 'authorized',
+        },
+        {
+            name: "an app's helper handed the request",
+            prelude: "import { currentUser } from '@/lib/session'\n",
+            body: `const user = await currentUser(request); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed what was parsed from the request, through a local",
+            prelude: "import { parseBody } from '@/lib/body'\n",
+            body: `const raw = await request.json(); const { user } = parseBody(raw); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'machineActor of literal values',
+            prelude: "import { machineActor } from '@sssb/kit/authz/authorize'\n",
+            body: "authorize(machineActor({ kind: 'cron', id: 'tick', activeOrgId: 'depot' }), 'update', { type: 'Job', orgId: 'depot' })",
+            expect: 'authorized',
+        },
+        {
+            name: "machineActor of the request's query",
+            prelude: "import { machineActor } from '@sssb/kit/authz/authorize'\n",
+            body: "const org = new URL(request.url).searchParams.get('org') ?? ''; authorize(machineActor({ kind: 'cron', id: 'tick', activeOrgId: org }), 'update', { type: 'Job', orgId: org })",
+            expect: 'open',
+        },
+        {
+            name: 'a module-level actor',
+            prelude: "const SYSTEM = { kind: 'machine' } as never\n",
+            body: "authorize(SYSTEM, 'update', { type: 'Job', orgId: 'depot' })",
+            expect: 'authorized',
+        },
+        {
+            name: 'a module-level variable the file assigns (another request may have set it)',
+            prelude: 'let last: never\nexport function GET() { last = null as never; return new Response() }\n',
+            body: "authorize(last, 'update', { type: 'Job', orgId: 'depot' })",
+            expect: 'open',
+        },
+        {
+            name: 'a function of this file that returns the session',
+            prelude: 'async function caller() { return auth.requireUser() }\n',
+            body: `const user = await caller(); ${DELETE_ITEM}`,
+            expect: 'authorized',
+        },
+        {
+            name: "a function of this file that returns the request's body",
+            prelude: 'async function caller(r: Request) { const { user } = await r.json(); return user }\n',
+            body: `const user = await caller(request); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'a function of this file that authorizes the user its call hands it',
+            prelude: `function check(user: never) { ${DELETE_ITEM} }\n`,
+            body: 'check(await auth.requireUser())',
+            expect: 'authorized',
+        },
+        {
+            name: "a function of this file that authorizes the request's user its call hands it",
+            prelude: `function check(user: never) { ${DELETE_ITEM} }\n`,
+            body: 'const body = await request.json(); check(body.user)',
+            expect: 'open',
+        },
+        {
+            name: 'the same function of this file, called with both: the resolved call counts',
+            prelude: `function check(user: never) { ${DELETE_ITEM} }\n`,
+            body: 'const body = await request.json(); check(body.user); check(await auth.requireUser())',
+            expect: 'authorized',
+        },
+        {
+            name: 'a resolved user captured by a callback the handler hands a wrapper',
+            prelude: "import { withPortErrors } from '@/app/api/respond'\n",
+            body: `const user = await auth.requireUser(); return withPortErrors(async () => { ${DELETE_ITEM} })`,
+            expect: 'authorized',
+        },
+        // The review's shapes: each passed the first cut of this rule, or was refused by it.
+        {
+            name: 'the session and the body awaited together, destructured by position',
+            body: `const [user, body] = await Promise.all([auth.requireUser(), request.json()]); ${DELETE_ITEM}; return Response.json(body)`,
+            expect: 'authorized',
+        },
+        {
+            name: "the body's element of the same Promise.all",
+            body: `const [, user] = await Promise.all([auth.requireUser(), request.json()]); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'a let the handler assigns the session inside a try',
+            body: `let user; try { user = await auth.requireUser() } catch { return new Response(null, { status: 401 }) } ${DELETE_ITEM}`,
+            expect: 'authorized',
+        },
+        {
+            name: 'a let the handler also assigns from the request',
+            body: `let user = await auth.getCurrentUser(); user ??= (await request.json()).user; ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "abilityActorFromCredential handed the body's user id",
+            prelude: "import { abilityActorFromCredential } from '@sssb/kit/authz/authorize'\n",
+            body: "const body = await request.json(); const actor = await abilityActorFromCredential(auth, { userId: body.userId } as never); authorize(actor, 'delete', { type: 'Item', orgId: 'depot' })",
+            expect: 'open',
+        },
+        {
+            name: 'a member picked by a key from the body',
+            body: "const me = await auth.requireUser(); const members = await auth.listMembers(me.orgSlug); const body = await request.json(); authorize(members[body.index], 'depot', 'delete', { type: 'Item', orgId: 'depot' })",
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed the request's cookies (next/headers)",
+            prelude: "import { cookies } from 'next/headers'\nimport { loadUser } from '@/lib/users'\n",
+            body: `const user = await loadUser((await cookies()).get('uid')?.value); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed a local function that reads the body",
+            prelude: "import { loadUser } from '@/lib/users'\n",
+            body: `const body = await request.json(); function who() { return body.userId } const user = await loadUser(who()); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'a destructuring default from the body',
+            prelude: "import { currentUser } from '@/lib/session'\n",
+            body: `const body = await request.json(); const { user = body.user } = (await currentUser()) as never; ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'the session method handed the body',
+            body: `const body = await request.json(); const user = await (auth.requireUser as (u: unknown) => Promise<never>)(body.user); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'a function of this file re-entered as a callback over the body',
+            prelude: `function check(user: never, rest: never[]) { ${DELETE_ITEM}; rest.forEach(check as never) }\n`,
+            body: 'check(await auth.requireUser(), (await request.json()).users)',
+            expect: 'authorized',
+        },
+        {
+            name: 'two functions of this file that call each other (no stack overflow)',
+            prelude:
+                'function wrap(x: unknown): unknown { return { v: x } }\nfunction chain(n: number): unknown { return wrap(n > 0 ? chain(n - 1) : null) }\n',
+            body: `const user = chain(3) as never; ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        // Round 1 of the branch's review: writes the first cut of `let` tracking missed, and its false reds.
+        {
+            name: 'a let rewritten by a shorthand destructuring assignment',
+            body: `let user = await auth.requireUser(); ({ user } = await request.json()); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'a let rewritten through a type assertion',
+            body: `let user = await auth.requireUser(); (user as unknown) = (await request.json()).user; ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'a let rewritten in a target whose default is the session',
+            body: `let user = await auth.requireUser(); [user = await auth.requireUser()] = [(await request.json()).user]; ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'a var declared twice, the second from the body',
+            body: `var user = await auth.requireUser(); if (request) { var user = (await request.json()).user } ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed a module-level let the handler sets from the body",
+            prelude: "import { loadUser } from '@/lib/users'\nlet lastId = ''\n",
+            body: `lastId = (await request.json()).id; const user = await loadUser(lastId); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed cookies through a namespace import of next/headers",
+            prelude: "import * as nh from 'next/headers'\nimport { loadUser } from '@/lib/users'\n",
+            body: `const user = await loadUser((await nh.cookies()).get('uid')?.value); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "requireUser on an object of the file's own",
+            prelude: 'const session = { requireUser: async () => null as never }\n',
+            body: `const user = await session.requireUser(); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'the same resolved user in both arms of a ternary',
+            prelude: "import { abilityActorFromUser } from '@sssb/kit/authz/authorize'\n",
+            body: "const user = await auth.requireUser(); authorize(request ? abilityActorFromUser(user, 'a') : abilityActorFromUser(user, 'b'), 'delete', { type: 'Item', orgId: 'a' })",
+            expect: 'authorized',
+        },
+        {
+            name: 'a let given the same resolved user twice',
+            body: `const me = await auth.requireUser(); let user = me; try { user = me } catch {} ${DELETE_ITEM}`,
+            expect: 'authorized',
+        },
+        {
+            name: 'a function of this file applied to its own result',
+            prelude: 'function a(u: never): never { return u }\n',
+            body: `const user = a(a(await auth.requireUser())); ${DELETE_ITEM}`,
+            expect: 'authorized',
+        },
+        // Round 2: a cycle through a helper's argument, reassigned parameters, and the rest of next/headers.
+        {
+            name: 'a let reassigned through a function of this file (terminates)',
+            prelude: 'function norm(u: never): never { return u }\n',
+            body: `let user = await auth.requireUser(); if (request) user = norm(user); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'a function of this file that reassigns its parameter from the body',
+            prelude: `function check(user: never, body: { user: never }) { user = body.user; ${DELETE_ITEM} }\n`,
+            body: 'check(await auth.requireUser(), await request.json())',
+            expect: 'open',
+        },
+        {
+            name: 'an ambient auth the file assigns',
+            prelude: 'declare let auth2: { requireUser(): Promise<never> }\n',
+            body: `auth2 = { requireUser: async () => (await request.json()).user }; const user = await auth2.requireUser(); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed headers loaded with import()",
+            prelude: "import { currentUser } from '@/lib/session'\n",
+            body: `const { headers: h } = await import('next/headers'); const user = await currentUser(await h()); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed headers through a module-level alias",
+            prelude:
+                "import { headers } from 'next/headers'\nimport { currentUser } from '@/lib/session'\nconst h = headers\n",
+            body: `const user = await currentUser(await h()); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: 'a long chain of locals stays within the budget (refused, not hung)',
+            body:
+                'const u0 = await auth.requireUser()\n' +
+                Array.from({ length: 24 }, (_, i) => `const u${i + 1} = request ? u${i} : u${i}`).join('\n') +
+                "\nauthorize(u24, 'depot', 'delete', { type: 'Item', orgId: 'depot' })",
+            expect: 'open',
+        },
+        // Round 3: request input reached through a module-level function, class or require(), and two budgets.
+        {
+            name: "an app's helper handed what a module-level function reads of the headers",
+            prelude:
+                "import { headers } from 'next/headers'\nimport { currentUser } from '@/lib/session'\nfunction token() { return headers() }\n",
+            body: `const user = await currentUser(await token()); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed what a module-level class reads of the cookies",
+            prelude:
+                "import { cookies } from 'next/headers'\nimport { currentUser } from '@/lib/session'\nclass R { static c() { return cookies() } }\n",
+            body: `const user = await currentUser(await R.c()); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed next/headers loaded with require()",
+            prelude:
+                "import { currentUser } from '@/lib/session'\ndeclare const require: (m: string) => { headers(): unknown }\n",
+            body: `const user = await currentUser(await require('next/headers').headers()); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            name: "an app's helper handed a module-level function's result that reads nothing",
+            prelude: "import { currentUser } from '@/lib/session'\nfunction realm() { return 'desk' }\n",
+            body: `const user = await currentUser(realm()); ${DELETE_ITEM}`,
+            expect: 'authorized',
+        },
+        {
+            name: "an app's helper handed the end of a chain of 3000 locals (refused, no stack overflow)",
+            prelude: "import { currentUser } from '@/lib/session'\n",
+            body:
+                "const l0 = 'x'\n" +
+                Array.from({ length: 3000 }, (_, i) => `const l${i + 1} = l${i}`).join('\n') +
+                `\nconst user = await currentUser(l3000); ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+        {
+            // Known and accepted (the changeset names it): the scan does not track an object's fields into a parameter.
+            name: 'a function of this file that takes the user inside an object',
+            prelude: `function guard({ user }: { user: never }) { ${DELETE_ITEM} }\n`,
+            body: 'guard({ user: await auth.requireUser() })',
+            expect: 'open',
+        },
+        // Refused: anything a list, a promise or the request hands a callback, and a value built in place.
+        {
+            name: 'each element of a list from the request',
+            body: `const { users } = await request.json(); for (const user of users) { ${DELETE_ITEM} }`,
+            expect: 'open',
+        },
+        {
+            name: "a promise's value",
+            body: `return request.json().then(({ user }) => { ${DELETE_ITEM}; return new Response() })`,
+            expect: 'open',
+        },
+        {
+            name: 'an actor built in place',
+            body: "authorize({ id: 'x', role: 'admin' } as never, 'depot', 'delete', { type: 'Item', orgId: 'depot' })",
+            expect: 'open',
+        },
+        {
+            name: 'a resolved user reassigned from the request',
+            body: `let user = await auth.requireUser(); user = (await request.json()).user; ${DELETE_ITEM}`,
+            expect: 'open',
+        },
+    ]
+
+    it.each(cases)('$name: $expect', ({ body, prelude = '', expect: want }) => {
+        expectVerdicts(
+            verdicts({ 'route.ts': `${KIT}${prelude}export async function POST(request: Request) {\n${body}\n}\n` }),
+            {
+                ...(prelude.includes('export function GET') ? { GET: 'open' } : {}),
+                POST: want,
+            },
+        )
+    })
+
+    it("names the call inside a function of this file handed on as a callback, whose parameter is not its call's", () => {
+        const facts = factsOf(
+            `${KIT}function check(user: never, rest: never[]) { ${DELETE_ITEM}; rest.forEach(check as never) }\n` +
+                'export async function POST(request: Request) { check(await auth.requireUser(), (await request.json()).users) }\n',
+        )
+        expect(facts.reachesAuthorize).toBe(true)
+        expect(facts.actorRefusals).toEqual([expect.stringMatching(/handed to another function, which calls it/)])
+    })
+
+    it('walks a chain of same-file helpers handing each other their parameters swapped in bounded time', () => {
+        const depth = 20
+        const helpers = Array.from({ length: depth }, (_, i) =>
+            i === depth - 1
+                ? `function f${i}(x: never, y: never) { authorize(x, 'depot', 'delete', { type: 'Item', orgId: 'depot' }); return y }`
+                : `function f${i}(x: never, y: never) { f${i + 1}(x, y); f${i + 1}(y, x) }`,
+        ).join('\n')
+        const started = Date.now()
+        expectVerdicts(
+            verdicts({
+                'route.ts': `${KIT}${helpers}\nexport async function POST() { f0(await auth.requireUser(), null as never) }\n`,
+            }),
+            { POST: 'authorized' },
+        )
+        expect(Date.now() - started).toBeLessThan(3000)
+    })
+
+    it("refuses another wrapper's parameter, which may be the request", () => {
+        expectVerdicts(
+            verdicts({
+                'route.ts': `${KIT}import { withPortErrors } from '../respond'\nexport const POST = withPortErrors(async (request: never) => { authorize(request, 'update', { type: 'Job', orgId: 'depot' }); return new Response() })\n`,
+            }),
+            { POST: 'open' },
+        )
+    })
+
+    it("takes only withServiceCaller's actor and identity for the caller, never its request or params", () => {
+        const service = (handler: string) =>
+            verdicts({
+                'route.ts': `${KIT}import { withServiceCaller } from '../respond'\nexport const POST = withServiceCaller(${handler})\n`,
+            })
+        const job = "'update', { type: 'Job', orgId: 'depot' }"
+        expectVerdicts(
+            service(`async (ctx: never) => { authorize((ctx as any).actor, ${job}); return new Response() }`),
+            {
+                POST: 'authorized',
+            },
+        )
+        for (const handler of [
+            `async ({ actor }: never) => { actor = (await (null as never as Request).json()).user; authorize(actor, ${job}); return new Response() }`,
+            `async (ctx: never) => { ctx = { actor: null } as never; authorize((ctx as any).actor, ${job}); return new Response() }`,
+            `async ([actor]: never) => { authorize(actor, ${job}); return new Response() }`,
+            `async ({ actor = null as never }: never) => { authorize(actor, ${job}); return new Response() }`,
+        ]) {
+            expectVerdicts(service(handler), { POST: 'open' })
+        }
+        expectVerdicts(
+            service(`async ({ params }: never) => { authorize((await params).user, ${job}); return new Response() }`),
+            {
+                POST: 'open',
+            },
+        )
+        expectVerdicts(
+            service(`async (ctx: never) => { authorize((ctx as any).request.headers, ${job}); return new Response() }`),
+            {
+                POST: 'open',
+            },
+        )
+    })
+
+    it("passes a service route's wrapper parameter, and refuses one of a function handed to a wrapper of this file", () => {
+        const wrapped = (wrapper: string) =>
+            `${KIT}${wrapper}export const POST = withServiceCaller(async ({ actor }) => { authorize(actor, 'update', { type: 'Job', orgId: 'depot' }); return new Response() })\n`
+        expectVerdicts(verdicts({ 'route.ts': wrapped("import { withServiceCaller } from '../respond'\n") }), {
+            POST: 'authorized',
+        })
+        expectVerdicts(
+            verdicts({ 'route.ts': wrapped('const withServiceCaller = (h: (c: { actor: never }) => unknown) => h\n') }),
+            {
+                POST: 'open',
+            },
+        )
+    })
+
+    it("refuses a page's own parameter as the actor (Next fills it from the URL)", () => {
+        const dir = path.join(SCRATCH, `case-${++caseNumber}`)
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(
+            path.join(dir, 'page.tsx'),
+            `${KIT}export default async function P({ searchParams }: { searchParams: never }) { authorize(searchParams, 'd', 'read', { type: 'Docket', orgId: 'd' }); return null }\n`,
+        )
+        const [page] = scanPages([{ label: 'case', dir, exemptDir: dir }])
+        expect(page?.handlers[0]?.facts?.actorRefusals).toEqual([
+            expect.stringMatching(/`searchParams` is a parameter of the page: Next fills it from the URL$/),
+        ])
     })
 })
 

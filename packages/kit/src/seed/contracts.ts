@@ -58,7 +58,10 @@ export interface SeedPerson {
     locale: Locale
     /** Home site (ambient) — a person's tenant never changes and is never user-switchable. */
     tenantSlug: string
-    /** Orgs this person belongs to, each with its own role. Always at least one. */
+    /**
+     * Orgs this person belongs to, each with its own role. The fake auth adapter signs in a person with none as the role
+     * `none`, in no org; the static demo needs at least one.
+     */
     memberships: SeedMembership[]
     /** Restricted members exercise the limited-access seam (reduced feature surface). */
     restricted: boolean
