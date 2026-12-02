@@ -18,8 +18,12 @@ const DEFAULT_TICK = cdk.Duration.minutes(5)
  * an app's scheduled work in a deployment, with any job runner: the in-process one needs nothing else.
  *
  * The function runs outside any VPC (it calls the Lambda and Secrets Manager APIs, nothing in the VPC) and may read
- * that one secret and invoke that one function. A failed tick is not retried: the next one runs on schedule,
- * and the route's work is idempotent across ticks (a schedule's spawn is claimed in its own transaction).
+ * that one secret and invoke that one function. A failed tick is not retried by Lambda: the next one runs on schedule,
+ * and the route's work is idempotent across ticks (a schedule's spawn is claimed in its own transaction). The one
+ * exception is the route's own 503, which asks to be tried again (a database it could not reach, or a tick it could not
+ * finish, safeinsights/sssb#361), and a 500, which is what a route that predates that answer sends instead: the
+ * function invokes the server once more after the route's `Retry-After` (`TICK_ATTEMPTS`, in the asset), while the
+ * database the first attempt woke is still awake.
  *
  * @param {import('constructs').Construct} scope
  * @param {{
@@ -42,8 +46,9 @@ export function addScheduledTick(scope, { server, functionUrl, webhookSecret, ev
         code: aws_lambda.Code.fromAsset(path.join(HERE, 'assets/scheduled-tick')),
         handler: 'index.handler',
         memorySize: 256,
-        // Longer than the server's 30 seconds, so a slow tick is cut short by the server's own timeout, never this one.
-        timeout: cdk.Duration.minutes(1),
+        // Two of the server's 30 seconds and the wait between them (`TICK_ATTEMPTS`, `MAX_RETRY_AFTER_SECONDS`), so a slow
+        // tick is cut short by the server's own timeout, never this one.
+        timeout: cdk.Duration.minutes(2),
         environment: {
             [TICK_ENV.serverFunctionName]: server.functionName,
             // The Function URL's host (`https://<host>/`): the request's Host, as the server would see it at its URL.
