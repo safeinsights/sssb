@@ -1,4 +1,3 @@
-import { sql } from 'kysely'
 import { worldNow } from '../adapters/fake/clock'
 import { db, isSimulated, jobs } from '../adapters/index'
 import {
@@ -284,15 +283,15 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
 }
 
 /**
- * The tick's wake: one `select 1`, through the transport's wait for a database that is resuming, given up on after
- * `giveUpMs` (wall-clock milliseconds). Any failure is a `DatabaseUnavailableError`: a `select 1` that fails says only
+ * The tick's wake: one small read of `tenants` (the table every drain lists first), through the transport's wait for a database that is resuming, given up on after
+ * `giveUpMs` (wall-clock milliseconds). Any failure is a `DatabaseUnavailableError`: a read that small failing says only
  * that the database cannot be used now. A wake given up on may still settle later, and nothing waits for it.
  */
 async function wakeDatabase(database: DbPort, giveUpMs: number): Promise<void> {
     const started = Date.now()
     const woken = (async () => {
         await database.ready()
-        await sql`select 1`.execute(database.getDb())
+        await database.getDb().selectFrom('tenants').select('id').limit(1).execute()
     })()
     woken.catch(() => undefined)
     let timer: ReturnType<typeof setTimeout> | undefined
