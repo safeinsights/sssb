@@ -5554,38 +5554,39 @@ describe('the cross-site guard', () => {
 
                 it('passes the option as a literal parent domain, right after the 404', () => {
                     for (const option of [
-                        "{ siblingsOf: 'localhost' }",
+                        "{ siblingsOf: 'pages.localhost' }",
                         "{ 'siblingsOf': 'pages.example.org' }",
-                        '{ siblingsOf: `localhost` }',
+                        '{ siblingsOf: `pages.localhost` }',
                     ]) {
                         expect(verdict(NOT_FOUND + idiom(`request, ${option}`)), option).toBeUndefined()
                     }
                 })
 
                 it('fails the option outside the simulated-only position', () => {
-                    expect(verdict(idiom("request, { siblingsOf: 'localhost' }"))).toMatch(UNGUARDED)
-                    expect(verdict(`${idiom("request, { siblingsOf: 'localhost' }")}    ${NOT_FOUND}`)).toMatch(
+                    expect(verdict(idiom("request, { siblingsOf: 'pages.localhost' }"))).toMatch(UNGUARDED)
+                    expect(verdict(`${idiom("request, { siblingsOf: 'pages.localhost' }")}    ${NOT_FOUND}`)).toMatch(
                         UNGUARDED,
                     )
                 })
 
                 it.each([
                     ['a public suffix', "{ siblingsOf: 'com' }"],
+                    ['a single label, localhost included', "{ siblingsOf: 'localhost' }"],
                     ['a wildcard', "{ siblingsOf: '*.localhost' }"],
                     ['an IP address', "{ siblingsOf: '127.0.0.1' }"],
                     ['a name, not a literal', '{ siblingsOf: PARENT }'],
                     ['a template with a substitution', '{ siblingsOf: `${PARENT}` }'],
-                    ['a value from the request', "{ siblingsOf: request.headers.get('host') ?? 'localhost' }"],
-                    ['a second property', "{ siblingsOf: 'localhost', other: 1 }"],
+                    ['a value from the request', "{ siblingsOf: request.headers.get('host') ?? 'pages.localhost' }"],
+                    ['a second property', "{ siblingsOf: 'pages.localhost', other: 1 }"],
                     ['a spread', '{ ...OPTIONS }'],
                     ['a shorthand property', '{ siblingsOf }'],
                     ['the options as a name', 'OPTIONS'],
-                    ['a third argument', "{ siblingsOf: 'localhost' }, 1"],
+                    ['a third argument', "{ siblingsOf: 'pages.localhost' }, 1"],
                 ])('fails the option as %s', (_, option) => {
                     // The names it may use are module-level constants, so the guard is still the second statement and
                     // only the option decides.
                     const moduleScope =
-                        "const PARENT = 'localhost'\nconst siblingsOf = 'localhost'\nconst OPTIONS = { siblingsOf: 'localhost' }\n"
+                        "const PARENT = 'pages.localhost'\nconst siblingsOf = 'pages.localhost'\nconst OPTIONS = { siblingsOf: 'pages.localhost' }\n"
                     const file = moduleScope + route(NOT_FOUND + idiom(`request, ${option}`))
                     expect(judgeTree({ [at]: file }, at)['POST']).toMatch(UNGUARDED)
                 })
@@ -5595,7 +5596,7 @@ describe('the cross-site guard', () => {
                         'things/route.ts':
                             AUTHZ +
                             "import { refuseCrossSite } from '@sssb/kit/server-lib/cross-site'\n" +
-                            `export async function POST(request: Request) { const refused = refuseCrossSite(request, { siblingsOf: 'localhost' } as never); if (refused) return refused; ${CREATE}; return Response.json({}) }\n`,
+                            `export async function POST(request: Request) { const refused = refuseCrossSite(request, { siblingsOf: 'pages.localhost' } as never); if (refused) return refused; ${CREATE}; return Response.json({}) }\n`,
                     }
                     expect(judgeTree(files, 'things/route.ts')['POST']).toMatch(UNGUARDED)
                 })

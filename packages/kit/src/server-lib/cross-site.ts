@@ -1,4 +1,4 @@
-import { publicOrigin } from '../adapters/edge-headers'
+import { addressedHosts, publicOrigin } from '../adapters/edge-headers'
 /**
  * The cross-site guard every cookie-authenticated mutation runs first: `refuseCrossSite(request)` answers a
  * request a page on another origin could have made the browser send, or returns null.
@@ -109,8 +109,11 @@ export function parentDomainProblem(domain: unknown): string | null {
         return 'is not a lowercase domain name of letters, digits and hyphens, with no leading or trailing dot'
     }
     if (!/[a-z]/.test(labels[labels.length - 1] ?? '')) return 'is an IP address, not a domain name'
-    if (labels.length === 1 && domain !== 'localhost') {
-        return 'is a top-level domain, a public suffix: name the domain the app serves its hosts under'
+    if (labels.length === 1) {
+        return (
+            'is a single label, which browsers treat as a public suffix, so its hosts are not one site and a post ' +
+            "between them is cross-site: name a domain below it, such as '<app>.localhost'"
+        )
     }
     return null
 }
@@ -146,12 +149,25 @@ const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 function isSiblingNavigation(request: Request, parent: string): boolean {
     if (request.headers.get('sec-fetch-mode')?.trim().toLowerCase() !== 'navigate') return false
     const own = ownSchemeAndPort(request)
-    if (own === null) return false
+    if (own === null || !servedAsSibling(request, parent)) return false
     const origin = request.headers.get('origin')
     if (origin === null) return false
     if (origin.trim() !== 'null' && !isSiblingUrl(origin, parent, own, true)) return false
     const referer = request.headers.get('referer')
     return referer === null || isSiblingUrl(referer, parent, own, false)
+}
+
+/**
+ * Whether the route was reached on a host exactly one label under `parent` (`addressedHosts`: the `Host` the browser
+ * addressed, or behind `SssbApp` the forwarded host its function wrote). A route written for `pages.localhost` that is
+ * served on another domain (a hosted build) then takes no sibling's post.
+ */
+function servedAsSibling(request: Request, parent: string): boolean {
+    return addressedHosts(request).some((host) => isOneLabelUnder(host, parent))
+}
+
+function isOneLabelUnder(host: string, parent: string): boolean {
+    return host.endsWith(`.${parent}`) && LABEL.test(host.slice(0, -(parent.length + 1)))
 }
 
 /** The app's own scheme and port (`http:3100`, `https:443`), from `publicOrigin`; null when it cannot say. */
@@ -182,9 +198,7 @@ function isSiblingUrl(value: string, parent: string, own: string, bare: boolean)
     if (url.username !== '' || url.password !== '') return false
     if (bare && url.origin !== value.trim()) return false
     if (schemeAndPort(url) !== own) return false
-    const host = url.hostname
-    if (!host.endsWith(`.${parent}`)) return false
-    return LABEL.test(host.slice(0, -(parent.length + 1)))
+    return isOneLabelUnder(url.hostname, parent)
 }
 
 /**

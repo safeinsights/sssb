@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { parentDomainProblem, refuseCrossSite, refuseCrossSiteAcceptingForms } from './cross-site'
 
 function request(method: string, headers: Record<string, string> = {}): Request {
@@ -123,19 +123,29 @@ describe('refuseCrossSiteAcceptingForms (a simulated-only route that takes a for
 })
 
 describe('refuseCrossSiteAcceptingForms with siblingsOf (a same-site form navigation from a sibling host)', () => {
-    const TARGET = 'http://page1.localhost:3100/api/simulator/gate'
-    const SIBLINGS = { siblingsOf: 'localhost' }
-    /** A form POST to the target, as a browser sends one from `from` (its headers merged over a sibling's navigation). */
-    function post(headers: Record<string, string | undefined> = {}): Request {
+    // As `next dev` serves it: `request.url` on the server's bind address, `Host` the host the browser addressed.
+    // `publicOrigin` reads the environment, so the cases pin it: no `PUBLIC_ORIGIN`, no `SSSB_EDGE`.
+    beforeEach(() => {
+        vi.stubEnv('PUBLIC_ORIGIN', undefined)
+        vi.stubEnv('SSSB_EDGE', undefined)
+    })
+    afterEach(() => {
+        vi.unstubAllEnvs()
+    })
+    const BIND = 'http://localhost:3100/api/simulator/gate'
+    const SIBLINGS = { siblingsOf: 'pages.localhost' }
+    /** A form POST to `page1.pages.localhost:3100`, as a browser sends one from a sibling (`headers` merged over it). */
+    function post(headers: Record<string, string | undefined> = {}, url = BIND): Request {
         const base: Record<string, string | undefined> = {
+            host: 'page1.pages.localhost:3100',
             'content-type': 'application/x-www-form-urlencoded',
             'sec-fetch-site': 'same-site',
             'sec-fetch-mode': 'navigate',
-            origin: 'http://list.localhost:3100',
+            origin: 'http://list.pages.localhost:3100',
             ...headers,
         }
         const sent = Object.fromEntries(Object.entries(base).filter((e): e is [string, string] => e[1] !== undefined))
-        return new Request(TARGET, { method: 'POST', headers: sent })
+        return new Request(url, { method: 'POST', headers: sent })
     }
     const guard = (request: Request) => refusal(refuseCrossSiteAcceptingForms(request, SIBLINGS))
     const CROSS_SITE = [403, { error: 'cross-site' }]
@@ -143,8 +153,8 @@ describe('refuseCrossSiteAcceptingForms with siblingsOf (a same-site form naviga
     test.each([
         ['a sibling Origin', {}],
         ["Origin 'null' (a page that sends no referrer)", { origin: 'null' }],
-        ['a sibling Referer beside a sibling Origin', { referer: 'http://list.localhost:3100/items?x=1' }],
-        ["a sibling Referer beside Origin 'null'", { origin: 'null', referer: 'http://list.localhost:3100/' }],
+        ['a sibling Referer beside a sibling Origin', { referer: 'http://list.pages.localhost:3100/items?x=1' }],
+        ["a sibling Referer beside Origin 'null'", { origin: 'null', referer: 'http://list.pages.localhost:3100/' }],
         ['multipart', { 'content-type': 'multipart/form-data; boundary=x' }],
     ])('passes %s', async (_, headers) => {
         expect(await guard(post(headers))).toBeNull()
@@ -156,22 +166,45 @@ describe('refuseCrossSiteAcceptingForms with siblingsOf (a same-site form naviga
         ['a same-site post that is not a navigation (a fetch)', { 'sec-fetch-mode': 'cors' }],
         ['a same-site no-cors fetch', { 'sec-fetch-mode': 'no-cors', origin: 'null' }],
         ['a same-site post with no Sec-Fetch-Mode', { 'sec-fetch-mode': undefined }],
-        ['an Origin two labels under the parent', { origin: 'http://a.list.localhost:3100' }],
-        ['the parent itself as Origin', { origin: 'http://localhost:3100' }],
+        ['an Origin two labels under the parent', { origin: 'http://a.list.pages.localhost:3100' }],
+        ['the parent itself as Origin', { origin: 'http://pages.localhost:3100' }],
         ['an Origin under another parent', { origin: 'http://list.example.test:3100' }],
-        ['an Origin that only ends in the parent', { origin: 'http://evillocalhost:3100' }],
-        ['an Origin on another port', { origin: 'http://list.localhost:5173' }],
-        ['an Origin on another scheme', { origin: 'https://list.localhost:3100' }],
-        ['an Origin with a path', { origin: 'http://list.localhost:3100/x' }],
+        ['an Origin that only ends in the parent', { origin: 'http://evilpages.localhost:3100' }],
+        ['an Origin on another port', { origin: 'http://list.pages.localhost:5173' }],
+        ['an Origin on another scheme', { origin: 'https://list.pages.localhost:3100' }],
+        ['an Origin with a path', { origin: 'http://list.pages.localhost:3100/x' }],
         ['no Origin at all', { origin: undefined }],
         ['a Referer off the domain', { referer: 'http://other.example.test/' }],
         ["a Referer off the domain beside Origin 'null'", { origin: 'null', referer: 'http://other.example.test/' }],
-        ['a Referer on another port', { referer: 'http://list.localhost:8080/' }],
-        ['a Referer two labels under the parent', { referer: 'http://a.list.localhost:3100/' }],
+        ['a Referer on another port', { referer: 'http://list.pages.localhost:8080/' }],
+        ['a Referer two labels under the parent', { referer: 'http://a.list.pages.localhost:3100/' }],
         ['a Referer that is not a URL', { referer: 'nonsense' }],
-        ['a Referer with user info', { referer: 'http://user@list.localhost:3100/' }],
+        ['a Referer with user info', { referer: 'http://user@list.pages.localhost:3100/' }],
+        // The route's own host: a build served on another domain takes no sibling's post, whatever its literal says.
+        ["a route served off the parent, Origin 'null'", { host: 'demo.example.org', origin: 'null' }],
+        ['a route served on the parent itself', { host: 'pages.localhost:3100', origin: 'null' }],
+        ['a route served two labels under the parent', { host: 'a.page1.pages.localhost:3100', origin: 'null' }],
     ])('refuses %s with 403', async (_, headers) => {
         expect(await guard(post(headers))).toEqual(CROSS_SITE)
+    })
+
+    test("with no Host, the route's own host is publicOrigin's (here request.url's)", async () => {
+        expect(
+            await guard(post({ host: undefined }, 'http://page1.pages.localhost:3100/api/simulator/gate')),
+        ).toBeNull()
+        expect(await guard(post({ host: undefined }))).toEqual(CROSS_SITE)
+    })
+
+    test('when publicOrigin cannot say (SSSB_EDGE off Lambda throws), the post is refused', async () => {
+        vi.stubEnv('SSSB_EDGE', 'cloudfront')
+        vi.stubEnv('AWS_LAMBDA_FUNCTION_NAME', undefined)
+        expect(await guard(post({ origin: 'null' }))).toEqual(CROSS_SITE)
+    })
+
+    test("PUBLIC_ORIGIN sets the app's own scheme and port", async () => {
+        vi.stubEnv('PUBLIC_ORIGIN', 'http://localhost:4000')
+        expect(await guard(post())).toEqual(CROSS_SITE)
+        expect(await guard(post({ origin: 'http://list.pages.localhost:4000' }))).toBeNull()
     })
 
     test('without the option, a sibling navigation is 403 as before', async () => {
@@ -189,13 +222,14 @@ describe('refuseCrossSiteAcceptingForms with siblingsOf (a same-site form naviga
     })
 
     test.each([
+        'localhost',
         'com',
         'org',
         'test',
         '*.localhost',
-        'Localhost',
+        'Pages.localhost',
         '.localhost',
-        'localhost.',
+        'pages.localhost.',
         '127.0.0.1',
         '',
         'a..b',
@@ -205,7 +239,7 @@ describe('refuseCrossSiteAcceptingForms with siblingsOf (a same-site form naviga
         expect(() => refuseCrossSiteAcceptingForms(post(), { siblingsOf })).toThrow(/siblingsOf/)
     })
 
-    test.each(['localhost', 'pages.example.org', 'app.test'])('a parent domain of %j is accepted', (domain) => {
+    test.each(['pages.localhost', 'pages.example.org', 'app.test'])('a parent domain of %j is accepted', (domain) => {
         expect(parentDomainProblem(domain)).toBeNull()
     })
 })

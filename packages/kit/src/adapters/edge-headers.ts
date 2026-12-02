@@ -60,6 +60,31 @@ export function publicOrigin(request?: HasHeaders & { readonly url: string }): s
 }
 
 /**
+ * The hostnames (lowercase, no port) a request may have been addressed to, for a check that only NARROWS what it may
+ * do, never for a URL the app builds (that is `publicOrigin`'s): the `Host` a browser sent, which no page can choose,
+ * and `publicOrigin(request)`'s host (behind `SssbApp` the forwarded host its function wrote, since `Host` there is the
+ * server's own URL; in `pnpm dev`, `request.url`'s, the bind address). A client other than a browser can write `Host`
+ * as it likes, so this is no proof of anything about such a client. Empty when neither can be read.
+ */
+export function addressedHosts(request: HasHeaders & { readonly url: string }): string[] {
+    const candidates: string[] = []
+    const host = request.headers.get('host')
+    if (host !== null) candidates.push(`http://${host.trim()}`)
+    try {
+        candidates.push(publicOrigin(request))
+    } catch {
+        // No public origin: only `Host` can say.
+    }
+    return candidates.flatMap((candidate) => {
+        try {
+            return [new URL(candidate).hostname]
+        } catch {
+            return []
+        }
+    })
+}
+
+/**
  * The address the visitor connects from (`198.51.100.7`, `2001:db8::1`), for what keys on it: a rate limit, a
  * lockout, an audit record's "from". `undefined` where the server cannot know it: in `pnpm dev`, on a server that is
  * not behind `SssbApp` (`SSSB_EDGE` unset), and on a request that did not cross the distribution. A caller must treat

@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { clientAddress, clientAddressFrom, publicOrigin, publicOriginFrom, VIEWER_ADDRESS_HEADER } from './edge-headers'
+import {
+    addressedHosts,
+    clientAddress,
+    clientAddressFrom,
+    publicOrigin,
+    publicOriginFrom,
+    VIEWER_ADDRESS_HEADER,
+} from './edge-headers'
 
 const EDGE = { SSSB_EDGE: 'cloudfront', AWS_LAMBDA_FUNCTION_NAME: 'app-server' }
 
@@ -154,5 +161,35 @@ describe("the exported helpers read the server's own environment", () => {
         const forged = request({ 'x-forwarded-host': 'evil.example', [VIEWER_ADDRESS_HEADER]: '1.2.3.4' })
         expect(publicOrigin(forged)).toBe('https://localhost:3000')
         expect(clientAddress(forged)).toBeUndefined()
+    })
+})
+
+describe('addressedHosts', () => {
+    afterEach(() => {
+        vi.unstubAllEnvs()
+    })
+
+    it("in pnpm dev: the Host the browser addressed, beside request.url's bind address", () => {
+        vi.stubEnv('PUBLIC_ORIGIN', undefined)
+        vi.stubEnv('SSSB_EDGE', undefined)
+        const sent = request({ host: 'Page1.Pages.localhost:3100' }, 'http://localhost:3100/api/x')
+        expect(addressedHosts(sent)).toEqual(['page1.pages.localhost', 'localhost'])
+    })
+
+    it("behind SssbApp: the function's forwarded host, beside Host, the Function URL's", () => {
+        vi.stubEnv('PUBLIC_ORIGIN', undefined)
+        vi.stubEnv('SSSB_EDGE', EDGE.SSSB_EDGE)
+        vi.stubEnv('AWS_LAMBDA_FUNCTION_NAME', EDGE.AWS_LAMBDA_FUNCTION_NAME)
+        expect(addressedHosts(request({ ...CROSSED, 'x-forwarded-host': 'demo.example.org' }))).toEqual([
+            FUNCTION_URL_HOST,
+            'demo.example.org',
+        ])
+    })
+
+    it('leaves out what cannot be read: a malformed Host, and a public origin that throws', () => {
+        vi.stubEnv('PUBLIC_ORIGIN', undefined)
+        vi.stubEnv('SSSB_EDGE', EDGE.SSSB_EDGE)
+        vi.stubEnv('AWS_LAMBDA_FUNCTION_NAME', undefined)
+        expect(addressedHosts(request({ host: 'bad host' }))).toEqual([])
     })
 })
