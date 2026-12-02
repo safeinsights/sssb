@@ -162,7 +162,11 @@ describe('sssb remove-items', () => {
         ])
             expect(existsSync(path.join(app, gone)), gone).toBe(false)
         // The e2e directory keeps a spec (an app with none fails `sssb check-e2e`): the Simulator's, which names no item.
-        expect(readdirSync(path.join(app, 'tests/e2e'))).toEqual(['sign-in.spec.ts', 'simulator.spec.ts'])
+        expect(readdirSync(path.join(app, 'tests/e2e'))).toEqual([
+            'profile.spec.ts',
+            'sign-in.spec.ts',
+            'simulator.spec.ts',
+        ])
         // The migrations a database may have recorded stay, registered, with the table's type and its proofs.
         expect(readdirSync(path.join(app, 'src/app-config/db/migrations')).sort()).toEqual([
             '1001_items.ts',
@@ -175,6 +179,8 @@ describe('sssb remove-items', () => {
             'src/app-config/db/migrations/1002_items_keyset_index.ts',
             'src/app-config/db/rls-proofs.ts',
             'src/app-config/db/schema.ts',
+            // The table stays, so the personal-data inventory keeps classifying it.
+            'src/app-config/personal-data.ts',
         ])
         expect(read(app, 'src/app-config/abilities.ts')).toContain('export type AppSubjectType = never')
         expect(out).toContain('The database half stayed')
@@ -190,6 +196,7 @@ describe('sssb remove-items', () => {
             'appMigrations: Record<string, Migration> = {}',
         )
         expect(read(app, 'src/app-config/db/schema.ts')).toContain('export type AppTables = Record<never, never>')
+        expect(read(app, 'src/app-config/personal-data.ts')).toContain('tables: [],')
         expect(read(app, 'src/app-config/messages.ts')).toContain("APP_NAMESPACES = ['welcome', 'dashboard'] as const")
         // The catalogs stay key-identical, and hold exactly the namespaces the app registers.
         const en = JSON.parse(read(app, 'messages/en.json'))

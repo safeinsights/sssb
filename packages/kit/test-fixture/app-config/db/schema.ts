@@ -30,7 +30,32 @@ interface DocketsTable {
     last_touched_at: Generated<string>
 }
 
+/** `docket_stamps` — who stamped a docket (1005): append-only, with a generated person eraser that keeps the rows. */
+interface DocketStampsTable {
+    id: Generated<string>
+    tenant_id: string
+    org_id: string
+    /** Opaque user id of the stamper. */
+    stamped_by: string
+    stamper_email: string
+    remark: Generated<string>
+    remark_html: string | null
+    created_at: Generated<string>
+}
+
+/** `docket_watches` — who watches a docket (1005): append-only, with a generated person eraser that deletes the rows. */
+interface DocketWatchesTable {
+    id: Generated<string>
+    tenant_id: string
+    org_id: string
+    watcher_id: string
+    watcher_email: string
+    created_at: Generated<string>
+}
+
 /** The app's tables, merged into the framework `DB` interface (@sssb/kit/db/schema.ts `extends AppTables`). */
 export interface AppTables {
     dockets: DocketsTable
+    docket_stamps: DocketStampsTable
+    docket_watches: DocketWatchesTable
 }

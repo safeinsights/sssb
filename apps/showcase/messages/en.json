@@ -23,7 +23,8 @@
     },
     "nav": {
         "dashboard": "Desk",
-        "org": "Team"
+        "org": "Team",
+        "personalData": "Personal data"
     },
     "tickets": {
         "title": "Ticket queue",
@@ -146,5 +147,19 @@
         "midDemoSummary": "Two new tickets in the queue, the refund one already assigned to Sam, and a teammate whose invite is waiting unread.",
         "multiTenantTitle": "Both sites busy",
         "multiTenantSummary": "Everything in Mid-demo, plus Pinebrook's queue, a pending Platform invite, a refused email from a restricted member, SLA highlighting on and the partner desk held. Signed in at Pinebrook."
+    },
+    "personalDataSections": {
+        "tickets": {
+            "title": "Tickets",
+            "description": "The tickets assigned to you."
+        },
+        "escalations": {
+            "title": "Escalations",
+            "description": "The escalations you raised or decided."
+        },
+        "attachments": {
+            "title": "Attachments",
+            "description": "The files you uploaded, and what is known about each."
+        }
     }
 }

@@ -13,5 +13,19 @@
         "presetBusySummary": "A pending invite, a fresh docket and held jobs.",
         "presetBusyLeadTitle": "Busy harbor, as the lead",
         "presetBusyLeadSummary": "The busy harbor, signed in as the depot lead."
+    },
+    "personalDataSections": {
+        "dockets": {
+            "title": "Dockets",
+            "description": "The dockets you created."
+        },
+        "docketStamps": {
+            "title": "Docket stamps",
+            "description": "The stamps you put on dockets."
+        },
+        "docketWatches": {
+            "title": "Docket watches",
+            "description": "The dockets you watch."
+        }
     }
 }

@@ -12,6 +12,7 @@
         "@sssb/app-config/jobs",
         "@sssb/app-config/messages",
         "@sssb/app-config/notifications",
+        "@sssb/app-config/personal-data",
         "@sssb/app-config/preset-operations",
         "@sssb/app-config/presets",
         "@sssb/app-config/seed",

@@ -5,6 +5,21 @@ import type { NotificationChannel, NotificationKind, NotificationPrefRow } from 
 import { AcceptancesSection, type AcceptanceItem } from '@sssb/kit/components/agreements/acceptances-section'
 import { ProfileScreen, type ProfileValues } from '@sssb/kit/components/profile-screen'
 import { NotificationPrefsSection } from '@sssb/kit/components/notifications/notification-prefs-section'
+import { YourDataSection } from '@sssb/kit/components/personal-data/your-data-section'
+import type { PersonalDataSelfView } from '@sssb/kit/core/personal-data-view'
+
+/** One POST with a JSON body; a refusal rejects, so the section keeps its state and shows its error. */
+async function post(path: string, body: unknown = {}): Promise<void> {
+    const response = await fetch(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`POST ${path} answered ${response.status}`)
+}
+
+/** How often the section asks again, in milliseconds: a copy being made, or an erasure held, moves on without the person. */
+const YOUR_DATA_REFRESH_MS = 10_000
 
 export function ProfileGlue({
     initial,
@@ -20,6 +35,24 @@ export function ProfileGlue({
     acceptances: AcceptanceItem[]
 }) {
     const [prefs, setPrefs] = useState<NotificationPrefRow[]>([])
+    const [yourData, setYourData] = useState<PersonalDataSelfView | null>(null)
+
+    const refreshYourData = useCallback(async () => {
+        try {
+            const response = await fetch('/api/personal-data')
+            if (response.ok) setYourData((await response.json()) as PersonalDataSelfView)
+        } catch {
+            // A flaky network is a section that waits for the next poll, not an unhandled rejection or a false error.
+        }
+    }, [])
+
+    useEffect(() => {
+        // Sets state only once the response lands: the "sync with an external system" case.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        void refreshYourData()
+        const timer = setInterval(() => void refreshYourData(), YOUR_DATA_REFRESH_MS)
+        return () => clearInterval(timer)
+    }, [refreshYourData])
 
     const refreshPrefs = useCallback(async () => {
         const response = await fetch('/api/notification-prefs')
@@ -66,6 +99,31 @@ export function ProfileGlue({
                 <>
                     <NotificationPrefsSection prefs={prefs} onToggle={onToggle} />
                     <AcceptancesSection acceptances={acceptances} />
+                    {yourData ? (
+                        <YourDataSection
+                            view={yourData}
+                            onRequestExport={async () => {
+                                await post('/api/personal-data/export')
+                                await refreshYourData()
+                            }}
+                            onDownload={() => {
+                                if (yourData.export) {
+                                    window.location.assign(
+                                        `/api/personal-data/export/${yourData.export.requestId}/download`,
+                                    )
+                                }
+                            }}
+                            onRequestErase={async (confirm) => {
+                                await post('/api/personal-data/erase', { confirm })
+                                await refreshYourData()
+                            }}
+                            onCancelErase={async () => {
+                                if (!yourData.erase) return
+                                await post(`/api/personal-data/requests/${yourData.erase.requestId}/cancel`)
+                                await refreshYourData()
+                            }}
+                        />
+                    ) : null}
                 </>
             }
         />

@@ -23,7 +23,8 @@
     },
     "nav": {
         "dashboard": "Mesa",
-        "org": "Equipo"
+        "org": "Equipo",
+        "personalData": "Datos personales"
     },
     "tickets": {
         "title": "Cola de tickets",
@@ -146,5 +147,19 @@
         "midDemoSummary": "Dos tickets nuevos en la cola, el del reembolso ya asignado a Sam, y una persona invitada al equipo cuya invitación espera sin leer.",
         "multiTenantTitle": "Ambos sitios ocupados",
         "multiTenantSummary": "Todo lo de A mitad de la demo, más la cola de Pinebrook, una invitación pendiente en Platform, un correo rechazado de un miembro restringido, el resaltado de SLA activo y la mesa asociada retenida. Sesión iniciada en Pinebrook."
+    },
+    "personalDataSections": {
+        "tickets": {
+            "title": "Tickets",
+            "description": "Los tickets que tienes asignados."
+        },
+        "escalations": {
+            "title": "Escalados",
+            "description": "Los escalados que abriste o resolviste."
+        },
+        "attachments": {
+            "title": "Adjuntos",
+            "description": "Los archivos que subiste y lo que se sabe de cada uno."
+        }
     }
 }

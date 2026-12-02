@@ -24,9 +24,10 @@ export class NotFoundError extends Error {
 }
 
 /** Thrown when a precondition the caller supplied no longer holds: a storage `copy` whose `ifMatch` names a
- *  version of the source that has since changed. The caller read something, decided, and the thing moved, so
- *  it should read again rather than retry. No route glue maps it (`withPortErrors` rethrows it, so
- *  it becomes a 500): a route that passes `ifMatch` catches it and answers a 409 or a 412. */
+ *  version of the source that has since changed, or a personal-data request found in another state than a move needs
+ *  (a race lost). The caller read something, decided, and the thing moved, so it should read again rather than retry.
+ *  The generated app's and the showcase's `src/app/api/respond.ts` answer it with a 409; an app whose `respond.ts` does
+ *  not would see a 500, and a route that passes `ifMatch` catches it itself and answers a 409 or a 412. */
 export class PreconditionFailedError extends Error {
     constructor(message = 'precondition failed') {
         super(message)
@@ -109,5 +110,20 @@ export class CutoverPendingError extends Error {
         super(`real adapters unavailable — open cutover items: ${cutoverItems.join(', ')}. ${detail}`)
         this.cutoverItems = cutoverItems
         this.name = 'CutoverPendingError'
+    }
+}
+
+/**
+ * Thrown by the auth port's `findAccount` when two accounts of the tenant hold the address it was asked for and the port
+ * will not choose between them: the caller finds the person by id instead. A route answers it 409 (`ambiguous`). The
+ * runs treat it as any failed lookup: the replay tries the entry's next address, and leaves the entry stale when none
+ * names the account (../server-lib/personal-data-replay.ts, `loggedHolder`); an erasure's run fails and is retried,
+ * but for an address a log entry kept, which it erases rows by and revokes nothing for (`runAddresses` in
+ * ../server-lib/personal-data.ts). It says nothing of the accounts, so no address or id leaks.
+ */
+export class AmbiguousAccountError extends Error {
+    constructor(message = 'more than one account in this tenant holds that address; find the account by its id') {
+        super(message)
+        this.name = 'AmbiguousAccountError'
     }
 }

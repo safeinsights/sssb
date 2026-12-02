@@ -1,6 +1,6 @@
 import { findOrg, findTenant, type SeedPerson } from '@sssb/app-config/seed'
 import { presets } from '@sssb/app-config/presets'
-import { Badge, Group } from '@mantine/core'
+import { Badge, Button, Group } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { type ReactNode, useRef, useState } from 'react'
 import { AcceptancesSection } from '../components/agreements/acceptances-section'
@@ -19,6 +19,7 @@ import { DemoBanner } from '../components/demo-banner'
 import { NotificationBell } from '../components/notifications/notification-bell'
 import { NotificationPrefsSection } from '../components/notifications/notification-prefs-section'
 import { OrgScreen, type OrgMember } from '../components/org-screen'
+import { YourDataSection } from '../components/personal-data/your-data-section'
 import { ProfileScreen } from '../components/profile-screen'
 import { WebhookEndpointsCard } from '../components/webhook-endpoints-card'
 import { type Locale, LOCALES } from '../core/locale'
@@ -28,6 +29,7 @@ import { canManageOrg, isAssignableRole, ROLES } from '../core/roles'
 import { WEBHOOK_EVENT_KINDS } from '../core/webhook-events'
 import { scrubEvent } from '../observability/scrub'
 import { go } from './hash-route'
+import { PersonalDataHeldNoticeRoute, PersonalDataOperatorsRoute } from './personal-data-screens'
 import { useTours } from './tour/use-tours'
 import type { DemoWorld } from './contracts'
 
@@ -91,7 +93,9 @@ export function DemoShell({
     appName,
 }: DemoShellProps) {
     const t = useTranslations('shell')
+    const tRequests = useTranslations('personalDataRequests')
     const { person, tenant, org, activeOrgSlug, name, route } = world
+    const pd = world.personalData
     // Scripted walkthroughs. The engine reads the app's registered tours off the seam itself, so an
     // app gets the Tours tab (and the ghost cursor) by registering a tour and nothing else. This host
     // can start a tour from `'reset'` or from any registered demo preset — both are in-memory and
@@ -182,6 +186,11 @@ export function DemoShell({
                 />
             )
         }
+        // The held notice's page: `personal-data/held/<id>`, for whoever may pause that erasure.
+        if (route.startsWith('personal-data/held/')) {
+            const requestId = route.slice('personal-data/held/'.length)
+            return <PersonalDataHeldNoticeRoute key={requestId} data={pd} requestId={requestId} />
+        }
         switch (route) {
             case 'signin':
                 return welcome
@@ -220,10 +229,22 @@ export function DemoShell({
                                         })
                                         .sort((a, b) => b.acceptedAt.localeCompare(a.acceptedAt))}
                                 />
+                                {pd.selfView ? (
+                                    <YourDataSection
+                                        view={pd.selfView}
+                                        onRequestExport={pd.requestExport}
+                                        onDownload={pd.downloadExport}
+                                        onRequestErase={pd.requestErase}
+                                        onCancelErase={pd.cancelErase}
+                                    />
+                                ) : null}
                             </>
                         }
                     />
                 )
+            case 'personal-data':
+                // The operators' page; anyone else is sent to the dashboard, as the server's page does.
+                return pd.isOperator ? <PersonalDataOperatorsRoute data={pd} /> : dashboard(person)
             case 'org': {
                 const canManage = canManageOrg(world.roleInOrg(person, activeOrgSlug))
                 const members: OrgMember[] = world.allPeople
@@ -304,9 +325,30 @@ export function DemoShell({
                                         .map((n) => ({ readAt: n.readAt })),
                                 )}
                                 onOpen={world.markNotificationsRead}
+                                hrefFor={(item) => {
+                                    if (item.kind === 'personal-data.erasure-held') {
+                                        return `#/personal-data/held/${(item.payload as { requestId: string }).requestId}`
+                                    }
+                                    // A copy that is ready is downloaded from the profile, as the app's own bell links it.
+                                    return item.kind === 'personal-data.export-ready' ? '#/profile' : null
+                                }}
                             />
                         }
-                        nav={nav}
+                        nav={
+                            <>
+                                {nav}
+                                {pd.isOperator ? (
+                                    <Button
+                                        variant="subtle"
+                                        size="xs"
+                                        data-testid="nav-personal-data"
+                                        onClick={() => go('personal-data')}
+                                    >
+                                        {tRequests('title')}
+                                    </Button>
+                                ) : null}
+                            </>
+                        }
                         controls={
                             <>
                                 <OrgSwitcher

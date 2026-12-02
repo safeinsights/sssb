@@ -37,8 +37,10 @@ const APP_DIR = path.join(REPO, 'apps/starter')
  * - `AWS::RDS::DBSubnetGroup`: a new one has a new name, and the cluster names it in `DBSubnetGroupName`, a property
  *   CloudFormation's `AWS::RDS::DBCluster` reference lists as "Update requires: Replacement". Replacing the subnet
  *   group would replace the cluster.
- * - `AWS::SecretsManager::Secret`: the cluster's master credentials. A new secret is a new password and a new ARN,
- *   which the deployment's environment and any grant an operator wrote name.
+ * - `AWS::SecretsManager::Secret`: the cluster's master credentials (a new secret is a new password and a new ARN,
+ *   which the deployment's environment and any grant an operator wrote name), and the erasure log's HMAC key
+ *   (`ErasureLogKey`, unless `params.ports.storage` is `none`: a new secret is a new key, and no earlier log entry
+ *   matches it).
  * - `AWS::S3::Bucket`: the app's object storage (`StorageBucket`, unless `params.ports.storage` is `none`) and the
  *   CDN's assets (`AssetsBucket`). A new bucket
  *   is an empty one under another name.

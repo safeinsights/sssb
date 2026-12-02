@@ -273,6 +273,24 @@ describe('emailVerified', () => {
         expect(await fakeIdentitySource.account('fixture-unconfirmed')).toMatchObject({ emailVerified: false })
     })
 
+    test("a personal-data request finds a person the seed marks unverified by id only, as Clerk's adapter does", async () => {
+        await addUnverifiedPerson()
+        const { fakeAuth, fakeIdentitySource } = await import('./auth')
+        // Clerk's account record keeps only verified addresses, so an address nobody proved finds no one, and the
+        // account found by id carries none: the erasure and the export never take it as the person's.
+        expect(await fakeAuth.findAccount('harbor', { email: 'unconfirmed@example.test' })).toBeNull()
+        expect(await fakeAuth.findAccount('harbor', { id: 'fixture-unconfirmed' })).toMatchObject({
+            id: 'fixture-unconfirmed',
+            emails: [],
+        })
+        // A verified seed person is still found by address.
+        const lead = (await fakeIdentitySource.account('fixture-lead'))!.email!
+        expect(await fakeAuth.findAccount('harbor', { email: lead })).toMatchObject({
+            id: 'fixture-lead',
+            emails: [lead.toLowerCase()],
+        })
+    })
+
     test('is true for a person who accepted an invitation: the ticket proves they control the address', async () => {
         const { fakeAuth, acceptInvite } = await import('./auth')
         const invite = await fakeAuth.createInvite({

@@ -370,6 +370,8 @@
         "prefToggleAria": "{channel} notifications for {kind}",
         "kindOrgInvited": "Team invitation sent",
         "kindJobCompleted": "Job finished",
+        "kindPersonalDataErasureHeld": "Erasure scheduled",
+        "kindPersonalDataExportReady": "Copy of your data ready",
         "channelInApp": "In-app",
         "channelEmail": "Email",
         "channelSms": "SMS",
@@ -387,6 +389,15 @@
         "subjectJobFailed": "Your {jobKind} job failed",
         "smsJobFailed": "Your {jobKind} job failed.",
         "smsJobFailedAfterAttempts": "Your {jobKind} job failed after {attempts} attempts.",
+        "titlePersonalDataErasureHeld": "Erasure scheduled",
+        "bodyPersonalDataErasureHeld": "The account {email} is scheduled to be erased on {holdUntil}. Until then it can still be paused or cancelled.",
+        "subjectPersonalDataErasureHeld": "An account is scheduled to be erased on {holdUntil}",
+        "smsPersonalDataErasureHeld": "{email} is scheduled to be erased on {holdUntil}.",
+        "titlePersonalDataExportReady": "A copy of your data is ready",
+        "bodyPersonalDataExportReady": "A copy of your data is ready to download until {expiresAt}. Open your profile to download it.",
+        "subjectPersonalDataExportReady": "A copy of your data is ready",
+        "smsPersonalDataExportReady": "A copy of your data is ready to download from your profile until {expiresAt}.",
+        "actionPersonalDataExportReady": "Open your profile",
         "emailFooter": "You can manage notification preferences in your profile."
     },
     "agreements": {
@@ -398,5 +409,154 @@
         "acceptancesTitle": "Agreements you've accepted",
         "acceptancesEmpty": "You haven't accepted any agreements yet.",
         "acceptanceMeta": "v{version} · accepted {date}"
+    },
+    "personalData": {
+        "sections": {
+            "notifications": {
+                "title": "Notifications",
+                "description": "The notifications sent to you in the app."
+            },
+            "notificationPreferences": {
+                "title": "Notification preferences",
+                "description": "How you chose to be told of each kind of event, where you changed it."
+            },
+            "agreements": {
+                "title": "Agreements",
+                "description": "The terms you accepted, which version, and when."
+            },
+            "activity": {
+                "title": "Activity",
+                "description": "The recorded actions you took: what you did, to what kind of thing, and when."
+            },
+            "jobs": {
+                "title": "Jobs",
+                "description": "The jobs you started, and how each one ended."
+            },
+            "schedules": {
+                "title": "Schedules",
+                "description": "The scheduled jobs you set up."
+            },
+            "webhookEndpoints": {
+                "title": "Webhook endpoints",
+                "description": "The addresses you registered to receive events, without their signing secrets."
+            },
+            "inboundMail": {
+                "title": "Mail you sent in",
+                "description": "The email you sent to the app's addresses."
+            }
+        },
+        "readme": {
+            "title": "A copy of your data",
+            "intro": "This archive holds a copy of the data the app keeps about you.",
+            "made": "Made on {date} (UTC).",
+            "format": "Every file but this one is JSON. Times are in UTC.",
+            "accountHeading": "Your account",
+            "account": "your name and the email addresses on your account.",
+            "sectionsHeading": "What each file holds",
+            "teams": "In each file, a record that belongs to a team is listed under that team.",
+            "filesHeading": "Files",
+            "files": "files that are yours."
+        }
+    },
+    "yourData": {
+        "title": "Your data",
+        "exportHeading": "A copy of your data",
+        "exportHint": "You can ask for a copy of the data the app keeps about you.",
+        "exportErasing": "A copy can't be requested while your data is being erased.",
+        "exportRequest": "Request a copy",
+        "exportPreparing": "Your copy is being prepared",
+        "exportReady": "Your copy is ready until {expiresAt}",
+        "exportDownload": "Download",
+        "exportBlocked": "Your copy could not be made.",
+        "exportTooLarge": "It is too large to prepare automatically. An operator can help you get it.",
+        "eraseHeading": "Erase my data",
+        "eraseOpen": "Erase my data",
+        "eraseExplainRequest": "An operator has to approve your request before anything is erased.",
+        "eraseExplainImmediate": "Your data is held for {holdDays, plural, one {# day} other {# days}} before it is erased, and you can cancel during that time.",
+        "eraseKeeps": "Your records stay, without your name.",
+        "eraseIrreversible": "Once the erasure has run, it cannot be undone.",
+        "eraseConfirmLabel": "Type your address ({email}) to confirm",
+        "eraseSubmit": "Erase my data",
+        "eraseDismiss": "Not now",
+        "eraseStatusRequested": "Waiting for an operator to approve your request",
+        "eraseStatusHeld": "Your data will be erased on {holdUntil}",
+        "eraseStatusPaused": "Paused: an operator will decide",
+        "eraseStatusRunning": "Erasing your data now",
+        "eraseStatusBlocked": "Waiting: something still has to be handed over first",
+        "eraseCancel": "Cancel the erasure",
+        "error": "That did not work, and nothing changed. Try again, or ask an operator for help."
+    },
+    "personalDataRequests": {
+        "title": "Personal data requests",
+        "error": "That did not work, and nothing changed. Check the details and try again.",
+        "blank": "—",
+        "findHeading": "Find a person",
+        "findLabel": "Email address",
+        "findSubmit": "Find",
+        "findNotFound": "No one has that address in this team's tenant",
+        "findNoName": "No name on file",
+        "findExport": "Request a copy for them",
+        "findErase": "Start their erasure",
+        "findEraseConfirm": "Confirm",
+        "findEraseDismiss": "Not now",
+        "findOpenExport": "A copy request is already open.",
+        "findOpenErase": "An erasure is already open.",
+        "requestsHeading": "Open requests",
+        "requestsEmpty": "There are no open requests.",
+        "colKind": "Kind",
+        "colPerson": "Person",
+        "colState": "State",
+        "colHold": "Hold ends",
+        "colReason": "Reason",
+        "colActions": "Actions",
+        "kind": {
+            "erase": "Erasure",
+            "export": "Copy"
+        },
+        "states": {
+            "requested": "Requested",
+            "held": "Held",
+            "paused": "Paused",
+            "running": "Running",
+            "settling": "Settling",
+            "blocked": "Blocked",
+            "done": "Done",
+            "cancelled": "Cancelled",
+            "expired": "Expired"
+        },
+        "action": {
+            "approve": "Approve",
+            "pause": "Pause",
+            "resume": "Resume",
+            "cancel": "Cancel"
+        },
+        "pauseReasonLabel": "Reason for pausing",
+        "pauseReasonPlaceholder": "Choose a reason",
+        "pauseConfirm": "Confirm",
+        "pauseDismiss": "Back",
+        "pauseReasons": {
+            "handover": "Handing over their work",
+            "legal-hold": "Legal hold",
+            "dispute": "Dispute",
+            "other": "Other"
+        },
+        "acceptancesHeading": "Find an agreement acceptance",
+        "acceptancesHint": "For a person who has been erased: the acceptances kept for them, found by the address they give.",
+        "acceptanceLabel": "Email address they give",
+        "acceptanceSubmit": "Find",
+        "acceptanceEmpty": "No acceptances were found for that address.",
+        "acceptancePseudonym": "Person {pseudonym}",
+        "acceptanceLine": "Agreement {agreementId}, version {version}, accepted on {acceptedAt}"
+    },
+    "heldNotice": {
+        "title": "{email} has asked to be erased",
+        "willBeErased": "Their data will be erased on {holdUntil}.",
+        "pauseHint": "As a team admin you may pause the erasure so that you can hand over the person's work first. An operator then decides what happens next.",
+        "reasonLabel": "Reason for pausing",
+        "reasonPlaceholder": "Choose a reason",
+        "pause": "Pause the erasure",
+        "paused": "The erasure is paused. An operator will decide what happens next.",
+        "none": "There is nothing for you to do here.",
+        "error": "That did not work, and nothing changed. Try again in a moment."
     }
 }

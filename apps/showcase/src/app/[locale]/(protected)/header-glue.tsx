@@ -14,6 +14,18 @@ import { NotificationBell, type NotificationItem } from '@sssb/kit/components/no
 const NOTIFICATIONS_POLL_MS = 30_000
 
 /**
+ * Where a notification leads: a held erasure to the page that lets a team admin pause it (and an operator see it), a
+ * copy that is ready to the profile it is downloaded from. Any other kind has no page.
+ */
+function notificationHref(item: NotificationItem, locale: string): string | null {
+    const requestId = (item.payload as { requestId?: unknown }).requestId
+    if (item.kind === 'personal-data.erasure-held' && typeof requestId === 'string') {
+        return `/${locale}/personal-data/requests/${requestId}`
+    }
+    return item.kind === 'personal-data.export-ready' ? `/${locale}/profile` : null
+}
+
+/**
  * The framework header, wired to this app. `userMenu` is the layout's real-mode menu, which signs out through the auth
  * provider's client; without one, the menu here signs out through the app's sign-out route.
  */
@@ -24,6 +36,7 @@ export function HeaderGlue({
     activeSlug,
     tenantName,
     locale,
+    operator,
 }: {
     user: MenuUser
     userMenu?: ReactNode
@@ -31,6 +44,8 @@ export function HeaderGlue({
     activeSlug: string
     tenantName: string
     locale: string
+    /** Whether this person acts for the tenant's operators (they see the personal-data page in the nav). */
+    operator: boolean
 }) {
     // The product's name comes from THIS app's catalog — the framework's has no default (app-header.tsx).
     const t = useTranslations('welcome')
@@ -69,8 +84,11 @@ export function HeaderGlue({
 
     const nav = (
         <AppNav
+            showPersonalData={operator}
             onNavigate={(target) =>
-                window.location.assign(`/${locale}/${target === 'dashboard' ? 'dashboard' : 'org'}`)
+                window.location.assign(
+                    `/${locale}/${target === 'dashboard' ? 'dashboard' : target === 'org' ? 'org' : 'personal-data'}`,
+                )
             }
         />
     )
@@ -80,7 +98,14 @@ export function HeaderGlue({
             appName={t('appName')}
             tenantName={tenantName}
             nav={nav}
-            bell={<NotificationBell items={items} unread={unread} onOpen={handleOpen} />}
+            bell={
+                <NotificationBell
+                    items={items}
+                    unread={unread}
+                    onOpen={handleOpen}
+                    hrefFor={(item) => notificationHref(item, locale)}
+                />
+            }
             controls={
                 <>
                     <OrgSwitcher

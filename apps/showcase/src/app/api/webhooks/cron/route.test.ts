@@ -23,6 +23,8 @@ vi.mock('@sssb/kit/adapters/index', async () => {
             },
         },
         isSimulated: true,
+        // No erasure log here: the tick's replay after a backup restore has its own tests in the kit.
+        erasureLog: null,
     }
 })
 
@@ -65,6 +67,8 @@ describe('POST /api/webhooks/cron', () => {
             stoppedBy: unknown
             retries: { stoppedBy: unknown }
             deliveries: { stoppedBy: unknown }
+            personalData: { stoppedBy: unknown }
+            personalDataExports: { stoppedBy: unknown }
         }
         expect(body).toEqual({
             ok: true,
@@ -84,6 +88,19 @@ describe('POST /api/webhooks/cron', () => {
                 dead: expect.any(Number),
                 deferred: expect.any(Number),
                 stoppedBy: body.deliveries.stoppedBy,
+            },
+            personalData: {
+                ran: expect.any(Number),
+                failed: expect.any(Number),
+                deferred: expect.any(Number),
+                stoppedBy: body.personalData.stoppedBy,
+            },
+            erasureReplay: null,
+            personalDataExports: {
+                ran: expect.any(Number),
+                failed: expect.any(Number),
+                deferred: expect.any(Number),
+                stoppedBy: body.personalDataExports.stoppedBy,
             },
             wakeMs: expect.any(Number),
         })

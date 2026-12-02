@@ -25,6 +25,7 @@ export const APP_NAMESPACES = [
     'appNotifications',
     'tours',
     'presets',
+    'personalDataSections',
 ] as const
 
 /**

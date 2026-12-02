@@ -114,6 +114,7 @@ const MUST_APPEAR = [
     'public.job_schedules',
     'public.notifications',
     'public.organizations',
+    'public.personal_data_requests',
     'public.service_keys',
     'public.tenants',
     'public.webhook_deliveries',

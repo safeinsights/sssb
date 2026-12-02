@@ -28,6 +28,9 @@ const h = vi.hoisted(() => ({
     authCalls: 0,
     clientCalls: 0,
     failNextUserRead: false,
+    // Org slugs Clerk has no org for (its 404), and an error every org lookup throws when set.
+    missingOrgs: new Set<string>(),
+    orgLookupError: null as unknown,
 }))
 
 /**
@@ -69,7 +72,11 @@ vi.mock('@clerk/nextjs/server', () => {
             h.clientCalls += 1
             return {
                 organizations: {
-                    getOrganization: async ({ slug }: { slug: string }) => ({ id: `org_${slug}` }),
+                    getOrganization: async ({ slug }: { slug: string }) => {
+                        if (h.orgLookupError) throw h.orgLookupError
+                        if (h.missingOrgs.has(slug)) throw { clerkError: true, status: 404 }
+                        return { id: `org_${slug}` }
+                    },
                     createOrganizationInvitation: async (params: Record<string, unknown>) => {
                         h.created.push(params)
                         return { id: 'orginv_1', emailAddress: params['emailAddress'], url: h.url }
@@ -98,7 +105,9 @@ vi.mock('@clerk/nextjs/server', () => {
         },
     }
 })
-vi.mock('@clerk/nextjs/errors', () => ({ isClerkAPIResponseError: () => false }))
+vi.mock('@clerk/nextjs/errors', () => ({
+    isClerkAPIResponseError: (error: unknown) => typeof error === 'object' && error !== null && 'clerkError' in error,
+}))
 
 beforeEach(() => {
     h.created.length = 0
@@ -115,6 +124,8 @@ beforeEach(() => {
     h.authCalls = 0
     h.clientCalls = 0
     h.failNextUserRead = false
+    h.missingOrgs = new Set()
+    h.orgLookupError = null
     render.scope = null
     // What the adapter requires before it reads a session under next dev, and in any process without a secret key
     // (./clerk-keyless.ts).
@@ -203,6 +214,24 @@ describe('the Clerk adapter, reading lists longer than one page', () => {
         const user = await realAuth.getCurrentUser()
         expect(user?.orgSlug).toBe('org-125')
         expect(user?.role).toBe('admin')
+    })
+})
+
+describe('the Clerk adapter, a team Clerk does not have', () => {
+    it('has no members, as an unknown org has none in the fake adapter', async () => {
+        h.missingOrgs.add('gone')
+        h.orgMembers = [member(1, 'member')]
+        const { realAuth } = await import('./auth')
+        expect(await realAuth.listMembers('gone')).toEqual([])
+        expect(await realAuth.listMembers('depot')).toHaveLength(1)
+    })
+
+    it('still throws on any other failure to find the org', async () => {
+        h.orgLookupError = { clerkError: true, status: 503 }
+        const { realAuth } = await import('./auth')
+        await expect(realAuth.listMembers('depot')).rejects.toMatchObject({ status: 503 })
+        h.orgLookupError = new Error('network down')
+        await expect(realAuth.listMembers('depot')).rejects.toThrow('network down')
     })
 })
 

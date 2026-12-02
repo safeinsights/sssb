@@ -1,3 +1,4 @@
+import { personalData } from '@sssb/app-config/personal-data'
 import { presets } from '@sssb/app-config/presets'
 import { flags as appSimulatorFlags } from '@sssb/app-config/simulator'
 import {
@@ -11,7 +12,7 @@ import {
     type PersonRole,
     type SeedPerson,
 } from '@sssb/app-config/seed'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ActorLog } from '../components/simulator/actor-runtime'
 import type { SimulatorNotice } from '../components/simulator/simulator-panel'
@@ -54,6 +55,7 @@ import {
     type InviteArgs,
     type PresetOperation,
 } from '../core/presets'
+import type { PersonalDataPauseReason } from '../core/personal-data-view'
 import { canManageOrg, hasStanding, isAssignableRole } from '../core/roles'
 import { computeNextRunAt } from '../core/schedules'
 import {
@@ -65,11 +67,39 @@ import {
 import { webhookSignatureHeader } from '../core/webhook-signing'
 import { createDemoBuilderDriver, createDemoServiceDriver, type DemoServiceScope } from './actor-drivers'
 import type {
+    DemoPersonalData,
     DemoWorld,
     DemoWorldOptions,
     StaticPresetOperationContext,
     StaticPresetOperationHandler,
 } from './contracts'
+import {
+    approveErasure,
+    buildDemoArchive,
+    buildHeldNotice,
+    buildOperatorRows,
+    buildSelfView,
+    cancelErasure,
+    type DemoErasedPerson,
+    type DemoPersonalDataRequest,
+    downloadExport as downloadCopy,
+    dueErasures,
+    erasedPersonOf,
+    erasureAuditActor,
+    erasureOf,
+    findAcceptanceHits,
+    findPersonByEmail,
+    holdRecipients,
+    isOperator,
+    pauseErasure,
+    type PersonalDataEvent,
+    type PersonalDataMove,
+    type PersonalDataActor,
+    PersonalDataRefused,
+    requestErasure,
+    requestExport,
+    resumeErasure,
+} from './personal-data-twin'
 import { buildDigestEmailHtml, buildInviteEmailHtml, buildNotificationEmailHtml } from './email-html'
 import { go, useHashRoute } from './hash-route'
 import { demoJobRetryFor, demoRetryDelayMs } from './job-retry'
@@ -235,8 +265,10 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         jobNotify = {},
         jobRetry = {},
         jobOutcome,
+        onPersonErased,
     } = options
     const route = useHashRoute()
+    const locale = useLocale()
     const tEmail = useTranslations('email')
     const tSimulator = useTranslations('simulator')
     const tOrg = useTranslations('org')
@@ -290,6 +322,12 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     // allowed). The seed schedule's next_run_at was computed from ~this same instant, so firing and the
     // world-clock DISPLAY both read `mountedAtMs + offset`, keeping them consistent and render-pure.
     const [mountedAtMs] = useState(() => Date.now())
+    // Twins of personal_data_requests and of the people an erasure has removed (the tombstones: an erased person is
+    // gone from People, the member lists and the sign-in picker). The ref mirrors the requests for the handlers, which
+    // may make two moves before the next render; the render reads the state.
+    const [pdRequests, setPdRequests] = useState<DemoPersonalDataRequest[]>([])
+    const pdRequestsRef = useRef<DemoPersonalDataRequest[]>([])
+    const [erasedPeople, setErasedPeople] = useState<DemoErasedPerson[]>([])
     const [mailScope, setMailScope] = useState<'person' | 'all'>('person')
     // Twin of mailSeenAt (the real app persists this to .data/simulator/state.json, keyed by PersonKey).
     const [mailSeenAt, setMailSeenAt] = useState<Record<string, string>>({})
@@ -313,7 +351,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         jobsRef.current = jobs
     }, [jobs])
 
-    const allPeople = [...people, ...dynamicPeople]
+    const erasedIds = new Set(erasedPeople.map((erased) => erased.personId))
+    const allPeople = [...people, ...dynamicPeople].filter((p) => !erasedIds.has(p.id))
     const org = organizations.find((o) => o.slug === activeOrgSlug) ?? organizations[0]!
     // The tenant (ambient site) is never user-switchable — it follows whoever's signed in, not the
     // active org (orgs never span tenants, so this always agrees with the active org's own site).
@@ -344,7 +383,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             subjectType: string
             subjectId: string | null
             actorUserId: string
-            detail?: InboundReceivedDetail
+            detail?: Readonly<Record<string, unknown>>
         },
         tenantSlug: string,
         orgSlug: string,
@@ -931,6 +970,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         // works in the twin too. Silent (the Hooks tab shows the result); the notice stays
         // schedule-focused to match the real glue.
         runDueDeliveries(mountedAtMs + newOffset)
+        // And the erasures whose hold has now run out.
+        runDuePersonalData(mountedAtMs + newOffset)
         pushNotice(
             spawned > 0 ? tSimulator('noticeScheduleFired', { count: spawned }) : tSimulator('noticeClockAdvanced'),
         )
@@ -944,6 +985,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     function runDueSchedulesNow() {
         const spawned = runDueSchedules(mountedAtMs + clockOffsetMs)
         runDueRetries(mountedAtMs + clockOffsetMs)
+        runDuePersonalData(mountedAtMs + clockOffsetMs)
         pushNotice(spawned > 0 ? tSimulator('noticeScheduleFired', { count: spawned }) : tSimulator('noticeNoDue'))
     }
 
@@ -972,6 +1014,291 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             ),
         [],
     )
+
+    // ── Personal data: erasure and a copy of a person's data ───────────────────────────────────────
+    // The twin of the request service (./personal-data-twin.ts has the rules; this is the state and the effects). Time
+    // here is the WORLD clock: a hold is counted from it, and an erasure runs when Advance (or Run due) passes its end.
+
+    const everyonePeople = [...people, ...dynamicPeople]
+    const worldNowMs = () => mountedAtMs + clockOffsetMs
+    const pdActor: PersonalDataActor | null = person ? { person, orgSlug: activeOrgSlug } : null
+
+    function commitRequests(next: DemoPersonalDataRequest[]) {
+        pdRequestsRef.current = next
+        setPdRequests(next)
+    }
+
+    /** Records what a move says happened: the audit rows, and the notices to the operators, team admins and person. */
+    function recordPersonalDataEvents(events: readonly PersonalDataEvent[], nowMs: number) {
+        const at = new Date(nowMs).toISOString()
+        for (const event of events) {
+            const { request } = event
+            if (event.type === 'audit') {
+                appendAudit(
+                    {
+                        action: event.verb,
+                        subjectType: 'PersonalDataRequest',
+                        subjectId: request.id,
+                        actorUserId: event.actorId,
+                        ...(event.detail && { detail: event.detail }),
+                    },
+                    request.tenantSlug,
+                    request.orgSlug,
+                    at,
+                )
+                continue
+            }
+            const subject = everyonePeople.find((p) => p.id === request.subjectPersonId)
+            if (!subject) continue
+            if (event.type === 'hold-notice') {
+                for (const to of holdRecipients({
+                    policy: personalData.policy,
+                    subject,
+                    actorId: event.actorId,
+                    people: allPeople,
+                })) {
+                    notifyPerson(to.recipient, to.orgSlug, 'personal-data.erasure-held', {
+                        requestId: request.id,
+                        email: to.email,
+                        holdUntil: (request.holdUntil ?? '').slice(0, 10),
+                    })
+                }
+            } else {
+                const member = subject.memberships.some((m) => m.orgSlug === request.orgSlug)
+                notifyPerson(
+                    subject,
+                    member ? request.orgSlug : firstMembership(subject).orgSlug,
+                    'personal-data.export-ready',
+                    {
+                        requestId: request.id,
+                        expiresAt: (request.expiresAt ?? '').slice(0, 10),
+                    },
+                )
+            }
+        }
+    }
+
+    function applyMove(move: PersonalDataMove) {
+        commitRequests(move.requests)
+        recordPersonalDataEvents(move.events, worldNowMs())
+    }
+
+    /** What a move needs of the world, or the refusal a signed-out caller gets. */
+    function requireActor(): PersonalDataActor {
+        if (!pdActor) throw new PersonalDataRefused('forbidden', 'nobody is signed in')
+        return pdActor
+    }
+
+    function subjectOf(personId: string) {
+        const subject = allPeople.find((p) => p.id === personId)
+        if (!subject) throw new PersonalDataRefused('not-found', 'no such person')
+        return subject
+    }
+
+    /** A person's copy, made from what the world holds about them now. */
+    function makeCopy(subject: SeedPerson): Uint8Array {
+        return buildDemoArchive({
+            sources: {
+                person: subject,
+                name: subject.id === person?.id ? name : subject.name,
+                notifications,
+                notifPrefs,
+                acceptances,
+                agreements,
+                audit: auditEntries,
+                jobs,
+                inbound,
+            },
+            locale,
+            nowMs: worldNowMs(),
+            t: (key, values) => tRoot(`personalData.${key}`, values),
+        })
+    }
+
+    /**
+     * The run: every held erasure whose hold the world clock has passed erases its person, in one step (the server's
+     * `running`, `settling` and `done`, without the minutes between). The person's own rows are deleted, what is kept
+     * as evidence keeps a pseudonym, what merely named them an unlinked token, and they are tombstoned: gone from People,
+     * the member lists and the sign-in picker. Returns how many ran. Idempotent: the mappers change nothing the second
+     * time, and a request of a person already gone is left alone.
+     */
+    function runDuePersonalData(nowMs: number): number {
+        let requests = pdRequestsRef.current
+        let ran = 0
+        for (const request of dueErasures(requests, nowMs)) {
+            const erased = erasedPersonOf(request, allPeople)
+            if (!erased) continue
+            const erase = erasureOf(erased)
+            setNotifications((rows) => erase.notifications(rows, request.id))
+            setNotifPrefs(erase.notifPrefs)
+            setAcceptances(erase.acceptances)
+            setAuditEntries(erase.audit)
+            setJobs(erase.jobs)
+            setInbound(erase.inbound)
+            setInvites(erase.invites)
+            requests = erase.requests(requests, request.id)
+            appendAudit(
+                {
+                    action: 'personal-data.erased',
+                    subjectType: 'PersonalDataRequest',
+                    subjectId: request.id,
+                    actorUserId: erasureAuditActor(request),
+                },
+                request.tenantSlug,
+                request.orgSlug,
+                new Date(nowMs).toISOString(),
+            )
+            setErasedPeople((prev) => [...prev, erased])
+            continuityMap.current.delete(`person:${erased.personId}`)
+            onPersonErased?.({
+                personId: erased.personId,
+                emails: erased.emails,
+                pseudonym: erased.pseudonym,
+                unlinked: erased.unlinked,
+            })
+            if (person?.id === erased.personId) {
+                // Their session ends with them.
+                setPerson(null)
+                go('')
+            }
+            ran += 1
+        }
+        if (ran > 0) commitRequests(requests)
+        return ran
+    }
+
+    /** Saves a copy through the browser: a Blob, and an anchor's download. No network, so it works from `file://`. */
+    function saveCopy(archive: Uint8Array) {
+        const url = URL.createObjectURL(new Blob([archive.slice()], { type: 'application/zip' }))
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `copy-${new Date(worldNowMs()).toISOString().slice(0, 10)}.zip`
+        link.click()
+        // Long enough for every browser to have started the download from the link.
+        setTimeout(() => URL.revokeObjectURL(url), 30_000)
+    }
+
+    const personalDataTwin: DemoPersonalData = {
+        isOperator: pdActor ? isOperator(pdActor) : false,
+        selfView: pdActor
+            ? buildSelfView({ actor: pdActor, policy: personalData.policy, requests: pdRequests, nowMs: worldNowMs() })
+            : null,
+        requestExport: async () => {
+            const actor = requireActor()
+            applyMove(
+                requestExport(pdRequestsRef.current, {
+                    actor,
+                    subject: actor.person,
+                    by: 'self',
+                    nowMs: worldNowMs(),
+                    policy: personalData.policy,
+                    makeArchive: () => makeCopy(actor.person),
+                }),
+            )
+        },
+        downloadExport: () => {
+            if (!pdActor) return
+            const latest = pdRequestsRef.current.find(
+                (r) => r.kind === 'export' && r.subjectPersonId === pdActor.person.id,
+            )
+            if (!latest) return
+            try {
+                const { archive, events } = downloadCopy(pdRequestsRef.current, {
+                    actor: pdActor,
+                    requestId: latest.id,
+                    nowMs: worldNowMs(),
+                })
+                recordPersonalDataEvents(events, worldNowMs())
+                saveCopy(archive)
+            } catch (error) {
+                // A copy that has gone (expired) is the server's 404: nothing is saved.
+                if (!(error instanceof PersonalDataRefused)) throw error
+            }
+        },
+        requestErase: async (confirmEmail) => {
+            const actor = requireActor()
+            // The screen checks this too; the twin refuses a mismatch as the route does.
+            if (confirmEmail.trim().toLowerCase() !== actor.person.email.trim().toLowerCase()) {
+                throw new PersonalDataRefused('conflict', 'the address does not match')
+            }
+            applyMove(
+                requestErasure(pdRequestsRef.current, {
+                    actor,
+                    subject: actor.person,
+                    by: 'self',
+                    nowMs: worldNowMs(),
+                    policy: personalData.policy,
+                }),
+            )
+        },
+        cancelErase: async () => {
+            const actor = requireActor()
+            const open = pdRequestsRef.current.find(
+                (r) =>
+                    r.kind === 'erase' &&
+                    r.subjectPersonId === actor.person.id &&
+                    ['requested', 'held', 'paused'].includes(r.state),
+            )
+            if (!open) throw new PersonalDataRefused('not-found', 'no open erasure')
+            applyMove(cancelErasure(pdRequestsRef.current, { actor, requestId: open.id }))
+        },
+        operatorRows: pdActor && isOperator(pdActor) ? buildOperatorRows(pdRequests, pdActor.person.tenantSlug) : [],
+        findPerson: (email) =>
+            pdActor && isOperator(pdActor)
+                ? findPersonByEmail(allPeople, pdRequests, pdActor.person.tenantSlug, email)
+                : null,
+        findAcceptances: (email) =>
+            pdActor && isOperator(pdActor) ? findAcceptanceHits(erasedPeople, acceptances, email) : [],
+        approve: async (requestId) => {
+            applyMove(
+                approveErasure(pdRequestsRef.current, {
+                    actor: requireActor(),
+                    requestId,
+                    nowMs: worldNowMs(),
+                    policy: personalData.policy,
+                }),
+            )
+        },
+        pause: async (requestId, reason: PersonalDataPauseReason) => {
+            applyMove(
+                pauseErasure(pdRequestsRef.current, { actor: requireActor(), requestId, reason, people: allPeople }),
+            )
+        },
+        resume: async (requestId) => {
+            applyMove(resumeErasure(pdRequestsRef.current, { actor: requireActor(), requestId }))
+        },
+        cancel: async (requestId) => {
+            applyMove(cancelErasure(pdRequestsRef.current, { actor: requireActor(), requestId }))
+        },
+        requestExportFor: async (personId) => {
+            const actor = requireActor()
+            const subject = subjectOf(personId)
+            applyMove(
+                requestExport(pdRequestsRef.current, {
+                    actor,
+                    subject,
+                    by: 'operator',
+                    nowMs: worldNowMs(),
+                    policy: personalData.policy,
+                    makeArchive: () => makeCopy(subject),
+                }),
+            )
+        },
+        requestEraseFor: async (personId) => {
+            const actor = requireActor()
+            applyMove(
+                requestErasure(pdRequestsRef.current, {
+                    actor,
+                    subject: subjectOf(personId),
+                    by: 'operator',
+                    nowMs: worldNowMs(),
+                    policy: personalData.policy,
+                }),
+            )
+        },
+        heldNotice: (requestId) =>
+            pdActor ? buildHeldNotice(pdRequests, { actor: pdActor, requestId, people: allPeople }) : null,
+    }
 
     // ── Inbound mail ──────────────────────────────────────────────────────────────────────────────
 
@@ -1352,6 +1679,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setSchedules(makeSeedSchedules(new Date(mountedAtMs)))
         setAgreements(makeSeedAgreements())
         setAcceptances(makeSeedAcceptances())
+        commitRequests([])
+        setErasedPeople([])
         setClockOffsetMs(0)
         setMailScope('person')
         setMailSeenAt({})
@@ -1667,5 +1996,6 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         demoBannerOn: flags['demo-banner'] ?? false,
         resetWorld,
         applyPreset,
+        personalData: personalDataTwin,
     }
 }

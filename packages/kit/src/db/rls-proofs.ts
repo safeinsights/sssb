@@ -3,6 +3,7 @@ import { KEYSET_MAX_LIMIT, encodeKeysetCursor } from '../core/keyset'
 import type { DbPort } from '../ports/db'
 import { jsonb } from './jsonb'
 import { keysetPage, parseDbKeysetCursor } from './keyset'
+import { personalDataProofs } from './personal-data-proofs'
 import type { DB } from './schema'
 import { runWithTenant } from './with-tenant'
 
@@ -68,16 +69,8 @@ export interface RlsProofContext {
  */
 export type RlsProofSuite = (context: RlsProofContext) => Promise<void>
 
-export const frameworkRlsProofs: RlsProofSuite = async ({
-    db,
-    appDb,
-    dbPort,
-    expect,
-    alphaTenantId,
-    demoTenantId,
-    alphaOrgId,
-    demoOrgId,
-}) => {
+export const frameworkRlsProofs: RlsProofSuite = async (context) => {
+    const { db, appDb, dbPort, expect, alphaTenantId, demoTenantId, alphaOrgId, demoOrgId } = context
     // ---- jobs + job_status_changes: tenant isolation, plus an append-only history ----
     //
     // The framework's first-class tenant-scoped table (0004), and therefore where the BASE guarantees
@@ -517,7 +510,8 @@ export const frameworkRlsProofs: RlsProofSuite = async ({
     }
     expect(auditUpdateRejected).toBe(true)
 
-    // ...including the detail: once written, it can be neither corrected nor redacted (0016).
+    // ...including the detail: once written, app_user can neither correct nor redact it (0016); only the person
+    // eraser replaces values in it (0023, proved in ./personal-data-proofs.ts).
     let auditDetailUpdateRejected = false
     try {
         await appDb.transaction().execute(async (trx) => {
@@ -1320,4 +1314,12 @@ export const frameworkRlsProofs: RlsProofSuite = async ({
     ]) {
         expect(parseDbKeysetCursor(hostile).kind).toBe('invalid')
     }
+
+    // ---- personal data: `personal_data_requests` and `sssb_erase_person` (0023, safeinsights/sssb#101) ----
+    //
+    // The request table's isolation, grants and CHECKs, and the framework's SECURITY DEFINER eraser: its definition,
+    // its refusals, that it keeps to the tenant set (the same person seeded in both tenants), each per-table effect,
+    // idempotence, and that app_user still may not rewrite the append-only tables it writes. In its own module for its
+    // size (./personal-data-proofs.ts).
+    await personalDataProofs(context)
 }

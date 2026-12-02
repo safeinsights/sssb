@@ -13,11 +13,12 @@ import { kitDirOf, kitVersionOf, resolveAppsKit } from '@sssb/tools/kit'
 import { databaseNameFor, SLUG } from './database-name.js'
 import { FORWARDED_HOST_SOURCE } from './forwarded-host.js'
 import { authEnvironment } from './auth-tenancy.js'
+import { PERSONAL_DATA_COPY_EXPIRY_DAYS, PERSONAL_DATA_COPY_PREFIX } from './personal-data-lifecycle.js'
 import { portsEnvironment } from './optional-ports.js'
 import { addScheduledTick } from './scheduled-tick.js'
 
 const { aws_budgets, aws_cloudfront, aws_cloudfront_origins, aws_cloudwatch, aws_ec2, aws_lambda } = cdk
-const { aws_lambda_nodejs, aws_rds, aws_s3 } = cdk
+const { aws_lambda_nodejs, aws_rds, aws_s3, aws_secretsmanager } = cdk
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
@@ -429,6 +430,8 @@ export class SssbApp extends Construct {
         // Storage left out is the framework's default, `s3`: the bucket below exists for `s3` alone. `s3-compatible`
         // keeps its objects in a store this stack does not own (R2, MinIO, B2), and `none` stores nothing.
         const storesObjects = (portsEnv['STORAGE_PROVIDER'] ?? 's3') === 's3'
+        // Any storage but `none` keeps the erasure log (ADR-0016), which needs its HMAC key.
+        const keepsErasureLog = (portsEnv['STORAGE_PROVIDER'] ?? 's3') !== 'none'
         const scheduledTick = props.scheduledTick
         // Duck-typed: an imported secret (`Secret.fromSecretCompleteArn`) is no `Secret` instance.
         const tickSecret = /** @type {{ secretArn?: unknown, grantRead?: unknown } | undefined} */ (
@@ -517,6 +520,11 @@ export class SssbApp extends Construct {
         // its logical id, is the same whenever it exists (the stateful logical ids snapshot). Switching an existing
         // deployment to `none` or `s3-compatible` removes it from the stack: in production its removal policy retains it, orphaned with
         // its objects; elsewhere it is emptied and deleted, as on the stack's own deletion.
+        // Its one lifecycle rule is a backstop for copies of a person's data (safeinsights/sssb#388): a copy whose export
+        // row a database restore lost is deleted by nothing else, so everything under `personal-data/` expires a little
+        // past a copy's life (./personal-data-lifecycle.js). A non-current version, should the bucket ever be versioned,
+        // goes a day after it stops being current, so a deleted copy does not linger as one. Nothing else in the bucket
+        // expires: the erasure log (`personal-data-log/`) must outlive every backup.
         const storageBucket = storesObjects
             ? new aws_s3.Bucket(this, 'StorageBucket', {
                   blockPublicAccess: aws_s3.BlockPublicAccess.BLOCK_ALL,
@@ -524,6 +532,28 @@ export class SssbApp extends Construct {
                   encryption: aws_s3.BucketEncryption.S3_MANAGED,
                   removalPolicy,
                   autoDeleteObjects: !isProd,
+                  lifecycleRules: [
+                      {
+                          prefix: PERSONAL_DATA_COPY_PREFIX,
+                          expiration: cdk.Duration.days(PERSONAL_DATA_COPY_EXPIRY_DAYS),
+                          noncurrentVersionExpiration: cdk.Duration.days(1),
+                      },
+                  ],
+              })
+            : undefined
+
+        // The erasure log's HMAC key (@sssb/kit's `erasure-log-key.ts`): a plain generated string, handed to the server
+        // by ARN (the kit reads it at run time, so the value is never in the function's configuration) and granted to
+        // the server alone, not the Migrator. NO ROTATION, on purpose: an entry written under one key is matched by
+        // nothing under another, so a rotated or lost key makes every earlier log entry unmatchable and a restore then
+        // brings erased people back. So it has the database's removal policy, and its logical id is pinned stateful
+        // (the stateful logical ids snapshot): replacing the secret changes the key.
+        const erasureLogKey = keepsErasureLog
+            ? new aws_secretsmanager.Secret(this, 'ErasureLogKey', {
+                  description:
+                      "HMAC key of the app's erasure log: never rotate or delete (earlier entries would no longer match)",
+                  generateSecretString: { passwordLength: 64, excludePunctuation: true, includeSpace: false },
+                  removalPolicy,
               })
             : undefined
 
@@ -608,12 +638,14 @@ export class SssbApp extends Construct {
                 NEXT_TELEMETRY_DISABLED: '1',
                 ...databaseEnv,
                 ...(storageBucket && { STORAGE_BUCKET: storageBucket.bucketName }),
+                ...(erasureLogKey && { ERASURE_LOG_KEY_SECRET_ARN: erasureLogKey.secretArn }),
                 ...portsEnv,
                 ...authEnv,
             },
         })
         grantDatabase(server)
         storageBucket?.grantReadWrite(server)
+        erasureLogKey?.grantRead(server)
 
         // AWS_IAM, not NONE. A Function URL with NONE answers anyone on the internet who has the URL,
         // and putting CloudFront in front of it does not change that — the origin stays directly
@@ -936,6 +968,7 @@ export class SssbApp extends Construct {
         this.responseHeadersPolicy = responseHeadersPolicy
         this.assetsBucket = assetsBucket
         this.storageBucket = storageBucket
+        this.erasureLogKey = erasureLogKey
         this.databaseTransport = transport
         this.scheduledTick = tick?.ticker
     }

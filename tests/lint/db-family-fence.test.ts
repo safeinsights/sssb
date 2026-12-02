@@ -52,6 +52,9 @@ const MIGRATIONS = [
     '0019_job_attempts',
     '0020_job_runner_ref',
     '0021_schedule_failures',
+    '0023_personal_data',
+    '0024_erase_held_notices',
+    '0025_erasure_account_outcome',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */
@@ -66,6 +69,10 @@ const POSTGRES_FAMILY: Readonly<Record<string, string>> = {
         ]),
     ),
     'db/rls-proofs.ts': "the framework's half of the family's isolation proofs",
+    'db/personal-data-proofs.ts': "the framework's half of the family's isolation proofs: its personal-data section",
+    'db/person-eraser.ts':
+        "a migration helper: writes an app table's person eraser, a Postgres SECURITY DEFINER function",
+    'db/person-eraser-proofs.ts': "the family's eraser proofs: reads pg_proc and calls the eraser as app_user",
     'db/rls-coverage.ts': "the family's coverage proof, reading pg_class, pg_policies and the grants",
     'db/owner-pass.ts': "the family's non-superuser owner proof: roles, databases and grants",
     'adapters/fake/pglite-dialect.ts': "the pglite transport's dialect: transaction control as raw statements",
@@ -75,6 +82,9 @@ const POSTGRES_FAMILY: Readonly<Record<string, string>> = {
     'db/migrate.ts': 'catalog tooling: the migrator reads its own bookkeeping table',
     'testing/conformance/db.ts': "catalog tooling: the conformance suite's schema and role reads on pglite",
     'testing/contract.ts': "catalog tooling: the contract runner's role reads on real Postgres",
+    'testing/conformance/personal-data.ts':
+        "catalog tooling: the personal-data check's table, column and grant reads and its scan, on pglite",
+    'testing/person-erased.ts': "catalog tooling: expectPersonErased's scan of every text-like column",
 }
 
 const ROW_LOCKS = new Set(['forUpdate', 'forShare', 'forKeyShare', 'forNoKeyUpdate'])
@@ -259,7 +269,11 @@ describe("the family's runtime half", () => {
             )
             .map(relative)
             .sort()
-        expect(importers).toEqual(['testing/conformance/db.ts', 'testing/contract.ts'])
+        expect(importers).toEqual([
+            'testing/conformance/db.ts',
+            'testing/conformance/personal-data.ts',
+            'testing/contract.ts',
+        ])
     })
 })
 

@@ -63,11 +63,11 @@ vi.mock('../adapters/run-mode', () => ({
     },
 }))
 vi.mock('@sssb/app-config/seed', async (importOriginal) => {
-    // Every export behind a getter that throws while forbidden. The seeder's optional `appSeedRows` (which the
-    // fixture does not define) is listed too, since a mocked module refuses a name it does not hold.
+    // Every export behind a getter that throws while forbidden. The seeder's optional `appSeedRows` is listed too, for
+    // a seam that does not define it, since a mocked module refuses a name it does not hold.
     const real = await importOriginal<Record<string, unknown>>()
     const guarded: Record<string, unknown> = {}
-    for (const key of [...Object.keys(real), 'appSeedRows']) {
+    for (const key of new Set([...Object.keys(real), 'appSeedRows'])) {
         Object.defineProperty(guarded, key, {
             enumerable: true,
             get() {

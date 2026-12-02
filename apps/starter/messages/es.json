@@ -18,5 +18,11 @@
         "addButton": "Añadir elemento",
         "readOnlyHint": "Tienes acceso de solo lectura a los elementos de este equipo.",
         "loadMore": "Ver elementos anteriores"
+    },
+    "personalDataSections": {
+        "items": {
+            "title": "Elementos",
+            "description": "Los elementos que añadiste."
+        }
     }
 }
