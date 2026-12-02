@@ -226,3 +226,19 @@ test('snapshots: save, erase, restore, tick, and the person is erased again', as
     await advance(page, HOUR_MS)
     await expectMarisolErased(page)
 })
+
+// safeinsights/sssb#396: the provider keeps the account (the default), so a second erasure of a person already erased
+// opens a new request, with a hold and its notices, where it should open nothing. Skipped until that is settled; what it
+// pins is the answer, whichever way it goes: nothing is left open for the operators.
+test.fixme('a second erasure of an erased person opens nothing (safeinsights/sssb#396)', async ({ page }) => {
+    await asPerson(page, 'person-operator')
+    const started = await page.request.post('/api/personal-data/people/erase', { data: { userId: 'person-member' } })
+    expect(started.ok()).toBeTruthy()
+    await advance(page, 8 * DAY_MS)
+    await advance(page, HOUR_MS)
+    await expectMarisolErased(page)
+
+    await page.request.post('/api/personal-data/people/erase', { data: { userId: 'person-member' } })
+    const open = (await (await page.request.get('/api/personal-data/requests')).json()) as { requests: unknown[] }
+    expect(open.requests).toHaveLength(0)
+})

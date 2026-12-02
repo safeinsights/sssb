@@ -10039,3 +10039,11 @@ Slice S6, the last of the plan JP approved on 2026-12-01 (ADR-0016 decision 8). 
   settle pass, no erasure log or replay, no size bound on a copy, and its copy's section list is the framework's, not the
   app's (the server's lists live in a database module the demo cannot bundle). It does not touch the Simulator's Mail tab
   or its fake SMS rows, as the server's erasure does not touch sent mail.
+- **A second erasure of an erased person is not converged, and the spec says so rather than hiding it.** Under
+  `accountErasure: 'keep'` the account is still found, a `done` request has forgotten its subject, and so a repeat ask
+  opens a new request with a hold and its notices (seen against the service on pglite; under `delete` it is a 404). The
+  first draft of the end-to-end spec asserted a 404 and failed; the assertion was dropped, then restored as a skipped
+  test naming safeinsights/sssb#396, where the answer is to be settled (converge on the erasure log's entry, close the
+  repeat when it finds nothing, or document it as a new erasure). Rejected: changing `requestErasure` in this slice,
+  since a kept account can sign in again and make new data, so "already erased" is not a fact the request table can
+  state; and leaving the assertion out with no issue.
