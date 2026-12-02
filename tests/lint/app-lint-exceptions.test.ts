@@ -12,6 +12,7 @@ import { makeTestTmpDir } from '../support/tmp-dir'
  * that could widen an exception quietly fails it.
  */
 const RAW_DB = 'sssb/no-raw-db-handle'
+const RAW_ORIGIN = 'sssb/no-raw-request-origin'
 
 /** A scratch workspace holding one app, its exceptions file, and the source files it names. */
 function tree(app: string, exceptions: string, files: string[] = []): string {
@@ -27,6 +28,9 @@ function tree(app: string, exceptions: string, files: string[] = []): string {
 }
 const entry = (file: string, reason = 'runs as the system to purge every tenant’s expired rows') =>
     `{ ${JSON.stringify(RAW_DB)}: [{ file: ${JSON.stringify(file)}, reason: ${JSON.stringify(reason)} }] }`
+
+const originEntry = (file: string, reason = 'the dev proxy routes <name>.localhost page hosts by the Host header') =>
+    `{ ${JSON.stringify(RAW_ORIGIN)}: [{ file: ${JSON.stringify(file)}, reason: ${JSON.stringify(reason)} }] }`
 
 const tenancyBlock = (config: Linter.Config[]) => config.find((block) => block.name === 'sssb/app/tenancy')
 /** The tenancy ban's app exceptions, as the preset wrote them into the block's `ignores` (tests are its first). */
@@ -80,6 +84,102 @@ describe('an app lists its own exceptions, by path relative to the app', () => {
         const later = new Date(Date.now() + 60_000)
         utimesSync(source, later, later)
         expect(await exceptionsOf(appDir)).toEqual([second])
+    })
+})
+
+// The second rule that takes entries: one file serves both, each under its own key, and each key feeds its own fence.
+describe('sssb/no-raw-request-origin takes an exception for one file, and for no route handler', () => {
+    const PROXY = 'src/proxy.ts'
+    // A Host read and a request URL's origin: the two things the rule bans, so a listed file is shown to be exempt from
+    // both. A process.env read beside them, which no exception touches, shows the file was linted at all.
+    const SOURCE =
+        "export const host = (request) => request.headers.get('host')\n" +
+        'export const origin = (request) => new URL(request.url).origin\n' +
+        'export const region = process.env.AWS_REGION\n'
+    const lintAs = async (cwd: string, root: string, file: string, code = SOURCE) => {
+        const eslint = new ESLint({ cwd, overrideConfigFile: true, overrideConfig: await sssb.configs.app({ root }) })
+        const [result] = await eslint.lintText(code, { filePath: path.join(cwd, file) })
+        expect(
+            result.messages.filter((m) => !m.ruleId),
+            `${file} was not actually linted`,
+        ).toEqual([])
+        return result.messages.map((m) => m.ruleId)
+    }
+    const originBlock = (config: Linter.Config[]) => config.find((block) => block.name === 'sssb/app/request-origin')
+
+    it.each([
+        ["from the app's own config", 'apps/acme', 'apps/acme', ''],
+        ['from a config that lints every app', '', 'apps/*', 'apps/acme/'],
+    ])('the listed file passes, and its sibling and the rest of src/ do not: %s', async (_case, cwd, root, prefix) => {
+        const scratch = tree('acme', originEntry(PROXY), [PROXY, 'src/domain/other.ts'])
+        const [at, anchor] = [path.join(scratch, cwd), path.join(scratch, root)]
+        const passed = await lintAs(at, anchor, `${prefix}${PROXY}`)
+        expect(passed).not.toContain(RAW_ORIGIN)
+        expect(passed).toContain('sssb/no-process-env')
+        for (const other of ['src/domain/other.ts', 'src/middleware.ts', 'src/proxy.tsx', 'src/lib/proxy.ts']) {
+            expect(await lintAs(at, anchor, `${prefix}${other}`), other).toContain(RAW_ORIGIN)
+        }
+    })
+
+    it('an entry under one rule exempts nothing from the other: the proxy keeps the tenancy ban', async () => {
+        const scratch = tree('acme', originEntry(PROXY), [PROXY])
+        const appDir = path.join(scratch, 'apps/acme')
+        const config = await sssb.configs.app({ root: appDir })
+        expect(tenancyBlock(config)?.ignores?.slice(1)).toEqual([])
+        expect(originBlock(config)?.ignores?.slice(1)).toEqual([PROXY])
+        const takesDb = 'export const load = (db) => db.getDb()\n'
+        expect(await lintAs(appDir, appDir, PROXY, takesDb)).toContain(RAW_DB)
+    })
+
+    it('both rules in one file are read side by side', async () => {
+        const [proxy, job] = [PROXY, 'src/domain/maintenance.ts']
+        const exceptions =
+            `{ ${JSON.stringify(RAW_ORIGIN)}: [{ file: ${JSON.stringify(proxy)}, reason: 'routes by host' }], ` +
+            `${JSON.stringify(RAW_DB)}: [{ file: ${JSON.stringify(job)}, reason: 'purges' }] }`
+        const root = tree('acme', exceptions, [proxy, job])
+        const config = await sssb.configs.app({ root: path.join(root, 'apps/acme') })
+        expect(originBlock(config)?.ignores?.slice(1)).toEqual([proxy])
+        expect(tenancyBlock(config)?.ignores?.slice(1)).toEqual([job])
+    })
+
+    it.each([
+        ['a route handler', 'src/app/api/hook/route.ts'],
+        ['a route handler under a dynamic segment', 'src/app/[locale]/admin/route.tsx'],
+        ['a route handler of any extension', 'src/app/api/hook/route.mts'],
+        ['a route handler a route group wraps', 'src/app/(site)/feed.xml/route.js'],
+    ])('%s is refused outright, and the message says what to use', async (_case, file) => {
+        const root = tree('acme', originEntry(file), [file])
+        for (const appRoot of [path.join(root, 'apps/acme'), path.join(root, 'apps/*')]) {
+            await expect(sssb.configs.app({ root: appRoot })).rejects.toThrow(/route handler.*publicOrigin\(request\)/)
+        }
+    })
+
+    it('the refusal is this rule\u2019s: the tenancy ban still takes a route (unchanged)', async () => {
+        const file = 'src/app/api/hook/route.ts'
+        const root = tree('acme', entry(file), [file])
+        await expect(sssb.configs.app({ root: path.join(root, 'apps/acme') })).resolves.toBeDefined()
+    })
+
+    it.each([
+        ['a page, which is not a handler', 'src/app/[locale]/page.tsx'],
+        ['a helper under src/app/api, which is not a handler', 'src/app/api/_lib/host.ts'],
+        ['a file that merely begins with route', 'src/app/api/hook/route-table.ts'],
+        ['a module outside src/app', 'src/lib/route.ts'],
+    ])('%s may be named', async (_case, file) => {
+        const root = tree('acme', originEntry(file), [file])
+        await expect(sssb.configs.app({ root: path.join(root, 'apps/acme') })).resolves.toBeDefined()
+    })
+
+    it.each([
+        ['a glob', originEntry('src/*.ts'), [], /is a glob/],
+        ['a directory', originEntry('src'), ['src/proxy.ts'], /path under|names no file/],
+        ['a directory under src', originEntry('src/lib'), ['src/lib/a.ts'], /names no file/],
+        ['a file that does not exist', originEntry('src/proxy.ts'), [], /names no file/],
+        ['a path out of the app', originEntry('src/../proxy.ts'), ['proxy.ts'], /path under the app's src/],
+        ['no reason', originEntry('src/proxy.ts', ' '), ['src/proxy.ts'], /needs a reason/],
+    ])('%s is refused', async (_case, exceptions, files, why) => {
+        const root = tree('acme', exceptions, files)
+        await expect(sssb.configs.app({ root: path.join(root, 'apps/acme') })).rejects.toThrow(why)
     })
 })
 

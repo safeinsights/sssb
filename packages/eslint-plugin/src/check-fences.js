@@ -9,8 +9,8 @@
 //     later `ignores`, a global ignore, a nested config file that takes over a directory: each shows up here.
 //  2. Does every fence still REPORT? The probes (./probes.js) are linted as virtual files at paths in the app, one
 //     pair per entry of the app's own vendor list among them.
-//  3. Does each `lint-exceptions.mjs` entry exempt exactly the file it names? The named file must pass the tenancy
-//     ban and a sibling beside it must not.
+//  3. Does each `lint-exceptions.mjs` entry exempt exactly the file it names? The named file must pass the rule it is
+//     named under (the tenancy ban, or the ban on a raw request origin) and a sibling beside it must not.
 //  4. Does a fence's finding in the app's own files get through? The app's files are linted twice through its
 //     config, once as they are and once with inline configuration off, and ESLint itself reads every directive. For the
 //     rules the preset enables on each file, a finding at any severity (an inline comment that turns a fence down to a
@@ -256,9 +256,10 @@ export async function checkFences({ appDir: given, ESLint: passed }) {
             const file = escaped.replace(/\\(.)/g, '$1')
             const sibling = join(dirname(file), `${PROBE}${extname(file)}`)
             exceptionProbes += 2
-            const named = await lint(file, EXCEPTION_PROBE_CODE)
+            const code = EXCEPTION_PROBE_CODE[rule]
+            const named = await lint(file, code)
             if (named?.has(rule)) problems.push(`${file}: lint-exceptions.mjs names it, and ${rule} still reports`)
-            const beside = await lint(sibling, EXCEPTION_PROBE_CODE)
+            const beside = await lint(sibling, code)
             if (beside && !beside.has(rule)) {
                 problems.push(
                     `${sibling}: ${rule} does not report beside ${basename(file)}: the exception is wider than its file`,

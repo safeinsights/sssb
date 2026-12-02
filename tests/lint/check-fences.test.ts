@@ -603,3 +603,56 @@ describe('what check-fences leaves alone, and what it no longer misses', () => {
         expect(() => (vendorSdkPattern.group as string[]).splice(0, 1)).toThrow(TypeError)
     })
 })
+
+// The second rule that takes entries in lint-exceptions.mjs: an app's dev proxy that reads the Host header.
+describe('a lint-exceptions.mjs entry for sssb/no-raw-request-origin is held to its file', () => {
+    const ORIGIN = 'sssb/no-raw-request-origin'
+    const READS_HOST = "export const host = (request) => request.headers.get('host')\n"
+    const proxyApp = (after = '', extra: Record<string, string> = {}) =>
+        scratchApp(after, {
+            'src/proxy.ts': READS_HOST,
+            'lint-exceptions.mjs': `export default { ${JSON.stringify(ORIGIN)}: [{ file: 'src/proxy.ts', reason: 'routes dev hosts' }] }\n`,
+            ...extra,
+        })
+
+    it('holds for the named proxy, which reads the Host header (the positive control)', async () => {
+        expect(await problemsOf(proxyApp())).toEqual([])
+    })
+
+    it('fails when a later block widens the entry to its directory', async () => {
+        const after = `{ files: ['src/**'], rules: { ${JSON.stringify(ORIGIN)}: 'off' } }`
+        const problems = await problemsOf(proxyApp(after))
+        expect(problems.join('\n')).toMatch(new RegExp(`__sssb_fence_probe__\\.ts: ${ORIGIN} does not report beside`))
+    })
+
+    it('fails when a later block turns the rule off for one directory the entry does not name', async () => {
+        const problems = await problemsOf(
+            proxyApp(`{ files: ['src/lib/**'], rules: { ${JSON.stringify(ORIGIN)}: 'off' } }`),
+        )
+        expect(problems).toContain(`src/lib/format.ts: ${ORIGIN} is switched off or down`)
+    })
+
+    it('fails when a later block re-enables the rule over the named file, which then fails its own lint', async () => {
+        const problems = await problemsOf(
+            proxyApp(`{ files: ['src/**'], rules: { ${JSON.stringify(ORIGIN)}: 'error' } }`),
+        )
+        expect(problems).toContain(`src/proxy.ts: lint-exceptions.mjs names it, and ${ORIGIN} still reports`)
+    })
+
+    it('still fails a Host read in a module the entry does not name, and an eslint-disable over it', async () => {
+        const hidden = `// eslint-disable-next-line ${ORIGIN} -- why\n${READS_HOST}`
+        const problems = await problemsOf(proxyApp('', { 'src/domain/hosts.ts': READS_HOST }))
+        expect(problems).toContain(`src/domain/hosts.ts:1: ${ORIGIN} reports it, and the app's lint must fail on it`)
+        const disabled = await problemsOf(proxyApp('', { 'src/domain/hosts.ts': hidden }))
+        expect(disabled.join('\n')).toMatch(/hosts\.ts:2: an eslint-disable comment hides sssb\/no-raw-request-origin/)
+    })
+
+    it("fails the app's config load when the entry names a route handler", async () => {
+        const handler = 'src/app/api/hook/route.ts'
+        const appDir = scratchApp('', {
+            [handler]: READS_HOST,
+            'lint-exceptions.mjs': `export default { ${JSON.stringify(ORIGIN)}: [{ file: ${JSON.stringify(handler)}, reason: 'r' }] }\n`,
+        })
+        await expect(checkFences({ appDir, ESLint })).rejects.toThrow(/route handler/)
+    })
+})

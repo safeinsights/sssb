@@ -153,5 +153,8 @@ export function vendorProbes(vendors) {
     })
 }
 
-/** What a module named in lint-exceptions.mjs is linted with: the act the exception lets through. */
-export const EXCEPTION_PROBE_CODE = TAKES_RAW_DB
+/** What a module named in lint-exceptions.mjs is linted with, by the rule it is named under: the act the exception lets through. */
+export const EXCEPTION_PROBE_CODE = Object.freeze({
+    'sssb/no-raw-db-handle': TAKES_RAW_DB,
+    'sssb/no-raw-request-origin': READS_ORIGIN,
+})

@@ -43,7 +43,23 @@ const VENDOR_ENTRY = new RegExp(vendorEntrySource)
 // exceptions, or a file that no longer exists. So an exception cannot quietly widen or outlive the file it names (one
 // that outlives its NEED is still the app's to delete). The path is matched literally (a Next route's `[locale]` is
 // not a glob).
-const APP_EXCEPTION_RULES = ['sssb/no-raw-db-handle']
+//
+// One file serves every rule that takes exceptions, each under its own key. The fence's point differs by rule, so a
+// rule may also refuse a kind of file outright (REFUSED_FILES): `sssb/no-raw-request-origin` takes no entry for a route
+// handler, because a handler is where a visitor's host reaches a stored link or a decision, and `publicOrigin` and
+// `clientAddress` exist for it. What the rule lets through is the app's proxy, a module that reads the host to route a
+// request and builds no URL a visitor follows.
+const APP_EXCEPTION_RULES = ['sssb/no-raw-db-handle', 'sssb/no-raw-request-origin']
+/** A file no entry of the rule may name, with what to do instead. */
+const REFUSED_FILES = {
+    'sssb/no-raw-request-origin': {
+        test: (file) => file.startsWith('src/app/') && /^route\.[^/]*$/.test(file.slice(file.lastIndexOf('/') + 1)),
+        why: (file) =>
+            `\`${file}\` is a route handler, which takes no exception to sssb/no-raw-request-origin: read the visitor's ` +
+            'origin with publicOrigin(request) and their address with clientAddress(request) from ' +
+            '@sssb/kit/adapters/edge-headers',
+    },
+}
 // The backslash is a glob special too: it escapes the character after it, so a literal one must be escaped itself,
 // or a name holding one would match a different path (a directory read from disk may have one on POSIX).
 const GLOB_SPECIALS = /[\\*?[\]{}()!+@#]/g
@@ -79,6 +95,8 @@ export async function loadAppLintExceptions(appDir) {
             if (!file.startsWith('src/') || file.includes('\\') || file.split('/').includes('..')) {
                 fail(`\`${file}\` must be a path under the app's src/, relative to the app, with / separators`)
             }
+            const refused = REFUSED_FILES[rule]
+            if (refused?.test(file)) fail(refused.why(file))
             const target = join(appDir, file)
             if (!existsSync(target) || !statSync(target).isFile()) {
                 fail(`\`${file}\` names no file: an exception names one existing file, never a directory`)
@@ -189,7 +207,7 @@ export async function appConfig(plugin, options = /** @type {any} */ ({})) {
         )
     }
     const { basePath, prefix: P, apps } = resolveRoot(root)
-    const exceptions = { 'sssb/no-raw-db-handle': [] }
+    const exceptions = Object.fromEntries(APP_EXCEPTION_RULES.map((rule) => [rule, []]))
     for (const app of apps) {
         const loaded = await loadAppLintExceptions(app.dir)
         for (const [rule, files] of Object.entries(loaded)) {
@@ -304,10 +322,11 @@ export async function appConfig(plugin, options = /** @type {any} */ ({})) {
         // The visitor's origin and address (safeinsights/sssb#131, #132): through @sssb/kit/adapters/edge-headers, never
         // `request.url`'s origin or a forwarded header, in every module of src/ but its tests, which build the requests
         // they send. Behind SssbApp the one names the server's own bind address and the other holds what the visitor
-        // wrote.
+        // wrote. A named exception in the app's lint-exceptions.mjs lets one module through (never a route handler,
+        // which the loader refuses): the app's dev proxy that reads `Host` to route a request.
         at('request-origin', {
             files: files('src'),
-            ignores: [TEST_FILES],
+            ignores: [TEST_FILES, ...exceptions['sssb/no-raw-request-origin']],
             plugins: sssb,
             rules: { 'sssb/no-raw-request-origin': 'error' },
         }),
