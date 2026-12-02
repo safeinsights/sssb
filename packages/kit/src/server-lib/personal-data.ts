@@ -24,7 +24,7 @@ import {
     type PersonalDataRequestState,
     transitionPersonalDataRequest,
 } from '../db/personal-data'
-import { openRequestOf, readFrameworkExport } from '../db/personal-data-export'
+import { ERASING_STATES, openRequestOf, readFrameworkExport } from '../db/personal-data-export'
 import { eraseInventoryTables, readInventoryExport } from '../db/personal-data-inventory'
 import {
     auditDetails,
@@ -114,12 +114,20 @@ export interface PersonalDataRunDeps {
      */
     exportMaxBytes?: number | undefined
     /**
-     * How long, in milliseconds, an export's run may take to make the copy, from its start: 6 seconds unless given (the
-     * tick's export window plus this leaves room for the put inside the server's 30 seconds, ../db/drain-budget.ts).
-     * Checked after the sections are read, after the export hook returns, and before the copy is stored; past it the run
-     * stores nothing and fails (`export.timeout`), retried after a backoff, until the export's attempts run out.
+     * How long, in milliseconds, an export's run may take to make the copy, from its start: 10 seconds unless given, and
+     * never past `exportDeadline`. Checked after the sections are read, after the export hook returns, and before the
+     * copy is stored; past it the run stores nothing and fails (`export.timeout`), retried after a backoff, until the
+     * export's attempts run out.
      */
     exportBudgetMs?: number | undefined
+    /**
+     * The instant (epoch milliseconds, `Date.now`'s) after which an export's run may no longer be making a copy: the
+     * tick passes its start plus `PERSONAL_DATA_EXPORT_DEADLINE_MS` (../db/drain-budget.ts), so the put, the move, the
+     * notice and the response still fit in the server's 30 seconds. A run's budget is the lesser of `exportBudgetMs` and
+     * what is left until it; a run with under a second left does not start its build (nothing claimed, no attempt
+     * spent: the export stays due). Absent, no deadline.
+     */
+    exportDeadline?: number | undefined
     /**
      * The app's public origin (`publicOrigin` from `@sssb/kit/adapters/edge-headers`), for the link in the email that
      * says a copy is ready. Absent, or throwing (no `PUBLIC_ORIGIN` outside a request), the email goes without it.
@@ -1354,9 +1362,10 @@ export interface DownloadExportInput {
  * `PERSONAL_DATA_EXPORT_URL_SECONDS` (5 minutes), and the `personal-data.export-downloaded` event, recorded as the
  * person (their id: an export has no pseudonym).
  *
- * Only for an EXPORT of the tenant that is `done`, not yet expired (`expires_at` after `now`), has a stored copy, and is
- * about the actor (`subject_user_id === actor.userId`). Every other case, an operator, another person, another tenant,
- * a copy that expired or is not made yet, an id that names nothing, and storage `none`, throws the SAME NotFoundError
+ * Only for an EXPORT of the tenant that is `done`, not yet expired (`expires_at` after `now`), has a stored copy, is
+ * about the actor (`subject_user_id === actor.userId`), and whose person has no erasure open. Every other case, an
+ * operator, another person, another tenant, a copy that expired or is not made yet, a person being erased, an id that
+ * names nothing, and storage `none`, throws the SAME NotFoundError
  * (the guide's same-answer rule): the answer never says that a copy exists for someone else.
  */
 export async function downloadExport(
@@ -1379,6 +1388,9 @@ export async function downloadExport(
     ) {
         throw missing()
     }
+    // Nothing is handed out while the person is being erased (a copy a backup restore brought back, say, which the
+    // export's next run expires): the same answer.
+    if (await openRequestOf(deps.db, input.tenantId, 'erase', request.subjectUserId, ERASING_STATES)) throw missing()
     const url = await deps.storage.getSignedDownloadUrl(request.artifactKey, PERSONAL_DATA_EXPORT_URL_SECONDS)
     await audit(deps.db, input.tenantId, request, EXPORT_VERB.downloaded, input.actor)
     return { url }
@@ -1404,11 +1416,13 @@ function isExportDue(request: PersonalDataRequest, now: Date): boolean {
 }
 
 /**
- * How long a run may take to make a copy unless told otherwise: 6 seconds (10 until safeinsights/sssb#388 moved the
- * tick's exports after the replay, to start until 21 seconds: 21 + 6 leaves 3 of the server's 30 for the put, the move
- * to `done`, the notice and the response; ../db/drain-budget.ts).
+ * How long a run may take to make a copy unless told otherwise: 10 seconds, and never past the tick's `exportDeadline`
+ * (../db/drain-budget.ts).
  */
-const PERSONAL_DATA_EXPORT_BUDGET_MS = 6_000
+const PERSONAL_DATA_EXPORT_BUDGET_MS = 10_000
+
+/** The least time left until `exportDeadline` in which a run starts making a copy: a second. */
+const PERSONAL_DATA_EXPORT_MIN_BUDGET_MS = 1_000
 
 /** How many runs an export to make gets: the next claim blocks it (`export.timeout`). */
 const PERSONAL_DATA_EXPORT_MAX_ATTEMPTS = 5
@@ -1480,15 +1494,21 @@ async function tellExportReady(
     })
 }
 
-/** The run's time budget, checked: a number of milliseconds, 0 or more. */
-function exportBudgetOf(deps: PersonalDataRunDeps): number {
+/**
+ * The run's time budget from its start (`started`, `Date.now`'s), checked: `exportBudgetMs` (a number of milliseconds,
+ * 0 or more), or what is left until `exportDeadline` (an instant, or an infinity) when that is less.
+ */
+function exportBudgetOf(deps: PersonalDataRunDeps, started: number): number {
     const budget = deps.exportBudgetMs ?? PERSONAL_DATA_EXPORT_BUDGET_MS
     if (!Number.isFinite(budget) || budget < 0) {
         throw new Error(
             `SSSB personal data: exportBudgetMs must be a number of milliseconds, 0 or more (got ${budget})`,
         )
     }
-    return budget
+    const deadline = deps.exportDeadline
+    if (deadline === undefined) return budget
+    if (Number.isNaN(deadline)) throw new Error('SSSB personal data: exportDeadline must be an instant (got NaN)')
+    return Math.min(budget, deadline - started)
 }
 
 /**
@@ -1512,8 +1532,10 @@ function exportBudgetOf(deps: PersonalDataRunDeps): number {
  *    drain finds it there to expire it); an erasure opened by then → the copy deleted and the export `expired`
  *    (`personal-data.export-expired`); else (and when that last check throws) the person is told
  *    (`personal-data.export-ready`), best-effort.
- * The run stops as a failed attempt (`export.timeout`, backed off), storing nothing, once it has taken longer than
- * `exportBudgetMs` (checked after the sections are read, after the hook returns, and before the put).
+ * The run stops as a failed attempt (`export.timeout`, backed off), storing nothing, once it has taken longer than its
+ * budget, `exportBudgetMs` or what is left until `exportDeadline` if less (checked after the sections are read, after
+ * the hook returns, and before the put). With under a second left until `exportDeadline` it does not start: nothing
+ * claimed, no attempt spent, the export still due.
  *
  * A step that throws leaves the export where it was, `last_error` the step's code, backed off; a copy it had put is
  * deleted. A move that misses (another run claimed it, or an erasure moved it) deletes the copy this run put, if any,
@@ -1533,19 +1555,45 @@ function exportBudgetOf(deps: PersonalDataRunDeps): number {
  * `PERSONAL_DATA_EXPORT_SETTLE_MS` since the end, makes the final write: no key, no next run, no subject (`deleted`;
  * before that, `pending`).
  *
- * EXPIRING A COPY (`done`, its `expires_at` passed): `expired`, the `personal-data.export-expired` event, and the copies
- * deleted. A BLOCKED export (too large, or out of attempts) nobody asked for again (`requestExport`) within 7 days is
+ * EXPIRING A COPY (`done`, its `expires_at` passed, or before then once an erasure of the person is open: the run
+ * brings it due first): `expired`, the `personal-data.export-expired` event, and the copies deleted. A BLOCKED export (too large, or out of attempts) nobody asked for again (`requestExport`) within 7 days is
  * `cancelled` (`blocked`).
  */
 async function runExportRequest(
     db: DbPort,
     tenantId: string,
-    found: PersonalDataRequest,
+    listed: PersonalDataRequest,
     deps: PersonalDataRunDeps,
     now: Date,
 ): Promise<PersonalDataRunOutcome> {
     const started = Date.now()
+    let found = listed
+    if (
+        found.state === 'done' &&
+        !isExportDue(found, now) &&
+        found.subjectUserId !== null &&
+        (await openRequestOf(db, tenantId, 'erase', found.subjectUserId, ERASING_STATES))
+    ) {
+        // A copy its person is being erased beside (a backup restore brought the export back): expired now, rather
+        // than at the erasure's own run, a tick later. Brought due first, fenced on the next run it had.
+        const due = await transitionPersonalDataRequest(db, tenantId, found.id, {
+            from: 'done',
+            to: 'done',
+            fields: { nextRunAt: now },
+            ifNextRunAt: found.nextRunAt === null ? null : new Date(found.nextRunAt),
+        })
+        if (!due) return { outcome: 'skipped', state: found.state }
+        found = due
+    }
     if (!isExportDue(found, now)) return { outcome: 'skipped', state: found.state }
+    if (
+        (found.state === 'requested' || found.state === 'running') &&
+        deps.exportDeadline !== undefined &&
+        deps.exportDeadline - started < PERSONAL_DATA_EXPORT_MIN_BUDGET_MS
+    ) {
+        // Too little of the tick left to make a copy: not claimed, so no attempt is spent, and a later tick runs it.
+        return { outcome: 'skipped', state: found.state }
+    }
     const lease = backoff(now, found.attempts + 1)
     const claimed = await claimPersonalDataRequest(db, tenantId, found.id, {
         state: found.state,
@@ -1663,7 +1711,7 @@ async function runExportRequest(
         return { outcome: 'blocked', reason }
     }
     const withinBudget = () => {
-        if (Date.now() - started > exportBudgetOf(deps)) {
+        if (Date.now() - started > exportBudgetOf(deps, started)) {
             step = 'export.timeout'
             throw new Error('SSSB personal data: the export ran past its time budget')
         }

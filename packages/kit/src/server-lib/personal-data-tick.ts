@@ -27,8 +27,13 @@ export interface PersonalDataTickResult {
  * Exports come after the replay so that an export a restore brought back in `requested` or `running`, for a person
  * erased after the backup, meets the erase request the replay has just reopened, and the run's own check for an open
  * erasure cancels it (`erasure`) before anything is read: a restore never has a copy rebuilt, stored and offered for an
- * erased person. Erasures come before the replay so that the replay's listing, which grows with every erasure ever
- * made, never takes their window.
+ * erased person. That holds only where the replay finished, so the export half makes a copy only in a tenant the replay
+ * COVERED in this tick (`ErasureReplayRun.covered`: its log listed, every stale entry replayed, none left by the
+ * bound or the deadline, none failed); everywhere else it still expires, cancels and cleans up, and a tenant whose log
+ * fails every tick makes no copy until it is fixed (warned, by tenant id, each tick). With no erasure log, every
+ * tenant counts as covered. A `done` export whose person the replay has just reopened an erasure for is expired in the
+ * same half. Erasures come before the replay so that the replay's listing, which grows with every erasure ever made,
+ * never takes their window.
  */
 export async function runPersonalDataTick(
     db: DbPort,
@@ -41,15 +46,44 @@ export async function runPersonalDataTick(
         return outcome.outcome === 'failed' ? ('failed' as const) : ('ran' as const)
     }
     const erasures = await runDuePersonalDataRequests(db, now, run, budgets.erasures, ['erase'])
-    const erasureReplay = deps.erasureLog
-        ? await runErasureReplay(
-              db,
-              now,
-              { erasureLog: deps.erasureLog, auth: deps.auth, inventory: deps.inventory },
-              budgets.replay,
-          )
-        : null
-    // Only now, with every erasure a restore undid reopened: the run cancels an export whose person has one open.
-    const exports = await runDuePersonalDataRequests(db, now, run, budgets.exports, ['export'])
+    let erasureReplay: ErasureReplayResult | null = null
+    // The tenants the export half may make a copy in; undefined: every tenant (no log is kept).
+    let covered: ReadonlySet<string> | undefined
+    if (deps.erasureLog) {
+        const replayed = await runErasureReplay(
+            db,
+            now,
+            { erasureLog: deps.erasureLog, auth: deps.auth, inventory: deps.inventory },
+            budgets.replay,
+        )
+        const { covered: replayCovered, failedIn, ...counts } = replayed
+        erasureReplay = counts
+        covered = replayCovered
+        for (const tenantId of failedIn) {
+            console.warn(
+                `SSSB personal data: no export is made in tenant ${tenantId} this tick: its erasure log could not be fully replayed`,
+            )
+        }
+    }
+    // Only now, with every erasure a restore undid reopened: the run cancels an export whose person has one open. An
+    // export of a tenant the replay did not cover is not listed to be made; one whose row moved to `requested` since it
+    // was listed (asked for again) meets a deadline already past, and its run does not start the build.
+    const exportRun =
+        covered === undefined
+            ? run
+            : async (tenantId: string, requestId: string) => {
+                  if (covered.has(tenantId)) return run(tenantId, requestId)
+                  const outcome = await runPersonalDataRequest(
+                      db,
+                      tenantId,
+                      requestId,
+                      { ...deps, exportDeadline: Number.NEGATIVE_INFINITY },
+                      now,
+                  )
+                  return outcome.outcome === 'failed' ? ('failed' as const) : ('ran' as const)
+              }
+    const exports = await runDuePersonalDataRequests(db, now, exportRun, budgets.exports, ['export'], {
+        buildExportsIn: covered,
+    })
     return { erasures, erasureReplay, exports }
 }

@@ -107,7 +107,7 @@ describe('runDuePersonalDataRequests', () => {
         await request('harbor', 'expired', null, 'export') // finished, its copies deleted
         await request('harbor', 'cancelled', null, 'export') // finished, its copies deleted
         const { ran, run } = recorder()
-        const result = await runDuePersonalDataRequests(port, T0, run)
+        const result = await runDuePersonalDataRequests(port, T0, run, undefined, ['erase', 'export'])
         expect(ran.map(([, id]) => id).sort()).toEqual([...due].sort())
         expect(ran.find(([, id]) => id === due[3])![0]).toBe(tenants['lakeside'])
         expect(ran.find(([, id]) => id === due[6])![0]).toBe(tenants['lakeside'])
@@ -139,7 +139,7 @@ describe('runDuePersonalDataRequests', () => {
         const throwing = await request('harbor', 'running', PAST)
         await request('lakeside', 'held', PAST)
         const { ran, run } = recorder([failing], [throwing])
-        const result = await runDuePersonalDataRequests(port, T0, run)
+        const result = await runDuePersonalDataRequests(port, T0, run, undefined, ['erase', 'export'])
         expect(ran).toHaveLength(3)
         expect(result).toMatchObject({ ran: 1, failed: 2 })
     })
@@ -148,11 +148,13 @@ describe('runDuePersonalDataRequests', () => {
         for (let i = 0; i < 3; i++) await request('harbor', 'held', PAST)
         await request('lakeside', 'held', PAST)
         const { ran, run } = recorder()
-        const result = await runDuePersonalDataRequests(port, T0, run, {
-            maxItems: 2,
-            deadline: Number.POSITIVE_INFINITY,
-            random: () => 0,
-        })
+        const result = await runDuePersonalDataRequests(
+            port,
+            T0,
+            run,
+            { maxItems: 2, deadline: Number.POSITIVE_INFINITY, random: () => 0 },
+            ['erase'],
+        )
         expect(result).toMatchObject({ ran: 2, stoppedBy: 'items' })
         expect(result.deferred).toBeGreaterThan(0)
         // One of each tenant's: lakeside's single request is not left behind harbor's three.
@@ -162,8 +164,63 @@ describe('runDuePersonalDataRequests', () => {
     it('starts nothing once its window has passed', async () => {
         await request('harbor', 'held', PAST)
         const { ran, run } = recorder()
-        const result = await runDuePersonalDataRequests(port, T0, run, { maxItems: 10, deadline: 0, clock: () => 1 })
+        const result = await runDuePersonalDataRequests(port, T0, run, { maxItems: 10, deadline: 0, clock: () => 1 }, [
+            'erase',
+            'export',
+        ])
         expect(ran).toEqual([])
         expect(result).toEqual({ ran: 0, failed: 0, deferred: 0, stoppedBy: 'time' })
+    })
+})
+
+describe('the export half: builds only where the replay covered the tenant (safeinsights/sssb#388)', () => {
+    it('lists exports to make only in the tenants it is told to build in, and every other due export everywhere', async () => {
+        const make = await request('harbor', 'requested', PAST, 'export')
+        const retry = await request('harbor', 'running', PAST, 'export')
+        const others = [
+            await request('harbor', 'done', PAST, 'export'),
+            await request('harbor', 'blocked', PAST, 'export'),
+            await request('harbor', 'cancelled', PAST, 'export'),
+            await request('harbor', 'expired', PAST, 'export'),
+            await request('lakeside', 'requested', PAST, 'export'),
+        ]
+        const { ran, run } = recorder()
+        await runDuePersonalDataRequests(port, T0, run, undefined, ['export'], {
+            buildExportsIn: new Set([tenants['lakeside']!]),
+        })
+        expect(ran.map(([, id]) => id).sort()).toEqual([...others].sort())
+
+        const all = recorder()
+        await runDuePersonalDataRequests(port, T0, all.run, undefined, ['export'])
+        expect(all.ran.map(([, id]) => id).sort()).toEqual([make, retry, ...others].sort())
+    })
+
+    it("lists a done export whose person's erasure is running, though its copy's time is not up, and not one whose erasure is held", async () => {
+        const later = new Date(T0.getTime() + 86_400_000)
+        const insert = (kind: 'erase' | 'export', state: PersonalDataRequestState, subject: string, nextRunAt: Date) =>
+            db
+                .insertInto('personal_data_requests')
+                .values({
+                    tenant_id: tenants['harbor']!,
+                    kind,
+                    state,
+                    subject_user_id: subject,
+                    requested_by: 'fixture-steward',
+                    next_run_at: nextRunAt,
+                })
+                .returning('id')
+                .executeTakeFirstOrThrow()
+        const erased = await insert('export', 'done', 'fixture-being-erased', later)
+        await insert('erase', 'running', 'fixture-being-erased', later)
+        await insert('export', 'done', 'fixture-on-hold', later)
+        await insert('erase', 'held', 'fixture-on-hold', later)
+        await insert('export', 'done', 'fixture-kept', later)
+        const { ran, run } = recorder()
+        await runDuePersonalDataRequests(port, T0, run, undefined, ['export'])
+        expect(ran.map(([, id]) => id)).toEqual([erased.id])
+        // The erasure half lists no export.
+        const erasures = recorder()
+        await runDuePersonalDataRequests(port, T0, erasures.run, undefined, ['erase'])
+        expect(erasures.ran).toEqual([])
     })
 })

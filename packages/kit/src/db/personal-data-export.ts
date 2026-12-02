@@ -240,12 +240,23 @@ export async function readFrameworkExport(
     })
 }
 
-/** The person's open request of `kind` in the tenant, if there is one: what an export checks for an open erasure. */
+/**
+ * An erasure that has begun erasing: `running` or `settling`, which is also how the replay after a backup restore
+ * reopens one. A copy is refused for download and expired early only beside such an erasure, so during an erasure's hold
+ * the person can still download the copy they asked for before it (the erasure's own step 2 deletes it when it runs).
+ */
+export const ERASING_STATES = ['running', 'settling'] as const
+
+/**
+ * The person's open request of `kind` in the tenant, if there is one (or one in `states`, when given): what an export
+ * checks for an open erasure.
+ */
 export async function openRequestOf(
     db: DbPort,
     tenantId: string,
     kind: PersonalDataRequestKind,
     subjectUserId: string,
+    states: readonly string[] = OPEN_PERSONAL_DATA_REQUEST_STATES,
 ): Promise<{ id: string; state: string } | null> {
     const row = await db.withTenant(tenantId, (trx) =>
         trx
@@ -254,7 +265,7 @@ export async function openRequestOf(
             .where('tenant_id', '=', tenantId)
             .where('kind', '=', kind)
             .where('subject_user_id', '=', subjectUserId)
-            .where('state', 'in', OPEN_PERSONAL_DATA_REQUEST_STATES)
+            .where('state', 'in', states)
             .executeTakeFirst(),
     )
     return row ?? null

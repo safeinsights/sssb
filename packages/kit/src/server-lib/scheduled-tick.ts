@@ -5,6 +5,7 @@ import {
     DEFAULT_DRAIN_MAX_ITEMS,
     DELIVERIES_WINDOW_MS,
     ERASURE_REPLAY_WINDOW_MS,
+    PERSONAL_DATA_EXPORT_DEADLINE_MS,
     PERSONAL_DATA_EXPORTS_WINDOW_MS,
     PERSONAL_DATA_WINDOW_MS,
     RETRIES_WINDOW_MS,
@@ -150,6 +151,9 @@ export async function runScheduledTick(
         random?: () => number
     } = {},
 ): Promise<ScheduledTickResult> {
+    // The wall clock at the start, which the server's time limit counts from whatever `clock` a test passes: an export's
+    // run may be making its copy until `PERSONAL_DATA_EXPORT_DEADLINE_MS` after it.
+    const wallStart = Date.now()
     const clock = options.clock ?? Date.now
     const startedAt = clock()
     // Field by field, so a field given as `undefined` (an unset environment value, say) means the default, never a hole.
@@ -245,6 +249,7 @@ export async function runScheduledTick(
             get exportMaxBytes() {
                 return personalDataExportMaxBytes
             },
+            exportDeadline: wallStart + PERSONAL_DATA_EXPORT_DEADLINE_MS,
             publicOrigin: () => publicOrigin(),
         },
         {

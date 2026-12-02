@@ -82,10 +82,12 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
  * (../server-lib/personal-data-tick.ts, safeinsights/sssb#388): erasures first, so the replay's listing never takes
  * their window; exports last, so an export a restore brought back meets the erasure the replay has just reopened. An
  * erasure run started at 18 seconds has 12 left for its handful of identity-provider calls, its database transactions
- * and its deletes of the person's copies. An export run started at 21 seconds has 9: at most 6 for its reads, the
- * app's export hook and the zip (its `exportBudgetMs`, 6 seconds by default, checked between them and before the put),
- * which leaves 3 for the put of a copy no larger than its size bound, the move to `done`, its audit, the notice and the
- * response. None of it can a window bound (`runPersonalDataRequest`, ../server-lib/personal-data.ts), as a POST cannot
+ * and its deletes of the person's copies. An export run makes its copy (its reads, the app's export hook and the zip,
+ * checked between them and before the put) in at most its `exportBudgetMs` (10 seconds by default) and never past
+ * `PERSONAL_DATA_EXPORT_DEADLINE_MS` (27 seconds from the tick's start), which leaves
+ * `PERSONAL_DATA_EXPORT_FINISH_MS` (3) for the put of a copy no larger than its size bound, the move to `done`, its
+ * audit, the notice and the response: one started at 21 seconds has 6 for its copy, and one with under a second left
+ * does not start its build. None of it can a window bound (`runPersonalDataRequest`, ../server-lib/personal-data.ts), as a POST cannot
  * be; a run cut off by the server's limit stays claimed until its backoff, then runs again, every step being
  * idempotent. A schedule's spawn and a retry's start under the
  * in-process jobs runner run the job itself (`jobs.start`), which no window can bound; such work belongs on a runner
@@ -118,10 +120,24 @@ export const PERSONAL_DATA_WINDOW_MS = 18_000
 export const ERASURE_REPLAY_WINDOW_MS = 20_000
 /**
  * How long after the tick's start the personal-data drain's export half may start an export's run (safeinsights/sssb#388):
- * last, after the replay, in what it leaves until 21 seconds. 21 seconds plus the run's default time budget (6 seconds)
- * leaves 3 of the server's 30 for the put, the move to `done`, the notice and the response.
+ * last, after the replay, in what it leaves until 21 seconds. What a run started in it may spend making its copy is
+ * bounded by `PERSONAL_DATA_EXPORT_DEADLINE_MS`.
  */
 export const PERSONAL_DATA_EXPORTS_WINDOW_MS = 21_000
+
+/**
+ * What an export's run needs of the server's 30 seconds once its copy is made (safeinsights/sssb#388): 3 seconds, for
+ * the put of a copy no larger than its size bound, the move to `done`, its audit, the notice and the response.
+ */
+const PERSONAL_DATA_EXPORT_FINISH_MS = 3_000
+
+/**
+ * How long after the tick's start, on the wall clock, an export's run may still be making its copy: the server's 30
+ * seconds less `PERSONAL_DATA_EXPORT_FINISH_MS`, so 27 (the tick passes it as the runs' `exportDeadline`,
+ * ../server-lib/personal-data.ts). A run's time for its copy is the lesser of its `exportBudgetMs` and what is left until
+ * then; with under a second left it does not start its build, and the export stays due for a later tick.
+ */
+export const PERSONAL_DATA_EXPORT_DEADLINE_MS = 30_000 - PERSONAL_DATA_EXPORT_FINISH_MS
 
 /**
  * The share of a bounded drain's window, from the moment it starts to its deadline, in which it may list tenants: half.

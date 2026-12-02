@@ -45,9 +45,9 @@ import { ERASURE_REPLAY_ACTOR, recordReplayEvent } from './personal-data'
 /**
  * THE REPLAY AFTER A BACKUP RESTORE (safeinsights/sssb#101, ADR-0016 decision 7). A restore brings back everyone erased
  * since the backup was taken. The erasure log (./erasure-log.ts) lives in storage, which a database restore does not
- * touch, so it still names each of them. The scheduled tick runs this last, after the personal-data drain
- * (./scheduled-tick.ts), and a request it reopens is erased through the normal run (`runPersonalDataRequest`,
- * ./personal-data.ts) by the next tick's drain.
+ * touch, so it still names each of them. The scheduled tick runs this between the personal-data drain's erasure half
+ * and its export half (./personal-data-tick.ts), and a request it reopens is erased through the normal run
+ * (`runPersonalDataRequest`, ./personal-data.ts) by the next tick's drain.
  *
  * WHAT IS CURRENT. A request's entry is written at the end of its first pass, once the person's rows are erased, and
  * kept as it is by the settle pass (`writeErasureLogEntry` never replaces one). So in a database that was not restored to
@@ -152,6 +152,21 @@ export interface ErasureReplayResult extends DrainLeft {
     failed: number
 }
 
+/**
+ * What one tick's replay did, as `runErasureReplay` answers it: its counts, and which tenants it covered, which the
+ * tick's export half reads and does not report (safeinsights/sssb#388).
+ */
+export interface ErasureReplayRun extends ErasureReplayResult {
+    /**
+     * The tenants whose log it listed without failure and whose every stale entry it replayed (reopened, resumed,
+     * reconciled, or found current), none left by its bound or its deadline and none failed: only in these may the
+     * tick's export half make a copy.
+     */
+    covered: ReadonlySet<string>
+    /** The tenants it did not cover because their listing, or one of their entries, failed. */
+    failedIn: ReadonlySet<string>
+}
+
 /** A tenant's values, keyed by their hashes under the log's key. */
 interface HashedCandidates {
     ids: ReadonlyMap<string, string>
@@ -160,17 +175,23 @@ interface HashedCandidates {
 
 /**
  * Replays every stale entry of every tenant's erasure log, at most `budget.maxItems` of them and none after its
- * deadline, one tenant's in turn. Returns what it did.
+ * deadline, one tenant's in turn. Returns what it did, and which tenants it covered (`ErasureReplayRun`).
  */
 export async function runErasureReplay(
     db: DbPort,
     now: Date,
     deps: ErasureReplayDeps,
     budget?: DrainBudget,
-): Promise<ErasureReplayResult> {
+): Promise<ErasureReplayRun> {
     const limit = resolveDrainBudget(budget)
     const counts = { reopened: 0, resumed: 0, reconciled: 0, skipped: 0, failed: 0 }
-    if (!beforeDeadline(limit)) return { ...counts, deferred: 0, stoppedBy: 'time' }
+    // Per tenant listed, its stale entries not yet replayed; a tenant never listed is not covered.
+    const left = new Map<string, number>()
+    const failedIn = new Set<string>()
+    const replayed = (tenantId: string) => left.set(tenantId, (left.get(tenantId) ?? 0) - 1)
+    if (!beforeDeadline(limit)) {
+        return { ...counts, deferred: 0, stoppedBy: 'time', covered: new Set(), failedIn }
+    }
     const tenants = await allTenantIds(db)
     const perTenant = listingLimit(limit)
     const hashed = new Map<string, Promise<HashedCandidates>>()
@@ -182,12 +203,14 @@ export async function runErasureReplay(
         }
         return found
     }
-    const left = await drainFairly(
+    const drained = await drainFairly(
         tenants,
         limit,
         async (tenantId) => {
             try {
                 const stale = await staleEntries(db, deps.erasureLog, tenantId)
+                // All of them, listed or not: an entry the listing limit leaves keeps the tenant uncovered.
+                left.set(tenantId, stale.length)
                 // Shuffled before the bound, so entries that stay stale (one failing every tick) cannot take a tenant's
                 // whole share tick after tick.
                 return perTenant === null ? stale : shuffled(stale, limit, (id) => id).slice(0, perTenant)
@@ -195,6 +218,7 @@ export async function runErasureReplay(
                 // One tenant's listing (the store, or the database) failing must not fail the tick, nor the drains after
                 // the replay: counted, said, and listed again next tick.
                 counts.failed += 1
+                failedIn.add(tenantId)
                 console.warn(
                     `SSSB personal data: the erasure log of tenant ${tenantId} could not be listed (${error instanceof Error ? error.name : 'error'})`,
                 )
@@ -205,18 +229,21 @@ export async function runErasureReplay(
         async (requestId, tenantId) => {
             try {
                 const outcome = await replayEntry(db, tenantId, requestId, deps, now, candidatesOf)
+                if (outcome !== 'unreadable') replayed(tenantId)
                 if (outcome === 'reopened') counts.reopened += 1
                 else if (outcome === 'resumed') counts.resumed += 1
                 else if (outcome === 'reconciled') counts.reconciled += 1
                 else if (outcome === 'unreadable') {
                     // Never taken for "nothing to do": the person it logged would stay back after a restore.
                     counts.failed += 1
+                    failedIn.add(tenantId)
                     console.warn(
                         `SSSB personal data: erasure ${requestId} in tenant ${tenantId} has a log object that is not an entry`,
                     )
                 } else counts.skipped += 1
             } catch (error) {
                 counts.failed += 1
+                failedIn.add(tenantId)
                 // The ids only: never a value of the entry, nor the error's message, which may quote one.
                 console.warn(
                     `SSSB personal data: the replay of erasure ${requestId} in tenant ${tenantId} failed (${error instanceof Error ? error.name : 'error'})`,
@@ -224,7 +251,10 @@ export async function runErasureReplay(
             }
         },
     )
-    return { ...counts, ...left }
+    const covered = new Set(
+        [...left].filter(([tenantId, n]) => n === 0 && !failedIn.has(tenantId)).map(([tenantId]) => tenantId),
+    )
+    return { ...counts, ...drained, covered, failedIn }
 }
 
 /** The tenant's log entries whose request is not current, by request id, in id order. */

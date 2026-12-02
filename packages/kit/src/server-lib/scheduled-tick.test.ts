@@ -429,6 +429,26 @@ describe('runScheduledTick', () => {
         expect(await erasureState(id), 'the provider does not know the person').toBe('cancelled')
     })
 
+    test("starts no export build with under a second left before the tick's export deadline (27 s on the wall clock), and leaves it due (safeinsights/sssb#388)", async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const id = await insertExport('fixture-export-late')
+        // The tick reads the wall clock once as it starts; every later reading is 26.5 seconds on. The windows are read
+        // against their own clock, which stays at the tick's start, so every drain may start work.
+        const start = Date.now()
+        let readings = 0
+        const wall = vi.spyOn(Date, 'now').mockImplementation(() => (readings++ === 0 ? start : start + 26_500))
+        try {
+            const late = await runScheduledTick({ clock: () => 0 })
+            expect(late.personalDataExports).toMatchObject({ failed: 0 })
+        } finally {
+            wall.mockRestore()
+        }
+        expect(await erasureState(id), 'no time to build: not claimed').toBe('requested')
+
+        await runScheduledTick()
+        expect(await erasureState(id), 'the provider does not know the person').toBe('cancelled')
+    })
+
     test('announces a held erasure whose hold was never announced, and holds it again, rather than erasing (safeinsights/sssb#101)', async () => {
         const { runScheduledTick } = await import('./scheduled-tick')
         const { fakeDb } = await import('../adapters/fake/db')
