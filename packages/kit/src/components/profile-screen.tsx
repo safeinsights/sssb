@@ -4,6 +4,7 @@ import { Button, Card, Container, Select, Stack, Text, TextInput, Title } from '
 import { useForm } from '@mantine/form'
 import { useTranslations } from 'next-intl'
 import { type ReactNode, useState } from 'react'
+import { hasSecondFactor, type SecondFactorState } from '../core/second-factor'
 
 export interface ProfileValues {
     name: string
@@ -15,8 +16,8 @@ const PROFILE_NAME_MAX_LENGTH = 256
 
 /**
  * Lean take on Clerk's UserProfile (ADR-0003): a sectioned account page. The Profile section is live;
- * the Security section is a named seam so MFA / password / connected accounts have a home when those
- * slices land (each becomes a port method + adapter pair, per the auth-UI playbook). `extraSection` is
+ * the Security section is a status line and a way into the security screen (`SecurityScreen`), shown
+ * only to an app that mounts one (`onSecurity`). `extraSection` is
  * a generic slot for further account cards (the notification-preferences grid lands here)
  * without coupling this screen to any one feature.
  */
@@ -26,6 +27,8 @@ export function ProfileScreen({
     locales,
     onSave,
     extraSection,
+    secondFactor,
+    onSecurity,
 }: {
     initial: ProfileValues
     email: string
@@ -33,6 +36,10 @@ export function ProfileScreen({
     /** Rejects when the profile was not saved: the screen then keeps the form and says so. */
     onSave: (values: ProfileValues) => Promise<void>
     extraSection?: ReactNode
+    /** What the person has set up, for the Security card's status line; without it the card says nothing of it. */
+    secondFactor?: SecondFactorState
+    /** Opens the security screen. Omit in an app that mounts none: the Security card is then not rendered at all. */
+    onSecurity?: () => void
 }) {
     const t = useTranslations('profile')
     const [saved, setSaved] = useState(false)
@@ -111,14 +118,28 @@ export function ProfileScreen({
 
                 {extraSection}
 
-                <Card withBorder padding="lg" radius="md">
-                    <Title order={2} size="h3" mb="xs">
-                        {t('securitySection')}
-                    </Title>
-                    <Text c="gray.7" size="sm" data-testid="security-soon">
-                        {t('securitySoon')}
-                    </Text>
-                </Card>
+                {onSecurity ? (
+                    <Card withBorder padding="lg" radius="md">
+                        <Title order={2} size="h3" mb="xs">
+                            {t('securitySection')}
+                        </Title>
+                        <Stack gap="sm">
+                            {secondFactor ? (
+                                <Text c="gray.7" size="sm" data-testid="security-status">
+                                    {t(hasSecondFactor({ secondFactor }) ? 'securityStatusOn' : 'securityStatusOff')}
+                                </Text>
+                            ) : null}
+                            <Button
+                                variant="default"
+                                onClick={onSecurity}
+                                data-testid="profile-security"
+                                style={{ alignSelf: 'start' }}
+                            >
+                                {t('securityManage')}
+                            </Button>
+                        </Stack>
+                    </Card>
+                ) : null}
             </Stack>
         </Container>
     )

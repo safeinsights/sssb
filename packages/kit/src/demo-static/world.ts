@@ -13,7 +13,11 @@ import {
     type SeedPerson,
 } from '@sssb/app-config/seed'
 import { useLocale, useTranslations } from 'next-intl'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import type { PickerChallenge, PickerVerifyResult } from '../components/auth/people-picker'
+import type { SecondFactorKind } from '../components/auth/second-factor-step'
+import { NO_SECOND_FACTOR } from '../core/second-factor'
+import { createDemoSecondFactors } from './second-factors'
 import type { ActorLog } from '../components/simulator/actor-runtime'
 import type { SimulatorNotice } from '../components/simulator/simulator-panel'
 import type { Person } from '../components/simulator/people-app'
@@ -276,6 +280,23 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const tRoot = useTranslations()
 
     const [person, setPerson] = useState<SeedPerson | null>(null)
+    // Each person's second factor, in memory (the twin of the simulated provider's store): a change re-renders the world.
+    const [secondFactors] = useState(() => createDemoSecondFactors())
+    const [, secondFactorsChanged] = useReducer((version: number) => version + 1, 0)
+    useEffect(() => secondFactors.subscribe(secondFactorsChanged), [secondFactors])
+    // The person the security screen's client acts on is read when a call is made (from this ref, which an effect keeps
+    // current after each render), so a call held across a sign-out or a switch of person acts on whoever is signed in
+    // then, and on no one when no one is.
+    const signedInPerson = useRef<SeedPerson | null>(null)
+    useEffect(() => {
+        signedInPerson.current = person
+    }, [person])
+    // Stable: the People tab asks again at once for a new function.
+    const authenticatorCode = useCallback(
+        async (key: string) => secondFactors.currentCode(key.replace(/^person:/, '')),
+        [secondFactors],
+    )
+    const secondFactorClient = useMemo(() => secondFactors.client(() => signedInPerson.current), [secondFactors])
     const [inviteError, setInviteError] = useState<string | null>(null)
     const [activeOrgSlug, setActiveOrgSlug] = useState(DEFAULT_ACTIVE_ORG)
     const [displayName, setDisplayName] = useState<string | null>(null)
@@ -1150,6 +1171,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             )
             setErasedPeople((prev) => [...prev, erased])
             continuityMap.current.delete(`person:${erased.personId}`)
+            // Their second factor goes with them: the secret and the backup codes are theirs.
+            secondFactors.forget(erased.personId)
             onPersonErased?.({
                 personId: erased.personId,
                 emails: erased.emails,
@@ -1517,13 +1540,32 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         go('dashboard')
     }
 
-    function signIn(personId: string) {
-        const picked = allPeople.find((p) => p.id === personId)
-        if (!picked) return
+    function completeSignIn(picked: SeedPerson) {
         setPerson(picked)
         setInvitedViewpoint(null)
         setActiveOrgSlug(firstMembership(picked).orgSlug)
         go('dashboard')
+    }
+
+    /** The sign-in's first step: a person with an authenticator app is not signed in but asked for a code, and one without is signed in. */
+    function signIn(personId: string): void | PickerChallenge {
+        const picked = allPeople.find((p) => p.id === personId)
+        if (!picked) return
+        const challenge = secondFactors.signInChallenge(personId)
+        if (challenge) return { secondFactor: challenge.factors.map((kind) => ({ kind })) }
+        completeSignIn(picked)
+    }
+
+    /** The second step: signs the person in only for a person who was asked for one, and only when the code is taken. */
+    async function verifySignIn(personId: string, kind: SecondFactorKind, code: string): Promise<PickerVerifyResult> {
+        const picked = allPeople.find((p) => p.id === personId)
+        if (!picked || !secondFactors.signInChallenge(personId)) return false
+        if (kind !== 'authenticator' && kind !== 'backup') return false
+        const result = secondFactors.verifySignIn(personId, kind, code)
+        if (result === 'too-many-attempts') return 'too-many-attempts'
+        if (result !== 'ok') return false
+        completeSignIn(picked)
+        return true
     }
 
     function signOut() {
@@ -1568,6 +1610,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 status: 'active' as const,
                 hasAccount: true as const,
                 unreadMail: emails.filter((email) => email.to === p.email && (!seenAt || email.at > seenAt)).length,
+                authenticator: secondFactors.state(p.id).factors.includes('authenticator'),
             }
         }),
         ...invites.map((invite) => {
@@ -1654,6 +1697,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      */
     function resetWorld() {
         setPerson(null)
+        secondFactors.reset()
         setActiveOrgSlug(DEFAULT_ACTIVE_ORG)
         setDisplayName(null)
         // Back to the SEEDED outbox, not an empty one — reset restores the world the app described.
@@ -1865,6 +1909,10 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             : [],
         roleInOrg,
         signIn,
+        verifySignIn,
+        secondFactorState: person ? secondFactors.state(person.id) : NO_SECOND_FACTOR,
+        secondFactorClient,
+        authenticatorCode,
         signOut,
         saveProfile,
 

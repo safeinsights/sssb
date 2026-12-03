@@ -1,5 +1,6 @@
 import { isRestricted } from '../core/roles'
 import type { Locale } from '../core/locale'
+import type { SecondFactorState } from '../core/second-factor'
 import type {
     Account,
     AccountDeletion,
@@ -22,6 +23,8 @@ export interface ProviderIdentity {
     email: string
     /** `AuthUser.emailVerified`: the primary address is verified by the provider, `false` when unknown. */
     emailVerified: boolean
+    /** `AuthUser.secondFactor`: left out when the provider does not say, which reads as no factor. */
+    secondFactor?: SecondFactorState
     locale: Locale
     /**
      * The account's tenant claim under the metadata key: the slug it names, `undefined` when it names none (the key is
@@ -280,6 +283,7 @@ export function configuredAuth(
                     name: identity.name,
                     email: identity.email,
                     emailVerified: identity.emailVerified,
+                    ...(identity.secondFactor ? { secondFactor: identity.secondFactor } : {}),
                     locale: identity.locale,
                     role: fixed.role,
                     // A fixed org source needs a single tenancy (refused above otherwise).

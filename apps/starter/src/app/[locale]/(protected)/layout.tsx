@@ -33,7 +33,14 @@ export default async function ProtectedLayout({
     let userMenu: ReactNode = null
     if (!isSimulated) {
         const { RealUserMenu } = await import('@sssb/kit/adapters/real/user-menu')
-        userMenu = <RealUserMenu user={menuUser} signedOutHref={`/${locale}`} profileHref={`/${locale}/profile`} />
+        userMenu = (
+            <RealUserMenu
+                user={menuUser}
+                signedOutHref={`/${locale}`}
+                profileHref={`/${locale}/profile`}
+                securityHref={`/${locale}/security`}
+            />
+        )
     }
 
     return (

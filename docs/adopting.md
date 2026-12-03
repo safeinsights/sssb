@@ -79,7 +79,8 @@ the `uses:` line in `.github/workflows/checks.yml`), under `apps/starter/`.
 
 Then replace the seed world in `apps/<app>/src/seed/index.ts` with your own, rather than adding yours beside it: every
 sign-in picker lists all of it. `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name one of your teams,
-and the specs that sign in by a person's id, `apps/<app>/tests/e2e/simulator.spec.ts` and
+and the specs that sign in by a person's id, `apps/<app>/tests/e2e/simulator.spec.ts`,
+`apps/<app>/tests/e2e/security.spec.ts`, `apps/<app>/tests/demo-static/security.spec.ts` and
 `apps/<app>/tests/demo-static/static-shell.spec.ts`, must sign in as your people and assert your names: their ids, the
 people's names and the tenant's. The welcome copy is `welcome.subtitle` in `apps/<app>/messages/en.json` and
 `apps/<app>/messages/es.json`.

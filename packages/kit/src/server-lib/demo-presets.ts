@@ -1,7 +1,7 @@
 import { appPresetOperationHandlers } from '@sssb/app-config/preset-operations'
 import { presets } from '@sssb/app-config/presets'
-import { devSignIn } from '../adapters/fake/auth'
 import { resetWorldThen } from '../adapters/fake/simulator-admin'
+import { signInAsWorldControl } from '../adapters/fake/world-sign-in'
 import { expandPreset, type PresetOperation } from '../core/presets'
 import { NotFoundError } from '../ports/errors'
 import { frameworkPresetOperationHandlers, type ServerPresetOperationHandler } from './preset-operations'
@@ -38,7 +38,8 @@ export async function applyDemoPreset(id: string, options: { baseUrl: string }):
         }
 
         if (preset.viewpoint === undefined) return { signedIn: false }
-        await devSignIn(preset.viewpoint)
+        // The world's own control, as "become this person" is: a preset's viewpoint is signed in without a second factor.
+        await signInAsWorldControl(preset.viewpoint)
         return { signedIn: true }
     })
 }

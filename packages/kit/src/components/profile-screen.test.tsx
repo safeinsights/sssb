@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import enFramework from '../i18n/messages/en.json'
+import { secondFactorState, type SecondFactorState } from '../core/second-factor'
 import { ProfileScreen, type ProfileValues } from './profile-screen'
 
 /**
@@ -16,7 +17,10 @@ afterEach(() => {
     for (const unmount of unmounts.splice(0)) act(unmount)
 })
 
-async function renderScreen(onSave: (values: ProfileValues) => Promise<void>) {
+async function renderScreen(
+    onSave: (values: ProfileValues) => Promise<void>,
+    security: { secondFactor?: SecondFactorState; onSecurity?: () => void } = {},
+) {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const container = document.createElement('div')
     document.body.append(container)
@@ -30,6 +34,7 @@ async function renderScreen(onSave: (values: ProfileValues) => Promise<void>) {
                         email="ada@example.test"
                         locales={['en', 'es']}
                         onSave={onSave}
+                        {...security}
                     />
                 </MantineProvider>
             </NextIntlClientProvider>,
@@ -79,5 +84,49 @@ describe('ProfileScreen', () => {
         expect(screen.container.querySelector('[role="alert"]')?.textContent).toBe(enFramework.profile.saveError)
         expect(screen.name.value).toBe('Ada K.')
         expect(screen.container.querySelector('[data-testid="profile-saved"]')).toBeNull()
+    })
+})
+
+describe('ProfileScreen security card', () => {
+    const save = () => Promise.resolve()
+    const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-testid="profile-security"]')
+
+    it('is not rendered without onSecurity, and carries no placeholder', async () => {
+        const { container } = await renderScreen(save, {
+            secondFactor: secondFactorState({ authenticator: true, phone: false, backupCodes: true }),
+        })
+        expect(card(container)).toBeNull()
+        expect(container.textContent).not.toContain(enFramework.profile.securitySection)
+        expect(container.querySelector('[data-testid="security-soon"]')).toBeNull()
+    })
+
+    it('says whether sign-in asks for a code, and opens the security screen', async () => {
+        const onSecurity = vi.fn()
+        const on = await renderScreen(save, {
+            secondFactor: secondFactorState({ authenticator: true, phone: false, backupCodes: false }),
+            onSecurity,
+        })
+        expect(on.container.querySelector('[data-testid="security-status"]')?.textContent).toBe(
+            enFramework.profile.securityStatusOn,
+        )
+        await act(async () => card(on.container)!.click())
+        expect(onSecurity).toHaveBeenCalledTimes(1)
+        expect(card(on.container)?.textContent).toBe(enFramework.profile.securityManage)
+    })
+
+    it('says sign-in asks for the password only when nothing is set up', async () => {
+        const { container } = await renderScreen(save, {
+            secondFactor: secondFactorState({ authenticator: false, phone: false, backupCodes: false }),
+            onSecurity: () => {},
+        })
+        expect(container.querySelector('[data-testid="security-status"]')?.textContent).toBe(
+            enFramework.profile.securityStatusOff,
+        )
+    })
+
+    it('says nothing of the state when it was not given', async () => {
+        const { container } = await renderScreen(save, { onSecurity: () => {} })
+        expect(container.querySelector('[data-testid="security-status"]')).toBeNull()
+        expect(card(container)).not.toBeNull()
     })
 })

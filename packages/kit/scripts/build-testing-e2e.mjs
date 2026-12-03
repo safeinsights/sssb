@@ -74,7 +74,7 @@ if (OUT_DIR !== OWN_DIST && outDirExisted && (!statSync(OUT_DIR).isDirectory() |
 }
 
 /** Every file the compiled entry may contain, relative to packages/kit. Each must import nothing but these. */
-const ALLOWED = new Set([ENTRY, 'src/core/webhook-hmac.ts'])
+const ALLOWED = new Set([ENTRY, 'src/core/sha1.ts', 'src/core/totp.ts', 'src/core/webhook-hmac.ts'])
 
 /** Empties the output directory; one this run created (or the package's dist) goes entirely. */
 const clean = () => {

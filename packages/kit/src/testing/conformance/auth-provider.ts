@@ -34,6 +34,7 @@ const FORMS: ReadonlySet<string> = new Set([
     '@sssb/kit/adapters/real/accept-invite-form',
     '@sssb/kit/adapters/real/account-refused-form',
     '@sssb/kit/adapters/real/user-menu',
+    '@sssb/kit/adapters/real/security-form',
 ])
 const PROVIDER = '@sssb/kit/adapters/real/providers'
 /**
