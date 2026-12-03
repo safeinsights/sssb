@@ -170,20 +170,18 @@ describe('addressedHost', () => {
 
     it("in pnpm dev: the Host the browser addressed, not request.url's bind address", () => {
         expect(
-            addressedHostFrom(dev, request({ host: 'Page1.Pages.localhost:3100' }, 'http://localhost:3100/api/x')),
-        ).toBe('page1.pages.localhost')
+            addressedHostFrom(dev, request({ host: 'Page1.App.localhost:3100' }, 'http://localhost:3100/api/x')),
+        ).toBe('page1.app.localhost')
     })
 
     it("with no Host: request.url's host", () => {
-        expect(addressedHostFrom(dev, request({}, 'http://page1.pages.localhost:3100/api/x'))).toBe(
-            'page1.pages.localhost',
-        )
+        expect(addressedHostFrom(dev, request({}, 'http://page1.app.localhost:3100/api/x'))).toBe('page1.app.localhost')
     })
 
     it('never PUBLIC_ORIGIN, which names where the app is served from, not where the request went', () => {
-        const env = { ...dev, PUBLIC_ORIGIN: 'https://www.pages.example.org' }
+        const env = { ...dev, PUBLIC_ORIGIN: 'https://www.sites.example.org' }
         expect(addressedHostFrom(env, request({ host: 'app.shared.example.net' }))).toBe('app.shared.example.net')
-        const edge = { ...EDGE, PUBLIC_ORIGIN: 'https://www.pages.example.org' }
+        const edge = { ...EDGE, PUBLIC_ORIGIN: 'https://www.sites.example.org' }
         expect(addressedHostFrom(edge, request({ ...CROSSED, 'x-forwarded-host': 'app.shared.example.net' }))).toBe(
             'app.shared.example.net',
         )
@@ -197,12 +195,12 @@ describe('addressedHost', () => {
 
     it('null when it cannot say: behind SssbApp a request that did not cross the function, SSSB_EDGE off Lambda, a bad Host', () => {
         expect(addressedHostFrom(EDGE, request({ host: FUNCTION_URL_HOST }))).toBeNull()
-        expect(addressedHostFrom({ SSSB_EDGE: 'cloudfront' }, request({ host: 'page1.pages.localhost' }))).toBeNull()
+        expect(addressedHostFrom({ SSSB_EDGE: 'cloudfront' }, request({ host: 'page1.app.localhost' }))).toBeNull()
         expect(addressedHostFrom(dev, request({ host: 'bad host' }))).toBeNull()
     })
 
     it('reads the server environment', () => {
-        vi.stubEnv('PUBLIC_ORIGIN', 'https://www.pages.example.org')
+        vi.stubEnv('PUBLIC_ORIGIN', 'https://www.sites.example.org')
         vi.stubEnv('SSSB_EDGE', undefined)
         expect(addressedHost(request({ host: 'other.example.net' }))).toBe('other.example.net')
         vi.unstubAllEnvs()

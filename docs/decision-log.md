@@ -11154,7 +11154,7 @@ rule's hint names, is judged by what it is handed and failed the same way. What 
 ## A simulated-only form route may take a sibling host's same-site navigation: `siblingsOf` (2026-12-02, `feat/simulated-sibling-form-posts`)
 
 An app that serves many hosts under one parent domain, made per run in dev and e2e, has a page on one host post a
-form to another. Its pages send no referrer, so the post arrives with `Origin: null`. In production a CDN function
+form to another. It sends no referrer, so the post arrives with `Origin: null`. In production a CDN function
 checks it; in dev and e2e the app's simulated-only stand-in for that function runs 0.14.0's
 `refuseCrossSiteAcceptingForms`, which answers 403 to every post that is not same-origin. JP chose, on 2026-12-02, a
 parent-domain rule over a list of exact origins: same-site only, cross-site still refused.
@@ -11162,13 +11162,13 @@ parent-domain rule over a list of exact origins: same-site only, cross-site stil
 - **The request's premise was wrong for `*.localhost`, measured.** The request said browsers send a post from
   `list.localhost` to `page1.localhost` as `same-site`. In Chromium (the desktop app's pane, against a loopback header
   echo, 2026-12-02) it is `cross-site`: `localhost` is not on the public suffix list, so the default rule makes it the
-  suffix and each `<name>.localhost` a site of its own. The same post between `list.pages.localhost` and
-  `page1.pages.localhost` is `same-site`, `navigate`, `Origin: null`. So the approved rule holds with a two-label
-  parent, and the app moves its dev and e2e hosts to `<name>.pages.localhost`; it confirmed it can. Rejected: also
+  suffix and each `<name>.localhost` a site of its own. The same post between `list.app.localhost` and
+  `page1.app.localhost` is `same-site`, `navigate`, `Origin: null`. So the approved rule holds with a two-label
+  parent, and the app moves its dev and e2e hosts to `<name>.app.localhost`; it confirmed it can. Rejected: also
   admitting a cross-site post with a non-null sibling `Origin`, which is not the rule approved, and which the app's
-  pages (sending no referrer, so `Origin: null`) would not have used anyway.
+  own posts (sent with no referrer, so `Origin: null`) would not have used anyway.
 - **An option on the guard the scan already places.** `refuseCrossSiteAcceptingForms(request, { siblingsOf:
-'pages.localhost' })`. The scan accepts the call with this one option exactly where it accepts the call without it,
+'app.localhost' })`. The scan accepts the call with this one option exactly where it accepts the call without it,
   right after the simulated-mode 404, and nowhere else. Rejected: a sibling function, which would need the same
   position rule written twice; the option keeps one guard whose relaxations are both visible at the call.
 - **The parent is a string literal at the call, read by the scan.** The option must be an object literal holding
@@ -11189,7 +11189,7 @@ parent-domain rule over a list of exact origins: same-site only, cross-site stil
   what names the sibling there). Never `PUBLIC_ORIGIN`, which names where the app is served from: a review found that,
   read as a second candidate, it vouched for every request whatever domain it arrived on. A page cannot choose `Host`;
   a client that is not a browser can, but carries no person's cookie. Without this check, a route written for
-  `pages.localhost` and served on a hosted domain would take any same-site page's `Origin: null` post there.
+  `app.localhost` and served on a hosted domain would take any same-site page's `Origin: null` post there.
 - **Ports: the app's own scheme and port, for a post that names itself.** A non-null `Origin` and a `Referer` must
   carry `publicOrigin(request)`'s scheme and port (in dev `request.url`'s, the server's own port; behind `SssbApp`
   `https` on 443; `PUBLIC_ORIGIN`'s when set). When `publicOrigin` throws, the post is refused. Rejected: any port.
@@ -11201,7 +11201,7 @@ parent-domain rule over a list of exact origins: same-site only, cross-site stil
   cross-site again, so the option lets nothing through and fails closed. Rejected: bundling the public suffix list.
 - **What `Origin: null` gives up, stated in the guide and the changeset.** Such a post names no host, port or depth;
   the guard knows only that the browser called it same-site, so the port and depth checks bind only a page that names
-  itself. Same-site is every host, any depth, any port, of the parent's site. Under `pages.localhost` (itself a site),
+  itself. Same-site is every host, any depth, any port, of the parent's site. Under `app.localhost` (itself a site),
   a page another program on the machine serves under it, on any port, can post (measured). Under a subdomain of a
   registrable domain other products share, any of their pages can, which is the shape of the advisory 0.11.0 fixed.
   The guide says to choose a parent that is the whole site. Rejected: refusing `Origin: null`, which refuses the app's

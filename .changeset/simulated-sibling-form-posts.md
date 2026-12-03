@@ -19,11 +19,11 @@ the guard: right after the simulated-mode 404. New beside it: `parentDomainProbl
 `addressedHost` in `@sssb/kit/adapters/edge-headers` (the host a request was addressed to: `Host`, or behind `SssbApp`
 the forwarded host, never `PUBLIC_ORIGIN`).
 
-**To adopt.** Serve the hosts as `<name>.<app>.localhost` in dev and e2e (`list.pages.localhost`), not
+**To adopt.** Serve the hosts as `<name>.<app>.localhost` in dev and e2e (`list.app.localhost`), not
 `<name>.localhost`. In the simulated-only route a sibling posts to, right after the simulated-mode 404, write
-`const refused = refuseCrossSiteAcceptingForms(request, { siblingsOf: 'pages.localhost' })`, then
+`const refused = refuseCrossSiteAcceptingForms(request, { siblingsOf: 'app.localhost' })`, then
 `if (refused) return refused`, with your parent domain as a literal. A post with `Origin: null` names no host, so any
-page of the parent's site can send one: another local program serving hosts under `pages.localhost`, or, under a
+page of the parent's site can send one: another local program serving hosts under `app.localhost`, or, under a
 subdomain other products share, their pages. Choose a parent that is the whole site.
 
 **Now deletable.** A stand-in route that answers a sibling host's form post without SSSB's guard, or an opt-out of
