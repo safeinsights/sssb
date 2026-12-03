@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { clientAddress, clientAddressFrom, publicOrigin, publicOriginFrom, VIEWER_ADDRESS_HEADER } from './edge-headers'
+import {
+    addressedHost,
+    addressedHostFrom,
+    clientAddress,
+    clientAddressFrom,
+    publicOrigin,
+    publicOriginFrom,
+    VIEWER_ADDRESS_HEADER,
+} from './edge-headers'
 
 const EDGE = { SSSB_EDGE: 'cloudfront', AWS_LAMBDA_FUNCTION_NAME: 'app-server' }
 
@@ -154,5 +162,47 @@ describe("the exported helpers read the server's own environment", () => {
         const forged = request({ 'x-forwarded-host': 'evil.example', [VIEWER_ADDRESS_HEADER]: '1.2.3.4' })
         expect(publicOrigin(forged)).toBe('https://localhost:3000')
         expect(clientAddress(forged)).toBeUndefined()
+    })
+})
+
+describe('addressedHost', () => {
+    const dev = { SSSB_EDGE: undefined, PUBLIC_ORIGIN: undefined }
+
+    it("in pnpm dev: the Host the browser addressed, not request.url's bind address", () => {
+        expect(
+            addressedHostFrom(dev, request({ host: 'Page1.App.localhost:3100' }, 'http://localhost:3100/api/x')),
+        ).toBe('page1.app.localhost')
+    })
+
+    it("with no Host: request.url's host", () => {
+        expect(addressedHostFrom(dev, request({}, 'http://page1.app.localhost:3100/api/x'))).toBe('page1.app.localhost')
+    })
+
+    it('never PUBLIC_ORIGIN, which names where the app is served from, not where the request went', () => {
+        const env = { ...dev, PUBLIC_ORIGIN: 'https://www.sites.example.org' }
+        expect(addressedHostFrom(env, request({ host: 'app.shared.example.net' }))).toBe('app.shared.example.net')
+        const edge = { ...EDGE, PUBLIC_ORIGIN: 'https://www.sites.example.org' }
+        expect(addressedHostFrom(edge, request({ ...CROSSED, 'x-forwarded-host': 'app.shared.example.net' }))).toBe(
+            'app.shared.example.net',
+        )
+    })
+
+    it("behind SssbApp: the function's forwarded host, never Host (the Function URL's)", () => {
+        expect(addressedHostFrom(EDGE, request({ ...CROSSED, 'x-forwarded-host': 'demo.example.org' }))).toBe(
+            'demo.example.org',
+        )
+    })
+
+    it('null when it cannot say: behind SssbApp a request that did not cross the function, SSSB_EDGE off Lambda, a bad Host', () => {
+        expect(addressedHostFrom(EDGE, request({ host: FUNCTION_URL_HOST }))).toBeNull()
+        expect(addressedHostFrom({ SSSB_EDGE: 'cloudfront' }, request({ host: 'page1.app.localhost' }))).toBeNull()
+        expect(addressedHostFrom(dev, request({ host: 'bad host' }))).toBeNull()
+    })
+
+    it('reads the server environment', () => {
+        vi.stubEnv('PUBLIC_ORIGIN', 'https://www.sites.example.org')
+        vi.stubEnv('SSSB_EDGE', undefined)
+        expect(addressedHost(request({ host: 'other.example.net' }))).toBe('other.example.net')
+        vi.unstubAllEnvs()
     })
 })

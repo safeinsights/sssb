@@ -2,6 +2,7 @@ import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, statS
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import ts from 'typescript'
+import { parentDomainProblem } from '../server-lib/cross-site'
 
 /**
  * The analyser behind the authorization scan (each app's, ./app-exemptions.ts `scanApp`, and the kit's own over its
@@ -349,7 +350,8 @@ export interface HandlerFacts {
      * `return withPortErrors(request, …)` on that parameter, whose other arguments are function literals or names,
      * where that imported wrapper opens with the idiom on its own first parameter. A handler that opens with the
      * simulated-mode 404 may instead follow it with the same idiom on the form-accepting guard
-     * (`refuseCrossSiteAcceptingForms`, `CrossSiteGuardNames.simulatedFormGuard`), and no other handler may. No
+     * (`refuseCrossSiteAcceptingForms`, `CrossSiteGuardNames.simulatedFormGuard`), with no second argument or its one
+     * option written as a literal (`isSiblingsOption`), and no other handler may. No
      * parameter of the handler or the wrapper may run code (a default). Names are matched, not modules (`gateName`).
      */
     reachesCrossSiteGuard: boolean
@@ -1765,7 +1767,9 @@ class RootScanner {
         // The form-accepting guard, only after the 404 that makes the handler nothing in a real build (`at` is 1 only
         // when the handler opens with it): a simulated-only stand-in for something a browser posts a form to.
         const form = this.crossSite.simulatedFormGuard
-        if (at === 1 && form !== undefined && guardIdiomAt(src, statements, at, request, form)) return true
+        if (at === 1 && form !== undefined && guardIdiomAt(src, statements, at, request, form, isSiblingsOption)) {
+            return true
+        }
         return (
             ts.isReturnStatement(first) &&
             first.expression !== undefined &&
@@ -1874,6 +1878,7 @@ function guardIdiomAt(
     at: number,
     request: ts.ParameterDeclaration,
     guard: string,
+    option?: (e: ts.Expression) => boolean,
 ): boolean {
     const declared = statements[at]
     const check = statements[at + 1]
@@ -1884,7 +1889,10 @@ function guardIdiomAt(
     const call = unwrap(decl.initializer)
     if (!ts.isCallExpression(call) || gateName(src, call.expression) !== guard) return false
     const [argument, ...extra] = call.arguments
-    if (argument === undefined || extra.length > 0 || !isParameterReference(src, argument, request)) return false
+    if (argument === undefined || !isParameterReference(src, argument, request)) return false
+    // A second argument only where the guard takes one (`option`), and only one it accepts.
+    const [second, ...rest] = extra
+    if (rest.length > 0 || (second !== undefined && !(option !== undefined && option(second)))) return false
     const names = (e: ts.Expression) => {
         const id = unwrap(e)
         return ts.isIdentifier(id) && declarationOf(src, id) === decl
@@ -1896,6 +1904,25 @@ function guardIdiomAt(
         branch = branch.statements[0]!
     }
     return ts.isReturnStatement(branch) && branch.expression !== undefined && names(branch.expression)
+}
+
+/**
+ * The form guard's one option the check accepts (`refuseCrossSiteAcceptingForms(request, { siblingsOf: 'app.localhost' })`,
+ * @sssb/kit/server-lib/cross-site): an object literal with that property alone, its value a string literal or a template
+ * with no substitution (through parentheses or a type assertion, which change no value) that is a parent domain the
+ * guard accepts (`parentDomainProblem`, the guard's own check on the same text). Not a name, a template with
+ * substitutions, a spread or a value from the request: the parent is the route's own, read here.
+ */
+function isSiblingsOption(e: ts.Expression): boolean {
+    const options = unwrap(e)
+    if (!ts.isObjectLiteralExpression(options) || options.properties.length !== 1) return false
+    const [property] = options.properties
+    if (property === undefined || !ts.isPropertyAssignment(property)) return false
+    const key = property.name
+    if (!(ts.isIdentifier(key) || ts.isStringLiteral(key)) || key.text !== 'siblingsOf') return false
+    const value = unwrap(property.initializer)
+    if (!ts.isStringLiteral(value) && !ts.isNoSubstitutionTemplateLiteral(value)) return false
+    return parentDomainProblem(value.text) === null
 }
 
 /**

@@ -442,6 +442,18 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   accepts that guard only right after the 404, so it never reaches a real build; put the route under
   `src/app/api/simulator/`, where the 404 also exempts it from `authorize(...)`. A simulated build can be hosted, which
   is why the cross-site rule stays.
+- An app that serves many hosts under one parent domain, where a page on one posts a form to another, passes that
+  parent to the same guard: `refuseCrossSiteAcceptingForms(request, { siblingsOf: 'app.localhost' })`, the parent
+  written as a string literal there, which the check reads. A same-site post then passes only as a form navigation
+  (`Sec-Fetch-Mode: navigate`) to a route addressed on a host exactly one label under the parent, whose `Origin` is
+  `null` or such a host on the app's own scheme and port, and whose `Referer`, if any, is too. Every other same-site
+  post, and every cross-site one, is still a 403. The parent has at least two labels: browsers treat a single label,
+  `localhost` included, as a public suffix, so `list.localhost` to `page1.localhost` is cross-site and never passes;
+  serve dev and e2e hosts as `<name>.app.localhost` instead. A top-level domain, a wildcard or an IP address throws,
+  and the check refuses it. A post with `Origin: null` names no host, port or depth, so any page of the parent's site
+  can send one: under `app.localhost`, a page another program on the machine serves under it, on any port; under a
+  subdomain of a domain other products share, any of their pages. Choose a parent that is the whole site,
+  `<app>.localhost` or a registrable domain only the app serves.
 - In a linked git worktree the app's ports are derived per checkout, so parallel sessions never adopt each other's dev
   server; `pnpm exec sssb port`, run from the app, prints its port. An app declares its port slot in its package.json,
   `"sssb": { "port": { "name": "ledger", "default": 3800 } }`, and reads its override from `LEDGER_PORT`; its scripts and
