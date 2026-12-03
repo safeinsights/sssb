@@ -53,14 +53,14 @@ export function refuseCrossSite(request: Request): Response | null {
  * `MUTATION_GUARD`). A simulated build can be hosted, so the cross-site rule stays.
  *
  * SIBLING HOSTS (`options.siblingsOf`). An app that serves many hosts under one parent domain, where a page on one
- * posts a form to another (`list.pages.localhost` to `page1.pages.localhost`), declares that parent, and a SAME-SITE
+ * posts a form to another (`list.app.localhost` to `page1.app.localhost`), declares that parent, and a SAME-SITE
  * post is let through when it is a sibling's form navigation, and only then:
  *
  * - `Sec-Fetch-Mode` is `navigate` (a form submitted as a page load, never a `fetch`);
  * - the route itself was addressed on a host exactly one label under the parent (`addressedHost`: the `Host` the
  *   browser sent, or behind `SssbApp` the forwarded host; never `PUBLIC_ORIGIN`), so a build served on another domain
  *   takes no sibling's post whatever its literal says;
- * - `Origin` is `null`, or a host exactly one label under the parent (`http://list.pages.localhost:3100`) on the app's
+ * - `Origin` is `null`, or a host exactly one label under the parent (`http://list.app.localhost:3100`) on the app's
  *   own scheme and port (`publicOrigin`'s);
  * - a `Referer`, if there is one, is likewise one label under the parent, on the app's own scheme and port.
  *
@@ -74,9 +74,9 @@ export function refuseCrossSite(request: Request): Response | null {
  * depth, so for such a post the guard knows only that the browser called it same-site. The port and depth checks bind
  * only a page that names itself. Same-site is every host, at any depth and on any port, of the parent's site:
  *
- * - under `<app>.localhost` (`localhost` being a public suffix, `pages.localhost` is itself a site), a page served by
- *   any other program on the same machine on a host under `pages.localhost`, on any port, can post here;
- * - under a subdomain of a registrable domain other products share (`pages.example.org` beside `other.example.org`),
+ * - under `<app>.localhost` (`localhost` being a public suffix, `app.localhost` is itself a site), a page served by
+ *   any other program on the same machine on a host under `app.localhost`, on any port, can post here;
+ * - under a subdomain of a registrable domain other products share (`sites.example.org` beside `other.example.org`),
  *   any of their pages can, which is the shape of the sibling-subdomain advisory 0.11.0 fixed. Choose a parent that is
  *   the whole site: `<app>.localhost`, or a registrable domain only the app serves.
  */
@@ -93,7 +93,7 @@ export function refuseCrossSiteAcceptingForms(request: Request, options?: Accept
 export interface AcceptingFormsOptions {
     /**
      * The parent domain whose hosts, exactly one label under it, may post a same-site form navigation to the route:
-     * `'pages.localhost'` for `<name>.pages.localhost`. At least two labels. A literal (the conformance suite's
+     * `'app.localhost'` for `<name>.app.localhost`. At least two labels. A literal (the conformance suite's
      * `authz-mutations` check reads it), never a value from the request.
      */
     siblingsOf: string
@@ -169,7 +169,7 @@ function isSiblingNavigation(request: Request, parent: string): boolean {
 /**
  * Whether the route was reached on a host exactly one label under `parent` (`addressedHost`: the `Host` the browser
  * addressed, or behind `SssbApp` the forwarded host its function wrote; never `PUBLIC_ORIGIN`). A route written for
- * `pages.localhost` that is served on another domain (a hosted build) then takes no sibling's post.
+ * `app.localhost` that is served on another domain (a hosted build) then takes no sibling's post.
  */
 function servedAsSibling(request: Request, parent: string): boolean {
     const host = addressedHost(request)
