@@ -109,8 +109,15 @@ describe('the factors', () => {
         expect(field(container).value).toBe('')
         expect(choices(container)).toEqual(['authenticator'])
         await enter(container, ' ab cd ')
-        // A backup code's own characters are the provider's to judge; only the ends are trimmed.
-        expect(onVerify.mock.calls).toEqual([['backup', 'ab cd']])
+        // A backup code is normalised as the security screen's proof step does: no spaces, no hyphens, lower case.
+        expect(onVerify.mock.calls).toEqual([['backup', 'abcd']])
+    })
+
+    it('sends a backup code typed as the backup-codes panel shows it bare, as the panel issued it', async () => {
+        const container = await render([AUTHENTICATOR, BACKUP])
+        await click(button(container, 'choose-backup'))
+        await enter(container, 'ABCDE-FGHJK')
+        expect(onVerify.mock.calls).toEqual([['backup', 'abcdefghjk']])
     })
 })
 

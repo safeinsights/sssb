@@ -10599,6 +10599,385 @@ sign-in) could not tell whether the address was confirmed: `AuthUser` carried `e
   provider's value on, unverified included, to `getCurrentUser` and `getMember`, and a single tenancy over the
   provider's organizations to `getCurrentUser`.
 
+## Second factors: the client port, a pure-TS TOTP and AuthUser's state (2026-12-02, `feat/second-factor-core`)
+
+The first slice of second-factor enrolment on `int-second-factor` (carved out of safeinsights/sssb#102): the shapes the
+later slices build on. Three decisions, each with what was rejected.
+
+- **Enrolment is a browser-side client port, and the server gets state only.** `SecondFactorClient`
+  (`@sssb/kit/ports/second-factor`, types only) has `read`, `startAuthenticator`, `confirmAuthenticator(code)`,
+  `removeAuthenticator` and `regenerateBackupCodes`, each answering with an outcome that is `done`, `confirm` (needs a
+  password and/or a code, with the call carried on in `confirm(proof)` and a `cancel()`) or `refused`. It names no
+  account: every implementation acts on the signed-in person, so there is no argument through which one person's
+  factor could be reached for another's. The names are SSSB's (authenticator, backup codes, confirm), not a vendor's.
+  `AuthPort`, the request-scoped port, gains nothing but the state it reads back. Rejected: enrolment methods on
+  `AuthPort`, because the identity provider has no server-side call that creates or checks a TOTP, so its real adapter
+  would throw on half the port; and `AuthPort` methods for the fake with a separate client for real mode, which gives
+  one capability two shapes. Three implementations follow in later slices (real over the provider's client, simulated
+  over the Simulator's routes, and the static demo's in memory); a future provider is a fourth and changes nothing else.
+- **TOTP is pure TypeScript, not Web Crypto.** `core/totp.ts` (RFC 6238 over RFC 4226, 30-second steps, 6 digits,
+  HMAC-SHA1, base32 per RFC 4648, the `otpauth://` URI, and `verifyTotp` with a window of one step either side and an
+  `afterStep` that refuses a code at or before the last step accepted, RFC 6238 §5.2) sits on `core/sha1.ts`, an
+  internal SHA-1 and HMAC-SHA1 with no `exports` entry. This departs from the issue's wording on purpose and follows
+  `core/webhook-hmac.ts`: the same module has to run in the fake adapter on the server and in the `file://` static demo,
+  where Web Crypto is async and not a reliable secure context. Randomness stays the caller's (`generateTotpSecret` takes
+  the source), so the secret and the backup codes come from `crypto.getRandomValues` where there is one. When one code
+  matches two steps in the window (about three chances in a million at the default window) the later step counts, so the other cannot replay it. The
+  RFC 4226 Appendix D and RFC 6238 Appendix B vectors pin it, and `sha1.ts` is cross-checked against `node:crypto`.
+  `totpCode` is exported from `@sssb/kit/testing/e2e` (with `sha1.ts` and `totp.ts` on its build's allowed set, both
+  seam-free), so a Playwright spec reads the secret off the setup screen and computes the code. Rejected: `otplib` and
+  similar, which are server-only or need Node's `Buffer`; and SHA-256 or SHA-512, which not every authenticator app
+  accepts.
+- **`AuthUser.secondFactor` is optional, fail-closed, and backup codes never count.** `{ factors: readonly
+('authenticator' | 'phone')[]; backupCodes: boolean }`, built in one place, `secondFactorState` in
+  `core/second-factor.ts`, which lists factors in a fixed order and makes `backupCodes` false whenever there are none.
+  `hasSecondFactor(user)` is `factors.length > 0` and reads an absent field as no factor. The real adapter reads the
+  Clerk user it already fetches (`totpEnabled`, a phone number with `reservedForSecondFactor`, `backupCodeEnabled`,
+  each only when exactly `true`), so the state is truthful even though enrolling a phone is out of scope; the fake reads
+  `second-factor.json` in its data directory; a single tenancy keeps the adapter's, and a fixed org source passes the
+  identity source's through `ProviderIdentity.secondFactor`. Optional, as `MemberStanding.emailVerified` is, so a test
+  double or an app-supplied auth adapter written before it still type-checks, and the same rule: absent means no.
+  Rejected: a required field, a breaking seam change for no gain in safety (a stand-in that says nothing already reads
+  as no factor, the fail-closed side); and a stored `enabled` boolean beside `factors`, which could disagree with it.
+- **Smaller calls.** Backup codes are ten codes of ten characters from an alphabet without `0`, `o`, `1`, `i` and `l`,
+  drawn by rejection sampling (a byte of 248 or more is thrown away, so no character is likelier) and redrawn when a
+  code repeats; a source that only repeats itself throws rather than loop. `hasSecondFactor` needs a `factors` array holding a
+  factor it knows, and `secondFactorState` takes only a literal `true`, so a malformed state reads as none. `AuthUser` does not say that THIS session passed a second step: it says what
+  the provider holds. The fake store's writers arrive with the Simulator's routes in the next slice; this one reads.
+
+## Second factors in the simulated world: the store's writers, its routes and client, and the sign-in step (2026-12-02, `feat/second-factor-fake`)
+
+The second slice of second-factor enrolment on `int-second-factor`: the fake side of the plan's decisions 4, 5, 7 and 8,
+and the calls this slice made itself, each with what was rejected.
+
+- **Every proof goes through one function, and the replay floor cannot be left out.** The fake store
+  (`adapters/fake/second-factor-store.ts`) accepts a code from an enrolled person only in `checkProof` (its private
+  `proofStep`), which sign-in, removal and renewal all call. An authenticator code is checked by `verifyAfterStep`, a
+  wrapper over `verifyTotp` whose `afterStep` is a required number (the stored `lastStep`, or `-1`), so no caller can
+  forget it; the accepted step is stored. A code is a backup code when it says so (`kind: 'backup'`) or is not six
+  digits; it is normalised, matched and removed. Rejected: calling `verifyTotp` at each call site, where an omitted
+  `afterStep` silently allows a replay.
+- **Removing and renewing always ask for a code first (decision 5).** The shared port patch makes their first answer a
+  `SecondFactorChallenge`, never `done`; the Simulator's `remove` and `backup-codes` answer `{ status: 'confirm', needs:
+['code'] }` without a proof (or a refusal when the change cannot start: no authenticator, or locked out), and act with
+  `{ proof }`. Removal deletes the secret, any pending one, the replay floor and every backup-code hash, so a code
+  issued before a removal never works after a new setup (decision 4's invariant). Rejected: asking for no proof on a
+  fresh session, which would let anyone at an unlocked screen remove the factor.
+- **Backup codes are kept as salted SHA-256 hashes.** A per-person random salt beside the hashes,
+  `sha256(salt + ':' + code)`, compared with `timingSafeEqual` over every hash without stopping at a match; the codes are
+  returned once and never stored or logged. Rejected: a slow hash (scrypt or argon2), which buys nothing for a code of
+  about 49 bits held in a developer's data directory and slows every test; and unsalted hashes, which make the same code
+  the same hash for two people.
+- **Five wrong codes in a row lock a person out for five minutes.** `failedAttempts` and `lockedUntil` per person,
+  counted by `checkProof` and `confirmAuthenticator` alike; a locked-out try is refused `too-many-attempts` without its
+  code being looked at or counted, a right code clears the count, and reaching the limit starts the count again for
+  after the lockout. Constants `MAX_FAILED_ATTEMPTS` and `LOCKOUT_MS`, tested with an injected clock. Rejected: a
+  lockout that grows with each round (more to explain for a simulated world); and none, which lets a six-digit code be
+  guessed in about a million tries.
+- **The wall clock, not the world clock.** Codes and lockouts use `Date.now()`: the codes are an authenticator app's,
+  and the app on a phone (or a Playwright spec's `totpCode`) does not follow the Simulator's clock. Rejected:
+  `worldNow()`, under which advancing the world clock would make every phone's code wrong.
+- **One change at a time per process.** Every writer is one read-check-write inside `serialised`, a promise queue kept
+  on `globalThis` (so the app's dev sign-in route and the Simulator's catch-all, and every hot reload, share one), then
+  `writeJsonAtomic`; two requests cannot both consume one code (tested with four at once, under the lockout's limit). A simulated world is one dev
+  server; two processes on one data directory are not guarded. Rejected: a lock file, for a case no simulated world has.
+- **A broken store keeps people out, never lets them in.** Whether sign-in asks for a code is decided by
+  `signInChallengeFor`, wider than `secondFactorStateFor` on purpose: an entry holding a `secret` of any value, or one
+  that is not an object, is asked, and `checkProof` takes no code against a secret it cannot read, a replay floor that
+  is not an integer, or hashes and a salt of the wrong shape; a count or a lockout that is not a number reads as locked.
+  `AuthUser.secondFactor` keeps slice 1's narrower reading, so such a person shows no factor but cannot pass the step:
+  the safe direction to disagree in. Rejected: reading a broken entry as no factor, which would sign its person in.
+- **The self-only routes read no person (decision 7).** `server-lib/simulated-second-factor.ts`, registered in the
+  catch-all's `ROUTES` under `second-factor/{state,start,confirm,remove,backup-codes}`, acts on `auth.requireUser()`'s
+  id; only `code`, `proof.code` and `proof.kind` are read. A test per route sends a body naming another person
+  (`personId`, `userId`, `email`) and checks the other person's record is untouched, and each route is 404 when not
+  simulated. A refusal is answered with a 4xx as well (422 a wrong code, 429 locked out, 409 anything else) so a log
+  shows it; the client reads the body. Rejected: an `authorize(...)` call on the `User` subject, which is self-only
+  (`packages/kit/src/core/abilities.ts`, and `abilities-none.test.ts` lets the role `none` update its own): asked
+  whether the caller may update their own, it can only answer yes, so it would check nothing the structure does not.
+- **The simulated client** (`@sssb/kit/adapters/fake/second-factor-client`, its one new `exports` entry) uses `fetch`
+  alone, sends `content-type: application/json` on every POST, and reads an answer it does not recognise, a network
+  failure or a 5xx as `refused` `failed`. A removal or renewal that the server answers `done` before any proof was asked
+  is reported as `failed`, so the client keeps `SecondFactorChallenge`'s promise even against a wrong server.
+- **The sign-in twin decides from the store (decision 8).** `devSignIn(personId, proof?)` answers `complete`,
+  `needs-second-factor` with the factors (the authenticator, and `backup` while codes remain), or `refused`, and writes
+  a session only on `complete`. A proof for a person with no factor is not looked at.
+- **The bypass is a kit-internal function, not an argument.** The Simulator's "become this person" and a demo preset's
+  viewpoint call `signInAsWorldControl` (`adapters/fake/world-sign-in.ts`), which has no `exports` entry, so an app
+  route reaches it only by replaying a demo preset (`applyDemoPreset`), which signs in that preset's viewpoint alone; the session writing both sign-ins share moved to `adapters/fake/session.ts`, internal too.
+  Rejected: a `skipSecondFactor` flag on the exported `devSignIn`, which any app route could pass.
+- **A route written before the second step refuses by writing no session.** An app whose dev sign-in route still calls
+  `devSignIn(personId)` and answers 200 whatever comes back leaves an enrolled person unsigned: the old picker
+  navigates, and the person arrives still signed out. The new route answers a non-2xx for anything but `complete`, so
+  an old picker against it shows a refusal. Rejected: throwing from `devSignIn` when no proof is given, which makes the
+  old route answer 403 but leaves the new route no way to learn the factors without a second function or a sentinel
+  argument; the outcome (no session) is the same.
+- **The scaffold change is Action `optional`.** Nothing changes for an app until one of its simulated people sets up a
+  second factor, which needs the security screen a later scaffold adds; until the route and glue are applied, such a
+  person cannot sign in through the picker, never signs in without a code. Rejected: `required`, which would tell
+  every adopter their app breaks on upgrade when it does not.
+- **The picker shows the existing `SecondFactorStep`.** `onPick` may resolve `{ secondFactor }`, and `onVerify` answers
+  `true`, `false` or `'too-many-attempts'`; a lockout returns to the list with one new line of copy,
+  `auth.pickerTooManyAttempts`, because the step's generic error ("check the code") would send a locked-out developer
+  to retry for five minutes. `pickerChallenge(body)`, exported beside it, reads the route's challenge, so neither app's
+  glue repeats the parsing. Rejected: a second copy of the step for the picker.
+- **The People tab shows the code the fake takes now.** `currentAuthenticatorCode` gives the current step's code, or the
+  next step's once the current one is spent (the window takes one step ahead), or nothing. Its route,
+  `second-factor/code?person=`, takes a person from the query: the world's own control, as "become this person" already
+  signs the operator in as anyone with no code. `PeopleApp` takes the code from an `authenticatorCode` callback its host
+  supplies, so the static demo can supply its own later. Rejected: putting the code in the `summary` poll, which would
+  send every enrolled person's code to every Simulator poll whether or not the People tab is open.
+- **A code that cannot be one is a wrong code.** The Simulator's routes give the store an empty code for an empty one or
+  one past 64 characters, so it is refused `invalid-code` after the store's own checks (no factor, locked out) and
+  counts towards the lockout like any wrong code; a body whose code is not a string is a 400. Rejected: a 400 for both,
+  which the client reads as `failed`, not "wrong code"; and a 422 at the route before the store, which told a
+  locked-out person to try again.
+- **One pick at a time.** While a pick's sign-in is in flight the picker's other people are disabled, and a late answer
+  to an earlier pick is dropped: the glue's sign-in may still land, so a second pick could sign in one person while the
+  step asks for another's code.
+- **Accepted, from review.** The lockout does not grow (five guesses every five minutes, about 0.4% a day against one
+  person's codes); anyone at the picker can keep a person locked out, since the counter is the person's and a simulated
+  world has no first factor; and a session written before a person set up a factor outlives it (sessions are stateless
+  and last seven days). Each is a simulated world's, whose operator can already sign in as anyone, so none is worth
+  its machinery here; the real identity provider enforces its own. A world reset racing a store write is
+  safeinsights/sssb#415.
+
+## The security screen: vendor-free, over a client prop (2026-12-02, `feat/second-factor-screen`)
+
+The third slice of second-factor enrolment on `int-second-factor` (decision 6 of the approved plan): the screen a person
+uses to set up, remove and renew their second factor. It is presentation only. It builds no adapter and wires no app:
+`SecurityScreen({ client, initial, onChanged? })` takes a `SecondFactorClient` (`@sssb/kit/ports/second-factor`), and the
+real, simulated and static-demo clients, and the pages that mount it, are other slices'.
+
+- **The shape.** `SecurityScreen` (`@sssb/kit/components/auth/security-screen`, the one new `exports` entry) is the
+  overview (authenticator app, text message, backup codes) and moves between it and four views: setup, confirm, remove
+  and backup codes. Its parts are internal modules beside it: `AuthenticatorSetup` (a QR code of the key's URI, the secret
+  in groups of four with a copy button, a six-digit field that takes focus), `BackupCodesPanel`, `ConfirmIdentityStep`,
+  and a `CopyButton`. A person is never asked for proof by the screen's own rule: it shows `ConfirmIdentityStep` for
+  exactly what a `confirm` outcome's `needs` names (a password, a code with a switch between the app and a backup code)
+  and calls `confirm(proof)` with what was typed, and the next outcome is handled the same way, so a client that asks
+  twice is asked twice. Rejected: a screen that decides when proof is due (it would copy a provider's rules, and a
+  client that wants none would still get a prompt); and a modal instead of a view (focus and the back button are simpler
+  with one view at a time).
+- **A refused proof stays on the step.** `invalid-code`, `too-many-attempts` and `failed` from `confirm(proof)` show
+  their message on the same step, the fields are emptied, and the person tries again or cancels. This calls the same
+  `confirm` again after a refusal, which the port's text does not forbid but does not promise either; a client whose
+  `confirm` is single-use answers the second call with `failed`, which the screen shows. Rejected: dropping back to the
+  overview on any refusal, which makes a mistyped code cost the whole flow, and is not how the sign-in step behaves.
+- **No proof, no change, nothing answered for the person.** The screen calls the client only for what a person pressed;
+  it never calls `confirm` unprompted, never twice at once (a ref holds the call, since React's state lags a double
+  click), and cancels a challenge it leaves (Cancel, and unmounting). Cancel is held while a proof is being tried, so an
+  answer, which may carry backup codes, never arrives for a flow the person has left. A rejection from the client is a
+  `failed`, never an unhandled error. Removing asks twice by design: a question that names what goes (the app, and every
+  backup code when it is the last second factor; only the app when a text message stays) and then the client's own
+  challenge.
+- **Backup codes live in one piece of state.** They are held in the screen's state while the panel shows them, formatted
+  with `formatBackupCode` in monospace with a "copy all" button and a plain statement that they are shown once and each
+  works once; Done stays disabled until the person ticks "I have saved them", and on Done the state holds nothing of them.
+  They go into no URL, log, storage or attribute, and the stories' codes are made up. Rejected: offering to show them
+  again, which the client could not honour (the provider shows them once) and which would mean keeping them.
+- **`onChanged` waits for the codes.** After a change the screen reads the client again at once, so the overview behind is
+  right, but `onChanged` is called when a removal is complete and, for new backup codes, when the person presses Done,
+  never while the codes are on screen. A caller that answers by refreshing its page would otherwise remount the screen
+  and take codes away that were never seen. Rejected: calling it the moment the change is done (the brief's plain
+  reading), for that reason; the cost is that closing the tab before Done leaves the caller unnotified.
+- **QR library.** `qrcode.react` 4.x (ISC) is a `dependencies` entry of `@sssb/kit`, drawn as an SVG, so there is no
+  canvas and no image to fetch. The drawing is `aria-hidden` under a `role="img"` that the catalog names. Rejected:
+  generating the matrix ourselves (a Reed-Solomon encoder is the wrong thing to own for one screen).
+- **The product word stays "backup code"**, the one the sign-in step already shows (`codeLabelBackup`), and the port's
+  `'backup'` kind. Rejected: "recovery code", which would be two names for one thing on adjacent screens.
+- **Entries into it.** `UserMenu` takes an optional `onSecurity`, a "Security" item between Profile and Sign out, absent
+  when not given, as `onProfile` is. `ProfileScreen`'s Security card is a status line and a Manage button, rendered only
+  when `onSecurity` is given; the "arrives in a later slice" placeholder and `profile.securitySoon` are gone. Rejected:
+  filling the card with the screen itself, as the plan decided: the starter has no profile page, and a page of its own
+  gives a later gate somewhere to send a person.
+- **Smaller calls.** A phone factor is shown as set up and managed elsewhere, with no action; "Set up" is offered
+  whenever there is no authenticator app, and "New backup codes" only with one (a person with a text message and no app
+  has no codes this screen can renew). A state that cannot be read after a change says so with a way to try again,
+  instead of leaving a stale overview. The proof's fields are emptied after every submission, so a wrong one is retyped
+  and a right one is not kept. After a view change, focus goes to the new view's heading (the setup and proof steps focus
+  their first field), so a screen reader hears it.
+- **Challenges the screen cannot keep (found in review).** A challenge that arrives after the person has left, or that
+  follows a proof answered after they left, is cancelled, never left open; a `cancel()` that throws does not strand the
+  step; and a challenge whose `needs` is empty or names anything but `password` and `code` is refused as `failed` and
+  cancelled, since a form that cannot collect what is asked is a Confirm button that proves nothing. Rejected: asking for
+  only the needs it knows, which loops on a client that refuses every attempt.
+- **The overview shows the known result at once.** After a setup or a removal the screen applies the result it knows
+  (an app on or off, backup codes with the last factor) and then reads the client; reads are numbered and only the
+  newest is shown, so a slow older read cannot put the old state back. Rejected: holding the buttons until the read
+  lands, which leaves a person with a failed read looking at a frozen screen.
+- **A backup code is normalised on entry** (`normalizeBackupCode`: lower case, no spaces or hyphens), as it is shown
+  formatted: what a person pastes from the printed `xxxxx-xxxxx` is what the client is given.
+- **The showcase's static-demo budget is raised, 860000 → 890000, for the picker's second step.** The static demo's
+  shell renders `PeoplePicker`, which now imports `SecondFactorStep`: measured on this branch's head, the demo
+  (`apps/showcase/dist-demo/index.html`) is 862918 bytes, 858701 with the picker as it was on `int-second-factor`
+  (+4217 for the step) and 862348 with the People tab as it was (+570 for the readout). The step is the feature the
+  static demo's own sign-in takes up in a later slice (decision 8), so it is not trimmed; the new number keeps the
+  budget's rule, about 3% over what it measures (27082 bytes, 3.1%). Rejected: loading the step with `import()`,
+  which the single-file `file://` build inlines anyway; and a render prop for the step, a second way to show it for
+  the sake of a budget.
+
+## The real security screen: a fresh second-factor check, and Clerk's reverification on SSSB's step (2026-12-02, `feat/second-factor-clerk`)
+
+Slice 4 of second-factor enrolment: `RealSecurityScreen` (`packages/kit/src/adapters/real/security-form.tsx`), the
+`SecondFactorClient` over Clerk's client. Three review rounds (two Opus, one Fable, plus a Fable reviewer on the
+security questions) shaped what follows. Each decision with what was rejected.
+
+- **Removal and replacement begin with a check this adapter starts, at `second_factor`, answered with a code only.**
+  The port requires them to begin with `confirm`, and Clerk's `useReverification` asks only when Clerk's server wants a
+  fresh check, which a recent sign-in does not. So the adapter calls `session.startVerification({ level:
+'second_factor' })` itself, asks for a code from the app or a backup code, attempts it
+  (`attemptSecondFactorVerification`, `totp` or `backup_code` by the proof's `kind`), and only then calls `disableTOTP` or
+  `createBackupCode`. The person doing either has an authenticator (the screen offers both only then). A verification
+  that is not waiting for a code, at the start or after a restart, is refused. Rejected: `first_factor`, where a stolen
+  password alone would remove the second factor it guards; `multi_factor`, which also asks for a password that an
+  account signed up through a social provider does not have; and relying on Clerk's reverification alone, which a fresh
+  session skips.
+- **Clerk's reverification is answered on SSSB's step.** `useReverification` is always given `onNeedsReverification`,
+  which keeps Clerk's modal shut (`@clerk/shared` 4.50.0 opens it only when that option is absent). The proof is tried on a
+  verification the adapter starts at the level Clerk asks for, and what is asked follows that verification
+  (`first_factor` a password, `second_factor` a code, `multi_factor` both); then Clerk's `complete()` retries the call
+  once, and cancelling calls Clerk's `cancel()`. A level-less request, which is what `@clerk/shared` 4.50.0 delivers for
+  every call that throws `session_reverification_required`, is checked at `second_factor`, the default its type for
+  Clerk's own verification UI documents; whether Clerk answers that with a password for a person who has no second
+  factor yet is for the cutover row. A level it names and this adapter does not know, or a check Clerk offers only
+  another way (an emailed code, a passkey), is cancelled and refused `failed`. Rejected: Clerk's own modal, which
+  ADR-0003 rules out (one auth UI); refusing a level-less request, which (the first round's code did this) would have
+  refused every real reverification; and answering with an emailed code, which the step does not collect.
+- **Every `confirm` takes repeated calls, and a proof is spent once a change fails.** The screen calls the same
+  continuation again after a refusal. A wrong proof (`form_code_incorrect`, `form_password_incorrect`,
+  `form_param_format_invalid`) is tried again on the same verification; another refusal starts a new one on the next
+  call. When the change itself then fails, or throws, the check is not left passed: the next call needs a fresh proof.
+  A cancel, shared with the step a password hands on to, stops a change whose proof was still being tried. A call Clerk
+  retried and refused runs again from the start after a fresh proof, and its refusal is never reported as a wrong proof;
+  a set-up code is not run again (it has likely expired), so that step answers `failed` without checking anything, or,
+  when the set-up got as far as owing codes, replaces them after a fresh proof. Rejected: a single-use continuation,
+  which would answer the person's second try with `failed`; and a passed check that stays passed, which an earlier
+  round showed lets whatever is typed next remove the app.
+- **Each check is bound to the person.** A check records the signed-in user's id when it begins and refuses a try made
+  once the signed-in user or the session's user is someone else (another session became active in the browser).
+- **Kept codes are replaced at enrolment, and retired at the last removal.** Whether the person holds codes is read from
+  the user reloaded before `verifyTOTP` (a failed read counts as holding them), and again after it when Clerk issued no
+  codes; when they hold a set, `createBackupCode` follows at once, through the same reverification, and its codes are
+  the ones shown. If that replacement does not finish, the codes are owed: the next confirmation replaces them after a
+  fresh check, without checking the app's code again (Clerk has taken it). When a removal leaves no second factor and
+  Clerk still holds codes that it no longer counts as one (`twoFactorEnabled` not `true`), they are replaced by a set
+  nobody sees. Rejected: trusting `verifyTOTP`'s answer alone, which carries codes only for a person who had none; and
+  replacing a kept set while Clerk still counts it as a second factor, which would leave the person a sign-in step they
+  hold no code for. Known gap: owed codes live in the screen's memory, so a person who leaves the page before the
+  replacement keeps the old set, unless the removal before already retired it or Clerk dropped it. Persisting the debt
+  would need a server-side record, which this slice does not add; the cutover row checks whether `disableTOTP` drops the
+  codes, which would close it.
+- **A call that answers without doing is a failure.** Each change is checked on what Clerk answered (a secret and a
+  URI, `verified: true`, a non-empty list of codes, a verification whose status moved, one whose status is not one of
+  the three known being dropped) and, for a removal, on the user read again (`totpEnabled === false`), with Clerk's own
+  `deleted` only when that read fails. A read that fails after new codes were made does not lose them.
+- **Errors.** The wrong proofs above are `invalid-code`; HTTP 429, `too_many_requests` and `user_locked` are
+  `too-many-attempts`; anything else is `failed`. Nothing logs a code, a password or a secret.
+- **The client is built once, after mount.** It remembers codes owed from a set-up while the screen is mounted, and its
+  calls read the newest user, session and reverification through refs; a call before mount is a failure. Rejected:
+  rebuilding it per render (the owed replacement would be forgotten between tries).
+- **Proof of the conformance entry.** `adapters/real/security-form` is in `real-auth-provider`'s `FORMS`. A scratch app
+  whose security page imports it under a layout without `RealAuthProviders` is reported (the check fails), and passes with
+  the provider layout above; with the entry taken out, the same page is not seen at all.
+
+## Wiring the security page into both apps, the static demo and e2e (2026-12-02, `feat/second-factor-wiring`)
+
+Slice 5 of second-factor enrolment on `int-second-factor` (decisions 6 to 9 of the approved plan): what connects the
+screen (slice 3), the simulated provider (slice 2) and the Clerk client (slice 4) to the apps. Each choice with what
+was rejected.
+
+- **Real mode mounts `RealSecurityScreen` from the page, with no `onChanged`.** A server page cannot hand a client
+  component a function, and a client glue may not import the vendor adapter statically, so the page loads the real screen
+  with `await import()` and renders it as it is: it reads the person's state from Clerk's client itself and needs no
+  refresh of the server's. Simulated mode renders a client glue that passes `onChanged={() => router.refresh()}`, so the
+  server's view (the profile's status line) follows. Rejected: a router refresh inside the real adapter, which would put
+  `next/navigation` into a module that is otherwise Clerk's client alone; and a client glue that loads the real screen
+  itself, which the `real-auth-provider` check and the page scan are built to see in the page.
+- **The page's fallback state is an inline literal, not `NO_SECOND_FACTOR`.** The page scan lets a page name the session
+  and few other things; an imported constant would make it a page that must authorize. `{ factors: [], backupCodes:
+false }` is the same value written where it is used. Rejected: an exemption, or a change to the scan.
+- **The demo world keeps each person's factor in `demo-static/second-factors.ts`**, a pure module with the same rules as
+  the simulated provider's store (a code is good once and only for a step after the last accepted one, 5 wrong codes
+  lock a person out for 5 minutes, single-use backup codes, a removal ends the codes, removal and renewal always ask for a
+  proof first) and a client that acts on whoever is signed in when a call is made. It is the world's own state, reset with
+  the world; presets and "become this person" stay bypasses, as the simulated world's are. Rejected: reusing the
+  simulated store (Node's `crypto` and files); and a demo that fakes the screen's answers without rules, which would
+  prove nothing the unit tests do not.
+- **`verifySignIn` refuses a person who was not asked for a code.** The module's `verifySignIn` answers `ok` for a person
+  with no authenticator, as the simulated sign-in does for one who needs no proof, so the world checks `signInChallenge`
+  first and refuses otherwise: the second step cannot be used to sign in a person the first step let through, or one who
+  never had a challenge. `world.signIn` returns the challenge instead of signing in (the shell hands the picker a promise of it, so the
+  world's own callers stay synchronous).
+- **The e2e specs take the enrolment code from the current step and the sign-in's from the next.** The plan said to use
+  `Date.now() + TOTP_PERIOD_SECONDS * 1000` for the setup, but the fake refuses a code at or before the last step it
+  took, and a second code more than one step ahead is outside its window, so setting up with the next step would leave
+  the next sign-in waiting up to 30 seconds. Setting up with the current step and signing in with the next needs no
+  wait. Backup codes carry the later proofs, so no spec types a second wrong code. A retried spec finds the person
+  already enrolled and fails again, not a pass; so the simulated apps' specs use a person no other spec signs in as through the
+  picker (the starter's `person-teammate`, the showcase's `person-guest`, whom the other specs only switch to from the
+  Simulator, which asks for no code), so a spec that fails part-way poisons only itself.
+- **The profile's Security card is on the showcase's profile only.** The starter has no profile page (decision 6), so its
+  security page is reached from the user menu. Rejected: a profile page for the starter, for one card.
+- **Budgets.** The showcase's static demo measures 915114 bytes with the screen, the QR code and the demo's second
+  factors (862918 before), so its budget moves 890000 → 942000 (26886 bytes, 2.8%, about slice 2's 3%). The starter's
+  measures 837465, 2535 under its 840000, which is no room for an app's screen; its number is again room to grow to the
+  showcase's demo size, rounded up, 920000 (`apps/starter/DEMO-SIZE.md`). Rejected: loading the screen with
+  `import()` in the demo, which the single-file `file://` build inlines anyway.
+- **Cancel reads the state again.** Cancelling a proof step went to the overview without reading, so a set-up whose code
+  was taken but whose backup-code replacement was then cancelled showed the app as off until a reload (a hand-over from
+  slice 4). The screen's numbered reads make a slow answer harmless.
+- **Filed, not done:** backup codes "owed" a replacement in real mode live only in the screen's memory
+  (safeinsights/sssb#420); requiring a second factor for everyone or a role (safeinsights/sssb#421).
+
+## Release review of second-factor enrolment: the fixes and the calls made (2026-12-02, `fix/second-factor-release-review`)
+
+A whole-branch review of `int-second-factor` against `main` (a Fable reviewer) found no HIGH, four MEDIUM and nine LOW
+findings; this entry records how each was closed where a choice was made, with what was rejected.
+
+- **A backup code is normalised at the sign-in step too** (F1). `SecondFactorStep` sends a backup code through
+  `normalizeBackupCode` (lower case, no spaces or hyphens), as the security page's proof step does, so a code typed or
+  pasted as the backup-codes panel shows it (`xxxxx-xxxxx`) reaches the provider as issued. This reverses the step's
+  earlier rule that a backup code's characters were the provider's to judge (only the ends trimmed): the panel is SSSB's
+  and shows every code in that shape, so the step that takes it back must undo it. Rejected: showing the codes bare,
+  which gives up the grouping that makes a printed code readable; and leaving it to the provider, which no real instance
+  has yet been seen to do (the cutover row now asks).
+- **`initial` is optional on `SecurityScreen` and `RealSecurityScreen`** (F2). Left out, the screen opens on no factor,
+  the reading an absent `AuthUser.secondFactor` gets everywhere. Both apps' security pages pass `user.secondFactor`
+  through and no longer write the `{ factors: [], backupCodes: false }` literal, so the page scan has nothing to judge and
+  its page allow-list is untouched. Rejected: a `NO_SECOND_FACTOR` case in the scan's allow-list (owned by another
+  integration branch, and an import the page does not need); and reading the client when the screen opens without a
+  state, which the React compiler's lint refuses as a state update from an effect and which SSSB's adapters, which always
+  set the field, never need.
+- **The release notes state the port's rules once** (F3). `second-factor-state.md` says that removal and renewal begin
+  with proof and names the three refusal reasons, as facts of the type; the other entries no longer say "a later release"
+  or describe those rules as changes. **The demo world's kit API has a `seam` entry of its own** (F10,
+  `second-factor-demo-world.md`), out of the starter's `scaffold` entry, as the changeset README asks of a change that
+  belongs to two sections.
+- **The page's adoption steps say the dev sign-in change comes first** (F4), in the changeset and in
+  `docs/adopting-reference.md`, which now points at the release notes' "Scaffold changes to apply by hand" rather than a
+  changeset file that `changeset version` deletes.
+- **The showcase's security spec cleans up after itself** (F11). Each of the showcase's six seed people is named by some other spec (the destructive project's access-gates spec picks `person-guest` itself), so no person is free for it to own; instead it remembers the app's secret, the last time step it used and the backup codes known to be unused, and an `afterEach` signs in and removes the app with them when the walk stops part-way, pressing Remove until the page answers as the walk's other buttons are pressed, so neither a retry nor the
+  destructive project's access-gates spec (which picks `person-guest` through the picker) meets a second step. Rejected:
+  a new seed person for one spec, which every picker would then list. The starter's spec is left as it is: no other starter spec picks `person-teammate`, so a walk that stops part-way costs only that spec's own retries, which fail with it; a clean-up there would ship to every generated app for that alone.
+- **The starter's demo budget stays 920000** (question 6). It follows the starter's own rule, room to grow to the
+  showcase's size, rounded up; the 3% rule is the showcase's. Its record now shows the stated invariant again: built with
+  the Mantine pruning taken out, the starter's demo is 982538 bytes and `check:demo-size` exits 1 on it. The entry moved
+  from "Changes" (an app's own entries) to SSSB's history for the starter. Rejected: the measured size plus 3%, which
+  would make the starter's gate the pacing gate its record says it is not.
+- **Accepted, not changed** (question 6): the static demo's sign-in challenge is not bound to the person it was issued
+  for, since the code is checked against the person being signed in; the People tab's code readout is reachable signed out, as
+  the Simulator's "become this person" already is; anyone at the simulated picker can keep a person locked out.
+  **Filed or noted:** sessions from before a set-up outlive it in real mode (safeinsights/sssb#424); a snapshot restore rewinds the
+  fake's second-factor store (a comment on safeinsights/sssb#415); the security page answers a re-check with a password
+  or a code only (a comment on safeinsights/sssb#195).
+- **Two corrections to earlier entries, which stay as written.** The bullet "The showcase's static-demo budget is
+  raised, 860000 → 890000, for the picker's second step", printed at the end of "The security screen: vendor-free, over a
+  client prop", is slice 2's (`feat/second-factor-fake`): it was appended after slice 3's entry had been merged in. And
+  the wiring entry's claim that the showcase's `person-guest` is one "the other specs only switch to from the Simulator"
+  is not so: `apps/showcase/tests/e2e/destructive/access-gates.spec.ts` signs in as that person through the picker, which
+  is why the security spec now cleans up (above).
+
 ## Merging main (v0.13.0) into `int-data-requests` (2026-12-02, `chore/data-requests-merge-main-0.13`)
 
 - **The personal-data work runs after main's wake, and keeps its windows from the request's start.** Main's tick
@@ -10836,3 +11215,48 @@ parent-domain rule over a list of exact origins: same-site only, cross-site stil
   check accepting anything, eleven option shapes pass that must fail; without the domain validation, a public suffix,
   a wildcard and an IP pass. The option outside the simulated-only position, and on the strict `refuseCrossSite`,
   fail. The fixture's `simulator/sibling-gate/route.ts` is the reference route.
+
+## Merging v0.15.0 into the second-factor work (2026-12-02, `chore/second-factor-merge-main-0.15`)
+
+`main` at v0.15.0 (0.14.0's person-caller rules and route-scan changes, and 0.15.0's personal data, safeinsights/sssb#101)
+merged into `int-second-factor` with a merge commit. Fourteen files conflicted; each side's behaviour is kept in all of
+them. The calls the resolution made, with what was rejected:
+
+- **Both links, everywhere a person reaches their account.** The starter's header menu passes both `onProfile` and
+  `onSecurity`, and the protected layout passes `RealUserMenu` both `profileHref` and `securityHref`. The starter's own
+  profile page (0.15.0's, one "Your data" card) gains no Security card: the menu reaches the page, and the kit's
+  `ProfileScreen`, which has that card, is the showcase's. Rejected: a Security card on the starter's profile, a scaffold
+  change neither line asked for.
+- **An erasure that deletes the account forgets its second factor.** The fake's `deleteAccount` (0.15.0) did not touch
+  the second-factor store (this line), so an erased person's TOTP secret, backup-code hashes and lockout stayed in
+  `auth/second-factor.json`. It now calls the store's `forgetSecondFactor`, in the store's one queue, so no confirmed factor or backup code is written back (a request that resolved the person before the erasure may still leave a pending secret or an attempt count that nothing can reach). It runs after the tombstone, which stops a sign-in in between; if it throws (only on a store file that is not a map, which already breaks every sign-in in that world), a retried erasure finds the account absent and does not forget the factor: accepted, and said here. An erasure that keeps the account (`keep`, the default) leaves its factor, as the
+  provider keeps the account and its factors: the person still signs in. The static demo's erasure, which always
+  removes the person, forgets theirs through the second-factor twin's `forget`. Real mode needs nothing: deleting the
+  Clerk user takes its factors with it. Rejected: dropping the factor on a kept account too, which would sign out of
+  their second step a person the erasure left able to sign in.
+- **The static-demo budgets, measured after the merge.** Each line had raised both from the same base on its own
+  (the showcase's to 935000 for personal data and to 942000 for second factors; the starter's to 910000 and 920000).
+  Together they measure 973006 bytes (showcase) and 894972 (starter). The showcase's goes to 1002000, its 3% rule
+  (28994 bytes, 2.8% of the number, as `check:demo-size` reports it); the starter's to 980000, its own rule of room to grow to the showcase's size rounded up, and
+  `apps/starter/DEMO-SIZE.md` records that the unpruned starter (1039199) still fails it. Rejected: the larger of the two
+  old numbers, which the merged demo exceeds.
+- **A snapshot restore keeps the fake provider's second factors** (`second-factor.json` joins `erasure.json` and `invites.json` in `RESTORE_KEPT_AUTH_FILES`). Without it, a restore would put back a factor a deleted account's erasure had dropped, while the kept overlay still says the account is gone, and would rewind the step a code was last taken at. A deployment's identity provider is not in a database's backup (safeinsights/sssb#398), and an enrolment or a removal is the provider's. Rejected: dropping, after a restore, the entries of the ids the overlay deletes, which still rewinds the replay floor and every other person's enrolments; the cost taken is that a snapshot no longer records who has a factor. An erased person's display name (`profile-overrides.json`), which a restore also puts back, is the same class, and is 0.15.0's, left as it is.
+- **Counts.** 167 published subpaths (149 at the merge base, + this line's 6, + 0.14.0's 1 and 0.15.0's 11) and 132 internal modules, recounted from the exports map and
+  `public-surface.test.ts`.
+- **Records kept in date order.** ADR-0003's two addenda (2026-12-01, the port's account methods; 2026-12-02, enrolment)
+  and the cutover rows (0.15.0's three new rows, this line's `auth-dev` clause) are both kept; the decision log is
+  additions only against both parents.
+
+## Second factors and snapshots: three follow-ups to the merge (2026-12-02, `fix/second-factor-snapshot-notes`)
+
+The Fable reviewer's notes on the v0.15.0 merge, closed here:
+
+- **An erasure stopped after its tombstone finishes on the next run, the factor included.** The merge's entry accepted that a run which stopped between the fake's tombstone and `forgetSecondFactor` left the entry for good, since a retry finds the account absent; the same was true of the rest of what the deletion removes (an invitee's record, the profile edits, the Simulator's state of the person). The port's `fakeAuth.deleteAccount` now runs that whole idempotent tail (`forgetDeletedAccount`) whenever the answer is `absent` and the erasure overlay lists the id as deleted; an id that is absent for any other reason (another tenant's, or none) is left alone. A store file that is not a map now makes every retry throw until it is mended, where a retry used to answer `absent` and move on: that fails closed, as the first attempt did, and supersedes the merge entry's "accepted". The tombstone
+  still comes first, so no sign-in falls between. Rejected: forgetting the factor before the tombstone, which opens that
+  window.
+- **What a restore means is said where snapshots are described** (`docs/development-approach.md`): the fake provider's
+  state, second factors included, is not in a snapshot, so a restore leaves enrolments, spent codes and lockouts as they
+  are and only a world reset clears them. The erasure changeset says it as a fact rather than a change, since no
+  release saved them.
+- **Filed, not fixed here:** a restore puts an erased person's provider data (their name, and an invitee's record) back
+  on disk, from 0.15.0 (safeinsights/sssb#427).

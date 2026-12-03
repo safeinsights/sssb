@@ -268,3 +268,15 @@ identifier, so it keeps the record and its logs, which buys nothing over keeping
 A fixed org source has no provider organizations or invitations, so `revokeInvites` and `removeFromOrgs` answer 0
 there. Like the rest of the adapter, Clerk's half has not run against a real instance (`auth-erasure` in
 `docs/cutover-checklist.md`).
+
+## Addendum (2026-12-02): enrolment is built
+
+A person can now set up and remove an authenticator app and replace their backup codes, on SSSB's own screen. The
+vendor-free screen is `packages/kit/src/components/auth/security-screen.tsx`, over the browser-side port
+`SecondFactorClient` (`packages/kit/src/ports/second-factor.ts`); the real client is
+`packages/kit/src/adapters/real/security-form.tsx` (`RealSecurityScreen`), which runs wholly in Clerk's client:
+`user.createTOTP`, `verifyTOTP`, `disableTOTP` and `createBackupCode`, with Clerk's reverification answered by the screen's
+own confirm step (`useReverification`'s `onNeedsReverification`), so Clerk's own UI never shows. The server learns what
+a person has through `AuthUser.secondFactor`; the `auth` port has no enrolment methods. `RealUserMenu` links to the page
+(`securityHref`), and the `real-auth-provider` conformance check counts the form. Requiring a factor stays a seam. None of
+it has run against a real Clerk instance (`auth-dev`).

@@ -5,6 +5,7 @@ import { defineAbilitiesFor } from '../core/abilities'
 import type { AuthPort, AuthUser } from '../ports/auth'
 import { AuthRequiredError, ForbiddenError } from '../ports/errors'
 import type { AuthSettings } from './auth-tenancy'
+import { secondFactorState } from '../core/second-factor'
 import { configuredAuth, type ProviderAccount, type ProviderIdentity } from './configured-auth'
 
 /**
@@ -116,6 +117,16 @@ describe('a single tenancy over the provider organizations: only the tenant chan
         const { auth, base } = setup(settings)
         vi.mocked(base.getCurrentUser).mockResolvedValueOnce({ ...PROVIDER_USER, emailVerified: false })
         expect(await auth.getCurrentUser()).toMatchObject({ emailVerified: false, tenantSlug: 'harbor' })
+    })
+
+    it("keeps the adapter's second-factor state, and adds none of its own", async () => {
+        const state = secondFactorState({ authenticator: false, phone: true, backupCodes: false })
+        const { auth, base } = setup(settings)
+        vi.mocked(base.getCurrentUser).mockResolvedValueOnce({ ...PROVIDER_USER, secondFactor: state })
+        expect(await auth.getCurrentUser()).toMatchObject({ secondFactor: state, tenantSlug: 'harbor' })
+        // Absent stays absent: the identity source's word is not read for a user the adapter builds.
+        const silent = setup(settings, { ...NOBODY_SPECIAL, secondFactor: state })
+        expect(await silent.auth.getCurrentUser()).not.toHaveProperty('secondFactor')
     })
 
     it("lists the provider's members, invites through it, and lists and switches the provider's orgs", async () => {
@@ -254,6 +265,14 @@ describe('a fixed org source: everyone in the home org, with the configured role
         expect(await unverified.auth.getMember('depot', 'user_a')).toMatchObject({ emailVerified: false })
         const verified = setup(settings)
         expect(await verified.auth.getCurrentUser()).toMatchObject({ emailVerified: true })
+    })
+
+    it("carries the provider's second-factor state, left out when it says nothing", async () => {
+        const state = secondFactorState({ authenticator: true, phone: false, backupCodes: true })
+        const enrolled = setup(settings, { ...NOBODY_SPECIAL, secondFactor: state })
+        expect(await enrolled.auth.getCurrentUser()).toMatchObject({ secondFactor: state })
+        const silent = setup(settings)
+        expect(await silent.auth.getCurrentUser()).not.toHaveProperty('secondFactor')
     })
 
     it('lists no members and invites no one: membership is implicit', async () => {

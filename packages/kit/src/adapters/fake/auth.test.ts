@@ -303,3 +303,251 @@ describe('emailVerified', () => {
         expect(await fakeAuth.getCurrentUser()).toMatchObject({ email: 'accepted@example.test', emailVerified: true })
     })
 })
+
+// What the fake identity provider says a person has set up (./second-factor-store.ts), on the user and on the identity
+// source, which a single tenancy or a fixed org source reads it through.
+describe('secondFactor', () => {
+    async function store(value: unknown) {
+        const { mkdirSync, writeFileSync } = await import('node:fs')
+        const { dataDir } = await import('./data-dir')
+        mkdirSync(dataDir('auth'), { recursive: true })
+        writeFileSync(`${dataDir('auth')}/second-factor.json`, JSON.stringify(value))
+    }
+
+    test('is no factor for a person who set none up, on the user and on the identity source', async () => {
+        await store({})
+        const { devSignIn, fakeAuth, fakeIdentitySource } = await import('./auth')
+        await devSignIn('fixture-lead')
+        expect(await fakeAuth.getCurrentUser()).toMatchObject({ secondFactor: { factors: [], backupCodes: false } })
+        expect(await fakeIdentitySource.current()).toMatchObject({ secondFactor: { factors: [], backupCodes: false } })
+    })
+
+    test('says the authenticator and the backup codes of the signed-in person, and no one else', async () => {
+        await store({ 'fixture-lead': { secret: 'JBSWY3DPEHPK3PXP', backupCodeHashes: ['h'] } })
+        const { devSignIn, fakeAuth, fakeIdentitySource } = await import('./auth')
+        const { signInAsWorldControl } = await import('./world-sign-in')
+        // The world's own control: devSignIn would ask this person for a code.
+        cookieStore.clear()
+        await signInAsWorldControl('fixture-lead')
+        const expected = { factors: ['authenticator'], backupCodes: true }
+        expect(await fakeAuth.getCurrentUser()).toMatchObject({ id: 'fixture-lead', secondFactor: expected })
+        expect(await fakeIdentitySource.current()).toMatchObject({ secondFactor: expected })
+        await devSignIn('fixture-hand')
+        expect(await fakeAuth.getCurrentUser()).toMatchObject({
+            id: 'fixture-hand',
+            secondFactor: { factors: [], backupCodes: false },
+        })
+    })
+
+    test('does not count backup codes held with no factor behind them', async () => {
+        await store({ 'fixture-lead': { backupCodeHashes: ['h'] } })
+        const { devSignIn, fakeAuth } = await import('./auth')
+        await devSignIn('fixture-lead')
+        expect(await fakeAuth.getCurrentUser()).toMatchObject({ secondFactor: { factors: [], backupCodes: false } })
+    })
+})
+
+// The fake's sign-in twin: a person who set up an authenticator is signed in only with a code the store takes.
+describe('devSignIn — the second factor', () => {
+    const T = Date.now()
+
+    async function reset(): Promise<void> {
+        const { rmSync } = await import('node:fs')
+        const { dataDir } = await import('./data-dir')
+        rmSync(`${dataDir('auth')}/second-factor.json`, { force: true })
+        cookieStore.clear()
+    }
+
+    async function enrol(personId: string): Promise<{ secret: string; backupCodes: string[] }> {
+        const { startAuthenticator, confirmAuthenticator } = await import('./second-factor-store')
+        const { totpCode } = await import('../../core/totp')
+        const started = await startAuthenticator(personId, `${personId}@example.test`)
+        if (started.status !== 'done') throw new Error('start refused')
+        const confirmed = await confirmAuthenticator(personId, totpCode(started.value.secret, T))
+        if (confirmed.status !== 'done') throw new Error('confirm refused')
+        return { secret: started.value.secret, backupCodes: confirmed.value.backupCodes }
+    }
+
+    const signedIn = async () => (await (await import('./auth')).fakeAuth.getCurrentUser())?.id ?? null
+
+    test('signs a person with no second factor straight in, any proof unread', async () => {
+        await reset()
+        const { devSignIn } = await import('./auth')
+        expect(await devSignIn('fixture-crew')).toEqual({ status: 'complete' })
+        expect(await signedIn()).toBe('fixture-crew')
+        cookieStore.clear()
+        expect(await devSignIn('fixture-crew', { code: 'anything' })).toEqual({ status: 'complete' })
+    })
+
+    test('asks a person with an authenticator for a code, and writes no session without one', async () => {
+        await reset()
+        await enrol('fixture-lead')
+        const { devSignIn } = await import('./auth')
+        expect(await devSignIn('fixture-lead')).toEqual({
+            status: 'needs-second-factor',
+            factors: ['authenticator', 'backup'],
+        })
+        expect(cookieStore.size).toBe(0)
+        expect(await signedIn()).toBeNull()
+    })
+
+    test('signs them in with the next code, once: the same code again is refused', async () => {
+        await reset()
+        const { secret } = await enrol('fixture-lead')
+        const { totpCode } = await import('../../core/totp')
+        const { devSignIn } = await import('./auth')
+        const code = totpCode(secret, T + 30_000)
+        expect(await devSignIn('fixture-lead', { code })).toEqual({ status: 'complete' })
+        expect(await signedIn()).toBe('fixture-lead')
+        cookieStore.clear()
+        expect(await devSignIn('fixture-lead', { code })).toEqual({ status: 'refused', reason: 'invalid-code' })
+        expect(cookieStore.size).toBe(0)
+    })
+
+    test('signs them in with a backup code once, and refuses a wrong code without a session', async () => {
+        await reset()
+        const { backupCodes } = await enrol('fixture-lead')
+        const { devSignIn } = await import('./auth')
+        expect(await devSignIn('fixture-lead', { code: '000000' })).toEqual({
+            status: 'refused',
+            reason: 'invalid-code',
+        })
+        expect(cookieStore.size).toBe(0)
+        expect(await devSignIn('fixture-lead', { code: backupCodes[0]!, kind: 'backup' })).toEqual({
+            status: 'complete',
+        })
+        cookieStore.clear()
+        expect(await devSignIn('fixture-lead', { code: backupCodes[0]! })).toEqual({
+            status: 'refused',
+            reason: 'invalid-code',
+        })
+    })
+
+    test('locks a person out after too many wrong codes', async () => {
+        await reset()
+        const { secret } = await enrol('fixture-lead')
+        const { MAX_FAILED_ATTEMPTS } = await import('./second-factor-store')
+        const { totpCode } = await import('../../core/totp')
+        const { devSignIn } = await import('./auth')
+        for (let i = 0; i < MAX_FAILED_ATTEMPTS; i++) await devSignIn('fixture-lead', { code: '000000' })
+        expect(await devSignIn('fixture-lead', { code: totpCode(secret, T + 30_000) })).toEqual({
+            status: 'refused',
+            reason: 'too-many-attempts',
+        })
+        expect(cookieStore.size).toBe(0)
+    })
+
+    test('decides from the store, never from what the person says: a broken entry is asked, and refused', async () => {
+        await reset()
+        const { mkdirSync, writeFileSync } = await import('node:fs')
+        const { dataDir } = await import('./data-dir')
+        mkdirSync(dataDir('auth'), { recursive: true })
+        writeFileSync(`${dataDir('auth')}/second-factor.json`, JSON.stringify({ 'fixture-lead': { secret: 7 } }))
+        const { devSignIn } = await import('./auth')
+        expect(await devSignIn('fixture-lead')).toMatchObject({ status: 'needs-second-factor' })
+        expect((await devSignIn('fixture-lead', { code: '123456' })).status).toBe('refused')
+        expect(cookieStore.size).toBe(0)
+    })
+
+    test("the world's own control signs anyone in without a code", async () => {
+        await reset()
+        await enrol('fixture-lead')
+        const { signInAsWorldControl } = await import('./world-sign-in')
+        await signInAsWorldControl('fixture-lead')
+        expect(await signedIn()).toBe('fixture-lead')
+        await expect(signInAsWorldControl('nobody')).rejects.toThrow(/unknown person/)
+    })
+})
+
+// An erasure that deletes the account (`AUTH_ACCOUNT_ERASURE=delete`) leaves nothing of the person with the fake
+// provider: their second factor, its backup-code hashes and its lockout go with the account, as a real provider's
+// record of them would. An erasure that keeps the account leaves the account's factor as it is.
+describe('deleting an account', () => {
+    async function enrolledNewcomer(email: string) {
+        const { mkdirSync, writeFileSync, existsSync, readFileSync } = await import('node:fs')
+        const { dataDir } = await import('./data-dir')
+        const { fakeAuth, acceptInvite } = await import('./auth')
+        const invite = await fakeAuth.createInvite({
+            email,
+            role: 'member',
+            orgSlug: 'depot',
+            acceptPageUrl: 'http://localhost:3000/en/accept-invite',
+        })
+        const { id } = await acceptInvite(invite.id, { name: 'Newcomer' })
+        mkdirSync(dataDir('auth'), { recursive: true })
+        const file = `${dataDir('auth')}/second-factor.json`
+        const store = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>) : {}
+        writeFileSync(file, JSON.stringify({ ...store, [id]: { secret: 'JBSWY3DPEHPK3PXP', backupCodeHashes: ['h'] } }))
+        return id
+    }
+
+    test('forgets the second factor when the erasure deletes the account', async () => {
+        vi.stubEnv('AUTH_ACCOUNT_ERASURE', 'delete')
+        try {
+            const id = await enrolledNewcomer('deleted-newcomer@example.test')
+            const { fakeAuth } = await import('./auth')
+            const { readSecondFactorStore } = await import('./second-factor-store')
+            expect(Object.hasOwn(readSecondFactorStore(), id)).toBe(true)
+            await fakeAuth.deleteAccount('harbor', id, ['depot'])
+            expect(Object.hasOwn(readSecondFactorStore(), id)).toBe(false)
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
+    test('finishes the deletion, the factor included, on a later run when an earlier one stopped after the tombstone', async () => {
+        vi.stubEnv('AUTH_ACCOUNT_ERASURE', 'delete')
+        try {
+            const id = await enrolledNewcomer('stopped-newcomer@example.test')
+            const { existsSync, readFileSync, writeFileSync } = await import('node:fs')
+            const { dataDir } = await import('./data-dir')
+            const { fakeAuth } = await import('./auth')
+            const { readSecondFactorStore } = await import('./second-factor-store')
+            // What the first run left: the account tombstoned, its second factor not yet forgotten.
+            const overlayFile = `${dataDir('auth')}/erasure.json`
+            const overlay = existsSync(overlayFile)
+                ? (JSON.parse(readFileSync(overlayFile, 'utf8')) as { deleted: string[]; leftOrgs: object })
+                : { deleted: [], leftOrgs: {} }
+            writeFileSync(overlayFile, JSON.stringify({ ...overlay, deleted: [...overlay.deleted, id] }))
+            expect(Object.hasOwn(readSecondFactorStore(), id)).toBe(true)
+
+            expect(await fakeAuth.deleteAccount('harbor', id, ['depot'])).toBe('absent')
+            expect(Object.hasOwn(readSecondFactorStore(), id)).toBe(false)
+            // The rest of what the deletion removes is finished too: the invitee's own record.
+            const people = JSON.parse(readFileSync(`${dataDir('auth')}/people.json`, 'utf8')) as { id: string }[]
+            expect(people.some((person) => person.id === id)).toBe(false)
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
+    test('leaves the factor of an id that is absent without ever having been deleted', async () => {
+        vi.stubEnv('AUTH_ACCOUNT_ERASURE', 'delete')
+        try {
+            const { readFileSync, writeFileSync, existsSync } = await import('node:fs')
+            const { dataDir } = await import('./data-dir')
+            const { fakeAuth } = await import('./auth')
+            const { readSecondFactorStore } = await import('./second-factor-store')
+            const file = `${dataDir('auth')}/second-factor.json`
+            const store = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>) : {}
+            writeFileSync(file, JSON.stringify({ ...store, 'not-an-account': { secret: 'JBSWY3DPEHPK3PXP' } }))
+            expect(await fakeAuth.deleteAccount('harbor', 'not-an-account', ['depot'])).toBe('absent')
+            expect(Object.hasOwn(readSecondFactorStore(), 'not-an-account')).toBe(true)
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
+    test('leaves the second factor with an account the erasure keeps', async () => {
+        vi.stubEnv('AUTH_ACCOUNT_ERASURE', 'keep')
+        try {
+            const id = await enrolledNewcomer('kept-newcomer@example.test')
+            const { fakeAuth } = await import('./auth')
+            const { readSecondFactorStore } = await import('./second-factor-store')
+            await fakeAuth.deleteAccount('harbor', id, ['depot'])
+            expect(Object.hasOwn(readSecondFactorStore(), id)).toBe(true)
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+})
