@@ -11215,6 +11215,7 @@ parent-domain rule over a list of exact origins: same-site only, cross-site stil
   check accepting anything, eleven option shapes pass that must fail; without the domain validation, a public suffix,
   a wildcard and an IP pass. The option outside the simulated-only position, and on the strict `refuseCrossSite`,
   fail. The fixture's `simulator/sibling-gate/route.ts` is the reference route.
+
 ## Merging v0.15.0 into the second-factor work (2026-12-02, `chore/second-factor-merge-main-0.15`)
 
 `main` at v0.15.0 (0.14.0's person-caller rules and route-scan changes, and 0.15.0's personal data, safeinsights/sssb#101)
