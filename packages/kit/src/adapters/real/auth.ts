@@ -237,9 +237,26 @@ function forgetReads(userId: string): void {
     requestReads().delete(userId)
 }
 
+/** How long a slug's org id is remembered, and how many are: see {@link organizationIdForSlug}. */
+const ORG_ID_REMEMBERED_MS = 10_000
+const ORG_IDS_REMEMBERED = 500
+const recentOrgIds = new Map<string, { id: string; until: number }>()
+
+/**
+ * The id of the org that holds `slug`, asked of Clerk at most once in ten seconds per slug. The configured port checks
+ * a team's member list and an invitation against the org row's binding (`clerkIdentitySource.orgId`) and then this
+ * adapter acts by slug: both read this one answer, so the org acted on is the org that was checked, and the check costs
+ * no second call. Only a found org is remembered (a missing one is asked again), the oldest forgotten first.
+ */
 async function organizationIdForSlug(slug: string): Promise<string> {
+    const now = Date.now()
+    const recent = recentOrgIds.get(slug)
+    if (recent && recent.until > now) return recent.id
     const client = await guardedClient()
     const org = await client.organizations.getOrganization({ slug })
+    recentOrgIds.delete(slug)
+    if (recentOrgIds.size >= ORG_IDS_REMEMBERED) recentOrgIds.delete(recentOrgIds.keys().next().value!)
+    recentOrgIds.set(slug, { id: org.id, until: now + ORG_ID_REMEMBERED_MS })
     return org.id
 }
 

@@ -42,22 +42,30 @@ export async function seedDb(db: Kysely<DB>, deps: SeedDeps): Promise<void> {
     for (const org of seedOrgs) {
         const tenant = await db.selectFrom('tenants').select('id').where('slug', '=', org.tenantSlug).executeTakeFirst()
         if (!tenant) continue
-        // Bound to the simulated provider's id for the org (safeinsights/sssb#438), which the fake identity provider
-        // reports for it. A row a world already holds keeps its binding, and an unbound one (a world made before
-        // bindings existed) is bound now: the seed is the operator of a simulated world.
         await db
             .insertInto('organizations')
-            .values({
-                tenant_id: tenant.id,
-                slug: org.slug,
-                name: org.name,
-                provider_org_id: simulatedProviderOrgId(org.slug),
-            })
-            .onConflict((oc) =>
-                oc.columns(['tenant_id', 'slug']).doUpdateSet((eb) => ({
-                    name: org.name,
-                    provider_org_id: eb.fn.coalesce('organizations.provider_org_id', 'excluded.provider_org_id'),
-                })),
+            .values({ tenant_id: tenant.id, slug: org.slug, name: org.name })
+            .onConflict((oc) => oc.columns(['tenant_id', 'slug']).doUpdateSet({ name: org.name }))
+            .execute()
+        // Bound to the simulated provider's id for the org (safeinsights/sssb#438), which the fake identity provider
+        // reports for it: the seed is the operator of a simulated world. A row already bound keeps its binding, and an
+        // unbound one (a world made before bindings existed) is bound now, unless another row holds the id (a world
+        // whose seed moved the slug to another tenant), which stays as it is rather than stop the world from starting.
+        const providerOrgId = simulatedProviderOrgId(org.slug)
+        await db
+            .updateTable('organizations')
+            .set({ provider_org_id: providerOrgId })
+            .where('tenant_id', '=', tenant.id)
+            .where('slug', '=', org.slug)
+            .where('provider_org_id', 'is', null)
+            .where(({ not, exists, selectFrom }) =>
+                not(
+                    exists(
+                        selectFrom('organizations as other')
+                            .select('other.id')
+                            .where('other.provider_org_id', '=', providerOrgId),
+                    ),
+                ),
             )
             .execute()
     }

@@ -266,6 +266,14 @@ describe.each([
             expect(await auth.listMembers('depot')).toEqual([])
         })
 
+        it('reads the row before the provider: a team with no bound row costs the provider nothing', async () => {
+            const { auth, source } = setup(settings, HARBOR_PERSON, {}, undefined, unbound('depot'))
+            expect(await auth.listMembers('depot')).toEqual([])
+            expect(await auth.listMembers('nowhere')).toEqual([])
+            await expect(auth.createInvite(INVITE)).rejects.toBeInstanceOf(ForbiddenError)
+            expect(source.orgId).not.toHaveBeenCalled()
+        })
+
         it('leaves an unbound org out of the switcher and refuses to switch to it', async () => {
             const { auth, base } = setup(settings, HARBOR_PERSON, {}, undefined, unbound('annex'))
             expect((await auth.listMyOrgs()).map((org) => org.slug)).toEqual(['depot'])

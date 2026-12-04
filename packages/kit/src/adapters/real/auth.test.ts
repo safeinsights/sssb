@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
     // Org slugs Clerk has no org for (its 404), and an error every org lookup throws when set.
     missingOrgs: new Set<string>(),
     orgLookupError: null as unknown,
+    // How many times the adapter asked Clerk for an org by slug.
+    orgLookups: 0,
 }))
 
 /**
@@ -73,6 +75,7 @@ vi.mock('@clerk/nextjs/server', () => {
             return {
                 organizations: {
                     getOrganization: async ({ slug }: { slug: string }) => {
+                        h.orgLookups += 1
                         if (h.orgLookupError) throw h.orgLookupError
                         if (h.missingOrgs.has(slug)) throw { clerkError: true, status: 404 }
                         return { id: `org_${slug}` }
@@ -235,11 +238,12 @@ describe('the Clerk adapter, a team Clerk does not have', () => {
     })
 
     it('still throws on any other failure to find the org', async () => {
+        // Slugs no other test looks up: a found org's id is remembered for a few seconds.
         h.orgLookupError = { clerkError: true, status: 503 }
         const { realAuth } = await import('./auth')
-        await expect(realAuth.listMembers('depot')).rejects.toMatchObject({ status: 503 })
+        await expect(realAuth.listMembers('quay')).rejects.toMatchObject({ status: 503 })
         h.orgLookupError = new Error('network down')
-        await expect(realAuth.listMembers('depot')).rejects.toThrow('network down')
+        await expect(realAuth.listMembers('pier')).rejects.toThrow('network down')
     })
 })
 
@@ -337,6 +341,20 @@ describe("the Clerk adapter, the provider organization's own id (safeinsights/ss
         expect(await clerkIdentitySource.orgId('depot')).toBe('org_depot')
         h.missingOrgs.add('nowhere')
         expect(await clerkIdentitySource.orgId('nowhere')).toBeNull()
+    })
+
+    it("asks Clerk once for the configured port's check and the call it checks, so both name one org", async () => {
+        const { clerkIdentitySource, realAuth } = await import('./auth')
+        const before = h.orgLookups
+        expect(await clerkIdentitySource.orgId('berth')).toBe('org_berth')
+        await realAuth.listMembers('berth')
+        await realAuth.createInvite({ ...INVITE, orgSlug: 'berth' })
+        expect(h.orgLookups - before).toBe(1)
+        // an org Clerk does not have is not remembered: it is asked again
+        h.missingOrgs.add('jetty')
+        expect(await clerkIdentitySource.orgId('jetty')).toBeNull()
+        expect(await clerkIdentitySource.orgId('jetty')).toBeNull()
+        expect(h.orgLookups - before).toBe(3)
     })
 
     it('reports no id for an account with no membership', async () => {

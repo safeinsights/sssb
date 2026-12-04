@@ -368,6 +368,17 @@ export function configuredAuth(
     }
 
     /**
+     * The one org row holding `orgSlug` (in `tenantSlug`, or in any tenant), or null. No row: nothing to stand in. Two
+     * rows (two tenants share the slug, read without a tenant): which one a provider organization stands for cannot be
+     * told by slug, so neither.
+     */
+    const rowOf = async (orgSlug: string, tenantSlug: string | undefined): Promise<OrgBinding | null> => {
+        if (orgSlug === '') return null
+        const held = (await rows.bindings([orgSlug], tenantSlug)).filter((row) => row.slug === orgSlug)
+        return held.length === 1 ? held[0]! : null
+    }
+
+    /**
      * Whether the provider organization `providerOrgId`, holding `orgSlug`, stands for the one org row holding that
      * slug (in `tenantSlug`, or in any tenant). A refusal for a person is recorded.
      */
@@ -377,15 +388,22 @@ export function configuredAuth(
         tenantSlug: string | undefined,
         userId?: string,
     ): Promise<boolean> => {
-        if (orgSlug === '') return false
-        const held = (await rows.bindings([orgSlug], tenantSlug)).filter((row) => row.slug === orgSlug)
-        // No row: nothing to stand in. Two rows (two tenants share the slug, read without a tenant): which one the
-        // provider organization stands for cannot be told by slug, so neither.
-        if (held.length !== 1) return false
-        const [row] = held as [OrgBinding]
+        const row = await rowOf(orgSlug, tenantSlug)
+        if (!row) return false
         if (bindingHolds(row.providerOrgId, providerOrgId)) return true
         if (userId && providerOrgId) await record(row, userId, providerOrgId)
         return false
+    }
+
+    /**
+     * Whether the provider organization holding `orgSlug` now is the one its row is bound to, for a call the adapter then
+     * makes by slug (a member list, an invitation). The row is read first, so a team with no bound row costs the
+     * provider nothing.
+     */
+    const boundBySlug = async (orgSlug: string, tenantSlug: string | undefined): Promise<boolean> => {
+        const row = await rowOf(orgSlug, tenantSlug)
+        if (!row?.providerOrgId) return false
+        return bindingHolds(row.providerOrgId, await source.orgId(orgSlug))
     }
 
     /** The person, acting in no org: what a session whose active org is not bound to its provider organization gets. */
@@ -453,7 +471,9 @@ export function configuredAuth(
         },
 
         async updateProfile(update): Promise<AuthUser> {
-            await port.requireUser()
+            // A single tenancy's guard (and a fixed org source's) runs before the write; the adapter requires a session
+            // itself, so under a multi tenancy that read would guard nothing.
+            if (tenancy.kind === 'single') await port.requireUser()
             await base.updateProfile(update)
             return port.requireUser()
         },
@@ -486,7 +506,7 @@ export function configuredAuth(
             if (fixed) return []
             // Asked of the provider by slug, so checked first: the members of a provider organization that merely holds
             // the slug of an org row are not that org's, and must not be told its news.
-            if (!(await bound(orgSlug, await source.orgId(orgSlug), tenantOfCredential))) return []
+            if (!(await boundBySlug(orgSlug, tenantOfCredential))) return []
             return base.listMembers(orgSlug)
         },
 
@@ -501,7 +521,7 @@ export function configuredAuth(
             // that, for a demo preset's replay); then the binding, for every tenancy: the invitation is to the provider
             // organization holding the slug, so it must be the one the org's row is bound to.
             if (tenancy.kind === 'single') await port.requireUser()
-            if (!(await bound(invite.orgSlug, await source.orgId(invite.orgSlug), tenantOfCredential))) {
+            if (!(await boundBySlug(invite.orgSlug, tenantOfCredential))) {
                 throw new ForbiddenError(`no organization of the identity provider is bound to org: ${invite.orgSlug}`)
             }
             return base.createInvite(invite)

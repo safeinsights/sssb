@@ -49,8 +49,8 @@ async function bindingOf(orgSlug: string): Promise<string | null> {
 }
 
 beforeEach(async () => {
-    await setBinding('depot', 'org_sim_depot')
     await setBinding('annex', 'org_sim_annex')
+    await setBinding('depot', 'org_sim_depot')
 })
 
 describe('the simulated world binds its seeded orgs', () => {
@@ -73,6 +73,19 @@ describe('the simulated world binds its seeded orgs', () => {
         await seedDb(fakeDb.getDb(), { storage: fakeStorage, email: fakeEmail })
         expect(await bindingOf('depot')).toBe('org_sim_depot')
         expect(await bindingOf('annex')).toBe('org_operator_chose')
+    })
+
+    test('a re-seed leaves unbound a row whose id another row holds, and still starts the world', async () => {
+        const { fakeDb } = await import('./db')
+        const { seedDb } = await import('../../db/seed')
+        const { fakeStorage } = await import('./storage')
+        const { fakeEmail } = await import('./email')
+        // as a world whose seed moved `depot` to another row would hold it
+        await setBinding('depot', null)
+        await setBinding('annex', 'org_sim_depot')
+        await seedDb(fakeDb.getDb(), { storage: fakeStorage, email: fakeEmail })
+        expect(await bindingOf('depot')).toBeNull()
+        expect(await bindingOf('annex')).toBe('org_sim_depot')
     })
 })
 
