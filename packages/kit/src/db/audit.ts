@@ -21,6 +21,10 @@ type FrameworkAuditAction =
     | 'webhook.delivered'
     | 'webhook.dead'
     | 'inbound-email.received'
+    // The auth port refused to place a person in an org through a provider organization whose id its row is not bound
+    // to (safeinsights/sssb#438, ../adapters/configured-auth.ts): subject `Org`, the row's id; detail `reason`
+    // (`unbound` or `mismatch`) and the refused `providerOrgId`.
+    | 'org.binding-refused'
     // A personal-data erasure's life (safeinsights/sssb#101, `@sssb/kit/server-lib/personal-data`), each with the
     // subject `PersonalDataRequest` and the request's id.
     | 'personal-data.erasure-requested'

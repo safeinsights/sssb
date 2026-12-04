@@ -55,6 +55,7 @@ const MIGRATIONS = [
     '0023_personal_data',
     '0024_erase_held_notices',
     '0025_erasure_account_outcome',
+    '0026_org_provider_binding',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */

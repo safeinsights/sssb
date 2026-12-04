@@ -33,6 +33,13 @@ export interface AuthUser {
      * membership, who acts in no org: the role is then `none`, and the ability layer never reads '' as an org.
      */
     orgSlug: string
+    /**
+     * The identity provider's id for the organization `orgSlug` names, where the provider has organizations: what the
+     * configured port checks against the org row's binding before it lets the org leave the port (safeinsights/sssb#438;
+     * `../core/org-binding.ts`). Absent with no org, and under a fixed org source. An app never needs it: by the time
+     * a user reaches the app, `orgSlug` names an org bound to this provider organization, or is ''.
+     */
+    providerOrgId?: string
     /** Limited-access seam: restricted members see a reduced feature surface. */
     restricted: boolean
 }
@@ -59,6 +66,11 @@ export interface MemberStanding {
      * as `email`; absent reads as `false`, so a stand-in that does not say never grants by address.
      */
     emailVerified?: boolean
+    /**
+     * The identity provider's id for the organization the standing was read in (`AuthUser.providerOrgId`): what the
+     * configured port checks against the org row's binding. Absent under a fixed org source.
+     */
+    providerOrgId?: string
 }
 
 /** An org the current user belongs to; `role` is their role in THAT org (drives the OrgSwitcher). */
@@ -66,6 +78,8 @@ export interface OrgRef {
     slug: string
     name: string
     role: Role
+    /** The identity provider's id for the organization (`AuthUser.providerOrgId`); absent under a fixed org source. */
+    providerOrgId?: string
 }
 
 export interface Membership {

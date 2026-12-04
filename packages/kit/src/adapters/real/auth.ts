@@ -237,6 +237,12 @@ function forgetReads(userId: string): void {
     requestReads().delete(userId)
 }
 
+/** How long a slug's org id is remembered, and how many are: see {@link rememberedOrganizationId}. */
+const ORG_ID_REMEMBERED_MS = 10_000
+const ORG_IDS_REMEMBERED = 500
+const recentOrgIds = new Map<string, { id: string; until: number }>()
+
+/** The id of the org that holds `slug` now, asked of Clerk. */
 async function organizationIdForSlug(slug: string): Promise<string> {
     const client = await guardedClient()
     const org = await client.organizations.getOrganization({ slug })
@@ -244,14 +250,40 @@ async function organizationIdForSlug(slug: string): Promise<string> {
 }
 
 /**
- * The org's id, or null when Clerk has no org by that slug: the personal-data methods skip it, and `listMembers`
- * answers no members for it, whoever calls.
+ * The id of the org that holds `slug`, asked of Clerk at most once in ten seconds per slug: for the configured port's
+ * binding check (`clerkIdentitySource.orgId`) and the calls it checks, a team's member list and an invitation, so the
+ * org acted on is the org that was checked and the check costs no second call; and for `getMember`, which reports the
+ * id it read the membership in, so a stale one can only be refused. Only a found org is remembered, the oldest forgotten
+ * first, and one a later call finds gone is forgotten at once ({@link forgetOrganizationId}). The personal-data
+ * operations ask Clerk afresh ({@link organizationIdForSlug}), so they agree with the person's own org list.
  */
-async function organizationIdOrNull(slug: string): Promise<string | null> {
+async function rememberedOrganizationId(slug: string): Promise<string> {
+    const now = Date.now()
+    const recent = recentOrgIds.get(slug)
+    if (recent && recent.until > now) return recent.id
+    const id = await organizationIdForSlug(slug)
+    recentOrgIds.delete(slug)
+    if (recentOrgIds.size >= ORG_IDS_REMEMBERED) recentOrgIds.delete(recentOrgIds.keys().next().value!)
+    recentOrgIds.set(slug, { id, until: now + ORG_ID_REMEMBERED_MS })
+    return id
+}
+
+/** After Clerk answered 404 for a remembered org: it is gone, so the slug is asked afresh next time. */
+function forgetOrganizationId(slug: string): void {
+    recentOrgIds.delete(slug)
+}
+
+const isNotFound = (error: unknown): boolean => isClerkAPIResponseError(error) && error.status === 404
+
+/**
+ * The org's id, or null when Clerk has no org by that slug: the personal-data methods skip it, and `listMembers`
+ * answers no members for it, whoever calls. `remembered` reads it through {@link rememberedOrganizationId}.
+ */
+async function organizationIdOrNull(slug: string, remembered = false): Promise<string | null> {
     try {
-        return await organizationIdForSlug(slug)
+        return await (remembered ? rememberedOrganizationId(slug) : organizationIdForSlug(slug))
     } catch (error) {
-        if (isClerkAPIResponseError(error) && error.status === 404) return null
+        if (isNotFound(error)) return null
         throw error
     }
 }
@@ -417,6 +449,9 @@ export const realAuth: AuthPort = {
             // Ambient site claim — never the active org's business.
             tenantSlug: tenantClaim(user.publicMetadata) ?? '',
             orgSlug: active ? (active.organization.slug ?? active.organization.id) : '',
+            // The org's own id, read with its slug from the one membership: the configured port gives the person
+            // standing only where an org row is bound to this id (../configured-auth.ts, safeinsights/sssb#438).
+            ...(active ? { providerOrgId: active.organization.id } : {}),
             restricted: isRestricted(metadata.restricted, role),
         }
     },
@@ -478,11 +513,15 @@ export const realAuth: AuthPort = {
         // never a 404 thrown through to the caller.
         const client = await guardedClient()
         let memberships
+        let organizationId: string
         try {
-            const organizationId = await organizationIdForSlug(orgSlug)
+            organizationId = await rememberedOrganizationId(orgSlug)
             memberships = await client.organizations.getOrganizationMembershipList({ organizationId, userId: [userId] })
         } catch (error) {
-            if (isClerkAPIResponseError(error) && error.status === 404) return null
+            if (isNotFound(error)) {
+                forgetOrganizationId(orgSlug)
+                return null
+            }
             throw error
         }
         // Matched on the user, not taken as the first row: if the filter were ever ignored, the first row
@@ -503,6 +542,8 @@ export const realAuth: AuthPort = {
             name: user.fullName ?? null,
             email: user.primaryEmailAddress?.emailAddress ?? '',
             emailVerified: primaryEmailVerified(user),
+            // The org whose membership was read, for the configured port's binding check.
+            providerOrgId: organizationId,
         }
     },
 
@@ -510,14 +551,26 @@ export const realAuth: AuthPort = {
         const client = await guardedClient()
         // A team Clerk has no org for has no members, as an unknown org has none in the fake adapter: a tenant org
         // without its Clerk org must not fail whoever lists the tenant's teams (a personal-data erasure's hold notices).
-        const organizationId = await organizationIdOrNull(orgSlug)
+        const organizationId = await organizationIdOrNull(orgSlug, true)
         if (!organizationId) return []
-        const [members, invitations] = await Promise.all([
-            allPages((page) => client.organizations.getOrganizationMembershipList({ organizationId, ...page })),
-            allPages((page) =>
-                client.organizations.getOrganizationInvitationList({ organizationId, status: ['pending'], ...page }),
-            ),
-        ])
+        let members, invitations
+        try {
+            ;[members, invitations] = await Promise.all([
+                allPages((page) => client.organizations.getOrganizationMembershipList({ organizationId, ...page })),
+                allPages((page) =>
+                    client.organizations.getOrganizationInvitationList({
+                        organizationId,
+                        status: ['pending'],
+                        ...page,
+                    }),
+                ),
+            ])
+        } catch (error) {
+            // A remembered org deleted since: no members, as an org Clerk does not have.
+            if (!isNotFound(error)) throw error
+            forgetOrganizationId(orgSlug)
+            return []
+        }
         const active: Membership[] = members.map((m) => {
             const data = m.publicUserData
             return {
@@ -557,15 +610,21 @@ export const realAuth: AuthPort = {
         const { userId } = await sessionAuth()
         if (!userId) throw new AuthRequiredError()
         const client = await guardedClient()
-        const organizationId = await organizationIdForSlug(invite.orgSlug)
-        const created = await client.organizations.createOrganizationInvitation({
-            organizationId,
-            emailAddress: invite.email,
-            inviterUserId: userId,
-            role: 'org:member',
-            publicMetadata: { role: invite.role },
-            redirectUrl: acceptPagePath(invite.acceptPageUrl),
-        })
+        const organizationId = await rememberedOrganizationId(invite.orgSlug)
+        const created = await client.organizations
+            .createOrganizationInvitation({
+                organizationId,
+                emailAddress: invite.email,
+                inviterUserId: userId,
+                role: 'org:member',
+                publicMetadata: { role: invite.role },
+                redirectUrl: acceptPagePath(invite.acceptPageUrl),
+            })
+            .catch((error: unknown) => {
+                // A remembered org deleted since: asked afresh next time.
+                if (isNotFound(error)) forgetOrganizationId(invite.orgSlug)
+                throw error
+            })
         return {
             id: created.id,
             name: null,
@@ -584,6 +643,7 @@ export const realAuth: AuthPort = {
             slug: m.organization.slug ?? m.organization.id,
             name: m.organization.name,
             role: roleFrom(m.publicMetadata),
+            providerOrgId: m.organization.id,
         }))
     },
 
@@ -630,6 +690,7 @@ export const clerkIdentitySource: ProviderIdentitySource = {
             tenantClaim: tenantClaim(user.publicMetadata),
         }
     },
+    orgId: (orgSlug) => organizationIdOrNull(orgSlug, true),
     async account(userId) {
         const client = await guardedClient()
         let user

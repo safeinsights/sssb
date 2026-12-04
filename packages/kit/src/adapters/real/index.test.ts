@@ -265,11 +265,12 @@ describe('the auth settings (AUTH_TENANCY, AUTH_ORG_SOURCE)', () => {
     const PG = { DATABASE_TRANSPORT: 'pg', DATABASE_URL: 'postgres://u:p@localhost:5432/app' }
     const IN_PROCESS = { JOBS_RUNNER: 'in-process' }
 
-    it('unset, are Clerk as it was, handed to the ports and the in-process runner alike', async () => {
+    it("unset, wrap Clerk to check each org's binding (safeinsights/sssb#438), handed to the ports and the in-process runner alike", async () => {
         stubEnv({ ...PG, ...IN_PROCESS })
         const { createRealPorts } = await import('./index')
         const ports = await createRealPorts(HOOKS)
-        expect(ports.auth).toEqual({ kind: 'clerk' })
+        expect(ports.auth).not.toEqual({ kind: 'clerk' })
+        expect(typeof ports.auth.getCurrentUser).toBe('function')
         expect((ports.jobs as unknown as { ports: { auth: unknown } }).ports.auth).toBe(ports.auth)
         await ports.db.getDb().destroy()
     })
