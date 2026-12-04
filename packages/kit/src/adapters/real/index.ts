@@ -12,6 +12,7 @@ import { absentEmail, absentJobs, absentLlm, absentStorage } from './absent'
 import { authRequiredEnv, authSettings, fixedOrgProblem } from '../auth-tenancy'
 import { configuredAuth } from '../configured-auth'
 import { orgRowsOf } from '../org-rows'
+import { secondFactorRuleOver } from '../second-factor-rule'
 import { clerkIdentitySource, realAuth } from './auth'
 import { assertEdgeSettings } from '../edge-headers'
 import { authorizedPartiesRequired, clerkAuthorizedParties } from './clerk-authorized-parties'
@@ -265,7 +266,14 @@ export async function createRealPorts(hooks: RealPortsHooks = {}): Promise<RealP
     // each organization is checked against its org row's binding (safeinsights/sssb#438), and a fixed org source names
     // its home org from its row, both read from this database. Every port that reaches the people (the in-process
     // runner's job context included) is handed this one.
-    const auth: AuthPort = configuredAuth(realAuth, authSettings(), clerkIdentitySource, staffOrgSlug, orgRowsOf(db))
+    const auth: AuthPort = configuredAuth(
+        realAuth,
+        authSettings(),
+        clerkIdentitySource,
+        staffOrgSlug,
+        orgRowsOf(db),
+        secondFactorRuleOver(db),
+    )
     const storageChoice = portChoice('storage')
     const storage =
         storageChoice === 's3'

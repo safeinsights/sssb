@@ -6,6 +6,21 @@ export class AuthRequiredError extends Error {
     }
 }
 
+/**
+ * Thrown by `requireUser` (and so every route's) for a person the identity provider has signed in whose session has not
+ * passed the second factor the deployment requires of it (`AUTH_SECOND_FACTOR`, safeinsights/sssb#421). An
+ * `AuthRequiredError`, so a route mapper that knows only that one still answers 401. A mapper that names it can answer
+ * `{ error: 'second-factor-required' }`, which tells a browser to send the person to the security page rather than to
+ * sign in.
+ */
+export class SecondFactorRequiredError extends AuthRequiredError {
+    constructor() {
+        super()
+        this.message = 'a second factor is required'
+        this.name = 'SecondFactorRequiredError'
+    }
+}
+
 /** Thrown by requireRole when the signed-in user lacks the required role. */
 export class ForbiddenError extends Error {
     constructor(message = 'forbidden') {

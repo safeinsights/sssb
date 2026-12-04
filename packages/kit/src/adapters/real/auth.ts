@@ -3,7 +3,12 @@ import { auth, clerkClient, currentUser } from '@clerk/nextjs/server'
 import { cache } from 'react'
 import { DEFAULT_LOCALE, LOCALES, type Locale } from '../../core/locale'
 import { isRestricted, isRole, type Role } from '../../core/roles'
-import { secondFactorState, type SecondFactorState } from '../../core/second-factor'
+import {
+    secondFactorState,
+    sessionSecondFactorFrom,
+    type SecondFactorState,
+    type SessionSecondFactor,
+} from '../../core/second-factor'
 import type {
     AuthPort,
     AuthUser,
@@ -99,6 +104,12 @@ function primaryEmailVerified(user: {
     primaryEmailAddress?: { verification?: { status?: string | null } | null } | null
 }): boolean {
     return user.primaryEmailAddress?.verification?.status === 'verified'
+}
+
+/** The session's second factor (`AuthUser.sessionSecondFactor`) from Clerk's factor-verification age, as a spread. */
+function sessionSecondFactorOf(factorVerificationAge: unknown): { sessionSecondFactor?: SessionSecondFactor } {
+    const passed = sessionSecondFactorFrom(factorVerificationAge)
+    return passed ? { sessionSecondFactor: passed } : {}
 }
 
 /**
@@ -416,7 +427,7 @@ const clerkAccountMethods = () => accountMethods(clerkAccounts, authSettings())
 
 export const realAuth: AuthPort = {
     async getCurrentUser(): Promise<AuthUser | null> {
-        const { userId } = await sessionAuth()
+        const { userId, factorVerificationAge } = await sessionAuth()
         if (!userId) return null
         // Both reads at once, each shared with the rest of the request.
         const [user, memberships] = await Promise.all([signedInAccount(userId), myMemberships(userId)])
@@ -444,6 +455,9 @@ export const realAuth: AuthPort = {
             email: user.primaryEmailAddress?.emailAddress ?? '',
             emailVerified: primaryEmailVerified(user),
             secondFactor: secondFactorOf(user),
+            // Whether THIS session passed a second factor: the session token's `fva`, read locally, never what the
+            // account has set up. Its `-1` (none in this session) and anything malformed leave it out.
+            ...sessionSecondFactorOf(factorVerificationAge),
             role,
             locale,
             // Ambient site claim — never the active org's business.
@@ -676,7 +690,7 @@ export const realAuth: AuthPort = {
 export const clerkIdentitySource: ProviderIdentitySource = {
     accounts: clerkAccounts,
     async current() {
-        const { userId } = await sessionAuth()
+        const { userId, factorVerificationAge } = await sessionAuth()
         if (!userId) return null
         const user = await signedInAccount(userId)
         if (!user || user.banned) return null
@@ -686,6 +700,7 @@ export const clerkIdentitySource: ProviderIdentitySource = {
             email: user.primaryEmailAddress?.emailAddress ?? '',
             emailVerified: primaryEmailVerified(user),
             secondFactor: secondFactorOf(user),
+            ...sessionSecondFactorOf(factorVerificationAge),
             locale: localeFrom(user.publicMetadata),
             tenantClaim: tenantClaim(user.publicMetadata),
         }

@@ -478,7 +478,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 167 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 135 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 136 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -1152,8 +1152,8 @@ the session: everything it changes is the signed-in person's own, and its client
 - **To adopt it in an app generated before it existed**, copy the starter's `security/` directory and the two link lines described above. In simulated mode, apply the release's dev sign-in route and picker-glue change first (its release notes, "Scaffold changes to apply by hand"): without it, a person who sets up an app on the page is sent on still signed out at every later sign-in.
   An app with a profile page passes `onSecurity` and the person's `secondFactor` to `ProfileScreen`.
 - **What it does not do**: it does not require a second factor. `hasSecondFactor(user)` (`@sssb/kit/core/second-factor`)
-  says whether a person has one, for your own layout to act on; requiring one for everyone or a role is
-  safeinsights/sssb#421.
+  says whether a person has one set up, never whether their session used it. A deployment requires one with
+  `params.auth.secondFactor` (off by default; safeinsights/sssb#421), enforced in the auth port from the session itself.
 
 ### What `SssbApp`'s distribution decides for you
 

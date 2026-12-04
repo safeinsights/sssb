@@ -591,6 +591,7 @@ const settings = (over: Partial<AuthSettings>): AuthSettings => ({
     orgSource: { kind: 'provider' },
     tenantMetadataKey: 'tenantSlug',
     accountErasure: 'keep',
+    secondFactor: { kind: 'off' },
     ...over,
 })
 

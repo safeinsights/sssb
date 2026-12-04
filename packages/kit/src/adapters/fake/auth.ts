@@ -24,6 +24,7 @@ import {
     type ProviderAccounts,
     type ProviderIdentitySource,
 } from '../configured-auth'
+import type { SessionSecondFactor } from '../../core/second-factor'
 import type { SecondFactorProof } from '../../ports/second-factor'
 import { writeJsonAtomic, writeJsonAtomicSync } from './atomic-write'
 import { forgetActiveOrg, forgetPerson, updatePersonState, writeViewpointCookie } from './simulator'
@@ -35,7 +36,15 @@ import {
     secondFactorStateFor,
     signInChallengeFor,
 } from './second-factor-store'
-import { resolveMembership, SESSION_COOKIE, SESSION_ISSUER, sessionSecret, startSession, writeSession } from './session'
+import {
+    nowSeconds,
+    resolveMembership,
+    SESSION_COOKIE,
+    SESSION_ISSUER,
+    sessionSecret,
+    startSession,
+    writeSession,
+} from './session'
 
 interface ProfileOverride {
     name?: string
@@ -148,7 +157,7 @@ export function personLocale(userId: string): Locale | undefined {
  * signs in as the real adapter reads such an account (../real/auth.ts): the role `none`, in no org (''), which the
  * ability layer refuses as an org id, so they have no org-scoped ability (safeinsights/sssb#332).
  */
-function toUser(person: SeedPerson, activeOrgSlug: string): AuthUser {
+function toUser(person: SeedPerson, activeOrgSlug: string, secondFactorAt?: number): AuthUser {
     const override = readOverrides()[person.id] ?? {}
     const membership = resolveMembership(person, activeOrgSlug)
     const role: Role = membership?.role ?? 'none'
@@ -158,6 +167,7 @@ function toUser(person: SeedPerson, activeOrgSlug: string): AuthUser {
         email: person.email,
         emailVerified: seededEmailVerified(person),
         secondFactor: secondFactorStateFor(person.id),
+        ...sessionSecondFactorAt(secondFactorAt),
         role,
         locale: override.locale ?? person.locale,
         // Ambient site: a person's tenant is fixed, never the active org's business.
@@ -193,7 +203,17 @@ function orgsForPerson(person: SeedPerson): OrgRef[] {
     })
 }
 
-async function readSession(): Promise<{ person: SeedPerson; orgSlug: string } | null> {
+/**
+ * `AuthUser.sessionSecondFactor` for a session whose `sf` claim says it passed a second factor at `secondFactorAt`
+ * (epoch seconds), as a spread: whole minutes since, or nothing for a session that passed none. A claim from the
+ * future (a clock moved back) reads as now.
+ */
+function sessionSecondFactorAt(secondFactorAt: number | undefined): { sessionSecondFactor?: SessionSecondFactor } {
+    if (secondFactorAt === undefined) return {}
+    return { sessionSecondFactor: { ageMinutes: Math.max(0, Math.floor((nowSeconds() - secondFactorAt) / 60)) } }
+}
+
+async function readSession(): Promise<{ person: SeedPerson; orgSlug: string; secondFactorAt?: number } | null> {
     const jar = await cookies()
     const token = jar.get(SESSION_COOKIE)?.value
     if (!token) return null
@@ -204,7 +224,10 @@ async function readSession(): Promise<{ person: SeedPerson; orgSlug: string } | 
         const claimed = typeof payload['org'] === 'string' ? payload['org'] : undefined
         // A stale/foreign org claim must not stick — fall back to the first membership.
         const orgSlug = resolveMembership(person, claimed ?? '')?.orgSlug ?? ''
-        return { person, orgSlug }
+        // When this session passed a second factor (written by ./session.ts `writeSession`); anything else is none.
+        const sf = payload['sf']
+        const secondFactorAt = typeof sf === 'number' && Number.isInteger(sf) && sf > 0 ? sf : undefined
+        return { person, orgSlug, ...(secondFactorAt === undefined ? {} : { secondFactorAt }) }
     } catch {
         return null
     }
@@ -241,7 +264,8 @@ export async function devSignIn(personId: string, proof?: SecondFactorProof): Pr
         const checked = await checkProof(person.id, proof)
         if (!checked.ok) return { status: 'refused', reason: checked.reason }
     }
-    await startSession(person)
+    // The session has passed a second factor only when one was asked for and given.
+    await startSession(person, { secondFactorPassed: challenge !== null })
     return { status: 'complete' }
 }
 
@@ -289,7 +313,7 @@ export async function acceptInvite(
 export const fakeAuth: AuthPort = {
     async getCurrentUser(): Promise<AuthUser | null> {
         const session = await readSession()
-        return session ? toUser(session.person, session.orgSlug) : null
+        return session ? toUser(session.person, session.orgSlug, session.secondFactorAt) : null
     },
 
     async requireUser(): Promise<AuthUser> {
@@ -328,7 +352,7 @@ export const fakeAuth: AuthPort = {
             ...(update.locale === undefined ? {} : { locale: update.locale }),
         }
         await writeJsonAtomic(overridesFile(), overrides)
-        return toUser(session.person, session.orgSlug)
+        return toUser(session.person, session.orgSlug, session.secondFactorAt)
     },
 
     async listMembers(orgSlug: string): Promise<Membership[]> {
@@ -395,7 +419,8 @@ export const fakeAuth: AuthPort = {
         if (!session.person.memberships.some((m) => m.orgSlug === orgSlug)) {
             throw new ForbiddenError(`no membership in org: ${orgSlug}`)
         }
-        await writeSession(session.person.id, orgSlug)
+        // The same session in another org: what it has passed, it keeps.
+        await writeSession(session.person.id, orgSlug, session.secondFactorAt)
         updatePersonState(`person:${session.person.id}`, { activeOrgSlug: orgSlug })
     },
 
@@ -515,13 +540,14 @@ export const fakeIdentitySource: ProviderIdentitySource = {
     async current() {
         const session = await readSession()
         if (!session) return null
-        const user = toUser(session.person, session.orgSlug)
+        const user = toUser(session.person, session.orgSlug, session.secondFactorAt)
         return {
             id: user.id,
             name: user.name,
             email: user.email,
             emailVerified: user.emailVerified,
             ...(user.secondFactor ? { secondFactor: user.secondFactor } : {}),
+            ...(user.sessionSecondFactor ? { sessionSecondFactor: user.sessionSecondFactor } : {}),
             locale: user.locale,
             // An empty claim is no claim, as Clerk's adapter reads it.
             tenantClaim: session.person.tenantSlug || undefined,

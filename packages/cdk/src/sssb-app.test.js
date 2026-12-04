@@ -24,8 +24,11 @@ import { databaseNameFor, SssbApp } from './index.js'
 import {
     AUTH_ACCOUNT_ERASURE_CHOICES,
     AUTH_ORG_SOURCE_CHOICES,
+    AUTH_SECOND_FACTOR_CHOICES,
     AUTH_TENANCY_CHOICES,
+    authEnvironment,
     FIXED_ORG_ROLES,
+    ROLES,
 } from './auth-tenancy.js'
 import { PORT_SWITCHES } from './optional-ports.js'
 import { HSTS_MAX_AGE_SECONDS, MANAGED_SECURITY_HEADERS_POLICY_ID, toolsVersionProblem } from './sssb-app.js'
@@ -373,6 +376,9 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
         expect(kit.AUTH_ORG_SOURCE_CHOICES).toEqual(AUTH_ORG_SOURCE_CHOICES)
         expect(kit.FIXED_ORG_ROLES).toEqual(FIXED_ORG_ROLES)
         expect(kit.AUTH_ACCOUNT_ERASURE_CHOICES).toEqual(AUTH_ACCOUNT_ERASURE_CHOICES)
+        expect(kit.AUTH_SECOND_FACTOR_CHOICES).toEqual(AUTH_SECOND_FACTOR_CHOICES)
+        const kitRoles = await import(pathToFileURL(path.join(kitDirOf(appDir), 'src/core/roles.ts')).href)
+        expect(kitRoles.ROLES).toEqual(ROLES)
         const auth = /** @type {const} */ ({
             tenancy: 'single',
             tenantSlug: 'harbor',
@@ -381,6 +387,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
             homeOrgSlug: 'depot',
             defaultRole: 'restricted',
             accountErasure: 'delete',
+            secondFactor: { some: { people: true } },
         })
         const { all } = synthesize({ appDir, slug: APP_SLUG, transport: 'pg', bundle: false, auth })
         const env = {
@@ -391,6 +398,8 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
             AUTH_HOME_ORG_SLUG: 'depot',
             AUTH_DEFAULT_ROLE: 'restricted',
             AUTH_ACCOUNT_ERASURE: 'delete',
+            AUTH_SECOND_FACTOR: 'some',
+            AUTH_SECOND_FACTOR_PEOPLE: 'app',
         }
         expect(lambdaFunction(all, 'Server').env).toMatchObject(env)
         // What the server is handed, the framework reads as given.
@@ -399,7 +408,17 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
             orgSource: { kind: 'fixed', homeOrgSlug: 'depot', role: 'restricted' },
             tenantMetadataKey: 'siteSlug',
             accountErasure: 'delete',
+            secondFactor: { kind: 'some', orgs: [], roles: [], people: true },
         })
+        // Scoped to orgs and roles under the provider's organizations, read back as given.
+        const scoped = authEnvironment({ secondFactor: { some: { orgs: ['ops', 'depot'], roles: ['admin'] } } })
+        expect(kit.authSettings(scoped).secondFactor).toEqual({
+            kind: 'some',
+            orgs: ['ops', 'depot'],
+            roles: ['admin'],
+            people: false,
+        })
+        expect(kit.authSettings(authEnvironment({ secondFactor: 'all' })).secondFactor).toEqual({ kind: 'all' })
         // Left out, it sets nothing: the framework's default, multi-tenant auth.
         const plain = synthesize({ appDir, slug: APP_SLUG, transport: 'pg', bundle: false })
         expect(Object.keys(lambdaFunction(plain.all, 'Server').env).filter((name) => name.startsWith('AUTH_'))).toEqual(
@@ -840,6 +859,25 @@ describe('the synth assertions fail', () => {
         )
         expect(withAuth({ tennancy: 'single' })).toThrow(/params\.auth has no tennancy/)
         expect(withAuth({ tenantMetadataKey: 'a.b' })).toThrow(/plain identifier/)
+        expect(withAuth({ secondFactor: 'always' })).toThrow(/secondFactor must be 'off', 'all' or \{ some/)
+        expect(withAuth({ secondFactor: { some: {} } })).toThrow(/secondFactor\.some needs a scope/)
+        expect(withAuth({ secondFactor: { some: { teams: ['ops'] } } })).toThrow(/secondFactor\.some has no teams/)
+        expect(withAuth({ secondFactor: { some: { orgs: ['Ops'] } } })).toThrow(
+            /some\.orgs must be a list of org slugs/,
+        )
+        expect(withAuth({ secondFactor: { some: { orgs: [] } } })).toThrow(/some\.orgs must be a list of org slugs/)
+        expect(withAuth({ secondFactor: { some: { roles: ['owner'] } } })).toThrow(
+            /some\.roles must be a list of roles/,
+        )
+        expect(withAuth({ secondFactor: { some: { people: 'yes' } } })).toThrow(/some\.people must be true/)
+        expect(
+            withAuth({
+                ...single,
+                orgSource: 'fixed',
+                homeOrgSlug: 'depot',
+                secondFactor: { some: { roles: ['none'] } },
+            }),
+        ).toThrow(/mean nothing under orgSource 'fixed'/)
         expect(withAuth({ accountErasure: 'pseudonymise' })).toThrow(
             /params\.auth\.accountErasure must be keep or delete/,
         )
