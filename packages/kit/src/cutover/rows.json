@@ -10,7 +10,7 @@
         },
         {
             "id": "auth-org-binding",
-            "what": "Under the provider's org source: each org row bound to its provider organization's id (safeinsights/sssb#438), and members kept from creating organizations"
+            "what": "Under the provider's org source: each org row bound to its provider organization's id, and members kept from creating organizations"
         },
         {
             "id": "auth-erasure",
