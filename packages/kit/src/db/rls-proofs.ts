@@ -318,9 +318,9 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     )
     expect(/permission denied/.test(mintedId)).toBe(true)
 
-    // the identity provider's id for a team (0026_org_provider_binding, safeinsights/sssb#438): a request may give a
-    // new team of its own tenant one, but never bind, rebind or unbind a team that exists (a column grant of INSERT
-    // alone), one provider organization stands for at most one team in any tenant, and an empty id is no binding
+    // the identity provider's id for a team (0026_org_provider_binding, safeinsights/sssb#438): a request can never
+    // bind a team, new or old, nor rebind or unbind one (no grant on the column), and as the owner, who binds, one
+    // provider organization stands for at most one team in any tenant, and an empty id is no binding
     const bornBound = await orgWriteFails(alphaTenantId, (trx) =>
         trx
             .insertInto('organizations')
@@ -332,7 +332,7 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
             })
             .execute(),
     )
-    expect(bornBound).toBe('no error')
+    expect(/permission denied/.test(bornBound)).toBe(true)
     for (const providerOrgId of [`org_rebound_${orgStamp}`, null]) {
         const rebind = await orgWriteFails(alphaTenantId, (trx) =>
             trx
@@ -344,6 +344,7 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
         expect(/permission denied/.test(rebind)).toBe(true)
     }
     const sharedProviderOrg = await orgWriteFails(alphaTenantId, async (trx) => {
+        await sql`RESET ROLE`.execute(trx)
         for (const n of [1, 2]) {
             await trx
                 .insertInto('organizations')
@@ -357,14 +358,15 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
         }
     })
     expect(/organizations_provider_org_id_unique/.test(sharedProviderOrg)).toBe(true)
-    const emptyBinding = await orgWriteFails(alphaTenantId, (trx) =>
-        trx
+    const emptyBinding = await orgWriteFails(alphaTenantId, async (trx) => {
+        await sql`RESET ROLE`.execute(trx)
+        return trx
             .insertInto('organizations')
             .values({ tenant_id: alphaTenantId, slug: `alpha-empty-${orgStamp}`, name: 'Empty', provider_org_id: '' })
-            .execute(),
-    )
+            .execute()
+    })
     expect(/organizations_provider_org_id_check/.test(emptyBinding)).toBe(true)
-    // and a bound team is still confined to the request's tenant, as every insert is
+    // and a bound team of another tenant is refused as well (the grant, before row-level security)
     const foreignBound = await orgWriteFails(alphaTenantId, (trx) =>
         trx
             .insertInto('organizations')
@@ -376,7 +378,7 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
             })
             .execute(),
     )
-    expect(/row-level security/.test(foreignBound)).toBe(true)
+    expect(/permission denied/.test(foreignBound)).toBe(true)
 
     // a new team cannot take a slug another tenant's team holds: the inbound mail address names a team by its slug
     // alone, and two matches leave that team's mail unresolved

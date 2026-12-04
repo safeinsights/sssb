@@ -18,9 +18,11 @@ import { Kysely, sql } from 'kysely'
  *   org bound in one tenant can never also stand in another's. Postgres keeps many NULLs under a unique constraint.
  * - CHECK: an id is a non-empty string of at most 255 characters (Clerk's are `org_` and some 27 more), so an empty
  *   string can never read as bound.
- * - `app_user` may INSERT the column, so a team a request creates (with its provider organization) can be born bound,
- *   and may not UPDATE it: the column grant of 0018 (`UPDATE (name)`) is unchanged, so a request can neither bind an
- *   existing row nor change a binding. The insert policy of 0018 still confines a new row to the request's tenant.
+ * - `app_user` gets no grant on the column, neither INSERT nor UPDATE: the column grants of 0018 (`INSERT (tenant_id,
+ *   slug, name)`, `UPDATE (name)`) are unchanged, so a request can neither bind a row, new or old, nor change a binding.
+ *   Binding is the owner's alone. (Granting INSERT would let one tenant's request bind a row of its own to the id of
+ *   another tenant's provider organization first, which the unique constraint would then keep that tenant's operator
+ *   from binding.)
  * - The read is unchanged: `organizations_read` is `USING (true)`, and table-level SELECT (0003) covers a new column.
  *
  * It names the one table it touches (the order-independence rule in ./index.ts).
@@ -34,11 +36,9 @@ export async function up(db: Kysely<any>): Promise<void> {
     await sql`
         ALTER TABLE organizations ADD CONSTRAINT organizations_provider_org_id_unique UNIQUE (provider_org_id)
     `.execute(db)
-    await sql`GRANT INSERT (provider_org_id) ON organizations TO app_user`.execute(db)
 }
 
 export async function down(db: Kysely<any>): Promise<void> {
-    await sql`REVOKE INSERT (provider_org_id) ON organizations FROM app_user`.execute(db)
     await sql`ALTER TABLE organizations DROP CONSTRAINT organizations_provider_org_id_unique`.execute(db)
     await sql`ALTER TABLE organizations DROP COLUMN provider_org_id`.execute(db)
 }

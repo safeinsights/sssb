@@ -19,8 +19,8 @@ interface OrganizationsTable {
     /**
      * The identity provider's id for the one organization this row stands for, or null while it is unbound (migration
      * 0026, safeinsights/sssb#438). Under the provider org source a person stands in the row only through that
-     * organization; an unbound row gives no one standing. Written at insert, or by an operator as the owner; never
-     * changed by a request.
+     * organization; an unbound row gives no one standing. Written only by the table's owner (an operator, or
+     * the simulated world's seed); a request holds no grant on it.
      */
     provider_org_id: ColumnType<string | null, string | null | undefined, string | null>
 }

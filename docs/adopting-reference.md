@@ -1037,7 +1037,8 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
   organization refuses every other, and the same answer as no membership goes to both: no team, missing from the
   switcher, no standing for a credential, an empty member list, and an `org.binding-refused` audit event. Nothing at run
   time binds or rebinds a row: bind each one as the database owner (the cutover row `auth-org-binding`, which has the
-  SQL), or give a team your app creates at request time its organization's id in the same insert. The simulated world's
+  SQL); a request cannot write the column, so a team your app creates at request time is unbound until you bind it. The
+  simulated world's
   seed binds its own orgs.
 - **`'fixed'`, with `homeOrgSlug` and an optional `defaultRole`**: for an app that uses the provider without its
   organizations. It needs `tenancy: 'single'`: it reads nothing from the provider about orgs or roles, so with a multi

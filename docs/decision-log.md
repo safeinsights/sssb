@@ -11277,10 +11277,12 @@ the fix (store the provider's id) and to ship it as an ordinary public PR, since
   `OrgRef`; the identity source's `orgId(slug)` for a member list and an invitation). Rejected: a check in each
   route's org lookup, which the manage-all test (a slug comparison, no lookup) and every future route would miss.
 - **The column** (migration 0026): `organizations.provider_org_id`, nullable, a CHECK of 1 to 255 characters, and
-  UNIQUE across every tenant, so one provider organization stands for at most one row anywhere. `app_user` may INSERT it
-  (a team a request creates, with its provider organization, can be born bound) and never UPDATE it, so no request binds
-  or rebinds a row. Proved in `packages/kit/src/db/rls-proofs.ts`. Rejected: no grant at all, which would leave a
-  team an app creates at request time with no standing until an operator binds it.
+  UNIQUE across every tenant, so one provider organization stands for at most one row anywhere. `app_user` gets no
+  grant on it, INSERT or UPDATE, so no request binds or rebinds a row: binding is the owner's. Proved in
+  `packages/kit/src/db/rls-proofs.ts`. Rejected (after the first review round): an INSERT grant, so a team a request
+  creates could be born bound. Nothing in SSSB creates one, and with the table-wide UNIQUE it would let one tenant's
+  request bind a row to another tenant's provider organization first, which would keep that tenant's operator from
+  binding its own row. A team an app creates at request time is unbound until an operator binds it.
 - **A row with no id gives no standing, and an operator binds it** (the cutover row `auth-org-binding`: an `UPDATE` as
   the database owner). Rejected: binding on first resolve, which is the bug itself for the operator org before it
   exists in the provider, and on upgrade would bind for good a look-alike made earlier; binding on first resolve only

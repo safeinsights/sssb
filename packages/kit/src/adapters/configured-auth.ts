@@ -349,12 +349,13 @@ export function configuredAuth(
     // and in a multi tenancy any tenant's (the binding check then needs the slug to be held by one row only).
     const tenantOfCredential = tenancy.kind === 'single' ? tenancy.tenantSlug : undefined
 
+    // In insertion order, so the oldest is forgotten first once it is full (a Set iterates in insertion order).
     const recorded = new Set<string>()
     const record = async (row: OrgBinding, userId: string, providerOrgId: string): Promise<void> => {
         // Keyed on what the row holds too, so a row an operator rebinds or unbinds is recorded again.
         const key = `${row.id} ${row.providerOrgId ?? ''} ${providerOrgId}`
         if (!rows.refused || recorded.has(key)) return
-        if (recorded.size >= REFUSALS_REMEMBERED) recorded.clear()
+        if (recorded.size >= REFUSALS_REMEMBERED) recorded.delete(recorded.values().next().value!)
         recorded.add(key)
         const reason = row.providerOrgId === null ? 'unbound' : 'mismatch'
         try {
