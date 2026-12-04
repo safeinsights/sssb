@@ -11535,3 +11535,11 @@ session: minting a token, approving a command-line sign-in, granting a role.
 - **Unverified against Clerk** (to go into the cutover row `auth-second-factor` in slice 3):
     - whether a `second_factor` session verification sets `fva[1]` to 0;
     - whether `getToken({ skipCache: true })` carries it to the next request.
+
+## The showcase's static-demo budget, raised for the step-up (2026-12-04, `feat/require-2fa-step-up-apps`)
+
+The step-up dialog in the demo (Mantine's `Modal`, the confirm step it shows and the hook, imported by the demo shell)
+adds about 26 KB to the single-file build: showcase 977977 bytes before, 1003904 after; starter 900040 to 925861. The
+showcase's budget goes from 1002000 to 1035000, its 3% rule (31096 bytes of room). The starter's 980000 still holds.
+Rejected: building the demo's step-up without the dialog, which would leave the demo's twin showing nothing of what the
+server asks.
