@@ -56,11 +56,14 @@ export function OrgGlue({
             error={error}
             onInvite={async (invite) => {
                 setError(null)
-                const response = await fetch('/api/org/invite', {
-                    method: 'POST',
-                    headers: { 'content-type': 'application/json' },
-                    body: JSON.stringify(invite),
-                })
+                // An invitation grants a role that outlives the session: the server may ask for a recent second factor.
+                const response = await run(() =>
+                    fetch('/api/org/invite', {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify(invite),
+                    }),
+                )
                 if (!response.ok) {
                     const body = (await response.json().catch(() => ({}))) as { error?: string }
                     setError(body.error === 'duplicate' ? t('inviteDuplicate') : t('inviteFailed'))
@@ -88,11 +91,11 @@ export function OrgGlue({
                                 body: JSON.stringify(input),
                             }),
                         )
-                        if (response.ok) {
-                            const { secret } = (await response.json()) as { id: string; secret: string }
-                            setNewSecret(secret)
-                            await refreshEndpoints()
-                        }
+                        // A refusal (a step-up the person did not answer, say) rejects, so the card keeps what they typed.
+                        if (!response.ok) throw new Error(`POST /api/webhook-endpoints answered ${response.status}`)
+                        const { secret } = (await response.json()) as { id: string; secret: string }
+                        setNewSecret(secret)
+                        await refreshEndpoints()
                     }}
                     onToggle={async (id, enabled) => {
                         const response = await fetch(`/api/webhook-endpoints/${id}`, {

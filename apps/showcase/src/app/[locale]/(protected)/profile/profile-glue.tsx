@@ -127,8 +127,10 @@ export function ProfileGlue({
                                 if (!yourData.export) return
                                 // A download is a navigation, which can show no dialog: checked first, with the step-up.
                                 const url = `/api/personal-data/export/${yourData.export.requestId}/download`
-                                const checked = await run(() => fetch(`${url}?check`))
-                                if (checked.status === 204) window.location.assign(url)
+                                const checked = await run(() => fetch(`${url}?check`, { cache: 'no-store' }))
+                                if (checked.status !== 204)
+                                    throw new Error(`GET ${url}?check answered ${checked.status}`)
+                                window.location.assign(url)
                             }}
                             onRequestErase={async (confirm) => {
                                 await post(run, '/api/personal-data/erase', { confirm })

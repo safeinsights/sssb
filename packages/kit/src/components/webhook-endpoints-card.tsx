@@ -42,6 +42,7 @@ export function WebhookEndpointsCard({
     const [url, setUrl] = useState('')
     const [kinds, setKinds] = useState<string[]>([])
     const [busy, setBusy] = useState(false)
+    const [failed, setFailed] = useState(false)
 
     return (
         <Card withBorder padding="lg" radius="md" data-testid="webhook-endpoints-card">
@@ -155,16 +156,24 @@ export function WebhookEndpointsCard({
                         style={{ alignSelf: 'flex-start' }}
                         onClick={() => {
                             setBusy(true)
+                            setFailed(false)
                             onCreate({ url: url.trim(), eventKinds: kinds })
                                 .then(() => {
                                     setUrl('')
                                     setKinds([])
                                 })
+                                // A refused create keeps what was typed, and says it did not happen.
+                                .catch(() => setFailed(true))
                                 .finally(() => setBusy(false))
                         }}
                     >
                         {t('createButton')}
                     </Button>
+                    {failed ? (
+                        <Text size="sm" c="red.8" role="alert" data-testid="webhook-create-failed">
+                            {t('createFailed')}
+                        </Text>
+                    ) : null}
                 </Stack>
             </Stack>
         </Card>

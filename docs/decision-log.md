@@ -11560,9 +11560,17 @@ safeinsights/sssb#421, the last slice.
   outlive the session: `requireRecentSecondFactor` at ten minutes, asked only where the requirement covers the person
   (`auth.secondFactorCoversPerson`), so the showcase with the setting off behaves as before. Rejected: asking always,
   which would refuse every person with no second factor, the showcase's default world included.
-- **The static demo** answers the step-up for the webhook endpoint in the shell (`world.stepUpNeeded`). Its personal-data
-  actions are not stepped up: the demo has no server to enforce them, and the endpoint shows the dialog.
+- **Invitations step up too** (after the first review round): an invitation grants a role that outlives the session, as
+  broad a grant as the endpoint, so the showcase's invite route asks the same way and its screen goes through `run`.
+  Rejected: leaving them out as no part of the worked example, which would let a stolen session do with an invitation
+  what it is refused with an endpoint.
+- **The static demo** answers the step-up for the webhook endpoint and the invitation in the shell
+  (`world.stepUpNeeded`). Its personal-data actions are not stepped up: the demo has no server to enforce them, and the
+  grants show the dialog.
 - **E2E.** The starter's `second-factor-required` project ages the session by re-signing its cookie with the test world's
   own secret (no app code can), and asks for a copy. The showcase's step-up before an endpoint is walked in its
   static demo with Playwright's clock; its server half is held by route tests. Rejected: a second showcase server with
   the setting on, for one spec, and a test-only route that ages a session, which would ship.
+- **A refused call says so.** The "Your data" section shows its error for a download the check refused, and the webhook
+  card keeps what was typed and says the endpoint was not added. The `?check` answer is `no-store` and asked with
+  `cache: 'no-store'`.

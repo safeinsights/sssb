@@ -406,6 +406,7 @@
         "urlPlaceholder": "https://example.com/webhooks",
         "eventKindsLabel": "Eventos",
         "createButton": "Agregar endpoint",
+        "createFailed": "No se añadió el endpoint. Vuelve a intentarlo.",
         "enabled": "activado",
         "disabled": "desactivado",
         "simulatorEndpointsTitle": "Endpoints",

@@ -84,8 +84,8 @@ export interface DemoShellProps {
     appName: ReactNode
 }
 
-/** The twin of the age the showcase's endpoint route asks for. */
-const WEBHOOK_STEP_UP_MINUTES = 10
+/** The twin of the age the showcase's endpoint and invitation routes ask for. */
+const GRANT_STEP_UP_MINUTES = 10
 
 export function DemoShell({
     world,
@@ -107,6 +107,16 @@ export function DemoShell({
     const personId = person?.id ?? ''
     // The demo has no server to answer a step-up, so the sensitive action's call answers it here.
     const stepUp = useSecondFactorStepUp(world.secondFactorClient, { securityHref: '#/security' })
+    /** The twin of a route that asks for a recent second factor before it grants something: refused rejects. */
+    const granting = async (grant: () => unknown) => {
+        const answered = await stepUp.run(async () => {
+            const asked = world.stepUpNeeded(GRANT_STEP_UP_MINUTES)
+            if (asked) return Response.json({ error: 'second-factor-step-up', ...asked }, { status: 403 })
+            await grant()
+            return new Response(null, { status: 204 })
+        })
+        if (!answered.ok) throw new Error('a recent second factor was not proved')
+    }
     const [asked, setAsked] = useState({ personId: '', route: 'dashboard' })
     // Where this person was going: never where somebody else was.
     const destination = asked.personId === personId ? asked.route : 'dashboard'
@@ -342,7 +352,7 @@ export function DemoShell({
                         roles={ROLES.filter(isAssignableRole)}
                         canManage={canManage}
                         error={world.inviteError}
-                        onInvite={world.sendInvite}
+                        onInvite={(invite) => granting(() => world.sendInvite(invite))}
                     >
                         {canManage ? (
                             <WebhookEndpointsCard
@@ -358,19 +368,7 @@ export function DemoShell({
                                 eventKindOptions={[...WEBHOOK_EVENT_KINDS]}
                                 newSecret={world.newWebhookSecret}
                                 onDismissSecret={world.dismissNewWebhookSecret}
-                                onCreate={async (input) => {
-                                    await stepUp.run(async () => {
-                                        const asked = world.stepUpNeeded(WEBHOOK_STEP_UP_MINUTES)
-                                        if (asked) {
-                                            return Response.json(
-                                                { error: 'second-factor-step-up', ...asked },
-                                                { status: 403 },
-                                            )
-                                        }
-                                        world.createEndpoint(input)
-                                        return new Response(null, { status: 204 })
-                                    })
-                                }}
+                                onCreate={(input) => granting(() => world.createEndpoint(input))}
                                 onToggle={async (id, enabled) => world.toggleEndpoint(id, enabled)}
                                 onDelete={async (id) => world.deleteEndpoint(id)}
                             />

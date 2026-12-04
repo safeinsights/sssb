@@ -12,8 +12,7 @@
 **What changed.** The generated app's screens now answer a step-up. Personal-data calls go through `run` from the new
 `src/app/[locale]/step-up-glue.tsx`, which asks for a code in SSSB's dialog, and the copy download is checked first with
 `?check` before the browser navigates to it. `RealSecondFactorClientBridge` (`@sssb/kit/adapters/real/security-form`)
-hands the real client to a component that loads it with `import()`. The static demo asks for a recent second factor
-before a webhook endpoint where it requires one.
+hands the real client to a component that loads it with `import()`. The static demo asks for a recent second factor before a webhook endpoint or an invitation where it requires one. `YourDataSection`'s `onDownload` may return a promise, and a rejection shows the section's error; `WebhookEndpointsCard` keeps the form and says so when `onCreate` rejects (new copy `webhooks.createFailed`).
 
 **To adopt.** Required for an app that turns `params.auth.secondFactor` on, since its personal-data routes answer a
 step-up that your screens must act on:

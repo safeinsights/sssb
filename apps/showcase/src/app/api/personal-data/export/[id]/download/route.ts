@@ -37,7 +37,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         // for in a dialog before it navigates here: only the subject, authorized above, is ever answered.
         if (new URL(request.url).searchParams.has('check')) {
             await stepUpForPersonalData(user)
-            return new Response(null, { status: 204 })
+            return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
         }
         return redirectToCopy(user, scope, id)
     })
