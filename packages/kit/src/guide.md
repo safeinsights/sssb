@@ -398,7 +398,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   (`src/app/[locale]/(protected)/security/page.tsx`) reads only the session and passes `user.secondFactor` through to
   the screen, importing nothing else for it, so by the page rules above it needs no `authorize`. A deployment that requires one sets
   `params.auth.secondFactor` (`'all'`, or `some` of its teams, roles or people; off by default), which the auth port
-  enforces on the server from the session itself, never from `hasSecondFactor(user)`, which says only what is set up.
+  enforces on the server from the session itself, not from `hasSecondFactor(user)` alone, which says only what is set
+  up.
 
 ## UI
 
