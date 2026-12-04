@@ -106,18 +106,18 @@ function primaryEmailVerified(user: {
     return user.primaryEmailAddress?.verification?.status === 'verified'
 }
 
-/**
- * The second factors Clerk says the account has, fail-closed: an authenticator only when `totpEnabled` is exactly
- * `true`, a phone only when a number on the account has `reservedForSecondFactor` exactly `true`, backup codes only
- * when `backupCodeEnabled` is exactly `true`. Anything else (null, undefined, a string, no phone list) is not a factor.
- * Backup codes count for nothing without a factor, which `secondFactorState` sees to.
- */
 /** The session's second factor (`AuthUser.sessionSecondFactor`) from Clerk's factor-verification age, as a spread. */
 function sessionSecondFactorOf(factorVerificationAge: unknown): { sessionSecondFactor?: SessionSecondFactor } {
     const passed = sessionSecondFactorFrom(factorVerificationAge)
     return passed ? { sessionSecondFactor: passed } : {}
 }
 
+/**
+ * The second factors Clerk says the account has, fail-closed: an authenticator only when `totpEnabled` is exactly
+ * `true`, a phone only when a number on the account has `reservedForSecondFactor` exactly `true`, backup codes only
+ * when `backupCodeEnabled` is exactly `true`. Anything else (null, undefined, a string, no phone list) is not a factor.
+ * Backup codes count for nothing without a factor, which `secondFactorState` sees to.
+ */
 function secondFactorOf(user: {
     totpEnabled?: unknown
     backupCodeEnabled?: unknown

@@ -694,6 +694,25 @@ describe.each([
             expect(await auth.secondFactorCoversPerson?.()).toBe(false)
         })
 
+        it('under some orgs, counts only memberships bound to their rows: a look-alike team covers nobody', async () => {
+            const { auth, base } = setup(some({ orgs: ['depot'] }), HARBOR_PERSON)
+            vi.mocked(base.listMyOrgs).mockResolvedValue([
+                { slug: 'annex', name: 'Annex', role: 'admin', providerOrgId: 'org_annex' },
+                // A provider organization holding the covered team's slug, not the one its row is bound to.
+                { slug: 'depot', name: 'Depot', role: 'admin', providerOrgId: 'org_impostor' },
+            ])
+            vi.mocked(base.getCurrentUser).mockResolvedValue(actingIn('annex', 'admin'))
+            expect(await auth.getCurrentUser()).toMatchObject({ orgSlug: 'annex' })
+        })
+
+        it("reads the person's teams once to switch, however many questions it answers", async () => {
+            const { auth, base } = setup(some({ orgs: ['nowhere'] }), HARBOR_PERSON)
+            vi.mocked(base.getCurrentUser).mockResolvedValue(actingIn('depot', 'member'))
+            await auth.setActiveOrg('annex')
+            expect(base.setActiveOrg).toHaveBeenCalledWith('annex')
+            expect(base.listMyOrgs).toHaveBeenCalledTimes(1)
+        })
+
         it('under some roles, covers a person who holds the role in any of their teams', async () => {
             const { auth, base } = setup(some({ roles: ['admin'] }), HARBOR_PERSON)
             // Acting in depot as a member, and an admin of annex.

@@ -447,12 +447,12 @@ export function configuredAuth(
      * - they hold standing in the operator org, whose manage-all reaches every team, the covered ones included;
      * - the app's rule answers anything but `false` for any of those placements.
      */
-    const requiresSecondFactor = async (user: AuthUser): Promise<boolean> => {
+    const requiresSecondFactor = async (user: AuthUser, orgs: () => Promise<OrgRef[]>): Promise<boolean> => {
         if (secondFactor.kind === 'off') return false
         if (secondFactor.kind === 'all') return true
         const placements: { orgSlug: string; role: AuthUser['role'] }[] = [{ orgSlug: user.orgSlug, role: user.role }]
         if (!fixed) {
-            for (const org of await boundOrgsOf(user)) placements.push({ orgSlug: org.slug, role: org.role })
+            for (const org of await orgs()) placements.push({ orgSlug: org.slug, role: org.role })
         }
         for (const { orgSlug, role } of placements) {
             if (orgSlug !== '' && orgSlug === staffOrgSlug && hasStanding(role)) return true
@@ -477,15 +477,22 @@ export function configuredAuth(
      * The signed-in person as the settings place them, and whether all that stands between them and the app is the second
      * factor the deployment requires of their session (`pending`); null for nobody, or a person the settings refuse.
      */
-    const resolve = async (): Promise<{ user: AuthUser; pending: boolean } | null> => {
+    const resolve = async (): Promise<{
+        user: AuthUser
+        pending: boolean
+        /** The person's bound orgs, read at most once per resolution and shared by whoever needs them. */
+        orgs: () => Promise<OrgRef[]>
+    } | null> => {
         const user = await placed()
         if (!user) return null
+        let read: Promise<OrgRef[]> | undefined
+        const orgs = () => (read ??= boundOrgsOf(user))
         // Passed only by a session that passed a second factor of a person who has one set up: a provider may count a
         // check that is no factor of theirs (Clerk's emailed code for a new device) as the session's second factor.
         if (secondFactor.kind === 'off' || (passedSecondFactor(user) && hasSecondFactor(user))) {
-            return { user, pending: false }
+            return { user, pending: false, orgs }
         }
-        return { user, pending: await requiresSecondFactor(user) }
+        return { user, pending: await requiresSecondFactor(user, orgs), orgs }
     }
 
     /**
@@ -631,8 +638,9 @@ export function configuredAuth(
         },
 
         async listMyOrgs(): Promise<OrgRef[]> {
-            const user = await port.getCurrentUser()
-            if (!user) return []
+            const resolved = await resolve()
+            if (!resolved || resolved.pending) return []
+            const { user } = resolved
             if (fixed) {
                 // The org row's name, read per call (a rename shows at once); the slug when the row is missing,
                 // which the cutover row `auth-tenancy` says to create.
@@ -641,7 +649,7 @@ export function configuredAuth(
                     (await rows.name?.(user.tenantSlug, fixed.homeOrgSlug).catch(() => null)) ?? fixed.homeOrgSlug
                 return [{ slug: fixed.homeOrgSlug, name, role: fixed.role }]
             }
-            return boundOrgsOf(user)
+            return resolved.orgs()
         },
 
         async refusal(): Promise<AuthRefusal | null> {
@@ -659,7 +667,7 @@ export function configuredAuth(
             if (secondFactor.kind === 'off') return false
             const resolved = await resolve()
             if (!resolved) return false
-            return resolved.pending || (await requiresSecondFactor(resolved.user))
+            return resolved.pending || (await requiresSecondFactor(resolved.user, resolved.orgs))
         },
 
         async pendingSecondFactor(): Promise<PendingPerson | null> {
@@ -680,13 +688,15 @@ export function configuredAuth(
         async setActiveOrg(orgSlug: string): Promise<void> {
             // A session that lacks a required second factor switches nowhere: the requirement covers the person in every
             // team of theirs, so there is nowhere it would not apply.
-            await port.requireUser()
+            const resolved = await resolve()
+            if (!resolved) throw new AuthRequiredError()
+            if (resolved.pending) throw new SecondFactorRequiredError()
             if (fixed) {
                 if (orgSlug !== fixed.homeOrgSlug) throw new ForbiddenError(`no membership in org: ${orgSlug}`)
                 return
             }
             // Only an org the switcher offers: one the person belongs to whose row is bound to its provider organization.
-            if (!(await port.listMyOrgs()).some((org) => org.slug === orgSlug)) {
+            if (!(await resolved.orgs()).some((org) => org.slug === orgSlug)) {
                 throw new ForbiddenError(`no membership in org: ${orgSlug}`)
             }
             return base.setActiveOrg(orgSlug)
