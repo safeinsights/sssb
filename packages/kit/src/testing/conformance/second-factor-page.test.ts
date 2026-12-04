@@ -122,6 +122,35 @@ describe('second-factor-page', () => {
             'app/(site)/[locale]/layout.tsx': "import { theme } from '@/theme'\nexport default theme\n",
             'theme.ts': `${AUTH}export const theme = () => 1\nexport const mine = () => auth.requireUser()\n`,
             'app/(site)/[locale]/security/page.tsx': PAGE,
+            'app/(site)/[locale]/signin/page.tsx': PAGE,
+        })
+        expect(secondFactorPageGaps(appDir).guarded).toEqual([])
+    })
+
+    it('reads a layout that does not wrap the sign-in page strictly, wherever it stands', () => {
+        const files = {
+            'app/(app)/[locale]/layout.tsx': "import { Shell } from '@/shell'\nexport default Shell\n",
+            'shell.tsx': `${AUTH}export async function Shell() { await auth.requireUser() }\n`,
+            'app/(app)/[locale]/security/page.tsx': PAGE,
+        }
+        const elsewhere = app({ ...files, 'app/(site)/[locale]/signin/page.tsx': PAGE })
+        expect(secondFactorPageGaps(elsewhere).guarded).toEqual([
+            'src/app/(app)/[locale]/layout.tsx (through src/shell.tsx)',
+        ])
+        // Wrapping the sign-in page too, it cannot require a user of everyone, so the module is taken for a helper.
+        const shared = app({ ...files, 'app/(app)/[locale]/signin/page.tsx': PAGE })
+        expect(secondFactorPageGaps(shared).guarded).toEqual([])
+    })
+
+    it("does not count a redirect only a Server Action's body makes, in a layout or what it imports", () => {
+        const HEADER =
+            `import { redirect } from 'next/navigation'\n${AUTH}export async function Header() {\n` +
+            "    async function leave() { 'use server'; redirect('/') }\n    void leave\n    return await auth.getCurrentUser()\n}\n"
+        const appDir = app({
+            'app/[locale]/layout.tsx': "import { Header } from '@/header'\nexport default Header\n",
+            'app/[locale]/(account)/layout.tsx': HEADER,
+            'header.tsx': HEADER,
+            [ACCOUNT]: PAGE,
         })
         expect(secondFactorPageGaps(appDir).guarded).toEqual([])
     })

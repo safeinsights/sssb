@@ -14,12 +14,14 @@ import type { CheckImpl } from './types'
  * How it reads the app: a page under `src/app` serves `/[locale]/security` once route groups `(name)` and slots `@name`
  * are dropped from its path; that file reads `pendingSecondFactor` off the `auth` it imports from
  * `@sssb/kit/adapters/index`, and neither `auth.requireUser` nor `auth.requireRole`; and no layout or template wrapping
- * it imports `redirect`, `permanentRedirect`, `unauthorized` or `forbidden` from `next/navigation`, or reads
+ * it uses `redirect`, `permanentRedirect`, `unauthorized` or `forbidden` from `next/navigation`, or reads
  * `auth.requireUser` or `auth.requireRole`. The app modules a wrapper imports are read too, at any depth, so a guard
- * component counts. For a wrapper below `[locale]` they are read the same way as the wrapper; the root and locale
- * layouts wrap every page and import much that has nothing to do with them, so a module they reach counts only when it
- * both reads the session and imports one of those from `next/navigation`. A `'use server'` module or function body is
- * not read: it answers an action, not the page.
+ * component counts. How strictly depends on whether the wrapper also wraps the sign-in page (`/[locale]/signin`; with
+ * none found, the root and locale layouts are taken to). One that does not is the security page's own, and its imports
+ * are read the same way as the wrapper. One that does cannot turn every signed-out visitor away without looping, and
+ * imports much that has nothing to do with this page, so a module it reaches counts only when it both reads the session
+ * and uses one of those from `next/navigation`. A `'use server'` module or function body is not read: it answers an
+ * action, not the page.
  *
  * What it does not read: whether a redirect it finds would run for this person (a layout that redirects for another
  * reason fails too, and the app opts out by name), a redirect made any other way (a helper in a package, `notFound()`, a
@@ -29,6 +31,7 @@ import type { CheckImpl } from './types'
 
 const ADAPTERS = '@sssb/kit/adapters/index'
 const SECURITY_PATH = '[locale]/security'
+const SIGN_IN_PATH = '[locale]/signin'
 const PAGE = /^page\.(tsx?|jsx?)$/
 /** A route group or a slot, which is no part of the URL. */
 const NOT_IN_URL = /^(\(.*\)|@.*)$/
@@ -90,16 +93,19 @@ function readsOfAuth(source: ts.SourceFile, members: ReadonlySet<string>): boole
     )
 }
 
-/** Whether `source` imports from `next/navigation` a way to turn a person away. */
+/** Whether `source` uses a way `next/navigation` has to turn a person away, outside a Server Action's body. */
 function interrupts(source: ts.SourceFile): boolean {
     return [...TURNS_AWAY_IMPORTS].some((name) => {
         const { named, spaces } = localNames(source, 'next/navigation', name)
-        const onSpace = (node: ts.Node) =>
-            ts.isPropertyAccessExpression(node) &&
-            node.name.text === name &&
-            ts.isIdentifier(node.expression) &&
-            spaces.has(node.expression.text)
-        return named.size > 0 || (spaces.size > 0 && some(source, onSpace))
+        if (named.size === 0 && spaces.size === 0) return false
+        return some(source, (node) =>
+            ts.isIdentifier(node)
+                ? named.has(node.text) && !ts.isImportSpecifier(node.parent)
+                : ts.isPropertyAccessExpression(node) &&
+                  node.name.text === name &&
+                  ts.isIdentifier(node.expression) &&
+                  spaces.has(node.expression.text),
+        )
     })
 }
 
@@ -111,7 +117,7 @@ const guards = (source: ts.SourceFile) => interrupts(source) && readsOfAuth(sour
 
 /**
  * The file that turns a person away among `wrapper` and the app modules it imports, at any depth, or undefined. Under a
- * `shared` wrapper (the root or locale layout) an imported module counts only when it is a guard.
+ * wrapper that is `shared` with the sign-in page, an imported module counts only when it is a guard.
  */
 function turningAway(
     wrapper: string,
@@ -141,11 +147,21 @@ function turningAway(
     return undefined
 }
 
-/** Whether `dir`, under `appRoot`, is the root's, the locale's or a route group's above it: what wraps every page. */
-function wrapsEveryPage(appRoot: string, dir: string): boolean {
-    const segments = path.relative(appRoot, dir).split(path.sep).filter(Boolean)
-    const locale = segments.indexOf('[locale]')
-    return locale === -1 ? segments.every((segment) => NOT_IN_URL.test(segment)) : locale === segments.length - 1
+/** The URL path of the page file `file` under `appRoot`: its directory without route groups and slots. */
+const urlOf = (appRoot: string, file: string) =>
+    path
+        .relative(appRoot, path.dirname(file))
+        .split(path.sep)
+        .filter((segment) => !NOT_IN_URL.test(segment))
+        .join('/')
+
+/**
+ * Whether the wrappers of `dir` also wrap a sign-in page; where the app has none the check can find, whether `dir` is
+ * the root's or the locale's own.
+ */
+function wrapsSignIn(appRoot: string, signIns: readonly string[], dir: string): boolean {
+    if (signIns.length === 0) return dir === appRoot || dir === path.join(appRoot, '[locale]')
+    return signIns.some((page) => page.startsWith(dir + path.sep))
 }
 
 /** What the check finds: the walk's size, the pages at the security path, and what is wrong with them. */
@@ -166,20 +182,15 @@ export function secondFactorPageGaps(appDir: string): {
     const rel = (file: string) => relativeTo(appDir, file)
     if (!isDirectory(appRoot)) return { walked: 0, pages: [], unread: [], requiring: [], guarded: [], unreadable: [] }
     const files = renderingFiles(appRoot, unreadable)
-    const pages = files.filter(
-        (file) =>
-            PAGE.test(path.basename(file)) &&
-            path
-                .relative(appRoot, path.dirname(file))
-                .split(path.sep)
-                .filter((segment) => !NOT_IN_URL.test(segment))
-                .join('/') === SECURITY_PATH,
-    )
+    const serving = (url: string) =>
+        files.filter((file) => PAGE.test(path.basename(file)) && urlOf(appRoot, file) === url)
+    const pages = serving(SECURITY_PATH)
+    const signIns = serving(SIGN_IN_PATH)
     const unread = pages.filter((page) => !readsOfAuth(parse(page), new Set(['pendingSecondFactor'])))
     const requiring = pages.filter((page) => readsOfAuth(parse(page), TURNS_AWAY_MEMBERS))
     const guarded = pages.flatMap((page) =>
         wrappersOf(page, appRoot, unreadable).flatMap((wrapper) => {
-            const by = turningAway(wrapper, srcDir, unreadable, wrapsEveryPage(appRoot, path.dirname(wrapper)))
+            const by = turningAway(wrapper, srcDir, unreadable, wrapsSignIn(appRoot, signIns, path.dirname(wrapper)))
             return by === undefined ? [] : [by === wrapper ? rel(wrapper) : `${rel(wrapper)} (through ${rel(by)})`]
         }),
     )

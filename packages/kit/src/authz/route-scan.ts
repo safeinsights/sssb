@@ -2610,8 +2610,10 @@ class Reach {
 
     /** Whether `e` is SSSB's `auth`: the named import, or the member of the module's namespace import. */
     private isSssbAuth(e: ts.Expression): boolean {
-        const namespaced = ts.isPropertyAccessExpression(e) && e.name.text === 'auth'
-        const head = namespaced ? unwrap(e.expression) : e
+        const namespaced =
+            (ts.isPropertyAccessExpression(e) && e.name.text === 'auth') ||
+            (ts.isElementAccessExpression(e) && this.writtenKey(e.argumentExpression) === 'auth')
+        const head = namespaced ? unwrap((e as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression) : e
         if (!ts.isIdentifier(head)) return false
         const imported = valueImportOf(declarationOf(this.src, head))
         if (imported?.module !== ADAPTERS_MODULE) return false

@@ -70,8 +70,9 @@ export interface DemoSecondFactors {
     currentCode(personId: string): string | null
     /**
      * When the demo's session of `personId` last passed a second factor (epoch milliseconds), or null: its sign-in's
-     * second step (`verifySignIn`) and a step-up (`client(...).verify`) set it; `endSession` (which its host calls at sign-out), a removal and `forget` clear it. The twin of the
-     * fake session's `sf` claim and of Clerk's `fva`.
+     * second step (`verifySignIn`), a step-up (`client(...).verify`) and the Simulator's `standIn` set it; `endSession`
+     * (which its host calls at sign-out), a removal and `forget` clear it. The twin of the fake session's `sf` claim and
+     * of Clerk's `fva`.
      */
     passedAt(personId: string): number | null
     /**

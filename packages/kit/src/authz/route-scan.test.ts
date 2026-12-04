@@ -3437,6 +3437,9 @@ describe('a pending person authorizes nothing (safeinsights/sssb#421)', () => {
         expectVerdicts(verdicts(post(handler('await adapters.auth[request.url as "x"]!()'), NAMESPACE)), {
             POST: 'open',
         })
+        expectVerdicts(verdicts(post(handler('await adapters["auth"][request.url as "x"]!()'), NAMESPACE)), {
+            POST: 'open',
+        })
         const KEY = `${SESSION}const PENDING = 'pendingSecondFactor' as const\nconst USER = 'requireUser' as const\n`
         expectVerdicts(verdicts(post(handler('await auth[PENDING]!()'), KEY)), { POST: 'open' })
         expectVerdicts(verdicts(post(handler('await auth[USER]()'), KEY)), { POST: 'authorized' })
