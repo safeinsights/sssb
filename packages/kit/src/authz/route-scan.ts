@@ -106,7 +106,8 @@ import { parentDomainProblem } from '../server-lib/cross-site'
  *
  * - the session: `auth.requireUser()` or `auth.getCurrentUser()`, a member of that name called on an import or on an
  *   ambient `declare` the file never assigns (`isSessionReceiver`), and handed nothing of the request. A call that
- *   reaches `pendingSecondFactor` never counts: it answers a person whose session lacks a required second factor;
+ *   names `pendingSecondFactor`, or reads SSSB's `auth` by a key not written out, never counts: the first answers a
+ *   person whose session lacks a required second factor (an imported helper that returns what it answers is not seen);
  * - `abilityActorFromUser` or `abilityActorFromService`, imported by that name, whose first argument is itself such an
  *   actor (`abilityActorFromService(identity)`, `identity` the service wrapper's). SSSB's other builders
  *   (`abilityActorFromCredential`, `machineActor`) are judged as a helper is, by what they are handed;

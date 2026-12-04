@@ -32,8 +32,8 @@ const E2E_BUILD = process.env['E2E_BUILD'] === '1'
 /**
  * A second server, with a second factor required of every session (`AUTH_SECOND_FACTOR=all`), for the
  * `second-factor-required` project: the setting is read when a server starts, so it cannot share the first one. Its
- * port is 10000 above the app's own (so it differs wherever the app's does, per app and per worktree;
- * `E2E_SECOND_FACTOR_PORT` overrides it), and it has a world of its own, emptied each time it starts, so nobody has a
+ * port is 10000 above the app's own (below it, for an app's port over 55535), so each app and each worktree has its
+ * own (`E2E_SECOND_FACTOR_PORT` overrides it), and it has a world of its own, emptied each time it starts, so nobody has a
  * factor.
  *
  * It always serves a production build, since `next dev` allows one server per app directory: with `E2E_BUILD=1` the

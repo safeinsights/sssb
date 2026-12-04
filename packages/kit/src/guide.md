@@ -406,8 +406,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   to the app. `auth.getCurrentUser()` answers null and `auth.requireUser()` throws `SecondFactorRequiredError`, which
   `src/app/api/respond.ts` answers 401 `{ error: 'second-factor-required' }` (checked before `AuthRequiredError`, which
   it extends), so a client sends the person to the security page rather than to sign in.
-- What such a session still reaches: sign-in, accept-invite, sign-out, the security page and, in simulated mode, the
-  Simulator's enrolment routes. The security page stays out of `(protected)`, reads `auth.pendingSecondFactor()` (which
+- What such a session still reaches: sign-in, accept-invite, sign-out, the security page, the identity provider's own
+  browser API and, in simulated mode, the Simulator's enrolment routes. The security page stays out of `(protected)`, reads `auth.pendingSecondFactor()` (which
   answers who the person is and what they have set up, nothing to authorize with), and sits under no layout that
   redirects: the conformance suite's `second-factor-page` check holds it there. The sign-in page sends a person whose
   `auth.refusal()` says `second-factor-required` to it, with `returnTo`.

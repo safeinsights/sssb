@@ -11436,13 +11436,19 @@ safeinsights/sssb#421, slice 3, over slice 1's port (the entry above of this dat
 - **The page allow-list gains `auth.pendingSecondFactor()`**, the case being the security page: it answers the caller's
   own name, address and factors, with no role, org or tenant, so it reads nothing org-scoped.
 - **The authorization scan refuses a pending person as an actor.** The plan expected the scan to refuse one already; it
-  counted it, as an imported helper handed nothing of the request. A call that reaches a member named
-  `pendingSecondFactor` is now refused. `PendingPerson` does not type-check as an actor either. Not seen: a helper of
-  the app's own that returns it.
-- **`second-factor-page` follows the layouts' own app imports** and counts `redirect`, `permanentRedirect`,
-  `auth.requireUser` and `auth.requireRole`, whether or not they would run for a pending person; a `'use server'` module
-  is skipped, since its redirect answers an action. Rejected: judging by the group's name, which an app may call
-  anything; and reading only the layout file, which a guard component walks past.
+  counted it, as an imported helper handed nothing of the request. A call that names a member `pendingSecondFactor`, or
+  reads SSSB's `auth` by a key not written out, is now refused. `PendingPerson` does not type-check as an actor either.
+  Not seen: a helper of the app's own that returns it.
+- **`second-factor-page` follows the layouts' app imports** and counts `redirect`, `permanentRedirect`, `unauthorized`,
+  `forbidden`, `auth.requireUser` and `auth.requireRole`, whether or not they would run for a pending person; a
+  `'use server'` module or function body is skipped, since it answers an action. Under a layout that does not also wrap
+  the sign-in page every imported module is read that way; under one that does, which cannot turn every signed-out
+  visitor away without looping, a module counts only when it both reads the session and calls one of those `next/navigation`
+  functions. Rejected,
+  each after a review found what it got wrong: reading every import strictly, which fails an app for a helper in an
+  unrelated module; going by the directory's name, which misses a guard under a second root layout; and reading only the
+  layout file, which a guard component walks past. Not seen: a helper handed the user, imported by a layout that wraps
+  sign-in too.
 - **The starter's e2e for it runs on a second server that always serves a production build**, since the setting is
   read at boot and `next dev` allows one server per app directory. With `E2E_BUILD=1` it serves the first server's
   build. The cost is one build on a local run. It asks `/api/personal-data` for the 401, not `/api/items`, so the spec
@@ -11456,18 +11462,13 @@ safeinsights/sssb#421, slice 3, over slice 1's port (the entry above of this dat
   session fact is the twin's own `passedAt`, ended at sign-out and at a new sign-in, with a `standIn` for the Simulator's
   control. Left for slice 4: the profile's "Your data" actions do not yet open the step-up dialog, so a covered person
   whose factor is older than ten minutes is refused there, and the download's check.
-- **After review.** The second e2e server's port is the app's port plus 10000 (minus 10000 above 55535) rather than a
-  port slot of its own: a
-  slot's default is validated against SSSB's reserved ranges, which a valid app default plus an offset can land in, and
-  the whole config then fails to load. `second-factor-page` reads strictly only the imports of a layout that does not
-  also wrap the sign-in page; under one that does, a module counts when it both reads the session and redirects or
-  refuses. Reading every import that strictly failed apps for a helper in an unrelated module, and going by the
-  directory's name missed a guard under a second root layout. Not seen: a helper handed the user, imported by a layout
-  that wraps sign-in too. The scan also refuses a computed key on SSSB's `auth`; an imported helper that returns a pending
-  person is still out of its sight. The security page is now outside the agreement gate, as it is outside
-  `(protected)`: it changes only the person's own factors. Left as they are: in real mode, where Clerk's client
-  sign-out fails, the route's sign-out leaves the browser's short-lived token, so sign-in sends the person back to the
-  page until it lapses, as `RealUserMenu`'s fallback lags.
+- **The second e2e server's port is the app's port plus 10000** (minus 10000 above 55535), not a port slot of its own:
+  a slot's default is validated against SSSB's reserved ranges, which a valid app default plus an offset can land in,
+  and the whole config then fails to load.
+- **Accepted as they are.** The security page is now outside the agreement gate, as it is outside `(protected)`: it
+  changes only the person's own factors. In real mode, where Clerk's client sign-out fails, the route's sign-out leaves
+  the browser's short-lived token, so sign-in sends the person back to the page until it lapses, as `RealUserMenu`'s
+  fallback lags.
 
 ## A step-up before a sensitive action, on SSSB's own screen (2026-12-04, `feat/require-2fa-step-up`)
 

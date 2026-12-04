@@ -120,7 +120,8 @@ export type StaticPresetOperationHandler<Args = unknown> = {
 export interface DemoWorldOptions {
     /**
      * Twin of `params.auth.secondFactor`: whose session must have passed a second factor. `'off'` when left out. A
-     * session passes one at the sign-in's code step, or when the Simulator becomes a person who has a factor set up;
+     * session passes one at the sign-in's code step, at a step-up, or when the Simulator becomes a person who has a
+     * factor set up;
      * setting one up passes nothing, so the person signs in again with it, as the simulated server has them do. The
      * shell keeps a pending person on its security screen. Presentation only: there is no server to refuse anything.
      */

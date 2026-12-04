@@ -25,7 +25,8 @@ import type { CheckImpl } from './types'
  *
  * What it does not read: whether a redirect it finds would run for this person (a layout that redirects for another
  * reason fails too, and the app opts out by name), a redirect made any other way (a helper in a package, `notFound()`, a
- * client router, the proxy), what the page does with what it reads, or a path alias other than `@/` and
+ * client router, the proxy), a helper handed the user and imported under a wrapper that also wraps sign-in, what the
+ * page does with what it reads, or a path alias other than `@/` and
  * `@sssb/app-config/`.
  */
 

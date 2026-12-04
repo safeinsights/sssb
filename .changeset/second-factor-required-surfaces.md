@@ -12,7 +12,8 @@
 group whose layout turns nobody away, and serves a person whose session lacks a required factor: the screen says one is
 required, offers set-up, then "Sign in again to finish" (or Continue, where the provider already counts the session),
 and returns them to `returnTo`. The sign-in page sends such a person there, and `respond.ts` answers
-`SecondFactorRequiredError` with 401 `{ error: 'second-factor-required' }`. `SecurityScreen` takes `pending` and
+`SecondFactorRequiredError` with 401 `{ error: 'second-factor-required' }` and `SecondFactorStepUpError` with 403
+`{ error: 'second-factor-step-up', maxAgeMinutes, enrol }`. `SecurityScreen` takes `pending` and
 `homeHref`, `AccountRefused` takes `reason` and `securityHref` (given no reason, it now names both causes, another
 site's account or a missing second factor, and links to the security page), and real mode has `RealPendingSecurityScreen`
 (`@sssb/kit/adapters/real/pending-security-screen`). The static demo's world takes a `secondFactor` option. The
