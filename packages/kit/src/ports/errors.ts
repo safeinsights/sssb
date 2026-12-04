@@ -29,6 +29,25 @@ export class ForbiddenError extends Error {
     }
 }
 
+/**
+ * Thrown by `requireRecentSecondFactor` (`@sssb/kit/server-lib/second-factor`) before a sensitive action, when the
+ * session has not passed a second factor within `maxAgeMinutes`: the person proves one now (`SecondFactorClient.verify`)
+ * and tries again. `enrol` is true for a person with no factor set up, who has nothing to prove one with: they set one
+ * up first. A `ForbiddenError`, so a route mapper that knows only that one still answers 403; a mapper that names it
+ * answers `{ error: 'second-factor-step-up', maxAgeMinutes, enrol? }`, which the kit's `useSecondFactorStepUp` reads.
+ */
+export class SecondFactorStepUpError extends ForbiddenError {
+    readonly maxAgeMinutes: number
+    readonly enrol: boolean
+
+    constructor(maxAgeMinutes: number, enrol: boolean) {
+        super(enrol ? 'a second factor must be set up for this' : 'a recent second factor is required for this')
+        this.name = 'SecondFactorStepUpError'
+        this.maxAgeMinutes = maxAgeMinutes
+        this.enrol = enrol
+    }
+}
+
 /** Thrown when a referenced resource doesn't exist (e.g. an unknown Snapshots snapshot name). Route
  *  glue turns this into a 404, distinct from ForbiddenError's 403 (bad input vs. missing thing). */
 export class NotFoundError extends Error {

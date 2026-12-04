@@ -1,6 +1,8 @@
 import { auth } from '../adapters/index'
 import { AuthRequiredError } from '../ports/errors'
+import { markSessionSecondFactorPassed } from '../adapters/fake/auth'
 import {
+    checkProof,
     confirmAuthenticator,
     proofCanStart,
     type ProofRefusal,
@@ -22,6 +24,8 @@ import type { SecondFactorProof } from '../ports/second-factor'
  * - POST `second-factor/confirm` `{ code }`: sets it up, answering the backup codes once.
  * - POST `second-factor/remove` and `second-factor/backup-codes`: without a proof, `{ status: 'confirm', needs: ['code'] }`
  *   (or a refusal when the change cannot start); with `{ proof: { code, kind? } }`, the change, once the code is taken.
+ * - POST `second-factor/verify` `{ proof? }`: a step-up, as removal asks: once the code is taken, the session's `sf`
+ *   claim says it passed a second factor now, and the answer is `{ status: 'done', value: null }`.
  *
  * EACH ROUTE ACTS ON THE SIGNED-IN PERSON AND NOBODY ELSE: the person is the session's (`requireSelf`: a user, or a
  * person whose session lacks only a required second factor, who sets one up here; 401 signed out), and
@@ -142,6 +146,21 @@ async function sensitive<T>(
     return fromStore(await act(user.id, proof))
 }
 
+/**
+ * POST `second-factor/verify` `{ proof? }`: a step-up (`requireRecentSecondFactor`). With no proof, `confirm` (a code),
+ * or why it cannot start (nothing set up, a lockout); with one, the code checked as any other, and once it is taken the
+ * session's `sf` claim says it passed a second factor now. The session's own person, and only theirs.
+ */
+function verify(request: Request): Promise<Response> {
+    return sensitive(request, async (personId, proof): Promise<StoreOutcome<null>> => {
+        const checked = await checkProof(personId, proof)
+        if (!checked.ok) return { status: 'refused', reason: checked.reason }
+        return (await markSessionSecondFactorPassed(personId))
+            ? { status: 'done', value: null }
+            : { status: 'refused', reason: 'failed' }
+    })
+}
+
 /** POST `second-factor/remove` `{ proof? }`. */
 function remove(request: Request): Promise<Response> {
     return sensitive(request, removeAuthenticator)
@@ -161,4 +180,5 @@ export const SECOND_FACTOR_ROUTES: Readonly<Record<string, Readonly<{ GET?: Hand
     'second-factor/confirm': { POST: confirm },
     'second-factor/remove': { POST: remove },
     'second-factor/backup-codes': { POST: backupCodes },
+    'second-factor/verify': { POST: verify },
 }

@@ -88,4 +88,12 @@ export interface SecondFactorClient {
     removeAuthenticator(): Promise<SecondFactorChallenge<void>>
     /** Replaces the whole set of backup codes with a new one, shown once. */
     regenerateBackupCodes(): Promise<SecondFactorChallenge<{ backupCodes: readonly string[] }>>
+    /**
+     * Proves a second factor NOW, for a sensitive action the server asked a recent one for (a step-up:
+     * `requireRecentSecondFactor`, `@sssb/kit/server-lib/second-factor`). Always a `confirm` first, never `done` on the
+     * session alone: a code from the authenticator app or an unused backup code, and nothing else. Once it is taken the
+     * session counts as having passed a second factor just now (`AuthUser.sessionSecondFactor` of zero minutes on the
+     * next request), and the caller retries the action. Refused `failed` for a person with no factor set up.
+     */
+    verify(): Promise<SecondFactorChallenge<void>>
 }

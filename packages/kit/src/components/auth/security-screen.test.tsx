@@ -57,6 +57,7 @@ interface Stub extends SecondFactorClient {
     confirmAuthenticator: ReturnType<typeof vi.fn<SecondFactorClient['confirmAuthenticator']>>
     removeAuthenticator: ReturnType<typeof vi.fn<SecondFactorClient['removeAuthenticator']>>
     regenerateBackupCodes: ReturnType<typeof vi.fn<SecondFactorClient['regenerateBackupCodes']>>
+    verify: ReturnType<typeof vi.fn<SecondFactorClient['verify']>>
 }
 
 function stubClient(state: { current: SecondFactorState }): Stub {
@@ -70,6 +71,7 @@ function stubClient(state: { current: SecondFactorState }): Stub {
         regenerateBackupCodes: vi.fn(async () =>
             challenge<{ backupCodes: readonly string[] }>(['code'], done({ backupCodes: CODES })),
         ),
+        verify: vi.fn(async () => challenge<void>(['code'], done(undefined)) as SecondFactorChallenge<void>),
     }
 }
 

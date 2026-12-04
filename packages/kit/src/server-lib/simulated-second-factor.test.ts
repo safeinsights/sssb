@@ -96,6 +96,7 @@ const ROUTES: [string, unknown][] = [
     ['second-factor/confirm', { code: '123456' }],
     ['second-factor/remove', {}],
     ['second-factor/backup-codes', {}],
+    ['second-factor/verify', {}],
 ]
 
 describe('the gate', () => {
@@ -263,6 +264,61 @@ describe('removing and renewing', () => {
             expect(answer.status).toBe(409)
             expect(await answer.json()).toEqual({ status: 'refused', reason: 'failed' })
         }
+    })
+})
+
+describe('a step-up (verify)', () => {
+    async function sessionSecondFactor() {
+        const { fakeAuth } = await import('../adapters/fake/auth')
+        return (await fakeAuth.getCurrentUser())?.sessionSecondFactor
+    }
+
+    test('asks for a code, refuses a wrong one, and once one is taken the session passed a second factor now', async () => {
+        await signInAs('fixture-lead')
+        const { secret } = await enrolThroughRoutes()
+        // Setting one up in this session passed none (the world's control signed in a person with nothing set up).
+        expect(await sessionSecondFactor()).toBeUndefined()
+
+        const first = await call('second-factor/verify', NAMES_SOMEONE_ELSE)
+        expect(first.status).toBe(200)
+        expect(await first.json()).toEqual({ status: 'confirm', needs: ['code'] })
+        expect(await sessionSecondFactor()).toBeUndefined()
+
+        const wrong = await call('second-factor/verify', { proof: { code: '000000' } })
+        expect(wrong.status).toBe(422)
+        expect(await sessionSecondFactor()).toBeUndefined()
+
+        const code = totpCode(secret, Date.now() + 30_000)
+        const done = await call('second-factor/verify', { ...NAMES_SOMEONE_ELSE, proof: { code } })
+        expect(done.status).toBe(200)
+        expect(await done.json()).toEqual({ status: 'done', value: null })
+        expect(await sessionSecondFactor()).toEqual({ ageMinutes: 0 })
+
+        // The same code is not taken twice.
+        expect((await call('second-factor/verify', { proof: { code } })).status).toBe(422)
+    })
+
+    test('a person with nothing set up is refused at once, and their session passes nothing', async () => {
+        await signInAs('fixture-lead')
+        const refused = await call('second-factor/verify', {})
+        expect(refused.status).toBe(409)
+        expect(await refused.json()).toEqual({ status: 'refused', reason: 'failed' })
+        expect((await call('second-factor/verify', { proof: { code: '123456' } })).status).toBe(409)
+        expect(await sessionSecondFactor()).toBeUndefined()
+    })
+
+    test("a code proves the caller's own factor and marks the caller's own session, never another's", async () => {
+        await signInAs('fixture-hand')
+        const hand = await enrolThroughRoutes()
+        await signInAs('fixture-lead')
+        await enrolThroughRoutes()
+        // fixture-hand's code, sent by fixture-lead's session, is checked against fixture-lead's factor: refused.
+        const theirs = await call('second-factor/verify', {
+            ...NAMES_SOMEONE_ELSE,
+            proof: { code: totpCode(hand.secret, Date.now() + 30_000) },
+        })
+        expect(theirs.status).toBe(422)
+        expect(await sessionSecondFactor()).toBeUndefined()
     })
 })
 

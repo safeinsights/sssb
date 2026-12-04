@@ -217,6 +217,50 @@ describe('the replay floor', () => {
     })
 })
 
+describe("the session's second factor", () => {
+    it('a step-up asks for a code, and once one is taken the session passed one now', async () => {
+        const s = setup()
+        const { secret } = await enrol(s)
+        expect(s.store.passedAt('ana')).toBeNull()
+        nextStep(s)
+        const step = asConfirm(await s.client.verify())
+        expect(step.needs).toEqual(['code'])
+        expect(await step.confirm({ code: wrongCode(secret, s.clock.now) })).toEqual({
+            status: 'refused',
+            reason: 'invalid-code',
+        })
+        expect(s.store.passedAt('ana')).toBeNull()
+        expect(await step.confirm({ code: totpCode(secret, s.clock.now) })).toEqual({
+            status: 'done',
+            value: undefined,
+        })
+        expect(s.store.passedAt('ana')).toBe(s.clock.now)
+        expect(s.store.passedAt('ben')).toBeNull()
+    })
+
+    it("a sign-in's second step passes one too, and a sign-out, a reset or an erasure forgets it", async () => {
+        const s = setup()
+        const { secret } = await enrol(s)
+        nextStep(s)
+        expect(s.store.verifySignIn('ana', 'authenticator', totpCode(secret, s.clock.now))).toBe('ok')
+        expect(s.store.passedAt('ana')).toBe(s.clock.now)
+        s.store.endSession('ana')
+        expect(s.store.passedAt('ana')).toBeNull()
+        nextStep(s)
+        s.store.verifySignIn('ana', 'authenticator', totpCode(secret, s.clock.now))
+        s.store.forget('ana')
+        expect(s.store.passedAt('ana')).toBeNull()
+    })
+
+    it('a person with nothing set up is refused a step-up, and passes nothing', async () => {
+        const s = setup()
+        expect(await s.client.verify()).toEqual({ status: 'refused', reason: 'failed' })
+        expect(s.store.passedAt('ana')).toBeNull()
+        s.session.user = null
+        expect(await s.client.verify()).toEqual({ status: 'refused', reason: 'failed' })
+    })
+})
+
 describe('removing and renewing always ask first', () => {
     it('removal answers confirm, changes nothing until a right proof, and takes a wrong one then a right one', async () => {
         const s = setup()
