@@ -41,6 +41,17 @@ function standIn(): SecondFactorClient {
         async regenerateBackupCodes() {
             return { status: 'refused', reason: 'failed' }
         },
+        async verify() {
+            return {
+                status: 'confirm',
+                needs: ['code'],
+                confirm: async (proof) =>
+                    proof.code === '123456'
+                        ? { status: 'done', value: undefined }
+                        : { status: 'refused', reason: 'invalid-code' },
+                cancel: () => {},
+            }
+        },
     }
 }
 

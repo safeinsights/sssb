@@ -42,8 +42,9 @@ export function resolveMembership(person: SeedPerson, activeOrgSlug: string) {
 /**
  * Writes the session cookie: the person, the org they act in, and, when this session passed a second factor, when it did
  * (`secondFactorAt`, epoch seconds, the `sf` claim): the fake's twin of Clerk's `fva`, read back as
- * `AuthUser.sessionSecondFactor`. A rewrite for the same session (an org switch) carries it over; a new sign-in writes
- * it only when a second factor was passed then.
+ * `AuthUser.sessionSecondFactor`. A rewrite for the same session carries it over (an org switch) or sets it to now (a
+ * step-up the session just passed, `markSessionSecondFactorPassed` in ./auth.ts); a new sign-in writes it only when a
+ * second factor was passed then.
  */
 export async function writeSession(personId: string, orgSlug: string, secondFactorAt?: number): Promise<void> {
     const token = await new SignJWT({ org: orgSlug, ...(secondFactorAt === undefined ? {} : { sf: secondFactorAt }) })

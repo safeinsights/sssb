@@ -11411,3 +11411,69 @@ required for all, required for some", optional for adopters, with "some" scoped 
 - **An account with no factor set up has no second factor to protect it.** Under the requirement, a person who holds its
   password is pending, sets up their own authenticator, and signs in again. The requirement makes every session use a
   factor; it cannot tell the account's owner from whoever enrols first.
+
+## A step-up before a sensitive action, on SSSB's own screen (2026-12-04, `feat/require-2fa-step-up`)
+
+safeinsights/sssb#421, slice 2. An app needs to ask for a recent second factor before an action that outlives the
+session: minting a token, approving a command-line sign-in, granting a role.
+
+- **The check is the server's, from the session.** `requireRecentSecondFactor(user, { maxAgeMinutes })`
+  (`packages/kit/src/server-lib/second-factor.ts`) throws `SecondFactorStepUpError` unless
+  `passedSecondFactor(user, maxAgeMinutes)` holds and the person has a factor set up.
+    - The error is a `ForbiddenError`, so a mapper that knows only that one answers 403. It carries `maxAgeMinutes`, and
+      `enrol` for a person with nothing to prove one with.
+    - A bound outside 0–1440 minutes is a programming error (a 500), never a 403.
+    - Rejected: Clerk's `has({ reverification })`, whose `second_factor` level passes on a fresh password when the
+      second-factor age is -1; and Clerk's reverification modal, since SSSB keeps one auth UI.
+- **The client proves one now: `SecondFactorClient.verify()`.** It is always a `confirm` first (a code from the app or
+  a backup code), never `done` on the session alone, as removal is.
+    - Real: the security form's own code-only `sessionCheck` at `second_factor`, then `session.getToken({ skipCache: true })`,
+      so the next request carries the new `fva` rather than one up to a minute old. A token that cannot be renewed is
+      refused, since a retry would carry the old one. The screen's client is now `useRealSecondFactorClient()`, which an
+      app's component can use outside the security screen.
+    - Fake: `POST /api/simulator/second-factor/verify` checks the code through the store's `checkProof` (replay floor,
+      lockout, single-use backup codes). It then rewrites the session's `sf` claim for the session's own person and org
+      (`markSessionSecondFactorPassed`).
+    - Static demo: the twin records `passedAt` at a step-up and at the sign-in's second step, and forgets it on
+      `endSession`, `forget` and `reset`, for slice 3's world to read.
+- **The browser: `useSecondFactorStepUp(client, { securityHref })`.**
+    - `run(call)` passes every answer through but a 403 `second-factor-step-up`. On that answer it asks for a code in a
+      dialog over `verify()` and makes the call once more, answering with the second answer whatever it is, so a server
+      that still refuses is never looped on.
+    - `enrol` links to the security page instead.
+    - A cancel, a refusal it cannot get past, or an unreadable body answers with the 403.
+
+    Rejected: retrying until the server accepts, which loops on a server-side refusal the dialog cannot fix.
+
+- **Personal data steps up for ten minutes wherever the requirement covers the caller** (`auth.secondFactorCoversPerson()`,
+  `PERSONAL_DATA_STEP_UP_MINUTES` and the exported `stepUpForPersonalData` in
+  `packages/kit/src/server-lib/personal-data-routes.ts`):
+    - asking for a copy, the person's own or an operator's for someone;
+    - downloading one;
+    - asking for an erasure, approving it, and resuming it.
+
+    A copy holds everything about a person in every team of theirs, and an erasure cannot be undone. Where nothing is
+    required, nothing changes.
+    - The download steps up too, after the first review round. A copy an operator asked for, or one the person asked for
+      days ago, is no proof that the session now downloading just passed a second factor. A navigation shows no dialog, so an app's download route should answer a browser's `fetch` check (say `?check`) with `stepUpForPersonalData` alone, made through `useSecondFactorStepUp`, and the browser navigate once that passes. Neither SSSB app does this yet: the apps' wiring (`respond.ts`, the glue, the check) is slices 3 and 4, and both keep the setting off until then. Rejected: leaving the download out because "the
+      copy exists only because someone asked behind a fresh factor", which is false for an operator's copy and for any copy
+      a stolen session finds waiting.
+    - Rejected: a person's cancel of their erasure, which only keeps their data.
+
+- **Who can prove a step-up.** A fresh check passes anyone whose session passed a second factor, of a person who has one
+  set up. A stale one sends a person whose only factor is a phone to set up an authenticator app (`enrol`), since
+  `verify()` asks only for an app's code or a backup code. Phone codes stay in safeinsights/sssb#102.
+- **The bound counts whole minutes as the provider does.** Clerk's `fva` is whole minutes, so `maxAgeMinutes: 10` admits
+  a check made up to just under 11 minutes ago, and 0 one made this minute.
+- **The dialog is one at a time.**
+    - A code still being checked when its dialog closes settles nothing in a later dialog.
+    - A check that never starts fails after 30 seconds rather than holding every later call's step-up.
+    - An unmount ends the held call with its 403.
+    - A second call answered with a step-up while a dialog is open gets its 403 back.
+- **Twins.** The demo twin forgets `passedAt` when the factor is removed; slice 3's world forgets it at sign-out
+  (`endSession`). The fake's step-up rewrites the session cookie as `setActiveOrg` does (a new seven-day expiry), and a
+  verify answered after a sign-out in the same browser can sign the person back in. That is simulated only, and needs
+  their code.
+- **Unverified against Clerk** (to go into the cutover row `auth-second-factor` in slice 3):
+    - whether a `second_factor` session verification sets `fva[1]` to 0;
+    - whether `getToken({ skipCache: true })` carries it to the next request.

@@ -126,6 +126,28 @@ describe('simulatedSecondFactorClient', () => {
         expect(await first.confirm({ code: '111111' })).toEqual({ status: 'done', value: { backupCodes: ['n1'] } })
     })
 
+    test('a step-up posts to verify: a code first, then done once one is taken, never done before', async () => {
+        const sent = stubFetch((request) => {
+            const proof = (request.body as { proof?: { code: string } }).proof
+            if (!proof) return json({ status: 'confirm', needs: ['code'] })
+            return proof.code === '111111'
+                ? json({ status: 'done', value: null })
+                : json({ status: 'refused', reason: 'invalid-code' }, 422)
+        })
+        const first = await simulatedSecondFactorClient().verify()
+        if (first.status !== 'confirm') throw new Error('expected a confirm')
+        expect(await first.confirm({ code: '000000' })).toEqual({ status: 'refused', reason: 'invalid-code' })
+        expect(await first.confirm({ code: '111111' })).toEqual({ status: 'done', value: null })
+        expect(sent.map((request) => request.url)).toEqual([
+            '/api/simulator/second-factor/verify',
+            '/api/simulator/second-factor/verify',
+            '/api/simulator/second-factor/verify',
+        ])
+        // A route that answered done before any proof is not believed.
+        stubFetch(() => json({ status: 'done', value: null }))
+        expect(await simulatedSecondFactorClient().verify()).toEqual({ status: 'refused', reason: 'failed' })
+    })
+
     test('one confirm continuation can be called again after a refusal, and posts each time until it is done', async () => {
         let tries = 0
         const sent = stubFetch((request) => {

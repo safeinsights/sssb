@@ -233,6 +233,19 @@ async function readSession(): Promise<{ person: SeedPerson; orgSlug: string; sec
     }
 }
 
+/**
+ * Records that the session of `personId` passed a second factor just now (its `sf` claim): the step-up's twin of Clerk
+ * updating the session's `fva` once a verification completes (`../../server-lib/simulated-second-factor.ts`, the
+ * `verify` route, after the store has taken the person's code). The same session, its person and org: nothing when the
+ * browser holds no session, or one of somebody else. INTERNAL, as the session module is.
+ */
+export async function markSessionSecondFactorPassed(personId: string): Promise<boolean> {
+    const session = await readSession()
+    if (!session || session.person.id !== personId) return false
+    await writeSession(personId, session.orgSlug, nowSeconds())
+    return true
+}
+
 /** How a simulated sign-in ended (`devSignIn`). */
 export type DevSignInResult =
     | { status: 'complete' }
