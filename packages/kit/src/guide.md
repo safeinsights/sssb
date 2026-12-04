@@ -396,11 +396,27 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `@sssb/kit/core/second-factor`, which reads an absent field as no factor and never counts backup codes alone. Setting
   one up, removing it and renewing backup codes go through a `SecondFactorClient` (`@sssb/kit/ports/second-factor`),
   which acts only on the signed-in person and asks for a fresh proof before a removal or a renewal. The security page
-  (`src/app/[locale]/(protected)/security/page.tsx`) reads only the session and passes `user.secondFactor` through to
-  the screen, importing nothing else for it, so by the page rules above it needs no `authorize`. A deployment that requires one sets
-  `params.auth.secondFactor` (`'all'`, or `some` of its teams, roles or people; off by default), which the auth port
-  enforces on the server from the session itself, not from `hasSecondFactor(user)` alone, which says only what is set
-  up.
+  (`src/app/[locale]/(account)/security/page.tsx`) reads only the session and passes the person's `secondFactor` through
+  to the screen, so by the page rules above it needs no `authorize`.
+- A deployment requires a second factor of sessions with `params.auth.secondFactor`: `'off'` (the default), `'all'`, or
+  `{ some: { orgs?, roles?, people? } }` (`people: true` asks the app's own `secondFactorRequiredFor`, exported from the
+  abilities seam). Under `some` a person any of whose teams matches any scope is covered in every team of theirs, and
+  standing in the operator org always covers. A mistyped org slug matches nobody, so it covers nobody: check the slugs.
+  The auth port enforces it on the server, from the session itself: a covered session that has not passed one is nobody
+  to the app. `auth.getCurrentUser()` answers null and `auth.requireUser()` throws `SecondFactorRequiredError`, which
+  `src/app/api/respond.ts` answers 401 `{ error: 'second-factor-required' }` (checked before `AuthRequiredError`, which
+  it extends), so a client sends the person to the security page rather than to sign in.
+- What such a session still reaches: sign-in, accept-invite, sign-out, the security page and, in simulated mode, the
+  Simulator's enrolment routes. The security page stays out of `(protected)`, reads `auth.pendingSecondFactor()` (which
+  answers who the person is and what they have set up, nothing to authorize with), and sits under no layout that
+  redirects: the conformance suite's `second-factor-page` check holds it there. The sign-in page sends a person whose
+  `auth.refusal()` says `second-factor-required` to it, with `returnTo`.
+- Where a second factor is required, mint a personal token, approve a command-line sign-in, or grant anything else that
+  outlives the session only for a session that passed one recently (`passedSecondFactor(user, maxAgeMinutes)` from
+  `@sssb/kit/core/second-factor`). Turning the setting on revokes no token minted before, and credentials with no
+  session, personal tokens and inbound mail, are not covered.
+- An account with no factor set up is protected only once its owner sets one up: whoever holds its password can sign
+  in as pending and enrol first.
 
 ## UI
 

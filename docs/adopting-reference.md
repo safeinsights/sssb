@@ -1135,25 +1135,47 @@ the simulated world then places its seeded people the same way. With a single te
 fixed org source, seed each with a membership (the simulated sign-in needs one; the org source then places them in
 the home org whatever it names).
 
+**Whether a session must have passed a second factor: `secondFactor`** (safeinsights/sssb#421). `SssbApp` sets
+`AUTH_SECOND_FACTOR` (and, for `some`, `AUTH_SECOND_FACTOR_ORGS`, `_ROLES` and `_PEOPLE`) from it.
+
+- **`'off'`** (the default): no session needs one.
+- **`'all'`**: every signed-in session does.
+- **`{ some: { orgs?, roles?, people? } }`**: a person is covered, in every team of theirs, once any scope matches any
+  of their teams: `orgs` (team slugs; a mistyped one covers nobody), `roles` (their role in a team) or `people: true`
+  (the app's `secondFactorRequiredFor`, on its abilities seam). Standing in the operator org always covers. Under a
+  fixed org source only `people` means anything.
+
+Turning it on needs the Clerk instance's authenticator-app and backup-code strategies, and, in an app generated before
+this setting, the security page out of `(protected)`, the sign-in redirect and the `respond.ts` mapping (the release
+notes' scaffold changes). The guide's Authorization section has what a pending session reaches and what the setting
+does not cover, and cutover row `auth-second-factor` what to verify against a real instance. Clerk's own instance-wide
+multi-factor requirement complements `all`; it cannot scope, and on a shared instance it would bind every product.
+
 ### The security page: a person's own second factor
 
-The generated app carries a security page, `apps/<app>/src/app/[locale]/(protected)/security/` (the starter's is
-`apps/starter/src/app/[locale]/(protected)/security/page.tsx`, with a client glue beside it): a person sets up an
+The generated app carries a security page, `apps/<app>/src/app/[locale]/(account)/security/` (the starter's is
+`apps/starter/src/app/[locale]/(account)/security/page.tsx`, with a client glue beside it): a person sets up an
 authenticator app (a QR code, its secret as text, a code that proves the app has it), is shown ten backup codes once,
 and can replace the codes or remove the app, proving it is them again first. The header's user menu links to it
 (`onSecurity` in `header-glue.tsx`, and `securityHref` on `RealUserMenu` in the protected layout). The page reads only
-the session: everything it changes is the signed-in person's own, and its client names no account.
+the session: everything it changes is the signed-in person's own, and its client names no account. It lives in the
+`(account)` group, outside `(protected)`, whose minimal layout turns nobody away, so it carries no header and links back
+to the app itself (`homeHref`).
 
 - **Simulated mode** needs nothing: the page runs the screen (`@sssb/kit/components/auth/security-screen`) over the Simulator's routes under `pnpm dev`. The static demo does not use the page or the routes: its shell renders the same screen over the world's in-memory client (`DemoShell`'s `security` route). A person who sets one up is then asked for a code when
   they sign in through the picker, and the Simulator's People tab shows the code their app would give.
-- **Real mode** loads `RealSecurityScreen` (`@sssb/kit/adapters/real/security-form`) with `import()`, under
-  `RealAuthProviders`, and needs the Clerk instance's authenticator-app and backup-code multi-factor strategies turned
+- **Real mode** loads `RealPendingSecurityScreen` (`@sssb/kit/adapters/real/pending-security-screen`, which wraps
+  `RealSecurityScreen`) with `import()`, under `RealAuthProviders`, and needs the Clerk instance's authenticator-app and backup-code multi-factor strategies turned
   on. It has run only with Clerk faked; cutover row `auth-dev` lists the live walk and what to note.
-- **To adopt it in an app generated before it existed**, copy the starter's `security/` directory and the two link lines described above. In simulated mode, apply the release's dev sign-in route and picker-glue change first (its release notes, "Scaffold changes to apply by hand"): without it, a person who sets up an app on the page is sent on still signed out at every later sign-in.
+- **To adopt it in an app generated before it existed**, copy the starter's `(account)/` directory and the two link lines described above. In simulated mode, apply the release's dev sign-in route and picker-glue change first (its release notes, "Scaffold changes to apply by hand"): without it, a person who sets up an app on the page is sent on still signed out at every later sign-in.
   An app with a profile page passes `onSecurity` and the person's `secondFactor` to `ProfileScreen`.
-- **What it does not do**: it does not require a second factor. `hasSecondFactor(user)` (`@sssb/kit/core/second-factor`)
-  says whether a person has one set up, never whether their session used it. A deployment requires one with
-  `params.auth.secondFactor` (off by default; safeinsights/sssb#421), enforced in the auth port from the session itself.
+- **Requiring one** is the deployment's choice, `params.auth.secondFactor` (below), enforced in the auth port from the
+  session itself; `hasSecondFactor(user)` (`@sssb/kit/core/second-factor`) says only that a person has one set up, never
+  that their session used it. The page is where a person whose session lacks one goes: it reads
+  `auth.pendingSecondFactor()`, gives the screen its `pending` mode (set one up, then "Sign in again to finish", or
+  Continue where the session already counts), and returns them to `returnTo`. The sign-in page redirects there when
+  `auth.refusal()` says `second-factor-required`, and `apps/<app>/src/app/api/respond.ts` answers `SecondFactorRequiredError` with
+  401 `{ error: 'second-factor-required' }`.
 
 ### What `SssbApp`'s distribution decides for you
 
