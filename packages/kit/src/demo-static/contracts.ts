@@ -251,6 +251,11 @@ export interface DemoWorld {
     secondFactorState: SecondFactorState
     /** The security screen's client, acting on the person signed in when a call is made, and no one else. */
     secondFactorClient: SecondFactorClient
+    /**
+     * The twin of the server's step-up: null where a sensitive action may go on, else that it now asks for a second factor
+     * (`enrol`: the person has nothing to prove one with), read when called.
+     */
+    stepUpNeeded(maxAgeMinutes: number): { enrol: boolean } | null
     /** The code an authenticator app would show for a Simulator People-tab key (`person:<id>`) now, or none. */
     authenticatorCode: (key: string) => Promise<string | null>
     signOut: () => void

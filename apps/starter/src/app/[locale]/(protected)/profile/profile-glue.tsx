@@ -4,14 +4,22 @@ import { useCallback, useEffect, useState } from 'react'
 import { YourDataSection } from '@sssb/kit/components/personal-data/your-data-section'
 import type { PersonalDataSelfView } from '@sssb/kit/core/personal-data-view'
 import { ProfileScreen } from '@/components/profile-screen'
+import { useStepUp } from '../../step-up-glue'
 
-/** One POST with an empty or given JSON body; a refusal rejects, so the section keeps its state and shows its error. */
-async function post(path: string, body: unknown = {}): Promise<void> {
-    const response = await fetch(path, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-    })
+type Run = (call: () => Promise<Response>) => Promise<Response>
+
+/**
+ * One POST with an empty or given JSON body, through the step-up (a recent second factor is asked for where the
+ * deployment requires one); a refusal rejects, so the section keeps its state and shows its error.
+ */
+async function post(run: Run, path: string, body: unknown = {}): Promise<void> {
+    const response = await run(() =>
+        fetch(path, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        }),
+    )
     if (!response.ok) throw new Error(`POST ${path} answered ${response.status}`)
 }
 
@@ -28,7 +36,8 @@ async function fetchView(): Promise<PersonalDataSelfView | null> {
 /** How often the page asks again, in milliseconds: a copy being made, or an erasure held, moves on without the person. */
 const REFRESH_MS = 10_000
 
-export function ProfileGlue() {
+export function ProfileGlue({ simulated, locale }: { simulated: boolean; locale: string }) {
+    const { run, dialog } = useStepUp({ simulated, locale })
     const [view, setView] = useState<PersonalDataSelfView | null>(null)
 
     const refresh = useCallback(async () => {
@@ -47,24 +56,27 @@ export function ProfileGlue() {
     if (!view) return <ProfileScreen>{null}</ProfileScreen>
     return (
         <ProfileScreen>
+            {dialog}
             <YourDataSection
                 view={view}
                 onRequestExport={async () => {
-                    await post('/api/personal-data/export')
+                    await post(run, '/api/personal-data/export')
                     await refresh()
                 }}
-                onDownload={() => {
-                    if (view.export) {
-                        window.location.assign(`/api/personal-data/export/${view.export.requestId}/download`)
-                    }
+                onDownload={async () => {
+                    if (!view.export) return
+                    // A download is a navigation, which can show no dialog: checked first, with the step-up.
+                    const url = `/api/personal-data/export/${view.export.requestId}/download`
+                    const checked = await run(() => fetch(`${url}?check`))
+                    if (checked.status === 204) window.location.assign(url)
                 }}
                 onRequestErase={async (confirm) => {
-                    await post('/api/personal-data/erase', { confirm })
+                    await post(run, '/api/personal-data/erase', { confirm })
                     await refresh()
                 }}
                 onCancelErase={async () => {
                     if (!view.erase) return
-                    await post(`/api/personal-data/requests/${view.erase.requestId}/cancel`)
+                    await post(run, `/api/personal-data/requests/${view.erase.requestId}/cancel`)
                     await refresh()
                 }}
             />

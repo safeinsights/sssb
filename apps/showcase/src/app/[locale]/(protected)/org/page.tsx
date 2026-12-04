@@ -1,7 +1,7 @@
 import { findOrg } from '@app/seed'
 import { setRequestLocale } from 'next-intl/server'
 import { redirect } from 'next/navigation'
-import { auth } from '@sssb/kit/adapters/index'
+import { auth, isSimulated } from '@sssb/kit/adapters/index'
 import { authorize, canInActiveOrg } from '@sssb/kit/authz/authorize'
 import { canManageOrg, ORG_ASSIGNABLE_ROLES } from '@sssb/kit/core/roles'
 import { OrgGlue } from './org-glue'
@@ -26,6 +26,8 @@ export default async function OrgPage({ params }: { params: Promise<{ locale: st
             members={members}
             roles={[...ORG_ASSIGNABLE_ROLES]}
             canManage={canManageOrg(user.role)}
+            simulated={isSimulated}
+            locale={locale}
         />
     )
 }

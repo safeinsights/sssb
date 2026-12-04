@@ -7,17 +7,23 @@ import type {
     PersonalDataOperatorRow,
     PersonalDataPersonFound,
 } from '@sssb/kit/core/personal-data-view'
+import { useStepUp } from '../../step-up-glue'
+
+type Run = (call: () => Promise<Response>) => Promise<Response>
 
 /**
- * One POST with a JSON body; a refusal rejects, so the screen keeps its state and shows its error. A 404 is an answer for
- * a lookup (nobody has that address), and a refusal for anything that starts or moves a request.
+ * One POST with a JSON body, through the step-up (a recent second factor is asked for where the deployment requires one);
+ * a refusal rejects, so the screen keeps its state and shows its error. A 404 is an answer for a lookup (nobody has that
+ * address), and a refusal for anything that starts or moves a request.
  */
-async function post(path: string, body: unknown = {}, notFoundIsAnswer = false): Promise<Response> {
-    const response = await fetch(path, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-    })
+async function post(run: Run, path: string, body: unknown = {}, notFoundIsAnswer = false): Promise<Response> {
+    const response = await run(() =>
+        fetch(path, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        }),
+    )
     if (!response.ok && !(notFoundIsAnswer && response.status === 404)) {
         throw new Error(`POST ${path} answered ${response.status}`)
     }
@@ -25,7 +31,8 @@ async function post(path: string, body: unknown = {}, notFoundIsAnswer = false):
 }
 
 /** The operators' personal-data page: what the screen shows is read from the app's routes, which authorize each call. */
-export function PersonalDataGlue() {
+export function PersonalDataGlue({ simulated, locale }: { simulated: boolean; locale: string }) {
+    const { run, dialog } = useStepUp({ simulated, locale })
     const [requests, setRequests] = useState<PersonalDataOperatorRow[]>([])
     const [found, setFound] = useState<PersonalDataPersonFound | null | 'not-found'>(null)
     const [acceptanceHits, setAcceptanceHits] = useState<PersonalDataAcceptanceHit[] | null>(null)
@@ -48,7 +55,7 @@ export function PersonalDataGlue() {
     const find = async (email: string) => {
         setFound(null)
         setLooked(email)
-        const response = await post('/api/personal-data/find', { email }, true)
+        const response = await post(run, '/api/personal-data/find', { email }, true)
         setFound(response.ok ? ((await response.json()) as { found: PersonalDataPersonFound }).found : 'not-found')
     }
 
@@ -62,35 +69,38 @@ export function PersonalDataGlue() {
 
     /** A move of one request, then the list again. */
     const move = async (requestId: string, action: string, body: unknown = {}) => {
-        const response = await post(`/api/personal-data/requests/${requestId}/${action}`, body)
+        const response = await post(run, `/api/personal-data/requests/${requestId}/${action}`, body)
         if (!response.ok) throw new Error(`${action} answered ${response.status}`)
         await refresh()
     }
 
     return (
-        <PersonalDataRequestsScreen
-            requests={requests}
-            found={found}
-            acceptanceHits={acceptanceHits}
-            onFind={find}
-            onApprove={(requestId) => move(requestId, 'approve')}
-            onPause={(requestId, reason) => move(requestId, 'pause', { reason })}
-            onResume={(requestId) => move(requestId, 'resume')}
-            onCancel={(requestId) => move(requestId, 'cancel')}
-            onRequestExportFor={async (userId) => {
-                await post('/api/personal-data/people/export', { userId })
-                await afterStart()
-            }}
-            onRequestEraseFor={async (userId) => {
-                await post('/api/personal-data/people/erase', { userId })
-                await afterStart()
-            }}
-            onFindAcceptances={async (email) => {
-                const response = await post('/api/personal-data/acceptances', { email }, true)
-                setAcceptanceHits(
-                    response.ok ? ((await response.json()) as { hits: PersonalDataAcceptanceHit[] }).hits : [],
-                )
-            }}
-        />
+        <>
+            {dialog}
+            <PersonalDataRequestsScreen
+                requests={requests}
+                found={found}
+                acceptanceHits={acceptanceHits}
+                onFind={find}
+                onApprove={(requestId) => move(requestId, 'approve')}
+                onPause={(requestId, reason) => move(requestId, 'pause', { reason })}
+                onResume={(requestId) => move(requestId, 'resume')}
+                onCancel={(requestId) => move(requestId, 'cancel')}
+                onRequestExportFor={async (userId) => {
+                    await post(run, '/api/personal-data/people/export', { userId })
+                    await afterStart()
+                }}
+                onRequestEraseFor={async (userId) => {
+                    await post(run, '/api/personal-data/people/erase', { userId })
+                    await afterStart()
+                }}
+                onFindAcceptances={async (email) => {
+                    const response = await post(run, '/api/personal-data/acceptances', { email }, true)
+                    setAcceptanceHits(
+                        response.ok ? ((await response.json()) as { hits: PersonalDataAcceptanceHit[] }).hits : [],
+                    )
+                }}
+            />
+        </>
     )
 }

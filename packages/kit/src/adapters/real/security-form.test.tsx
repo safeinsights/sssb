@@ -955,6 +955,19 @@ describe('RealSecurityScreen and RealUserMenu', () => {
         expect(session.getToken).toHaveBeenCalledWith({ skipCache: true })
     })
 
+    it('hands a component that loads it with import() the same client through a bridge, and takes it back', async () => {
+        user.totpEnabled = true
+        const { RealSecondFactorClientBridge } = await import('./security-form')
+        const clients: unknown[] = []
+        const onClient = (client: unknown) => clients.push(client)
+        await act(async () => root.render(<RealSecondFactorClientBridge onClient={onClient} />))
+        expect(clients).toHaveLength(1)
+        const client = clients[0] as import('../../ports/second-factor').SecondFactorClient
+        expect((await client.verify()).status).toBe('confirm')
+        await act(async () => root.render(<></>))
+        expect(clients.at(-1)).toBeNull()
+    })
+
     async function renderScreen(state = secondFactorState({ authenticator: false, phone: false, backupCodes: false })) {
         const { RealSecurityScreen } = await import('./security-form')
         await act(async () => {

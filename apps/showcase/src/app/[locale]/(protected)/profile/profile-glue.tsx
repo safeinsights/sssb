@@ -8,14 +8,22 @@ import { ProfileScreen, type ProfileValues } from '@sssb/kit/components/profile-
 import { NotificationPrefsSection } from '@sssb/kit/components/notifications/notification-prefs-section'
 import { YourDataSection } from '@sssb/kit/components/personal-data/your-data-section'
 import type { PersonalDataSelfView } from '@sssb/kit/core/personal-data-view'
+import { useStepUp } from '../../step-up-glue'
 
-/** One POST with a JSON body; a refusal rejects, so the section keeps its state and shows its error. */
-async function post(path: string, body: unknown = {}): Promise<void> {
-    const response = await fetch(path, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-    })
+type Run = (call: () => Promise<Response>) => Promise<Response>
+
+/**
+ * One POST with a JSON body, through the step-up (a recent second factor is asked for where the deployment requires
+ * one); a refusal rejects, so the section keeps its state and shows its error.
+ */
+async function post(run: Run, path: string, body: unknown = {}): Promise<void> {
+    const response = await run(() =>
+        fetch(path, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        }),
+    )
     if (!response.ok) throw new Error(`POST ${path} answered ${response.status}`)
 }
 
@@ -29,6 +37,7 @@ export function ProfileGlue({
     locale,
     acceptances,
     secondFactor,
+    simulated,
 }: {
     initial: ProfileValues
     email: string
@@ -36,7 +45,9 @@ export function ProfileGlue({
     locale: string
     acceptances: AcceptanceItem[]
     secondFactor: SecondFactorState
+    simulated: boolean
 }) {
+    const { run, dialog } = useStepUp({ simulated, locale })
     const [prefs, setPrefs] = useState<NotificationPrefRow[]>([])
     const [yourData, setYourData] = useState<PersonalDataSelfView | null>(null)
 
@@ -104,27 +115,28 @@ export function ProfileGlue({
                 <>
                     <NotificationPrefsSection prefs={prefs} onToggle={onToggle} />
                     <AcceptancesSection acceptances={acceptances} />
+                    {dialog}
                     {yourData ? (
                         <YourDataSection
                             view={yourData}
                             onRequestExport={async () => {
-                                await post('/api/personal-data/export')
+                                await post(run, '/api/personal-data/export')
                                 await refreshYourData()
                             }}
-                            onDownload={() => {
-                                if (yourData.export) {
-                                    window.location.assign(
-                                        `/api/personal-data/export/${yourData.export.requestId}/download`,
-                                    )
-                                }
+                            onDownload={async () => {
+                                if (!yourData.export) return
+                                // A download is a navigation, which can show no dialog: checked first, with the step-up.
+                                const url = `/api/personal-data/export/${yourData.export.requestId}/download`
+                                const checked = await run(() => fetch(`${url}?check`))
+                                if (checked.status === 204) window.location.assign(url)
                             }}
                             onRequestErase={async (confirm) => {
-                                await post('/api/personal-data/erase', { confirm })
+                                await post(run, '/api/personal-data/erase', { confirm })
                                 await refreshYourData()
                             }}
                             onCancelErase={async () => {
                                 if (!yourData.erase) return
-                                await post(`/api/personal-data/requests/${yourData.erase.requestId}/cancel`)
+                                await post(run, `/api/personal-data/requests/${yourData.erase.requestId}/cancel`)
                                 await refreshYourData()
                             }}
                         />

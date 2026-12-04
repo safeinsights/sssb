@@ -1,6 +1,6 @@
 import { setRequestLocale } from 'next-intl/server'
 import { redirect } from 'next/navigation'
-import { auth } from '@sssb/kit/adapters/index'
+import { auth, isSimulated } from '@sssb/kit/adapters/index'
 import { canInActiveOrg } from '@sssb/kit/authz/authorize'
 import { PersonalDataGlue } from './personal-data-glue'
 
@@ -15,5 +15,5 @@ export default async function PersonalDataPage({ params }: { params: Promise<{ l
     const user = await auth.getCurrentUser()
     if (!user) redirect(`/${locale}${auth.signInPath()}`)
     if (!canInActiveOrg(user, 'approve', 'PersonalDataRequest')) redirect(`/${locale}/dashboard`)
-    return <PersonalDataGlue />
+    return <PersonalDataGlue simulated={isSimulated} locale={locale} />
 }

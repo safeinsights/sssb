@@ -13,6 +13,7 @@ import { POST as postCancel } from './requests/[id]/cancel/route'
 // faked. Low-entropy fixture ids and slugs (gitleaks): no hex, no real UUIDs but the shape the routes check.
 const h = vi.hoisted(() => ({
     requireUser: vi.fn(),
+    covers: vi.fn(async () => false),
     tenantIdForSlug: vi.fn(),
     orgIdForSlug: vi.fn(),
     listPersonalDataRequestsOfPerson: vi.fn(),
@@ -24,7 +25,7 @@ const h = vi.hoisted(() => ({
     tenantOrgs: vi.fn(),
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({
-    auth: { requireUser: h.requireUser },
+    auth: { requireUser: h.requireUser, secondFactorCoversPerson: h.covers },
     // `tenantOrgs` reads the tenant's orgs through `withTenant` and a query builder: answered here from `h.tenantOrgs`.
     db: {
         withTenant: (_tenantId: string, run: (trx: unknown) => unknown) => {
@@ -99,6 +100,7 @@ function row(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
     for (const fn of Object.values(h)) fn.mockReset()
+    h.covers.mockResolvedValue(false)
     h.requireUser.mockResolvedValue(user())
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockResolvedValue('org-frontline')
@@ -359,5 +361,57 @@ describe('POST /api/personal-data/requests/[id]/cancel', () => {
         h.getPersonalDataRequest.mockResolvedValue(row())
         h.cancelRequest.mockRejectedValue(new PreconditionFailedError('it started erasing'))
         expect((await cancel(ID)).status).toBe(409)
+    })
+})
+
+/**
+ * The step-up, where the deployment requires a second factor of the caller and their session has
+ * not passed one recently: every personal-data action answers 403 `second-factor-step-up`, which the browser's dialog
+ * reads, and never the 404 a refusal of someone else's request gets. A person who is not the subject is still told the
+ * request is missing, before anything is asked of them.
+ */
+describe('a step-up, where the requirement covers the caller and their second factor is stale', () => {
+    const stale = () =>
+        user({
+            secondFactor: { factors: ['authenticator'], backupCodes: true },
+            sessionSecondFactor: { ageMinutes: 30 },
+        })
+    const fresh = () => ({ ...stale(), sessionSecondFactor: { ageMinutes: 0 } })
+    const exportRow = () => row({ kind: 'export', state: 'done' })
+    const download = (query = '') => getDownload(get(`/api/personal-data/export/${ID}/download${query}`), params(ID))
+
+    beforeEach(() => {
+        h.covers.mockResolvedValue(true)
+        h.requireUser.mockResolvedValue(stale())
+        h.getPersonalDataRequest.mockResolvedValue(exportRow())
+    })
+
+    test('the download, its check and the asks for a copy and an erasure answer 403, naming the step-up', async () => {
+        for (const refused of [
+            await download(),
+            await download('?check'),
+            await postExport(post('/api/personal-data/export')),
+        ]) {
+            expect(refused.status).toBe(403)
+            expect(await refused.json()).toEqual({ error: 'second-factor-step-up', maxAgeMinutes: 10, enrol: false })
+        }
+        expect(h.downloadExport).not.toHaveBeenCalled()
+        expect(h.requestExport).not.toHaveBeenCalled()
+    })
+
+    test('a fresh one passes: the check answers 204 and reads no copy, and the download follows', async () => {
+        h.requireUser.mockResolvedValue(fresh())
+        const checked = await download('?check')
+        expect(checked.status).toBe(204)
+        expect(h.downloadExport).not.toHaveBeenCalled()
+        expect((await download()).status).toBe(303)
+    })
+
+    test('a stranger is told the copy is missing, by the check too, and is asked for nothing', async () => {
+        h.requireUser.mockResolvedValue({ ...stale(), id: 'user-bea' })
+        for (const refused of [await download(), await download('?check')]) {
+            expect(refused.status).toBe(404)
+        }
+        expect(h.downloadExport).not.toHaveBeenCalled()
     })
 })
