@@ -42,7 +42,7 @@ export async function POST(request: Request): Promise<Response> {
         }
 
         // An invitation grants a role that outlives this session, so where the deployment requires a second factor of this
-        // person it asks for a recent one (safeinsights/sssb#421), as creating a webhook endpoint does.
+        // person it asks for a recent one (safeinsights/sssb#421), at the age creating a webhook endpoint asks for.
         if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })
 
         // Everything after the decision to invite is the framework's, shared with the demo-preset replay.

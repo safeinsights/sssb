@@ -11539,7 +11539,7 @@ session: minting a token, approving a command-line sign-in, granting a role.
 ## The showcase's static-demo budget, raised for the step-up (2026-12-04, `feat/require-2fa-step-up-apps`)
 
 The step-up dialog in the demo (Mantine's `Modal`, the confirm step it shows and the hook, imported by the demo shell)
-adds about 26 KB to the single-file build: showcase 977977 bytes before, 1003904 after; starter 900040 to 925861. The
+adds about 26 KB to the single-file build: showcase 977977 bytes before, 1003904 after (1004332 with the review's fixes); starter 900040 to 925861 (before those fixes). The
 showcase's budget goes from 1002000 to 1035000, its 3% rule (31096 bytes of room). The starter's 980000 still holds.
 Rejected: building the demo's step-up without the dialog, which would leave the demo's twin showing nothing of what the
 server asks.
@@ -11568,7 +11568,7 @@ safeinsights/sssb#421, the last slice.
   (`world.stepUpNeeded`). Its personal-data actions are not stepped up: the demo has no server to enforce them, and the
   grants show the dialog.
 - **E2E.** The starter's `second-factor-required` project ages the session by re-signing its cookie with the test world's
-  own secret (no app code can), and asks for a copy. The showcase's step-up before an endpoint is walked in its
+  own secret (no route of the app ages a session), and asks for a copy. The showcase's step-up before an endpoint is walked in its
   static demo with Playwright's clock; its server half is held by route tests. Rejected: a second showcase server with
   the setting on, for one spec, and a test-only route that ages a session, which would ship.
 - **A refused call says so.** The "Your data" section shows its error for a download the check refused, and the webhook

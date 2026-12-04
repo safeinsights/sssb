@@ -14,7 +14,7 @@ const PERSON = 'person-owner'
 
 /**
  * Makes the browser's session `minutes` older, as if it had passed its second factor that long ago: the simulated
- * session records when in a signed claim, rewritten here with the test world's own secret. Nothing in the app can do
+ * session records when in a signed claim, rewritten here with the test world's own secret. No route of the app does
  * this; the secret is a file of the world this test's server was given.
  */
 async function ageSecondFactor(page: Page, minutes: number): Promise<void> {
