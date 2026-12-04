@@ -1,5 +1,5 @@
 import type { AppTables } from '@sssb/app-config/db/schema'
-import type { Generated } from 'kysely'
+import type { ColumnType, Generated } from 'kysely'
 import type { AuditDetail } from './audit'
 
 // The FRAMEWORK's tables. Kept in lockstep with packages/kit/src/db/migrations (kysely-codegen regeneration against
@@ -16,6 +16,13 @@ interface OrganizationsTable {
     tenant_id: string
     slug: string
     name: string
+    /**
+     * The identity provider's id for the one organization this row stands for, or null while it is unbound (migration
+     * 0026, safeinsights/sssb#438). Under the provider org source a person stands in the row only through that
+     * organization; an unbound row gives no one standing. Written at insert, or by an operator as the owner; never
+     * changed by a request.
+     */
+    provider_org_id: ColumnType<string | null, string | null | undefined, string | null>
 }
 
 interface JobsTable {

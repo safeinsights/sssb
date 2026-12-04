@@ -318,6 +318,66 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     )
     expect(/permission denied/.test(mintedId)).toBe(true)
 
+    // the identity provider's id for a team (0026_org_provider_binding, safeinsights/sssb#438): a request may give a
+    // new team of its own tenant one, but never bind, rebind or unbind a team that exists (a column grant of INSERT
+    // alone), one provider organization stands for at most one team in any tenant, and an empty id is no binding
+    const bornBound = await orgWriteFails(alphaTenantId, (trx) =>
+        trx
+            .insertInto('organizations')
+            .values({
+                tenant_id: alphaTenantId,
+                slug: `alpha-bound-${orgStamp}`,
+                name: 'Alpha Bound',
+                provider_org_id: `org_proof_${orgStamp}`,
+            })
+            .execute(),
+    )
+    expect(bornBound).toBe('no error')
+    for (const providerOrgId of [`org_rebound_${orgStamp}`, null]) {
+        const rebind = await orgWriteFails(alphaTenantId, (trx) =>
+            trx
+                .updateTable('organizations')
+                .set({ provider_org_id: providerOrgId })
+                .where('id', '=', ownOrg!.id)
+                .execute(),
+        )
+        expect(/permission denied/.test(rebind)).toBe(true)
+    }
+    const sharedProviderOrg = await orgWriteFails(alphaTenantId, async (trx) => {
+        for (const n of [1, 2]) {
+            await trx
+                .insertInto('organizations')
+                .values({
+                    tenant_id: alphaTenantId,
+                    slug: `alpha-twin-${n}-${orgStamp}`,
+                    name: 'Alpha Twin',
+                    provider_org_id: `org_twin_${orgStamp}`,
+                })
+                .execute()
+        }
+    })
+    expect(/organizations_provider_org_id_unique/.test(sharedProviderOrg)).toBe(true)
+    const emptyBinding = await orgWriteFails(alphaTenantId, (trx) =>
+        trx
+            .insertInto('organizations')
+            .values({ tenant_id: alphaTenantId, slug: `alpha-empty-${orgStamp}`, name: 'Empty', provider_org_id: '' })
+            .execute(),
+    )
+    expect(/organizations_provider_org_id_check/.test(emptyBinding)).toBe(true)
+    // and a bound team is still confined to the request's tenant, as every insert is
+    const foreignBound = await orgWriteFails(alphaTenantId, (trx) =>
+        trx
+            .insertInto('organizations')
+            .values({
+                tenant_id: demoTenantId,
+                slug: `smuggled-bound-${orgStamp}`,
+                name: 'Smuggled',
+                provider_org_id: `org_smuggled_${orgStamp}`,
+            })
+            .execute(),
+    )
+    expect(/row-level security/.test(foreignBound)).toBe(true)
+
     // a new team cannot take a slug another tenant's team holds: the inbound mail address names a team by its slug
     // alone, and two matches leave that team's mail unresolved
     const { slug: demoOrgSlug } = await db

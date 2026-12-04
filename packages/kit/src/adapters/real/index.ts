@@ -11,7 +11,7 @@ import type { StoragePort } from '../../ports/storage'
 import { absentEmail, absentJobs, absentLlm, absentStorage } from './absent'
 import { authRequiredEnv, authSettings, fixedOrgProblem } from '../auth-tenancy'
 import { configuredAuth } from '../configured-auth'
-import { orgNameForSlugs } from '../../db/org-lookup'
+import { orgRowsOf } from '../org-rows'
 import { clerkIdentitySource, realAuth } from './auth'
 import { assertEdgeSettings } from '../edge-headers'
 import { authorizedPartiesRequired, clerkAuthorizedParties } from './clerk-authorized-parties'
@@ -261,12 +261,10 @@ export async function createRealPorts(hooks: RealPortsHooks = {}): Promise<RealP
                   resumeBudgetMs: databaseResumeBudgetMs(),
               })
             : (await import('./db')).createRealDb(need('DATABASE_URL'), databaseSsl())
-    // Clerk, placed as the auth settings say (../auth-tenancy.ts), and Clerk itself on the defaults. Every port that
-    // reaches the people (the in-process runner's job context included) is handed this one. A fixed org source names
-    // its home org from the database's org row.
-    const auth: AuthPort = configuredAuth(realAuth, authSettings(), clerkIdentitySource, staffOrgSlug, (tenant, org) =>
-        orgNameForSlugs(db, tenant, org),
-    )
+    // Clerk, placed as the auth settings say (../auth-tenancy.ts), each provider organization checked against its org
+    // row's binding (safeinsights/sssb#438), on the defaults too. Every port that reaches the people (the in-process runner's job context included) is handed this one. A fixed org source names
+    // its home org from the database's org row, and the provider's org source checks each org's binding there.
+    const auth: AuthPort = configuredAuth(realAuth, authSettings(), clerkIdentitySource, staffOrgSlug, orgRowsOf(db))
     const storageChoice = portChoice('storage')
     const storage =
         storageChoice === 's3'

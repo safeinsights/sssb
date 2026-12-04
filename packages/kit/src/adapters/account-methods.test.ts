@@ -806,12 +806,18 @@ describe('accountMethods', () => {
 
     it('is what a configured port answers with, over its own source and settings', async () => {
         const provider = standIn([SHARED])
-        const source = { current: async () => null, account: async () => null, accounts: provider }
+        const source = {
+            current: async () => null,
+            account: async () => null,
+            orgId: async () => null,
+            accounts: provider,
+        }
         const auth = configuredAuth(
             {} as AuthPort,
             settings({ tenancy: { kind: 'single', tenantSlug: 'harbor' } }),
             source,
             'staff',
+            { bindings: async () => [] },
         )
         expect((await auth.findAccount('harbor', { id: 'u1' }))?.id).toBe('u1')
         expect(await auth.deleteAccount('harbor', 'u1', ['depot'])).toBe('kept')

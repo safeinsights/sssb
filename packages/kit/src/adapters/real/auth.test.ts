@@ -87,6 +87,14 @@ vi.mock('@clerk/nextjs/server', () => {
                         paged(h.invitations, params),
                 },
                 users: {
+                    getUser: async (userId: string) => ({
+                        id: userId,
+                        banned: false,
+                        fullName: 'Pat',
+                        primaryEmailAddress: null,
+                        publicMetadata: {},
+                        emailAddresses: [],
+                    }),
                     getOrganizationMembershipList: async (params: { limit?: number; offset?: number }) => {
                         h.calls.push('users.getOrganizationMembershipList')
                         return paged(h.myMemberships, params)
@@ -299,6 +307,43 @@ describe('the Clerk adapter, a membership that records no role', () => {
         const user = await realAuth.getCurrentUser()
         expect(user).toMatchObject({ role: 'member', orgSlug: 'org-1', restricted: false })
         expect(canInActiveOrg(user!, 'create', 'Job')).toBe(true)
+    })
+})
+
+describe("the Clerk adapter, the provider organization's own id (safeinsights/sssb#438)", () => {
+    it('reports the id of the org it read with its slug, wherever it names one', async () => {
+        h.myMemberships = [myMembership(1, 'admin'), myMembership(2, 'member')]
+        h.orgMembers = [member(7, 'member')]
+        h.user = {
+            fullName: 'Pat',
+            primaryEmailAddress: null,
+            publicMetadata: {},
+            unsafeMetadata: { currentOrgSlug: 'org-2' },
+        }
+        const { clerkIdentitySource, realAuth } = await import('./auth')
+        // the session: the remembered org's id, read from the same membership as its slug
+        expect(await realAuth.getCurrentUser()).toMatchObject({ orgSlug: 'org-2', providerOrgId: 'org_2' })
+        // the switcher: each org's own id
+        expect((await realAuth.listMyOrgs()).map((o) => [o.slug, o.providerOrgId])).toEqual([
+            ['org-1', 'org_1'],
+            ['org-2', 'org_2'],
+        ])
+        // a credential's standing: the id of the org whose membership was read (the mock's org for `depot`)
+        expect(await realAuth.getMember('depot', 'user_7')).toMatchObject({
+            role: 'member',
+            providerOrgId: 'org_depot',
+        })
+        // the identity source: the org holding a slug now, or none
+        expect(await clerkIdentitySource.orgId('depot')).toBe('org_depot')
+        h.missingOrgs.add('nowhere')
+        expect(await clerkIdentitySource.orgId('nowhere')).toBeNull()
+    })
+
+    it('reports no id for an account with no membership', async () => {
+        h.myMemberships = []
+        h.user = { fullName: 'Pat', primaryEmailAddress: null, publicMetadata: {}, unsafeMetadata: {} }
+        const { realAuth } = await import('./auth')
+        expect(await realAuth.getCurrentUser()).not.toHaveProperty('providerOrgId')
     })
 })
 

@@ -19,6 +19,40 @@ export async function orgIdForSlug(db: DbPort, tenantId: string, orgSlug: string
     return row?.id ?? null
 }
 
+/**
+ * The org rows holding any of `orgSlugs`, with the identity provider's id each is bound to (null while unbound,
+ * migration 0026): in the tenant `tenantSlug` names when it is given, in every tenant when it is not. The same
+ * cross-tenant raw read as {@link orgIdForSlug}; what the auth port checks a provider organization against before it
+ * places anyone in an org (../adapters/configured-auth.ts, safeinsights/sssb#438).
+ */
+export async function orgBindingsForSlugs(
+    db: DbPort,
+    orgSlugs: readonly string[],
+    tenantSlug?: string,
+): Promise<{ id: string; tenantId: string; slug: string; providerOrgId: string | null }[]> {
+    if (orgSlugs.length === 0) return []
+    await db.ready()
+    let query = db
+        .getDb()
+        .selectFrom('organizations')
+        .innerJoin('tenants', 'tenants.id', 'organizations.tenant_id')
+        .select([
+            'organizations.id as id',
+            'organizations.tenant_id as tenant_id',
+            'organizations.slug as slug',
+            'organizations.provider_org_id as provider_org_id',
+        ])
+        .where('organizations.slug', 'in', [...orgSlugs])
+    if (tenantSlug !== undefined) query = query.where('tenants.slug', '=', tenantSlug)
+    const rows = await query.execute()
+    return rows.map((row) => ({
+        id: row.id,
+        tenantId: row.tenant_id,
+        slug: row.slug,
+        providerOrgId: row.provider_org_id,
+    }))
+}
+
 /** The brand only this module writes: a value of {@link OrgIdentity} came from {@link orgIdentityForSlug}. */
 declare const fromOneRow: unique symbol
 

@@ -58,12 +58,14 @@ the interesting reports are about that shape being wrong:
     is calling — before a tenant context exists — so `app_user` holds a cross-tenant `SELECT` on each
     that no policy narrows: `tenants` (`packages/kit/src/db/migrations/0001_tenants.ts`), the tenant
     registry itself; `organizations` (`packages/kit/src/db/migrations/0003_organizations.ts`), which
-    holds a team's slug and display name; and `service_keys`
+    holds a team's slug, display name and the identity provider's id for the team
+    (`packages/kit/src/db/migrations/0026_org_provider_binding.ts`); and `service_keys`
     (`packages/kit/src/db/migrations/0005_service_keys.ts`), which holds only PUBLIC key material —
     its boundary is cryptographic, a caller proving possession of the matching private key.
 
     `tenants` and `service_keys` are `SELECT`-only. `organizations` also grants `INSERT` (of a team's
-    tenant, slug and name), `UPDATE` (of its name) and `DELETE`, so a request can create, rename and
+    tenant, slug, name and provider id), `UPDATE` (of its name only, so a request never binds or rebinds a team to a
+    provider organization) and `DELETE`, so a request can create, rename and
     delete teams (`packages/kit/src/db/migrations/0018_organizations_write.ts`), and those writes are
     NOT exempt: row-level security confines each to the request's own tenant (a write with no tenant
     context lands nowhere), a new team may not take a slug another tenant's team holds (a team's slug

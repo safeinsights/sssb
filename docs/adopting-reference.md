@@ -478,7 +478,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 167 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 132 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 135 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -1031,6 +1031,14 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
   this choice: a signed-in shell with nothing org-scoped, and no admins for SSSB's admin-addressed features to reach. A
   membership whose role is missing, or one the app does not know (`Restricted`, `viewer`), is read as `none`, no
   standing, as is the string `'none'`, which SSSB never writes (an invitation cannot grant it).
+  **An org gives standing only through the provider organization its row is bound to**, by the provider's id
+  (`organizations.provider_org_id`, safeinsights/sssb#438), never by the slug alone: an organization that merely holds
+  a team's slug is a different organization. A row with no id (unbound) gives nobody standing, a row bound to one
+  organization refuses every other, and the same answer as no membership goes to both: no team, missing from the
+  switcher, no standing for a credential, an empty member list, and an `org.binding-refused` audit event. Nothing at run
+  time binds or rebinds a row: bind each one as the database owner (the cutover row `auth-org-binding`, which has the
+  SQL), or give a team your app creates at request time its organization's id in the same insert. The simulated world's
+  seed binds its own orgs.
 - **`'fixed'`, with `homeOrgSlug` and an optional `defaultRole`**: for an app that uses the provider without its
   organizations. It needs `tenancy: 'single'`: it reads nothing from the provider about orgs or roles, so with a multi
   tenancy the tenant claim in the provider's metadata would be all that places a person. Every user the provider signs

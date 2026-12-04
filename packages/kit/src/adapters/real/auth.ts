@@ -417,6 +417,9 @@ export const realAuth: AuthPort = {
             // Ambient site claim — never the active org's business.
             tenantSlug: tenantClaim(user.publicMetadata) ?? '',
             orgSlug: active ? (active.organization.slug ?? active.organization.id) : '',
+            // The org's own id, read with its slug from the one membership: the configured port gives the person
+            // standing only where an org row is bound to this id (../configured-auth.ts, safeinsights/sssb#438).
+            ...(active ? { providerOrgId: active.organization.id } : {}),
             restricted: isRestricted(metadata.restricted, role),
         }
     },
@@ -478,8 +481,9 @@ export const realAuth: AuthPort = {
         // never a 404 thrown through to the caller.
         const client = await guardedClient()
         let memberships
+        let organizationId: string
         try {
-            const organizationId = await organizationIdForSlug(orgSlug)
+            organizationId = await organizationIdForSlug(orgSlug)
             memberships = await client.organizations.getOrganizationMembershipList({ organizationId, userId: [userId] })
         } catch (error) {
             if (isClerkAPIResponseError(error) && error.status === 404) return null
@@ -503,6 +507,8 @@ export const realAuth: AuthPort = {
             name: user.fullName ?? null,
             email: user.primaryEmailAddress?.emailAddress ?? '',
             emailVerified: primaryEmailVerified(user),
+            // The org whose membership was read, for the configured port's binding check.
+            providerOrgId: organizationId,
         }
     },
 
@@ -584,6 +590,7 @@ export const realAuth: AuthPort = {
             slug: m.organization.slug ?? m.organization.id,
             name: m.organization.name,
             role: roleFrom(m.publicMetadata),
+            providerOrgId: m.organization.id,
         }))
     },
 
@@ -630,6 +637,7 @@ export const clerkIdentitySource: ProviderIdentitySource = {
             tenantClaim: tenantClaim(user.publicMetadata),
         }
     },
+    orgId: organizationIdOrNull,
     async account(userId) {
         const client = await guardedClient()
         let user
