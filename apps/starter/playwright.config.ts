@@ -40,7 +40,9 @@ const E2E_BUILD = process.env['E2E_BUILD'] === '1'
  * build the first server made (Playwright starts them in order), otherwise one it makes while that dev server runs.
  * If you add a `destructive` project, note that `sssb ci` then runs only it and `chromium`.
  */
-const SECOND_FACTOR_PORT = Number(process.env['E2E_SECOND_FACTOR_PORT']) || Number(new URL(BASE_URL).port) + 10_000
+const APP_PORT = Number(new URL(BASE_URL).port)
+const SECOND_FACTOR_PORT =
+    Number(process.env['E2E_SECOND_FACTOR_PORT']) || (APP_PORT <= 55_535 ? APP_PORT + 10_000 : APP_PORT - 10_000)
 const SECOND_FACTOR_URL = `http://localhost:${SECOND_FACTOR_PORT}`
 const SECOND_FACTOR_WORLD = path.join(
     tmpdir(),

@@ -108,6 +108,29 @@ describe('second-factor-page', () => {
         expect(secondFactorPageGaps(appDir).guarded).toEqual([])
     })
 
+    it('follows a guard the locale layout imports, wherever a group puts that layout', () => {
+        const GATE =
+            `import { redirect } from 'next/navigation'\n${AUTH}` +
+            "export async function Gate() { if (!(await auth.getCurrentUser())) redirect('/in') }\n"
+        const layout = "import { Gate } from '@/gate'\nexport default Gate\n"
+        for (const dir of ['app/[locale]', 'app/(site)/[locale]']) {
+            const appDir = app({ [`${dir}/layout.tsx`]: layout, 'gate.tsx': GATE, [`${dir}/security/page.tsx`]: PAGE })
+            expect(secondFactorPageGaps(appDir).guarded, dir).toEqual([`src/${dir}/layout.tsx (through src/gate.tsx)`])
+        }
+        // A helper that only requires a user, or only redirects, is no guard of the locale layout's.
+        const appDir = app({
+            'app/(site)/[locale]/layout.tsx': "import { theme } from '@/theme'\nexport default theme\n",
+            'theme.ts': `${AUTH}export const theme = () => 1\nexport const mine = () => auth.requireUser()\n`,
+            'app/(site)/[locale]/security/page.tsx': PAGE,
+        })
+        expect(secondFactorPageGaps(appDir).guarded).toEqual([])
+    })
+
+    it("does not count a Server Action's requireUser written in the security page", () => {
+        const page = `${AUTH}export default async function P() {\n    async function save() { 'use server'; await auth.requireUser() }\n    void save\n    return auth.pendingSecondFactor?.()\n}\n`
+        expect(secondFactorPageGaps(app({ [ACCOUNT]: page })).requiring).toEqual([])
+    })
+
     it("does not read a 'use server' module's redirect: it answers an action, not the page", () => {
         const appDir = app({
             'app/[locale]/(account)/layout.tsx':

@@ -13,7 +13,8 @@ group whose layout turns nobody away, and serves a person whose session lacks a 
 required, offers set-up, then "Sign in again to finish" (or Continue, where the provider already counts the session),
 and returns them to `returnTo`. The sign-in page sends such a person there, and `respond.ts` answers
 `SecondFactorRequiredError` with 401 `{ error: 'second-factor-required' }`. `SecurityScreen` takes `pending` and
-`homeHref`, `AccountRefused` takes `reason` and `securityHref`, and real mode has `RealPendingSecurityScreen`
+`homeHref`, `AccountRefused` takes `reason` and `securityHref` (given no reason, it now names both causes, another
+site's account or a missing second factor, and links to the security page), and real mode has `RealPendingSecurityScreen`
 (`@sssb/kit/adapters/real/pending-security-screen`). The static demo's world takes a `secondFactor` option. The
 starter gains a `second-factor-required` Playwright project on a server of its own, which serves a production build:
 a local `pnpm test:e2e` now builds the app once. The security page no longer carries the app's header.
@@ -28,6 +29,9 @@ if (refusal?.reason === 'second-factor-required') {
     redirect(`/${locale}/security?returnTo=${encodeURIComponent(target)}` as Route)
 }
 ```
+
+Pass the reason on to the refusal screen, or it no longer says the account belongs to another site: `<AccountRefused
+reason={…}>` in your glue, `<RealAccountRefused reason={refusal.reason} />` in real mode.
 
 In `src/app/api/respond.ts`, before the `AuthRequiredError` line:
 

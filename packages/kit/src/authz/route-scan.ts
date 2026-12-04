@@ -2599,19 +2599,35 @@ class Reach {
     private computedSessionMember(callee: ts.Expression): boolean {
         for (let e = unwrap(callee); ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e);) {
             const receiver = unwrap(e.expression)
-            if (
-                ts.isElementAccessExpression(e) &&
-                !ts.isStringLiteralLike(e.argumentExpression) &&
-                ts.isIdentifier(receiver)
-            ) {
-                const imported = valueImportOf(declarationOf(this.src, receiver))
-                if (imported?.kind === 'named' && imported.name === 'auth' && imported.module === ADAPTERS_MODULE) {
-                    return true
-                }
+            if (ts.isElementAccessExpression(e) && this.isSssbAuth(receiver)) {
+                const key = this.writtenKey(e.argumentExpression)
+                if (key === undefined || key === PENDING_MEMBER) return true
             }
             e = receiver
         }
         return false
+    }
+
+    /** Whether `e` is SSSB's `auth`: the named import, or the member of the module's namespace import. */
+    private isSssbAuth(e: ts.Expression): boolean {
+        const namespaced = ts.isPropertyAccessExpression(e) && e.name.text === 'auth'
+        const head = namespaced ? unwrap(e.expression) : e
+        if (!ts.isIdentifier(head)) return false
+        const imported = valueImportOf(declarationOf(this.src, head))
+        if (imported?.module !== ADAPTERS_MODULE) return false
+        return namespaced ? imported.kind === 'namespace' : imported.kind === 'named' && imported.name === 'auth'
+    }
+
+    /** The key an element access writes out: a string literal, or a `const` bound to one. */
+    private writtenKey(key: ts.Expression): string | undefined {
+        if (ts.isStringLiteralLike(key)) return key.text
+        if (!ts.isIdentifier(key)) return undefined
+        const decl = declarationOf(this.src, key)
+        if (!decl || !ts.isVariableDeclaration(decl) || !(ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const)) {
+            return undefined
+        }
+        const value = decl.initializer && unwrap(decl.initializer)
+        return value && ts.isStringLiteralLike(value) ? value.text : undefined
     }
 
     /** An imported value's name (`cliTokens`), or a member of a namespace import (`tokens.cli`). */

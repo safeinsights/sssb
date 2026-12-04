@@ -3430,6 +3430,16 @@ describe('a pending person authorizes nothing (safeinsights/sssb#421)', () => {
                 { POST: 'open' },
             )
         }
+        // Through the module's namespace, and by a `const` that names it.
+        const handler = (bound: string) =>
+            `  const who = ${bound}\n  authorize(who, "update", subject)\n  return Response.json({})`
+        const NAMESPACE = "import * as adapters from '@sssb/kit/adapters/index'\n"
+        expectVerdicts(verdicts(post(handler('await adapters.auth[request.url as "x"]!()'), NAMESPACE)), {
+            POST: 'open',
+        })
+        const KEY = `${SESSION}const PENDING = 'pendingSecondFactor' as const\nconst USER = 'requireUser' as const\n`
+        expectVerdicts(verdicts(post(handler('await auth[PENDING]!()'), KEY)), { POST: 'open' })
+        expectVerdicts(verdicts(post(handler('await auth[USER]()'), KEY)), { POST: 'authorized' })
         // The control: the same handler over the session's user counts.
         expectVerdicts(
             verdicts(

@@ -11427,10 +11427,12 @@ safeinsights/sssb#421, slice 3, over slice 1's port (the entry above of this dat
 - **Real mode reaches the screen through a context** (`SecurityScreenContext`, from `RealPendingSecurityScreen`),
   because `RealSecurityScreen` forwards no such prop and its module was the parallel step-up work's. Rejected: editing
   it from both branches at once.
-- **`AccountRefused` reads `other-tenant` when given no reason.** A sign-in page written before this passes none, so it
-  shows the other-tenant text to a pending person; the plan expected otherwise, which no change to the component alone
-  can do. Such an app has not moved its security page either, and the scaffold change moves both. Rejected: a vaguer
-  default that fits both reasons, which would weaken the message every single-tenancy app shows today.
+- **`AccountRefused` given no reason names both causes and links to the security page.** A sign-in page written before
+  this passes none, and the conformance check makes such an app move its security page, not edit its sign-in page, so
+  the screen has to be right for a pending person there. The apps pass the reason, and so keep the other-tenant text.
+  Rejected: reading no reason as `other-tenant`, which leaves that pending person told their account belongs to another
+  site, with no way to set a factor up. The cost: an app that does not pass the reason shows the vaguer text to another
+  tenant's person too.
 - **The page allow-list gains `auth.pendingSecondFactor()`**, the case being the security page: it answers the caller's
   own name, address and factors, with no role, org or tenant, so it reads nothing org-scoped.
 - **The authorization scan refuses a pending person as an actor.** The plan expected the scan to refuse one already; it

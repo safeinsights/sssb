@@ -44,7 +44,8 @@ const signOutButton = (container: HTMLElement) =>
 describe('AccountRefused', () => {
     it('says why, and that signing out reaches other sites sharing the sign-in, before anyone clicks', async () => {
         const onSignOut = vi.fn()
-        const container = await render(onSignOut)
+        const container = await render(onSignOut, { reason: 'other-tenant' })
+        expect(container.querySelector('[data-testid="account-refused-security"]')).toBeNull()
         expect(container.textContent).toContain(enFramework.auth.refusedTitle)
         expect(container.textContent).toContain(enFramework.auth.refusedSignOutNote)
         expect(onSignOut).not.toHaveBeenCalled()
@@ -87,5 +88,18 @@ describe('AccountRefused', () => {
         expect(elsewhere.querySelector('[data-testid="account-refused-security"]')?.getAttribute('href')).toBe(
             '/fr/security',
         )
+    })
+
+    it('given no reason, names both causes and leads to the security page, claiming neither', async () => {
+        const container = await render(vi.fn())
+        expect(container.textContent).toContain(enFramework.auth.refusedUnknownTitle)
+        expect(container.textContent).toContain(enFramework.auth.refusedUnknownBody)
+        expect(container.textContent).toContain(enFramework.auth.refusedSignOutNote)
+        expect(container.textContent).not.toContain(enFramework.auth.refusedTitle)
+        expect(container.textContent).not.toContain(enFramework.auth.refusedBody)
+        expect(container.querySelector('[data-testid="account-refused-security"]')?.getAttribute('href')).toBe(
+            'security',
+        )
+        expect(signOutButton(container)).not.toBeNull()
     })
 })

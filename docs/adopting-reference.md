@@ -1013,7 +1013,7 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
   multi-tenant instance by mistake does not merge its tenants (the guard reads the key, so keep `tenantMetadataKey` if
   you used one). A refused user stays signed in to the provider and is no user here. Your sign-in page asks the auth
   port why (`auth.refusal?.()`, as the starter's `apps/starter/src/app/[locale]/signin/page.tsx` does) and shows
-  `AccountRefused` (`@sssb/kit/components/auth/account-refused`): the account belongs to another site, and one
+  `AccountRefused` (`@sssb/kit/components/auth/account-refused`), given that reason: the account belongs to another site, and one
   explicit sign-out button, which says first that it also signs the person out of other sites sharing the sign-in.
   Nothing signs them out on its own. In real mode the page loads `RealAccountRefused`
   (`@sssb/kit/adapters/real/account-refused-form`, with `import()`), which signs out through Clerk's client: the

@@ -30,10 +30,16 @@ async function body(returnTo?: string) {
     return (page as { props: { body: { type: unknown } } }).props.body.type
 }
 
+async function bodyProps() {
+    const page = await SignInPage({ params: Promise.resolve({ locale: 'en' }), searchParams: Promise.resolve({}) })
+    return (page as { props: { body: { props: unknown } } }).props.body.props
+}
+
 describe('the sign-in page', () => {
     test('shows a person the auth port refuses why, and a way out, instead of the sign-in', async () => {
         h.refusal.mockResolvedValue({ reason: 'other-tenant' })
         expect(await body()).toBe(RefusedGlue)
+        expect(await bodyProps()).toEqual({ reason: 'other-tenant' })
     })
 
     test('sends a person short only of a required second factor to the security page, with where they were going', async () => {

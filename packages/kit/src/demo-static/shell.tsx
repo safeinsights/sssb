@@ -102,7 +102,9 @@ export function DemoShell({
     const pending = person !== null && world.pendingSecondFactor
     const heldBack = pending && route !== 'security' && !route.startsWith('accept-invite/')
     const [goingTo, setGoingTo] = useState({ personId: '', route: 'dashboard' })
-    if (heldBack && route !== '' && (goingTo.personId !== person.id || goingTo.route !== route)) {
+    // Only while the hash still says it: the Simulator moves the hash as it changes person, before the route follows.
+    const onRoute = window.location.hash.replace(/^#\/?/, '') === route
+    if (heldBack && onRoute && route !== '' && (goingTo.personId !== person.id || goingTo.route !== route)) {
         setGoingTo({ personId: person.id, route })
     }
     // Where this person was going: never where somebody else was.

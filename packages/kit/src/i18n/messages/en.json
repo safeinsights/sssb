@@ -92,7 +92,9 @@
         "securityPendingDone": "This session has passed your second factor.",
         "securityContinue": "Continue",
         "securityBackToApp": "Back to the app",
-        "refusedSecurityLink": "Go to your security page"
+        "refusedSecurityLink": "Go to your security page",
+        "refusedUnknownTitle": "This account cannot use this app yet",
+        "refusedUnknownBody": "You are signed in, but this sign-in cannot be used here. Your account may need a second factor, which you set up or check on your security page, or it may be registered with another site that uses the same sign-in."
     },
     "profile": {
         "title": "Your profile",
