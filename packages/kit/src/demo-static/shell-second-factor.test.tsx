@@ -115,6 +115,18 @@ describe('the static demo with a required second factor', () => {
         expect(there('app-nav')).toBe(true)
     })
 
+    it("ends the session's factor at sign-out and at the next sign-in", async () => {
+        const { world } = await mount({ secondFactor: 'all' })
+        await run(() => world.current.signIn(PERSON))
+        await enrol(world)
+        await run(() => world.current.selectPerson(`person:${PERSON}`))
+        expect(world.current.pendingSecondFactor).toBe(false)
+        await run(() => world.current.signOut())
+        // The picker asks for a code, so nobody is signed in on the factor the session before passed.
+        await run(() => world.current.signIn(PERSON))
+        expect(world.current.person).toBeNull()
+    })
+
     it('stands in for the sign-in when the Simulator becomes a person with a factor set up, and only then', async () => {
         const { world } = await mount({ secondFactor: 'all' })
         await run(() => world.current.selectPerson(`person:${PERSON}`))

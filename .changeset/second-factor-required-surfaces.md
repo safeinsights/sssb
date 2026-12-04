@@ -41,6 +41,17 @@ if (error instanceof SecondFactorRequiredError) {
 }
 ```
 
+and, before the `ForbiddenError` line:
+
+```ts
+if (error instanceof SecondFactorStepUpError) {
+    return Response.json(
+        { error: 'second-factor-step-up', maxAgeMinutes: error.maxAgeMinutes, enrol: error.enrol },
+        { status: 403 },
+    )
+}
+```
+
 Add `secondFactor: 'off' as const` to `params.auth` in `config/params.ts`. A spec that signs out from the security
 page goes back to the app first (`security-home`). The e2e project is optional: copy it from the starter's
 `playwright.config.ts` with `tests/e2e/second-factor-required.spec.ts`.

@@ -114,6 +114,8 @@ const session = {
         session.current!.status = 'complete'
         return verification()
     }),
+    // A fresh session token, which carries the new verification (`fva`) to the server.
+    getToken: vi.fn<(options?: { skipCache?: boolean }) => Promise<string>>(async () => 'token'),
 }
 function verification() {
     return {
@@ -193,6 +195,7 @@ beforeEach(() => {
         session.startVerification,
         session.attemptFirstFactorVerification,
         session.attemptSecondFactorVerification,
+        session.getToken,
         reverification.complete,
         reverification.cancel,
     ])
@@ -378,6 +381,35 @@ describe('removing the authenticator and replacing the backup codes always ask f
     beforeEach(() => {
         user.totpEnabled = true
         user.backupCodeEnabled = true
+    })
+
+    it('a step-up starts the same code-only check, then renews the session token so the server sees it', async () => {
+        const c = await client()
+        const step = confirming(await c.verify())
+        expect(step.needs).toEqual(['code'])
+        expect(session.startVerification).toHaveBeenCalledWith({ level: 'second_factor' })
+        expect(session.getToken).not.toHaveBeenCalled()
+        expect(await step.confirm({ code: 'nope' })).toMatchObject({ status: 'refused', reason: 'invalid-code' })
+        expect(session.getToken).not.toHaveBeenCalled()
+        expect(await step.confirm({ code: GOOD_CODE })).toEqual({ status: 'done', value: undefined })
+        expect(session.attemptSecondFactorVerification).toHaveBeenCalledWith({ strategy: 'totp', code: GOOD_CODE })
+        expect(session.getToken).toHaveBeenCalledWith({ skipCache: true })
+    })
+
+    it('a step-up is refused when the token cannot be renewed, since a retry would carry the old one', async () => {
+        session.getToken.mockRejectedValueOnce(new Error('network down'))
+        const c = await client()
+        const step = confirming(await c.verify())
+        expect(await step.confirm({ code: GOOD_CODE })).toMatchObject({ status: 'refused', reason: 'failed' })
+    })
+
+    it('a step-up is refused for a person with no second factor, and never answered by a password', async () => {
+        user.totpEnabled = false
+        const c = await client()
+        expect(await c.verify()).toMatchObject({ status: 'refused', reason: 'failed' })
+        expect(session.attemptFirstFactorVerification).not.toHaveBeenCalled()
+        signedIn = false
+        expect(await c.verify()).toMatchObject({ status: 'refused', reason: 'failed' })
     })
 
     it('removal starts a fresh second-factor check and changes nothing until it passes', async () => {
@@ -904,6 +936,23 @@ describe('RealSecurityScreen and RealUserMenu', () => {
         expect(container.querySelector('[data-testid="security-authenticator-status"]')?.textContent).toBe(
             enFramework.auth.securityAuthenticatorOff,
         )
+    })
+
+    it("hands an app's component the same client outside the screen, whose step-up checks a code over Clerk", async () => {
+        user.totpEnabled = true
+        const { useRealSecondFactorClient } = await import('./security-form')
+        let client: import('../../ports/second-factor').SecondFactorClient | undefined
+        function Harness() {
+            client = useRealSecondFactorClient()
+            return null
+        }
+        await act(async () => root.render(<Harness />))
+        const step = await client!.verify()
+        if (step.status !== 'confirm') throw new Error(`expected a confirm, got ${step.status}`)
+        expect(step.needs).toEqual(['code'])
+        expect(await step.confirm({ code: GOOD_CODE })).toEqual({ status: 'done', value: undefined })
+        expect(session.attemptSecondFactorVerification).toHaveBeenCalledWith({ strategy: 'totp', code: GOOD_CODE })
+        expect(session.getToken).toHaveBeenCalledWith({ skipCache: true })
     })
 
     async function renderScreen(state = secondFactorState({ authenticator: false, phone: false, backupCodes: false })) {

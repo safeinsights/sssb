@@ -55,6 +55,7 @@ function memoryClient(start: SecondFactorState): SecondFactorClient {
                 })
             }),
         regenerateBackupCodes: async () => asked(() => ({ backupCodes: CODES })),
+        verify: async () => asked(() => undefined),
     }
 }
 

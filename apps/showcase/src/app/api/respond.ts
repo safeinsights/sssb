@@ -7,6 +7,7 @@ import {
     NotFoundError,
     PreconditionFailedError,
     SecondFactorRequiredError,
+    SecondFactorStepUpError,
 } from '@sssb/kit/ports/errors'
 import { refuseCrossSite } from '@sssb/kit/server-lib/cross-site'
 
@@ -42,6 +43,14 @@ export async function mapPortErrors(fn: () => Promise<Response>): Promise<Respon
             return Response.json({ error: 'second-factor-required' }, { status: 401 })
         }
         if (error instanceof AuthRequiredError) return Response.json({ error: 'unauthorized' }, { status: 401 })
+        // Before ForbiddenError, which it extends: a client asks for a code and tries again, or sends a person with no
+        // factor set up to the security page (`enrol`).
+        if (error instanceof SecondFactorStepUpError) {
+            return Response.json(
+                { error: 'second-factor-step-up', maxAgeMinutes: error.maxAgeMinutes, enrol: error.enrol },
+                { status: 403 },
+            )
+        }
         if (error instanceof ForbiddenError) return Response.json({ error: 'forbidden' }, { status: 403 })
         if (error instanceof NotFoundError) return Response.json({ error: 'not found' }, { status: 404 })
         // A request function that found the thing in another state than it needs (a race lost, a second click): 409.

@@ -411,10 +411,21 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   answers who the person is and what they have set up, nothing to authorize with), and sits under no layout that
   redirects: the conformance suite's `second-factor-page` check holds it there. The sign-in page sends a person whose
   `auth.refusal()` says `second-factor-required` to it, with `returnTo`.
-- Where a second factor is required, mint a personal token, approve a command-line sign-in, or grant anything else that
-  outlives the session only for a session that passed one recently (`passedSecondFactor(user, maxAgeMinutes)` from
-  `@sssb/kit/core/second-factor`). Turning the setting on revokes no token minted before, and credentials with no
-  session, personal tokens and inbound mail, are not covered.
+- Before an action that outlives the session or reaches what a stolen session should not (minting a personal token,
+  approving a command-line sign-in, granting someone a role), call `requireRecentSecondFactor(user, { maxAgeMinutes })`
+  from `@sssb/kit/server-lib/second-factor` on the route's own path, after `authorize(...)`: it throws
+  `SecondFactorStepUpError` (`@sssb/kit/ports/errors`) unless the session passed a second factor that recently. Answer it
+  in `src/app/api/respond.ts` with 403 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol }` (`enrol` is true for a
+  person with nothing set up), before the `ForbiddenError` line, and make the call from the browser through
+  `useSecondFactorStepUp` (`@sssb/kit/components/auth/second-factor-step-up`), which asks for a code on SSSB's own dialog
+  and makes the call once more. Its client is the security page's: `useRealSecondFactorClient()` from
+  `@sssb/kit/adapters/real/security-form` in real mode (loaded with `import()`), `simulatedSecondFactorClient()` in
+  simulated mode. SSSB's own personal-data helpers ask for one in the last ten minutes wherever the deployment requires a second
+  factor of the caller: asking for a copy and downloading it, and asking for, approving and resuming an erasure. A
+  download is a navigation, which shows no dialog: have its route answer `stepUpForPersonalData(user)` alone to a
+  browser's `fetch` check first (`@sssb/kit/server-lib/personal-data-routes`).
+- Turning the setting on revokes no token minted before, and credentials with no session, personal tokens and inbound
+  mail, are not covered by it or by the step-up.
 - An account with no factor set up is protected only once its owner sets one up: whoever holds its password can sign
   in as pending and enrol first.
 

@@ -7,6 +7,7 @@ import {
     LlmUnavailableError,
     PreconditionFailedError,
     SecondFactorRequiredError,
+    SecondFactorStepUpError,
 } from '@sssb/kit/ports/errors'
 import { withPortErrors } from './respond'
 
@@ -62,6 +63,21 @@ describe('withPortErrors: the cross-site guard', () => {
 })
 
 describe('withPortErrors', () => {
+    it('asks for a step-up with how recent it must be, and whether there is anything to step up with', async () => {
+        const answered = async (error: Error) => {
+            const response = await withPortErrors(request('GET'), () => Promise.reject(error))
+            return [response.status, await response.json()]
+        }
+        expect(await answered(new SecondFactorStepUpError(10, false))).toEqual([
+            403,
+            { error: 'second-factor-step-up', maxAgeMinutes: 10, enrol: false },
+        ])
+        expect(await answered(new SecondFactorStepUpError(5, true))).toEqual([
+            403,
+            { error: 'second-factor-step-up', maxAgeMinutes: 5, enrol: true },
+        ])
+    })
+
     it('tells a session short of a required second factor apart from a signed-out one, both 401', async () => {
         const answered = async (error: Error) => {
             const response = await withPortErrors(request('GET'), () => Promise.reject(error))

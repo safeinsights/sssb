@@ -28,6 +28,7 @@ import {
     resumeRequest,
 } from './personal-data'
 import { buildSelfView } from './personal-data-views'
+import { requireRecentSecondFactor } from './second-factor'
 
 /**
  * What an app's personal-data routes share (safeinsights/sssb#101, ADR-0016 decision 8): the dependencies the request
@@ -151,19 +152,44 @@ export function refusedAsMissing(error: unknown): unknown {
     return error instanceof ForbiddenError ? new NotFoundError() : error
 }
 
+/**
+ * How recent a second factor, in minutes, asking for a copy of a person's data (and downloading it), or for their erasure
+ * (and approving or resuming it), asks of the caller,
+ * where the deployment requires one of them (`auth.secondFactorCoversPerson`, `AUTH_SECOND_FACTOR`;
+ * safeinsights/sssb#421): the person's own, and an operator's for someone. A copy holds everything about a person in
+ * every team of theirs, and an erasure cannot be undone, so a session that has not just proved a second factor (a stolen
+ * session that passed one a day ago) gets neither.
+ */
+export const PERSONAL_DATA_STEP_UP_MINUTES = 10
+
+/**
+ * The step-up before a copy is asked for or downloaded, or an erasure asked for, approved or resumed, where the
+ * deployment requires a second factor of the caller: `SecondFactorStepUpError` (a 403) unless their session passed one
+ * in the last `PERSONAL_DATA_STEP_UP_MINUTES`. Nothing where it requires none, so an app that never turns the setting on
+ * sees no change. Exported for an app's download route to answer a browser's check before it navigates (say `?check`):
+ * a navigation cannot show the code dialog, a `fetch` through `useSecondFactorStepUp` can.
+ */
+export async function stepUpForPersonalData(user: AuthUser): Promise<void> {
+    if (await auth.secondFactorCoversPerson?.()) {
+        requireRecentSecondFactor(user, { maxAgeMinutes: PERSONAL_DATA_STEP_UP_MINUTES })
+    }
+}
+
 /** What a request-moving route answers: the request's id and where it is now. */
 const moved = (request: { id: string; state: string }): Response =>
     Response.json({ ok: true, requestId: request.id, state: request.state })
 
 /**
  * Asks for a copy of `subjectUserId`'s data (the route has authorized it: `by: 'self'` for the person's own, `'operator'`
- * for an operator's), and answers 501 where the app keeps no storage: a fact of the deployment, not of the request.
+ * for an operator's), and answers 501 where the app keeps no storage: a fact of the deployment, not of the request. The
+ * caller is asked for a recent second factor where the deployment requires one of them (`PERSONAL_DATA_STEP_UP_MINUTES`).
  */
 export async function askForCopy(
     user: AuthUser,
     scope: { tenantId: string; orgId: string },
     input: { by: 'self' | 'operator'; subjectUserId: string },
 ): Promise<Response> {
+    await stepUpForPersonalData(user)
     try {
         const { request } = await requestExport(personalDataDeps(), {
             ...scope,
@@ -180,12 +206,17 @@ export async function askForCopy(
     }
 }
 
-/** Asks for the erasure of `subjectUserId` (the route has authorized it), held, or waiting for approval, as the policy says. */
+/**
+ * Asks for the erasure of `subjectUserId` (the route has authorized it), held, or waiting for approval, as the policy says.
+ * The caller is asked for a recent second factor where the deployment requires one of them
+ * (`PERSONAL_DATA_STEP_UP_MINUTES`).
+ */
 export async function askForErasure(
     user: AuthUser,
     scope: { tenantId: string; orgId: string },
     input: { by: 'self' | 'operator'; subjectUserId: string },
 ): Promise<Response> {
+    await stepUpForPersonalData(user)
     const { request } = await requestErasure(personalDataDeps(), {
         ...scope,
         actor: sessionActor(user),
@@ -210,13 +241,18 @@ export function refuseCrossSiteDownload(request: Request): Response | null {
 
 /**
  * Sends the person to a short-lived link to their copy (a 303), after the route has read the request and authorized
- * `download` on it. The service answers anyone but the subject the one not-found answer again.
+ * `download` on it. The service answers anyone but the subject the one not-found answer again. It steps up as asking
+ * for a copy does (`stepUpForPersonalData`): a copy an operator asked for, or one the person asked for days ago, is no
+ * proof that this session just passed a second factor. A navigation shows no dialog, so an
+ * app's browser code should check first with a `fetch` that its download route answers with `stepUpForPersonalData`
+ * alone (say for `?check`), and navigate once that passes; neither SSSB app does this yet (safeinsights/sssb#421, slice 4).
  */
 export async function redirectToCopy(
     user: AuthUser,
     scope: { tenantId: string },
     requestId: string,
 ): Promise<Response> {
+    await stepUpForPersonalData(user)
     const { url } = await downloadExport(
         { db, storage: storageInUse },
         { tenantId: scope.tenantId, requestId, actor: sessionActor(user), now: routeNow() },
@@ -227,7 +263,8 @@ export async function redirectToCopy(
 
 /**
  * Cancels, approves or resumes an erasure (the route has authorized the move). The service does not look at who asks:
- * the route's `authorize` is the whole check.
+ * the route's `authorize` is the whole check. Approving and resuming, which let an erasure that cannot be undone run,
+ * step up as asking for one does (`stepUpForPersonalData`); a cancel, which only keeps the data, does not.
  */
 export async function moveErasure(
     move: 'cancel' | 'approve' | 'resume',
@@ -244,6 +281,7 @@ export async function moveErasure(
     if (move === 'cancel') {
         return moved(await cancelRequest(personalDataDeps(), { ...input, ...(from && { from }) }))
     }
+    await stepUpForPersonalData(user)
     return move === 'approve'
         ? moved(await approveRequest(personalDataDeps(), { ...input, now: routeNow() }))
         : moved(await resumeRequest(personalDataDeps(), input))
