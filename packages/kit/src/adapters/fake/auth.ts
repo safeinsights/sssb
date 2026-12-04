@@ -4,6 +4,7 @@ import { findOrg, people, type SeedPerson } from '@sssb/app-config/seed'
 import { jwtVerify } from 'jose'
 import { cookies } from 'next/headers'
 import { LOCALES, type Locale } from '../../core/locale'
+import { simulatedProviderOrgId } from '../../core/org-binding'
 import { isRestricted, isRole, type Role } from '../../core/roles'
 import type {
     AuthPort,
@@ -162,8 +163,18 @@ function toUser(person: SeedPerson, activeOrgSlug: string): AuthUser {
         // Ambient site: a person's tenant is fixed, never the active org's business.
         tenantSlug: person.tenantSlug,
         orgSlug: membership?.orgSlug ?? '',
+        ...providerOrgIdFor(membership?.orgSlug),
         restricted: isRestricted(person.restricted, role),
     }
+}
+
+/**
+ * The simulated identity provider's id for a seeded org (`simulatedProviderOrgId`), as `{ providerOrgId }` to spread,
+ * or nothing for no org or one the seed does not hold: what the seed binds the org's row to, so the configured port
+ * checks the binding here as it does over Clerk (../configured-auth.ts, safeinsights/sssb#438).
+ */
+function providerOrgIdFor(orgSlug: string | undefined): { providerOrgId?: string } {
+    return orgSlug && findOrg(orgSlug) ? { providerOrgId: simulatedProviderOrgId(orgSlug) } : {}
 }
 
 /**
@@ -178,7 +189,7 @@ function seededEmailVerified(person: SeedPerson): boolean {
 function orgsForPerson(person: SeedPerson): OrgRef[] {
     return person.memberships.flatMap((m) => {
         const org = findOrg(m.orgSlug)
-        return org ? [{ slug: org.slug, name: org.name, role: m.role }] : []
+        return org ? [{ slug: org.slug, name: org.name, role: m.role, ...providerOrgIdFor(org.slug) }] : []
     })
 }
 
@@ -345,6 +356,7 @@ export const fakeAuth: AuthPort = {
             name: readOverrides()[person.id]?.name ?? person.name,
             email: person.email,
             emailVerified: seededEmailVerified(person),
+            ...providerOrgIdFor(orgSlug),
         }
     },
 
@@ -514,6 +526,9 @@ export const fakeIdentitySource: ProviderIdentitySource = {
             // An empty claim is no claim, as Clerk's adapter reads it.
             tenantClaim: session.person.tenantSlug || undefined,
         }
+    },
+    async orgId(orgSlug) {
+        return providerOrgIdFor(orgSlug).providerOrgId ?? null
     },
     async account(userId) {
         const person = findPerson(userId)

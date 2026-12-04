@@ -68,7 +68,7 @@ const RLS_EXEMPT: Record<string, Exemption> = {
         reason: 'the tenant registry itself, read to resolve a tenant before any tenant context exists',
     },
     'public.organizations': {
-        reason: 'read to resolve a caller org before a tenant context exists; holds a team slug and display name only',
+        reason: "read to resolve a caller org before a tenant context exists; holds a team slug, display name and the identity provider's id for the team only",
         // A request creates, renames and deletes its own tenant's teams (0018_organizations_write).
         writes: ['INSERT', 'UPDATE', 'DELETE'],
     },

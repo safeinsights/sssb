@@ -1,3 +1,4 @@
+import { bindingHolds } from '../core/org-binding'
 import { isRestricted } from '../core/roles'
 import type { Locale } from '../core/locale'
 import type { SecondFactorState } from '../core/second-factor'
@@ -209,14 +210,94 @@ export interface ProviderIdentitySource {
      * person who arrived without a session (an API token, an inbound email), so they are judged as now.
      */
     account(userId: string): Promise<ProviderAccount | null>
+    /**
+     * The provider's id for the organization that holds `orgSlug` now, or null when none does: what a team's member
+     * list and an invitation are checked against before the adapter is asked for them by slug (safeinsights/sssb#438).
+     */
+    orgId(orgSlug: string): Promise<string | null>
     /** The provider's raw operations for a personal-data request (`accountMethods`). */
     accounts: ProviderAccounts
 }
 
+/** An org row as the binding check reads it (`organizations`, migration 0026). */
+export interface OrgBinding {
+    id: string
+    tenantId: string
+    slug: string
+    /** The identity provider's id for the organization the row stands for; null while the row is unbound. */
+    providerOrgId: string | null
+}
+
+/**
+ * A provider organization the port refused to place anyone in, for the audit trail: the row that holds its slug was
+ * `unbound`, or bound to another provider organization (`mismatch`). Either way the person got no standing there.
+ */
+export interface OrgBindingRefusal {
+    tenantId: string
+    orgId: string
+    /** The person the provider placed in the organization. */
+    userId: string
+    reason: 'unbound' | 'mismatch'
+    /** The provider organization that was refused. */
+    providerOrgId: string
+}
+
+/** What the configured port reads from the org rows: the database's, injected so this module stays port-only. */
+export interface OrgRows {
+    /**
+     * The display name of an org, by its tenant's slug and its own, or null when there is no such row: how a fixed org
+     * source names its home org, since this module knows it only by slug. Left out (a test), the slug is the name.
+     */
+    name?(tenantSlug: string, orgSlug: string): Promise<string | null>
+    /**
+     * The org rows holding any of `orgSlugs`, with their bindings: in the tenant `tenantSlug` names when it is given,
+     * in every tenant when it is not.
+     */
+    bindings(orgSlugs: readonly string[], tenantSlug?: string): Promise<OrgBinding[]>
+    /** Records a refusal (an audit event). Best effort: a failure is logged, and the answer stays a refusal. */
+    refused?(refusal: OrgBindingRefusal): Promise<void>
+}
+
+/** The adapter's own personal-data methods, as the port's. */
+function adapterAccountMethods(base: AuthPort): AccountMethods {
+    return {
+        findAccount: (tenantSlug, lookup) => base.findAccount(tenantSlug, lookup),
+        revokeInvites: (email, orgSlugs) => base.revokeInvites(email, orgSlugs),
+        removeFromOrgs: (tenantSlug, userId, orgSlugs) => base.removeFromOrgs(tenantSlug, userId, orgSlugs),
+        memberOrgs: (tenantSlug, userId, orgSlugs) => base.memberOrgs(tenantSlug, userId, orgSlugs),
+        deleteAccount: (tenantSlug, userId, orgSlugs) => base.deleteAccount(tenantSlug, userId, orgSlugs),
+    }
+}
+
+/** How many refusals one process remembers having recorded, so a refused session does not write a row per request. */
+const REFUSALS_REMEMBERED = 1000
+
 /**
  * The auth port as the deployment's settings place people (./auth-tenancy.ts), over either adapter, the fake or Clerk,
- * so the settings mean the same in a simulated world as in a deployment. On the defaults (multi tenancy, the provider's
- * organizations) it is the adapter itself, untouched.
+ * so the settings mean the same in a simulated world as in a deployment.
+ *
+ * **Under the provider's organizations, an org reaches the app only through the provider organization bound to its
+ * row** (safeinsights/sssb#438). The provider names its organizations by slug, and a slug is whatever the provider
+ * organization's admins set: on an instance that lets people create organizations, anyone could make one with the slug
+ * of an org row no provider organization holds yet (the operator org before the operator created it), and be its
+ * admin. So every org the adapter names is checked against the org rows (`OrgRows.bindings`) before it leaves this
+ * port: the one row holding its slug (in the person's tenant for a session; for a credential, a member list or an
+ * invitation, in the configured tenant under a single tenancy and in any tenant under a multi one) must be bound to the
+ * provider organization's own id (`providerOrgId`, `../core/org-binding.ts`). Where it is not
+ * (no row, two rows, a row with no id, or one bound to another organization), the org gives no one anything:
+ * - `getCurrentUser`: the person acts in no org (`orgSlug` '', the role `none`), as a person with no membership does.
+ *   Since `orgSlug` names only a bound org, everything after the port (the org id a route looks up, the operator org's
+ *   manage-all, an ability's sameOrg) holds without a check of its own.
+ * - `getMember`: null, so a credential (a token, an inbound email) has no standing there.
+ * - `listMembers`: empty, so no notification reaches the organization's members.
+ * - `createInvite`: refused. `listMyOrgs` leaves the org out, and `setActiveOrg` refuses it.
+ *
+ * An unbound row and a mismatch get the same answer, and nothing here ever writes a binding: an operator binds a row
+ * (the cutover row `auth-org-binding`), so a person can neither bind a row by reaching it first nor rebind one. A
+ * refusal in `getCurrentUser` or `getMember` is recorded through `OrgRows.refused`, once per process for each row, what it
+ * is bound to, and the refused provider organization: the record names the first person refused, not every one, and a
+ * failed write is tried again by the next refusal. Refusals in `listMembers`, `createInvite` and `listMyOrgs`, and an
+ * org with no row or two, are not recorded.
  *
  * **Single tenancy changes where the tenant comes from, and nothing else.** The person's tenant is the configured one,
  * and a person whose account names a different tenant under the metadata key, or holds there something that is not a
@@ -225,11 +306,12 @@ export interface ProviderIdentitySource {
  * signing out: this runs while server components render, where a session cookie cannot be changed, and on a shared
  * instance it would end their session in the other product. `refusal` says why to the sign-in page, which offers the
  * person an explicit sign-out (`@sssb/kit/components/auth/account-refused`). Over the provider's organizations, every method is
- * otherwise the adapter's, with its organizations, roles, members and invitations; the ones that act for the signed-in
- * person (`updateProfile`, `createInvite`, `listMyOrgs`, `setActiveOrg`) run the tenant guard first, and `getMember`
- * runs it after the provider's membership.
+ * otherwise the adapter's, with its organizations, roles, members and invitations, checked for bindings as above; the
+ * ones that act for the signed-in person (`updateProfile`, `createInvite`, `listMyOrgs`, `setActiveOrg`) run the tenant
+ * guard first, and `getMember` runs it after the provider's membership.
  *
- * **A fixed org source places everyone in one org with one role**, and what each method means follows from it:
+ * **A fixed org source places everyone in one org with one role**, and what each method means follows from it. It has
+ * no provider organizations, so nothing is checked for a binding:
  * - `getCurrentUser`: the home org and the configured role, whatever the provider's metadata says. No role is read from
  *   the provider: on an instance shared with another product, that product may write the same metadata for its own
  *   reasons.
@@ -242,9 +324,8 @@ export interface ProviderIdentitySource {
  *   needs a non-restricted member), so such a job is one the app's own rules let the person start.
  * - `createInvite`: refused. Anyone the provider signs in is already placed in the home org; an app adds people through
  *   its provider's own sign-up.
- * - `listMyOrgs`: the home org alone, named by its org row's name, which the caller supplies a lookup for (`orgName`;
- *   the slug when the row is missing). `setActiveOrg`: the home org
- *   is accepted and changes nothing; any other is refused.
+ * - `listMyOrgs`: the home org alone, named by its org row's name (`OrgRows.name`; the slug when the row is missing).
+ *   `setActiveOrg`: the home org is accepted and changes nothing; any other is refused.
  *
  * `signInPath` and `signOut` are always the adapter's, and `updateProfile` writes through it after the guard. The
  * personal-data methods are `accountMethods` over the source's `accounts`, as they are in each adapter itself.
@@ -254,14 +335,9 @@ export function configuredAuth(
     settings: AuthSettings,
     source: ProviderIdentitySource,
     staffOrgSlug: string,
-    /**
-     * The display name of an org, by its tenant's slug and its own, or null when there is no such row: how a fixed org
-     * source names its home org, since this module knows it only by slug. Left out (a test), the slug is the name.
-     */
-    orgName?: (tenantSlug: string, orgSlug: string) => Promise<string | null>,
+    rows: OrgRows,
 ): AuthPort {
     const { tenancy, orgSource } = settings
-    if (tenancy.kind === 'multi' && orgSource.kind === 'provider') return base
     const problem = fixedOrgProblem(orgSource, staffOrgSlug)
     if (problem) throw new Error(problem)
     // authSettings refuses this pairing; refused again here, for a caller that builds the settings itself.
@@ -272,12 +348,79 @@ export function configuredAuth(
         tenancy.kind === 'multi' || claim === undefined || claim === tenancy.tenantSlug
     const fixed = orgSource.kind === 'fixed' ? orgSource : null
     const fixedRestricted = fixed ? isRestricted(undefined, fixed.role) : false
+    // A credential and a member list name an org by slug alone: in a single tenancy its tenant is the configured one,
+    // and in a multi tenancy any tenant's (the binding check then needs the slug to be held by one row only).
+    const tenantOfCredential = tenancy.kind === 'single' ? tenancy.tenantSlug : undefined
+
+    // In insertion order, so the oldest is forgotten first once it is full (a Set iterates in insertion order).
+    const recorded = new Set<string>()
+    const record = async (row: OrgBinding, userId: string, providerOrgId: string): Promise<void> => {
+        // Keyed on what the row holds too, so a row an operator rebinds or unbinds is recorded again.
+        const key = `${row.id} ${row.providerOrgId ?? ''} ${providerOrgId}`
+        if (!rows.refused || recorded.has(key)) return
+        if (recorded.size >= REFUSALS_REMEMBERED) recorded.delete(recorded.values().next().value!)
+        recorded.add(key)
+        const reason = row.providerOrgId === null ? 'unbound' : 'mismatch'
+        try {
+            await rows.refused({ tenantId: row.tenantId, orgId: row.id, userId, reason, providerOrgId })
+        } catch (error) {
+            // The refusal stands whether or not it was recorded; a failed write is tried again by a later refusal.
+            recorded.delete(key)
+            console.error('[auth] could not record a refused org binding', error)
+        }
+    }
+
+    /**
+     * The one org row holding `orgSlug` (in `tenantSlug`, or in any tenant), or null. No row: nothing to stand in. Two
+     * rows (two tenants share the slug, read without a tenant): which one a provider organization stands for cannot be
+     * told by slug, so neither.
+     */
+    const rowOf = async (orgSlug: string, tenantSlug: string | undefined): Promise<OrgBinding | null> => {
+        if (orgSlug === '') return null
+        const held = (await rows.bindings([orgSlug], tenantSlug)).filter((row) => row.slug === orgSlug)
+        return held.length === 1 ? held[0]! : null
+    }
+
+    /**
+     * Whether the provider organization `providerOrgId`, holding `orgSlug`, stands for the one org row holding that
+     * slug (in `tenantSlug`, or in any tenant). A refusal for a person is recorded.
+     */
+    const bound = async (
+        orgSlug: string,
+        providerOrgId: string | null | undefined,
+        tenantSlug: string | undefined,
+        userId?: string,
+    ): Promise<boolean> => {
+        const row = await rowOf(orgSlug, tenantSlug)
+        if (!row) return false
+        if (bindingHolds(row.providerOrgId, providerOrgId)) return true
+        if (userId && providerOrgId) await record(row, userId, providerOrgId)
+        return false
+    }
+
+    /**
+     * Whether the provider organization holding `orgSlug` now is the one its row is bound to, for a call the adapter then
+     * makes by slug (a member list, an invitation). The row is read first, so a team with no bound row costs the
+     * provider nothing.
+     */
+    const boundBySlug = async (orgSlug: string, tenantSlug: string | undefined): Promise<boolean> => {
+        const row = await rowOf(orgSlug, tenantSlug)
+        if (!row?.providerOrgId) return false
+        return bindingHolds(row.providerOrgId, await source.orgId(orgSlug))
+    }
+
+    /** The person, acting in no org: what a session whose active org is not bound to its provider organization gets. */
+    const inNoOrg = (user: AuthUser): AuthUser => {
+        const rest: AuthUser = { ...user, role: 'none', orgSlug: '', restricted: isRestricted(undefined, 'none') }
+        delete rest.providerOrgId
+        return rest
+    }
 
     const port: AuthPort = {
         async getCurrentUser(): Promise<AuthUser | null> {
-            const identity = await source.current()
-            if (!identity || !admitted(identity.tenantClaim)) return null
             if (fixed) {
+                const identity = await source.current()
+                if (!identity || !admitted(identity.tenantClaim)) return null
                 return {
                     id: identity.id,
                     name: identity.name,
@@ -292,12 +435,22 @@ export function configuredAuth(
                     restricted: fixedRestricted,
                 }
             }
-            // Single tenancy over the provider's organizations: the adapter's user, in the configured tenant. The
-            // adapter reads the signed-in account again; within a server render Clerk's adapter shares that read with
-            // the identity source's, so it costs no second call there (a route handler still makes both).
-            const user = await base.getCurrentUser()
-            if (!user || user.id !== identity.id) return null
-            return tenancy.kind === 'single' ? { ...user, tenantSlug: tenancy.tenantSlug } : user
+            let user: AuthUser | null
+            if (tenancy.kind === 'single') {
+                // Single tenancy over the provider's organizations: the adapter's user, in the configured tenant. The
+                // adapter reads the signed-in account again; within a server render Clerk's adapter shares that read with
+                // the identity source's, so it costs no second call there (a route handler still makes both).
+                const identity = await source.current()
+                if (!identity || !admitted(identity.tenantClaim)) return null
+                const read = await base.getCurrentUser()
+                if (!read || read.id !== identity.id) return null
+                user = { ...read, tenantSlug: tenancy.tenantSlug }
+            } else {
+                user = await base.getCurrentUser()
+                if (!user) return null
+            }
+            if (user.orgSlug === '') return inNoOrg(user)
+            return (await bound(user.orgSlug, user.providerOrgId, user.tenantSlug, user.id)) ? user : inNoOrg(user)
         },
 
         async requireUser(): Promise<AuthUser> {
@@ -321,7 +474,9 @@ export function configuredAuth(
         },
 
         async updateProfile(update): Promise<AuthUser> {
-            await port.requireUser()
+            // A single tenancy's guard (and a fixed org source's) runs before the write; the adapter requires a session
+            // itself, so under a multi tenancy that read would guard nothing.
+            if (tenancy.kind === 'single') await port.requireUser()
             await base.updateProfile(update)
             return port.requireUser()
         },
@@ -329,11 +484,14 @@ export function configuredAuth(
         async getMember(orgSlug: string, userId: string): Promise<MemberStanding | null> {
             if (!fixed) {
                 // The provider's organizations: its own membership first, so a non-member costs what it always did,
-                // then the tenant guard.
+                // then the tenant guard (a single tenancy's: a multi tenancy admits every claim), then the binding.
                 const standing = await base.getMember(orgSlug, userId)
                 if (!standing) return null
-                const account = await source.account(userId)
-                return account && admitted(account.tenantClaim) ? standing : null
+                if (tenancy.kind === 'single') {
+                    const account = await source.account(userId)
+                    if (!account || !admitted(account.tenantClaim)) return null
+                }
+                return (await bound(orgSlug, standing.providerOrgId, tenantOfCredential, userId)) ? standing : null
             }
             if (orgSlug !== fixed.homeOrgSlug) return null
             const account = await source.account(userId)
@@ -348,7 +506,11 @@ export function configuredAuth(
         },
 
         async listMembers(orgSlug: string): Promise<Membership[]> {
-            return fixed ? [] : base.listMembers(orgSlug)
+            if (fixed) return []
+            // Asked of the provider by slug, so checked first: the members of a provider organization that merely holds
+            // the slug of an org row are not that org's, and must not be told its news.
+            if (!(await boundBySlug(orgSlug, tenantOfCredential))) return []
+            return base.listMembers(orgSlug)
         },
 
         async createInvite(invite): Promise<CreatedInvite> {
@@ -358,8 +520,14 @@ export function configuredAuth(
                         'no one to invite (AUTH_ORG_SOURCE=fixed)',
                 )
             }
-            // The adapter checks only that someone is signed in; the tenant guard is this port's.
-            await port.requireUser()
+            // A single tenancy's guard first. Under a multi tenancy the adapter's own check stands, as on the bare adapter:
+            // Clerk's requires a session, and the fake none, which a demo preset's replay (no session) relies on. Then the
+            // binding, for every tenancy: the invitation is to the provider organization holding the slug, so it must be
+            // the one the org's row is bound to.
+            if (tenancy.kind === 'single') await port.requireUser()
+            if (!(await boundBySlug(invite.orgSlug, tenantOfCredential))) {
+                throw new ForbiddenError(`no organization of the identity provider is bound to org: ${invite.orgSlug}`)
+            }
             return base.createInvite(invite)
         },
 
@@ -371,13 +539,23 @@ export function configuredAuth(
                 // which the cutover row `auth-tenancy` says to create.
                 // A failed read falls back too: a display name never takes the page down.
                 const name =
-                    (await orgName?.(user.tenantSlug, fixed.homeOrgSlug).catch(() => null)) ?? fixed.homeOrgSlug
+                    (await rows.name?.(user.tenantSlug, fixed.homeOrgSlug).catch(() => null)) ?? fixed.homeOrgSlug
                 return [{ slug: fixed.homeOrgSlug, name, role: fixed.role }]
             }
-            return base.listMyOrgs()
+            const mine = await base.listMyOrgs()
+            if (mine.length === 0) return []
+            const held = await rows.bindings(
+                mine.map((org) => org.slug),
+                user.tenantSlug,
+            )
+            return mine.filter((org) => {
+                const rowsOfSlug = held.filter((row) => row.slug === org.slug)
+                return rowsOfSlug.length === 1 && bindingHolds(rowsOfSlug[0]!.providerOrgId, org.providerOrgId)
+            })
         },
 
         async refusal(): Promise<AuthRefusal | null> {
+            if (tenancy.kind === 'multi') return null
             // The guard's own reason, from the same identity read. Its callers are the sign-in pages, not every request.
             const identity = await source.current()
             return identity && !admitted(identity.tenantClaim) ? { reason: 'other-tenant' } : null
@@ -385,12 +563,23 @@ export function configuredAuth(
 
         async setActiveOrg(orgSlug: string): Promise<void> {
             await port.requireUser()
-            if (!fixed) return base.setActiveOrg(orgSlug)
-            if (orgSlug !== fixed.homeOrgSlug) throw new ForbiddenError(`no membership in org: ${orgSlug}`)
+            if (fixed) {
+                if (orgSlug !== fixed.homeOrgSlug) throw new ForbiddenError(`no membership in org: ${orgSlug}`)
+                return
+            }
+            // Only an org the switcher offers: one the person belongs to whose row is bound to its provider organization.
+            if (!(await port.listMyOrgs()).some((org) => org.slug === orgSlug)) {
+                throw new ForbiddenError(`no membership in org: ${orgSlug}`)
+            }
+            return base.setActiveOrg(orgSlug)
         },
 
-        // Personal-data requests: the provider's operations, confined to the tenant as these settings place people.
-        ...accountMethods(source.accounts, settings),
+        // Personal-data requests: the provider's operations, confined to the tenant as these settings place people. On
+        // the defaults the adapter's own, which are the same confinement over the same operations (each adapter builds
+        // them with `accountMethods`), plus whatever the adapter adds (the fake finishes an erasure it finds cut off).
+        ...(tenancy.kind === 'multi' && !fixed
+            ? adapterAccountMethods(base)
+            : accountMethods(source.accounts, settings)),
     }
     return port
 }

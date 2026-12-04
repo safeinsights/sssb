@@ -6,7 +6,13 @@ import type { AuthPort, AuthUser } from '../ports/auth'
 import { AuthRequiredError, ForbiddenError } from '../ports/errors'
 import type { AuthSettings } from './auth-tenancy'
 import { secondFactorState } from '../core/second-factor'
-import { configuredAuth, type ProviderAccount, type ProviderIdentity } from './configured-auth'
+import {
+    configuredAuth,
+    type OrgBinding,
+    type OrgBindingRefusal,
+    type ProviderAccount,
+    type ProviderIdentity,
+} from './configured-auth'
 
 /**
  * The auth port as the two settings place people, over a stand-in adapter and identity source. The person here has
@@ -37,7 +43,33 @@ const PROVIDER_USER: AuthUser = {
     role: 'member',
     tenantSlug: '',
     orgSlug: 'depot',
+    providerOrgId: 'org_depot',
     restricted: false,
+}
+
+/**
+ * The org rows the stand-in port reads: each team of `harbor` bound to the provider organization of its own name
+ * (`org_<slug>`), as an operator binds them, and `wharf` of `lakeside` the same.
+ */
+const BOUND_ROWS: OrgBinding[] = [
+    { id: 'row-depot', tenantId: 'tenant-harbor', slug: 'depot', providerOrgId: 'org_depot' },
+    { id: 'row-annex', tenantId: 'tenant-harbor', slug: 'annex', providerOrgId: 'org_annex' },
+    { id: 'row-wharf', tenantId: 'tenant-lakeside', slug: 'wharf', providerOrgId: 'org_wharf' },
+]
+const TENANT_OF_ROW: Record<string, string> = { 'tenant-harbor': 'harbor', 'tenant-lakeside': 'lakeside' }
+
+function orgRowsOver(table: OrgBinding[], orgName?: (tenantSlug: string, orgSlug: string) => Promise<string | null>) {
+    return {
+        ...(orgName ? { name: orgName } : {}),
+        bindings: vi.fn(async (orgSlugs: readonly string[], tenantSlug?: string) =>
+            table.filter(
+                (row) =>
+                    orgSlugs.includes(row.slug) &&
+                    (tenantSlug === undefined || TENANT_OF_ROW[row.tenantId] === tenantSlug),
+            ),
+        ),
+        refused: vi.fn<(refusal: OrgBindingRefusal) => Promise<void>>(async () => {}),
+    }
 }
 
 function setup(
@@ -45,17 +77,25 @@ function setup(
     identity: ProviderIdentity | null = NOBODY_SPECIAL,
     accounts: Record<string, string | null | undefined> = {},
     orgName?: (tenantSlug: string, orgSlug: string) => Promise<string | null>,
+    table: OrgBinding[] = BOUND_ROWS,
 ) {
     const base = {
         getCurrentUser: vi.fn(async () =>
             identity ? { ...PROVIDER_USER, tenantSlug: identity.tenantClaim ?? '' } : null,
         ),
-        getMember: vi.fn(async () => ({ role: 'member', restricted: false })),
+        getMember: vi.fn(async (orgSlug: string) => ({
+            role: 'member',
+            restricted: false,
+            providerOrgId: `org_${orgSlug}`,
+        })),
         listMembers: vi.fn(async () => [
             { id: 'user_admin', name: 'Admin', email: 'a@example.test', role: 'admin', status: 'active' },
         ]),
         createInvite: vi.fn(async () => ({ id: 'inv_1' })),
-        listMyOrgs: vi.fn(async () => [{ slug: 'depot', name: 'Depot', role: 'member' }]),
+        listMyOrgs: vi.fn(async () => [
+            { slug: 'depot', name: 'Depot', role: 'member', providerOrgId: 'org_depot' },
+            { slug: 'annex', name: 'Annex', role: 'admin', providerOrgId: 'org_annex' },
+        ]),
         setActiveOrg: vi.fn(async () => {}),
         signInPath: vi.fn(() => '/signin'),
         signOut: vi.fn(async () => {}),
@@ -75,6 +115,8 @@ function setup(
                   }
                 : null,
         ),
+        // Every provider organization holds the id of its own name.
+        orgId: vi.fn(async (orgSlug: string): Promise<string | null> => `org_${orgSlug}`),
         // The personal-data methods have their own tests (./account-methods.test.ts).
         accounts: {
             byId: vi.fn(async () => null),
@@ -86,22 +128,189 @@ function setup(
             deleteAccount: vi.fn(async () => 'absent' as const),
         },
     }
+    const rows = orgRowsOver(table, orgName)
     const auth = configuredAuth(
         base,
         { ...settings, tenantMetadataKey: 'tenantSlug', accountErasure: 'keep' },
         source,
         STAFF_ORG,
-        orgName,
+        rows,
     )
-    return { auth, base, source }
+    return { auth, base, source, rows }
 }
 
 const INVITE = { email: 'x@example.test', role: 'member', orgSlug: 'depot', acceptPageUrl: 'http://h/a' } as const
 
 describe('the default settings', () => {
-    it('are the adapter itself, untouched', () => {
-        const { auth, base } = setup({ tenancy: MULTI, orgSource: PROVIDER })
-        expect(auth).toBe(base)
+    it("are the adapter's user, in the org its claim's tenant has bound to the provider organization", async () => {
+        const { auth } = setup({ tenancy: MULTI, orgSource: PROVIDER }, { ...NOBODY_SPECIAL, tenantClaim: 'harbor' })
+        expect(await auth.getCurrentUser()).toEqual({ ...PROVIDER_USER, tenantSlug: 'harbor' })
+    })
+})
+
+describe.each([
+    ['a multi tenancy', MULTI],
+    ['a single tenancy', SINGLE],
+] as const)(
+    "the provider's organizations under %s: an org reaches the app only through the one bound to its row",
+    (_name, tenancy) => {
+        const settings = { tenancy, orgSource: PROVIDER }
+        const HARBOR_PERSON = { ...NOBODY_SPECIAL, tenantClaim: 'harbor' }
+        const unbound = (slug: string) =>
+            BOUND_ROWS.map((row) => (row.slug === slug ? { ...row, providerOrgId: null } : row))
+        const lookAlike = (orgSlug: string) => ({ ...PROVIDER_USER, orgSlug, providerOrgId: 'org_lookalike' })
+
+        it('places a person in a bound org with the role the provider gives', async () => {
+            const { auth, rows } = setup(settings, HARBOR_PERSON)
+            expect(await auth.getCurrentUser()).toMatchObject({
+                orgSlug: 'depot',
+                role: 'member',
+                providerOrgId: 'org_depot',
+            })
+            expect(rows.refused).not.toHaveBeenCalled()
+        })
+
+        it('gives a look-alike provider org with the same slug no standing, and records it once per process', async () => {
+            const { auth, base, rows } = setup(settings, HARBOR_PERSON)
+            vi.mocked(base.getCurrentUser).mockResolvedValue({
+                ...lookAlike('depot'),
+                role: 'admin',
+                tenantSlug: 'harbor',
+            })
+            const user = await auth.getCurrentUser()
+            expect(user).toMatchObject({ orgSlug: '', role: 'none', restricted: true })
+            expect(user).not.toHaveProperty('providerOrgId')
+            expect(defineAbilitiesFor(abilityActorFromUser(user!, '')).can('read', { type: 'Job', orgId: '' })).toBe(
+                false,
+            )
+            expect(rows.refused).toHaveBeenCalledWith({
+                tenantId: 'tenant-harbor',
+                orgId: 'row-depot',
+                userId: 'user_shared',
+                reason: 'mismatch',
+                providerOrgId: 'org_lookalike',
+            })
+            await auth.getCurrentUser()
+            await auth.requireUser()
+            expect(rows.refused).toHaveBeenCalledTimes(1)
+        })
+
+        it('gives an unbound row no standing, the same answer as a mismatch, recorded as unbound', async () => {
+            const { auth, rows } = setup(settings, HARBOR_PERSON, {}, undefined, unbound('depot'))
+            expect(await auth.getCurrentUser()).toMatchObject({ orgSlug: '', role: 'none', restricted: true })
+            expect(rows.refused).toHaveBeenCalledWith(
+                expect.objectContaining({ reason: 'unbound', providerOrgId: 'org_depot' }),
+            )
+        })
+
+        it("never hands the operator org's manage-all through a provider org it is not bound to", async () => {
+            const table = [
+                ...BOUND_ROWS,
+                { id: 'row-staff', tenantId: 'tenant-harbor', slug: STAFF_ORG, providerOrgId: null },
+            ]
+            const { auth, base } = setup(settings, HARBOR_PERSON, {}, undefined, table)
+            vi.mocked(base.getCurrentUser).mockResolvedValue({
+                ...PROVIDER_USER,
+                orgSlug: STAFF_ORG,
+                providerOrgId: 'org_made_by_anyone',
+                role: 'admin',
+                tenantSlug: 'harbor',
+            })
+            const user = await auth.requireUser()
+            expect(abilityActorFromUser(user, 'row-staff').manageAll).toBe(false)
+            expect(user.orgSlug).toBe('')
+        })
+
+        it('gives no standing in an org no row holds', async () => {
+            const { auth, base, rows } = setup(settings, HARBOR_PERSON)
+            vi.mocked(base.getCurrentUser).mockResolvedValue({ ...lookAlike('nowhere'), tenantSlug: 'harbor' })
+            expect(await auth.getCurrentUser()).toMatchObject({ orgSlug: '', role: 'none' })
+            expect(rows.refused).not.toHaveBeenCalled()
+        })
+
+        it('reads the row in the tenant the person belongs to, never a bound row of another tenant', async () => {
+            const { auth, base } = setup(settings, HARBOR_PERSON)
+            vi.mocked(base.getCurrentUser).mockResolvedValue({
+                ...PROVIDER_USER,
+                orgSlug: 'wharf',
+                providerOrgId: 'org_wharf',
+                tenantSlug: 'harbor',
+            })
+            expect(await auth.getCurrentUser()).toMatchObject({ orgSlug: '', role: 'none' })
+        })
+
+        it('gives a credential no standing through a look-alike or an unbound row, and records it', async () => {
+            const { auth, base, rows } = setup(settings, null, { user_a: undefined })
+            vi.mocked(base.getMember).mockResolvedValueOnce({
+                role: 'admin',
+                restricted: false,
+                providerOrgId: 'org_x',
+            })
+            expect(await auth.getMember('depot', 'user_a')).toBeNull()
+            expect(rows.refused).toHaveBeenCalledWith(expect.objectContaining({ reason: 'mismatch', userId: 'user_a' }))
+            const silent = setup(settings, null, { user_a: undefined }, undefined, unbound('depot'))
+            expect(await silent.auth.getMember('depot', 'user_a')).toBeNull()
+            // and a standing that names no provider organization is none
+            vi.mocked(base.getMember).mockResolvedValueOnce({ role: 'admin', restricted: false })
+            expect(await auth.getMember('annex', 'user_a')).toBeNull()
+        })
+
+        it("lists no members and sends no invitation for a provider org that isn't the bound one", async () => {
+            const { auth, base, source } = setup(settings, HARBOR_PERSON)
+            vi.mocked(source.orgId).mockResolvedValue('org_lookalike')
+            expect(await auth.listMembers('depot')).toEqual([])
+            await expect(auth.createInvite(INVITE)).rejects.toBeInstanceOf(ForbiddenError)
+            expect(base.listMembers).not.toHaveBeenCalled()
+            expect(base.createInvite).not.toHaveBeenCalled()
+            vi.mocked(source.orgId).mockResolvedValue(null)
+            expect(await auth.listMembers('depot')).toEqual([])
+        })
+
+        it('reads the row before the provider: a team with no bound row costs the provider nothing', async () => {
+            const { auth, source } = setup(settings, HARBOR_PERSON, {}, undefined, unbound('depot'))
+            expect(await auth.listMembers('depot')).toEqual([])
+            expect(await auth.listMembers('nowhere')).toEqual([])
+            await expect(auth.createInvite(INVITE)).rejects.toBeInstanceOf(ForbiddenError)
+            expect(source.orgId).not.toHaveBeenCalled()
+        })
+
+        it('leaves an unbound org out of the switcher and refuses to switch to it', async () => {
+            const { auth, base } = setup(settings, HARBOR_PERSON, {}, undefined, unbound('annex'))
+            expect((await auth.listMyOrgs()).map((org) => org.slug)).toEqual(['depot'])
+            await expect(auth.setActiveOrg('annex')).rejects.toBeInstanceOf(ForbiddenError)
+            expect(base.setActiveOrg).not.toHaveBeenCalled()
+            await auth.setActiveOrg('depot')
+            expect(base.setActiveOrg).toHaveBeenCalledWith('depot')
+        })
+
+        it('keeps a refusal when it cannot be recorded, and records it on a later refusal', async () => {
+            const { auth, base, rows } = setup(settings, HARBOR_PERSON)
+            vi.mocked(base.getCurrentUser).mockResolvedValue({ ...lookAlike('depot'), tenantSlug: 'harbor' })
+            vi.mocked(rows.refused).mockRejectedValueOnce(new Error('database down'))
+            const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+            expect(await auth.getCurrentUser()).toMatchObject({ orgSlug: '', role: 'none' })
+            expect(logged).toHaveBeenCalled()
+            logged.mockRestore()
+            await auth.getCurrentUser()
+            expect(rows.refused).toHaveBeenCalledTimes(2)
+        })
+    },
+)
+
+describe('a credential under a multi tenancy names its org by slug alone', () => {
+    it('gives no standing when two tenants hold the slug, since the provider org cannot be placed in one of them', async () => {
+        const table = [
+            ...BOUND_ROWS,
+            { id: 'row-depot-2', tenantId: 'tenant-lakeside', slug: 'depot', providerOrgId: null },
+        ]
+        const { auth, base } = setup({ tenancy: MULTI, orgSource: PROVIDER }, null, {}, undefined, table)
+        expect(await auth.getMember('depot', 'user_a')).toBeNull()
+        expect(await auth.listMembers('depot')).toEqual([])
+        expect(base.listMembers).not.toHaveBeenCalled()
+        // one row of the slug: the credential stands, as the bound row says
+        expect(await setup({ tenancy: MULTI, orgSource: PROVIDER }).auth.getMember('depot', 'user_a')).toMatchObject({
+            role: 'member',
+        })
     })
 })
 
@@ -134,14 +343,18 @@ describe('a single tenancy over the provider organizations: only the tenant chan
         expect(await auth.listMembers('depot')).toEqual(await base.listMembers('depot'))
         await auth.createInvite(INVITE)
         expect(base.createInvite).toHaveBeenCalledWith(INVITE)
-        expect(await auth.listMyOrgs()).toEqual([{ slug: 'depot', name: 'Depot', role: 'member' }])
+        expect(await auth.listMyOrgs()).toEqual(await base.listMyOrgs())
         await auth.setActiveOrg('annex')
         expect(base.setActiveOrg).toHaveBeenCalledWith('annex')
     })
 
     it("judges a credential by the provider's membership, after the tenant guard", async () => {
         const { auth } = setup(settings, null, { user_a: undefined, user_b: 'lakeside' })
-        expect(await auth.getMember('depot', 'user_a')).toEqual({ role: 'member', restricted: false })
+        expect(await auth.getMember('depot', 'user_a')).toEqual({
+            role: 'member',
+            restricted: false,
+            providerOrgId: 'org_depot',
+        })
         expect(await auth.getMember('depot', 'user_b')).toBeNull()
         expect(await auth.getMember('depot', 'user_gone')).toBeNull()
     })
@@ -201,8 +414,10 @@ describe('a fixed org source: everyone in the home org, with the configured role
 
     it('places a signed-in user with no organization in the home org, role none, in the tenant', async () => {
         const { auth, base } = setup(settings)
+        const person: AuthUser = { ...PROVIDER_USER }
+        delete person.providerOrgId
         expect(await auth.getCurrentUser()).toEqual({
-            ...PROVIDER_USER,
+            ...person,
             role: 'none',
             tenantSlug: 'harbor',
             orgSlug: 'depot',

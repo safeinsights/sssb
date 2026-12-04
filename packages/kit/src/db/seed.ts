@@ -7,6 +7,7 @@ import {
     tenants as seedTenants,
 } from '@sssb/app-config/seed'
 import type { Kysely } from 'kysely'
+import { simulatedProviderOrgId } from '../core/org-binding'
 import { computeNextRunAt, type ScheduleSpec } from '../core/schedules'
 import type { AppSeedRows } from '../seed/contracts'
 import type { EmailPort } from '../ports/email'
@@ -45,6 +46,27 @@ export async function seedDb(db: Kysely<DB>, deps: SeedDeps): Promise<void> {
             .insertInto('organizations')
             .values({ tenant_id: tenant.id, slug: org.slug, name: org.name })
             .onConflict((oc) => oc.columns(['tenant_id', 'slug']).doUpdateSet({ name: org.name }))
+            .execute()
+        // Bound to the simulated provider's id for the org (safeinsights/sssb#438), which the fake identity provider
+        // reports for it: the seed is the operator of a simulated world. A row already bound keeps its binding, and an
+        // unbound one (a world made before bindings existed) is bound now, unless another row holds the id (a world
+        // whose seed moved the slug to another tenant), which stays as it is rather than stop the world from starting.
+        const providerOrgId = simulatedProviderOrgId(org.slug)
+        await db
+            .updateTable('organizations')
+            .set({ provider_org_id: providerOrgId })
+            .where('tenant_id', '=', tenant.id)
+            .where('slug', '=', org.slug)
+            .where('provider_org_id', 'is', null)
+            .where(({ not, exists, selectFrom }) =>
+                not(
+                    exists(
+                        selectFrom('organizations as other')
+                            .select('other.id')
+                            .where('other.provider_org_id', '=', providerOrgId),
+                    ),
+                ),
+            )
             .execute()
     }
 
