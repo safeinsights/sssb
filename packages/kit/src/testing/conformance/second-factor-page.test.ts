@@ -50,11 +50,12 @@ describe('second-factor-page', () => {
     })
 
     it('fails an app with no security page, or one elsewhere in the URL', () => {
-        for (const files of [
+        const elsewhere: Record<string, string>[] = [
             { 'app/[locale]/page.tsx': PAGE },
             { 'app/[locale]/account/security/page.tsx': PAGE },
             { 'app/security/page.tsx': PAGE },
-        ]) {
+        ]
+        for (const files of elsewhere) {
             expect(() => run(app(files)), Object.keys(files)[0]).toThrow(/no page serves/)
         }
     })

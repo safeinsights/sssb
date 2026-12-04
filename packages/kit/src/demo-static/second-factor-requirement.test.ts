@@ -10,7 +10,7 @@ const person = {
         { orgSlug: 'annex', role: 'admin' as const },
     ],
 }
-const covers = (required: DemoSecondFactorRequirement, who = person) =>
+const covers = (required: DemoSecondFactorRequirement, who: Parameters<typeof demoRequiresSecondFactor>[1] = person) =>
     demoRequiresSecondFactor(required, who, 'steward')
 
 describe('demoRequiresSecondFactor', () => {
