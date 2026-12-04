@@ -5,8 +5,7 @@ import { startSession } from './session'
 
 /**
  * Signs a browser in as `personId` WITHOUT asking for a second factor: THE SIMULATED WORLD'S OWN CONTROL, never a
- * sign-in. Only
- * the Simulator's "become this person" (`../../server-lib/simulator-api.ts`) and a demo preset's viewpoint
+ * sign-in. Only the Simulator's "become this person" (`../../server-lib/simulator-api.ts`) and a demo preset's viewpoint
  * (`../../server-lib/demo-presets.ts`, which the Simulator's `presets` route replays) call it, both reached through the
  * Simulator's catch-all behind the simulated-mode 404 and the cross-site guard: they
  * switch whose world the operator is looking at, as the operator could by reading the data directory, so there is

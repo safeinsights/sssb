@@ -308,6 +308,19 @@ const REFUSALS_REMEMBERED = 1000
  * failed write is tried again by the next refusal. Refusals in `listMembers`, `createInvite` and `listMyOrgs`, and an
  * org with no row or two, are not recorded.
  *
+ * **A required second factor (`AUTH_SECOND_FACTOR`, ./auth-tenancy.ts; safeinsights/sssb#421) is checked last, on the
+ * person the rules above placed.** A session the setting covers and that has not passed a second factor
+ * (`AuthUser.sessionSecondFactor`, of a person who has one set up) is nobody to the app:
+ * - `getCurrentUser` answers null, so every page, layout and route that reads the session treats them as signed out;
+ * - `requireUser` throws `SecondFactorRequiredError`, a 401;
+ * - `refusal` says `second-factor-required`;
+ * - `updateProfile`, `setActiveOrg` and `listMyOrgs` refuse them or list nothing;
+ * - `pendingSecondFactor` hands the security page who they are, and nothing that places them.
+ *
+ * `some` covers a person in every team of theirs once a scope matches any of their bound teams, their role there,
+ * standing in the operator org, or the app's rule for any of those placements. Credentials (`getMember`: a token, an
+ * inbound email) have no session and are not covered.
+ *
  * **Single tenancy changes where the tenant comes from, and nothing else.** The person's tenant is the configured one,
  * and a person whose account names a different tenant under the metadata key, or holds there something that is not a
  * slug, is no user at all, and has no standing anywhere as a credential (`getMember`): that is a multi-tenant instance

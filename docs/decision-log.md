@@ -11345,8 +11345,7 @@ required for all, required for some", optional for adopters, with "some" scoped 
           stands in for the sign-in with the code;
         - `acceptInvite` never writes it.
     - A session counts as passed only when its person also has a factor set up. Clerk may count an emailed code for a new
-      device as the session's second factor (`needs_client_trust`; unverified, so the cutover row `auth-second-factor`
-      tests it), and that is no factor of the person's.
+      device as the session's second factor (`needs_client_trust`; unverified, so the cutover row `auth-second-factor`, added with the security page in slice 3, tests it), and that is no factor of the person's.
 
     Rejected:
     - `AuthUser.secondFactor` (enrolled, not used), or Clerk's `twoFactorEnabled`. A person with an authenticator app can
@@ -11377,8 +11376,7 @@ required for all, required for some", optional for adopters, with "some" scoped 
     reviewers found person-scoped, tenant-wide surfaces that a session in an uncovered team reaches across a covered
     one: a person's notifications, their own data's copy and erasure. The operator org's manage-all reaches every team
     outright. So "every authorization is anchored to the active org" does not hold for them. Covering the person closes
-    the class, not its instances. The cost is one membership read, for a session that has not passed a factor. JP's
-    example still holds: one org, or certain admins, need it, and everyone else does not.
+    the class, not its instances. The cost is one read of the person's teams and their bindings per resolution, for a session that has not passed a factor. The maintainer's example still holds: one org, or certain admins, need it, and everyone else does not.
 
 - **Enforcement in `configuredAuth`, after the org binding.**
     - `getCurrentUser` answers null for a covered session that has not passed one. Every page, layout, beacon and route
@@ -11392,7 +11390,7 @@ required for all, required for some", optional for adopters, with "some" scoped 
     - The Simulator's enrolment routes serve the pending person (`requireSelf`).
     - `secondFactorCoversPerson()` says whether the requirement covers the signed-in person, for the step-up's sensitive
       actions (slice 2).
-    - `createInvite` leaves the session check to its route's `requireUser`, as with the setting off, since a demo preset
+    - Under a multi tenancy, `createInvite` leaves the session check to its route's `requireUser`, as with the setting off, since a demo preset
       replays an invitation with whatever session the browser holds.
     - Credentials (`getMember`: tokens, inbound mail) have no session and are not covered. A token minted before the
       setting is turned on keeps working.

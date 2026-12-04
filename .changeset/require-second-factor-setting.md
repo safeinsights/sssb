@@ -31,9 +31,7 @@ auth: { tenancy: 'multi', orgSource: 'provider', secondFactor: 'all' }
 // or: secondFactor: { some: { orgs: ['ops'], roles: ['admin'] } }
 ```
 
-Then turn on Clerk's authenticator-app and backup-code strategies (cutover row `auth-dev`). Turn it on together with
-the security page's move out of `(protected)` and the sign-in page's redirect, which arrive in this release's scaffold
-changes: until then, a person without a second factor is sent to sign in and cannot get past it. To name people,
+Then turn on Clerk's authenticator-app and backup-code strategies (cutover row `auth-dev`). Turn it on only once your app's security page is reachable by a person without a second factor (out of `(protected)`) and its sign-in page sends such a person there, which this release's scaffold change describes: until then, they are sent to sign in and cannot get past it. To name people,
 export `secondFactorRequiredFor` from `src/app-config/abilities.ts`
 (`SecondFactorRule`, from `@sssb/kit/ports/auth`) and set `people: true`. Name people by user id, never by email, and
 read through `ctx.db`: the module is bundled for the browser too, so it imports types only. Anything but `false`
