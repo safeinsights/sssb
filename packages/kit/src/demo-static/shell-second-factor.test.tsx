@@ -103,6 +103,17 @@ describe('the static demo with a required second factor', () => {
         expect(window.location.hash).toBe('#/security')
     })
 
+    it('still sends them back when the hash moves again before the first move is heard', async () => {
+        const { world } = await mount({ secondFactor: 'all' })
+        await run(() => world.current.signIn(PERSON))
+        // Away and back to another screen in one turn: the route never reads the security screen in between.
+        await run(() => {
+            window.location.hash = '#/org'
+            window.location.hash = '#/profile'
+        })
+        expect(window.location.hash).toBe('#/security')
+    })
+
     it('records the factor at the sign-in code, never at set-up, and drops it with the session', async () => {
         const { world, there } = await mount({ secondFactor: 'all' })
         await run(() => world.current.signIn(PERSON))

@@ -98,20 +98,30 @@ export function DemoShell({
     const { person, tenant, org, activeOrgSlug, name, route } = world
     const pd = world.personalData
     // A person whose session lacks a required second factor is kept on the security screen, as the server keeps them;
-    // the route they were on is where they are going once they have signed in again.
+    // a route they ask for meanwhile is where they are going once they have signed in again.
     const pending = person !== null && world.pendingSecondFactor
-    const heldBack = pending && route !== 'security' && !route.startsWith('accept-invite/')
-    const [goingTo, setGoingTo] = useState({ personId: '', route: 'dashboard' })
-    // Only while the hash still says it: the Simulator moves the hash as it changes person, before the route follows.
-    const onRoute = window.location.hash.replace(/^#\/?/, '') === route
-    if (heldBack && onRoute && route !== '' && (goingTo.personId !== person.id || goingTo.route !== route)) {
-        setGoingTo({ personId: person.id, route })
-    }
+    const personId = person?.id ?? ''
+    const [asked, setAsked] = useState({ personId: '', route: 'dashboard' })
     // Where this person was going: never where somebody else was.
-    const destination = goingTo.personId === person?.id ? goingTo.route : 'dashboard'
+    const destination = asked.personId === personId ? asked.route : 'dashboard'
+    // Signing in again moves the hash itself, before this effect hears that the person has gone.
+    const leaving = useRef(false)
     useEffect(() => {
-        if (heldBack) go('security')
-    }, [heldBack])
+        if (!pending) return
+        leaving.current = false
+        // The hash is read as it is now, never from the route: a second change can arrive before the first is heard.
+        const requested = () => window.location.hash.replace(/^#\/?/, '')
+        const elsewhere = (wanted: string) => wanted !== 'security' && !wanted.startsWith('accept-invite/')
+        const keep = () => {
+            const wanted = requested()
+            if (leaving.current || !elsewhere(wanted)) return
+            if (wanted !== '') setAsked({ personId, route: wanted })
+            go('security')
+        }
+        if (elsewhere(requested())) go('security')
+        window.addEventListener('hashchange', keep)
+        return () => window.removeEventListener('hashchange', keep)
+    }, [pending, personId])
     // Signing in always lands on the dashboard, so a person who signed in again to finish is sent on from there.
     const returning = useRef<{ personId: string; route: string } | null>(null)
     useEffect(() => {
@@ -207,6 +217,7 @@ export function DemoShell({
                     pending={{
                         returnTo: `#/${destination}`,
                         signInAgain: () => {
+                            leaving.current = true
                             returning.current = { personId: person.id, route: destination }
                             world.signOut()
                             go(destination)
