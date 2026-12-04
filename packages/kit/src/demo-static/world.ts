@@ -1,3 +1,4 @@
+import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
 import { presets } from '@sssb/app-config/presets'
 import { flags as appSimulatorFlags } from '@sssb/app-config/simulator'
@@ -17,6 +18,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import type { PickerChallenge, PickerVerifyResult } from '../components/auth/people-picker'
 import type { SecondFactorKind } from '../components/auth/second-factor-step'
 import { NO_SECOND_FACTOR } from '../core/second-factor'
+import { demoRequiresSecondFactor } from './second-factor-requirement'
 import { createDemoSecondFactors } from './second-factors'
 import type { ActorLog } from '../components/simulator/actor-runtime'
 import type { SimulatorNotice } from '../components/simulator/simulator-panel'
@@ -270,6 +272,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         jobRetry = {},
         jobOutcome,
         onPersonErased,
+        secondFactor: requiredSecondFactor = 'off',
     } = options
     const route = useHashRoute()
     const locale = useLocale()
@@ -1551,6 +1554,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     function signIn(personId: string): void | PickerChallenge {
         const picked = allPeople.find((p) => p.id === personId)
         if (!picked) return
+        // A new sign-in is a new session: it has passed no second factor until this one's code is taken.
+        secondFactors.endSession(personId)
         const challenge = secondFactors.signInChallenge(personId)
         if (challenge) return { secondFactor: challenge.factors.map((kind) => ({ kind })) }
         completeSignIn(picked)
@@ -1569,6 +1574,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     }
 
     function signOut() {
+        if (person) secondFactors.endSession(person.id)
         setPerson(null)
         setInvitedViewpoint(null)
         go('')
@@ -1653,6 +1659,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         if (!target) return
         const remembered = continuityMap.current.get(key)
         setPerson(target)
+        // The Simulator's control stands in for a sign-in with the code, for a person who has a factor to give one with.
+        secondFactors.standIn(target.id)
         setInvitedViewpoint(null)
         setActiveOrgSlug(remembered?.org ?? firstMembership(target).orgSlug)
         go(remembered?.route ?? 'dashboard')
@@ -1910,6 +1918,11 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         roleInOrg,
         signIn,
         verifySignIn,
+        pendingSecondFactor:
+            person !== null &&
+            // The demo's session fact: a sign-in's code, a step-up or the Simulator's stand-in, forgotten with the factor.
+            secondFactors.passedAt(person.id) === null &&
+            demoRequiresSecondFactor(requiredSecondFactor, person, staffOrgSlug),
         secondFactorState: person ? secondFactors.state(person.id) : NO_SECOND_FACTOR,
         secondFactorClient,
         authenticatorCode,

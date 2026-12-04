@@ -14,7 +14,7 @@ import type {
     SecondFactorOutcome,
     SecondFactorProof,
 } from '../../ports/second-factor'
-import { SecurityScreen } from './security-screen'
+import { SecurityScreen, SecurityScreenContext, type SecurityScreenExtras } from './security-screen'
 
 /**
  * The security screen over a stub client: what each state shows and asks, that nothing is changed without the proof
@@ -92,27 +92,41 @@ async function render(
         state = { current: initial ?? NONE },
         locale = 'en',
         strict = false,
-    }: { state?: { current: SecondFactorState }; locale?: 'en' | 'es'; strict?: boolean } = {},
+        extras = {},
+        context,
+    }: {
+        state?: { current: SecondFactorState }
+        locale?: 'en' | 'es'
+        strict?: boolean
+        extras?: SecurityScreenExtras
+        context?: SecurityScreenExtras
+    } = {},
 ) {
     const client = stubClient(state)
     const onChanged = vi.fn()
     const container = document.createElement('div')
     document.body.append(container)
     const root = createRoot(container)
-    const screen = (
+    const screenWith = (props: SecurityScreenExtras, provided: SecurityScreenExtras | undefined) => (
         <NextIntlClientProvider locale={locale} messages={locale === 'en' ? enFramework : esFramework}>
             <MantineProvider>
-                <SecurityScreen client={client} initial={initial} onChanged={onChanged} />
+                <SecurityScreenContext.Provider value={provided ?? {}}>
+                    <SecurityScreen client={client} initial={initial} onChanged={onChanged} {...props} />
+                </SecurityScreenContext.Provider>
             </MantineProvider>
         </NextIntlClientProvider>
     )
+    const screen = screenWith(extras, context)
     await act(async () => root.render(strict ? <StrictMode>{screen}</StrictMode> : screen))
+    /** The host's page read again from the server: the same screen, given what it says now. */
+    const rerender = (props: SecurityScreenExtras, provided?: SecurityScreenExtras) =>
+        act(async () => root.render(screenWith(props, provided)))
     const unmount = () => {
         root.unmount()
         container.remove()
     }
     unmounts.push(unmount)
-    return { client, onChanged, container, state, unmount }
+    return { client, onChanged, container, state, unmount, rerender }
 }
 
 const settleUi = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))))
@@ -796,6 +810,93 @@ describe('when the screen cannot read the state', () => {
         await click(container, 'security-retry')
         expect(id(container, 'security-read-error')).toBeNull()
         expect(id(container, 'security-authenticator-status')?.textContent).toBe(copy.securityAuthenticatorOff)
+    })
+})
+
+describe('a person whose session lacks a required second factor', () => {
+    const pendingOn = (signInAgain: () => void | Promise<boolean | void> = vi.fn()) => ({
+        returnTo: '/en/dashboard',
+        signInAgain,
+    })
+
+    it('says one is required and offers only set-up and sign-out while nothing is set up', async () => {
+        const signInAgain = vi.fn()
+        const { container } = await render(NONE, { extras: { pending: pendingOn(signInAgain) } })
+        expect(id(container, 'security-pending-lead')?.textContent).toBe(copy.securityPendingLead)
+        expect(buttons(container)).toEqual([copy.securitySetUp, copy.signOut])
+        expect(id(container, 'security-continue')).toBeNull()
+        await click(container, 'security-sign-out')
+        expect(signInAgain).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps the way out away while backup codes are on screen, then asks to sign in again', async () => {
+        const state = { current: NONE }
+        const signInAgain = vi.fn()
+        const screen = await render(NONE, { state, extras: { pending: pendingOn(signInAgain) } })
+        const { container } = screen
+        await click(container, 'security-set-up')
+        expect(id(container, 'security-sign-out')).toBeNull()
+        await type(container, 'security-code', '123456')
+        state.current = APP
+        await submit(container)
+        expect(id(container, 'security-backup-codes')).not.toBeNull()
+        expect(id(container, 'security-sign-in-again')).toBeNull()
+        await act(async () => (container.querySelector('input[type="checkbox"]') as HTMLInputElement).click())
+        await click(container, 'security-done')
+        expect(screen.onChanged).toHaveBeenCalledTimes(1)
+        // The server still says pending.
+        await screen.rerender({ pending: pendingOn(signInAgain) })
+        expect(text(container)).toContain(copy.securityPendingFinish)
+        expect(id(container, 'security-continue')).toBeNull()
+        await click(container, 'security-sign-in-again')
+        expect(signInAgain).toHaveBeenCalledTimes(1)
+    })
+
+    it('offers Continue to where they were going once the server says they are no longer pending', async () => {
+        const screen = await render(APP, { extras: { pending: pendingOn() } })
+        await screen.rerender({ homeHref: '/en/dashboard' })
+        const link = id(screen.container, 'security-continue')!
+        expect(link.getAttribute('href')).toBe('/en/dashboard')
+        expect(link.textContent).toBe(copy.securityContinue)
+        expect(id(screen.container, 'security-pending-lead')).toBeNull()
+        expect(id(screen.container, 'security-home')).toBeNull()
+        expect(id(screen.container, 'security-sign-in-again')).toBeNull()
+    })
+
+    it.each([
+        ['answers false', async () => false],
+        ['rejects', async () => Promise.reject(new Error('offline'))],
+    ])('says so and offers it again when the sign-out %s', async (_, signInAgain) => {
+        const { container } = await render(APP, { extras: { pending: pendingOn(signInAgain) } })
+        await click(container, 'security-sign-in-again')
+        expect(alertText(container)).toBe(copy.refusedSignOutError)
+        expect(id(container, 'security-sign-in-again')?.hasAttribute('data-loading')).toBe(false)
+    })
+
+    it('reads both from a host that can only provide them around it, a prop winning', async () => {
+        const screen = await render(APP, { context: { pending: pendingOn(), homeHref: '/en' } })
+        expect(id(screen.container, 'security-sign-in-again')).not.toBeNull()
+        await screen.rerender({ homeHref: '/mine' }, { homeHref: '/theirs' })
+        expect(id(screen.container, 'security-continue')).not.toBeNull()
+        const signedIn = await render(APP, { extras: { homeHref: '/mine' }, context: { homeHref: '/theirs' } })
+        expect(id(signedIn.container, 'security-home')?.getAttribute('href')).toBe('/mine')
+    })
+
+    it.each(['en', 'es'] as const)('has no accessibility violations (%s)', async (locale) => {
+        const scan = async (container: HTMLElement) =>
+            expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual(
+                [],
+            )
+        const none = await render(NONE, { locale, extras: { pending: pendingOn() } })
+        await scan(none.container)
+        // One screen at a time: a page has one main landmark.
+        none.unmount()
+        unmounts.pop()
+        const enrolled = await render(APP, { locale, extras: { pending: pendingOn(async () => false) } })
+        await click(enrolled.container, 'security-sign-in-again')
+        await scan(enrolled.container)
+        await enrolled.rerender({})
+        await scan(enrolled.container)
     })
 })
 

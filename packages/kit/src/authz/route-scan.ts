@@ -105,7 +105,9 @@ import { parentDomainProblem } from '../server-lib/cross-site'
  * either arm of a ternary and either side of `&&`, `||` or `??`. It counts when it comes from:
  *
  * - the session: `auth.requireUser()` or `auth.getCurrentUser()`, a member of that name called on an import or on an
- *   ambient `declare` the file never assigns (`isSessionReceiver`), and handed nothing of the request;
+ *   ambient `declare` the file never assigns (`isSessionReceiver`), and handed nothing of the request. A call that
+ *   names `pendingSecondFactor`, or reads SSSB's `auth` by a key not written out, never counts: the first answers a
+ *   person whose session lacks a required second factor (an imported helper that returns what it answers is not seen);
  * - `abilityActorFromUser` or `abilityActorFromService`, imported by that name, whose first argument is itself such an
  *   actor (`abilityActorFromService(identity)`, `identity` the service wrapper's). SSSB's other builders
  *   (`abilityActorFromCredential`, `machineActor`) are judged as a helper is, by what they are handed;
@@ -2489,6 +2491,11 @@ class Reach {
         // SSSB's resolver of a session or a person's token, handed the request it verifies.
         const personCaller = this.personCallerRefusal(call, callee)
         if (personCaller !== null) return personCaller
+        // A person whose session lacks a required second factor is nobody to authorize (`AuthPort.pendingSecondFactor`,
+        // safeinsights/sssb#421), though it would otherwise pass as an imported helper handed nothing of the request.
+        if (namesMember(callee, PENDING_MEMBER) || this.computedSessionMember(callee)) {
+            return `${text} is a person whose session lacks a required second factor, who is nobody to authorize`
+        }
         // The session, on a module's binding: `auth.requireUser()`, `auth.getCurrentUser()`.
         if (ts.isPropertyAccessExpression(callee) && SESSION_METHODS.has(callee.name.text)) {
             const receiver = unwrap(callee.expression)
@@ -2587,6 +2594,43 @@ class Reach {
             imported.module === PERSON_CALLER.module &&
             imported.name === PERSON_CALLER.name
         )
+    }
+
+    /** Whether `callee` reads SSSB's `auth` by a key that is not written out (`auth[key]`), which may name any member. */
+    private computedSessionMember(callee: ts.Expression): boolean {
+        for (let e = unwrap(callee); ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e);) {
+            const receiver = unwrap(e.expression)
+            if (ts.isElementAccessExpression(e) && this.isSssbAuth(receiver)) {
+                const key = this.writtenKey(e.argumentExpression)
+                if (key === undefined || key === PENDING_MEMBER) return true
+            }
+            e = receiver
+        }
+        return false
+    }
+
+    /** Whether `e` is SSSB's `auth`: the named import, or the member of the module's namespace import. */
+    private isSssbAuth(e: ts.Expression): boolean {
+        const namespaced =
+            (ts.isPropertyAccessExpression(e) && e.name.text === 'auth') ||
+            (ts.isElementAccessExpression(e) && this.writtenKey(e.argumentExpression) === 'auth')
+        const head = namespaced ? unwrap((e as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression) : e
+        if (!ts.isIdentifier(head)) return false
+        const imported = valueImportOf(declarationOf(this.src, head))
+        if (imported?.module !== ADAPTERS_MODULE) return false
+        return namespaced ? imported.kind === 'namespace' : imported.kind === 'named' && imported.name === 'auth'
+    }
+
+    /** The key an element access writes out: a string literal, or a `const` bound to one. */
+    private writtenKey(key: ts.Expression): string | undefined {
+        if (ts.isStringLiteralLike(key)) return key.text
+        if (!ts.isIdentifier(key)) return undefined
+        const decl = declarationOf(this.src, key)
+        if (!decl || !ts.isVariableDeclaration(decl) || !(ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const)) {
+            return undefined
+        }
+        const value = decl.initializer && unwrap(decl.initializer)
+        return value && ts.isStringLiteralLike(value) ? value.text : undefined
     }
 
     /** An imported value's name (`cliTokens`), or a member of a namespace import (`tokens.cli`). */
@@ -2881,6 +2925,24 @@ const PERSON_CALLER = { module: '@sssb/kit/server-lib/person-caller', name: 'req
 
 /** SSSB's actor builders whose actor is the user or verified identity they are first handed, by exported name. */
 const FIRST_ARGUMENT_BUILDERS: ReadonlySet<string> = new Set(['abilityActorFromUser', 'abilityActorFromService'])
+
+/** Where an app imports SSSB's `auth` from. */
+const ADAPTERS_MODULE = '@sssb/kit/adapters/index'
+
+/** The auth port's answer for a session that lacks a required second factor: never an actor (safeinsights/sssb#421). */
+const PENDING_MEMBER = 'pendingSecondFactor'
+
+/** Whether `callee`, or anything it is read through, is the member `name`: `x.name`, `x["name"]`, `x.name.call`. */
+function namesMember(callee: ts.Expression, name: string): boolean {
+    for (let e = unwrap(callee); ;) {
+        if (ts.isPropertyAccessExpression(e)) {
+            if (e.name.text === name) return true
+        } else if (ts.isElementAccessExpression(e)) {
+            if (ts.isStringLiteralLike(e.argumentExpression) && e.argumentExpression.text === name) return true
+        } else return false
+        e = unwrap(e.expression)
+    }
+}
 
 /** How deep, and how many steps in all, the scan follows one actor before it refuses it as out of its sight. */
 const ACTOR_DEPTH = 200
@@ -3894,11 +3956,14 @@ type MemberUse = 'call' | 'read'
 const PAGE_MEMBERS: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, MemberUse>>>>>> = {
     '@sssb/kit/adapters/index': {
         // The session: who the caller is (`getCurrentUser`, `requireUser`), where a signed-out one goes (`signInPath`),
-        // why a signed-in one is refused (`refusal`, the sign-in page), and the orgs the caller belongs to
-        // (`listMyOrgs`, the header's org switcher): the caller's own placements, not an org's data.
+        // why a signed-in one is refused (`refusal`, the sign-in page), who a caller whose session lacks a required
+        // second factor is (`pendingSecondFactor`, the security page: their own name and factors, with nothing that
+        // places them, so it can authorize nothing), and the orgs the caller belongs to (`listMyOrgs`, the header's org
+        // switcher): the caller's own placements, not an org's data.
         auth: {
             getCurrentUser: 'call',
             listMyOrgs: 'call',
+            pendingSecondFactor: 'call',
             refusal: 'call',
             requireUser: 'call',
             signInPath: 'call',

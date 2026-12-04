@@ -75,6 +75,19 @@ export const PhoneManagedElsewhere = () => <Screen initial={PHONE} />
 
 const noop = () => {}
 
+function Pending({ initial }: { initial: SecondFactorState }) {
+    const [client] = useState(() => memoryClient(initial))
+    return (
+        <SecurityScreen client={client} initial={initial} pending={{ returnTo: '#', signInAgain: async () => false }} />
+    )
+}
+
+/** A session that lacks a required second factor, with nothing set up: set one up, or sign out. */
+export const RequiredNothingSetUp = () => <Pending initial={NONE} />
+
+/** The same with a factor set up that this session has not used: sign in again to finish. */
+export const RequiredSignInAgain = () => <Pending initial={APP} />
+
 /** The QR code, the secret in groups of four and the code field. */
 export const Setup = () => (
     <AuthenticatorSetup secretKey={KEY} error={null} busy={false} onConfirm={async () => {}} onCancel={noop} />

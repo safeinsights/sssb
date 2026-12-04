@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { expect } from 'vitest'
 import { realAuthProvider } from './auth-provider'
+import { secondFactorPage } from './second-factor-page'
 import { authzMutations } from './authz'
 import { appRolesCheck, migrationOrder, rlsPglite } from './db'
 import { demoPresets } from './demo-presets'
@@ -34,6 +35,7 @@ import { registerTestTmpDirCleanup } from '../tmp-dir'
 const IMPLEMENTATIONS: Readonly<Record<string, CheckImpl>> = {
     'authz-mutations': authzMutations,
     'real-auth-provider': realAuthProvider,
+    'second-factor-page': secondFactorPage,
     'i18n-partition': i18nPartition,
     'i18n-parity': i18nParity,
     'rls-pglite': rlsPglite,

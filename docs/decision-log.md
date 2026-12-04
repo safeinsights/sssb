@@ -11412,6 +11412,64 @@ required for all, required for some", optional for adopters, with "some" scoped 
   password is pending, sets up their own authenticator, and signs in again. The requirement makes every session use a
   factor; it cannot tell the account's owner from whoever enrols first.
 
+## The surfaces of a required second factor: a security page outside `(protected)` (2026-12-04, `feat/require-2fa-surfaces`)
+
+safeinsights/sssb#421, slice 3, over slice 1's port (the entry above of this date).
+
+- **The security page moves to an `(account)` group with a layout that does nothing.** `(protected)` redirects a null
+  user, which a pending person is, so the page there was a loop. The page carries no header; the screen links back to
+  the app (`homeHref`). Rejected: rendering the app's header in the new layout for a signed-in user, which repeats the
+  protected layout's wiring (its orgs, menus and, in the reference app, its operator check) in a second place.
+- **The screen's pending mode is driven by the server.** The page passes `pending` while `pendingSecondFactor` answers;
+  after a change the screen asks again (`router.refresh()`). Still pending with a factor set up reads "Sign in again to
+  finish"; no longer pending reads Continue. Both stay away while a step or the backup codes are on screen, so nothing
+  can be lost by leaving. Before a factor is set up the same action is labelled Sign out.
+- **Real mode reaches the screen through a context** (`SecurityScreenContext`, from `RealPendingSecurityScreen`),
+  because `RealSecurityScreen` forwards no such prop and its module was the parallel step-up work's. Rejected: editing
+  it from both branches at once.
+- **`AccountRefused` given no reason names both causes and links to the security page.** A sign-in page written before
+  this passes none, and the conformance check makes such an app move its security page, not edit its sign-in page, so
+  the screen has to be right for a pending person there. The apps pass the reason, and so keep the other-tenant text.
+  Rejected: reading no reason as `other-tenant`, which leaves that pending person told their account belongs to another
+  site, with no way to set a factor up. The cost: an app that does not pass the reason shows the vaguer text to another
+  tenant's person too.
+- **The page allow-list gains `auth.pendingSecondFactor()`**, the case being the security page: it answers the caller's
+  own name, address and factors, with no role, org or tenant, so it reads nothing org-scoped.
+- **The authorization scan refuses a pending person as an actor.** The plan expected the scan to refuse one already; it
+  counted it, as an imported helper handed nothing of the request. A call that names a member `pendingSecondFactor`, or
+  reads SSSB's `auth` by a key not written out, is now refused. `PendingPerson` does not type-check as an actor either.
+  Not seen: a helper of the app's own that returns it.
+- **`second-factor-page` follows the layouts' app imports** and counts `redirect`, `permanentRedirect`, `unauthorized`,
+  `forbidden`, `auth.requireUser` and `auth.requireRole`, whether or not they would run for a pending person; a
+  `'use server'` module or function body is skipped, since it answers an action. Under a layout that does not also wrap
+  the sign-in page every imported module is read that way; under one that does, which cannot turn every signed-out
+  visitor away without looping, a module counts only when it both reads the session and calls one of those `next/navigation`
+  functions. Rejected,
+  each after a review found what it got wrong: reading every import strictly, which fails an app for a helper in an
+  unrelated module; going by the directory's name, which misses a guard under a second root layout; and reading only the
+  layout file, which a guard component walks past. Not seen: a helper handed the user, imported by a layout that wraps
+  sign-in too.
+- **The starter's e2e for it runs on a second server that always serves a production build**, since the setting is
+  read at boot and `next dev` allows one server per app directory. With `E2E_BUILD=1` it serves the first server's
+  build. The cost is one build on a local run. It asks `/api/personal-data` for the 401, not `/api/items`, so the spec
+  survives `sssb remove-items`. Rejected: a second `next dev` with its own `distDir`, which Next writes into the app's
+  `tsconfig.json`; and a second `playwright test` invocation, which builds again on CI.
+- **The static demo requires nothing unless asked.** `useDemoWorld({ secondFactor })` records the factor at the
+  sign-in code, or when the Simulator becomes a person who has one; the starter's entry turns it on for
+  `?second-factor=all`, which is how its spec walks it. The scopes are a twin of the port's, kept in `demo-static`.
+- **The step-up's answer is mapped here**, merged in after it landed: both apps' `respond.ts` and the simulator's mapper
+  answer `SecondFactorStepUpError` with 403 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol }`. The demo's
+  session fact is the twin's own `passedAt`, ended at sign-out and at a new sign-in, with a `standIn` for the Simulator's
+  control. Left for slice 4: the profile's "Your data" actions do not yet open the step-up dialog, so a covered person
+  whose factor is older than ten minutes is refused there, and the download's check.
+- **The second e2e server's port is the app's port plus 10000** (minus 10000 above 55535), not a port slot of its own:
+  a slot's default is validated against SSSB's reserved ranges, which a valid app default plus an offset can land in,
+  and the whole config then fails to load.
+- **Accepted as they are.** The security page is now outside the agreement gate, as it is outside `(protected)`: it
+  changes only the person's own factors. In real mode, where Clerk's client sign-out fails, the route's sign-out leaves
+  the browser's short-lived token, so sign-in sends the person back to the page until it lapses, as `RealUserMenu`'s
+  fallback lags.
+
 ## A step-up before a sensitive action, on SSSB's own screen (2026-12-04, `feat/require-2fa-step-up`)
 
 safeinsights/sssb#421, slice 2. An app needs to ask for a recent second factor before an action that outlives the

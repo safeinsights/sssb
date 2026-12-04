@@ -12,6 +12,7 @@ import type { FeatureFlag } from '../components/simulator/snapshots-app'
 import type { PickerChallenge, PickerVerifyResult } from '../components/auth/people-picker'
 import type { SecondFactorKind } from '../components/auth/second-factor-step'
 import type { PendingAgreement } from '../core/agreements'
+import type { DemoSecondFactorRequirement } from './second-factor-requirement'
 import type {
     PersonalDataAcceptanceHit,
     PersonalDataHeldNotice,
@@ -117,6 +118,14 @@ export type StaticPresetOperationHandler<Args = unknown> = {
 }['method']
 
 export interface DemoWorldOptions {
+    /**
+     * Twin of `params.auth.secondFactor`: whose session must have passed a second factor. `'off'` when left out. A
+     * session passes one at the sign-in's code step, at a step-up, or when the Simulator becomes a person who has a
+     * factor set up;
+     * setting one up passes nothing, so the person signs in again with it, as the simulated server has them do. The
+     * shell keeps a pending person on its security screen. Presentation only: there is no server to refuse anything.
+     */
+    secondFactor?: DemoSecondFactorRequirement
     /**
      * In-memory twins of the app's inbound-email handlers (@sssb/app-config/inbound-email). They cannot be
      * the real ones — those take a db handle and are async — so the composition root supplies twins
@@ -236,6 +245,8 @@ export interface DemoWorld {
     signIn: (personId: string) => void | PickerChallenge
     /** The code for a second step `signIn` asked for: signs the person in when taken (`PeoplePicker`'s `onVerify`). */
     verifySignIn: (personId: string, kind: SecondFactorKind, code: string) => Promise<PickerVerifyResult>
+    /** The signed-in person's session lacks the second factor `DemoWorldOptions.secondFactor` requires of it. */
+    pendingSecondFactor: boolean
     /** The signed-in person's own second factor, as the security screen and the profile's status line read it. */
     secondFactorState: SecondFactorState
     /** The security screen's client, acting on the person signed in when a call is made, and no one else. */

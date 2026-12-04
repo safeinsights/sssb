@@ -49,6 +49,7 @@
         "./adapters/real/providers": "./src/adapters/real/providers.tsx",
         "./adapters/real/s3-storage": "./src/adapters/real/s3-storage.ts",
         "./adapters/real/security-form": "./src/adapters/real/security-form.tsx",
+        "./adapters/real/pending-security-screen": "./src/adapters/real/pending-security-screen.tsx",
         "./adapters/real/sign-in-form": "./src/adapters/real/sign-in-form.tsx",
         "./adapters/real/user-menu": "./src/adapters/real/user-menu.tsx",
         "./adapters/sentry/client": "./src/adapters/sentry/client.ts",

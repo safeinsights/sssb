@@ -2,7 +2,7 @@ import { findOrg, findTenant, type SeedPerson } from '@sssb/app-config/seed'
 import { presets } from '@sssb/app-config/presets'
 import { Badge, Button, Group } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { type ReactNode, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { AcceptancesSection } from '../components/agreements/acceptances-section'
 import { AgreementAdvisoryBanner } from '../components/agreements/agreement-advisory-banner'
 import { AgreementGate } from '../components/agreements/agreement-gate'
@@ -97,6 +97,38 @@ export function DemoShell({
     const tRequests = useTranslations('personalDataRequests')
     const { person, tenant, org, activeOrgSlug, name, route } = world
     const pd = world.personalData
+    // A person whose session lacks a required second factor is kept on the security screen, as the server keeps them;
+    // a route they ask for meanwhile is where they are going once they have signed in again.
+    const pending = person !== null && world.pendingSecondFactor
+    const personId = person?.id ?? ''
+    const [asked, setAsked] = useState({ personId: '', route: 'dashboard' })
+    // Where this person was going: never where somebody else was.
+    const destination = asked.personId === personId ? asked.route : 'dashboard'
+    // Signing in again moves the hash itself, before this effect hears that the person has gone.
+    const leaving = useRef(false)
+    useEffect(() => {
+        if (!pending) return
+        leaving.current = false
+        // The hash is read as it is now, never from the route: a second change can arrive before the first is heard.
+        const requested = () => window.location.hash.replace(/^#\/?/, '')
+        const elsewhere = (wanted: string) => wanted !== 'security' && !wanted.startsWith('accept-invite/')
+        const keep = () => {
+            const wanted = requested()
+            if (leaving.current || !elsewhere(wanted)) return
+            if (wanted !== '') setAsked({ personId, route: wanted })
+            go('security')
+        }
+        if (elsewhere(requested())) go('security')
+        window.addEventListener('hashchange', keep)
+        return () => window.removeEventListener('hashchange', keep)
+    }, [pending, personId])
+    // Signing in always lands on the dashboard, so a person who signed in again to finish is sent on from there.
+    const returning = useRef<{ personId: string; route: string } | null>(null)
+    useEffect(() => {
+        if (person === null || pending || returning.current === null) return
+        if (returning.current.personId === person.id) go(returning.current.route)
+        returning.current = null
+    }, [person, pending])
     // Scripted walkthroughs. The engine reads the app's registered tours off the seam itself, so an
     // app gets the Tours tab (and the ghost cursor) by registering a tour and nothing else. This host
     // can start a tour from `'reset'` or from any registered demo preset — both are in-memory and
@@ -175,6 +207,25 @@ export function DemoShell({
         }
 
         if (!person) return signInScreen
+        // Before the gates and every screen of the app's: nothing but the security screen is theirs yet.
+        if (pending) {
+            return (
+                <SecurityScreen
+                    key={person.id}
+                    client={world.secondFactorClient}
+                    initial={world.secondFactorState}
+                    pending={{
+                        returnTo: `#/${destination}`,
+                        signInAgain: () => {
+                            leaving.current = true
+                            returning.current = { personId: person.id, route: destination }
+                            world.signOut()
+                            go(destination)
+                        },
+                    }}
+                />
+            )
+        }
         // A blocking access gate replaces the app with its resolution flow — the same interstitial the
         // real protected layout renders instead of children.
         if (world.blockingAgreement) {
@@ -317,7 +368,7 @@ export function DemoShell({
     return (
         <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'stretch' }}>
             <div style={{ flex: 1, minWidth: 0 }}>
-                {person ? (
+                {person && !pending ? (
                     <AppHeader
                         tenantName={tenant.name}
                         appName={appName}
@@ -380,7 +431,7 @@ export function DemoShell({
                     />
                 ) : null}
                 {world.demoBannerOn ? <DemoBanner /> : null}
-                {person && !world.blockingAgreement && world.advisoryAgreements.length > 0 ? (
+                {person && !pending && !world.blockingAgreement && world.advisoryAgreements.length > 0 ? (
                     <AgreementAdvisoryBanner agreements={world.advisoryAgreements} />
                 ) : null}
                 {screen}

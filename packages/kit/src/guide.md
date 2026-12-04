@@ -228,7 +228,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   count: `const user = await auth.requireUser()` (or `auth.getCurrentUser()`) in the handler, `abilityActorFromUser`
   over such a user, a service route's `withServiceCaller` `actor`, the `actor` of `requirePersonCaller` (the next rule),
   a helper imported from another module that is handed nothing of the request (`await currentUser()`; no parameter,
-  body, `headers()` or `cookies()`), or a module-level value. Never a parameter of the handler or of another wrapper's
+  body, `headers()` or `cookies()`), or a module-level value. Never `auth.pendingSecondFactor()`, whose person has not
+  passed a required second factor. Never a parameter of the handler or of another wrapper's
   function, a value read from the request (`(await request.json()).user`), or one captured from an enclosing function.
 - A route a person may call with a token of your own in a header (a command-line tool's personal API token) as well as
   with the session resolves the caller with `requirePersonCaller(request, verifier)` from
@@ -327,8 +328,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `generateMetadata`, `generateImageMetadata`, `generateSitemaps` and `generateViewport` are each judged as a read
   handler is, and fail the check the same way. A `'use client'` component file is not judged: it reaches data only
   through routes (a metadata route always is). Besides the inert values above, a page reads nothing when it names only
-  the session (`auth.getCurrentUser()`, `auth.requireUser()`, `auth.signInPath()`, `auth.refusal()` and
-  `auth.listMyOrgs()`, never `auth` itself, another member of it, or an `auth` from any other module: `auth.listMembers`
+  the session (`auth.getCurrentUser()`, `auth.requireUser()`, `auth.signInPath()`, `auth.refusal()`,
+  `auth.pendingSecondFactor()` and `auth.listMyOrgs()`, never `auth` itself, another member of it, or an `auth` from any other module: `auth.listMembers`
   is a team's member list), its copy and locale (`setRequestLocale`, `getTranslations`, `getMessages` and `getLocale`
   from `next-intl/server`, `hasLocale` and `useTranslations` from `next-intl`, `routing.locales`), React's `use` (a sync
   page's `use(params)`; not `headers()` or `cookies()` from `next/headers`, whose Cookie and Authorization carry the
@@ -395,11 +396,21 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `@sssb/kit/core/second-factor`, which reads an absent field as no factor and never counts backup codes alone. Setting
   one up, removing it and renewing backup codes go through a `SecondFactorClient` (`@sssb/kit/ports/second-factor`),
   which acts only on the signed-in person and asks for a fresh proof before a removal or a renewal. The security page
-  (`src/app/[locale]/(protected)/security/page.tsx`) reads only the session and passes `user.secondFactor` through to
-  the screen, importing nothing else for it, so by the page rules above it needs no `authorize`. A deployment that requires one sets
-  `params.auth.secondFactor` (`'all'`, or `some` of its teams, roles or people; off by default), which the auth port
-  enforces on the server from the session itself, not from `hasSecondFactor(user)` alone, which says only what is set
-  up.
+  (`src/app/[locale]/(account)/security/page.tsx`) reads only the session and passes the person's `secondFactor` through
+  to the screen, so by the page rules above it needs no `authorize`.
+- A deployment requires a second factor of sessions with `params.auth.secondFactor`: `'off'` (the default), `'all'`, or
+  `{ some: { orgs?, roles?, people? } }` (`people: true` asks the app's own `secondFactorRequiredFor`, exported from the
+  abilities seam). Under `some` a person any of whose teams matches any scope is covered in every team of theirs, and
+  standing in the operator org always covers. A mistyped org slug matches nobody, so it covers nobody: check the slugs.
+  The auth port enforces it on the server, from the session itself: a covered session that has not passed one is nobody
+  to the app. `auth.getCurrentUser()` answers null and `auth.requireUser()` throws `SecondFactorRequiredError`, which
+  `src/app/api/respond.ts` answers 401 `{ error: 'second-factor-required' }` (checked before `AuthRequiredError`, which
+  it extends), so a client sends the person to the security page rather than to sign in.
+- What such a session still reaches: sign-in, accept-invite, sign-out, the security page, the identity provider's own
+  browser API and, in simulated mode, the Simulator's enrolment routes. The security page stays out of `(protected)`, reads `auth.pendingSecondFactor()` (which
+  answers who the person is and what they have set up, nothing to authorize with), and sits under no layout that
+  redirects: the conformance suite's `second-factor-page` check holds it there. The sign-in page sends a person whose
+  `auth.refusal()` says `second-factor-required` to it, with `returnTo`.
 - Before an action that outlives the session or reaches what a stolen session should not (minting a personal token,
   approving a command-line sign-in, granting someone a role), call `requireRecentSecondFactor(user, { maxAgeMinutes })`
   from `@sssb/kit/server-lib/second-factor` on the route's own path, after `authorize(...)`: it throws
@@ -413,6 +424,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   factor of the caller: asking for a copy and downloading it, and asking for, approving and resuming an erasure. A
   download is a navigation, which shows no dialog: have its route answer `stepUpForPersonalData(user)` alone to a
   browser's `fetch` check first (`@sssb/kit/server-lib/personal-data-routes`).
+- Turning the setting on revokes no token minted before, and credentials with no session, personal tokens and inbound
+  mail, are not covered by it or by the step-up.
+- An account with no factor set up is protected only once its owner sets one up: whoever holds its password can sign
+  in as pending and enrol first.
 
 ## UI
 

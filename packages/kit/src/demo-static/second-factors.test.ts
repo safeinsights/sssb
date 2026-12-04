@@ -252,6 +252,16 @@ describe("the session's second factor", () => {
         expect(s.store.passedAt('ana')).toBeNull()
     })
 
+    it("the world's control stands in for a sign-in only for a person with a factor set up", async () => {
+        const s = setup()
+        s.store.standIn('ana')
+        expect(s.store.passedAt('ana')).toBeNull()
+        await enrol(s)
+        s.store.standIn('ana')
+        expect(s.store.passedAt('ana')).toBe(s.clock.now)
+        expect(s.store.passedAt('ben')).toBeNull()
+    })
+
     it('removing the factor forgets what the session passed with it', async () => {
         const s = setup()
         const { secret } = await enrol(s)

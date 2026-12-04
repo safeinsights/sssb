@@ -70,10 +70,16 @@ export interface DemoSecondFactors {
     currentCode(personId: string): string | null
     /**
      * When the demo's session of `personId` last passed a second factor (epoch milliseconds), or null: its sign-in's
-     * second step (`verifySignIn`) and a step-up (`client(...).verify`) set it; `endSession` (which its host calls at sign-out), a removal and `forget` clear it. The twin of the
-     * fake session's `sf` claim and of Clerk's `fva`.
+     * second step (`verifySignIn`), a step-up (`client(...).verify`) and the Simulator's `standIn` set it; `endSession`
+     * (which its host calls at sign-out), a removal and `forget` clear it. The twin of the fake session's `sf` claim and
+     * of Clerk's `fva`.
      */
     passedAt(personId: string): number | null
+    /**
+     * The Simulator becoming `personId`: its control stands in for their sign-in with the code, so their session passed
+     * one now, but only where they have a factor set up to give.
+     */
+    standIn(personId: string): void
     /** Forgets that `personId`'s session passed a second factor: for the host to call at their sign-out. */
     endSession(personId: string): void
     /** The port client acting ONLY on the person `who()` names at call time (null = signed out: every call refuses `failed`). It takes no person id. */
@@ -351,6 +357,11 @@ export function createDemoSecondFactors(
         verifySignIn,
         currentCode,
         passedAt: (personId) => passed.get(personId) ?? null,
+        standIn(personId) {
+            if (!entries.get(personId)?.secret) return
+            passed.set(personId, now())
+            changed()
+        },
         endSession(personId) {
             if (passed.delete(personId)) changed()
         },

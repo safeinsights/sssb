@@ -90,7 +90,16 @@
         "securityRemoveTitle": "Remove your authenticator app?",
         "securityRemoveBodyLast": "This removes your authenticator app and every backup code. Sign-in will ask for your password alone.",
         "securityRemoveBodyKeep": "This removes your authenticator app. Your other second step stays, and so do your backup codes.",
-        "securityRemoveConfirm": "Remove authenticator app"
+        "securityRemoveConfirm": "Remove authenticator app",
+        "securityPendingLead": "A second factor is required to continue.",
+        "securityPendingFinish": "Sign in again so that this session is checked with your second factor.",
+        "securitySignInAgain": "Sign in again to finish",
+        "securityPendingDone": "This session has passed your second factor.",
+        "securityContinue": "Continue",
+        "securityBackToApp": "Back to the app",
+        "refusedSecurityLink": "Go to your security page",
+        "refusedUnknownTitle": "This account cannot use this app yet",
+        "refusedUnknownBody": "You are signed in, but this sign-in cannot be used here. Your account may need a second factor, which you set up or check on your security page, or it may be registered with another site that uses the same sign-in."
     },
     "profile": {
         "title": "Your profile",

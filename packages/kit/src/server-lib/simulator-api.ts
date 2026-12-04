@@ -50,7 +50,13 @@ import { listDeliveriesForWorld, listEndpointsForWorld, runDueDeliveries } from 
 import { inboundHandlers } from '../inbound-email/handlers'
 import { intakeInboundEmail } from '../inbound-email/intake'
 import { scrubEvent } from '../observability/scrub'
-import { AuthRequiredError, ForbiddenError, NotFoundError } from '../ports/errors'
+import {
+    AuthRequiredError,
+    ForbiddenError,
+    NotFoundError,
+    SecondFactorRequiredError,
+    SecondFactorStepUpError,
+} from '../ports/errors'
 import { refuseCrossSite } from './cross-site'
 import { applyDemoPreset } from './demo-presets'
 import { SECOND_FACTOR_ROUTES } from './simulated-second-factor'
@@ -230,7 +236,19 @@ export async function simulatorApi(request: Request, context: SimulatorRouteCont
     try {
         return await handler(request)
     } catch (error) {
+        // Before AuthRequiredError, which it extends: a client sends this person to the security page, not to sign in.
+        if (error instanceof SecondFactorRequiredError) {
+            return Response.json({ error: 'second-factor-required' }, { status: 401 })
+        }
         if (error instanceof AuthRequiredError) return Response.json({ error: 'unauthorized' }, { status: 401 })
+        // Before ForbiddenError, which it extends: a client asks for a code and tries again, or sends a person with no
+        // factor set up to the security page (`enrol`).
+        if (error instanceof SecondFactorStepUpError) {
+            return Response.json(
+                { error: 'second-factor-step-up', maxAgeMinutes: error.maxAgeMinutes, enrol: error.enrol },
+                { status: 403 },
+            )
+        }
         if (error instanceof ForbiddenError) return Response.json({ error: 'forbidden' }, { status: 403 })
         if (error instanceof NotFoundError) return Response.json({ error: 'not found' }, { status: 404 })
         throw error

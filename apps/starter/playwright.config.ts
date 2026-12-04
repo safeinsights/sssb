@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
 import { originForApp } from '@sssb/tools/ports'
 import { assertNoLiveDevTicker } from '@sssb/tools/ticker-marker'
@@ -26,6 +29,27 @@ const BASE_URL = originForApp(__dirname)
  */
 const E2E_BUILD = process.env['E2E_BUILD'] === '1'
 
+/**
+ * A second server, with a second factor required of every session (`AUTH_SECOND_FACTOR=all`), for the
+ * `second-factor-required` project: the setting is read when a server starts, so it cannot share the first one. Its
+ * port is 10000 above the app's own (below it, for an app's port over 55535), so each app and each worktree has its
+ * own (`E2E_SECOND_FACTOR_PORT` overrides it), and it has a world of its own, emptied each time it starts, so nobody has a
+ * factor.
+ *
+ * It always serves a production build, since `next dev` allows one server per app directory: with `E2E_BUILD=1` the
+ * build the first server made (Playwright starts them in order), otherwise one it makes while that dev server runs.
+ * If you add a `destructive` project, note that `sssb ci` then runs only it and `chromium`.
+ */
+const APP_PORT = Number(new URL(BASE_URL).port)
+const SECOND_FACTOR_PORT =
+    Number(process.env['E2E_SECOND_FACTOR_PORT']) || (APP_PORT <= 55_535 ? APP_PORT + 10_000 : APP_PORT - 10_000)
+const SECOND_FACTOR_URL = `http://localhost:${SECOND_FACTOR_PORT}`
+const SECOND_FACTOR_WORLD = path.join(
+    tmpdir(),
+    `e2e-second-factor-${createHash('sha256').update(__dirname).digest('hex').slice(0, 12)}`,
+)
+const SECOND_FACTOR_SPEC = '**/second-factor-required.spec.ts'
+
 export default defineConfig({
     testDir: './tests/e2e',
     fullyParallel: true,
@@ -49,16 +73,48 @@ export default defineConfig({
         baseURL: BASE_URL,
         trace: 'on-first-retry',
     },
-    projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] }, timeout: E2E_BUILD ? 15_000 : 60_000 }],
-    webServer: {
-        command: E2E_BUILD ? 'pnpm run build:e2e && pnpm run start:e2e' : 'pnpm dev',
-        url: BASE_URL,
-        // `pnpm dev` ticks the scheduler on a timer when DEV_TICK_SECONDS is set (`sssb dev-tick`). The e2e suite expects a
-        // scheduler that does nothing until a test asks, so whatever is in the caller's shell, the server it starts is not ticked.
-        env: { DEV_TICK_SECONDS: '' },
-        reuseExistingServer: !process.env['CI'],
-        // A production build compiles the whole app before it serves; `next dev` serves at once and compiles per route.
-        // Build and start took 28 s on CI (2026-11-27): 180 s is over 6x that.
-        timeout: E2E_BUILD ? 180_000 : 120_000,
-    },
+    projects: [
+        {
+            name: 'chromium',
+            use: { ...devices['Desktop Chrome'] },
+            testIgnore: SECOND_FACTOR_SPEC,
+            timeout: E2E_BUILD ? 15_000 : 60_000,
+        },
+        {
+            name: 'second-factor-required',
+            use: { ...devices['Desktop Chrome'], baseURL: SECOND_FACTOR_URL },
+            testMatch: SECOND_FACTOR_SPEC,
+            // A production build either way.
+            timeout: 30_000,
+        },
+    ],
+    webServer: [
+        {
+            command: E2E_BUILD ? 'pnpm run build:e2e && pnpm run start:e2e' : 'pnpm dev',
+            url: BASE_URL,
+            // `pnpm dev` ticks the scheduler on a timer when DEV_TICK_SECONDS is set (`sssb dev-tick`). The e2e suite expects a
+            // scheduler that does nothing until a test asks, so whatever is in the caller's shell, the server it starts is not ticked.
+            env: { DEV_TICK_SECONDS: '' },
+            // Never adopted for a build run: the second server serves the build this one makes.
+            reuseExistingServer: !process.env['CI'] && !E2E_BUILD,
+            // A production build compiles the whole app before it serves; `next dev` serves at once and compiles per route.
+            // Build and start took 28 s on CI (2026-11-27): 180 s is over 6x that.
+            timeout: E2E_BUILD ? 180_000 : 120_000,
+        },
+        {
+            command:
+                `node -e "require('node:fs').rmSync(process.env.APP_DATA_DIR,{recursive:true,force:true})" && ` +
+                `${E2E_BUILD ? '' : 'pnpm run build:e2e && '}pnpm run start:e2e`,
+            url: SECOND_FACTOR_URL,
+            env: {
+                AUTH_SECOND_FACTOR: 'all',
+                APP_DATA_DIR: SECOND_FACTOR_WORLD,
+                PORT: String(SECOND_FACTOR_PORT),
+                DEV_TICK_SECONDS: '',
+            },
+            // Never adopted: it serves a build, and an earlier run's would be an older one.
+            reuseExistingServer: false,
+            timeout: 180_000,
+        },
+    ],
 })

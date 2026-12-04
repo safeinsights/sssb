@@ -104,6 +104,12 @@ test.afterEach(async ({ page }) => {
     await expect(page.getByTestId('security-set-up')).toBeVisible()
 })
 
+/** The security page stands outside the app's header, so it leads back to the app, where the user menu is. */
+async function backToApp(page: Page) {
+    await page.getByTestId('security-home').click()
+    await page.waitForURL('**/dashboard')
+}
+
 async function saveBackupCodes(page: Page) {
     await page.getByTestId('security-backup-saved').check()
     await page.getByTestId('security-done').click()
@@ -143,6 +149,7 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     await expect(page.getByTestId('security-remove')).toBeVisible()
 
     // Signing out and in again asks for a code: no code, no session.
+    await backToApp(page)
     await signOut(page)
     await startSignIn(page)
     await expect(page.getByTestId('second-factor-step')).toBeVisible()
@@ -188,6 +195,8 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     await expect(page.getByTestId('security-set-up')).toBeVisible()
     left.enrolled = false
     await expect(page.getByTestId('security-notice')).not.toBeEmpty()
+
+    await backToApp(page)
 
     // As they began: signing in again asks for nothing more.
     await signOut(page)
