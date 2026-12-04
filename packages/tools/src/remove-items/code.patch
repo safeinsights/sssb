@@ -751,7 +751,7 @@ index 8d963b9..dca74e9 100644
  import { WelcomeScreen } from '@/components/welcome-screen'
  
  /**
-@@ -16,50 +11,19 @@ import { WelcomeScreen } from '@/components/welcome-screen'
+@@ -16,53 +11,22 @@ import { WelcomeScreen } from '@/components/welcome-screen'
   * take the framework's simulated world (@sssb/kit/demo-static/world), add THIS app's own rows, hand the
   * shell its screens, and get out of the way (ADR-0006, ADR-0012).
   *
@@ -774,9 +774,12 @@ index 8d963b9..dca74e9 100644
 -
  export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLocaleChange: (l: Locale) => void }) {
      const t = useTranslations('welcome')
+     // No second factor is required here, as in `config/params.ts`'s default. `?second-factor=all` in the URL turns it
+     // on, to show what a deployment that requires one is like.
+     const secondFactor = new URLSearchParams(window.location.search).get('second-factor') === 'all' ? 'all' : 'off'
 -    const [items, setItems] = useState<DemoItem[]>([])
--    const world = useDemoWorld({ onReset: () => setItems([]) })
-+    const world = useDemoWorld()
+-    const world = useDemoWorld({ onReset: () => setItems([]), secondFactor })
++    const world = useDemoWorld({ secondFactor })
  
      function renderDashboard(person: SeedPerson) {
 -        const { tenant, activeOrgSlug } = world

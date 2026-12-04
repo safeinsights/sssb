@@ -1,0 +1,126 @@
+import { MantineProvider } from '@mantine/core'
+import { loadAppMessages } from '@sssb/app-config/messages'
+import { people } from '@sssb/app-config/seed'
+import { NextIntlClientProvider } from 'next-intl'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, describe, expect, it } from 'vitest'
+import { totpCode } from '../core/totp'
+import enFramework from '../i18n/messages/en.json'
+import { mergeMessages } from '../i18n/messages'
+import type { DemoWorldOptions } from './contracts'
+import { DemoShell } from './shell'
+import { useDemoWorld } from './world'
+
+/**
+ * The static demo where a second factor is required: which sessions are pending, and that the shell gives a pending
+ * person the security screen and nothing else.
+ */
+
+type World = ReturnType<typeof useDemoWorld>
+const PERSON = people[0]!.id
+
+const unmounts: Array<() => void> = []
+afterEach(() => {
+    for (const unmount of unmounts.splice(0)) act(unmount)
+    window.location.hash = ''
+})
+
+async function mount(options: DemoWorldOptions = {}) {
+    const messages = mergeMessages(enFramework, await loadAppMessages('en'))
+    const world = {} as { current: World }
+    function Harness() {
+        world.current = useDemoWorld(options)
+        return (
+            <DemoShell
+                world={world.current}
+                locale="en"
+                onLocaleChange={() => undefined}
+                welcome={<p data-testid="welcome" />}
+                nav={<span data-testid="app-nav" />}
+                dashboard={() => <p data-testid="dashboard" />}
+                extraTabs={[]}
+                appName="Fixture"
+            />
+        )
+    }
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    await act(async () => {
+        root.render(
+            <NextIntlClientProvider locale="en" messages={messages}>
+                <MantineProvider>
+                    <Harness />
+                </MantineProvider>
+            </NextIntlClientProvider>,
+        )
+    })
+    unmounts.push(() => {
+        root.unmount()
+        container.remove()
+    })
+    const there = (testId: string) => container.querySelector(`[data-testid="${testId}"]`) !== null
+    return { world, there }
+}
+
+/** Lets the hash change the shell makes reach its router. */
+const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))))
+const run = async (change: () => unknown) => {
+    await act(async () => void (await change()))
+    await settle()
+}
+
+/** Sets up an authenticator for the signed-in person and answers its secret. */
+async function enrol(world: { current: World }): Promise<string> {
+    let secret = ''
+    await run(async () => {
+        const started = await world.current.secondFactorClient.startAuthenticator()
+        if (started.status !== 'done') throw new Error('could not start')
+        secret = started.value.secret
+        await world.current.secondFactorClient.confirmAuthenticator(totpCode(secret, Date.now()))
+    })
+    return secret
+}
+
+describe('the static demo with a required second factor', () => {
+    it('requires none unless asked', async () => {
+        const { world, there } = await mount()
+        await run(() => world.current.signIn(PERSON))
+        expect(world.current.pendingSecondFactor).toBe(false)
+        expect(there('dashboard')).toBe(true)
+    })
+
+    it('keeps a person who passed none on the security screen, whatever route they ask for', async () => {
+        const { world, there } = await mount({ secondFactor: 'all' })
+        await run(() => world.current.signIn(PERSON))
+        expect(world.current.pendingSecondFactor).toBe(true)
+        expect(window.location.hash).toBe('#/security')
+        expect(there('security-pending-lead')).toBe(true)
+        for (const gone of ['dashboard', 'app-nav', 'user-menu']) expect(there(gone), gone).toBe(false)
+        await run(() => void (window.location.hash = '#/profile'))
+        expect(window.location.hash).toBe('#/security')
+    })
+
+    it('records the factor at the sign-in code, never at set-up, and drops it with the session', async () => {
+        const { world, there } = await mount({ secondFactor: 'all' })
+        await run(() => world.current.signIn(PERSON))
+        const secret = await enrol(world)
+        expect(world.current.pendingSecondFactor).toBe(true)
+        await run(() => world.current.signOut())
+        await run(() => world.current.signIn(PERSON))
+        await run(() => world.current.verifySignIn(PERSON, 'authenticator', totpCode(secret, Date.now() + 30_000)))
+        expect(world.current.pendingSecondFactor).toBe(false)
+        expect(there('app-nav')).toBe(true)
+    })
+
+    it('stands in for the sign-in when the Simulator becomes a person with a factor set up, and only then', async () => {
+        const { world } = await mount({ secondFactor: 'all' })
+        await run(() => world.current.selectPerson(`person:${PERSON}`))
+        expect(world.current.pendingSecondFactor).toBe(true)
+        await enrol(world)
+        await run(() => world.current.selectPerson(`person:${PERSON}`))
+        expect(world.current.pendingSecondFactor).toBe(false)
+    })
+})

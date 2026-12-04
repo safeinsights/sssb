@@ -1,3 +1,4 @@
+import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
 import { presets } from '@sssb/app-config/presets'
 import { flags as appSimulatorFlags } from '@sssb/app-config/simulator'
@@ -16,7 +17,8 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { PickerChallenge, PickerVerifyResult } from '../components/auth/people-picker'
 import type { SecondFactorKind } from '../components/auth/second-factor-step'
-import { NO_SECOND_FACTOR } from '../core/second-factor'
+import { hasSecondFactor, NO_SECOND_FACTOR } from '../core/second-factor'
+import { demoRequiresSecondFactor } from './second-factor-requirement'
 import { createDemoSecondFactors } from './second-factors'
 import type { ActorLog } from '../components/simulator/actor-runtime'
 import type { SimulatorNotice } from '../components/simulator/simulator-panel'
@@ -270,6 +272,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         jobRetry = {},
         jobOutcome,
         onPersonErased,
+        secondFactor: requiredSecondFactor = 'off',
     } = options
     const route = useHashRoute()
     const locale = useLocale()
@@ -280,6 +283,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const tRoot = useTranslations()
 
     const [person, setPerson] = useState<SeedPerson | null>(null)
+    // When this session passed a second factor (the twin of the fake session's `sf`), or null: it has not.
+    const [secondFactorVerifiedAt, setSecondFactorVerifiedAt] = useState<number | null>(null)
     // Each person's second factor, in memory (the twin of the simulated provider's store): a change re-renders the world.
     const [secondFactors] = useState(() => createDemoSecondFactors())
     const [, secondFactorsChanged] = useReducer((version: number) => version + 1, 0)
@@ -1525,6 +1530,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setInvites((prev) => prev.filter((i) => i.id !== invite.id))
         setInvitedViewpoint(null)
         setPerson(newPerson)
+        setSecondFactorVerifiedAt(null)
         setActiveOrgSlug(invite.orgSlug)
         setAcceptances((prev) => [
             ...prev,
@@ -1540,8 +1546,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         go('dashboard')
     }
 
-    function completeSignIn(picked: SeedPerson) {
+    function completeSignIn(picked: SeedPerson, verifiedAt: number | null = null) {
         setPerson(picked)
+        setSecondFactorVerifiedAt(verifiedAt)
         setInvitedViewpoint(null)
         setActiveOrgSlug(firstMembership(picked).orgSlug)
         go('dashboard')
@@ -1564,7 +1571,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         const result = secondFactors.verifySignIn(personId, kind, code)
         if (result === 'too-many-attempts') return 'too-many-attempts'
         if (result !== 'ok') return false
-        completeSignIn(picked)
+        completeSignIn(picked, Date.now())
         return true
     }
 
@@ -1653,6 +1660,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         if (!target) return
         const remembered = continuityMap.current.get(key)
         setPerson(target)
+        // The Simulator's control stands in for a sign-in with the code, for a person who has a factor to give one with.
+        setSecondFactorVerifiedAt(hasSecondFactor({ secondFactor: secondFactors.state(target.id) }) ? Date.now() : null)
         setInvitedViewpoint(null)
         setActiveOrgSlug(remembered?.org ?? firstMembership(target).orgSlug)
         go(remembered?.route ?? 'dashboard')
@@ -1910,6 +1919,11 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         roleInOrg,
         signIn,
         verifySignIn,
+        pendingSecondFactor:
+            person !== null &&
+            // Passed only by a session that passed one of a person who still has one set up, as the server reads it.
+            !(secondFactorVerifiedAt !== null && hasSecondFactor({ secondFactor: secondFactors.state(person.id) })) &&
+            demoRequiresSecondFactor(requiredSecondFactor, person, staffOrgSlug),
         secondFactorState: person ? secondFactors.state(person.id) : NO_SECOND_FACTOR,
         secondFactorClient,
         authenticatorCode,
