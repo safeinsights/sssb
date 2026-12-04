@@ -11327,3 +11327,67 @@ the fix (store the provider's id) and to ship it as an ordinary public PR, since
   membership in; the personal-data operations ask Clerk afresh, so they agree with the person's own org list, and a
   remembered org Clerk answers 404 for is forgotten at once. Rejected: id-based adapter methods (`membersOf(orgId)`),
   which would widen the port for the one adapter that needs it.
+
+## A deployment can require a second factor of a session, enforced in the auth port (2026-12-04, `feat/require-2fa-core`)
+
+safeinsights/sssb#421, slice 1 of the plan the maintainer approved on 2026-12-04. That plan was three modes, "off,
+required for all, required for some", optional for adopters, with "some" scoped to certain orgs, roles or people.
+#421 proposed a layout gate; a gate is presentation only, and a password-only session still reaches every API route.
+
+- **The fact is the session's, never the enrolment.** `AuthUser.sessionSecondFactor` (`{ ageMinutes }`, optional,
+  fail-closed) is set only when the session passed a second factor. Clerk's adapter reads it from
+  `auth().factorVerificationAge[1]` (the token's `fva`, a local read), where `-1` means none in this session
+  (`sessionSecondFactorFrom`, `packages/kit/src/core/second-factor.ts`). The fake's session JWT carries an `sf` claim:
+    - written by `devSignIn` only when a code was asked for and given;
+    - carried across `setActiveOrg`;
+    - written by the Simulator's "become this person" only for a person with a factor set up, since the world's control
+      stands in for the sign-in with the code;
+    - never written by `acceptInvite`.
+
+    Rejected:
+    - `AuthUser.secondFactor` (enrolled, not used), or Clerk's `twoFactorEnabled`. A person with an authenticator app can
+      hold a session that never used it.
+    - `has({ reverification: 'second_factor' })`. `@clerk/shared`'s `checkReverificationAuthorization` passes it on a
+      fresh first factor when the second-factor age is -1.
+
+- **The setting.** `params.auth.secondFactor` sets `AUTH_SECOND_FACTOR` = `off` (the default), `all` or `some`. `some`
+  takes `AUTH_SECOND_FACTOR_ORGS`, `_ROLES` and `_PEOPLE=app`. It is validated by both `authSettings()` and cdk's
+  `authEnvironment()`, with a parity test on the choices and on the roles. `some` is a union: any matching scope
+  requires it.
+    - Orgs and roles are read against the org the session is acting in.
+    - Under a fixed org source orgs and roles are refused, since everyone shares one org and one role.
+    - People is the app's own rule, `secondFactorRequiredFor` (`SecondFactorRule`, `packages/kit/src/ports/auth.ts`). It
+      is an optional export of the abilities seam, read by a namespace cast as `jobRetry` is, and asked once per render.
+      Anything but `false` requires it, so a rule that forgets to answer never waives it.
+    - The server refuses to start with `people` set and no rule.
+
+    Rejected:
+    - Any membership instead of the active org. One scoped team would force it everywhere, which `all` and the rule
+      already say. Every authorization is anchored to the active org, so an unscoped session reaches no scoped team's
+      data.
+    - A seam setting, which cannot differ per deployment.
+    - Clerk's instance-wide multi-factor switch, which cannot scope and, on a shared instance, would force every product.
+
+- **Enforcement in `configuredAuth`, after the org binding.**
+    - `getCurrentUser` answers null for a session the requirement covers and that has not passed one. Every page, layout,
+      beacon and route treats it as signed out, so none can forget the requirement.
+    - `requireUser` throws `SecondFactorRequiredError`, an `AuthRequiredError`, so a mapper that knows only the older
+      error still answers 401.
+    - `refusal()` says `second-factor-required`.
+    - `updateProfile` and `createInvite` refuse it.
+    - `pendingSecondFactor()` hands the security page a `PendingPerson`: who they are and what they have set up, with no
+      role, org or tenant, so it cannot be authorized.
+    - The one write a pending session may make is `setActiveOrg` into a team where nothing is required of it, so a person
+      is never stuck. The Simulator's enrolment routes serve the pending person (`requireSelf`).
+    - Credentials (`getMember`: tokens, inbound mail) have no session and are not covered.
+
+    Rejected:
+    - A thrown `getCurrentUser`, which would break every null-or-user caller, the header among them.
+    - A check in `requireUser` alone, which pages bypass.
+    - A proxy check, which cannot read bindings, roles or the app's rule without the database.
+    - Refusing every credential of a covered person, which ends every command-line token.
+
+- **The fake's enrolment does not pass the factor for the session that set it up.** The person signs in again with the
+  new code. Clerk's behaviour here is unverified (whether `fva` updates when an authenticator is confirmed
+  mid-session). The security page will ask the server again after enrolment and take whichever way Clerk allows (slice
+  3); the cutover row `auth-second-factor` settles it.
