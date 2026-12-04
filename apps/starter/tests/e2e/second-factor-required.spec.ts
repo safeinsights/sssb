@@ -52,7 +52,8 @@ test('a person with no second factor sets one up, signs in with it and gets in',
     const secret = (await secretText.textContent())!.trim()
     await page.getByTestId('security-code').fill(totpCode(secret, Date.now()))
     await page.getByTestId('security-code').press('Enter')
-    const [backupCode] = await page.getByTestId('security-backup-codes').locator('li').allTextContents()
+    // `textContent` waits for the list, which `allTextContents` would read as empty before it is drawn.
+    const backupCode = (await page.getByTestId('security-backup-codes').locator('li').first().textContent())!.trim()
     await page.getByTestId('security-backup-saved').check()
     await page.getByTestId('security-done').click()
 
@@ -73,7 +74,7 @@ test('a person with no second factor sets one up, signs in with it and gets in',
     await page.goto('/en/profile')
     await page.getByTestId('your-data-export-request').click()
     await page.getByTestId('confirm-identity-switch').click()
-    await page.getByTestId('confirm-identity-code').fill(backupCode!.trim())
+    await page.getByTestId('confirm-identity-code').fill(backupCode)
     await page.getByTestId('confirm-identity-submit').click()
     await expect(page.getByTestId('confirm-identity')).toBeHidden()
     await expect(page.getByTestId('your-data-export-status')).toBeVisible()

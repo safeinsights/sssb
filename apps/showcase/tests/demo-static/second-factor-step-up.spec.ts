@@ -22,7 +22,8 @@ test('a webhook endpoint asks for a second factor again once the one passed is o
     const now = () => page.evaluate(() => Date.now())
     await page.getByTestId('security-code').fill(totpCode(secret, await now()))
     await page.getByTestId('security-code').press('Enter')
-    const [backupCode] = await page.getByTestId('security-backup-codes').locator('li').allTextContents()
+    // `textContent` waits for the list, which `allTextContents` would read as empty before it is drawn.
+    const backupCode = (await page.getByTestId('security-backup-codes').locator('li').first().textContent())!.trim()
     await page.getByTestId('security-backup-saved').check()
     await page.getByTestId('security-done').click()
 
@@ -45,7 +46,7 @@ test('a webhook endpoint asks for a second factor again once the one passed is o
     await expect(page.getByTestId('confirm-identity')).toBeVisible()
     await expect(page.getByTestId('webhook-new-secret-value')).toHaveCount(0)
     await page.getByTestId('confirm-identity-switch').click()
-    await page.getByTestId('confirm-identity-code').fill(backupCode!.trim())
+    await page.getByTestId('confirm-identity-code').fill(backupCode)
     await page.getByTestId('confirm-identity-submit').click()
 
     await expect(page.getByTestId('webhook-new-secret-value')).toBeVisible()
