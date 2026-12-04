@@ -31,8 +31,12 @@ const h = vi.hoisted(() => ({
     // Org slugs Clerk has no org for (its 404), and an error every org lookup throws when set.
     missingOrgs: new Set<string>(),
     orgLookupError: null as unknown,
-    // How many times the adapter asked Clerk for an org by slug.
+    // How many times the adapter asked Clerk for an org by slug, the id Clerk gives a slug when set (else `org_<slug>`),
+    // the org ids whose lists were asked for, and org ids Clerk answers 404 for.
     orgLookups: 0,
+    orgIds: {} as Record<string, string>,
+    listedOrgIds: [] as string[],
+    deletedOrgIds: new Set<string>(),
 }))
 
 /**
@@ -78,16 +82,31 @@ vi.mock('@clerk/nextjs/server', () => {
                         h.orgLookups += 1
                         if (h.orgLookupError) throw h.orgLookupError
                         if (h.missingOrgs.has(slug)) throw { clerkError: true, status: 404 }
-                        return { id: `org_${slug}` }
+                        return { id: h.orgIds[slug] ?? `org_${slug}` }
                     },
                     createOrganizationInvitation: async (params: Record<string, unknown>) => {
                         h.created.push(params)
                         return { id: 'orginv_1', emailAddress: params['emailAddress'], url: h.url }
                     },
-                    getOrganizationMembershipList: async (params: { limit?: number; offset?: number }) =>
-                        paged(h.orgMembers, params),
-                    getOrganizationInvitationList: async (params: { limit?: number; offset?: number }) =>
-                        paged(h.invitations, params),
+                    getOrganizationMembershipList: async (params: {
+                        organizationId?: string
+                        limit?: number
+                        offset?: number
+                    }) => {
+                        if (params.organizationId && h.deletedOrgIds.has(params.organizationId))
+                            throw { clerkError: true, status: 404 }
+                        return paged(h.orgMembers, params)
+                    },
+                    getOrganizationInvitationList: async (params: {
+                        organizationId?: string
+                        limit?: number
+                        offset?: number
+                    }) => {
+                        if (params.organizationId) h.listedOrgIds.push(params.organizationId)
+                        if (params.organizationId && h.deletedOrgIds.has(params.organizationId))
+                            throw { clerkError: true, status: 404 }
+                        return paged(h.invitations, params)
+                    },
                 },
                 users: {
                     getUser: async (userId: string) => ({
@@ -137,6 +156,9 @@ beforeEach(() => {
     h.failNextUserRead = false
     h.missingOrgs = new Set()
     h.orgLookupError = null
+    h.orgIds = {}
+    h.listedOrgIds = []
+    h.deletedOrgIds = new Set()
     render.scope = null
     // What the adapter requires before it reads a session under next dev, and in any process without a secret key
     // (./clerk-keyless.ts).
@@ -355,6 +377,25 @@ describe("the Clerk adapter, the provider organization's own id (safeinsights/ss
         expect(await clerkIdentitySource.orgId('jetty')).toBeNull()
         expect(await clerkIdentitySource.orgId('jetty')).toBeNull()
         expect(h.orgLookups - before).toBe(3)
+    })
+
+    it('lists no members of a remembered org deleted since, and asks for the slug afresh next time', async () => {
+        const { clerkIdentitySource, realAuth } = await import('./auth')
+        expect(await clerkIdentitySource.orgId('slip')).toBe('org_slip')
+        h.deletedOrgIds.add('org_slip')
+        expect(await realAuth.listMembers('slip')).toEqual([])
+        h.orgIds['slip'] = 'org_slip_new'
+        expect(await clerkIdentitySource.orgId('slip')).toBe('org_slip_new')
+    })
+
+    it("asks Clerk afresh for an erasure's teams, never the remembered answer", async () => {
+        const { clerkIdentitySource, realAuth } = await import('./auth')
+        expect(await clerkIdentitySource.orgId('mole')).toBe('org_mole')
+        // the slug moves to another org within the ten seconds
+        h.orgIds['mole'] = 'org_mole_now'
+        h.listedOrgIds = []
+        await realAuth.revokeInvites('someone@example.test', ['mole'])
+        expect(h.listedOrgIds).toEqual(['org_mole_now'])
     })
 
     it('reports no id for an account with no membership', async () => {

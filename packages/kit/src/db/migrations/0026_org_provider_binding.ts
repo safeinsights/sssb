@@ -36,6 +36,9 @@ export async function up(db: Kysely<any>): Promise<void> {
     await sql`
         ALTER TABLE organizations ADD CONSTRAINT organizations_provider_org_id_unique UNIQUE (provider_org_id)
     `.execute(db)
+    // A database that ran this migration while it still granted `app_user` INSERT on the column (before it was released)
+    // loses the grant here: a no-op everywhere else.
+    await sql`REVOKE INSERT (provider_org_id) ON organizations FROM app_user`.execute(db)
 }
 
 export async function down(db: Kysely<any>): Promise<void> {
