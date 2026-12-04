@@ -23,7 +23,7 @@
  *
  * And whether a session must have passed a second factor (safeinsights/sssb#421):
  * - `secondFactor`: `'off'` (the default), `'all'`, or `{ some: { orgs?, roles?, people? } }`, which requires it when
- *   any scope matches the org the session is acting in: `orgs`, org slugs; `roles`, the person's role in that org;
+ *   any scope matches any of the person's teams: `orgs`, org slugs; `roles`, the person's role in a team;
  *   `people: true`, the people the app's own rule names (`secondFactorRequiredFor` on its abilities seam). At least
  *   one scope; under `orgSource: 'fixed'` only `people`, since everyone there shares one org and one role.
  *

@@ -139,7 +139,8 @@ export interface AuthRefusal {
 
 /**
  * Who a requirement for a second factor is asked about: the person, and where their session acts (`AuthUser`'s fields of
- * the same names). The org and role are the ones the session acts in, so the answer may change with an org switch.
+ * the same names): one placement of theirs, the team the session acts in or another they belong to. The rule is asked
+ * about each, and a person it covers in one is covered in all.
  */
 export interface SecondFactorPerson {
     userId: string
@@ -174,8 +175,6 @@ export interface PendingPerson {
     locale: Locale
     /** What they have set up (`AuthUser.secondFactor`): none, or a factor this session has not used. */
     secondFactor?: SecondFactorState
-    /** The teams they may switch to and act in without one (`setActiveOrg`), by slug and name; none under `all`. */
-    otherOrgs: readonly { slug: string; name: string }[]
 }
 
 /**
@@ -244,9 +243,17 @@ export interface AuthPort {
      * The signed-in person whose session lacks only the second factor the deployment requires (`PendingPerson`), or
      * null: nobody signed in, a person who is a user (`getCurrentUser`), or one refused for another reason. For the
      * surfaces that must reach such a person, and only them: the security page, and the simulated enrolment routes.
-     * Optional: only a port that requires a second factor has it.
+     * Optional, so a stand-in written before it existed type-checks; SSSB's configured port always has it, and answers
+     * null where nothing is required.
      */
     pendingSecondFactor?(): Promise<PendingPerson | null>
+    /**
+     * Whether the deployment requires a second factor of the signed-in person (the requirement covers a person in every
+     * team of theirs): for a sensitive action (a token that outlives the session, their own data's copy or erasure),
+     * which asks for a recent second factor when this is true. False with nobody
+     * signed in, and wherever nothing is required. Optional, as `pendingSecondFactor` is.
+     */
+    secondFactorCoversPerson?(): Promise<boolean>
 
     // ---- Personal-data requests (ADR-0016) ----
     // The call site is the framework's personal-data service, which erases or exports a person (safeinsights/sssb#101:

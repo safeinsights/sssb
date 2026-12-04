@@ -1,7 +1,12 @@
 import { bindingHolds } from '../core/org-binding'
-import { isRestricted } from '../core/roles'
+import { hasStanding, isRestricted } from '../core/roles'
 import type { Locale } from '../core/locale'
-import { passedSecondFactor, type SecondFactorState, type SessionSecondFactor } from '../core/second-factor'
+import {
+    hasSecondFactor,
+    passedSecondFactor,
+    type SecondFactorState,
+    type SessionSecondFactor,
+} from '../core/second-factor'
 import type {
     Account,
     AccountDeletion,
@@ -433,23 +438,39 @@ export function configuredAuth(
     }
 
     /**
-     * Whether the deployment requires a second factor of `user`'s session where it acts now (`AUTH_SECOND_FACTOR`):
-     * under `some`, when any scope matches (the org, the role in it, or the app's rule).
+     * Whether the deployment requires a second factor of `user` (`AUTH_SECOND_FACTOR`). Under `some` the scopes cover a
+     * PERSON, read against every placement they hold, not only the team the session acts in now: some of what a session
+     * reaches is the person's across all their teams (their notifications, their own data's copy and erasure), so a
+     * person covered in one team is covered in all of them. Covered under `some` when any of these holds:
+     * - one of their teams (the one acted in, or any bound membership) is in `orgs`;
+     * - their role there is in `roles`;
+     * - they hold standing in the operator org, whose manage-all reaches every team, the covered ones included;
+     * - the app's rule answers anything but `false` for any of those placements.
      */
     const requiresSecondFactor = async (user: AuthUser): Promise<boolean> => {
         if (secondFactor.kind === 'off') return false
         if (secondFactor.kind === 'all') return true
-        if (user.orgSlug !== '' && secondFactor.orgs.includes(user.orgSlug)) return true
-        if (secondFactor.roles.includes(user.role)) return true
+        const placements: { orgSlug: string; role: AuthUser['role'] }[] = [{ orgSlug: user.orgSlug, role: user.role }]
+        if (!fixed) {
+            for (const org of await boundOrgsOf(user)) placements.push({ orgSlug: org.slug, role: org.role })
+        }
+        for (const { orgSlug, role } of placements) {
+            if (orgSlug !== '' && orgSlug === staffOrgSlug && hasStanding(role)) return true
+            if (orgSlug !== '' && secondFactor.orgs.includes(orgSlug)) return true
+            if (secondFactor.roles.includes(role)) return true
+        }
         if (!secondFactor.people || !secondFactorRequiredFor) return false
-        // Anything but `false` requires one, so a rule that forgets to answer never waives it.
-        const answer: unknown = await secondFactorRequiredFor({
-            userId: user.id,
-            tenantSlug: user.tenantSlug,
-            orgSlug: user.orgSlug,
-            role: user.role,
-        })
-        return answer !== false
+        for (const { orgSlug, role } of placements) {
+            // Anything but `false` requires one, so a rule that forgets to answer never waives it.
+            const answer: unknown = await secondFactorRequiredFor({
+                userId: user.id,
+                tenantSlug: user.tenantSlug,
+                orgSlug,
+                role,
+            })
+            if (answer !== false) return true
+        }
+        return false
     }
 
     /**
@@ -459,7 +480,11 @@ export function configuredAuth(
     const resolve = async (): Promise<{ user: AuthUser; pending: boolean } | null> => {
         const user = await placed()
         if (!user) return null
-        if (secondFactor.kind === 'off' || passedSecondFactor(user)) return { user, pending: false }
+        // Passed only by a session that passed a second factor of a person who has one set up: a provider may count a
+        // check that is no factor of theirs (Clerk's emailed code for a new device) as the session's second factor.
+        if (secondFactor.kind === 'off' || (passedSecondFactor(user) && hasSecondFactor(user))) {
+            return { user, pending: false }
+        }
         return { user, pending: await requiresSecondFactor(user) }
     }
 
@@ -478,19 +503,6 @@ export function configuredAuth(
             const rowsOfSlug = held.filter((row) => row.slug === org.slug)
             return rowsOfSlug.length === 1 && bindingHolds(rowsOfSlug[0]!.providerOrgId, org.providerOrgId)
         })
-    }
-
-    /**
-     * The orgs a pending person may switch to and act in without a second factor: the bound ones where the requirement
-     * does not apply to them (only `some` has any, and never under a fixed org source, which has one org).
-     */
-    const orgsWithoutRequirement = async (user: AuthUser): Promise<OrgRef[]> => {
-        if (fixed || secondFactor.kind !== 'some') return []
-        const free: OrgRef[] = []
-        for (const org of await boundOrgsOf(user)) {
-            if (!(await requiresSecondFactor({ ...user, orgSlug: org.slug, role: org.role }))) free.push(org)
-        }
-        return free
     }
 
     /** The signed-in person as the settings place them, before the second-factor requirement. */
@@ -612,8 +624,6 @@ export function configuredAuth(
             // binding, for every tenancy: the invitation is to the provider organization holding the slug, so it must be
             // the one the org's row is bound to.
             if (tenancy.kind === 'single') await port.requireUser()
-            // A session that lacks a required second factor invites nobody (a preset's replay has no session at all).
-            else if (secondFactor.kind !== 'off' && (await resolve())?.pending) throw new SecondFactorRequiredError()
             if (!(await boundBySlug(invite.orgSlug, tenantOfCredential))) {
                 throw new ForbiddenError(`no organization of the identity provider is bound to org: ${invite.orgSlug}`)
             }
@@ -645,6 +655,13 @@ export function configuredAuth(
             return (await resolve())?.pending ? { reason: 'second-factor-required' } : null
         },
 
+        async secondFactorCoversPerson(): Promise<boolean> {
+            if (secondFactor.kind === 'off') return false
+            const resolved = await resolve()
+            if (!resolved) return false
+            return resolved.pending || (await requiresSecondFactor(resolved.user))
+        },
+
         async pendingSecondFactor(): Promise<PendingPerson | null> {
             if (secondFactor.kind === 'off') return null
             const resolved = await resolve()
@@ -657,26 +674,19 @@ export function configuredAuth(
                 email: user.email,
                 locale: user.locale,
                 ...(user.secondFactor ? { secondFactor: user.secondFactor } : {}),
-                otherOrgs: (await orgsWithoutRequirement(user)).map((org) => ({ slug: org.slug, name: org.name })),
             }
         },
 
         async setActiveOrg(orgSlug: string): Promise<void> {
-            const resolved = await resolve()
-            if (!resolved) throw new AuthRequiredError()
+            // A session that lacks a required second factor switches nowhere: the requirement covers the person in every
+            // team of theirs, so there is nowhere it would not apply.
+            await port.requireUser()
             if (fixed) {
-                if (resolved.pending) throw new SecondFactorRequiredError()
                 if (orgSlug !== fixed.homeOrgSlug) throw new ForbiddenError(`no membership in org: ${orgSlug}`)
                 return
             }
             // Only an org the switcher offers: one the person belongs to whose row is bound to its provider organization.
-            // A session that lacks a required second factor may switch only to one where none is required of it: the one
-            // thing it may do, which changes only where it acts, so a person is never stuck in an org that requires one.
-            const offered = resolved.pending
-                ? await orgsWithoutRequirement(resolved.user)
-                : await boundOrgsOf(resolved.user)
-            if (!offered.some((org) => org.slug === orgSlug)) {
-                if (resolved.pending) throw new SecondFactorRequiredError()
+            if (!(await port.listMyOrgs()).some((org) => org.slug === orgSlug)) {
                 throw new ForbiddenError(`no membership in org: ${orgSlug}`)
             }
             return base.setActiveOrg(orgSlug)

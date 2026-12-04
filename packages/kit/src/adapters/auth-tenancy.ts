@@ -34,10 +34,11 @@ import { isRole, ROLES, type Role } from '../core/roles'
  * - `off` (the default): no session needs one. A person may still set one up, and sign-in then asks for it.
  * - `all`: every signed-in session must have passed a second factor; until it has, the person is nobody to the app but
  *   their own security page (./configured-auth.ts).
- * - `some`: a session must have passed one when ANY of its scopes matches the org it is acting in:
+ * - `some`: a person's sessions must have passed one when ANY of its scopes matches ANY of their teams:
  *   `AUTH_SECOND_FACTOR_ORGS` (comma-separated org slugs), `AUTH_SECOND_FACTOR_ROLES` (comma-separated roles, the
- *   person's role in that org) and `AUTH_SECOND_FACTOR_PEOPLE=app` (the people the app's own rule names,
- *   `secondFactorRequiredFor` on its abilities seam). At least one is set. Under a fixed org source everyone shares one
+ *   person's role in a team) and `AUTH_SECOND_FACTOR_PEOPLE=app` (the people the app's own rule names,
+ *   `secondFactorRequiredFor` on its abilities seam). At least one is set. Standing in the operator org, whose
+ *   manage-all reaches every team, always requires one under `some`. Under a fixed org source everyone shares one
  *   org and one role, so only `AUTH_SECOND_FACTOR_PEOPLE` means anything there, and the other two are refused.
  *
  * One pairing is refused: a fixed org source needs a single tenancy. It reads nothing from the provider about orgs or
@@ -64,7 +65,7 @@ export type AuthOrgSource = { kind: 'provider' } | { kind: 'fixed'; homeOrgSlug:
 export type AuthAccountErasure = (typeof AUTH_ACCOUNT_ERASURE_CHOICES)[number]
 /**
  * Which sessions must have passed a second factor: none, all, or those a scope of `some` matches (any of them). `orgs`
- * and `roles` are read against the org the session is acting in; `people` asks the app's own rule.
+ * and `roles` are read against every team of the person's; `people` asks the app's own rule about each.
  */
 export type AuthSecondFactor =
     | { kind: 'off' }

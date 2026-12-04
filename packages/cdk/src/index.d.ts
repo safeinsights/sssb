@@ -57,8 +57,8 @@ export type AuthTenancyParams = (
     readonly accountErasure?: 'keep' | 'delete'
     /**
      * Whether a session must have passed a second factor (safeinsights/sssb#421): `'off'` (the default), `'all'`, or
-     * `some`, when any scope matches the org the session is acting in: `orgs` (slugs), `roles` (the person's role in
-     * that org), `people: true` (the app's own rule, `secondFactorRequiredFor` on its abilities seam). Under
+     * `some`, when any scope matches any of the person's teams: `orgs` (slugs), `roles` (the person's role in a
+     * team), `people: true` (the app's own rule, `secondFactorRequiredFor` on its abilities seam). Under
      * `orgSource: 'fixed'` only `people`.
      */
     readonly secondFactor?:

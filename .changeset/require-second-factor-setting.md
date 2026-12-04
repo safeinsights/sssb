@@ -11,13 +11,15 @@
 
 **What changed.** `params.auth.secondFactor` (the server's `AUTH_SECOND_FACTOR`) says which signed-in sessions must
 have passed a second factor. `'off'` is the default, and nothing changes. `'all'` requires it of every session. With
-`{ some: { orgs?, roles?, people? } }`, a session needs it when any scope matches the team it is acting in: `orgs`
-(team slugs), `roles` (the person's role in that team) and `people: true` (the app's own rule,
-`secondFactorRequiredFor`, exported from its abilities seam). It is enforced in the auth port, on the server, from the
+`{ some: { orgs?, roles?, people? } }`, a person's sessions need it when any scope matches any of their teams: `orgs`
+(team slugs), `roles` (the person's role in a team) and `people: true` (the app's own rule,
+`secondFactorRequiredFor`, exported from its abilities seam). A person covered in one team is covered in all of them,
+since some of what a session reaches is the person's across teams. Under `some`, standing in the operator org, whose
+manage-all reaches every team, always requires it. It is enforced in the auth port, on the server, from the
 session itself: Clerk's factor-verification age (`fva`), never whether the person has set a factor up. A session
 without one is nobody to the app, so every page, layout and API route treats it as signed out, and `requireUser`
 throws `SecondFactorRequiredError` (a 401). Only the security page and the simulated enrolment routes reach the person
-(`auth.pendingSecondFactor()`). A person who switched into a team that requires it may switch back out. Personal tokens
+(`auth.pendingSecondFactor()`). A session passes only when the person also has a factor set up. Personal tokens
 and inbound mail have no session and are not covered. `SssbApp` refuses a setting that is half there or means nothing:
 `some` with no scope; under `orgSource: 'fixed'`, `orgs` or `roles`. The server refuses to start with `people: true`
 when the app exports no rule.
