@@ -11260,3 +11260,52 @@ The Fable reviewer's notes on the v0.15.0 merge, closed here:
   release saved them.
 - **Filed, not fixed here:** a restore puts an erased person's provider data (their name, and an invitee's record) back
   on disk, from 0.15.0 (safeinsights/sssb#427).
+
+## An org row is bound to the identity provider's org by id, not slug (2026-12-04, `fix/org-binding-by-id`)
+
+safeinsights/sssb#438. Under the provider org source the auth port named an org by the slug its provider organization
+holds, so a row whose slug no provider organization held yet (the operator org before the operator created it) was
+claimed by whoever first made one with that slug, as its admin, with the operator org's manage-all. The maintainer chose
+the fix (store the provider's id) and to ship it as an ordinary public PR, since no deployment has production users.
+
+- **Where the check sits: the configured auth port** (`packages/kit/src/adapters/configured-auth.ts`), over both
+  adapters, on the defaults too (it used to return the bare adapter there). Every org the adapter names is checked
+  against the one org row holding its slug before it leaves the port, so `user.orgSlug`, `getMember`'s standing and
+  `listMembers` only ever name an org bound to that exact provider organization. Everything after the port (a route's
+  `orgIdForSlug`, the operator org's `user.orgSlug === staffOrgSlug`, a credential through `getMember`, inbound mail)
+  holds unchanged. The adapters report the id they already read (`providerOrgId` on `AuthUser`, `MemberStanding`,
+  `OrgRef`; the identity source's `orgId(slug)` for a member list and an invitation). Rejected: a check in each
+  route's org lookup, which the manage-all test (a slug comparison, no lookup) and every future route would miss.
+- **The column** (migration 0026): `organizations.provider_org_id`, nullable, a CHECK of 1 to 255 characters, and
+  UNIQUE across every tenant, so one provider organization stands for at most one row anywhere. `app_user` may INSERT it
+  (a team a request creates, with its provider organization, can be born bound) and never UPDATE it, so no request binds
+  or rebinds a row. Proved in `packages/kit/src/db/rls-proofs.ts`. Rejected: no grant at all, which would leave a
+  team an app creates at request time with no standing until an operator binds it.
+- **A row with no id gives no standing, and an operator binds it** (the cutover row `auth-org-binding`: an `UPDATE` as
+  the database owner). Rejected: binding on first resolve, which is the bug itself for the operator org before it
+  exists in the provider, and on upgrade would bind for good a look-alike made earlier; binding on first resolve only
+  for the operator's session, which is circular (operator standing is staff-org membership, the thing being bound);
+  and an operator tool now, filed instead, since SSSB has no command that reaches a deployed database and operators
+  already insert tenant and org rows by hand.
+- **Upgrade fails closed.** Every row is unbound after migration 0026, so under the provider org source nobody has
+  standing in any team until the operator binds each row: an Action required changeset says so with the SQL. A fixed
+  org source is unaffected. Simulated worlds are bound by the seed (an unbound seeded row is bound on the next boot,
+  a bound one kept), so an existing `.data` needs no wipe. Rejected: a grace period that trusts the slug until the
+  first bind, which keeps the hole open exactly where it matters.
+- **A mismatch and an unbound row get one answer**, the #332 shape: the session acts in no org (`orgSlug` '', role
+  `none`), `getMember` is null, `listMembers` is empty, `createInvite` is refused, and the switcher leaves the org out
+  and refuses to switch to it. Nothing ever writes the column at run time. Both are recorded as an `org.binding-refused`
+  audit event (subject the `Org`; detail `reason`, `unbound` or `mismatch`, and the refused `providerOrgId`), once per
+  process for each row, what it is bound to, and the provider organization, so a refused session does not write a row
+  per request; a failed write is logged and the refusal stands. Rejected: a different answer for each, which would tell
+  a prober which rows are bound.
+- **A slug two tenants share** (possible only through owner inserts: 0018's policy refuses a request) gives a credential
+  and a member list, which name an org by slug alone, no standing under a multi tenancy, as inbound mail refuses two
+  matches. A session reads the row in its own tenant.
+- **The fake and the world.** Seeded orgs are bound to `org_sim_<slug>` (`@sssb/kit/core/org-binding`), which the fake
+  identity provider reports for them, so the simulated world runs the same check as Clerk. The static demo models
+  orgs only from the seed, with no provider and no way to make one, and is unchanged; a fixed org source has no
+  provider organizations and is unchanged.
+- **Filed, not done here:** an operator tool to bind a row (safeinsights/sssb#439); the personal-data provider
+  operations (`revokeInvites`, `removeFromOrgs`, `memberOrgs`, `clearAppData`) still name orgs by slug, so against a
+  look-alike they act on its memberships, which grants nothing (safeinsights/sssb#440).
