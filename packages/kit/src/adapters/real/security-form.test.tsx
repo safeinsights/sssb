@@ -938,6 +938,23 @@ describe('RealSecurityScreen and RealUserMenu', () => {
         )
     })
 
+    it("hands an app's component the same client outside the screen, whose step-up checks a code over Clerk", async () => {
+        user.totpEnabled = true
+        const { useRealSecondFactorClient } = await import('./security-form')
+        let client: import('../../ports/second-factor').SecondFactorClient | undefined
+        function Harness() {
+            client = useRealSecondFactorClient()
+            return null
+        }
+        await act(async () => root.render(<Harness />))
+        const step = await client!.verify()
+        if (step.status !== 'confirm') throw new Error(`expected a confirm, got ${step.status}`)
+        expect(step.needs).toEqual(['code'])
+        expect(await step.confirm({ code: GOOD_CODE })).toEqual({ status: 'done', value: undefined })
+        expect(session.attemptSecondFactorVerification).toHaveBeenCalledWith({ strategy: 'totp', code: GOOD_CODE })
+        expect(session.getToken).toHaveBeenCalledWith({ skipCache: true })
+    })
+
     async function renderScreen(state = secondFactorState({ authenticator: false, phone: false, backupCodes: false })) {
         const { RealSecurityScreen } = await import('./security-form')
         await act(async () => {
