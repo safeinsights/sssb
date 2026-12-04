@@ -11,6 +11,7 @@ import { AcceptInviteScreen, type AcceptInviteState } from '../components/auth/a
 import { OrgSwitcher } from '../components/auth/org-switcher'
 import { PeoplePicker } from '../components/auth/people-picker'
 import { SecurityScreen } from '../components/auth/security-screen'
+import { useSecondFactorStepUp } from '../components/auth/second-factor-step-up'
 import { SignInScreen } from '../components/auth/sign-in-screen'
 import { UserMenu } from '../components/auth/user-menu'
 import { SimulatorPanel, type SimulatorExtraTab } from '../components/simulator/simulator-panel'
@@ -83,6 +84,9 @@ export interface DemoShellProps {
     appName: ReactNode
 }
 
+/** The twin of the age the showcase's endpoint and invitation routes ask for. */
+const GRANT_STEP_UP_MINUTES = 10
+
 export function DemoShell({
     world,
     locale,
@@ -95,12 +99,27 @@ export function DemoShell({
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
+    const tOrg = useTranslations('org')
+    // An invitation the step-up refused: the world did not run, so it has no error of its own to show.
+    const [inviteRefused, setInviteRefused] = useState(false)
     const { person, tenant, org, activeOrgSlug, name, route } = world
     const pd = world.personalData
     // A person whose session lacks a required second factor is kept on the security screen, as the server keeps them;
     // a route they ask for meanwhile is where they are going once they have signed in again.
     const pending = person !== null && world.pendingSecondFactor
     const personId = person?.id ?? ''
+    // The demo has no server to answer a step-up, so the sensitive action's call answers it here.
+    const stepUp = useSecondFactorStepUp(world.secondFactorClient, { securityHref: '#/security' })
+    /** The twin of a route that asks for a recent second factor before it grants something: refused rejects. */
+    const granting = async (grant: () => unknown) => {
+        const answered = await stepUp.run(async () => {
+            const asked = world.stepUpNeeded(GRANT_STEP_UP_MINUTES)
+            if (asked) return Response.json({ error: 'second-factor-step-up', ...asked }, { status: 403 })
+            await grant()
+            return new Response(null, { status: 204 })
+        })
+        if (!answered.ok) throw new Error('a recent second factor was not proved')
+    }
     const [asked, setAsked] = useState({ personId: '', route: 'dashboard' })
     // Where this person was going: never where somebody else was.
     const destination = asked.personId === personId ? asked.route : 'dashboard'
@@ -335,8 +354,16 @@ export function DemoShell({
                         members={[...members, ...invitedMembers]}
                         roles={ROLES.filter(isAssignableRole)}
                         canManage={canManage}
-                        error={world.inviteError}
-                        onInvite={world.sendInvite}
+                        error={world.inviteError ?? (inviteRefused ? tOrg('inviteFailed') : null)}
+                        onInvite={async (invite) => {
+                            setInviteRefused(false)
+                            try {
+                                await granting(() => world.sendInvite(invite))
+                            } catch (error) {
+                                setInviteRefused(true)
+                                throw error
+                            }
+                        }}
                     >
                         {canManage ? (
                             <WebhookEndpointsCard
@@ -352,7 +379,7 @@ export function DemoShell({
                                 eventKindOptions={[...WEBHOOK_EVENT_KINDS]}
                                 newSecret={world.newWebhookSecret}
                                 onDismissSecret={world.dismissNewWebhookSecret}
-                                onCreate={async (input) => world.createEndpoint(input)}
+                                onCreate={(input) => granting(() => world.createEndpoint(input))}
                                 onToggle={async (id, enabled) => world.toggleEndpoint(id, enabled)}
                                 onDelete={async (id) => world.deleteEndpoint(id)}
                             />
@@ -367,6 +394,7 @@ export function DemoShell({
 
     return (
         <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'stretch' }}>
+            {stepUp.dialog}
             <div style={{ flex: 1, minWidth: 0 }}>
                 {person && !pending ? (
                     <AppHeader

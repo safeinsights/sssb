@@ -48,6 +48,8 @@ const SECOND_FACTOR_WORLD = path.join(
     tmpdir(),
     `e2e-second-factor-${createHash('sha256').update(__dirname).digest('hex').slice(0, 12)}`,
 )
+// The spec reads the server's session secret from this world, to age a session (the fake's own `sf` claim).
+process.env['E2E_SECOND_FACTOR_WORLD'] = SECOND_FACTOR_WORLD
 const SECOND_FACTOR_SPEC = '**/second-factor-required.spec.ts'
 
 export default defineConfig({

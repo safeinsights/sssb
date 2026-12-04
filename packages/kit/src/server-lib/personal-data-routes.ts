@@ -243,9 +243,9 @@ export function refuseCrossSiteDownload(request: Request): Response | null {
  * Sends the person to a short-lived link to their copy (a 303), after the route has read the request and authorized
  * `download` on it. The service answers anyone but the subject the one not-found answer again. It steps up as asking
  * for a copy does (`stepUpForPersonalData`): a copy an operator asked for, or one the person asked for days ago, is no
- * proof that this session just passed a second factor. A navigation shows no dialog, so an
- * app's browser code should check first with a `fetch` that its download route answers with `stepUpForPersonalData`
- * alone (say for `?check`), and navigate once that passes; neither SSSB app does this yet (safeinsights/sssb#421, slice 4).
+ * proof that this session just passed a second factor. A navigation shows no dialog, so an app's browser code checks
+ * first with a `fetch` that its download route, after the same lookup and `authorize`, answers with
+ * `stepUpForPersonalData` and nothing else (both SSSB apps: `?check`), and navigates once that passes.
  */
 export async function redirectToCopy(
     user: AuthUser,

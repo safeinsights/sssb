@@ -1146,8 +1146,9 @@ the home org whatever it names).
   fixed org source only `people` means anything.
 
 Turning it on needs the Clerk instance's authenticator-app and backup-code strategies, and, in an app generated before
-this setting, the security page out of `(protected)`, the sign-in redirect and the `respond.ts` mapping (the release
-notes' scaffold changes). The guide's Authorization section has what a pending session reaches and what the setting
+this setting, the security page out of `(protected)`, the sign-in redirect, the `respond.ts` mapping and the screens'
+step-up wiring (the release notes' scaffold changes). A step-up is what sensitive actions ask for on top of it, a second
+factor passed recently: SSSB's personal-data helpers ask for one, and the guide says when an app's own routes should. The guide's Authorization section has what a pending session reaches and what the setting
 does not cover, and cutover row `auth-second-factor` what to verify against a real instance. Clerk's own instance-wide
 multi-factor requirement complements `all`; it cannot scope, and on a shared instance it would bind every product.
 

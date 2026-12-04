@@ -11535,3 +11535,45 @@ session: minting a token, approving a command-line sign-in, granting a role.
 - **Unverified against Clerk** (to go into the cutover row `auth-second-factor` in slice 3):
     - whether a `second_factor` session verification sets `fva[1]` to 0;
     - whether `getToken({ skipCache: true })` carries it to the next request.
+
+## The showcase's static-demo budget, raised for the step-up (2026-12-04, `feat/require-2fa-step-up-apps`)
+
+The step-up dialog in the demo (Mantine's `Modal`, the confirm step it shows and the hook, imported by the demo shell)
+adds about 26 KB to the single-file build: showcase 977977 bytes before, 1003904 after (1004332 with the review's fixes); starter 900040 to 925861 (before those fixes). The
+showcase's budget goes from 1002000 to 1035000, its 3% rule (31096 bytes of room). The starter's 980000 still holds.
+Rejected: building the demo's step-up without the dialog, which would leave the demo's twin showing nothing of what the
+server asks.
+
+## The step-up in the apps (2026-12-04, `feat/require-2fa-step-up-apps`)
+
+safeinsights/sssb#421, the last slice.
+
+- **One glue per app, `src/app/[locale]/step-up-glue.tsx`.** It wraps `useSecondFactorStepUp` and picks the client: the
+  Simulator's routes in simulated mode, and in real mode the identity provider's, loaded with `import()` through a new
+  kit component, `RealSecondFactorClientBridge`, since an app cannot call a hook of a module it loads lazily. Rejected:
+  a static import of the real adapter in the glue (the vendor rule), and a kit component that loads Clerk itself (the
+  kit's screens import no real adapter).
+- **The personal-data screens** (both apps' profile, the showcase's operator screen) send their calls through `run`. The
+  download is checked with `?check`, which the route answers with `stepUpForPersonalData` and a 204 after the same lookup
+  and `authorize`, so only the subject is ever asked and every refusal stays the one 404; only a 204 navigates.
+- **The showcase's worked example** is creating a webhook endpoint, which mints a signing secret and an egress URL that
+  outlive the session: `requireRecentSecondFactor` at ten minutes, asked only where the requirement covers the person
+  (`auth.secondFactorCoversPerson`), so the showcase with the setting off behaves as before. Rejected: asking always,
+  which would refuse every person with no second factor, the showcase's default world included.
+- **Invitations step up too** (after the first review round): an invitation grants a role that outlives the session, as
+  broad a grant as the endpoint, so the showcase's invite route asks the same way and its screen goes through `run`.
+  Rejected: leaving them out as no part of the worked example, which would let a stolen session do with an invitation
+  what it is refused with an endpoint.
+- **The static demo** answers the step-up for the webhook endpoint and the invitation in the shell
+  (`world.stepUpNeeded`). Its personal-data actions are not stepped up: the demo has no server to enforce them, and the
+  grants show the dialog.
+- **E2E.** The starter's `second-factor-required` project ages the session by re-signing its cookie with the test world's
+  own secret (no route of the app ages a session), and asks for a copy. The showcase's step-up before an endpoint is walked in its
+  static demo with Playwright's clock; its server half is held by route tests. Rejected: a second showcase server with
+  the setting on, for one spec, and a test-only route that ages a session, which would ship.
+- **A refused call says so.** The "Your data" section shows its error for a download the check refused, and the webhook
+  card keeps what was typed and says the endpoint was not added. The `?check` answer is `no-store` and asked with
+  `cache: 'no-store'`.
+- **Re-enabling a webhook endpoint is not stepped up** (a note from the second review round): the PATCH changes only
+  `enabled`, so it cannot point deliveries anywhere new or show a secret. Rejected: stepping up every endpoint edit,
+  which asks for a code to resume what a person with a recent factor already created.

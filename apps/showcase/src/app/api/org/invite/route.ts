@@ -1,6 +1,7 @@
 import { publicOrigin } from '@sssb/kit/adapters/edge-headers'
 import { auth } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
+import { requireRecentSecondFactor } from '@sssb/kit/server-lib/second-factor'
 import { isAssignableRole } from '@sssb/kit/core/roles'
 import { findOrg } from '@app/seed'
 import { sendOrgInvite } from '@sssb/kit/server-lib/invite'
@@ -39,6 +40,10 @@ export async function POST(request: Request): Promise<Response> {
         if (existing.some((member) => member.email.toLowerCase() === inviteEmail.toLowerCase())) {
             return Response.json({ error: 'duplicate' }, { status: 409 })
         }
+
+        // An invitation grants a role that outlives this session, so where the deployment requires a second factor of this
+        // person it asks for a recent one (safeinsights/sssb#421), at the age creating a webhook endpoint asks for.
+        if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })
 
         // Everything after the decision to invite is the framework's, shared with the demo-preset replay.
         const membership = await sendOrgInvite({

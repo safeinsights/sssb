@@ -1924,6 +1924,15 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             secondFactors.passedAt(person.id) === null &&
             demoRequiresSecondFactor(requiredSecondFactor, person, staffOrgSlug),
         secondFactorState: person ? secondFactors.state(person.id) : NO_SECOND_FACTOR,
+        // The twin of the server's step-up (`requireRecentSecondFactor`): whether a sensitive action now asks for a
+        // second factor, read as it is called, and whether this person has nothing to prove one with.
+        stepUpNeeded: (maxAgeMinutes: number): { enrol: boolean } | null => {
+            if (person === null || !demoRequiresSecondFactor(requiredSecondFactor, person, staffOrgSlug)) return null
+            const passedAt = secondFactors.passedAt(person.id)
+            const provable = secondFactors.state(person.id).factors.includes('authenticator')
+            if (provable && passedAt !== null && Date.now() - passedAt < (maxAgeMinutes + 1) * 60_000) return null
+            return { enrol: !provable }
+        },
         secondFactorClient,
         authenticatorCode,
         signOut,

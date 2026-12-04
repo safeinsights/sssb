@@ -71,6 +71,20 @@ export function RealSecurityScreen({
 }
 
 /**
+ * Renders nothing, and hands `onClient` the signed-in person's client over Clerk once it is built (null when it goes):
+ * for a component that loads this adapter with `import()` and cannot call a hook of it, as an app's step-up glue does.
+ * Mount it under `RealAuthProviders`.
+ */
+export function RealSecondFactorClientBridge({ onClient }: { onClient: (client: SecondFactorClient | null) => void }) {
+    const client = useRealSecondFactorClient()
+    useEffect(() => {
+        onClient(client)
+        return () => onClient(null)
+    }, [client, onClient])
+    return null
+}
+
+/**
  * The person's own second-factor client over Clerk (`SecondFactorClient`), for a component of the app's: the security
  * screen's, and a step-up's (`useSecondFactorStepUp`, `verify`) before a sensitive action. Clerk's request to prove it is
  * them again is answered by SSSB's own confirm step, never Clerk's modal. One client for the component's life, built

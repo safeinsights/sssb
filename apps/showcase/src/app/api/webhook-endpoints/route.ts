@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
+import { requireRecentSecondFactor } from '@sssb/kit/server-lib/second-factor'
 import { isWebhookEventKind, type WebhookEventKind } from '@sssb/kit/core/webhook-events'
 import { recordAuditEvent } from '@sssb/kit/db/audit'
 import { createEndpoint, listEndpointsForOrg } from '@sssb/kit/db/webhooks'
@@ -46,6 +47,9 @@ export async function POST(request: Request): Promise<Response> {
         const { tenantId, orgId } = resolved
 
         authorize(user, orgId, 'create', { type: 'WebhookEndpoint', orgId })
+        // The worked example of a step-up (safeinsights/sssb#421): this mints a signing secret, and an egress URL, that
+        // outlive the session, so where the deployment requires a second factor of this person it asks for a recent one.
+        if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })
 
         // Server-generated shared secret, shown once. node:crypto is a node builtin (not a vendor SDK),
         // so it's allowed outside packages/kit/src/adapters — the service-auth/storage precedent.

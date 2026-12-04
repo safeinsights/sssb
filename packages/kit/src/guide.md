@@ -419,11 +419,15 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   person with nothing set up), before the `ForbiddenError` line, and make the call from the browser through
   `useSecondFactorStepUp` (`@sssb/kit/components/auth/second-factor-step-up`), which asks for a code on SSSB's own dialog
   and makes the call once more. Its client is the security page's: `useRealSecondFactorClient()` from
-  `@sssb/kit/adapters/real/security-form` in real mode (loaded with `import()`), `simulatedSecondFactorClient()` in
-  simulated mode. SSSB's own personal-data helpers ask for one in the last ten minutes wherever the deployment requires a second
+  `@sssb/kit/adapters/real/security-form` in real mode, `simulatedSecondFactorClient()` in simulated mode. Where the
+  real client must be loaded with `import()` (a component that also serves simulated mode), render
+  `RealSecondFactorClientBridge` from the same module and keep the client it hands back, as the generated app's
+  `src/app/[locale]/step-up-glue.tsx` does. SSSB's own personal-data helpers ask for one in the last ten minutes wherever the deployment requires a second
   factor of the caller: asking for a copy and downloading it, and asking for, approving and resuming an erasure. A
-  download is a navigation, which shows no dialog: have its route answer `stepUpForPersonalData(user)` alone to a
-  browser's `fetch` check first (`@sssb/kit/server-lib/personal-data-routes`).
+  download is a navigation, which shows no dialog: have its route answer a `?check` request with
+  `stepUpForPersonalData(user)` alone and a 204, after the same lookup and `authorize` as the download
+  (`@sssb/kit/server-lib/personal-data-routes`), and let the browser navigate only after that 204, made through the
+  hook's `run`.
 - Turning the setting on revokes no token minted before, and credentials with no session, personal tokens and inbound
   mail, are not covered by it or by the step-up.
 - An account with no factor set up is protected only once its owner sets one up: whoever holds its password can sign

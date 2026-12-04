@@ -22,6 +22,7 @@ import { POST as postAcceptances } from './acceptances/route'
 // faked, so what is under test is who is let through each operator route and what a refusal says.
 const h = vi.hoisted(() => ({
     requireUser: vi.fn(),
+    covers: vi.fn(async () => false),
     listMembers: vi.fn(),
     findAccount: vi.fn(),
     tenantIdForSlug: vi.fn(),
@@ -39,7 +40,12 @@ const h = vi.hoisted(() => ({
     erasureLog: { current: null as unknown },
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({
-    auth: { requireUser: h.requireUser, listMembers: h.listMembers, findAccount: h.findAccount },
+    auth: {
+        requireUser: h.requireUser,
+        secondFactorCoversPerson: h.covers,
+        listMembers: h.listMembers,
+        findAccount: h.findAccount,
+    },
     db: {},
     storageInUse: null,
     isSimulated: false,
@@ -115,6 +121,7 @@ const held = (overrides: Record<string, unknown> = {}) => ({
 beforeEach(() => {
     for (const [key, fn] of Object.entries(h)) if (key !== 'erasureLog') (fn as ReturnType<typeof vi.fn>).mockReset()
     h.erasureLog.current = null
+    h.covers.mockResolvedValue(false)
     h.requireUser.mockResolvedValue(OPERATOR)
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockResolvedValue('org-frontline')
@@ -378,5 +385,27 @@ describe('the operators’ lookups and starts', () => {
         expect(
             (await postAcceptances(post('/api/personal-data/acceptances', { email: 'bea@example.test' }))).status,
         ).toBe(501)
+    })
+})
+
+describe('a step-up on an operator’s own session (safeinsights/sssb#421)', () => {
+    test('approving an erasure with a stale second factor answers 403, naming the step-up, and approves nothing', async () => {
+        h.covers.mockResolvedValue(true)
+        h.requireUser.mockResolvedValue({
+            ...OPERATOR,
+            secondFactor: { factors: ['authenticator'], backupCodes: true },
+            sessionSecondFactor: { ageMinutes: 30 },
+        })
+        const response = await postApprove(
+            new Request(`http://localhost/api/personal-data/requests/${ID}/approve`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: '{}',
+            }),
+            { params: Promise.resolve({ id: ID }) },
+        )
+        expect(response.status).toBe(403)
+        expect(await response.json()).toMatchObject({ error: 'second-factor-step-up' })
+        expect(h.approveRequest).not.toHaveBeenCalled()
     })
 })

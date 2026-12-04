@@ -9,9 +9,10 @@ const h = vi.hoisted(() => ({
     tenantIdForSlug: vi.fn(),
     orgIdForSlug: vi.fn(),
     sendOrgInvite: vi.fn(),
+    covers: vi.fn(async () => false),
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({
-    auth: { requireUser: h.requireUser, listMembers: h.listMembers },
+    auth: { requireUser: h.requireUser, listMembers: h.listMembers, secondFactorCoversPerson: h.covers },
     db: {},
 }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
@@ -48,6 +49,7 @@ beforeEach(() => {
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockResolvedValue('org-frontline')
     h.sendOrgInvite.mockResolvedValue({ id: 'invite-one' })
+    h.covers.mockResolvedValue(false)
 })
 
 describe('POST /api/org/invite', () => {
@@ -103,5 +105,30 @@ describe('POST /api/org/invite', () => {
     test.each([['null'], ['{'], ['[]']])('400 for a body %s that is not an object', async (body) => {
         expect((await post(body)).status).toBe(400)
         expect(h.sendOrgInvite).not.toHaveBeenCalled()
+    })
+})
+
+describe('POST /api/org/invite: an invitation grants a role that outlives the session (safeinsights/sssb#421)', () => {
+    const body = JSON.stringify({ email: 'invitee@example.test', role: 'member' })
+    const enrolled = (ageMinutes: number): AuthUser => ({
+        ...ADMIN,
+        secondFactor: { factors: ['authenticator'], backupCodes: true },
+        sessionSecondFactor: { ageMinutes },
+    })
+
+    test('where the requirement covers the person, a stale second factor invites nobody', async () => {
+        h.covers.mockResolvedValue(true)
+        h.requireUser.mockResolvedValue(enrolled(11))
+        const refused = await post(body)
+        expect(refused.status).toBe(403)
+        expect(await refused.json()).toMatchObject({ error: 'second-factor-step-up', maxAgeMinutes: 10 })
+        expect(h.sendOrgInvite).not.toHaveBeenCalled()
+    })
+
+    test('a recent one invites', async () => {
+        h.covers.mockResolvedValue(true)
+        h.requireUser.mockResolvedValue(enrolled(10))
+        expect((await post(body)).status).toBe(200)
+        expect(h.sendOrgInvite).toHaveBeenCalledOnce()
     })
 })

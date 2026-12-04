@@ -6,18 +6,24 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { OrgScreen, type OrgMember } from '@sssb/kit/components/org-screen'
 import { WebhookEndpointsCard, type WebhookEndpointItem } from '@sssb/kit/components/webhook-endpoints-card'
 import { WEBHOOK_EVENT_KINDS } from '@sssb/kit/core/webhook-events'
+import { useStepUp } from '../../step-up-glue'
 
 export function OrgGlue({
     orgName,
     members,
     roles,
     canManage,
+    simulated,
+    locale,
 }: {
     orgName: string
     members: OrgMember[]
     roles: string[]
     canManage: boolean
+    simulated: boolean
+    locale: string
 }) {
+    const { run, dialog } = useStepUp({ simulated, locale })
     const t = useTranslations('org')
     const router = useRouter()
     const [error, setError] = useState<string | null>(null)
@@ -50,11 +56,14 @@ export function OrgGlue({
             error={error}
             onInvite={async (invite) => {
                 setError(null)
-                const response = await fetch('/api/org/invite', {
-                    method: 'POST',
-                    headers: { 'content-type': 'application/json' },
-                    body: JSON.stringify(invite),
-                })
+                // An invitation grants a role that outlives the session: the server may ask for a recent second factor.
+                const response = await run(() =>
+                    fetch('/api/org/invite', {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify(invite),
+                    }),
+                )
                 if (!response.ok) {
                     const body = (await response.json().catch(() => ({}))) as { error?: string }
                     setError(body.error === 'duplicate' ? t('inviteDuplicate') : t('inviteFailed'))
@@ -65,6 +74,7 @@ export function OrgGlue({
                 router.refresh()
             }}
         >
+            {dialog}
             {canManage ? (
                 <WebhookEndpointsCard
                     endpoints={endpoints}
@@ -72,16 +82,22 @@ export function OrgGlue({
                     newSecret={newSecret}
                     onDismissSecret={() => setNewSecret(null)}
                     onCreate={async (input) => {
-                        const response = await fetch('/api/webhook-endpoints', {
-                            method: 'POST',
-                            headers: { 'content-type': 'application/json' },
-                            body: JSON.stringify(input),
-                        })
-                        if (response.ok) {
-                            const { secret } = (await response.json()) as { id: string; secret: string }
-                            setNewSecret(secret)
-                            await refreshEndpoints()
-                        }
+                        // The endpoint's signing secret outlives the session, so the server may ask for a recent second
+                        // factor first: asked for in a dialog, and the call made once more.
+                        const response = await run(() =>
+                            fetch('/api/webhook-endpoints', {
+                                method: 'POST',
+                                headers: { 'content-type': 'application/json' },
+                                body: JSON.stringify(input),
+                            }),
+                        )
+                        // A refusal (a step-up the person did not answer, say) rejects, so the card keeps what they typed.
+                        if (!response.ok) throw new Error(`POST /api/webhook-endpoints answered ${response.status}`)
+                        const { secret } = (await response.json()) as { id: string; secret: string }
+                        setNewSecret(secret)
+                        // The endpoint exists now: a list that cannot be read again must not report it as failed, or
+                        // a retry would make a second one.
+                        await refreshEndpoints().catch(() => {})
                     }}
                     onToggle={async (id, enabled) => {
                         const response = await fetch(`/api/webhook-endpoints/${id}`, {
