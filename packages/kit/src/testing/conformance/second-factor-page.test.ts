@@ -75,8 +75,8 @@ describe('second-factor-page', () => {
             'src/app/[locale]/layout.tsx': { 'app/[locale]/layout.tsx': GUARD },
             'src/app/[locale]/(account)/layout.tsx': { 'app/[locale]/(account)/layout.tsx': REQUIRES },
             'src/app/[locale]/(account)/template.tsx': { 'app/[locale]/(account)/template.tsx': GUARD },
-            'src/app/layout.tsx (through src/lib/gate.tsx)': {
-                'app/layout.tsx': "import { Gate } from '@/lib/gate'\nexport default Gate\n",
+            'src/app/[locale]/(account)/layout.tsx (through src/lib/gate.tsx)': {
+                'app/[locale]/(account)/layout.tsx': "import { Gate } from '@/lib/gate'\nexport default Gate\n",
                 'lib/gate.tsx':
                     "import * as nav from 'next/navigation'\nexport function Gate() { nav.permanentRedirect('/in') }\n",
             },
@@ -84,6 +84,28 @@ describe('second-factor-page', () => {
         for (const [named, files] of Object.entries(cases)) {
             expect(secondFactorPageGaps(app({ ...files, [ACCOUNT]: PAGE })).guarded, named).toEqual([named])
         }
+    })
+
+    it("fails Next's own interrupts above the page, and a page that requires a user itself", () => {
+        for (const interrupt of ['unauthorized', 'forbidden']) {
+            const layout = `import { ${interrupt} } from 'next/navigation'\nexport default function L() { ${interrupt}() }\n`
+            const appDir = app({ 'app/[locale]/(account)/layout.tsx': layout, [ACCOUNT]: PAGE })
+            expect(secondFactorPageGaps(appDir).guarded, interrupt).toEqual(['src/app/[locale]/(account)/layout.tsx'])
+        }
+        const requiring = `${AUTH}export default async function P() { await auth.requireUser(); return auth.pendingSecondFactor?.() }\n`
+        const appDir = app({ [ACCOUNT]: requiring })
+        expect(secondFactorPageGaps(appDir).requiring).toEqual([`src/${ACCOUNT}`])
+        expect(() => run(appDir)).toThrow(/read auth.getCurrentUser, then auth.pendingSecondFactor/)
+    })
+
+    it('does not fail the root or locale layout for what a module it imports does elsewhere', () => {
+        const appDir = app({
+            'app/[locale]/layout.tsx':
+                "import { theme } from '@/domain/theme'\nexport default function L({ children }) { theme(); return children }\n",
+            'domain/theme.ts': `${AUTH}export const theme = () => 1\nexport const mine = () => auth.requireUser()\n`,
+            [ACCOUNT]: PAGE,
+        })
+        expect(secondFactorPageGaps(appDir).guarded).toEqual([])
     })
 
     it("does not read a 'use server' module's redirect: it answers an action, not the page", () => {

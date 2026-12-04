@@ -76,7 +76,7 @@ describe('sssb add-app', () => {
             expect(manifest.scripts.tick).toBe('sssb tick')
             for (const text of Object.values(manifest.scripts)) expect(text).not.toMatch(/\bstarter\b/)
             const playwright = read(ws, 'apps/ledger/playwright.config.ts')
-            expect(playwright).toMatch(/import \{[^}]*\boriginForApp\b[^}]*\} from '@sssb\/tools\/ports'/)
+            expect(playwright).toContain("import { originForApp } from '@sssb/tools/ports'")
             expect(playwright).toContain('const BASE_URL = originForApp(__dirname)')
             expect(playwright).not.toContain("'starter'")
             // The console keeps its own.

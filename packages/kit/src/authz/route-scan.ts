@@ -2492,7 +2492,7 @@ class Reach {
         if (personCaller !== null) return personCaller
         // A person whose session lacks a required second factor is nobody to authorize (`AuthPort.pendingSecondFactor`,
         // safeinsights/sssb#421), though it would otherwise pass as an imported helper handed nothing of the request.
-        if (namesMember(callee, PENDING_MEMBER)) {
+        if (namesMember(callee, PENDING_MEMBER) || this.computedSessionMember(callee)) {
             return `${text} is a person whose session lacks a required second factor, who is nobody to authorize`
         }
         // The session, on a module's binding: `auth.requireUser()`, `auth.getCurrentUser()`.
@@ -2593,6 +2593,25 @@ class Reach {
             imported.module === PERSON_CALLER.module &&
             imported.name === PERSON_CALLER.name
         )
+    }
+
+    /** Whether `callee` reads SSSB's `auth` by a key that is not written out (`auth[key]`), which may name any member. */
+    private computedSessionMember(callee: ts.Expression): boolean {
+        for (let e = unwrap(callee); ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e);) {
+            const receiver = unwrap(e.expression)
+            if (
+                ts.isElementAccessExpression(e) &&
+                !ts.isStringLiteralLike(e.argumentExpression) &&
+                ts.isIdentifier(receiver)
+            ) {
+                const imported = valueImportOf(declarationOf(this.src, receiver))
+                if (imported?.kind === 'named' && imported.name === 'auth' && imported.module === ADAPTERS_MODULE) {
+                    return true
+                }
+            }
+            e = receiver
+        }
+        return false
     }
 
     /** An imported value's name (`cliTokens`), or a member of a namespace import (`tokens.cli`). */
@@ -2887,6 +2906,9 @@ const PERSON_CALLER = { module: '@sssb/kit/server-lib/person-caller', name: 'req
 
 /** SSSB's actor builders whose actor is the user or verified identity they are first handed, by exported name. */
 const FIRST_ARGUMENT_BUILDERS: ReadonlySet<string> = new Set(['abilityActorFromUser', 'abilityActorFromService'])
+
+/** Where an app imports SSSB's `auth` from. */
+const ADAPTERS_MODULE = '@sssb/kit/adapters/index'
 
 /** The auth port's answer for a session that lacks a required second factor: never an actor (safeinsights/sssb#421). */
 const PENDING_MEMBER = 'pendingSecondFactor'

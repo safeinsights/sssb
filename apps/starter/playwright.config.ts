@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
-import { originFor, originForApp, readPortDeclaration } from '@sssb/tools/ports'
+import { originForApp } from '@sssb/tools/ports'
 import { assertNoLiveDevTicker } from '@sssb/tools/ticker-marker'
 
 // A dev server started with `DEV_TICK_SECONDS` set would be ADOPTED by `reuseExistingServer` below and tick under the
@@ -31,19 +31,17 @@ const E2E_BUILD = process.env['E2E_BUILD'] === '1'
 
 /**
  * A second server, with a second factor required of every session (`AUTH_SECOND_FACTOR=all`), for the
- * `second-factor-required` project: the setting is read when a server starts, so it cannot share the first one. It has a
- * port of its own, a slot named after the app's with `-2fa` (`<NAME>_2FA_PORT` overrides it; 1000 above the app's
- * declared default in a main checkout), and a world of its own, emptied each time it starts, so nobody has a factor.
+ * `second-factor-required` project: the setting is read when a server starts, so it cannot share the first one. Its
+ * port is 10000 above the app's own (so it differs wherever the app's does, per app and per worktree;
+ * `E2E_SECOND_FACTOR_PORT` overrides it), and it has a world of its own, emptied each time it starts, so nobody has a
+ * factor.
  *
  * It always serves a production build, since `next dev` allows one server per app directory: with `E2E_BUILD=1` the
  * build the first server made (Playwright starts them in order), otherwise one it makes while that dev server runs.
+ * If you add a `destructive` project, note that `sssb ci` then runs only it and `chromium`.
  */
-const declared = readPortDeclaration(__dirname)!
-const slot = typeof declared === 'string' ? declared : declared.name
-const SECOND_FACTOR_URL = originFor({
-    name: `${slot.slice(0, 28).replace(/-+$/, '')}-2fa`,
-    default: typeof declared === 'string' ? 4100 : declared.default + 1000,
-})
+const SECOND_FACTOR_PORT = Number(process.env['E2E_SECOND_FACTOR_PORT']) || Number(new URL(BASE_URL).port) + 10_000
+const SECOND_FACTOR_URL = `http://localhost:${SECOND_FACTOR_PORT}`
 const SECOND_FACTOR_WORLD = path.join(
     tmpdir(),
     `e2e-second-factor-${createHash('sha256').update(__dirname).digest('hex').slice(0, 12)}`,
@@ -95,7 +93,8 @@ export default defineConfig({
             // `pnpm dev` ticks the scheduler on a timer when DEV_TICK_SECONDS is set (`sssb dev-tick`). The e2e suite expects a
             // scheduler that does nothing until a test asks, so whatever is in the caller's shell, the server it starts is not ticked.
             env: { DEV_TICK_SECONDS: '' },
-            reuseExistingServer: !process.env['CI'],
+            // Never adopted for a build run: the second server serves the build this one makes.
+            reuseExistingServer: !process.env['CI'] && !E2E_BUILD,
             // A production build compiles the whole app before it serves; `next dev` serves at once and compiles per route.
             // Build and start took 28 s on CI (2026-11-27): 180 s is over 6x that.
             timeout: E2E_BUILD ? 180_000 : 120_000,
@@ -108,7 +107,7 @@ export default defineConfig({
             env: {
                 AUTH_SECOND_FACTOR: 'all',
                 APP_DATA_DIR: SECOND_FACTOR_WORLD,
-                PORT: new URL(SECOND_FACTOR_URL).port,
+                PORT: String(SECOND_FACTOR_PORT),
                 DEV_TICK_SECONDS: '',
             },
             // Never adopted: it serves a build, and an earlier run's would be an older one.

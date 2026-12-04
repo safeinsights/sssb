@@ -11451,3 +11451,12 @@ safeinsights/sssb#421, slice 3, over slice 1's port (the entry above of this dat
   `?second-factor=all`, which is how its spec walks it. The scopes are a twin of the port's, kept in `demo-static`.
 - **Left for the step-up:** the apps' `respond.ts` and the simulator's mapper answer `SecondFactorStepUpError` once it
   exists (slice 4).
+- **After review.** The second e2e server's port is the app's port plus 10000 rather than a port slot of its own: a
+  slot's default is validated against SSSB's reserved ranges, which a valid app default plus an offset can land in, and
+  the whole config then fails to load. `second-factor-page` reads the root and locale layouts' own files only, and
+  follows imports from the layouts below them, since following them from the root failed apps for a helper in an
+  unrelated module. The scan also refuses a computed key on SSSB's `auth`; an imported helper that returns a pending
+  person is still out of its sight. The security page is now outside the agreement gate, as it is outside
+  `(protected)`: it changes only the person's own factors. Left as they are: in real mode, where Clerk's client
+  sign-out fails, the route's sign-out leaves the browser's short-lived token, so sign-in sends the person back to the
+  page until it lapses, as `RealUserMenu`'s fallback lags.

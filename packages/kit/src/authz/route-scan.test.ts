@@ -3416,6 +3416,9 @@ describe('a pending person authorizes nothing (safeinsights/sssb#421)', () => {
             'await auth.pendingSecondFactor!()',
             'await auth["pendingSecondFactor"]!()',
             'await auth.pendingSecondFactor!.call(auth)',
+            // A key that is not written out may name it.
+            'await auth["pendingSecondFactor" as string as "pendingSecondFactor"]!()',
+            'await auth[request.url as "pendingSecondFactor"]!()',
         ]) {
             expectVerdicts(
                 verdicts(

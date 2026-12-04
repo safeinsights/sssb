@@ -13,9 +13,12 @@ import type { CheckImpl } from './types'
  *
  * How it reads the app: a page under `src/app` serves `/[locale]/security` once route groups `(name)` and slots `@name`
  * are dropped from its path; that file reads `pendingSecondFactor` off the `auth` it imports from
- * `@sssb/kit/adapters/index`; and no layout or template wrapping it, nor an app module one of them imports, imports
- * `redirect` or `permanentRedirect` from `next/navigation` or reads `auth.requireUser` or `auth.requireRole`. A
- * `'use server'` module is not read for those: its redirect answers an action, not the page.
+ * `@sssb/kit/adapters/index`, and neither `auth.requireUser` nor `auth.requireRole`; and no layout or template wrapping
+ * it imports `redirect`, `permanentRedirect`, `unauthorized` or `forbidden` from `next/navigation`, or reads
+ * `auth.requireUser` or `auth.requireRole`. For a wrapper below `[locale]` (a route group's), the app modules it imports
+ * are read the same way, at any depth, so a guard component counts; the root and locale layouts wrap every page and
+ * import much that has nothing to do with them, so only their own file is read. A `'use server'` module is not read:
+ * its redirect answers an action, not the page.
  *
  * What it does not read: whether a redirect it finds would run for this person (a layout that redirects for another
  * reason fails too, and the app opts out by name), a redirect made any other way (a helper in a package, `notFound()`, a
@@ -28,7 +31,7 @@ const SECURITY_PATH = '[locale]/security'
 const PAGE = /^page\.(tsx?|jsx?)$/
 /** A route group or a slot, which is no part of the URL. */
 const NOT_IN_URL = /^(\(.*\)|@.*)$/
-const TURNS_AWAY_IMPORTS: ReadonlySet<string> = new Set(['redirect', 'permanentRedirect'])
+const TURNS_AWAY_IMPORTS: ReadonlySet<string> = new Set(['redirect', 'permanentRedirect', 'unauthorized', 'forbidden'])
 const TURNS_AWAY_MEMBERS: ReadonlySet<string> = new Set(['requireUser', 'requireRole'])
 
 const parse = (file: string) => ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
@@ -100,14 +103,23 @@ function turnsAway(file: string): boolean {
     return readsOfAuth(source, TURNS_AWAY_MEMBERS)
 }
 
-/** The file among `wrapper` and the app modules it imports, at any depth, that turns a person away, or undefined. */
-function turningAway(wrapper: string, srcDir: string, unreadable: Map<string, string>): string | undefined {
+/**
+ * The file that turns a person away among `wrapper` and, when `deep`, the app modules it imports at any depth; or
+ * undefined.
+ */
+function turningAway(
+    wrapper: string,
+    srcDir: string,
+    unreadable: Map<string, string>,
+    deep: boolean,
+): string | undefined {
     const resolve = resolverFor(srcDir)
     const queue = [wrapper]
     const seen = new Set(queue)
     for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
         try {
             if (turnsAway(file)) return file
+            if (!deep) continue
             for (const specifier of loadedSpecifiers(file)) {
                 const local = resolve(specifier, file)
                 if (local !== undefined && /\.[cm]?[jt]sx?$/.test(local) && !seen.has(local)) {
@@ -128,6 +140,8 @@ export function secondFactorPageGaps(appDir: string): {
     pages: string[]
     /** Security pages that never read `auth.pendingSecondFactor`. */
     unread: string[]
+    /** Security pages that require a user themselves. */
+    requiring: string[]
     /** Each layout or template above a security page that can turn the person away, with the file that does it. */
     guarded: string[]
     unreadable: string[]
@@ -136,7 +150,7 @@ export function secondFactorPageGaps(appDir: string): {
     const appRoot = path.join(srcDir, 'app')
     const unreadable = new Map<string, string>()
     const rel = (file: string) => relativeTo(appDir, file)
-    if (!isDirectory(appRoot)) return { walked: 0, pages: [], unread: [], guarded: [], unreadable: [] }
+    if (!isDirectory(appRoot)) return { walked: 0, pages: [], unread: [], requiring: [], guarded: [], unreadable: [] }
     const files = renderingFiles(appRoot, unreadable)
     const pages = files.filter(
         (file) =>
@@ -148,9 +162,12 @@ export function secondFactorPageGaps(appDir: string): {
                 .join('/') === SECURITY_PATH,
     )
     const unread = pages.filter((page) => !readsOfAuth(parse(page), new Set(['pendingSecondFactor'])))
+    const requiring = pages.filter((page) => readsOfAuth(parse(page), TURNS_AWAY_MEMBERS))
+    // The root layout's and the locale layout's directories.
+    const shared = new Set([appRoot, path.join(appRoot, '[locale]')])
     const guarded = pages.flatMap((page) =>
         wrappersOf(page, appRoot, unreadable).flatMap((wrapper) => {
-            const by = turningAway(wrapper, srcDir, unreadable)
+            const by = turningAway(wrapper, srcDir, unreadable, !shared.has(path.dirname(wrapper)))
             return by === undefined ? [] : [by === wrapper ? rel(wrapper) : `${rel(wrapper)} (through ${rel(by)})`]
         }),
     )
@@ -158,6 +175,7 @@ export function secondFactorPageGaps(appDir: string): {
         walked: files.length,
         pages: pages.map(rel),
         unread: unread.map(rel),
+        requiring: requiring.map(rel),
         guarded,
         unreadable: [...unreadable].map(([file, why]) => `${rel(file)}: ${why}`),
     }
@@ -179,10 +197,17 @@ export const secondFactorPage: CheckImpl = {
             ).toBeGreaterThan(0)
         },
         'the security page reads auth.pendingSecondFactor': ({ appDir }) => {
+            const { unread, requiring } = secondFactorPageGaps(appDir)
             expect(
-                secondFactorPageGaps(appDir).unread,
+                unread,
                 'these serve /[locale]/security but never read auth.pendingSecondFactor from ' +
-                    `${ADAPTERS}, so a person whose session lacks a required second factor is turned away`,
+                    `${ADAPTERS} (read it in the page file itself), so a person whose session lacks a required second ` +
+                    'factor is turned away',
+            ).toEqual([])
+            expect(
+                requiring,
+                'these read auth.requireUser or auth.requireRole, which refuse a person whose session lacks a ' +
+                    'required second factor: read auth.getCurrentUser, then auth.pendingSecondFactor',
             ).toEqual([])
         },
         'no layout or template above the security page turns away a person who is not a user': ({ appDir }) => {

@@ -101,16 +101,20 @@ export function DemoShell({
     // the route they were on is where they are going once they have signed in again.
     const pending = person !== null && world.pendingSecondFactor
     const heldBack = pending && route !== 'security' && !route.startsWith('accept-invite/')
-    const [goingTo, setGoingTo] = useState('dashboard')
-    if (heldBack && route !== '' && route !== goingTo) setGoingTo(route)
+    const [goingTo, setGoingTo] = useState({ personId: '', route: 'dashboard' })
+    if (heldBack && route !== '' && (goingTo.personId !== person.id || goingTo.route !== route)) {
+        setGoingTo({ personId: person.id, route })
+    }
+    // Where this person was going: never where somebody else was.
+    const destination = goingTo.personId === person?.id ? goingTo.route : 'dashboard'
     useEffect(() => {
         if (heldBack) go('security')
     }, [heldBack])
     // Signing in always lands on the dashboard, so a person who signed in again to finish is sent on from there.
-    const returning = useRef<string | null>(null)
+    const returning = useRef<{ personId: string; route: string } | null>(null)
     useEffect(() => {
         if (person === null || pending || returning.current === null) return
-        go(returning.current)
+        if (returning.current.personId === person.id) go(returning.current.route)
         returning.current = null
     }, [person, pending])
     // Scripted walkthroughs. The engine reads the app's registered tours off the seam itself, so an
@@ -199,11 +203,11 @@ export function DemoShell({
                     client={world.secondFactorClient}
                     initial={world.secondFactorState}
                     pending={{
-                        returnTo: `#/${goingTo}`,
+                        returnTo: `#/${destination}`,
                         signInAgain: () => {
-                            returning.current = goingTo
+                            returning.current = { personId: person.id, route: destination }
                             world.signOut()
-                            go(goingTo)
+                            go(destination)
                         },
                     }}
                 />
