@@ -95,7 +95,9 @@ export function OrgGlue({
                         if (!response.ok) throw new Error(`POST /api/webhook-endpoints answered ${response.status}`)
                         const { secret } = (await response.json()) as { id: string; secret: string }
                         setNewSecret(secret)
-                        await refreshEndpoints()
+                        // The endpoint exists now: a list that cannot be read again must not report it as failed, or
+                        // a retry would make a second one.
+                        await refreshEndpoints().catch(() => {})
                     }}
                     onToggle={async (id, enabled) => {
                         const response = await fetch(`/api/webhook-endpoints/${id}`, {

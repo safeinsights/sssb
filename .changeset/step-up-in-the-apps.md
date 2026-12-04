@@ -33,4 +33,7 @@ if (new URL(request.url).searchParams.has('check')) {
 
 Do the same for any action of your own that calls `requireRecentSecondFactor`.
 
+The real-mode path runs on code that has not been run against a real Clerk instance (cutover rows `auth-dev` and
+`auth-second-factor`).
+
 **Now deletable.** A hand-rolled "sign in again" step before a sensitive action.

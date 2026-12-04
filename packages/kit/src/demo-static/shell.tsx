@@ -99,6 +99,9 @@ export function DemoShell({
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
+    const tOrg = useTranslations('org')
+    // An invitation the step-up refused: the world did not run, so it has no error of its own to show.
+    const [inviteRefused, setInviteRefused] = useState(false)
     const { person, tenant, org, activeOrgSlug, name, route } = world
     const pd = world.personalData
     // A person whose session lacks a required second factor is kept on the security screen, as the server keeps them;
@@ -351,8 +354,16 @@ export function DemoShell({
                         members={[...members, ...invitedMembers]}
                         roles={ROLES.filter(isAssignableRole)}
                         canManage={canManage}
-                        error={world.inviteError}
-                        onInvite={(invite) => granting(() => world.sendInvite(invite))}
+                        error={world.inviteError ?? (inviteRefused ? tOrg('inviteFailed') : null)}
+                        onInvite={async (invite) => {
+                            setInviteRefused(false)
+                            try {
+                                await granting(() => world.sendInvite(invite))
+                            } catch (error) {
+                                setInviteRefused(true)
+                                throw error
+                            }
+                        }}
                     >
                         {canManage ? (
                             <WebhookEndpointsCard

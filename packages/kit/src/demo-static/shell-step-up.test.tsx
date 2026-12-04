@@ -129,6 +129,19 @@ describe('the step-up before a webhook endpoint, in the static demo', () => {
         expect(card.created).toBe(1)
     })
 
+    it('says an invitation was not sent when the step-up is closed without a code', async () => {
+        const { world, byId } = await mount({ secondFactor: 'all' })
+        await signedInThenAged(world, 20)
+        const email = byId('invite-email') as HTMLInputElement
+        await run(() => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(email, 'new@example.test')
+            email.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        await run(() => byId('invite-submit')!.click())
+        await run(() => byId('confirm-identity-cancel')!.click())
+        expect(document.body.textContent).toContain(enFramework.org.inviteFailed)
+    })
+
     it('asks for a code once the factor is stale, and creates only once one is taken', async () => {
         const { world, byId } = await mount({ secondFactor: 'all' })
         const secret = await signedInThenAged(world, 20)

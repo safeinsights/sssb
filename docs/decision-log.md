@@ -11574,3 +11574,6 @@ safeinsights/sssb#421, the last slice.
 - **A refused call says so.** The "Your data" section shows its error for a download the check refused, and the webhook
   card keeps what was typed and says the endpoint was not added. The `?check` answer is `no-store` and asked with
   `cache: 'no-store'`.
+- **Re-enabling a webhook endpoint is not stepped up** (a note from the second review round): the PATCH changes only
+  `enabled`, so it cannot point deliveries anywhere new or show a secret. Rejected: stepping up every endpoint edit,
+  which asks for a code to resume what a person with a recent factor already created.
