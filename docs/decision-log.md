@@ -11296,23 +11296,34 @@ the fix (store the provider's id) and to ship it as an ordinary public PR, since
   already insert tenant and org rows by hand.
 - **Upgrade fails closed.** Every row is unbound after migration 0026, so under the provider org source nobody has
   standing in any team until the operator binds each row: an Action required changeset says so with the SQL. A fixed
-  org source is unaffected. Simulated worlds are bound by the seed (an unbound seeded row is bound on the next boot,
-  a bound one kept), so an existing `.data` needs no wipe. Rejected: a grace period that trusts the slug until the
+  org source is unaffected. Simulated worlds are bound by the seed (an unbound seeded row is bound on the next boot
+  unless another row holds its id, and a bound one is kept), so an existing `.data` needs no wipe. Rejected: a grace period that trusts the slug until the
   first bind, which keeps the hole open exactly where it matters.
 - **A mismatch and an unbound row get one answer**, the #332 shape: the session acts in no org (`orgSlug` '', role
   `none`), `getMember` is null, `listMembers` is empty, `createInvite` is refused, and the switcher leaves the org out
-  and refuses to switch to it. Nothing ever writes the column at run time. Both are recorded as an `org.binding-refused`
+  and refuses to switch to it. No request ever writes the column. Both are recorded as an `org.binding-refused`
   audit event (subject the `Org`; detail `reason`, `unbound` or `mismatch`, and the refused `providerOrgId`), once per
   process for each row, what it is bound to, and the provider organization, so a refused session does not write a row
   per request; a failed write is logged and the refusal stands. Rejected: a different answer for each, which would tell
   a prober which rows are bound.
-- **A slug two tenants share** (possible only through owner inserts: 0018's policy refuses a request) gives a credential
-  and a member list, which name an org by slug alone, no standing under a multi tenancy, as inbound mail refuses two
+- **A slug two tenants share** (possible only through owner inserts: 0018's policy refuses a request) gives a
+  credential, a member list and an invitation, which name an org by slug alone, no standing under a multi tenancy, as inbound mail refuses two
   matches. A session reads the row in its own tenant.
-- **The fake and the world.** Seeded orgs are bound to `org_sim_<slug>` (`@sssb/kit/core/org-binding`), which the fake
+- **The fake and the world.** Seeded orgs are bound to `org_sim_<slug>` (`packages/kit/src/core/org-binding.ts`), which the fake
   identity provider reports for them, so the simulated world runs the same check as Clerk. The static demo models
   orgs only from the seed, with no provider and no way to make one, and is unchanged; a fixed org source has no
   provider organizations and is unchanged.
 - **Filed, not done here:** an operator tool to bind a row (safeinsights/sssb#439); the personal-data provider
   operations (`revokeInvites`, `removeFromOrgs`, `memberOrgs`, `clearAppData`) still name orgs by slug, so against a
-  look-alike they act on its memberships, which grants nothing (safeinsights/sssb#440).
+  look-alike they act on its memberships. That grants nothing, but an erasure can then miss the real team's membership
+  and, under `AUTH_ACCOUNT_ERASURE=delete`, delete an account another product on the instance shares
+  (safeinsights/sssb#440).
+- **What the check costs** (after the first review round). A session's binding is read from the database once per server
+  render (React's `cache`, `packages/kit/src/adapters/org-rows.ts`), not once per layout and page, and a database that
+  cannot be read fails the page rather than skip the check. Before a member list or an invitation the row is read first,
+  so an unbound team costs the provider nothing, and Clerk's adapter remembers a found slug's org id for ten seconds
+  (`rememberedOrganizationId`, `packages/kit/src/adapters/real/auth.ts`), so the check and the call it checks read one
+  answer and the check costs no second request. `getMember` reads through it too, since it reports the id it read the
+  membership in; the personal-data operations ask Clerk afresh, so they agree with the person's own org list, and a
+  remembered org Clerk answers 404 for is forgotten at once. Rejected: id-based adapter methods (`membersOf(orgId)`),
+  which would widen the port for the one adapter that needs it.

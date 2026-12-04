@@ -5,8 +5,8 @@
  */
 
 /**
- * The provider's id for a seeded org in a simulated world: stable, derived from its slug (a seed's slugs are unique
- * across its tenants), and shaped unlike any real provider's. The seed binds each seeded row to it, and the fake
+ * The provider's id for a seeded org in a simulated world: stable, and derived from its slug (a seed's slugs are
+ * unique across its tenants: `SeedOrg`, ../seed/contracts.ts). The seed binds each seeded row to it, and the fake
  * identity provider reports it for the org, so a simulated world runs the same check as a deployment.
  */
 export function simulatedProviderOrgId(orgSlug: string): string {

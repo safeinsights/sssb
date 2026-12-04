@@ -36,7 +36,7 @@ export interface AuthUser {
     /**
      * The identity provider's id for the organization `orgSlug` names, where the provider has organizations: what the
      * configured port checks against the org row's binding before it lets the org leave the port (safeinsights/sssb#438;
-     * `@sssb/kit/core/org-binding`). Absent with no org, and under a fixed org source. An app never needs it: by the time
+     * `../core/org-binding.ts`). Absent with no org, and under a fixed org source. An app never needs it: by the time
      * a user reaches the app, `orgSlug` names an org bound to this provider organization, or is ''.
      */
     providerOrgId?: string

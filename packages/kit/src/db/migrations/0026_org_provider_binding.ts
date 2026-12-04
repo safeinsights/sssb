@@ -12,11 +12,12 @@ import { Kysely, sql } from 'kysely'
  * provider org bound to it, and a row with no id gives standing to nobody.
  *
  * - NULL is unbound: every row that exists before this migration, and any row inserted without one. An operator binds
- *   it as the table's owner (the cutover row `auth-org-binding`); nothing at run time writes the column after a row is
- *   made, so a row is never bound by a request and never rebound.
+ *   it as the table's owner (the cutover row `auth-org-binding`); no request ever writes the column (see the grants
+ *   below), so a row is never bound by a request and never rebound by one. (A simulated world's seed, its owner, binds
+ *   its own unbound rows: ../seed.ts.)
  * - UNIQUE across the whole table, every tenant: one provider organization stands for at most one row, so a provider
  *   org bound in one tenant can never also stand in another's. Postgres keeps many NULLs under a unique constraint.
- * - CHECK: an id is a non-empty string of at most 255 characters (Clerk's are `org_` and some 27 more), so an empty
+ * - CHECK: an id is a non-empty string of at most 255 characters, so an empty
  *   string can never read as bound.
  * - `app_user` gets no grant on the column, neither INSERT nor UPDATE: the column grants of 0018 (`INSERT (tenant_id,
  *   slug, name)`, `UPDATE (name)`) are unchanged, so a request can neither bind a row, new or old, nor change a binding.

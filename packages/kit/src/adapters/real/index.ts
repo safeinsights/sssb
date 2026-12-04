@@ -261,9 +261,10 @@ export async function createRealPorts(hooks: RealPortsHooks = {}): Promise<RealP
                   resumeBudgetMs: databaseResumeBudgetMs(),
               })
             : (await import('./db')).createRealDb(need('DATABASE_URL'), databaseSsl())
-    // Clerk, placed as the auth settings say (../auth-tenancy.ts), each provider organization checked against its org
-    // row's binding (safeinsights/sssb#438), on the defaults too. Every port that reaches the people (the in-process runner's job context included) is handed this one. A fixed org source names
-    // its home org from the database's org row, and the provider's org source checks each org's binding there.
+    // Clerk, placed as the auth settings say (../auth-tenancy.ts), on the defaults too: under the provider's org source
+    // each organization is checked against its org row's binding (safeinsights/sssb#438), and a fixed org source names
+    // its home org from its row, both read from this database. Every port that reaches the people (the in-process
+    // runner's job context included) is handed this one.
     const auth: AuthPort = configuredAuth(realAuth, authSettings(), clerkIdentitySource, staffOrgSlug, orgRowsOf(db))
     const storageChoice = portChoice('storage')
     const storage =

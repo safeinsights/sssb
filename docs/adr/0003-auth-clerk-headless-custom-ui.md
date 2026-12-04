@@ -289,6 +289,6 @@ one with the slug of an org row no organization held yet and be its admin there 
 now stores the provider organization's id (`organizations.provider_org_id`, migration 0026), and the configured auth
 port (`packages/kit/src/adapters/configured-auth.ts`) checks every organization the adapter names against the row that
 holds its slug before it lets the org leave the port, on the defaults too: an unbound row, or one bound to another
-organization, gives nobody standing. An operator binds rows (cutover row `auth-org-binding`); nothing at run time binds
-or rebinds one. The port's types carry the id the adapters already read (`providerOrgId`). The decision log's entry of
+organization, gives nobody standing. An operator binds rows (cutover row `auth-org-binding`); no request binds or rebinds
+one. The port's types carry the id the adapters already read (`providerOrgId`). The decision log's entry of
 this date has the rejected alternatives.

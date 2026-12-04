@@ -16,13 +16,16 @@ created it in the provider) became that org's admin, with the operator org's man
 existing row is unbound, and an unbound row gives nobody standing in its team, its operators included**: everyone in
 it acts in no team (role `none`), it is missing from the team switcher, credentials (personal tokens, inbound mail)
 have no standing in it, and its member list is empty, until you bind it. A row bound to one organization refuses
-every other, nothing at run time ever binds or rebinds a row, and each refusal is recorded as an `org.binding-refused`
-audit event in the team. A fixed org source (`'fixed'`) has no provider organizations and is unaffected.
+every other, no request ever binds or rebinds a row, and a refused session or credential is recorded as an
+`org.binding-refused` audit event in the team (once per process for each provider organization, naming the first person
+refused). A fixed org source (`'fixed'`) has no provider organizations and is unaffected.
 
-**To adopt.** Before or right after upgrading, bind each org row, as the database owner (the role that runs
-migrations, never the app's role), once migration 0026 has run. Find each organization's id in your identity
-provider: for Clerk, the `org_…` id on the organization's page in the dashboard, or the `id` that Clerk's Backend API
-returns for `GET /v1/organizations/<slug>`. Check it is the organization you mean, then:
+**To adopt.** As soon as migration 0026 has run, bind each org row, as the database owner (the role that runs
+migrations, never the app's role). Find each organization's id in your identity provider: for Clerk, the `org_…` id on
+the organization's page in the dashboard, or the `id` that Clerk's Backend API returns for `GET /v1/organizations/<slug>`.
+That is whichever organization holds the slug now, which may be a look-alike someone made before you: check it is
+yours (who created it, when, and who its members are) before you bind. Never bind from the `providerOrgId` an
+`org.binding-refused` audit event names: that is the organization that was refused, which may be the look-alike. Then:
 
 ```sql
 UPDATE organizations

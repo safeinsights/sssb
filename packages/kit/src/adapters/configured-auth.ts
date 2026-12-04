@@ -281,8 +281,9 @@ const REFUSALS_REMEMBERED = 1000
  * organization's admins set: on an instance that lets people create organizations, anyone could make one with the slug
  * of an org row no provider organization holds yet (the operator org before the operator created it), and be its
  * admin. So every org the adapter names is checked against the org rows (`OrgRows.bindings`) before it leaves this
- * port: the one row holding its slug (in the person's tenant, or, for a credential and a member list, in any tenant)
- * must be bound to the provider organization's own id (`providerOrgId`, `@sssb/kit/core/org-binding`). Where it is not
+ * port: the one row holding its slug (in the person's tenant for a session; for a credential, a member list or an
+ * invitation, in the configured tenant under a single tenancy and in any tenant under a multi one) must be bound to the
+ * provider organization's own id (`providerOrgId`, `../core/org-binding.ts`). Where it is not
  * (no row, two rows, a row with no id, or one bound to another organization), the org gives no one anything:
  * - `getCurrentUser`: the person acts in no org (`orgSlug` '', the role `none`), as a person with no membership does.
  *   Since `orgSlug` names only a bound org, everything after the port (the org id a route looks up, the operator org's
@@ -294,7 +295,9 @@ const REFUSALS_REMEMBERED = 1000
  * An unbound row and a mismatch get the same answer, and nothing here ever writes a binding: an operator binds a row
  * (the cutover row `auth-org-binding`), so a person can neither bind a row by reaching it first nor rebind one. A
  * refusal in `getCurrentUser` or `getMember` is recorded through `OrgRows.refused`, once per process for each row, what it
- * is bound to, and the refused provider organization.
+ * is bound to, and the refused provider organization: the record names the first person refused, not every one, and a
+ * failed write is tried again by the next refusal. Refusals in `listMembers`, `createInvite` and `listMyOrgs`, and an
+ * org with no row or two, are not recorded.
  *
  * **Single tenancy changes where the tenant comes from, and nothing else.** The person's tenant is the configured one,
  * and a person whose account names a different tenant under the metadata key, or holds there something that is not a
@@ -517,9 +520,10 @@ export function configuredAuth(
                         'no one to invite (AUTH_ORG_SOURCE=fixed)',
                 )
             }
-            // A single tenancy's guard first (the adapter checks only that someone is signed in, and the fake not even
-            // that, for a demo preset's replay); then the binding, for every tenancy: the invitation is to the provider
-            // organization holding the slug, so it must be the one the org's row is bound to.
+            // A single tenancy's guard first. Under a multi tenancy the adapter's own check stands, as on the bare adapter:
+            // Clerk's requires a session, and the fake none, which a demo preset's replay (no session) relies on. Then the
+            // binding, for every tenancy: the invitation is to the provider organization holding the slug, so it must be
+            // the one the org's row is bound to.
             if (tenancy.kind === 'single') await port.requireUser()
             if (!(await boundBySlug(invite.orgSlug, tenantOfCredential))) {
                 throw new ForbiddenError(`no organization of the identity provider is bound to org: ${invite.orgSlug}`)

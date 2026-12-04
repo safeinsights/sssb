@@ -1034,8 +1034,9 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
   **An org gives standing only through the provider organization its row is bound to**, by the provider's id
   (`organizations.provider_org_id`, safeinsights/sssb#438), never by the slug alone: an organization that merely holds
   a team's slug is a different organization. A row with no id (unbound) gives nobody standing, a row bound to one
-  organization refuses every other, and the same answer as no membership goes to both: no team, missing from the
-  switcher, no standing for a credential, an empty member list, and an `org.binding-refused` audit event. Nothing at run
+  organization refuses every other, and both get the answer no membership gets: no team, missing from the switcher, no
+  standing for a credential, an empty member list, no invitation; a refused session or credential is recorded as an
+  `org.binding-refused` audit event. Nothing at run
   time binds or rebinds a row: bind each one as the database owner (the cutover row `auth-org-binding`, which has the
   SQL); a request cannot write the column, so a team your app creates at request time is unbound until you bind it. The
   simulated world's
