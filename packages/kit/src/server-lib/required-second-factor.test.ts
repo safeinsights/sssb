@@ -79,6 +79,8 @@ describe('a simulated world that requires a second factor of every session', () 
     test('a person with none is nobody to the app, and only the security routes serve them', async () => {
         const { SecondFactorRequiredError } = await import('../ports/errors')
         await becomeByWorldControl('fixture-lead')
+        const { fakeAuth } = await import('../adapters/fake/auth')
+        expect(await fakeAuth.getCurrentUser()).not.toHaveProperty('sessionSecondFactor')
         const auth = simulatedAuthNow()
         expect(await auth.getCurrentUser()).toBeNull()
         await expect(auth.requireUser()).rejects.toBeInstanceOf(SecondFactorRequiredError)
@@ -128,8 +130,10 @@ describe('a simulated world that requires a second factor of every session', () 
     })
 
     test('a sign-in that asked for no second factor is a session that passed none', async () => {
-        const { devSignIn } = await import('../adapters/fake/auth')
+        const { devSignIn, fakeAuth } = await import('../adapters/fake/auth')
         expect(await devSignIn('fixture-lead')).toEqual({ status: 'complete' })
+        // The fake records none for it, whatever the port would make of one.
+        expect(await fakeAuth.getCurrentUser()).not.toHaveProperty('sessionSecondFactor')
         expect(await simulatedAuthNow().getCurrentUser()).toBeNull()
         expect(await simulatedAuthNow().pendingSecondFactor?.()).toMatchObject({ id: 'fixture-lead' })
     })
