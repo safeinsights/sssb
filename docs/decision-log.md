@@ -11543,3 +11543,26 @@ adds about 26 KB to the single-file build: showcase 977977 bytes before, 1003904
 showcase's budget goes from 1002000 to 1035000, its 3% rule (31096 bytes of room). The starter's 980000 still holds.
 Rejected: building the demo's step-up without the dialog, which would leave the demo's twin showing nothing of what the
 server asks.
+
+## The step-up in the apps (2026-12-04, `feat/require-2fa-step-up-apps`)
+
+safeinsights/sssb#421, the last slice.
+
+- **One glue per app, `src/app/[locale]/step-up-glue.tsx`.** It wraps `useSecondFactorStepUp` and picks the client: the
+  Simulator's routes in simulated mode, and in real mode the identity provider's, loaded with `import()` through a new
+  kit component, `RealSecondFactorClientBridge`, since an app cannot call a hook of a module it loads lazily. Rejected:
+  a static import of the real adapter in the glue (the vendor rule), and a kit component that loads Clerk itself (the
+  kit's screens import no real adapter).
+- **The personal-data screens** (both apps' profile, the showcase's operator screen) send their calls through `run`. The
+  download is checked with `?check`, which the route answers with `stepUpForPersonalData` and a 204 after the same lookup
+  and `authorize`, so only the subject is ever asked and every refusal stays the one 404; only a 204 navigates.
+- **The showcase's worked example** is creating a webhook endpoint, which mints a signing secret and an egress URL that
+  outlive the session: `requireRecentSecondFactor` at ten minutes, asked only where the requirement covers the person
+  (`auth.secondFactorCoversPerson`), so the showcase with the setting off behaves as before. Rejected: asking always,
+  which would refuse every person with no second factor, the showcase's default world included.
+- **The static demo** answers the step-up for the webhook endpoint in the shell (`world.stepUpNeeded`). Its personal-data
+  actions are not stepped up: the demo has no server to enforce them, and the endpoint shows the dialog.
+- **E2E.** The starter's `second-factor-required` project ages the session by re-signing its cookie with the test world's
+  own secret (no app code can), and asks for a copy. The showcase's step-up before an endpoint is walked in its
+  static demo with Playwright's clock; its server half is held by route tests. Rejected: a second showcase server with
+  the setting on, for one spec, and a test-only route that ages a session, which would ship.
