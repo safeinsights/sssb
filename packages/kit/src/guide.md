@@ -409,8 +409,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `useSecondFactorStepUp` (`@sssb/kit/components/auth/second-factor-step-up`), which asks for a code on SSSB's own dialog
   and makes the call once more. Its client is the security page's: `useRealSecondFactorClient()` from
   `@sssb/kit/adapters/real/security-form` in real mode (loaded with `import()`), `simulatedSecondFactorClient()` in
-  simulated mode. SSSB's own copy and erasure of a person's data ask for one in the last ten minutes wherever the
-  deployment requires a second factor of the caller.
+  simulated mode. SSSB's own personal-data helpers ask for one in the last ten minutes wherever the deployment requires a second
+  factor of the caller: asking for a copy and downloading it, and asking for, approving and resuming an erasure. A
+  download is a navigation, which shows no dialog: have its route answer `stepUpForPersonalData(user)` alone to a
+  browser's `fetch` check first (`@sssb/kit/server-lib/personal-data-routes`).
 
 ## UI
 

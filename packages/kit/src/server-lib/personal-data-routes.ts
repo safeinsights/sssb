@@ -166,8 +166,8 @@ export const PERSONAL_DATA_STEP_UP_MINUTES = 10
  * The step-up before a copy is asked for or downloaded, or an erasure asked for, approved or resumed, where the
  * deployment requires a second factor of the caller: `SecondFactorStepUpError` (a 403) unless their session passed one
  * in the last `PERSONAL_DATA_STEP_UP_MINUTES`. Nothing where it requires none, so an app that never turns the setting on
- * sees no change. Exported for an app's download route, which answers a browser's check before it navigates
- * (`?check`): a navigation cannot show the code dialog, a `fetch` through `useSecondFactorStepUp` can.
+ * sees no change. Exported for an app's download route to answer a browser's check before it navigates (say `?check`):
+ * a navigation cannot show the code dialog, a `fetch` through `useSecondFactorStepUp` can.
  */
 export async function stepUpForPersonalData(user: AuthUser): Promise<void> {
     if (await auth.secondFactorCoversPerson?.()) {
@@ -243,8 +243,9 @@ export function refuseCrossSiteDownload(request: Request): Response | null {
  * Sends the person to a short-lived link to their copy (a 303), after the route has read the request and authorized
  * `download` on it. The service answers anyone but the subject the one not-found answer again. It steps up as asking
  * for a copy does (`stepUpForPersonalData`): a copy an operator asked for, or one the person asked for days ago, is no
- * proof that this session just passed a second factor. A navigation shows no dialog, so the app's browser code checks
- * first with a `fetch` (its route answers `stepUpForPersonalData` alone for `?check`) and navigates once that passes.
+ * proof that this session just passed a second factor. A navigation shows no dialog, so an
+ * app's browser code should check first with a `fetch` that its download route answers with `stepUpForPersonalData`
+ * alone (say for `?check`), and navigate once that passes; neither SSSB app does this yet (safeinsights/sssb#421, slice 4).
  */
 export async function redirectToCopy(
     user: AuthUser,

@@ -11455,9 +11455,7 @@ session: minting a token, approving a command-line sign-in, granting a role.
     A copy holds everything about a person in every team of theirs, and an erasure cannot be undone. Where nothing is
     required, nothing changes.
     - The download steps up too, after the first review round. A copy an operator asked for, or one the person asked for
-      days ago, is no proof that the session now downloading just passed a second factor. A navigation shows no dialog, so
-      an app's download route answers a browser's `fetch` check (`?check`) with `stepUpForPersonalData` alone, through
-      `useSecondFactorStepUp`, and the browser navigates once that passes. Rejected: leaving the download out because "the
+      days ago, is no proof that the session now downloading just passed a second factor. A navigation shows no dialog, so an app's download route should answer a browser's `fetch` check (say `?check`) with `stepUpForPersonalData` alone, made through `useSecondFactorStepUp`, and the browser navigate once that passes. Neither SSSB app does this yet: the apps' wiring (`respond.ts`, the glue, the check) is slices 3 and 4, and both keep the setting off until then. Rejected: leaving the download out because "the
       copy exists only because someone asked behind a fresh factor", which is false for an operator's copy and for any copy
       a stolen session finds waiting.
     - Rejected: a person's cancel of their erasure, which only keeps their data.

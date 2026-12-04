@@ -70,11 +70,11 @@ export interface DemoSecondFactors {
     currentCode(personId: string): string | null
     /**
      * When the demo's session of `personId` last passed a second factor (epoch milliseconds), or null: its sign-in's
-     * second step (`verifySignIn`) and a step-up (`client(...).verify`) set it; `endSession` clears it. The twin of the
+     * second step (`verifySignIn`) and a step-up (`client(...).verify`) set it; `endSession` (which its host calls at sign-out), a removal and `forget` clear it. The twin of the
      * fake session's `sf` claim and of Clerk's `fva`.
      */
     passedAt(personId: string): number | null
-    /** Forgets that `personId`'s session passed a second factor: their sign-out. */
+    /** Forgets that `personId`'s session passed a second factor: for the host to call at their sign-out. */
     endSession(personId: string): void
     /** The port client acting ONLY on the person `who()` names at call time (null = signed out: every call refuses `failed`). It takes no person id. */
     client(who: () => { id: string; email: string } | null): SecondFactorClient

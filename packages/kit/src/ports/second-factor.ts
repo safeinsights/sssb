@@ -93,7 +93,9 @@ export interface SecondFactorClient {
      * `requireRecentSecondFactor`, `@sssb/kit/server-lib/second-factor`). Always a `confirm` first, never `done` on the
      * session alone: a code from the authenticator app or an unused backup code, and nothing else. Once it is taken the
      * session counts as having passed a second factor just now (`AuthUser.sessionSecondFactor` of zero minutes on the
-     * next request), and the caller retries the action. Refused `failed` for a person with no factor set up.
+     * next request), and the caller retries the action. Refused `failed` for a person with no
+     * authenticator app set up (a phone factor cannot be asked for here; `requireRecentSecondFactor` sends them to set one
+     * up).
      */
     verify(): Promise<SecondFactorChallenge<void>>
 }

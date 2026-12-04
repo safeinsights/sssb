@@ -97,7 +97,7 @@ describe('a copy or an erasure where the deployment requires a second factor of 
         expect(service.requestExport).toHaveBeenCalledTimes(2)
     })
 
-    it('asks for one to download a copy, whoever asked for it, and to approve or resume an erasure', async () => {
+    it('asks for one to download a copy, and to approve or resume an erasure, but not to cancel one', async () => {
         const { moveErasure, redirectToCopy, stepUpForPersonalData } = await import('./personal-data-routes')
         covers.value = true
         await expect(redirectToCopy(passed(11), { tenantId: 't' }, 'req-1')).rejects.toBeInstanceOf(
