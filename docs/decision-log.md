@@ -11411,3 +11411,47 @@ required for all, required for some", optional for adopters, with "some" scoped 
 - **An account with no factor set up has no second factor to protect it.** Under the requirement, a person who holds its
   password is pending, sets up their own authenticator, and signs in again. The requirement makes every session use a
   factor; it cannot tell the account's owner from whoever enrols first.
+
+## A step-up before a sensitive action, on SSSB's own screen (2026-12-04, `feat/require-2fa-step-up`)
+
+safeinsights/sssb#421, slice 2. An app needs to ask for a recent second factor before an action that outlives the
+session: minting a token, approving a command-line sign-in, granting a role.
+
+- **The check is the server's, from the session.** `requireRecentSecondFactor(user, { maxAgeMinutes })`
+  (`packages/kit/src/server-lib/second-factor.ts`) throws `SecondFactorStepUpError` unless
+  `passedSecondFactor(user, maxAgeMinutes)` holds and the person has a factor set up.
+    - The error is a `ForbiddenError`, so a mapper that knows only that one answers 403. It carries `maxAgeMinutes`, and
+      `enrol` for a person with nothing to prove one with.
+    - A bound outside 0–1440 minutes is a programming error (a 500), never a 403.
+    - Rejected: Clerk's `has({ reverification })`, whose `second_factor` level passes on a fresh password when the
+      second-factor age is -1; and Clerk's reverification modal, since SSSB keeps one auth UI.
+- **The client proves one now: `SecondFactorClient.verify()`.** It is always a `confirm` first (a code from the app or
+  a backup code), never `done` on the session alone, as removal is.
+    - Real: the security form's own code-only `sessionCheck` at `second_factor`, then `session.getToken({ skipCache: true })`,
+      so the next request carries the new `fva` rather than one up to a minute old. A token that cannot be renewed is
+      refused, since a retry would carry the old one. The screen's client is now `useRealSecondFactorClient()`, which an
+      app's component can use outside the security screen.
+    - Fake: `POST /api/simulator/second-factor/verify` checks the code through the store's `checkProof` (replay floor,
+      lockout, single-use backup codes). It then rewrites the session's `sf` claim for the session's own person and org
+      (`markSessionSecondFactorPassed`).
+    - Static demo: the twin records `passedAt` at a step-up and at the sign-in's second step, and forgets it on
+      `endSession`, `forget` and `reset`, for slice 3's world to read.
+- **The browser: `useSecondFactorStepUp(client, { securityHref })`.**
+    - `run(call)` passes every answer through but a 403 `second-factor-step-up`. On that answer it asks for a code in a
+      dialog over `verify()` and makes the call once more, answering with the second answer whatever it is, so a server
+      that still refuses is never looped on.
+    - `enrol` links to the security page instead.
+    - A cancel, a refusal it cannot get past, or an unreadable body answers with the 403.
+
+    Rejected: retrying until the server accepts, which loops on a server-side refusal the dialog cannot fix.
+
+- **A copy of a person's data, and an erasure, ask for one in the last ten minutes wherever the requirement covers the
+  caller** (`auth.secondFactorCoversPerson()`), the person's own and an operator's alike (`PERSONAL_DATA_STEP_UP_MINUTES`,
+  `packages/kit/src/server-lib/personal-data-routes.ts`). A copy holds everything about a person in every team of
+  theirs, and an erasure cannot be undone. Where nothing is required, nothing changes.
+    - Rejected: the download, which is a navigation (`window.location.assign`) where no dialog can ask for a code. The
+      copy exists only because someone asked for it behind a fresh second factor, and only its subject may download it.
+    - Rejected: a person's cancel of their own erasure, which only keeps their data.
+- **Unverified against Clerk** (to go into the cutover row `auth-second-factor` in slice 3):
+    - whether a `second_factor` session verification sets `fva[1]` to 0;
+    - whether `getToken({ skipCache: true })` carries it to the next request.
