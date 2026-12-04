@@ -11282,7 +11282,12 @@ the fix (store the provider's id) and to ship it as an ordinary public PR, since
   `packages/kit/src/db/rls-proofs.ts`. Rejected (after the first review round): an INSERT grant, so a team a request
   creates could be born bound. Nothing in SSSB creates one, and with the table-wide UNIQUE it would let one tenant's
   request bind a row to another tenant's provider organization first, which would keep that tenant's operator from
-  binding its own row. A team an app creates at request time is unbound until an operator binds it.
+  binding its own row. What is lost: a team an app creates at request time is unbound, and gives nobody standing, until
+  an operator binds it. Nothing shipped does that: the only writers of `organizations` are the simulated world's seed
+  (`packages/kit/src/db/seed.ts`, as the owner, which binds) and the contract proofs' runner, and SSSB never creates a
+  provider organization (no create-team route, no provisioning at sign-in). An app that needs it later gets a narrower
+  path than a column grant: a definer function that binds only the row the creating route just inserted, to the id the
+  provider's create call returned.
 - **A row with no id gives no standing, and an operator binds it** (the cutover row `auth-org-binding`: an `UPDATE` as
   the database owner). Rejected: binding on first resolve, which is the bug itself for the operator org before it
   exists in the provider, and on upgrade would bind for good a look-alike made earlier; binding on first resolve only

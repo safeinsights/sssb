@@ -35,7 +35,9 @@ WHERE tenant_id = (SELECT id FROM tenants WHERE slug = 'your-tenant')
 Expect `UPDATE 1` for each row, and list the unbound ones with
 `SELECT slug FROM organizations WHERE provider_org_id IS NULL`. A row you insert for a new team, as the owner, takes the id in
 the same `INSERT`. The app's role holds no grant on the column, so a team your app creates at request time is unbound,
-and gives nobody standing, until you bind it.
+and gives nobody standing, until you bind it. (Neither SSSB nor its starter creates teams from a request. A grant would
+have let one tenant's request bind its own row to another tenant's provider organization first, which the unique
+constraint would then keep that tenant's operator from binding.)
 To correct a binding, set it to NULL and bind it again, as the owner. In your identity provider, turn off members
 creating organizations unless your app needs it (for Clerk, the dashboard's Organizations settings). Add the cutover row
 `auth-org-binding` to your checklist: `sssb doctor` reports a checklist that does not mention it. Simulated worlds need
