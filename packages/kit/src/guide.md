@@ -228,7 +228,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   count: `const user = await auth.requireUser()` (or `auth.getCurrentUser()`) in the handler, `abilityActorFromUser`
   over such a user, a service route's `withServiceCaller` `actor`, the `actor` of `requirePersonCaller` (the next rule),
   a helper imported from another module that is handed nothing of the request (`await currentUser()`; no parameter,
-  body, `headers()` or `cookies()`), or a module-level value. Never a parameter of the handler or of another wrapper's
+  body, `headers()` or `cookies()`), or a module-level value. Never `auth.pendingSecondFactor()`, whose person has not
+  passed a required second factor. Never a parameter of the handler or of another wrapper's
   function, a value read from the request (`(await request.json()).user`), or one captured from an enclosing function.
 - A route a person may call with a token of your own in a header (a command-line tool's personal API token) as well as
   with the session resolves the caller with `requirePersonCaller(request, verifier)` from
@@ -327,8 +328,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `generateMetadata`, `generateImageMetadata`, `generateSitemaps` and `generateViewport` are each judged as a read
   handler is, and fail the check the same way. A `'use client'` component file is not judged: it reaches data only
   through routes (a metadata route always is). Besides the inert values above, a page reads nothing when it names only
-  the session (`auth.getCurrentUser()`, `auth.requireUser()`, `auth.signInPath()`, `auth.refusal()` and
-  `auth.listMyOrgs()`, never `auth` itself, another member of it, or an `auth` from any other module: `auth.listMembers`
+  the session (`auth.getCurrentUser()`, `auth.requireUser()`, `auth.signInPath()`, `auth.refusal()`,
+  `auth.pendingSecondFactor()` and `auth.listMyOrgs()`, never `auth` itself, another member of it, or an `auth` from any other module: `auth.listMembers`
   is a team's member list), its copy and locale (`setRequestLocale`, `getTranslations`, `getMessages` and `getLocale`
   from `next-intl/server`, `hasLocale` and `useTranslations` from `next-intl`, `routing.locales`), React's `use` (a sync
   page's `use(params)`; not `headers()` or `cookies()` from `next/headers`, whose Cookie and Authorization carry the

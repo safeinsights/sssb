@@ -105,7 +105,8 @@ import { parentDomainProblem } from '../server-lib/cross-site'
  * either arm of a ternary and either side of `&&`, `||` or `??`. It counts when it comes from:
  *
  * - the session: `auth.requireUser()` or `auth.getCurrentUser()`, a member of that name called on an import or on an
- *   ambient `declare` the file never assigns (`isSessionReceiver`), and handed nothing of the request;
+ *   ambient `declare` the file never assigns (`isSessionReceiver`), and handed nothing of the request. A call that
+ *   reaches `pendingSecondFactor` never counts: it answers a person whose session lacks a required second factor;
  * - `abilityActorFromUser` or `abilityActorFromService`, imported by that name, whose first argument is itself such an
  *   actor (`abilityActorFromService(identity)`, `identity` the service wrapper's). SSSB's other builders
  *   (`abilityActorFromCredential`, `machineActor`) are judged as a helper is, by what they are handed;
@@ -2489,6 +2490,11 @@ class Reach {
         // SSSB's resolver of a session or a person's token, handed the request it verifies.
         const personCaller = this.personCallerRefusal(call, callee)
         if (personCaller !== null) return personCaller
+        // A person whose session lacks a required second factor is nobody to authorize (`AuthPort.pendingSecondFactor`,
+        // safeinsights/sssb#421), though it would otherwise pass as an imported helper handed nothing of the request.
+        if (namesMember(callee, PENDING_MEMBER)) {
+            return `${text} is a person whose session lacks a required second factor, who is nobody to authorize`
+        }
         // The session, on a module's binding: `auth.requireUser()`, `auth.getCurrentUser()`.
         if (ts.isPropertyAccessExpression(callee) && SESSION_METHODS.has(callee.name.text)) {
             const receiver = unwrap(callee.expression)
@@ -2881,6 +2887,21 @@ const PERSON_CALLER = { module: '@sssb/kit/server-lib/person-caller', name: 'req
 
 /** SSSB's actor builders whose actor is the user or verified identity they are first handed, by exported name. */
 const FIRST_ARGUMENT_BUILDERS: ReadonlySet<string> = new Set(['abilityActorFromUser', 'abilityActorFromService'])
+
+/** The auth port's answer for a session that lacks a required second factor: never an actor (safeinsights/sssb#421). */
+const PENDING_MEMBER = 'pendingSecondFactor'
+
+/** Whether `callee`, or anything it is read through, is the member `name`: `x.name`, `x["name"]`, `x.name.call`. */
+function namesMember(callee: ts.Expression, name: string): boolean {
+    for (let e = unwrap(callee); ;) {
+        if (ts.isPropertyAccessExpression(e)) {
+            if (e.name.text === name) return true
+        } else if (ts.isElementAccessExpression(e)) {
+            if (ts.isStringLiteralLike(e.argumentExpression) && e.argumentExpression.text === name) return true
+        } else return false
+        e = unwrap(e.expression)
+    }
+}
 
 /** How deep, and how many steps in all, the scan follows one actor before it refuses it as out of its sight. */
 const ACTOR_DEPTH = 200
@@ -3894,11 +3915,14 @@ type MemberUse = 'call' | 'read'
 const PAGE_MEMBERS: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, MemberUse>>>>>> = {
     '@sssb/kit/adapters/index': {
         // The session: who the caller is (`getCurrentUser`, `requireUser`), where a signed-out one goes (`signInPath`),
-        // why a signed-in one is refused (`refusal`, the sign-in page), and the orgs the caller belongs to
-        // (`listMyOrgs`, the header's org switcher): the caller's own placements, not an org's data.
+        // why a signed-in one is refused (`refusal`, the sign-in page), who a caller whose session lacks a required
+        // second factor is (`pendingSecondFactor`, the security page: their own name and factors, with nothing that
+        // places them, so it can authorize nothing), and the orgs the caller belongs to (`listMyOrgs`, the header's org
+        // switcher): the caller's own placements, not an org's data.
         auth: {
             getCurrentUser: 'call',
             listMyOrgs: 'call',
+            pendingSecondFactor: 'call',
             refusal: 'call',
             requireUser: 'call',
             signInPath: 'call',

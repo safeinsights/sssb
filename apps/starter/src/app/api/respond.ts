@@ -5,6 +5,7 @@ import {
     LlmUnavailableError,
     NotFoundError,
     PreconditionFailedError,
+    SecondFactorRequiredError,
 } from '@sssb/kit/ports/errors'
 import { refuseCrossSite } from '@sssb/kit/server-lib/cross-site'
 
@@ -26,6 +27,11 @@ async function mapPortErrors(fn: () => Promise<Response>): Promise<Response> {
     try {
         return await fn()
     } catch (error) {
+        // Before AuthRequiredError, which it extends: signed in, but the session lacks the second factor the deployment
+        // requires, so a client sends the person to the security page rather than to sign in.
+        if (error instanceof SecondFactorRequiredError) {
+            return Response.json({ error: 'second-factor-required' }, { status: 401 })
+        }
         if (error instanceof AuthRequiredError) return Response.json({ error: 'unauthorized' }, { status: 401 })
         if (error instanceof ForbiddenError) return Response.json({ error: 'forbidden' }, { status: 403 })
         if (error instanceof NotFoundError) return Response.json({ error: 'not found' }, { status: 404 })

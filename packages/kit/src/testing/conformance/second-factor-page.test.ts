@@ -1,0 +1,98 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { makeTestTmpDir } from '../tmp-dir'
+import { secondFactorPage, secondFactorPageGaps } from './second-factor-page'
+
+/** The `second-factor-page` check on scratch apps: each case writes a small `src` tree. */
+
+const AUTH = "import { auth } from '@sssb/kit/adapters/index'\n"
+const PAGE = `${AUTH}export default async function Page() { return (await auth.pendingSecondFactor?.())?.id ?? null }\n`
+const PLAIN = 'export default function Layout({ children }) { return children }\n'
+const GUARD =
+    `import { redirect } from 'next/navigation'\n${AUTH}` +
+    "export default async function Layout({ children }) { if (!(await auth.getCurrentUser())) redirect('/in'); return children }\n"
+
+function app(files: Record<string, string>): string {
+    const appDir = makeTestTmpDir('second-factor-page-')
+    for (const [rel, body] of Object.entries(files)) {
+        const file = path.join(appDir, 'src', rel)
+        mkdirSync(path.dirname(file), { recursive: true })
+        writeFileSync(file, body)
+    }
+    return appDir
+}
+
+const run = (appDir: string) => {
+    for (const test of Object.values(secondFactorPage.tests)) test({ appDir })
+}
+
+const ACCOUNT = 'app/[locale]/(account)/security/page.tsx'
+const PROTECTED = 'app/[locale]/(protected)/security/page.tsx'
+
+describe('second-factor-page', () => {
+    it('passes a security page beside the protected group, under layouts that turn nobody away', () => {
+        const appDir = app({
+            'app/layout.tsx': PLAIN,
+            'app/[locale]/layout.tsx': PLAIN,
+            'app/[locale]/(account)/layout.tsx': PLAIN,
+            'app/[locale]/(protected)/layout.tsx': GUARD,
+            [ACCOUNT]: PAGE,
+        })
+        expect(secondFactorPageGaps(appDir).pages).toEqual([`src/${ACCOUNT}`])
+        expect(() => run(appDir)).not.toThrow()
+    })
+
+    it('fails the page under the protected layout, naming the layout', () => {
+        const appDir = app({ 'app/[locale]/(protected)/layout.tsx': GUARD, [PROTECTED]: PAGE })
+        expect(secondFactorPageGaps(appDir).guarded).toEqual(['src/app/[locale]/(protected)/layout.tsx'])
+        expect(() => run(appDir)).toThrow(/move the page out of their group/)
+    })
+
+    it('fails an app with no security page, or one elsewhere in the URL', () => {
+        for (const files of [
+            { 'app/[locale]/page.tsx': PAGE },
+            { 'app/[locale]/account/security/page.tsx': PAGE },
+            { 'app/security/page.tsx': PAGE },
+        ]) {
+            expect(() => run(app(files)), Object.keys(files)[0]).toThrow(/no page serves/)
+        }
+    })
+
+    it('fails a page that never reads the pending person, a comment or another auth not counting', () => {
+        for (const body of [
+            `${AUTH}// auth.pendingSecondFactor\nexport default async function P() { return await auth.getCurrentUser() }\n`,
+            "import { auth } from './mine'\nexport default async function P() { return await auth.pendingSecondFactor() }\n",
+        ]) {
+            expect(secondFactorPageGaps(app({ [ACCOUNT]: body })).unread, body).toEqual([`src/${ACCOUNT}`])
+        }
+    })
+
+    it('fails a layout or template above that redirects or requires a user, directly or through an app module', () => {
+        const REQUIRES = `${AUTH}export default async function L({ children }) { await auth.requireUser(); return children }\n`
+        const cases: Record<string, Record<string, string>> = {
+            'src/app/[locale]/layout.tsx': { 'app/[locale]/layout.tsx': GUARD },
+            'src/app/[locale]/(account)/layout.tsx': { 'app/[locale]/(account)/layout.tsx': REQUIRES },
+            'src/app/[locale]/(account)/template.tsx': { 'app/[locale]/(account)/template.tsx': GUARD },
+            'src/app/layout.tsx (through src/lib/gate.tsx)': {
+                'app/layout.tsx': "import { Gate } from '@/lib/gate'\nexport default Gate\n",
+                'lib/gate.tsx':
+                    "import * as nav from 'next/navigation'\nexport function Gate() { nav.permanentRedirect('/in') }\n",
+            },
+        }
+        for (const [named, files] of Object.entries(cases)) {
+            expect(secondFactorPageGaps(app({ ...files, [ACCOUNT]: PAGE })).guarded, named).toEqual([named])
+        }
+    })
+
+    it("does not read a 'use server' module's redirect: it answers an action, not the page", () => {
+        const appDir = app({
+            'app/[locale]/(account)/layout.tsx':
+                "import { leave } from './actions'\nexport default function L({ children }) { void leave; return children }\n",
+            'app/[locale]/(account)/actions.ts':
+                "'use server'\nimport { redirect } from 'next/navigation'\nexport async function leave() { redirect('/') }\n",
+            [ACCOUNT]: PAGE,
+        })
+        expect(secondFactorPageGaps(appDir).guarded).toEqual([])
+    })
+})

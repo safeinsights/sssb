@@ -85,7 +85,14 @@
         "securityRemoveTitle": "¿Quitar tu aplicación de autenticación?",
         "securityRemoveBodyLast": "Esto quita tu aplicación de autenticación y todos los códigos de respaldo. El inicio de sesión pedirá solo tu contraseña.",
         "securityRemoveBodyKeep": "Esto quita tu aplicación de autenticación. Tu otro segundo paso se mantiene, y tus códigos de respaldo también.",
-        "securityRemoveConfirm": "Quitar la aplicación de autenticación"
+        "securityRemoveConfirm": "Quitar la aplicación de autenticación",
+        "securityPendingLead": "Se necesita un segundo factor para continuar.",
+        "securityPendingFinish": "Vuelve a iniciar sesión para que esta sesión se compruebe con tu segundo factor.",
+        "securitySignInAgain": "Volver a iniciar sesión para terminar",
+        "securityPendingDone": "Esta sesión ya ha superado tu segundo factor.",
+        "securityContinue": "Continuar",
+        "securityBackToApp": "Volver a la aplicación",
+        "refusedSecurityLink": "Ir a tu página de seguridad"
     },
     "profile": {
         "title": "Tu perfil",

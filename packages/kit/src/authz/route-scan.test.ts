@@ -3398,6 +3398,49 @@ describe('what a page may name and still read nothing: the page allow-list (safe
     })
 })
 
+describe('a pending person authorizes nothing (safeinsights/sssb#421)', () => {
+    it('does not count authorize over what pendingSecondFactor answers: it is not the session', () => {
+        expectVerdicts(
+            verdicts(
+                post(
+                    '  const pending = await auth.pendingSecondFactor?.()\n  authorize(pending, "update", subject)\n' +
+                        '  return Response.json({})',
+                    SESSION,
+                ),
+            ),
+            { POST: 'open' },
+        )
+        // Nor through a ternary or `??` beside the session, `?.`-less, or read off the function.
+        for (const bound of [
+            '(await auth.getCurrentUser()) ?? (await auth.pendingSecondFactor?.())',
+            'await auth.pendingSecondFactor!()',
+            'await auth["pendingSecondFactor"]!()',
+            'await auth.pendingSecondFactor!.call(auth)',
+        ]) {
+            expectVerdicts(
+                verdicts(
+                    post(
+                        `  const who = ${bound}\n  authorize(who, "update", subject)\n  return Response.json({})`,
+                        SESSION,
+                    ),
+                ),
+                { POST: 'open' },
+            )
+        }
+        // The control: the same handler over the session's user counts.
+        expectVerdicts(
+            verdicts(
+                post(
+                    '  const user = await auth.requireUser()\n  authorize(user, "update", subject)\n' +
+                        '  return Response.json({})',
+                    SESSION,
+                ),
+            ),
+            { POST: 'authorized' },
+        )
+    })
+})
+
 describe('a member-level allowance: `auth` only as a session read (safeinsights/sssb#221, #259)', () => {
     const page = (body: string, prelude = '') =>
         pageDefault(`${SESSION}${prelude}export default async function P() {\n${body}\n  return null\n}\n`)
@@ -3405,7 +3448,8 @@ describe('a member-level allowance: `auth` only as a session read (safeinsights/
     it('passes each listed member, called', () => {
         expect(
             page(
-                'await auth.getCurrentUser(); await auth.requireUser(); auth.signInPath("/x"); await auth.refusal?.(); await auth.listMyOrgs()',
+                'await auth.getCurrentUser(); await auth.requireUser(); auth.signInPath("/x"); await auth.refusal?.(); ' +
+                    'await auth.pendingSecondFactor?.(); await auth.listMyOrgs()',
             ),
         ).toBe('reads nothing')
     })
@@ -3432,7 +3476,8 @@ describe('a member-level allowance: `auth` only as a session read (safeinsights/
     it('refuses a listed method that is not called, and a read-only member read is all `routing` may give', () => {
         expect(page('const get = auth.getCurrentUser; await get()')).toBe(
             'refusal: `auth.getCurrentUser` is used without being called, and a page may use `auth` only as ' +
-                '`auth.getCurrentUser()`, `auth.listMyOrgs()`, `auth.refusal()`, `auth.requireUser()`, `auth.signInPath()`, ' +
+                '`auth.getCurrentUser()`, `auth.listMyOrgs()`, `auth.pendingSecondFactor()`, `auth.refusal()`, ' +
+                '`auth.requireUser()`, `auth.signInPath()`, ' +
                 'since what else it reaches may be org-scoped',
         )
         const routing = "import { routing } from '@sssb/kit/i18n/routing'\n"
@@ -3824,7 +3869,7 @@ describe('round-1 review of the page scan (safeinsights/sssb#221)', () => {
                 '(next-intl/server), `use` (react), `hasLocale`, `useTranslations` (next-intl), `canInActiveOrg` (@sssb/kit/authz/authorize), `isDemoMode` ' +
                 '(@sssb/kit/adapters/index), `sameOriginPath` (@sssb/kit/core/same-origin-path), `getTenantTheme` ' +
                 '(@sssb/kit/theme), `mantineHtmlProps` (@mantine/core), `auth.getCurrentUser()`, `auth.listMyOrgs()`, ' +
-                '`auth.refusal()`, `auth.requireUser()`, `auth.signInPath()` (@sssb/kit/adapters/index; `auth` itself, or ' +
+                '`auth.pendingSecondFactor()`, `auth.refusal()`, `auth.requireUser()`, `auth.signInPath()` (@sssb/kit/adapters/index; `auth` itself, or ' +
                 'any other member of it, is not), `routing.locales` (@sssb/kit/i18n/routing; `routing` itself, or any other ' +
                 'member of it, is not), a component it only renders',
         )

@@ -20,6 +20,17 @@
             ]
         },
         {
+            "id": "second-factor-page",
+            "runner": "unit",
+            "title": "a person who still needs a second factor can reach the security page",
+            "tests": [
+                "the app's src/app is really walked",
+                "a page serves /[locale]/security, whatever its route groups",
+                "the security page reads auth.pendingSecondFactor",
+                "no layout or template above the security page turns away a person who is not a user"
+            ]
+        },
+        {
             "id": "i18n-partition",
             "runner": "unit",
             "title": "i18n namespace partition",

@@ -71,6 +71,11 @@ export const params = {
         // 'fixed' places each of them in your home org.
         tenancy: 'multi' as const,
         orgSource: 'provider' as const,
+        // Whether a session must have passed a second factor, enforced on the server; SssbApp sets AUTH_SECOND_FACTOR
+        // from it. cutover: auth-second-factor
+        // 'off', or 'all' (every signed-in session), or `{ some: { orgs?, roles?, people? } }`: a person is covered in
+        // every team of theirs once any scope matches any of their teams (`people: true` asks the app's own rule).
+        secondFactor: 'off' as const,
     },
     clerk: {
         // cutover: auth-dev (development instance), auth-prod (production instance)

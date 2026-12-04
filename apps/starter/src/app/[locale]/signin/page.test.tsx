@@ -22,8 +22,11 @@ beforeEach(() => {
     h.refusal.mockResolvedValue(null)
 })
 
-async function body() {
-    const page = await SignInPage({ params: Promise.resolve({ locale: 'en' }), searchParams: Promise.resolve({}) })
+async function body(returnTo?: string) {
+    const page = await SignInPage({
+        params: Promise.resolve({ locale: 'en' }),
+        searchParams: Promise.resolve(returnTo === undefined ? {} : { returnTo }),
+    })
     return (page as { props: { body: { type: unknown } } }).props.body.type
 }
 
@@ -31,6 +34,15 @@ describe('the sign-in page', () => {
     test('shows a person the auth port refuses why, and a way out, instead of the sign-in', async () => {
         h.refusal.mockResolvedValue({ reason: 'other-tenant' })
         expect(await body()).toBe(RefusedGlue)
+    })
+
+    test('sends a person short only of a required second factor to the security page, with where they were going', async () => {
+        h.refusal.mockResolvedValue({ reason: 'second-factor-required' })
+        await expect(body('/en/dashboard?from=mail#top')).rejects.toThrow('NEXT_REDIRECT')
+        expect(h.redirect).toHaveBeenLastCalledWith('/en/security?returnTo=%2Fen%2Fdashboard%3Ffrom%3Dmail%23top')
+        // A returnTo that would leave the origin is the dashboard instead.
+        await expect(body('//evil.example')).rejects.toThrow('NEXT_REDIRECT')
+        expect(h.redirect).toHaveBeenLastCalledWith('/en/security?returnTo=%2Fen%2Fdashboard')
     })
 
     test('shows the sign-in when nobody is refused', async () => {

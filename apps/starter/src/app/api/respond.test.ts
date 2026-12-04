@@ -1,7 +1,13 @@
 // @vitest-environment node
 // happy-dom (the default here) drops the forbidden `sec-*` request headers the guard reads.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DatabaseUnavailableError, LlmUnavailableError, PreconditionFailedError } from '@sssb/kit/ports/errors'
+import {
+    AuthRequiredError,
+    DatabaseUnavailableError,
+    LlmUnavailableError,
+    PreconditionFailedError,
+    SecondFactorRequiredError,
+} from '@sssb/kit/ports/errors'
 import { requireUuidParam, withPortErrors } from './respond'
 
 afterEach(() => void vi.restoreAllMocks())
@@ -56,6 +62,15 @@ describe('withPortErrors: the cross-site guard', () => {
 })
 
 describe('withPortErrors', () => {
+    it('tells a session short of a required second factor apart from a signed-out one, both 401', async () => {
+        const answered = async (error: Error) => {
+            const response = await withPortErrors(request('GET'), () => Promise.reject(error))
+            return [response.status, await response.json()]
+        }
+        expect(await answered(new SecondFactorRequiredError())).toEqual([401, { error: 'second-factor-required' }])
+        expect(await answered(new AuthRequiredError())).toEqual([401, { error: 'unauthorized' }])
+    })
+
     it('answers a database that is waking up with a 503 to ask again, logged, and no detail of it', async () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
         const response = await withPortErrors(request('GET'), () =>
