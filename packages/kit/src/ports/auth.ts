@@ -1,6 +1,7 @@
 import type { Locale } from '../core/locale'
 import type { Role } from '../core/roles'
-import type { SecondFactorState } from '../core/second-factor'
+import type { DbPort } from './db'
+import type { SecondFactorState, SessionSecondFactor } from '../core/second-factor'
 
 export interface AuthUser {
     id: string
@@ -23,6 +24,14 @@ export interface AuthUser {
      * (`@sssb/kit/ports/second-factor`).
      */
     secondFactor?: SecondFactorState
+    /**
+     * That THIS session passed a second factor, and how many minutes ago: from the identity provider's session (Clerk's
+     * `fva`), never from what the person has set up (`secondFactor`). Optional and fail-closed: absent means the
+     * session has not passed one, or the provider does not say. Read it with `passedSecondFactor(user, maxAgeMinutes?)`
+     * (`@sssb/kit/core/second-factor`). Where the deployment requires a second factor (`AUTH_SECOND_FACTOR`), a session
+     * without one never reaches the app as an `AuthUser` at all (`pendingSecondFactor`).
+     */
+    sessionSecondFactor?: SessionSecondFactor
     /** Role in the ACTIVE org (the Clerk org-membership role analog). */
     role: Role
     locale: Locale
@@ -125,7 +134,48 @@ export interface CreatedInvite extends Membership {
  * so it is taken to belong to another site.
  */
 export interface AuthRefusal {
-    reason: 'other-tenant'
+    reason: 'other-tenant' | 'second-factor-required'
+}
+
+/**
+ * Who a requirement for a second factor is asked about: the person, and where their session acts (`AuthUser`'s fields of
+ * the same names). The org and role are the ones the session acts in, so the answer may change with an org switch.
+ */
+export interface SecondFactorPerson {
+    userId: string
+    tenantSlug: string
+    orgSlug: string
+    role: Role
+}
+
+/**
+ * The app's own rule for which people need a second factor (`AUTH_SECOND_FACTOR=some` with
+ * `AUTH_SECOND_FACTOR_PEOPLE=app`): exported as `secondFactorRequiredFor` from the app's abilities seam
+ * (`src/app-config/abilities.ts`). Name people by `userId` (from the app's own data, read through `ctx.db`, or a list),
+ * never by email address: another product on a shared identity-provider instance may let anyone claim an address.
+ * Anything but `false` requires a second factor, so a rule that forgets to answer requires one rather than waives it.
+ * The abilities module is bundled for the browser too, so the rule imports types only and reads through `ctx.db`.
+ */
+export type SecondFactorRule = (
+    person: SecondFactorPerson,
+    ctx: { db: DbPort },
+) => boolean | undefined | Promise<boolean | undefined>
+
+/**
+ * A person the identity provider has signed in whose session has not passed the second factor the deployment requires
+ * of it (`AUTH_SECOND_FACTOR`, safeinsights/sssb#421): everything the security page needs to let them set one up or
+ * sign in again, and nothing that places them. No role, org or tenant, so it is not an `AuthUser` and cannot be
+ * authorized: holding one grants nothing.
+ */
+export interface PendingPerson {
+    id: string
+    name: string
+    email: string
+    locale: Locale
+    /** What they have set up (`AuthUser.secondFactor`): none, or a factor this session has not used. */
+    secondFactor?: SecondFactorState
+    /** The teams they may switch to and act in without one (`setActiveOrg`), by slug and name; none under `all`. */
+    otherOrgs: readonly { slug: string; name: string }[]
 }
 
 /**
@@ -190,6 +240,13 @@ export interface AuthPort {
      * page reads it to say why, and to offer an explicit sign-out (`@sssb/kit/components/auth/account-refused`).
      */
     refusal?(): Promise<AuthRefusal | null>
+    /**
+     * The signed-in person whose session lacks only the second factor the deployment requires (`PendingPerson`), or
+     * null: nobody signed in, a person who is a user (`getCurrentUser`), or one refused for another reason. For the
+     * surfaces that must reach such a person, and only them: the security page, and the simulated enrolment routes.
+     * Optional: only a port that requires a second factor has it.
+     */
+    pendingSecondFactor?(): Promise<PendingPerson | null>
 
     // ---- Personal-data requests (ADR-0016) ----
     // The call site is the framework's personal-data service, which erases or exports a person (safeinsights/sssb#101:

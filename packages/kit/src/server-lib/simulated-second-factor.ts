@@ -1,4 +1,5 @@
 import { auth } from '../adapters/index'
+import { AuthRequiredError } from '../ports/errors'
 import {
     confirmAuthenticator,
     proofCanStart,
@@ -22,7 +23,8 @@ import type { SecondFactorProof } from '../ports/second-factor'
  * - POST `second-factor/remove` and `second-factor/backup-codes`: without a proof, `{ status: 'confirm', needs: ['code'] }`
  *   (or a refusal when the change cannot start); with `{ proof: { code, kind? } }`, the change, once the code is taken.
  *
- * EACH ROUTE ACTS ON THE SIGNED-IN PERSON AND NOBODY ELSE: the person is `auth.requireUser()`'s (401 signed out), and
+ * EACH ROUTE ACTS ON THE SIGNED-IN PERSON AND NOBODY ELSE: the person is the session's (`requireSelf`: a user, or a
+ * person whose session lacks only a required second factor, who sets one up here; 401 signed out), and
  * nothing in the body or the query names an account; only `code`, `proof.code` and `proof.kind` are read. That is a
  * structural self-only guarantee, as the profile route's is, rather than `authorize(...)`: the `User` subject is
  * self-only (`../core/abilities.ts`), so asking whether the caller may update their own could only answer yes. The
@@ -89,21 +91,34 @@ function readProof(body: Record<string, unknown> | null): SecondFactorProof | un
     return kind === undefined ? { code: given } : { code: given, kind }
 }
 
+/**
+ * The signed-in person these routes act on: a user, or one whose session lacks only the second factor the deployment
+ * requires (`pendingSecondFactor`, safeinsights/sssb#421), who must be able to set one up here. Nobody else: 401.
+ * Either way it is the session's own person, and only their id and address are read.
+ */
+async function requireSelf(): Promise<{ id: string; email: string }> {
+    const user = await auth.getCurrentUser()
+    if (user) return user
+    const pending = await auth.pendingSecondFactor?.()
+    if (pending) return pending
+    throw new AuthRequiredError()
+}
+
 /** GET `second-factor/state`. */
 async function state(): Promise<Response> {
-    const user = await auth.requireUser()
+    const user = await requireSelf()
     return Response.json(secondFactorStateFor(user.id))
 }
 
 /** POST `second-factor/start`: the account in the URI is the person's own address. */
 async function start(): Promise<Response> {
-    const user = await auth.requireUser()
+    const user = await requireSelf()
     return fromStore(await startAuthenticator(user.id, user.email))
 }
 
 /** POST `second-factor/confirm` `{ code }`. */
 async function confirm(request: Request): Promise<Response> {
-    const user = await auth.requireUser()
+    const user = await requireSelf()
     const code = codeFor((await jsonObject(request))?.['code'])
     if (code === null) return invalidPayload()
     return fromStore(await confirmAuthenticator(user.id, code))
@@ -117,7 +132,7 @@ async function sensitive<T>(
     request: Request,
     act: (personId: string, proof: SecondFactorProof) => Promise<StoreOutcome<T>>,
 ): Promise<Response> {
-    const user = await auth.requireUser()
+    const user = await requireSelf()
     const proof = readProof(await jsonObject(request))
     if (proof === null) return invalidPayload()
     if (proof === undefined) {

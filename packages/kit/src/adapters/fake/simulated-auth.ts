@@ -3,6 +3,7 @@ import type { AuthPort } from '../../ports/auth'
 import { authSettings } from '../auth-tenancy'
 import { configuredAuth } from '../configured-auth'
 import { orgRowsOf } from '../org-rows'
+import { secondFactorRuleOver } from '../second-factor-rule'
 import { fakeAuth, fakeIdentitySource } from './auth'
 import { fakeDb } from './db'
 
@@ -23,7 +24,14 @@ let cached: AuthPort | undefined
  */
 export function simulatedAuth(): AuthPort {
     if (cached === undefined) {
-        cached = configuredAuth(fakeAuth, authSettings(), fakeIdentitySource, staffOrgSlug, orgRowsOf(fakeDb))
+        cached = configuredAuth(
+            fakeAuth,
+            authSettings(),
+            fakeIdentitySource,
+            staffOrgSlug,
+            orgRowsOf(fakeDb),
+            secondFactorRuleOver(fakeDb),
+        )
     }
     return cached
 }

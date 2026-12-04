@@ -2,8 +2,8 @@ import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { describe, expect, it, vi } from 'vitest'
 import { abilityActorFromUser } from '../authz/authorize'
 import { defineAbilitiesFor } from '../core/abilities'
-import type { AuthPort, AuthUser } from '../ports/auth'
-import { AuthRequiredError, ForbiddenError } from '../ports/errors'
+import type { AuthPort, AuthUser, SecondFactorPerson } from '../ports/auth'
+import { AuthRequiredError, ForbiddenError, SecondFactorRequiredError } from '../ports/errors'
 import type { AuthSettings } from './auth-tenancy'
 import { secondFactorState } from '../core/second-factor'
 import {
@@ -73,11 +73,12 @@ function orgRowsOver(table: OrgBinding[], orgName?: (tenantSlug: string, orgSlug
 }
 
 function setup(
-    settings: Pick<AuthSettings, 'tenancy' | 'orgSource'>,
+    settings: Pick<AuthSettings, 'tenancy' | 'orgSource'> & Partial<Pick<AuthSettings, 'secondFactor'>>,
     identity: ProviderIdentity | null = NOBODY_SPECIAL,
     accounts: Record<string, string | null | undefined> = {},
     orgName?: (tenantSlug: string, orgSlug: string) => Promise<string | null>,
     table: OrgBinding[] = BOUND_ROWS,
+    secondFactorRule?: (person: SecondFactorPerson) => Promise<boolean>,
 ) {
     const base = {
         getCurrentUser: vi.fn(async () =>
@@ -131,10 +132,11 @@ function setup(
     const rows = orgRowsOver(table, orgName)
     const auth = configuredAuth(
         base,
-        { ...settings, tenantMetadataKey: 'tenantSlug', accountErasure: 'keep' },
+        { secondFactor: { kind: 'off' }, ...settings, tenantMetadataKey: 'tenantSlug', accountErasure: 'keep' },
         source,
         STAFF_ORG,
         rows,
+        secondFactorRule,
     )
     return { auth, base, source, rows }
 }
@@ -563,5 +565,202 @@ describe('a fixed org source keeps the tenant guard', () => {
         const { auth } = setup(settings, { ...NOBODY_SPECIAL, tenantClaim: 'lakeside' }, { user_b: 'lakeside' })
         expect(await auth.getCurrentUser()).toBeNull()
         expect(await auth.getMember('depot', 'user_b')).toBeNull()
+    })
+})
+
+describe.each([
+    ['a multi tenancy', MULTI],
+    ['a single tenancy', SINGLE],
+] as const)(
+    'a required second factor under %s, over the provider organizations (safeinsights/sssb#421)',
+    (_, tenancy) => {
+        const HARBOR_PERSON = { ...NOBODY_SPECIAL, tenantClaim: 'harbor' }
+        const ALL = { tenancy, orgSource: PROVIDER, secondFactor: { kind: 'all' } } as const
+        const some = (scope: { orgs?: string[]; roles?: AuthUser['role'][]; people?: boolean }) =>
+            ({
+                tenancy,
+                orgSource: PROVIDER,
+                secondFactor: {
+                    kind: 'some',
+                    orgs: scope.orgs ?? [],
+                    roles: scope.roles ?? [],
+                    people: scope.people ?? false,
+                },
+            }) as const
+        const actingIn = (orgSlug: 'depot' | 'annex', role: AuthUser['role'], passed?: number) => ({
+            ...PROVIDER_USER,
+            tenantSlug: 'harbor',
+            orgSlug,
+            providerOrgId: `org_${orgSlug}`,
+            role,
+            ...(passed === undefined ? {} : { sessionSecondFactor: { ageMinutes: passed } }),
+        })
+
+        it('makes a session that has not passed one nobody to the app, and says so only where it must', async () => {
+            const { auth, base } = setup(ALL, HARBOR_PERSON)
+            expect(await auth.getCurrentUser()).toBeNull()
+            const refused = auth.requireUser()
+            await expect(refused).rejects.toBeInstanceOf(SecondFactorRequiredError)
+            // A mapper that knows only the signed-out error still answers 401.
+            await expect(auth.requireUser()).rejects.toBeInstanceOf(AuthRequiredError)
+            expect(await auth.refusal?.()).toEqual({ reason: 'second-factor-required' })
+            expect(await auth.listMyOrgs()).toEqual([])
+            await expect(auth.requireRole('member')).rejects.toBeInstanceOf(SecondFactorRequiredError)
+            await expect(auth.updateProfile({ name: 'X' })).rejects.toBeInstanceOf(SecondFactorRequiredError)
+            await expect(auth.createInvite(INVITE)).rejects.toBeInstanceOf(SecondFactorRequiredError)
+            await expect(auth.setActiveOrg('annex')).rejects.toBeInstanceOf(SecondFactorRequiredError)
+            expect(base.updateProfile).not.toHaveBeenCalled()
+            expect(base.createInvite).not.toHaveBeenCalled()
+            expect(base.setActiveOrg).not.toHaveBeenCalled()
+        })
+
+        it('hands the security page the pending person, with nothing that places them', async () => {
+            const { auth } = setup(ALL, HARBOR_PERSON)
+            const pending = await auth.pendingSecondFactor?.()
+            expect(pending).toEqual({
+                id: 'user_shared',
+                name: 'Someone From Elsewhere',
+                email: 'someone@example.test',
+                locale: 'en',
+                otherOrgs: [],
+            })
+            for (const placing of ['role', 'orgSlug', 'tenantSlug', 'restricted', 'providerOrgId']) {
+                expect(pending).not.toHaveProperty(placing)
+            }
+        })
+
+        it('admits a session that passed one, however long ago, and has no pending person or refusal for it', async () => {
+            const { auth, base } = setup(ALL, HARBOR_PERSON)
+            vi.mocked(base.getCurrentUser).mockResolvedValue(actingIn('depot', 'member', 0))
+            expect(await auth.getCurrentUser()).toMatchObject({
+                orgSlug: 'depot',
+                sessionSecondFactor: { ageMinutes: 0 },
+            })
+            vi.mocked(base.getCurrentUser).mockResolvedValue(actingIn('depot', 'member', 600))
+            expect(await auth.requireUser()).toMatchObject({ orgSlug: 'depot' })
+            expect(await auth.pendingSecondFactor?.()).toBeNull()
+            expect(await auth.refusal?.()).toBeNull()
+        })
+
+        it('never takes what the person has set up for what the session passed', async () => {
+            const { auth, base } = setup(ALL, HARBOR_PERSON)
+            const enrolled = secondFactorState({ authenticator: true, phone: false, backupCodes: true })
+            vi.mocked(base.getCurrentUser).mockResolvedValue({ ...actingIn('depot', 'member'), secondFactor: enrolled })
+            expect(await auth.getCurrentUser()).toBeNull()
+            expect(await auth.pendingSecondFactor?.()).toMatchObject({ secondFactor: enrolled })
+        })
+
+        it('leaves credentials, which have no session, to the provider membership and the binding', async () => {
+            const { auth } = setup(ALL, null, { user_a: undefined })
+            expect(await auth.getMember('depot', 'user_a')).toMatchObject({ role: 'member' })
+        })
+
+        it('under some orgs, follows the org the session acts in, and lets a pending person switch out of it', async () => {
+            const { auth, base } = setup(some({ orgs: ['depot'] }), HARBOR_PERSON)
+            vi.mocked(base.getCurrentUser).mockResolvedValue(actingIn('depot', 'member'))
+            expect(await auth.getCurrentUser()).toBeNull()
+            expect(await auth.pendingSecondFactor?.()).toMatchObject({ otherOrgs: [{ slug: 'annex', name: 'Annex' }] })
+            // The one thing it may do: switch to where none is required of it. Never into a scoped org.
+            await expect(auth.setActiveOrg('depot')).rejects.toBeInstanceOf(SecondFactorRequiredError)
+            await auth.setActiveOrg('annex')
+            expect(base.setActiveOrg).toHaveBeenCalledWith('annex')
+            // Acting in the unscoped org, the same session is a user; switching into the scoped one asks again.
+            vi.mocked(base.getCurrentUser).mockResolvedValue(actingIn('annex', 'admin'))
+            expect(await auth.getCurrentUser()).toMatchObject({ orgSlug: 'annex', role: 'admin' })
+            vi.mocked(base.getCurrentUser).mockResolvedValue(actingIn('depot', 'member'))
+            expect(await auth.getCurrentUser()).toBeNull()
+        })
+
+        it('under some roles, reads the role in the org the session acts in', async () => {
+            const { auth, base } = setup(some({ roles: ['admin'] }), HARBOR_PERSON)
+            vi.mocked(base.getCurrentUser).mockResolvedValue(actingIn('depot', 'member'))
+            expect(await auth.getCurrentUser()).toMatchObject({ orgSlug: 'depot' })
+            vi.mocked(base.getCurrentUser).mockResolvedValue(actingIn('annex', 'admin'))
+            expect(await auth.getCurrentUser()).toBeNull()
+            // The switcher's role for each org decides where a pending admin may go.
+            expect(await auth.pendingSecondFactor?.()).toMatchObject({ otherOrgs: [{ slug: 'depot', name: 'Depot' }] })
+        })
+
+        it('under some, requires one when any scope matches', async () => {
+            const { auth, base } = setup(some({ orgs: ['annex'], roles: ['member'] }), HARBOR_PERSON)
+            vi.mocked(base.getCurrentUser).mockResolvedValue(actingIn('depot', 'member'))
+            expect(await auth.getCurrentUser()).toBeNull()
+            vi.mocked(base.getCurrentUser).mockResolvedValue(actingIn('depot', 'staff'))
+            expect(await auth.getCurrentUser()).toMatchObject({ role: 'staff' })
+        })
+
+        it("under some people, asks the app's rule about the person where they act, and anything but false requires one", async () => {
+            const rule = vi.fn(async (person: SecondFactorPerson) => person.userId === 'user_shared')
+            const { auth, base } = setup(some({ people: true }), HARBOR_PERSON, {}, undefined, BOUND_ROWS, rule)
+            vi.mocked(base.getCurrentUser).mockResolvedValue(actingIn('depot', 'member'))
+            expect(await auth.getCurrentUser()).toBeNull()
+            expect(rule).toHaveBeenCalledWith({
+                userId: 'user_shared',
+                tenantSlug: 'harbor',
+                orgSlug: 'depot',
+                role: 'member',
+            })
+            rule.mockResolvedValue(false)
+            expect(await auth.getCurrentUser()).toMatchObject({ orgSlug: 'depot' })
+            rule.mockResolvedValue(undefined as unknown as boolean)
+            expect(await auth.getCurrentUser()).toBeNull()
+            rule.mockRejectedValue(new Error('database down'))
+            await expect(auth.getCurrentUser()).rejects.toThrow('database down')
+        })
+
+        it("refuses to start with the app's rule named and none exported", () => {
+            expect(() => setup(some({ people: true }))).toThrow(/exports no secondFactorRequiredFor/)
+        })
+
+        it('reads no session to invite when none is required, as a demo preset replays an invitation with none', async () => {
+            const { auth, base, source } = setup({ tenancy, orgSource: PROVIDER })
+            await auth.createInvite(INVITE)
+            expect(base.createInvite).toHaveBeenCalledWith(INVITE)
+            if (tenancy.kind === 'multi') {
+                expect(base.getCurrentUser).not.toHaveBeenCalled()
+                expect(source.current).not.toHaveBeenCalled()
+            }
+        })
+
+        it('asks nothing when none is required: off is the adapter as before', async () => {
+            const { auth, base } = setup({ tenancy, orgSource: PROVIDER }, HARBOR_PERSON)
+            vi.mocked(base.getCurrentUser).mockResolvedValue(actingIn('depot', 'member'))
+            expect(await auth.getCurrentUser()).toMatchObject({ orgSlug: 'depot' })
+            expect(await auth.pendingSecondFactor?.()).toBeNull()
+        })
+    },
+)
+
+describe('a required second factor under a fixed org source', () => {
+    const FIXED_ALL = { tenancy: SINGLE, orgSource: FIXED, secondFactor: { kind: 'all' } } as const
+
+    it('places nobody whose session has not passed one, and lets them switch nowhere', async () => {
+        const { auth } = setup(FIXED_ALL)
+        expect(await auth.getCurrentUser()).toBeNull()
+        await expect(auth.requireUser()).rejects.toBeInstanceOf(SecondFactorRequiredError)
+        await expect(auth.setActiveOrg('depot')).rejects.toBeInstanceOf(SecondFactorRequiredError)
+        expect(await auth.pendingSecondFactor?.()).toMatchObject({ id: 'user_shared', otherOrgs: [] })
+    })
+
+    it("carries the identity's session second factor into the home org", async () => {
+        const { auth } = setup(FIXED_ALL, { ...NOBODY_SPECIAL, sessionSecondFactor: { ageMinutes: 2 } })
+        expect(await auth.getCurrentUser()).toMatchObject({ orgSlug: 'depot', sessionSecondFactor: { ageMinutes: 2 } })
+    })
+
+    it("asks the app's rule about the home org and its role", async () => {
+        const rule = vi.fn(async () => true)
+        const settings = {
+            tenancy: SINGLE,
+            orgSource: FIXED,
+            secondFactor: { kind: 'some', orgs: [], roles: [], people: true },
+        } as const
+        const { auth } = setup(settings, NOBODY_SPECIAL, {}, undefined, BOUND_ROWS, rule)
+        expect(await auth.getCurrentUser()).toBeNull()
+        expect(rule).toHaveBeenCalledWith({
+            userId: 'user_shared',
+            tenantSlug: 'harbor',
+            orgSlug: 'depot',
+            role: 'none',
+        })
     })
 })

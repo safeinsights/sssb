@@ -7,7 +7,9 @@ import {
     generateBackupCodes,
     hasSecondFactor,
     normalizeBackupCode,
+    passedSecondFactor,
     secondFactorState,
+    sessionSecondFactorFrom,
 } from './second-factor'
 
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
@@ -208,5 +210,42 @@ describe('normalizeBackupCode and formatBackupCode', () => {
             expect(normalizeBackupCode(formatBackupCode(code))).toBe(code)
             expect(formatBackupCode(code)).toMatch(/^[a-z2-9]{5}-[a-z2-9]{5}$/)
         }
+    })
+})
+
+describe("the session's second factor", () => {
+    it("reads Clerk's factor-verification age: the second entry, whole minutes, zero or more", () => {
+        expect(sessionSecondFactorFrom([3, 0])).toEqual({ ageMinutes: 0 })
+        expect(sessionSecondFactorFrom([-1, 42])).toEqual({ ageMinutes: 42 })
+        for (const none of [
+            [0, -1],
+            [-1, -1],
+            null,
+            undefined,
+            [],
+            [0],
+            [0, 1.5],
+            [0, '2'],
+            [0, Number.NaN],
+            7,
+            '0,0',
+        ]) {
+            expect(sessionSecondFactorFrom(none), JSON.stringify(none)).toBeUndefined()
+        }
+    })
+
+    it('says a session passed one, within an age when given, and fails closed on anything else', () => {
+        expect(passedSecondFactor({ sessionSecondFactor: { ageMinutes: 0 } })).toBe(true)
+        expect(passedSecondFactor({ sessionSecondFactor: { ageMinutes: 10 } }, 10)).toBe(true)
+        expect(passedSecondFactor({ sessionSecondFactor: { ageMinutes: 11 } }, 10)).toBe(false)
+        expect(passedSecondFactor({})).toBe(false)
+        expect(passedSecondFactor(null)).toBe(false)
+        expect(passedSecondFactor({ sessionSecondFactor: { ageMinutes: -1 } })).toBe(false)
+        // What a person has set up is not what the session passed.
+        expect(
+            passedSecondFactor({
+                secondFactor: secondFactorState({ authenticator: true, phone: false, backupCodes: true }),
+            } as never),
+        ).toBe(false)
     })
 })

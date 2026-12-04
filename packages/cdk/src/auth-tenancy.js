@@ -21,6 +21,12 @@
  *   (unless it also belongs to an org outside the tenant's), for an app that owns its provider instance. Never
  *   `'delete'` on an instance shared with another product: the person would lose their account there too.
  *
+ * And whether a session must have passed a second factor (safeinsights/sssb#421):
+ * - `secondFactor`: `'off'` (the default), `'all'`, or `{ some: { orgs?, roles?, people? } }`, which requires it when
+ *   any scope matches the org the session is acting in: `orgs`, org slugs; `roles`, the person's role in that org;
+ *   `people: true`, the people the app's own rule names (`secondFactorRequiredFor` on its abilities seam). At least
+ *   one scope; under `orgSource: 'fixed'` only `people`, since everyone there shares one org and one role.
+ *
  * Validated here, at synth, so a deployment never ships a setting the framework would refuse at boot: an unknown key or
  * choice, a slug that is not one, a choice without its slug, a slug or role its choice does not use, or a default role
  * outside the safe set. One check is the framework's alone, at boot: a fixed home org that is the app's staff org with
@@ -30,8 +36,21 @@ export const AUTH_TENANCY_CHOICES = ['multi', 'single']
 export const AUTH_ORG_SOURCE_CHOICES = ['provider', 'fixed']
 export const FIXED_ORG_ROLES = ['none', 'restricted']
 export const AUTH_ACCOUNT_ERASURE_CHOICES = ['keep', 'delete']
+export const AUTH_SECOND_FACTOR_CHOICES = ['off', 'all', 'some']
+/** The framework's roles (@sssb/kit's `core/roles.ts` `ROLES`; this package's test checks they agree). */
+export const ROLES = ['admin', 'staff', 'member', 'guest', 'restricted', 'none']
 
-const KEYS = ['tenancy', 'tenantSlug', 'tenantMetadataKey', 'orgSource', 'homeOrgSlug', 'defaultRole', 'accountErasure']
+const KEYS = [
+    'tenancy',
+    'tenantSlug',
+    'tenantMetadataKey',
+    'orgSource',
+    'homeOrgSlug',
+    'defaultRole',
+    'accountErasure',
+    'secondFactor',
+]
+const SOME_KEYS = ['orgs', 'roles', 'people']
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const METADATA_KEY = /^(?!(?:__proto__|constructor|prototype)$)[A-Za-z_][A-Za-z0-9_]*$/
 
@@ -77,6 +96,82 @@ function slugOf(given, name, needer) {
         throw new Error(`SssbApp: ${needer} needs params.auth.${name}, a slug (got ${JSON.stringify(value)})`)
     }
     return value
+}
+
+/**
+ * The settings `params.auth.secondFactor` sets, or a thrown error naming what is wrong.
+ * @param {unknown} given
+ * @param {string} orgSource
+ * @returns {Record<string, string>}
+ */
+function secondFactorEnvironment(given, orgSource) {
+    if (given === undefined) return {}
+    if (typeof given === 'string') {
+        if (given !== 'off' && given !== 'all') {
+            throw new Error(
+                `SssbApp: params.auth.secondFactor must be 'off', 'all' or { some: { ... } } (got ${JSON.stringify(given)})`,
+            )
+        }
+        return { AUTH_SECOND_FACTOR: given }
+    }
+    const some =
+        typeof given === 'object' && given !== null && !Array.isArray(given) && Object.keys(given).join() === 'some'
+            ? /** @type {Record<string, unknown>} */ (given)['some']
+            : undefined
+    if (typeof some !== 'object' || some === null || Array.isArray(some)) {
+        throw new Error(
+            `SssbApp: params.auth.secondFactor must be 'off', 'all' or { some: { ... } } (got ${JSON.stringify(given)})`,
+        )
+    }
+    const scope = /** @type {Record<string, unknown>} */ (some)
+    const unknown = Object.keys(scope).filter((key) => !SOME_KEYS.includes(key))
+    if (unknown.length > 0) {
+        throw new Error(
+            `SssbApp: params.auth.secondFactor.some has no ${unknown.join(', ')} (it takes ${SOME_KEYS.join(', ')})`,
+        )
+    }
+    /** @type {Record<string, string>} */
+    const env = { AUTH_SECOND_FACTOR: 'some' }
+    /**
+     * @param {string} name
+     * @param {(value: unknown) => boolean} valid
+     * @param {string} what
+     */
+    const listOf = (name, valid, what) => {
+        const value = scope[name]
+        if (value === undefined) return []
+        if (!Array.isArray(value) || value.length === 0 || !value.every(valid)) {
+            throw new Error(
+                `SssbApp: params.auth.secondFactor.some.${name} must be a list of ${what} (got ${JSON.stringify(value)})`,
+            )
+        }
+        return /** @type {string[]} */ (value)
+    }
+    const orgs = listOf('orgs', (org) => typeof org === 'string' && SLUG.test(org), 'org slugs')
+    const roles = listOf(
+        'roles',
+        (role) => typeof role === 'string' && ROLES.includes(role),
+        `roles (${ROLES.join(', ')})`,
+    )
+    const people = scope['people']
+    if (people !== undefined && people !== true) {
+        throw new Error(
+            `SssbApp: params.auth.secondFactor.some.people must be true, the app's own rule (got ${JSON.stringify(people)})`,
+        )
+    }
+    if (orgs.length === 0 && roles.length === 0 && people !== true) {
+        throw new Error('SssbApp: params.auth.secondFactor.some needs a scope: orgs, roles or people')
+    }
+    if (orgSource === 'fixed' && (orgs.length > 0 || roles.length > 0)) {
+        throw new Error(
+            "SssbApp: params.auth.secondFactor.some.orgs and .roles mean nothing under orgSource 'fixed', where everyone " +
+                "has one org and one role: use 'all', or the app's rule (people: true)",
+        )
+    }
+    if (orgs.length > 0) env['AUTH_SECOND_FACTOR_ORGS'] = orgs.join(',')
+    if (roles.length > 0) env['AUTH_SECOND_FACTOR_ROLES'] = roles.join(',')
+    if (people === true) env['AUTH_SECOND_FACTOR_PEOPLE'] = 'app'
+    return env
 }
 
 /**
@@ -139,5 +234,5 @@ export function authEnvironment(auth) {
             env['AUTH_DEFAULT_ROLE'] = role
         }
     }
-    return env
+    return { ...env, ...secondFactorEnvironment(given['secondFactor'], orgSource) }
 }

@@ -34,6 +34,8 @@ const h = vi.hoisted(() => ({
     // How many times the adapter asked Clerk for an org by slug, the id Clerk gives a slug when set (else `org_<slug>`),
     // the org ids whose lists were asked for, and org ids Clerk answers 404 for.
     orgLookups: 0,
+    // The session token's factor-verification age, `[firstFactorAge, secondFactorAge]` in minutes (Clerk's `fva`).
+    fva: null as unknown,
     orgIds: {} as Record<string, string>,
     listedOrgIds: [] as string[],
     deletedOrgIds: new Set<string>(),
@@ -64,7 +66,7 @@ vi.mock('@clerk/nextjs/server', () => {
     return {
         auth: async () => {
             h.authCalls += 1
-            return { userId: 'user_inviter', sessionId: 'sess_1' }
+            return { userId: 'user_inviter', sessionId: 'sess_1', factorVerificationAge: h.fva }
         },
         currentUser: async () => {
             h.calls.push('currentUser')
@@ -156,6 +158,7 @@ beforeEach(() => {
     h.failNextUserRead = false
     h.missingOrgs = new Set()
     h.orgLookupError = null
+    h.fva = null
     h.orgIds = {}
     h.listedOrgIds = []
     h.deletedOrgIds = new Set()
@@ -403,6 +406,25 @@ describe("the Clerk adapter, the provider organization's own id (safeinsights/ss
         h.user = { fullName: 'Pat', primaryEmailAddress: null, publicMetadata: {}, unsafeMetadata: {} }
         const { realAuth } = await import('./auth')
         expect(await realAuth.getCurrentUser()).not.toHaveProperty('providerOrgId')
+    })
+})
+
+describe('the Clerk adapter, whether the session passed a second factor (safeinsights/sssb#421)', () => {
+    it("reads it from the session token's fva, never from what the account has set up", async () => {
+        h.myMemberships = [myMembership(1, 'member')]
+        // An account with an authenticator app set up, whose session has not used it.
+        h.user = { ...PAT, totpEnabled: true, backupCodeEnabled: true }
+        const { clerkIdentitySource, realAuth } = await import('./auth')
+        for (const none of [null, [0, -1], [-1, -1], [0, 'x'], [0]]) {
+            h.fva = none
+            const user = await realAuth.getCurrentUser()
+            expect(user?.secondFactor?.factors, JSON.stringify(none)).toEqual(['authenticator'])
+            expect(user, JSON.stringify(none)).not.toHaveProperty('sessionSecondFactor')
+            expect(await clerkIdentitySource.current()).not.toHaveProperty('sessionSecondFactor')
+        }
+        h.fva = [12, 3]
+        expect(await realAuth.getCurrentUser()).toMatchObject({ sessionSecondFactor: { ageMinutes: 3 } })
+        expect(await clerkIdentitySource.current()).toMatchObject({ sessionSecondFactor: { ageMinutes: 3 } })
     })
 })
 
