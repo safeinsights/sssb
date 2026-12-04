@@ -52,6 +52,16 @@ describe('a step-up before a sensitive action (safeinsights/sssb#421)', () => {
         expect(refusal({ ...PERSON, sessionSecondFactor: { ageMinutes: 0 } }, 10)).toMatchObject({ enrol: true })
     })
 
+    it('passes a phone-only person on a fresh check, and sends them to set up an app when it is stale', () => {
+        const phone = secondFactorState({ authenticator: false, phone: true, backupCodes: false })
+        expect(refusal({ ...PERSON, secondFactor: phone, sessionSecondFactor: { ageMinutes: 0 } }, 10)).toBeNull()
+        // A step-up can ask only for an authenticator code or a backup code.
+        expect(refusal({ ...PERSON, secondFactor: phone, sessionSecondFactor: { ageMinutes: 20 } }, 10)).toMatchObject({
+            enrol: true,
+        })
+        expect(refusal(passed(20), 10)).toMatchObject({ enrol: false })
+    })
+
     it('tells a person with nothing set up to set one up first', () => {
         expect(refusal(PERSON, 10)).toMatchObject({ maxAgeMinutes: 10, enrol: true })
     })

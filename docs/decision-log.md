@@ -11445,13 +11445,37 @@ session: minting a token, approving a command-line sign-in, granting a role.
 
     Rejected: retrying until the server accepts, which loops on a server-side refusal the dialog cannot fix.
 
-- **A copy of a person's data, and an erasure, ask for one in the last ten minutes wherever the requirement covers the
-  caller** (`auth.secondFactorCoversPerson()`), the person's own and an operator's alike (`PERSONAL_DATA_STEP_UP_MINUTES`,
-  `packages/kit/src/server-lib/personal-data-routes.ts`). A copy holds everything about a person in every team of
-  theirs, and an erasure cannot be undone. Where nothing is required, nothing changes.
-    - Rejected: the download, which is a navigation (`window.location.assign`) where no dialog can ask for a code. The
-      copy exists only because someone asked for it behind a fresh second factor, and only its subject may download it.
-    - Rejected: a person's cancel of their own erasure, which only keeps their data.
+- **Personal data steps up for ten minutes wherever the requirement covers the caller** (`auth.secondFactorCoversPerson()`,
+  `PERSONAL_DATA_STEP_UP_MINUTES` and the exported `stepUpForPersonalData` in
+  `packages/kit/src/server-lib/personal-data-routes.ts`):
+    - asking for a copy, the person's own or an operator's for someone;
+    - downloading one;
+    - asking for an erasure, approving it, and resuming it.
+
+    A copy holds everything about a person in every team of theirs, and an erasure cannot be undone. Where nothing is
+    required, nothing changes.
+    - The download steps up too, after the first review round. A copy an operator asked for, or one the person asked for
+      days ago, is no proof that the session now downloading just passed a second factor. A navigation shows no dialog, so
+      an app's download route answers a browser's `fetch` check (`?check`) with `stepUpForPersonalData` alone, through
+      `useSecondFactorStepUp`, and the browser navigates once that passes. Rejected: leaving the download out because "the
+      copy exists only because someone asked behind a fresh factor", which is false for an operator's copy and for any copy
+      a stolen session finds waiting.
+    - Rejected: a person's cancel of their erasure, which only keeps their data.
+
+- **Who can prove a step-up.** A fresh check passes anyone whose session passed a second factor, of a person who has one
+  set up. A stale one sends a person whose only factor is a phone to set up an authenticator app (`enrol`), since
+  `verify()` asks only for an app's code or a backup code. Phone codes stay in safeinsights/sssb#102.
+- **The bound counts whole minutes as the provider does.** Clerk's `fva` is whole minutes, so `maxAgeMinutes: 10` admits
+  a check made up to just under 11 minutes ago, and 0 one made this minute.
+- **The dialog is one at a time.**
+    - A code still being checked when its dialog closes settles nothing in a later dialog.
+    - A check that never starts fails after 30 seconds rather than holding every later call's step-up.
+    - An unmount ends the held call with its 403.
+    - A second call answered with a step-up while a dialog is open gets its 403 back.
+- **Twins.** The demo twin forgets `passedAt` when the factor is removed; slice 3's world forgets it at sign-out
+  (`endSession`). The fake's step-up rewrites the session cookie as `setActiveOrg` does (a new seven-day expiry), and a
+  verify answered after a sign-out in the same browser can sign the person back in. That is simulated only, and needs
+  their code.
 - **Unverified against Clerk** (to go into the cutover row `auth-second-factor` in slice 3):
     - whether a `second_factor` session verification sets `fva[1]` to 0;
     - whether `getToken({ skipCache: true })` carries it to the next request.

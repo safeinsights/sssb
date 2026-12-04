@@ -169,6 +169,68 @@ describe('the step-up dialog', () => {
         expect(await answered).toBe(first)
     })
 
+    it('a code still being checked when its dialog was cancelled settles nothing in a later dialog', async () => {
+        let answer: (outcome: SecondFactorOutcome<void>) => void = () => {}
+        const slow = {
+            verify: vi.fn(async (): Promise<SecondFactorChallenge<void>> => ({
+                status: 'confirm',
+                needs: ['code'],
+                confirm: () => new Promise<SecondFactorOutcome<void>>((resolve) => (answer = resolve)),
+                cancel: () => {},
+            })),
+        }
+        const { run } = await render(slow)
+        const first = stepUp()
+        const firstRun = run(async () => first)
+        await flush()
+        await typeCode('123456')
+        // The step's own cancel waits while the code is checked; the dialog's close does not.
+        const closeX = document.body.querySelector(
+            `button[aria-label="${enFramework.auth.stepUpClose}"]`,
+        ) as HTMLElement
+        await act(async () => closeX.click())
+        expect(await firstRun).toBe(first)
+        const second = vi.fn<() => Promise<Response>>().mockResolvedValue(stepUp())
+        void run(second)
+        await flush()
+        // The first dialog's code is taken now, after it closed: the second dialog stays open, and nothing is retried.
+        await act(async () => answer({ status: 'done', value: undefined }))
+        await flush()
+        expect(second).toHaveBeenCalledTimes(1)
+        expect(byId('confirm-identity')).not.toBeNull()
+        expect(byId('confirm-identity-error')).toBeNull()
+    })
+
+    it('ends with the refusal when the component goes away with the dialog open', async () => {
+        const { run } = await render(verifier())
+        const first = stepUp()
+        const answered = run(async () => first)
+        await flush()
+        for (const unmount of unmounts.splice(0)) act(unmount)
+        expect(await answered).toBe(first)
+    })
+
+    it('says it could not check when the check never starts, and frees the next call', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout'] })
+        try {
+            const never = { verify: () => new Promise<SecondFactorChallenge<void>>(() => {}) }
+            const { run } = await render(never)
+            const first = stepUp()
+            const answered = run(async () => first)
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(30_000)
+            })
+            expect(byId('second-factor-step-up-failed')).not.toBeNull()
+            const close = [...document.body.querySelectorAll('button')].find(
+                (button) => button.textContent === enFramework.auth.stepUpClose,
+            )!
+            await act(async () => close.click())
+            expect(await answered).toBe(first)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it('has no axe violations open, in both languages', async () => {
         for (const locale of ['en', 'es'] as const) {
             const { run } = await render(verifier(), locale)

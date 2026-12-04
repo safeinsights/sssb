@@ -252,6 +252,18 @@ describe("the session's second factor", () => {
         expect(s.store.passedAt('ana')).toBeNull()
     })
 
+    it('removing the factor forgets what the session passed with it', async () => {
+        const s = setup()
+        const { secret } = await enrol(s)
+        nextStep(s)
+        s.store.verifySignIn('ana', 'authenticator', totpCode(secret, s.clock.now))
+        expect(s.store.passedAt('ana')).not.toBeNull()
+        nextStep(s)
+        const removal = asConfirm(await s.client.removeAuthenticator())
+        await removal.confirm({ code: totpCode(secret, s.clock.now) })
+        expect(s.store.passedAt('ana')).toBeNull()
+    })
+
     it('a person with nothing set up is refused a step-up, and passes nothing', async () => {
         const s = setup()
         expect(await s.client.verify()).toEqual({ status: 'refused', reason: 'failed' })

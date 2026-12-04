@@ -233,8 +233,10 @@ export function createDemoSecondFactors(
     function remove(personId: string, proof: SecondFactorProof): Outcome<void> {
         const checked = checkProof(personId, proof, false)
         if (!checked.ok) return { status: 'refused', reason: checked.reason }
-        // Everything goes: the secret, any pending one, the replay floor and every backup code.
+        // Everything goes: the secret, any pending one, the replay floor and every backup code, and what the session
+        // passed with it, so a later step-up starts again from a code.
         entries.delete(personId)
+        passed.delete(personId)
         changed()
         return { status: 'done', value: undefined }
     }

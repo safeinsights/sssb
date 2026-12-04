@@ -2,9 +2,12 @@
 
 import { Anchor, Button, Modal, Stack, Text } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { SecondFactorChallenge, SecondFactorClient, SecondFactorProof } from '../../ports/second-factor'
 import { ConfirmIdentityStep, type ConfirmIdentityError } from './confirm-identity-step'
+
+/** How long a check may take to start before the dialog says it could not be checked. */
+const VERIFY_TIMEOUT_MS = 30_000
 
 /**
  * A step-up before a sensitive action, on SSSB's own screen (safeinsights/sssb#421). A route that needs a recent second
@@ -38,6 +41,16 @@ export function useSecondFactorStepUp(
     /** How the dialog open now ends: `true` once a code was taken (retry), `false` when it is closed without one. */
     const settle = useRef<((taken: boolean) => void) | null>(null)
 
+    // Unmounted with a dialog open: the call it holds ends with its refusal, never hangs.
+    useEffect(
+        () => () => {
+            const done = settle.current
+            settle.current = null
+            done?.(false)
+        },
+        [],
+    )
+
     const close = useCallback((taken: boolean) => {
         const done = settle.current
         settle.current = null
@@ -60,10 +73,18 @@ export function useSecondFactorStepUp(
             } else {
                 let challenge: SecondFactorChallenge<void>
                 try {
-                    challenge = await client.verify()
+                    // A check that never starts (a provider that does not answer) is a failure, not a dialog that
+                    // never opens, which would hold every later call's step-up.
+                    challenge = await Promise.race([
+                        client.verify(),
+                        new Promise<SecondFactorChallenge<void>>((resolve) =>
+                            setTimeout(() => resolve({ status: 'refused', reason: 'failed' }), VERIFY_TIMEOUT_MS),
+                        ),
+                    ])
                 } catch {
                     challenge = { status: 'refused', reason: 'failed' }
                 }
+                if (settle.current === null) return response
                 setView(challenge.status === 'confirm' ? { kind: 'confirm', challenge } : { kind: 'failed' })
             }
             return (await ended) ? call() : response
@@ -74,10 +95,15 @@ export function useSecondFactorStepUp(
     const submit = useCallback(
         async (proof: SecondFactorProof) => {
             if (view?.kind !== 'confirm') return
+            // The dialog this code was typed into: an answer that arrives after it closed (cancelled while the code was
+            // checked) touches nothing, never a dialog a later call opened.
+            const mine = settle.current
+            const current = () => mine !== null && settle.current === mine
             setBusy(true)
             setError(null)
             try {
                 const outcome = await view.challenge.confirm(proof)
+                if (!current()) return
                 if (outcome.status === 'done') return close(true)
                 if (outcome.status === 'confirm') {
                     setView({ kind: 'confirm', challenge: outcome })
@@ -85,9 +111,9 @@ export function useSecondFactorStepUp(
                 }
                 setError(outcome.reason)
             } catch {
-                setError('failed')
+                if (current()) setError('failed')
             } finally {
-                setBusy(false)
+                if (current()) setBusy(false)
             }
         },
         [view, close],

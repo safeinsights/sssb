@@ -12,6 +12,10 @@ const covers = vi.hoisted(() => ({ value: false as boolean | undefined }))
 const service = vi.hoisted(() => ({
     requestExport: vi.fn(async () => ({ request: { id: 'req-1', state: 'requested' } })),
     requestErasure: vi.fn(async () => ({ request: { id: 'req-2', state: 'held' } })),
+    downloadExport: vi.fn(async () => ({ url: 'https://storage.example.test/copy' })),
+    approveRequest: vi.fn(async () => ({ id: 'req-2', state: 'held' })),
+    resumeRequest: vi.fn(async () => ({ id: 'req-2', state: 'held' })),
+    cancelRequest: vi.fn(async () => ({ id: 'req-2', state: 'cancelled' })),
 }))
 vi.mock('../adapters/index', () => ({
     auth: {
@@ -28,6 +32,10 @@ vi.mock('./personal-data', async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     requestExport: service.requestExport,
     requestErasure: service.requestErasure,
+    downloadExport: service.downloadExport,
+    approveRequest: service.approveRequest,
+    resumeRequest: service.resumeRequest,
+    cancelRequest: service.cancelRequest,
 }))
 
 const ENROLLED = secondFactorState({ authenticator: true, phone: false, backupCodes: true })
@@ -48,8 +56,7 @@ const passed = (ageMinutes: number): AuthUser => ({ ...PERSON, sessionSecondFact
 
 beforeEach(() => {
     covers.value = false
-    service.requestExport.mockClear()
-    service.requestErasure.mockClear()
+    for (const call of Object.values(service)) call.mockClear()
 })
 
 describe('a copy or an erasure where the deployment requires a second factor of the caller', () => {
@@ -70,6 +77,16 @@ describe('a copy or an erasure where the deployment requires a second factor of 
         }
     })
 
+    it('sends a caller with nothing set up to set one up', async () => {
+        const { askForCopy } = await import('./personal-data-routes')
+        covers.value = true
+        const nothingSetUp: AuthUser = { ...PERSON }
+        delete nothingSetUp.secondFactor
+        await expect(askForCopy(nothingSetUp, SCOPE, { by: 'self', subjectUserId: 'user_1' })).rejects.toMatchObject({
+            enrol: true,
+        })
+    })
+
     it('asks for nothing where it requires none, or the port cannot say', async () => {
         const { askForCopy, askForErasure } = await import('./personal-data-routes')
         for (const value of [false, undefined]) {
@@ -78,5 +95,28 @@ describe('a copy or an erasure where the deployment requires a second factor of 
             expect((await askForErasure(PERSON, SCOPE, { by: 'self', subjectUserId: 'user_1' })).status).toBe(200)
         }
         expect(service.requestExport).toHaveBeenCalledTimes(2)
+    })
+
+    it('asks for one to download a copy, whoever asked for it, and to approve or resume an erasure', async () => {
+        const { moveErasure, redirectToCopy, stepUpForPersonalData } = await import('./personal-data-routes')
+        covers.value = true
+        await expect(redirectToCopy(passed(11), { tenantId: 't' }, 'req-1')).rejects.toBeInstanceOf(
+            SecondFactorStepUpError,
+        )
+        expect(service.downloadExport).not.toHaveBeenCalled()
+        expect((await redirectToCopy(passed(0), { tenantId: 't' }, 'req-1')).status).toBe(303)
+        // An app's download route answers the browser's check with this alone, before it navigates.
+        await expect(stepUpForPersonalData(PERSON)).rejects.toBeInstanceOf(SecondFactorStepUpError)
+        await expect(stepUpForPersonalData(passed(0))).resolves.toBeUndefined()
+        for (const move of ['approve', 'resume'] as const) {
+            await expect(moveErasure(move, PERSON, { tenantId: 't' }, 'req-2')).rejects.toBeInstanceOf(
+                SecondFactorStepUpError,
+            )
+        }
+        expect(service.approveRequest).not.toHaveBeenCalled()
+        expect(service.resumeRequest).not.toHaveBeenCalled()
+        // A cancel only keeps the data: it asks for nothing.
+        expect((await moveErasure('cancel', PERSON, { tenantId: 't' }, 'req-2')).status).toBe(200)
+        expect((await moveErasure('approve', passed(0), { tenantId: 't' }, 'req-2')).status).toBe(200)
     })
 })

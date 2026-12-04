@@ -298,6 +298,18 @@ describe('a step-up (verify)', () => {
         expect((await call('second-factor/verify', { proof: { code } })).status).toBe(422)
     })
 
+    test("the session's mark is written only for the session's own person", async () => {
+        const { markSessionSecondFactorPassed } = await import('../adapters/fake/auth')
+        await signInAs('fixture-lead')
+        expect(await markSessionSecondFactorPassed('fixture-hand')).toBe(false)
+        expect(await sessionSecondFactor()).toBeUndefined()
+        cookieStore.clear()
+        expect(await markSessionSecondFactorPassed('fixture-lead')).toBe(false)
+        await signInAs('fixture-lead')
+        expect(await markSessionSecondFactorPassed('fixture-lead')).toBe(true)
+        expect(await sessionSecondFactor()).toEqual({ ageMinutes: 0 })
+    })
+
     test('a person with nothing set up is refused at once, and their session passes nothing', async () => {
         await signInAs('fixture-lead')
         const refused = await call('second-factor/verify', {})
