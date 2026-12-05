@@ -11837,3 +11837,51 @@ otherwise add a link.
 - **The guide asks for a `'use client'` component.** The page scan refuses a server component of the app's own on the
   sign-in page, which authorizes nothing: seen in the starter, where the conformance suite passed with the client
   component in all four branches and failed `sssb:authz-mutations` with the directive removed.
+
+## The app-asks release review's fixes (2026-12-05, `fix/app-asks-release-review`)
+
+The whole-branch review of `int-app-asks` found no HIGH, five MEDIUM and fourteen LOW findings. This records what was
+done with each, and corrects one sentence of "A layered display time zone" above.
+
+- **M1. `''` clears a person's zone in both auth adapters.** `ProfileScreen`'s "none of my own" is `''`, which the
+  adapters refused, so an app that sent the screen's values to `auth.updateProfile`, as the guide and the changeset
+  said, answered 403 to every profile save by a person with no zone. Now `''` clears, as `null` does, and the text
+  says to send the values as they are. Rejected: changing only the text to have every app map `''` to `null` in its
+  route, which leaves a trap each adopter must find.
+- **M2.** `SECURITY.md` and the coverage check's reason name the team's zone among the columns and the grants.
+- **M3.** The adopter reference has a section on the display time zone, which says `pnpm dev` reads
+  `DISPLAY_TIME_ZONE` alone.
+- **M4. The seam and operator changesets file `minor`, with Action `optional`.** Each now says what breaks the
+  adopters it breaks: an app's own `params.ui` keys (refused at synth) and an app's own top-level `timeZone` catalog
+  namespace (refused by `i18n-partition`). Action stays `optional`, since an adopter with neither does nothing; the
+  release is `minor` whatever they say. Rejected: Action `required`, which would tell every adopter to act.
+- **M5. Tests of the server's resolution.** `server-lib/display-time-zone.test.tsx` holds the layer order, the `browser`
+  flag, a signed-out request, a session that cannot be read, the request config's `timeZone` (present only when a layer
+  is set) and what `DisplayTimeZone` hands the provider; three mutations each turned it red (no org layer, no `browser`
+  flag, no zone in the request config). An e2e (`apps/showcase/tests/e2e/display-time-zone.spec.ts`) sets a team's zone
+  through `OrgTimeZoneCard` and sees `GMT+9` on a job's timeline, clearing the zone in an `afterEach` hook. It fits the
+  chromium project's budget (a test gets 20 s; it signs in, opens the org page, waits for its reload, opens the
+  dashboard and runs one job, as `jobs-export.spec.ts` runs one). It runs on CI, since these sessions start no dev
+  server.
+- **L2. A failed read of the org's row is logged and passed over** (`console.warn`, then the layers below the team's).
+  A first fix let it fail the request; this PR's review found that a server updated before migration 0027 has run
+  would then fail every signed-in page and drop every notification whose copy goes through the request config, for a
+  display setting. Rejected: failing the request; catching only Postgres's undefined-column error, which leaves a
+  database that cannot be reached to fail the same pages.
+- **L13, corrected.** "Under a fixed org source no one may update the `Org`" (in "A layered display time zone" above,
+  the guide and `setOrgTimeZone`'s comment) is too strong: the ordinary rule admits no one, but a manage-all operator
+  passes it (`manageAll` allows before the per-subject rules, `core/abilities.ts`). The guide, the changeset and the
+  comment now say "the ordinary rule admits no one".
+- **Fixed in place:** L1 (the changesets' gaps: where `tenantId` and `orgId` come from, what the layout wraps, the
+  `tenants` import in the theme scaffold), L7 and L8 (a clause in the guide on what a browser-zone person's inner
+  provider drops, and a line in its Personal data section on the zone kept on the account), L10 (the two exports in
+  order), L14 (the fixture labels `docket.flagged`).
+- **Left, with reasons.** L4, the showcase's demo budget at 2.0% headroom: raised deliberately at the change that
+  needs it, with its own record, not ahead of one. L5, a cleared team zone reads as "changed the team's time zone",
+  as the audit slice's own test pins: saying "cleared" needs new copy in both catalogs for a cosmetic difference.
+  L11, the static demo's single layer: recorded in "A layered display time zone". Issues filed for L3
+  (safeinsights/sssb#464), L6 (safeinsights/sssb#465) and L9 (safeinsights/sssb#466); safeinsights/sssb#450 is closed
+  as done (L12). The review's first issue, tests of the resolver and an e2e, is not filed: M5 lands them.
+- **An empty changeset** (`.changeset/app-asks-release-review.md`): what this PR changes for an adopter is described in
+  the pending time zone entries it corrects, which no release has carried yet, and the `changeset-required` gate counts
+  only an added file.

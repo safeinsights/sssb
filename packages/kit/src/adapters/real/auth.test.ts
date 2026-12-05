@@ -490,6 +490,9 @@ describe('the Clerk adapter, updating a profile', () => {
         // Absent leaves it as it is; null clears it.
         expect(await realAuth.updateProfile({ name: 'Pat Q' })).toMatchObject({ timeZone: 'browser' })
         expect(await realAuth.updateProfile({ timeZone: null })).not.toHaveProperty('timeZone')
+        // '' is the profile screen's "none of my own": it clears too.
+        await realAuth.updateProfile({ timeZone: 'Asia/Tokyo' })
+        expect(await realAuth.updateProfile({ name: 'Pat Q', timeZone: '' })).not.toHaveProperty('timeZone')
         expect(h.user?.['publicMetadata']).toEqual({ locale: 'es' })
     })
 
@@ -498,7 +501,7 @@ describe('the Clerk adapter, updating a profile', () => {
         h.user = { ...PAT, publicMetadata: { timeZone: 'Mars/Olympus' } }
         const { realAuth } = await import('./auth')
         expect(await realAuth.getCurrentUser()).not.toHaveProperty('timeZone')
-        for (const timeZone of ['Mars/Olympus', '+05:00', '', 42]) {
+        for (const timeZone of ['Mars/Olympus', '+05:00', ' ', 42]) {
             const update = { name: 'New Name', timeZone } as unknown as Parameters<typeof realAuth.updateProfile>[0]
             await expect(realAuth.updateProfile(update)).rejects.toThrow('unknown time zone')
         }

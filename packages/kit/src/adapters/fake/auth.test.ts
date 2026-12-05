@@ -203,10 +203,15 @@ describe("updateProfile, the person's display time zone", () => {
         expect(await fakeAuth.updateProfile({ name: 'Crew Renamed' })).toMatchObject({ timeZone: 'Asia/Tokyo' })
         expect(await fakeAuth.updateProfile({ timeZone: 'browser' })).toMatchObject({ timeZone: 'browser' })
         expect(await fakeAuth.updateProfile({ timeZone: null })).not.toHaveProperty('timeZone')
+        // '' is the profile screen's "none of my own": it clears too, so the screen's values save as they are.
+        await fakeAuth.updateProfile({ timeZone: 'Asia/Tokyo' })
+        expect(await fakeAuth.updateProfile({ name: 'Crew Renamed', locale: 'en', timeZone: '' })).not.toHaveProperty(
+            'timeZone',
+        )
         expect((await fakeAuth.getCurrentUser())?.name).toBe('Crew Renamed')
     })
 
-    test.each(['Mars/Olympus', '+05:00', '', 42])('refuses %j and stores nothing', async (timeZone) => {
+    test.each(['Mars/Olympus', '+05:00', ' ', 42])('refuses %j and stores nothing', async (timeZone) => {
         const { devSignIn, fakeAuth } = await import('./auth')
         await devSignIn('fixture-crew')
         const before = await fakeAuth.getCurrentUser()

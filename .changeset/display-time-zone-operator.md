@@ -1,6 +1,6 @@
 ---
-'@sssb/kit': patch
-'@sssb/cdk': patch
+'@sssb/kit': minor
+'@sssb/cdk': minor
 ---
 
 ### A deployment's display time zone: `params.ui.timeZone`
@@ -15,4 +15,6 @@
 
 **To adopt.** To show times in one zone to everyone whose team and profile set none, add
 `ui: { timeZone: 'America/Chicago' }` to `config/params.ts`. A deployment not built by `SssbApp` sets
-`DISPLAY_TIME_ZONE` itself.
+`DISPLAY_TIME_ZONE` itself. `pnpm dev` reads `DISPLAY_TIME_ZONE` alone, not `params.ui.timeZone`: set it in your dev
+environment to see the zone there. If your `config/params.ts` already has a `ui` block of its own and passes it to
+`SssbApp`, move or rename its keys: `SssbApp` now refuses any key under `ui` but `timeZone` and `theme`.

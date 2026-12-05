@@ -1201,6 +1201,37 @@ So it holds under every org source, for any tenant with no value of its own. A t
 keeps it whatever the deployment says. The color is not checked for contrast: SSSB puts white text on its shade 8,
 which is below WCAG AA's 4.5:1 for `cyan`, `teal`, `green`, `lime`, `yellow` and `orange` (safeinsights/sssb#458).
 
+### The display time zone: `params.ui.timeZone`
+
+SSSB shows a time in a display time zone, followed by the zone's short name ("Dec 5, 2026, 12:30 PM CST"). Storage
+stays UTC: this is display only. The zone is the first of these that is set:
+
+1. the person's own: an IANA name, or "use my browser's zone", which the browser resolves once the page is live. It is
+   kept where their locale is, on their account with the identity provider (its public metadata; the simulated
+   world's profile overrides), and set with `auth.updateProfile({ timeZone })`;
+2. their active team's: `organizations.time_zone` (framework migration 0027), which the team's admins set through
+   `setOrgTimeZone` (`@sssb/kit/db/org-time-zone`), audited as `org.time-zone-set`;
+3. the deployment's: `params.ui.timeZone` in `apps/<app>/config/params.ts`, an IANA name such as `America/Chicago`.
+
+With none set, every time renders exactly as it did before the zone existed: no short name, the personal-data screens'
+days in UTC, and everything else in the runtime's own zone. Emails, notification copy and schedule summaries keep
+their UTC days and times whatever is set (safeinsights/sssb#460).
+
+The deployment's layer is read from the server's environment alone, `DISPLAY_TIME_ZONE`, which `SssbApp` sets from
+`params.ui.timeZone` and refuses at synth when it is no zone. **`pnpm dev` ignores `params.ui.timeZone`**: set
+`DISPLAY_TIME_ZONE` in your dev environment to see a zone there, and in a deployment not built by `SssbApp`. A
+`DISPLAY_TIME_ZONE` that is no zone makes every page fail. The static demo, which has no server, takes one from
+`?time-zone=America/Chicago` in its URL and never from `apps/<app>/config/params.ts`, whose every value would otherwise
+be in its bundle.
+
+The generated app wires the deployment's layer only: its locale layout renders `DisplayTimeZone`
+(`@sssb/kit/server-lib/display-time-zone`) inside `NextIntlClientProvider`, and SSSB's request config gives next-intl
+the same zone, so `useFormatter()` in your own components agrees with SSSB's screens. It has neither a profile field
+nor a team setting: give `ProfileScreen` `initial.timeZone` and send its values to `auth.updateProfile` as they are
+(`''` clears the person's zone), and add a route that authorizes `update` on the `Org` and calls `setOrgTimeZone`,
+with `OrgTimeZoneCard` (`@sssb/kit/components/time-zone`) for the team's admins. SSSB's demonstration app has both
+(`apps/showcase/src/app/api/profile/route.ts`, `apps/showcase/src/app/api/org/time-zone/route.ts`).
+
 ### The security page: a person's own second factor
 
 The generated app carries a security page, `apps/<app>/src/app/[locale]/(account)/security/` (the starter's is
