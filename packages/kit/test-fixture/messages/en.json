@@ -27,5 +27,10 @@
             "title": "Docket watches",
             "description": "The dockets you watch."
         }
+    },
+    "auditActions": {
+        "docket": {
+            "created": "filed a docket"
+        }
     }
 }

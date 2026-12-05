@@ -1,0 +1,240 @@
+/**
+ * Reading an audit row as one line: what happened, to which thing, and who did it (safeinsights/sssb#455). Pure, so a
+ * server page and a client screen label rows the same way; where the names come from is
+ * `@sssb/kit/server-lib/audit-actors`.
+ *
+ * - **What**: SSSB's own verbs are labelled in the framework catalog (`auditTrail.actions.<verb>`), an app's verbs in
+ *   the app's own catalog under its `auditActions` namespace (`auditActions.ticket.created`), which the app registers
+ *   in `APP_NAMESPACES`. An app verb with no label reads as the verb itself.
+ * - **Which**: for SSSB's verbs, the code in the row's detail that says which thing (`schedule.fired`'s `jobKind`). An
+ *   app's label gets the detail's top-level strings, numbers and booleans as its ICU arguments.
+ * - **Who**: {@link resolveAuditActor}, from the members of the row's org the app already holds and may show.
+ *
+ * A row's columns are data, never markup: every value here comes back as plain text for the screen to escape (React
+ * does), and a row inserted other than through `recordAuditEvent` is read the same, trusting nothing in it.
+ */
+
+/**
+ * SSSB's own audit verbs; an app's register through the seam (`src/app-config/audit.ts`'s `AppAuditAction`). A list
+ * rather than a bare union so the catalog test can prove every verb has a label in every locale.
+ */
+export const FRAMEWORK_AUDIT_ACTIONS = [
+    'membership.invited',
+    'job.submitted',
+    'agreement.accepted',
+    'schedule.fired',
+    'schedule.disabled',
+    'webhook-endpoint.created',
+    'webhook-endpoint.enabled',
+    'webhook-endpoint.disabled',
+    'webhook-endpoint.deleted',
+    'webhook.delivered',
+    'webhook.dead',
+    'inbound-email.received',
+    // The auth port refused to place a person in an org through a provider organization whose id its row is not bound
+    // to (safeinsights/sssb#438, ../adapters/configured-auth.ts): subject `Org`, the row's id; detail `reason`
+    // (`unbound` or `mismatch`) and the refused `providerOrgId`.
+    'org.binding-refused',
+    // A personal-data erasure's life (safeinsights/sssb#101, `@sssb/kit/server-lib/personal-data`), each with the
+    // subject `PersonalDataRequest` and the request's id.
+    'personal-data.erasure-requested',
+    'personal-data.erasure-held',
+    'personal-data.erasure-paused',
+    'personal-data.erasure-resumed',
+    'personal-data.erased',
+    'personal-data.erasure-cancelled',
+    'personal-data.erasure-replayed',
+    // A person's copy of their data (safeinsights/sssb#101): asked for, made, downloaded by the person, cancelled (an
+    // erasure opened, the account or the storage gone, or blocked and not asked for again), and expired (the copy
+    // deleted).
+    'personal-data.export-requested',
+    'personal-data.exported',
+    'personal-data.export-downloaded',
+    'personal-data.export-cancelled',
+    'personal-data.export-expired',
+] as const
+
+/** SSSB's own audit verbs (`recordAuditEvent` takes these and the app's `AppAuditAction`). */
+export type FrameworkAuditAction = (typeof FRAMEWORK_AUDIT_ACTIONS)[number]
+
+const FRAMEWORK_ACTION_SET: ReadonlySet<string> = new Set(FRAMEWORK_AUDIT_ACTIONS)
+
+/** Whether `action` is one of SSSB's own verbs, labelled in the framework catalog. */
+export function isFrameworkAuditAction(action: string): action is FrameworkAuditAction {
+    return FRAMEWORK_ACTION_SET.has(action)
+}
+
+/**
+ * The detail key that says WHICH thing a framework verb acted on, where the subject id alone does not: a code, never
+ * a person's data (`recordAuditEvent` refuses that). A verb not named here has nothing to add to its label.
+ */
+const WHICH_KEY: Partial<Record<FrameworkAuditAction, string>> = {
+    'membership.invited': 'role',
+    'job.submitted': 'jobKind',
+    'agreement.accepted': 'version',
+    'schedule.fired': 'jobKind',
+    'schedule.disabled': 'jobKind',
+    'webhook.delivered': 'eventKind',
+    'webhook.dead': 'eventKind',
+    'inbound-email.received': 'status',
+    'org.binding-refused': 'reason',
+    'personal-data.erasure-paused': 'reason',
+    'personal-data.export-cancelled': 'reason',
+}
+
+/** The longest value a line repeats from a row's detail; a row written another way is not bounded. */
+const VALUE_MAX = 120
+
+/** A next-intl translator over the MERGED catalog, without a namespace: `getTranslations()` or `useTranslations()`. */
+export interface AuditTranslator {
+    (key: string, values?: Record<string, string | number>): string
+    has(key: string): boolean
+}
+
+/** The columns of an audit row a line is made from (`audit_events`, camel-cased as the app reads them). */
+export interface AuditRowView {
+    /** The org the action happened in (`org_id`). */
+    orgId: string
+    actorUserId: string
+    action: string
+    /** The row's `detail`: whatever it holds, read as untrusted. */
+    detail?: unknown
+}
+
+/** A member of the row's org, as the auth port lists them (`Membership`, `@sssb/kit/ports/auth`). */
+export interface AuditActorMember {
+    id: string
+    name: string | null
+    email: string
+    /** An invitation's id is not a person's: `invited` members are never matched. */
+    status?: 'active' | 'invited'
+}
+
+/** The people one org's rows can be attributed to by name: build it with {@link auditActorsOf}. */
+export interface AuditActors {
+    /** The org whose members these are: a row of any other org is never named from them. */
+    readonly orgId: string
+    readonly names: ReadonlyMap<string, string>
+}
+
+/** Who acted on a row, as far as the names in hand say. */
+export type AuditActorView =
+    /** A person: `label` is their name, else their address, or null when they are not among the members in hand. */
+    | { kind: 'person'; id: string; label: string | null }
+    /** An erased person: the pseudonym the erasure wrote, unchanged, and nothing else. */
+    | { kind: 'erased'; pseudonym: string }
+    /** One of SSSB's own writers (`system:scheduler`): `name` is what follows `system:`. */
+    | { kind: 'system'; name: string }
+    /** A machine credential's principal (`service-key:<id>`, an app's kind). */
+    | { kind: 'machine'; id: string }
+
+const ERASED_PREFIX = 'erased:'
+const SYSTEM_PREFIX = 'system:'
+
+/**
+ * The names for one org's audit rows, from its members as the app holds them, and may show to whoever reads the rows:
+ * the member list a page already authorized (`authorize(user, orgId, 'read', { type: 'Membership', … })`). It looks
+ * nothing up. `@sssb/kit/server-lib/audit-actors` builds one for the session's own org, authorizing on the way.
+ */
+export function auditActorsOf(orgId: string, members: readonly AuditActorMember[]): AuditActors {
+    const names = new Map<string, string>()
+    for (const member of members) {
+        // A pending invitation's id names an invitation; an id with a `:` is never a person's (a machine, a
+        // `system:` writer, an erased person's pseudonym), so no member list can name one.
+        if (member.status === 'invited' || member.id.includes(':')) continue
+        const label = member.name?.trim() || member.email.trim()
+        if (label) names.set(member.id, label)
+    }
+    return { orgId, names }
+}
+
+/**
+ * Who acted on `row`. An erased person's pseudonym comes back unchanged and is never looked up: an erasure replaced
+ * their id with it everywhere, and no list of living people can hold it. A person is named only from `actors` of the
+ * row's own org; one who is not there now (they left, or `actors` is null or another org's) is a person with no label.
+ */
+export function resolveAuditActor(
+    row: Pick<AuditRowView, 'orgId' | 'actorUserId'>,
+    actors: AuditActors | null,
+): AuditActorView {
+    const id = row.actorUserId
+    if (id.startsWith(ERASED_PREFIX)) return { kind: 'erased', pseudonym: id }
+    if (id.startsWith(SYSTEM_PREFIX)) return { kind: 'system', name: id.slice(SYSTEM_PREFIX.length) }
+    if (id.includes(':')) return { kind: 'machine', id }
+    const label = actors !== null && actors.orgId === row.orgId ? (actors.names.get(id) ?? null) : null
+    return { kind: 'person', id, label }
+}
+
+/** A plain catalog segment: a verb or system writer's name a key may carry, without a dot of its own. */
+const SEGMENT = /^[a-z0-9][a-z0-9-]*$/i
+/** A verb as a key path: segments joined by dots. */
+const VERB = /^[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)*$/i
+
+function clip(text: string): string {
+    const points = Array.from(text)
+    return points.length > VALUE_MAX ? `${points.slice(0, VALUE_MAX - 1).join('')}…` : text
+}
+
+function scalar(value: unknown): string | null {
+    if (typeof value === 'string') return clip(value)
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+    if (typeof value === 'boolean') return String(value)
+    return null
+}
+
+function topLevel(detail: unknown): Record<string, string> {
+    const values: Record<string, string> = {}
+    if (typeof detail !== 'object' || detail === null || Array.isArray(detail)) return values
+    for (const [key, value] of Object.entries(detail)) {
+        const text = scalar(value)
+        if (text !== null) values[key] = text
+    }
+    return values
+}
+
+/**
+ * What a row's verb says, in the reader's language: SSSB's from `auditTrail.actions.<verb>`, an app's from
+ * `auditActions.<verb>` with the detail's top-level values as arguments, or the verb itself when the app's catalog has
+ * no label for it.
+ */
+export function auditActionLabel(t: AuditTranslator, row: Pick<AuditRowView, 'action' | 'detail'>): string {
+    if (isFrameworkAuditAction(row.action)) return t(`auditTrail.actions.${row.action}`)
+    if (!VERB.test(row.action)) return clip(row.action)
+    const key = `auditActions.${row.action}`
+    return t.has(key) ? t(key, topLevel(row.detail)) : row.action
+}
+
+/** Which thing a framework verb acted on, from its detail (`schedule.fired`'s job kind), or null. */
+export function auditWhich(row: Pick<AuditRowView, 'action' | 'detail'>): string | null {
+    if (!isFrameworkAuditAction(row.action)) return null
+    const key = WHICH_KEY[row.action]
+    if (key === undefined) return null
+    return topLevel(row.detail)[key] ?? null
+}
+
+/** Who acted, in words: a member's name or address, an erased person's pseudonym, or SSSB's label for the rest. */
+export function auditActorLabel(t: AuditTranslator, actor: AuditActorView): string {
+    switch (actor.kind) {
+        case 'person':
+            return actor.label ?? t('auditTrail.actor.someone')
+        case 'erased':
+            return t('auditTrail.actor.erased', { pseudonym: actor.pseudonym })
+        case 'machine':
+            return t('auditTrail.actor.machine', { id: clip(actor.id) })
+        case 'system': {
+            const key = `auditTrail.systemActors.${actor.name}`
+            return SEGMENT.test(actor.name) && t.has(key) ? t(key) : t('auditTrail.actor.system')
+        }
+    }
+}
+
+/**
+ * The row as one line, "who: what (which)", in the reader's language. `actors` are the names of the row's org that
+ * the reader may see ({@link auditActorsOf}); null names nobody.
+ */
+export function describeAuditEvent(t: AuditTranslator, row: AuditRowView, actors: AuditActors | null): string {
+    const who = auditActorLabel(t, resolveAuditActor(row, actors))
+    const what = auditActionLabel(t, row)
+    const which = auditWhich(row)
+    return which === null ? t('auditTrail.line', { who, what }) : t('auditTrail.lineWhich', { who, what, which })
+}

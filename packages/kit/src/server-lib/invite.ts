@@ -57,6 +57,9 @@ export async function sendOrgInvite(input: {
         action: 'membership.invited',
         subjectType: 'Membership',
         subjectId: membership.id,
+        // The role offered (safeinsights/sssb#455), never the invitee's address, which the trail refuses and an erasure
+        // could not find again in a code.
+        detail: { role: input.role },
     })
 
     // No link means the provider delivers the invitation itself; a mail of ours with no working link would only
