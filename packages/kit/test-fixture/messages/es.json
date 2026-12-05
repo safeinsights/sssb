@@ -27,5 +27,10 @@
             "title": "Expedientes seguidos",
             "description": "Los expedientes que sigues."
         }
+    },
+    "auditActions": {
+        "docket": {
+            "created": "registró un expediente"
+        }
     }
 }

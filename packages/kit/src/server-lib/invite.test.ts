@@ -134,4 +134,17 @@ describe('sendOrgInvite', () => {
         expect(mail[0]!.html).toContain(`http://localhost:3000/en/accept-invite?invite=${membership.id}`)
         expect(findInvite(membership.id)).toMatchObject({ email: 'fake.invitee@example.test', orgSlug: 'depot' })
     })
+
+    test('the audit row says which role was offered, and never the address (safeinsights/sssb#455)', async () => {
+        const { sendOrgInvite } = await import('./invite')
+        const { fakeDb } = await import('../adapters/fake/db')
+        const membership = await sendOrgInvite(await inviteInput('audited.invitee@example.test'))
+        const rows = await fakeDb
+            .getDb()
+            .selectFrom('audit_events')
+            .select(['action', 'actor_user_id', 'detail'])
+            .where('subject_id', '=', membership.id)
+            .execute()
+        expect(rows).toEqual([{ action: 'membership.invited', actor_user_id: 'inviter-1', detail: { role: 'member' } }])
+    })
 })

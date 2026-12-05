@@ -395,8 +395,17 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
 
     /** Twin of recordAuditEvent (../db/audit.ts): append a compliance-record row for the active
      *  tenant/org and whoever's signed in — the same who/what/when the real routes write post-mutation. */
-    function logAudit(action: string, subjectType: string, subjectId: string | null) {
-        appendAudit({ action, subjectType, subjectId, actorUserId: person?.id ?? '' }, tenant.slug, activeOrgSlug)
+    function logAudit(
+        action: string,
+        subjectType: string,
+        subjectId: string | null,
+        detail?: Readonly<Record<string, unknown>>,
+    ) {
+        appendAudit(
+            { action, subjectType, subjectId, actorUserId: person?.id ?? '', ...(detail && { detail }) },
+            tenant.slug,
+            activeOrgSlug,
+        )
     }
 
     /** The same append, for a mutation whose tenant/org is RESOLVED rather than ambient (inbound mail
@@ -457,7 +466,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             ...prev,
             { agreementId, userId: person.id, version: agreement.version, acceptedAt: new Date().toISOString() },
         ])
-        logAudit('agreement.accepted', 'AgreementAcceptance', agreementId)
+        logAudit('agreement.accepted', 'AgreementAcceptance', agreementId, { version: agreement.version })
     }
 
     /** Bump an agreement's version (twin of the Simulator bump god op): re-arms the gate for everyone
@@ -1478,7 +1487,13 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         ])
         logEvent('org_invite_sent', { tenant: target.tenantSlug, org: target.slug, role })
         appendAudit(
-            { action: 'membership.invited', subjectType: 'Membership', subjectId: id, actorUserId: inviter.id },
+            {
+                action: 'membership.invited',
+                subjectType: 'Membership',
+                subjectId: id,
+                actorUserId: inviter.id,
+                detail: { role },
+            },
             target.tenantSlug,
             target.slug,
         )

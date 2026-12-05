@@ -639,5 +639,67 @@
         "paused": "El borrado está en pausa. Un operador decidirá qué ocurre después.",
         "none": "No tienes nada que hacer aquí.",
         "error": "No funcionó y no cambió nada. Inténtalo de nuevo en un momento."
+    },
+    "auditTrail": {
+        "line": "{who}: {what}",
+        "lineWhich": "{who}: {what} ({which})",
+        "actor": {
+            "someone": "Alguien",
+            "erased": "Una persona borrada",
+            "machine": "Una credencial de servicio ({id})",
+            "system": "La aplicación"
+        },
+        "systemActors": {
+            "scheduler": "El programador de tareas",
+            "webhooks": "El envío de webhooks",
+            "inbound-email": "El correo entrante",
+            "erasure-replay": "La repetición de borrados"
+        },
+        "actions": {
+            "membership": {
+                "invited": "invitó a alguien al equipo"
+            },
+            "job": {
+                "submitted": "inició una tarea"
+            },
+            "agreement": {
+                "accepted": "aceptó un acuerdo"
+            },
+            "schedule": {
+                "fired": "ejecutó una tarea programada",
+                "disabled": "desactivó una programación cuyo horario no se puede leer"
+            },
+            "webhook-endpoint": {
+                "created": "agregó un destino de webhook",
+                "enabled": "activó un destino de webhook",
+                "disabled": "desactivó un destino de webhook",
+                "deleted": "eliminó un destino de webhook"
+            },
+            "webhook": {
+                "delivered": "entregó un evento de webhook",
+                "dead": "dejó de intentar entregar un evento de webhook"
+            },
+            "inbound-email": {
+                "received": "recibió un correo"
+            },
+            "org": {
+                "binding-refused": "rechazó un acceso a través de una organización que no está vinculada al equipo",
+                "time-zone-set": "cambió la zona horaria del equipo"
+            },
+            "personal-data": {
+                "erasure-requested": "pidió borrar los datos de una persona",
+                "erasure-held": "retuvo un borrado y avisó al equipo",
+                "erasure-paused": "pausó un borrado",
+                "erasure-resumed": "reanudó un borrado",
+                "erased": "borró los datos de una persona",
+                "erasure-cancelled": "canceló un borrado",
+                "erasure-replayed": "volvió a borrar a una persona tras una restauración",
+                "export-requested": "pidió una copia de los datos de una persona",
+                "exported": "preparó una copia de los datos de una persona",
+                "export-downloaded": "descargó una copia de sus datos",
+                "export-cancelled": "canceló una copia de los datos de una persona",
+                "export-expired": "eliminó una copia caducada de los datos de una persona"
+            }
+        }
     }
 }
