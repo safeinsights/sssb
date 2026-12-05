@@ -11882,3 +11882,6 @@ done with each, and corrects one sentence of "A layered display time zone" above
   L11, the static demo's single layer: recorded in "A layered display time zone". Issues filed for L3
   (safeinsights/sssb#464), L6 (safeinsights/sssb#465) and L9 (safeinsights/sssb#466); safeinsights/sssb#450 is closed
   as done (L12). The review's first issue, tests of the resolver and an e2e, is not filed: M5 lands them.
+- **An empty changeset** (`.changeset/app-asks-release-review.md`): what this PR changes for an adopter is described in
+  the pending time zone entries it corrects, which no release has carried yet, and the `changeset-required` gate counts
+  only an added file.
