@@ -47,7 +47,8 @@ export class InvalidTimeZoneError extends Error {
  *
  * It does not authorize. The route that calls it authorizes first, on its own path:
  * `authorize(user, user.orgSlug, 'update', { type: 'Org', orgId: user.orgSlug })`, which admits the org's admins (and,
- * under a fixed org source, nobody: an app there authorizes on a subject of its own). Returns the zone stored, or
+ * under a fixed org source, where the ordinary rule admits no one, only a manage-all operator: an app there authorizes
+ * its own people on a subject of its own; `../core/abilities.ts`, `../authz/authorize.ts`). Returns the zone stored, or
  * undefined when the tenant has no such org (nothing is written or recorded).
  */
 export async function setOrgTimeZone(

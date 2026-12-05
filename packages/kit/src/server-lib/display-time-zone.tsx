@@ -5,6 +5,7 @@ import { deploymentTimeZone } from '../adapters/display-time-zone'
 import { DisplayTimeZoneProvider } from '../components/time-zone'
 import { BROWSER_TIME_ZONE, resolveDisplayTimeZone } from '../core/time-zone'
 import { orgTimeZoneForSlugs } from '../db/org-time-zone'
+import type { AuthUser } from '../ports/auth'
 
 /** The display zone the server resolved for this request, and whether the person asked for their browser's. */
 export interface RequestDisplayTimeZone {
@@ -23,24 +24,26 @@ export interface RequestDisplayTimeZone {
  * (`DISPLAY_TIME_ZONE`, from `params.ui.timeZone`). The layers are `@sssb/kit/core/time-zone`'s.
  *
  * Signed out, or where no session can be read (a request config rendered outside a request), only the deployment's
- * default applies. A malformed `DISPLAY_TIME_ZONE` throws, as a misconfigured deployment should.
+ * default applies. A malformed `DISPLAY_TIME_ZONE` throws, as a misconfigured deployment should, and so does a failed
+ * read of the org's row.
  *
  * The org layer reads the active org's zone without `authorize`, as the theme is read: it is the display setting of
  * the org the session itself places the person in, and says nothing else about it.
  */
 export const requestDisplayTimeZone = cache(async (): Promise<RequestDisplayTimeZone> => {
     const deployment = deploymentTimeZone()
-    let person: string | undefined
-    let org: string | null = null
+    let user: AuthUser | null = null
     try {
-        const user = await auth.getCurrentUser()
-        person = user?.timeZone
-        if (user) org = await orgTimeZoneForSlugs(db, user.tenantSlug, user.orgSlug)
+        user = await auth.getCurrentUser()
     } catch (error) {
         // Next's own signals (a dynamic read during prerendering, a redirect) are Next's to handle.
         unstable_rethrow(error)
         // No session to read here (no request, or no provider middleware): the deployment's default alone.
     }
+    const person = user?.timeZone
+    // Outside the `try`: a database that cannot be read fails the request, as it does everywhere else, rather than
+    // showing the page in another zone with nothing logged.
+    const org = user ? await orgTimeZoneForSlugs(db, user.tenantSlug, user.orgSlug) : null
     const browser = person === BROWSER_TIME_ZONE
     return {
         timeZone: resolveDisplayTimeZone({ person: browser ? undefined : person, org, deployment }),
