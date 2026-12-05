@@ -5,9 +5,10 @@
  *
  * - **What**: SSSB's own verbs are labelled in the framework catalog (`auditTrail.actions.<verb>`), an app's verbs in
  *   the app's own catalog under its `auditActions` namespace (`auditActions.ticket.created`), which the app registers
- *   in `APP_NAMESPACES`. An app verb with no label reads as the verb itself.
+ *   in `APP_NAMESPACES`. A label is plain text: an app verb with no label, or a label holding an ICU argument (a `{` or
+ *   `}`) or a rich-text tag, reads as the verb itself, so nothing a row holds is ever formatted by next-intl.
  * - **Which**: for SSSB's verbs, the code in the row's detail that says which thing (`schedule.fired`'s `jobKind`). An
- *   app's label gets the detail's top-level strings, numbers and booleans as its ICU arguments.
+ *   app shows what its own detail says itself.
  * - **Who**: {@link resolveAuditActor}, from the members of the row's org the app already holds and may show.
  *
  * A row's columns are data, never markup: every value here comes back as plain text for the screen to escape (React
@@ -99,7 +100,7 @@ export interface AuditTranslator {
 
 /** What the helpers call: a translator asked by any key, each asked for only once `messageAt` has found it. */
 interface AnyKeyTranslator {
-    (key: string, values?: Record<string, string | number>): string
+    (key: string, values?: Record<string, string>): string
     has(key: string): boolean
     raw(key: string): unknown
 }
@@ -112,27 +113,23 @@ function anyKey(translator: AuditTranslator): AnyKeyTranslator {
     const t = translator as unknown as AnyKeyTranslator
     if (!t.has('auditTrail.line'))
         throw new Error(
-            "SSSB: the audit helpers (@sssb/kit/core/audit) need a translator with no namespace, over the merged catalog: getTranslations() or useTranslations(), never getTranslations('…')",
+            "SSSB: the audit helpers (@sssb/kit/core/audit) found no auditTrail.line: they need a translator with no namespace, over the merged catalog with SSSB's auditTrail namespace in it (getTranslations() or useTranslations(), never getTranslations('…'))",
         )
     return t
 }
 
-/** An ICU argument a message names: `{reference}`, `{count, plural, …}`. */
-const ARGUMENT = /\{\s*([A-Za-z_]\w*)\s*[,}]/g
-/** A rich-text tag, which a plain `t()` cannot format. */
-const TAG = /<\/?[A-Za-z][\w-]*\s*\/?>/
+/** What makes a label more than plain text: an ICU argument or escape's brace, or a rich-text tag. */
+const NOT_PLAIN = /[{}]|<\/?[A-Za-z][\w-]*\s*\/?>/
 
 /**
- * The message at `key` when it is one `t(key, values)` formats without an error: a string (not a branch of the catalog,
- * nor a name every object inherits, such as `constructor`, both of which `t.has` answers true for), with no tag and no
- * argument `values` lacks. Null otherwise, so the caller falls back before next-intl's `onError` is ever called.
+ * The label at `key` when it is plain text, which `t(key)` formats without an error whatever the row holds: a string
+ * (not a branch of the catalog, nor a name every object inherits, such as `constructor`, both of which `t.has` answers
+ * true for) with no brace and no tag. Null otherwise, so the caller falls back before next-intl's `onError` is called.
  */
-function messageAt(t: AnyKeyTranslator, key: string, values: Record<string, string> = {}): string | null {
+function messageAt(t: AnyKeyTranslator, key: string): string | null {
     if (!t.has(key)) return null
     const raw = t.raw(key)
-    if (typeof raw !== 'string' || TAG.test(raw)) return null
-    for (const [, name] of raw.matchAll(ARGUMENT)) if (name !== undefined && !Object.hasOwn(values, name)) return null
-    return raw
+    return typeof raw === 'string' && !NOT_PLAIN.test(raw) ? raw : null
 }
 
 /** The columns of an audit row a line is made from (`audit_events`, camel-cased as the app reads them). */
@@ -242,18 +239,14 @@ function topLevel(detail: unknown): Record<string, string> {
 
 /**
  * What a row's verb says, in the reader's language: SSSB's from `auditTrail.actions.<verb>`, an app's from
- * `auditActions.<verb>` with the detail's top-level values as arguments, or the verb itself when the app's catalog has
- * no label for it.
+ * `auditActions.<verb>` when that is plain text, or the verb itself.
  */
 export function auditActionLabel(translator: AuditTranslator, row: Pick<AuditRowView, 'action' | 'detail'>): string {
     const t = anyKey(translator)
     if (isFrameworkAuditAction(row.action)) return t(`auditTrail.actions.${row.action}`)
     if (!VERB.test(row.action)) return clip(row.action)
     const key = `auditActions.${row.action}`
-    const values = topLevel(row.detail)
-    // A label that names an argument this row's detail lacks (a row written before the app recorded it) reads as the
-    // verb too, rather than as next-intl's fallback key.
-    return messageAt(t, key, values) === null ? row.action : t(key, values)
+    return messageAt(t, key) === null ? row.action : t(key)
 }
 
 /** Which thing a framework verb acted on, from its detail (`schedule.fired`'s job kind), or null. */

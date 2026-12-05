@@ -20,7 +20,14 @@ import {
 
 const APP: MessageTree = {
     auditActions: {
-        docket: { created: 'filed docket {reference}', flagged: 'flagged a docket', bold: 'filed <b>a</b> docket' },
+        docket: {
+            created: 'filed a docket',
+            flagged: 'flagged a docket',
+            bold: 'filed <b>a</b> docket',
+            numbered: 'filed docket {reference}',
+            chosen: '{priority, select, high {urgently} other {}} filed a docket',
+            quoted: "filed a '{literal}' docket",
+        },
         ticket: { created: 'opened a ticket' },
     },
 }
@@ -74,8 +81,8 @@ describe('what: auditActionLabel', () => {
         expect(auditActionLabel(es, { action: 'schedule.fired' })).toBe('ejecutó una tarea programada')
     })
 
-    test("an app verb reads from the app's catalog, with the detail's values as its arguments", () => {
-        expect(auditActionLabel(t, { action: 'docket.created', detail: { reference: 'D-7' } })).toBe('filed docket D-7')
+    test("an app verb reads from the app's catalog", () => {
+        expect(auditActionLabel(t, { action: 'docket.created', detail: { reference: 'D-7' } })).toBe('filed a docket')
         expect(auditActionLabel(t, { action: 'docket.flagged' })).toBe('flagged a docket')
     })
 
@@ -86,25 +93,22 @@ describe('what: auditActionLabel', () => {
         )
     })
 
-    test("a label this row cannot fill, a branch of the catalog, or an inherited name reads as the verb, and next-intl's onError is never called", () => {
+    test("a label that is not plain text, a branch of the catalog, or an inherited name reads as the verb, and next-intl's onError is never called", () => {
         const errors: string[] = []
         const strict = createTranslator({
             locale: 'en',
             messages: mergeMessages(enFramework as MessageTree, APP),
             onError: (error) => errors.push(error.code),
         })
-        // A row written before the app recorded `reference`, or with no detail at all.
-        expect(auditActionLabel(strict, { action: 'docket.created' })).toBe('docket.created')
-        expect(auditActionLabel(strict, { action: 'docket.created', detail: null })).toBe('docket.created')
-        expect(auditActionLabel(strict, { action: 'docket.created', detail: { other: 'x' } })).toBe('docket.created')
+        // A label with an ICU argument, a select, an escaped brace or a rich-text tag: nothing a row holds is formatted.
+        for (const action of ['docket.numbered', 'docket.chosen', 'docket.quoted', 'docket.bold'])
+            expect(auditActionLabel(strict, { action, detail: { reference: 'D-7', priority: 'high' } })).toBe(action)
         // A verb that names a branch of the catalog, not a label.
         expect(auditActionLabel(strict, { action: 'ticket' })).toBe('ticket')
         // Names every object inherits.
         expect(auditActionLabel(strict, { action: 'constructor' })).toBe('constructor')
         expect(auditActionLabel(strict, { action: 'ticket.toString' })).toBe('ticket.toString')
         expect(auditActorLabel(strict, { kind: 'system', name: 'toString' })).toBe('The app')
-        // A label with rich-text tags, which a plain t() cannot format.
-        expect(auditActionLabel(strict, { action: 'docket.bold' })).toBe('docket.bold')
         expect(errors).toEqual([])
     })
 
@@ -258,7 +262,7 @@ describe('the whole line: describeAuditEvent', () => {
                 { orgId: ORG, actorUserId: 'user_bo', action: 'docket.created', detail: { reference: 'D-7' } },
                 actors,
             ),
-        ).toBe('bo@example.test: filed docket D-7')
+        ).toBe('bo@example.test: filed a docket')
     })
 
     test("an erased person's row reads with the pseudonym and nothing that names them", () => {
