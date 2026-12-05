@@ -120,14 +120,19 @@ export interface SssbAppProps {
      */
     readonly slug: string
     /**
-     * The app's deployment params (`config/params.ts`); the construct reads `database.transport`, `ports` and `auth`,
-     * and checks `ui.theme`.
+     * The app's deployment params (`config/params.ts`); the construct reads `database.transport`, `ports`, `auth` and
+     * `ui`.
      */
     readonly params: {
-        readonly ui?: { readonly theme?: ThemeTokensParams }
         readonly database: { readonly transport: DatabaseTransport }
         readonly ports?: OptionalPorts
         readonly auth?: AuthTenancyParams
+        /**
+         * Display settings. `timeZone`: the deployment's display time zone, an IANA name such as `America/Chicago`
+         * (safeinsights/sssb#454), set as `DISPLAY_TIME_ZONE`; left undefined, times render as they did before.
+         * `theme`: the theme tokens, checked and not set (safeinsights/sssb#456).
+         */
+        readonly ui?: { readonly timeZone?: string | undefined; readonly theme?: ThemeTokensParams }
     }
     /** The deployment's name, as the app's own policy spells it (`Staging`, `Production`). */
     readonly environment: string

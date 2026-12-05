@@ -1,5 +1,7 @@
 import { Card, Group, Stack, Text, Title } from '@mantine/core'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
+import { formatDay } from '../personal-data/shared'
+import { useDisplayTimeZone } from '../time-zone'
 
 /** One accepted-agreement row for the profile list (structurally matches packages/kit/src/db/agreements
  *  AcceptanceRecord; declared here so this shared component doesn't import a server module). */
@@ -18,6 +20,8 @@ export interface AcceptanceItem {
  * section is honest when nothing has been accepted yet.
  */
 export function AcceptancesSection({ acceptances }: { acceptances: AcceptanceItem[] }) {
+    const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
     const t = useTranslations('agreements')
     return (
         <Card withBorder padding="lg" radius="md" data-testid="acceptances-section">
@@ -43,7 +47,11 @@ export function AcceptancesSection({ acceptances }: { acceptances: AcceptanceIte
                             <Text size="xs" c="gray.7" style={{ whiteSpace: 'nowrap' }}>
                                 {t('acceptanceMeta', {
                                     version: acceptance.version,
-                                    date: acceptance.acceptedAt.slice(0, 10),
+                                    // The display zone's day, with its name; with no zone, the UTC day as before.
+                                    date:
+                                        timeZone === undefined
+                                            ? acceptance.acceptedAt.slice(0, 10)
+                                            : formatDay(acceptance.acceptedAt, locale, timeZone),
                                 })}
                             </Text>
                         </Group>

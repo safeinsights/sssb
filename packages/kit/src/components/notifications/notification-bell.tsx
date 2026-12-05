@@ -10,6 +10,7 @@ import {
 } from '../../core/notifications'
 import { BellIcon } from '../auth/auth-icons'
 import { formatWhen } from '../simulator/format-when'
+import { useDisplayTimeZone } from '../time-zone'
 
 export interface NotificationItem {
     id: string
@@ -46,6 +47,7 @@ export function NotificationBell({
     // resolve it in comes from notificationCopy (core/notifications.ts).
     const tRoot = useTranslations()
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
 
     return (
         <Menu position="bottom-end" width={360} onOpen={onOpen}>
@@ -129,7 +131,7 @@ export function NotificationBell({
                                             </Anchor>
                                         )}
                                         <Text size="xs" c="gray.5">
-                                            {formatWhen(item.createdAt, locale)}
+                                            {formatWhen(item.createdAt, locale, timeZone)}
                                         </Text>
                                     </Box>
                                 )

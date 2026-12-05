@@ -36,6 +36,13 @@ export interface AuthUser {
     /** Role in the ACTIVE org (the Clerk org-membership role analog). */
     role: Role
     locale: Locale
+    /**
+     * The person's own display time zone (safeinsights/sssb#454): an IANA name, or `browser` ("use my browser's zone");
+     * absent when they have set none, so their org's zone, then the deployment's, applies (`@sssb/kit/core/time-zone`).
+     * Stored where `locale` is, and set the same way, through `updateProfile`. Optional, so a stand-in written before it
+     * existed still type-checks.
+     */
+    timeZone?: string
     /** Ambient site claim from the deployment/session — never user-switchable in product UI. */
     tenantSlug: string
     /**
@@ -105,6 +112,11 @@ export interface Membership {
 export interface ProfileUpdate {
     name?: string
     locale?: Locale
+    /**
+     * The person's display time zone: an IANA name or `browser` sets it, null clears it, absent leaves it as it is. An
+     * adapter refuses (`ForbiddenError`) anything else, as it refuses an unknown locale.
+     */
+    timeZone?: string | null
 }
 
 export interface InviteInput {

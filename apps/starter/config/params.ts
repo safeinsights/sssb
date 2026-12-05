@@ -20,10 +20,6 @@ import { theme } from './theme'
  */
 
 export const params = {
-    ui: {
-        // The deployment's look (./theme.ts); SssbApp validates it at synth. Empty: the seed's themes, else SSSB's.
-        theme,
-    },
     aws: {
         // cutover: cloud-accounts
         devAccountId: 'PLACEHOLDER_AWS_DEV_ACCOUNT_ID',
@@ -82,6 +78,14 @@ export const params = {
         // 'off', or 'all' (every signed-in session), or `{ some: { orgs?, roles?, people? } }`: a person is covered in
         // every team of theirs once any scope matches any of their teams (`people: true` asks the app's own rule).
         secondFactor: 'off' as const,
+    },
+    ui: {
+        // The deployment's display time zone, an IANA name such as 'America/Chicago'; SssbApp sets DISPLAY_TIME_ZONE
+        // from it. Times then show in it, with the zone's short name, to everyone whose team and own profile set none.
+        // Left undefined, every time renders as it did before there was a display zone. Storage stays UTC.
+        timeZone: undefined as string | undefined,
+        // The deployment's look (./theme.ts); SssbApp validates it at synth. Empty: the seed's themes, else SSSB's.
+        theme,
     },
     clerk: {
         // cutover: auth-dev (development instance), auth-prod (production instance)

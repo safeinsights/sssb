@@ -25,6 +25,9 @@ type FrameworkAuditAction =
     // to (safeinsights/sssb#438, ../adapters/configured-auth.ts): subject `Org`, the row's id; detail `reason`
     // (`unbound` or `mismatch`) and the refused `providerOrgId`.
     | 'org.binding-refused'
+    // An org admin set or cleared the org's display time zone (safeinsights/sssb#454, ./org-time-zone.ts): subject
+    // `Org`, the row's id; detail `timeZone`, the IANA name, or null when cleared.
+    | 'org.time-zone-set'
     // A personal-data erasure's life (safeinsights/sssb#101, `@sssb/kit/server-lib/personal-data`), each with the
     // subject `PersonalDataRequest` and the request's id.
     | 'personal-data.erasure-requested'

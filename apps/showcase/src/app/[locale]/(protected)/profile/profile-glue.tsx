@@ -109,7 +109,9 @@ export function ProfileGlue({
                 // A refusal (a name the auth adapter does not accept, say) rejects, so the screen keeps the form
                 // and shows its error.
                 if (!response.ok) throw new Error(`POST /api/profile answered ${response.status}`)
+                // A new language or time zone is the server's to render (the zone: @sssb/kit/server-lib/display-time-zone).
                 if (values.locale !== locale) window.location.assign(`/${values.locale}/profile`)
+                else if (values.timeZone !== initial.timeZone) window.location.reload()
             }}
             extraSection={
                 <>

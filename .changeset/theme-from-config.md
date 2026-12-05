@@ -24,7 +24,7 @@ import type { ThemeTokens } from '@sssb/kit/core/theme-tokens'
 export const theme: ThemeTokens = { primaryColor: 'violet', radius: 'sm' }
 ```
 
-Put it in `config/params.ts` as `ui: { theme }`, and in `src/app-config/identity.ts` write `export { theme as
+Put it under `ui` in `config/params.ts` (`ui: { theme }`, beside any `timeZone`), and in `src/app-config/identity.ts` write `export { theme as
 themeTokens } from '../../config/theme'` (both are needed: the app renders the export, synth checks the parameter,
 and the conformance check holds them together). A tenant whose seed record sets a token keeps it, so leave the token
 out of the record of a tenant that should take the deployment's. Code of yours that reads `themePrimaryColor` or

@@ -380,6 +380,48 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     )
     expect(/permission denied/.test(foreignBound)).toBe(true)
 
+    // a team's display time zone (0027_org_time_zone, safeinsights/sssb#454): a request sets and clears its own team's,
+    // never another tenant's (zero rows, the row untouched), and never with a value that is not a zone name's shape; a
+    // new team starts with none (the column is not in the INSERT grant)
+    const zoneOf = async (orgId: string) =>
+        (await db.selectFrom('organizations').select('time_zone').where('id', '=', orgId).executeTakeFirstOrThrow())
+            .time_zone
+    for (const zone of ['America/Chicago', null]) {
+        const zoned = await runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx.updateTable('organizations').set({ time_zone: zone }).where('id', '=', ownOrg!.id).executeTakeFirst(),
+        )
+        expect(Number(zoned.numUpdatedRows)).toBe(1)
+        expect(await zoneOf(ownOrg!.id)).toBe(zone)
+    }
+    const foreignZone = await runWithTenant(appDb, alphaTenantId, (trx) =>
+        trx
+            .updateTable('organizations')
+            .set({ time_zone: 'Asia/Tokyo' })
+            .where('id', '=', demoOrgId)
+            .executeTakeFirst(),
+    )
+    expect(Number(foreignZone.numUpdatedRows)).toBe(0)
+    expect(await zoneOf(demoOrgId)).toBe(null)
+    for (const malformed of ['+05:00', '', 'Not a zone', `Area/${'x'.repeat(64)}`]) {
+        const refused = await orgWriteFails(alphaTenantId, (trx) =>
+            trx.updateTable('organizations').set({ time_zone: malformed }).where('id', '=', ownOrg!.id).execute(),
+        )
+        expect(/organizations_time_zone_check/.test(refused)).toBe(true)
+    }
+    const bornZoned = await orgWriteFails(alphaTenantId, (trx) =>
+        trx
+            .insertInto('organizations')
+            .values({
+                tenant_id: alphaTenantId,
+                slug: `alpha-zoned-${orgStamp}`,
+                name: 'Alpha Zoned',
+                // @ts-expect-error -- the column is not insertable (schema.ts), as the grant says; the proof sends it anyway
+                time_zone: 'Europe/Paris',
+            })
+            .execute(),
+    )
+    expect(/permission denied/.test(bornZoned)).toBe(true)
+
     // a new team cannot take a slug another tenant's team holds: the inbound mail address names a team by its slug
     // alone, and two matches leave that team's mail unresolved
     const { slug: demoOrgSlug } = await db

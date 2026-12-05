@@ -36,6 +36,8 @@ export interface ProviderIdentity {
     /** `AuthUser.sessionSecondFactor`: that this session passed a second factor; left out when it has not. */
     sessionSecondFactor?: SessionSecondFactor
     locale: Locale
+    /** `AuthUser.timeZone`: the person's display time zone, left out when they have set none. */
+    timeZone?: string
     /**
      * The account's tenant claim under the metadata key: the slug it names, `undefined` when it names none (the key is
      * absent, null or empty), or `null` when it holds something that is not a slug at all, which single tenancy
@@ -538,6 +540,7 @@ export function configuredAuth(
                 ...(identity.secondFactor ? { secondFactor: identity.secondFactor } : {}),
                 ...(identity.sessionSecondFactor ? { sessionSecondFactor: identity.sessionSecondFactor } : {}),
                 locale: identity.locale,
+                ...(identity.timeZone === undefined ? {} : { timeZone: identity.timeZone }),
                 role: fixed.role,
                 // A fixed org source needs a single tenancy (refused above otherwise).
                 tenantSlug: tenancy.kind === 'single' ? tenancy.tenantSlug : '',

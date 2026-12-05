@@ -9,6 +9,7 @@ import type { ReactNode } from 'react'
 import { auth, isDemoMode, isSimulated } from '@sssb/kit/adapters/index'
 import { DemoBadge } from '@sssb/kit/components/demo-badge'
 import { routing } from '@sssb/kit/i18n/routing'
+import { DisplayTimeZone } from '@sssb/kit/server-lib/display-time-zone'
 import { getTenantTheme } from '@sssb/kit/theme'
 
 // The auth provider's client runtime, in real mode only: SSSB's real sign-in and invite forms
@@ -58,12 +59,15 @@ export default async function LocaleLayout({
             </head>
             <body>
                 <NextIntlClientProvider>
-                    <MantineProvider theme={theme}>
-                        <SimulatorChrome locale={locale}>
-                            <AuthProviders>{children}</AuthProviders>
-                        </SimulatorChrome>
-                        {isDemoMode ? <DemoBadge /> : null}
-                    </MantineProvider>
+                    {/* The display time zone: the person's, else the team's, else params.ui.timeZone's. */}
+                    <DisplayTimeZone>
+                        <MantineProvider theme={theme}>
+                            <SimulatorChrome locale={locale}>
+                                <AuthProviders>{children}</AuthProviders>
+                            </SimulatorChrome>
+                            {isDemoMode ? <DemoBadge /> : null}
+                        </MantineProvider>
+                    </DisplayTimeZone>
                 </NextIntlClientProvider>
             </body>
         </html>

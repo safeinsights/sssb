@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useState } from 'react'
 import { chipStyle } from './people-app'
 import { formatWhen } from './format-when'
+import { useDisplayTimeZone } from '../time-zone'
 
 /** One endpoint as the Hooks tab renders it (local shape, decoupled from packages/kit/src/db's WorldEndpoint). */
 export interface HookEndpointRow {
@@ -154,6 +155,7 @@ function Endpoints({
 function Deliveries({ deliveries }: { deliveries: HookDeliveryRow[] }) {
     const t = useTranslations('webhooks')
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
     const [openId, setOpenId] = useState<string | null>(null)
 
     return (
@@ -215,7 +217,7 @@ function Deliveries({ deliveries }: { deliveries: HookDeliveryRow[] }) {
                                     <Box px={8} pb="xs" style={{ color: '#f8f9fa' }}>
                                         <Text size="xs" c="gray.5">
                                             {t('simulatorNextRetry', {
-                                                when: formatWhen(delivery.nextAttemptAt, locale),
+                                                when: formatWhen(delivery.nextAttemptAt, locale, timeZone),
                                             })}
                                         </Text>
                                         {delivery.lastError ? (

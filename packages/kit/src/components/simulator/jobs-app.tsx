@@ -7,6 +7,7 @@ import type { ScheduleSpec } from '../../core/schedules'
 import { JobTimeline, type JobTimelineItem } from '../job-timeline'
 import { chipStyle } from './people-app'
 import { formatWhen } from './format-when'
+import { useDisplayTimeZone } from '../time-zone'
 
 /** Local prop shape (never import the adapter's WorldJob into components) — the world view of a job,
  *  joined to its tenant/org slugs, as the Jobs tab needs to render it. */
@@ -123,6 +124,7 @@ function ScheduleSpecSummary({ spec }: { spec: ScheduleSpec | null }) {
 function WorldClock({ clock }: { clock: WorldClockLike }) {
     const t = useTranslations('simulator')
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
     const [busy, setBusy] = useState(false)
 
     const run = (action: () => void | Promise<void>) => {
@@ -138,7 +140,7 @@ function WorldClock({ clock }: { clock: WorldClockLike }) {
                 {t('clockTitle')}
             </Text>
             <Text size="xs" c="gray.4" data-testid="simulator-clock-now">
-                {formatWhen(clock.worldNow, locale)}
+                {formatWhen(clock.worldNow, locale, timeZone)}
             </Text>
             <Text size="xs" c={clock.offsetMs > 0 ? 'yellow.4' : 'gray.5'} mb={8} data-testid="simulator-clock-offset">
                 {clock.offsetMs > 0 ? t('clockAhead', { hours: hoursAhead }) : t('clockRealTime')}
@@ -200,6 +202,7 @@ function WorldClock({ clock }: { clock: WorldClockLike }) {
 function DevTicker({ ticker }: { ticker: DevTickerLike }) {
     const t = useTranslations('simulator')
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
     const [busy, setBusy] = useState(false)
     const [seconds, setSeconds] = useState(String(ticker.seconds ?? ticker.defaultSeconds))
     // Another process's ticker is live on this world: starting a second is refused, so the button says so up front.
@@ -238,7 +241,10 @@ function DevTicker({ ticker }: { ticker: DevTickerLike }) {
             {ticker.running ? (
                 <Text size="xs" c="gray.4" data-testid="simulator-ticker-ticks">
                     {ticker.lastTickAt
-                        ? t('tickerTicks', { count: ticker.ticks, when: formatWhen(ticker.lastTickAt, locale) })
+                        ? t('tickerTicks', {
+                              count: ticker.ticks,
+                              when: formatWhen(ticker.lastTickAt, locale, timeZone),
+                          })
                         : t('tickerNoTickYet')}
                 </Text>
             ) : null}
@@ -283,6 +289,7 @@ function DevTicker({ ticker }: { ticker: DevTickerLike }) {
 function Schedules({ schedules }: { schedules: ScheduleRowLike[] }) {
     const t = useTranslations('simulator')
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
 
     return (
         <Box style={sectionStyle} data-testid="simulator-schedules">
@@ -328,7 +335,9 @@ function Schedules({ schedules }: { schedules: ScheduleRowLike[] }) {
                                         {schedule.enabled ? t('scheduleEnabled') : t('scheduleDisabled')}
                                     </Text>
                                     <Text size="xs" c="gray.5" style={{ whiteSpace: 'nowrap' }}>
-                                        {t('scheduleNextRun', { when: formatWhen(schedule.nextRunAt, locale) })}
+                                        {t('scheduleNextRun', {
+                                            when: formatWhen(schedule.nextRunAt, locale, timeZone),
+                                        })}
                                     </Text>
                                 </Stack>
                             </Group>
@@ -368,6 +377,7 @@ export function JobsApp({
 }) {
     const t = useTranslations('simulator')
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
     const [openId, setOpenId] = useState<string | null>(null)
     const [busy, setBusy] = useState(false)
 
@@ -448,7 +458,7 @@ export function JobsApp({
                                                 {job.status}
                                             </Text>
                                             <Text size="xs" c="gray.5" style={{ whiteSpace: 'nowrap' }}>
-                                                {formatWhen(job.createdAt, locale)}
+                                                {formatWhen(job.createdAt, locale, timeZone)}
                                             </Text>
                                         </Stack>
                                     </Group>

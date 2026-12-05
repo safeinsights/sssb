@@ -4,6 +4,7 @@ import { Box, Button, Group, SegmentedControl, Stack, Text, UnstyledButton } fro
 import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatWhen } from './format-when'
+import { useDisplayTimeZone } from '../time-zone'
 
 export interface MailItem {
     id: string
@@ -113,6 +114,7 @@ export function MailApp({
 }) {
     const t = useTranslations('simulator')
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
     const [openId, setOpenId] = useState<string | null>(null)
     const open = emails.find((email) => email.id === openId) ?? null
     const links = useMemo(() => (open ? extractLinks(open.html) : []), [open])
@@ -215,7 +217,7 @@ export function MailApp({
                                                     {email.subject}
                                                 </Text>
                                                 <Text size="xs" c="gray.6" style={{ whiteSpace: 'nowrap' }}>
-                                                    {formatWhen(email.at, locale)}
+                                                    {formatWhen(email.at, locale, timeZone)}
                                                 </Text>
                                             </Group>
                                             <Text size="xs" c="gray.5" truncate>

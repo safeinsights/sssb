@@ -118,7 +118,9 @@
         "securitySection": "Seguridad",
         "securityStatusOff": "El inicio de sesión pide solo tu contraseña.",
         "securityStatusOn": "El inicio de sesión pide un código además de tu contraseña.",
-        "securityManage": "Gestionar la seguridad"
+        "securityManage": "Gestionar la seguridad",
+        "timeZoneLabel": "Zona horaria",
+        "timeZoneUnset": "La zona horaria de tu equipo"
     },
     "org": {
         "switchLabel": "Cambiar equipo",
@@ -140,6 +142,17 @@
         "inviteSent": "Invitación enviada a {email}",
         "inviteDuplicate": "Esa dirección ya es miembro o tiene una invitación pendiente.",
         "inviteFailed": "Algo salió mal al enviar la invitación. Inténtalo de nuevo."
+    },
+    "timeZone": {
+        "browser": "Usar la zona horaria de mi navegador",
+        "noMatch": "Ninguna zona horaria coincide.",
+        "orgTitle": "Zona horaria",
+        "orgHint": "Las horas se muestran en esta zona a todas las personas del equipo que no hayan elegido la suya.",
+        "orgLabel": "Zona horaria del equipo",
+        "orgUnset": "La predeterminada del sitio",
+        "save": "Guardar",
+        "saveError": "No se pudo guardar la zona horaria: inténtalo de nuevo.",
+        "saved": "Guardado."
     },
     "events": {
         "toggleGlyph": "▸",
