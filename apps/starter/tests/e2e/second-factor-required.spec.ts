@@ -8,7 +8,8 @@ import { APP_SLUG } from '../../config/app'
 /**
  * A server that requires a second factor of every session (the `second-factor-required` project's own, with
  * `AUTH_SECOND_FACTOR=all`): a person with none signs in and is sent to the security page, the API refuses them, they
- * set up an authenticator app, sign in again with its next code, and land where they were going.
+ * set up an authenticator app, give its next code on the same page, and continue where they were going without signing
+ * in again.
  */
 const PERSON = 'person-owner'
 
@@ -27,7 +28,10 @@ async function ageSecondFactor(page: Page, minutes: number): Promise<void> {
     await page.context().addCookies([{ ...session, value: `${header}.${aged}.${signature}` }])
 }
 
-test('a person with no second factor sets one up, signs in with it and gets in', async ({ page }) => {
+test('a person with no second factor sets one up, gives a code and gets in', async ({ page }) => {
+    // The world as the server started it, whatever an earlier attempt of this test set up: nobody has a factor.
+    expect((await page.request.post('/api/simulator/reset', { data: {} })).ok()).toBe(true)
+
     // Signs in, and is sent from the dashboard to the security page.
     await page.goto('/en/dashboard')
     await page.waitForURL('**/en/signin')
@@ -57,19 +61,19 @@ test('a person with no second factor sets one up, signs in with it and gets in',
     await page.getByTestId('security-backup-saved').check()
     await page.getByTestId('security-done').click()
 
-    // Setting one up is not passing one: sign in again, with the next step's code (the set-up's was taken).
-    await page.getByTestId('security-sign-in-again').click()
-    await page.waitForURL('**/en/signin?returnTo=%2Fen%2Fdashboard')
-    await page.getByTestId(`person-${PERSON}`).click()
-    const code = page.locator('[data-testid="second-factor-step"] input[name="code"]')
-    await code.fill(totpCode(secret, Date.now() + TOTP_PERIOD_SECONDS * 1000))
-    await code.press('Enter')
+    // Setting one up is not passing one: give a code on the same page, the next step's (the set-up's was taken). Signing
+    // in again is still offered beside it.
+    await expect(page.getByTestId('security-sign-in-again')).toBeVisible()
+    await page.getByTestId('security-verify').click()
+    await page.getByTestId('confirm-identity-code').fill(totpCode(secret, Date.now() + TOTP_PERIOD_SECONDS * 1000))
+    await page.getByTestId('confirm-identity-submit').click()
+    await page.getByTestId('security-continue').click()
 
     await page.waitForURL('**/en/dashboard')
     await expect(page.getByTestId('signed-in-as')).toBeVisible()
 
     // Later: the second factor is no longer recent, so asking for a copy of their data asks for one first (a backup
-    // code, since the app's next code was just used to sign in), then asks for the copy.
+    // code, since the app's next code was just used), then asks for the copy.
     await ageSecondFactor(page, 30)
     await page.goto('/en/profile')
     await page.getByTestId('your-data-export-request').click()
