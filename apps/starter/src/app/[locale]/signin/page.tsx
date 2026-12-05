@@ -9,6 +9,9 @@ import { findTenant } from '@/seed'
 import { PickerGlue } from './picker-glue'
 import { RefusedGlue } from './refused-glue'
 
+// Legal links (terms, privacy notice, copyright) are yours to add: give every `SignInScreen` below
+// `legal={<LegalLinks />}`, a `'use client'` component of your own under `src/components`, and the same to `DemoShell` in
+// `src/demo-static/app.tsx`. Nothing renders without it.
 export default async function SignInPage({
     params,
     searchParams,
