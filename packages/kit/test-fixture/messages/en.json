@@ -30,7 +30,8 @@
     },
     "auditActions": {
         "docket": {
-            "created": "filed a docket"
+            "created": "filed a docket",
+            "flagged": "flagged a docket"
         }
     }
 }

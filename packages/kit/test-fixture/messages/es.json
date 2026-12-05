@@ -30,7 +30,8 @@
     },
     "auditActions": {
         "docket": {
-            "created": "registró un expediente"
+            "created": "registró un expediente",
+            "flagged": "marcó un expediente"
         }
     }
 }
