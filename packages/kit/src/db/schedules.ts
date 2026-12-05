@@ -131,7 +131,7 @@ async function drainOne(
         subjectType: 'JobSchedule',
         subjectId: schedule.id,
         // Which job kind ran and the job it spawned (safeinsights/sssb#455): the schedule row alone is no record of
-        // what a firing did, since its kind can change and the row can be deleted.
+        // what a firing did, since `app_user` may change its kind or delete it (migration 0009's grant).
         detail: { jobKind: result.kind, jobId: result.jobId },
     })
     await jobs.start({

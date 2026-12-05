@@ -66,8 +66,10 @@ export function isFrameworkAuditAction(action: string): action is FrameworkAudit
 }
 
 /**
- * The detail key that says WHICH thing a framework verb acted on, where the subject id alone does not: a code, never
- * a person's data (`recordAuditEvent` refuses that). A verb not named here has nothing to add to its label.
+ * The detail key that says WHICH thing a framework verb acted on, or why it came out as it did, where the subject id
+ * alone does not: a code its writer records (../db/schedules.ts, ../db/webhooks.ts, ../server-lib/invite.ts,
+ * ../inbound-email/intake.ts, ../server-lib/personal-data.ts), never a person's data. A verb not named here has
+ * nothing to add to its label.
  */
 const WHICH_KEY: Partial<Record<FrameworkAuditAction, string>> = {
     'membership.invited': 'role',

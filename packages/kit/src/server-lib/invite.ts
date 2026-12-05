@@ -57,8 +57,7 @@ export async function sendOrgInvite(input: {
         action: 'membership.invited',
         subjectType: 'Membership',
         subjectId: membership.id,
-        // The role offered (safeinsights/sssb#455), never the invitee's address, which the trail refuses and an erasure
-        // could not find again in a code.
+        // The role offered (safeinsights/sssb#455), never the invitee's address, which the trail's detail rules refuse.
         detail: { role: input.role },
     })
 
