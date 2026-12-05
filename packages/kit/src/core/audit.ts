@@ -76,7 +76,7 @@ const WHICH_KEY: Partial<Record<FrameworkAuditAction, string>> = {
     'schedule.disabled': 'jobKind',
     'webhook.delivered': 'eventKind',
     'webhook.dead': 'eventKind',
-    'inbound-email.received': 'status',
+    'inbound-email.received': 'outcome',
     'org.binding-refused': 'reason',
     'personal-data.erasure-paused': 'reason',
     'personal-data.export-cancelled': 'reason',
@@ -94,15 +94,46 @@ const VALUE_MAX = 120
 export interface AuditTranslator {
     (key: never, values?: never): string
     has(key: never): boolean
+    raw(key: never): unknown
 }
 
-/** What the helpers call: a translator asked by any key. Every key is one SSSB or the app's catalog defines. */
+/** What the helpers call: a translator asked by any key, each asked for only once `messageAt` has found it. */
 interface AnyKeyTranslator {
     (key: string, values?: Record<string, string | number>): string
     has(key: string): boolean
+    raw(key: string): unknown
 }
 
-const anyKey = (t: AuditTranslator): AnyKeyTranslator => t as unknown as AnyKeyTranslator
+/**
+ * The translator, asked by any key. One with a namespace (`getTranslations('org')`) would look every key up under it
+ * and find none, so it is refused with an error that says so, rather than turning every line into fallback keys.
+ */
+function anyKey(translator: AuditTranslator): AnyKeyTranslator {
+    const t = translator as unknown as AnyKeyTranslator
+    if (!t.has('auditTrail.line'))
+        throw new Error(
+            "SSSB: the audit helpers (@sssb/kit/core/audit) need a translator with no namespace, over the merged catalog: getTranslations() or useTranslations(), never getTranslations('…')",
+        )
+    return t
+}
+
+/** An ICU argument a message names: `{reference}`, `{count, plural, …}`. */
+const ARGUMENT = /\{\s*([A-Za-z_]\w*)\s*[,}]/g
+/** A rich-text tag, which a plain `t()` cannot format. */
+const TAG = /<\/?[A-Za-z][\w-]*\s*\/?>/
+
+/**
+ * The message at `key` when it is one `t(key, values)` formats without an error: a string (not a branch of the catalog,
+ * nor a name every object inherits, such as `constructor`, both of which `t.has` answers true for), with no tag and no
+ * argument `values` lacks. Null otherwise, so the caller falls back before next-intl's `onError` is ever called.
+ */
+function messageAt(t: AnyKeyTranslator, key: string, values: Record<string, string> = {}): string | null {
+    if (!t.has(key)) return null
+    const raw = t.raw(key)
+    if (typeof raw !== 'string' || TAG.test(raw)) return null
+    for (const [, name] of raw.matchAll(ARGUMENT)) if (name !== undefined && !Object.hasOwn(values, name)) return null
+    return raw
+}
 
 /** The columns of an audit row a line is made from (`audit_events`, camel-cased as the app reads them). */
 export interface AuditRowView {
@@ -219,7 +250,10 @@ export function auditActionLabel(translator: AuditTranslator, row: Pick<AuditRow
     if (isFrameworkAuditAction(row.action)) return t(`auditTrail.actions.${row.action}`)
     if (!VERB.test(row.action)) return clip(row.action)
     const key = `auditActions.${row.action}`
-    return t.has(key) ? t(key, topLevel(row.detail)) : row.action
+    const values = topLevel(row.detail)
+    // A label that names an argument this row's detail lacks (a row written before the app recorded it) reads as the
+    // verb too, rather than as next-intl's fallback key.
+    return messageAt(t, key, values) === null ? row.action : t(key, values)
 }
 
 /** Which thing a framework verb acted on, from its detail (`schedule.fired`'s job kind), or null. */
@@ -242,7 +276,7 @@ export function auditActorLabel(translator: AuditTranslator, actor: AuditActorVi
             return t('auditTrail.actor.machine', { id: clip(actor.id) })
         case 'system': {
             const key = `auditTrail.systemActors.${actor.name}`
-            return SEGMENT.test(actor.name) && t.has(key) ? t(key) : t('auditTrail.actor.system')
+            return SEGMENT.test(actor.name) && messageAt(t, key) !== null ? t(key) : t('auditTrail.actor.system')
         }
     }
 }

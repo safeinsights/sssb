@@ -19,7 +19,10 @@ import {
 // the module, since a test in `core` may not import next-intl either.
 
 const APP: MessageTree = {
-    auditActions: { docket: { created: 'filed docket {reference}', flagged: 'flagged a docket' } },
+    auditActions: {
+        docket: { created: 'filed docket {reference}', flagged: 'flagged a docket', bold: 'filed <b>a</b> docket' },
+        ticket: { created: 'opened a ticket' },
+    },
 }
 
 function translator(framework: MessageTree, app: MessageTree = APP): AuditTranslator {
@@ -83,6 +86,39 @@ describe('what: auditActionLabel', () => {
         )
     })
 
+    test("a label this row cannot fill, a branch of the catalog, or an inherited name reads as the verb, and next-intl's onError is never called", () => {
+        const errors: string[] = []
+        const strict = createTranslator({
+            locale: 'en',
+            messages: mergeMessages(enFramework as MessageTree, APP),
+            onError: (error) => errors.push(error.code),
+        })
+        // A row written before the app recorded `reference`, or with no detail at all.
+        expect(auditActionLabel(strict, { action: 'docket.created' })).toBe('docket.created')
+        expect(auditActionLabel(strict, { action: 'docket.created', detail: null })).toBe('docket.created')
+        expect(auditActionLabel(strict, { action: 'docket.created', detail: { other: 'x' } })).toBe('docket.created')
+        // A verb that names a branch of the catalog, not a label.
+        expect(auditActionLabel(strict, { action: 'ticket' })).toBe('ticket')
+        // Names every object inherits.
+        expect(auditActionLabel(strict, { action: 'constructor' })).toBe('constructor')
+        expect(auditActionLabel(strict, { action: 'ticket.toString' })).toBe('ticket.toString')
+        expect(auditActorLabel(strict, { kind: 'system', name: 'toString' })).toBe('The app')
+        // A label with rich-text tags, which a plain t() cannot format.
+        expect(auditActionLabel(strict, { action: 'docket.bold' })).toBe('docket.bold')
+        expect(errors).toEqual([])
+    })
+
+    test('a translator with a namespace is refused, saying why', () => {
+        const scoped = createTranslator({
+            locale: 'en',
+            namespace: 'auditTrail',
+            messages: mergeMessages(enFramework as MessageTree, APP),
+        })
+        expect(() => auditActionLabel(scoped as unknown as AuditTranslator, { action: 'schedule.fired' })).toThrow(
+            /no namespace/,
+        )
+    })
+
     test('a verb that is not a key path is never looked up, and comes back as text', () => {
         expect(auditActionLabel(t, { action: 'auditTrail..line' })).toBe('auditTrail..line')
         expect(auditActionLabel(t, { action: '<b>x</b>' })).toBe('<b>x</b>')
@@ -98,6 +134,7 @@ describe('which: auditWhich', () => {
         ['membership.invited', { role: 'admin' }, 'admin'],
         ['job.submitted', { jobKind: 'fixture-export' }, 'fixture-export'],
         ['agreement.accepted', { version: 3 }, '3'],
+        ['inbound-email.received', { outcome: 'unmatched', cause: 'declined' }, 'unmatched'],
     ])('%s says which from its detail', (action, detail, which) => {
         expect(auditWhich({ action, detail })).toBe(which)
     })
