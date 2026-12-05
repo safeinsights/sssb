@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import enFramework from '../i18n/messages/en.json'
 import { ProfileScreen, type ProfileValues } from './profile-screen'
 import { JobTimeline } from './job-timeline'
+import { AcceptancesSection } from './agreements/acceptances-section'
 import { DisplayTimeZoneProvider, useDisplayTimeZone } from './time-zone'
 
 /**
@@ -109,6 +110,39 @@ describe('the display time zone provider', () => {
     })
 })
 
+describe('the agreements a person accepted', () => {
+    async function render(timeZone: string | undefined) {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        const acceptances = [
+            { agreementId: 'a', title: 'Terms', kind: 'terms', version: 1, acceptedAt: '2026-12-06T03:00:00.000Z' },
+        ]
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={enFramework}>
+                    <MantineProvider>
+                        <DisplayTimeZoneProvider timeZone={timeZone}>
+                            <AcceptancesSection acceptances={acceptances} />
+                        </DisplayTimeZoneProvider>
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => root.unmount())
+        return container.textContent ?? ''
+    }
+
+    it("are dated in the display zone's day, with its name", async () => {
+        expect(await render('America/Chicago')).toContain('Dec 5, 2026 CST')
+    })
+
+    it('are dated with the UTC day, as before, with no zone set', async () => {
+        expect(await render(undefined)).toContain('2026-12-06')
+    })
+})
+
 describe("the profile screen's time zone field", () => {
     async function render(initial: ProfileValues, onSave: (values: ProfileValues) => Promise<void> = async () => {}) {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -155,6 +189,17 @@ describe("the profile screen's time zone field", () => {
             expect(field.value).toBe('Asia/Kolkata')
         } finally {
             listed.mockRestore()
+        }
+    })
+
+    it('shows a saved zone this runtime does not know at all', async () => {
+        const known = vi.spyOn(Intl, 'supportedValuesOf').mockReturnValue(['UTC'])
+        try {
+            const container = await render({ name: 'Ada Keeper', locale: 'en', timeZone: 'Europe/Kyiv' })
+            const field = container.querySelector<HTMLInputElement>('[data-testid="profile-time-zone"]')!
+            expect(field.value).toBe('Europe/Kyiv')
+        } finally {
+            known.mockRestore()
         }
     })
 

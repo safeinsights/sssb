@@ -3,7 +3,7 @@
 import { Button, Card, Group, Select, Stack, Text, Title } from '@mantine/core'
 import { NextIntlClientProvider, useLocale, useMessages, useTimeZone, useTranslations } from 'next-intl'
 import { createContext, type ReactNode, useContext, useMemo, useState, useSyncExternalStore } from 'react'
-import { BROWSER_TIME_ZONE, isIanaTimeZone, listTimeZones, resolveDisplayTimeZone } from '../core/time-zone'
+import { BROWSER_TIME_ZONE, canonicalTimeZone, listTimeZones } from '../core/time-zone'
 
 /**
  * The display time zone on the client (safeinsights/sssb#454; the layers are `@sssb/kit/core/time-zone`'s). SSSB's
@@ -42,11 +42,9 @@ export function DisplayTimeZoneProvider({
     children: ReactNode
 }) {
     const live = useSyncExternalStore(noSubscription, browser ? browserZone : noZone, noZone)
-    const zone = resolveDisplayTimeZone({
-        person: browser ? BROWSER_TIME_ZONE : undefined,
-        browser: live,
-        org: timeZone,
-    })
+    // The server's zone as it was resolved, not checked again against this runtime's `Intl`, which may not know it:
+    // the context then agrees with the server's render, and only the formatting falls back.
+    const zone = browser ? (canonicalTimeZone(live) ?? timeZone) : timeZone
     const provided = <DisplayTimeZoneContext.Provider value={zone}>{children}</DisplayTimeZoneContext.Provider>
     return browser ? <BrowserZoneIntl timeZone={zone}>{provided}</BrowserZoneIntl> : provided
 }
@@ -63,6 +61,15 @@ function BrowserZoneIntl({ timeZone, children }: { timeZone: string | undefined;
             {children}
         </NextIntlClientProvider>
     )
+}
+
+/**
+ * Whether a picker's value is a zone someone saved: anything but the empty choice and `browser`. Not asked of this
+ * runtime's `Intl`, which may not know a zone the server's did (an older browser's `Europe/Kyiv`); the server validated
+ * it before it was stored.
+ */
+function isSavedZone(value: string): boolean {
+    return value !== TIME_ZONE_UNSET && value !== UNSET_OPTION && value !== BROWSER_TIME_ZONE
 }
 
 /** The empty choice of {@link TimeZoneSelect}: no setting of one's own, so the layer below applies. */
@@ -97,7 +104,7 @@ export function TimeZoneSelect({
             ...(withBrowser ? [{ value: BROWSER_TIME_ZONE, label: t('browser') }] : []),
             // The current value is always an option: a runtime may spell a zone another way than the one that stored it
             // (`Asia/Calcutta` and `Asia/Kolkata`), and a Select whose value is no option shows nothing.
-            ...[...new Set([...(isIanaTimeZone(value) ? [value] : []), ...listTimeZones()])].map((zone) => ({
+            ...[...new Set([...(isSavedZone(value) ? [value] : []), ...listTimeZones()])].map((zone) => ({
                 value: zone,
                 label: zone,
             })),
