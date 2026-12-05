@@ -7,11 +7,12 @@
  * 1. the person's own setting (`AuthUser.timeZone`): an IANA name, or `browser`, "use my browser's zone";
  * 2. the org's (`organizations.time_zone`, migration 0027), set by the org's admins;
  * 3. the deployment's default (`params.ui.timeZone`, which `SssbApp` passes as `DISPLAY_TIME_ZONE`);
- * 4. none: every surface renders as it did before there was a display zone, which is UTC on the server.
+ * 4. none: every surface renders as it did before there was a display zone; the server's own zone (UTC on Lambda)
+ *    is then next-intl's.
  *
  * Layer 4 is "unset", not a zone: {@link resolveDisplayTimeZone} answers `undefined`, and {@link formatInstant} then
  * formats exactly as SSSB did before, with no abbreviation (the personal-data screens' days in UTC, the Simulator's
- * times in the browser's zone). With a zone, every time carries the zone's short name ("CST", "GMT-6").
+ * and the bell's times in the runtime's zone: the browser's, once the page is live). With a zone, every time carries the zone's short name ("CST", "GMT-6").
  *
  * Pure TypeScript: the client screens, the server and the static demo all read it.
  */

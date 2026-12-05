@@ -11649,7 +11649,7 @@ setting, then the org's, then the deployment's (`params.ui.timeZone`), then UTC.
 
 - **"Unset" renders as before, not as UTC with a name.** With no layer set, `resolveDisplayTimeZone` answers
   `undefined` and every surface formats as it did: the personal-data days in UTC, the Simulator's and the bell's times
-  in the browser's zone, next-intl at its own default (the server's zone, UTC on Lambda), and no zone name anywhere.
+  in the runtime's zone (the browser's, once the page is live), next-intl at its own default (the server's zone, UTC on Lambda), and no zone name anywhere.
   The chain's "then UTC" is that server default. Rejected: ending the chain in a literal `UTC`, which would add "UTC"
   to every time and move the Simulator's from the browser's zone on every deployment that sets nothing, against the
   issue's "an unset parameter renders exactly as today".
@@ -11679,7 +11679,7 @@ setting, then the org's, then the deployment's (`params.ui.timeZone`), then UTC.
   authorizes on a subject of its own. Rejected: an operator-only setting (no request may write it, as
   `provider_org_id`), which leaves a team no say in its own zone; and any member, which lets one member change every
   colleague's times. The audit row is written after the update, not in its transaction, as `recordAuditEvent` takes
-  the port: a failure between the two leaves the change unrecorded, as every audited write here would.
+  the port: a failure between the two leaves the change unrecorded.
 - **The person's setting is stored where their locale is**: the identity provider's public metadata (`timeZone`
   beside `locale`) in real mode, the profile overrides in simulated mode, set through `updateProfile`, with `null`
   clearing it. Like the locale it is the account's own, so `clearAppData` leaves it. Rejected: a table of SSSB's, which

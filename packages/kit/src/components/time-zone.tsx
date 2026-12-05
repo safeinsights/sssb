@@ -24,13 +24,14 @@ const noZone = () => undefined
 /**
  * Gives the display zone to everything under it. `timeZone` is what the server resolved (the person's own IANA
  * setting, else the org's, else the deployment's; `@sssb/kit/server-lib/display-time-zone`'s `DisplayTimeZone` passes
- * it), or the deployment's default in the static demo. `browser` says the person chose "use my browser's zone", which
+ * it), or the zone the static demo's URL names. `browser` says the person chose "use my browser's zone", which
  * only the browser can resolve: the first render (the server's, and hydration) shows `timeZone`, and the browser's
  * zone replaces it once the page is live, so the server's markup and the first client render agree.
  *
  * Under `browser` it also re-provides next-intl's `locale` and `messages` with the browser's zone, so an app's own
  * `useFormatter()` follows the person too; a `formats`, `now` or `onError` given to an outer provider is not carried
- * over. Without `browser` next-intl's zone is the request config's, which the kit resolves the same way.
+ * over, and with no zone resolved next-intl keeps its outer provider's. Without `browser` next-intl's zone is the
+ * request config's, which the kit resolves the same way.
  */
 export function DisplayTimeZoneProvider({
     timeZone,
@@ -52,8 +53,8 @@ export function DisplayTimeZoneProvider({
 function BrowserZoneIntl({ timeZone, children }: { timeZone: string | undefined; children: ReactNode }) {
     const locale = useLocale()
     const messages = useMessages()
-    // With no zone resolved yet (no layer below the browser's), next-intl keeps the zone its outer provider had, as the
-    // server rendered with it.
+    // While no zone is resolved (before the page is live, when no layer below the browser's is set), next-intl keeps
+    // the zone its outer provider had, which the server rendered with.
     const outer = useTimeZone()
     const zone = timeZone ?? outer
     return (
@@ -103,7 +104,8 @@ export function TimeZoneSelect({
             { value: UNSET_OPTION, label: unsetLabel },
             ...(withBrowser ? [{ value: BROWSER_TIME_ZONE, label: t('browser') }] : []),
             // The current value is always an option: a runtime may spell a zone another way than the one that stored it
-            // (`Asia/Calcutta` and `Asia/Kolkata`), and a Select whose value is no option shows nothing.
+            // (`Asia/Calcutta` and `Asia/Kolkata`) or not know it at all, and a Select whose value is no option shows
+            // nothing.
             ...[...new Set([...(isSavedZone(value) ? [value] : []), ...listTimeZones()])].map((zone) => ({
                 value: zone,
                 label: zone,
@@ -127,7 +129,7 @@ export function TimeZoneSelect({
 
 /**
  * An org admin's card for the org's display zone (the org layer). The app renders it for a person who may update the
- * org (`authorize(user, orgId, 'update', { type: 'Org', orgId })`) and saves through its own route, which authorizes
+ * org (`authorize(user, user.orgSlug, 'update', { type: 'Org', orgId: user.orgSlug })`) and saves through its own route, which authorizes
  * the same way and calls `setOrgTimeZone` (`@sssb/kit/db/org-time-zone`). `onSave` rejects when the zone was not
  * saved; the card then says so and keeps the choice.
  */

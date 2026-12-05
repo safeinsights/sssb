@@ -12,7 +12,8 @@ const TIME_ZONE_MAX_LENGTH = 64
 
 /**
  * Whether `value` is an IANA time zone name this Node knows: the shape and bound above, and one `Intl.DateTimeFormat`
- * accepts. The server's Lambda runs Node with the same full ICU data, so a name accepted here is one it knows too.
+ * accepts. The synth's Node and the server's may carry different ICU data, so the server checks again: a name its
+ * runtime does not know makes it throw (@sssb/kit's `adapters/display-time-zone.ts`).
  * @param {unknown} value
  * @returns {value is string}
  */
