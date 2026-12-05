@@ -80,9 +80,16 @@ describe("a request's display time zone", () => {
         expect(h.orgTimeZoneForSlugs).not.toHaveBeenCalled()
     })
 
-    it("fails when the org's row cannot be read, or the deployment's zone is no zone", async () => {
-        h.orgTimeZoneForSlugs.mockRejectedValue(new Error('connection refused'))
-        await expect(resolve()).rejects.toThrow('connection refused')
+    it('passes over an unreadable org row, saying so, and fails on a deployment zone that is no zone', async () => {
+        vi.stubEnv('DISPLAY_TIME_ZONE', 'America/Chicago')
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+            h.orgTimeZoneForSlugs.mockRejectedValue(new Error('column "time_zone" does not exist'))
+            expect(await resolve()).toEqual({ timeZone: 'America/Chicago', browser: false })
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('column "time_zone" does not exist'))
+        } finally {
+            warn.mockRestore()
+        }
         h.orgTimeZoneForSlugs.mockResolvedValue(null)
         vi.stubEnv('DISPLAY_TIME_ZONE', 'Mars/Olympus')
         await expect(resolve()).rejects.toThrow(/DISPLAY_TIME_ZONE/)

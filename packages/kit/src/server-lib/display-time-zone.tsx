@@ -24,8 +24,8 @@ export interface RequestDisplayTimeZone {
  * (`DISPLAY_TIME_ZONE`, from `params.ui.timeZone`). The layers are `@sssb/kit/core/time-zone`'s.
  *
  * Signed out, or where no session can be read (a request config rendered outside a request), only the deployment's
- * default applies. A malformed `DISPLAY_TIME_ZONE` throws, as a misconfigured deployment should, and so does a failed
- * read of the org's row.
+ * default applies. A malformed `DISPLAY_TIME_ZONE` throws, as a misconfigured deployment should. An org row that cannot
+ * be read (a server running before migration 0027, a database that cannot be reached) is logged and passed over.
  *
  * The org layer reads the active org's zone without `authorize`, as the theme is read: it is the display setting of
  * the org the session itself places the person in, and says nothing else about it.
@@ -41,9 +41,18 @@ export const requestDisplayTimeZone = cache(async (): Promise<RequestDisplayTime
         // No session to read here (no request, or no provider middleware): the deployment's default alone.
     }
     const person = user?.timeZone
-    // Outside the `try`: a database that cannot be read fails the request, as it does everywhere else, rather than
-    // showing the page in another zone with nothing logged.
-    const org = user ? await orgTimeZoneForSlugs(db, user.tenantSlug, user.orgSlug) : null
+    let org: string | null = null
+    if (user) {
+        try {
+            org = await orgTimeZoneForSlugs(db, user.tenantSlug, user.orgSlug)
+        } catch (error) {
+            // A display setting is not worth a failed page, nor a dropped notification (whose copy goes through the
+            // request config): a server that runs before migration 0027 has, or a database that cannot be read, shows
+            // the layers below the team's, and says so in the log.
+            const message = error instanceof Error ? error.message : String(error)
+            console.warn(`SSSB display time zone: the team's zone could not be read (${message})`)
+        }
+    }
     const browser = person === BROWSER_TIME_ZONE
     return {
         timeZone: resolveDisplayTimeZone({ person: browser ? undefined : person, org, deployment }),
