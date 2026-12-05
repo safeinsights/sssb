@@ -11860,8 +11860,9 @@ done with each, and corrects one sentence of "A layered display time zone" above
   is set) and what `DisplayTimeZone` hands the provider; three mutations each turned it red (no org layer, no `browser`
   flag, no zone in the request config). An e2e (`apps/showcase/tests/e2e/display-time-zone.spec.ts`) sets a team's zone
   through `OrgTimeZoneCard` and sees `GMT+9` on a job's timeline, clearing the zone in an `afterEach` hook. It fits the
-  chromium project's budget (a test gets 20 s; it makes two navigations and one job, as `jobs-export.spec.ts` does). It
-  runs on CI, since these sessions start no dev server.
+  chromium project's budget (a test gets 20 s; it signs in, opens the org page, waits for its reload, opens the
+  dashboard and runs one job, as `jobs-export.spec.ts` runs one). It runs on CI, since these sessions start no dev
+  server.
 - **L2. A failed read of the org's row is logged and passed over** (`console.warn`, then the layers below the team's).
   A first fix let it fail the request; this PR's review found that a server updated before migration 0027 has run
   would then fail every signed-in page and drop every notification whose copy goes through the request config, for a
@@ -11869,7 +11870,8 @@ done with each, and corrects one sentence of "A layered display time zone" above
   database that cannot be reached to fail the same pages.
 - **L13, corrected.** "Under a fixed org source no one may update the `Org`" (in "A layered display time zone" above,
   the guide and `setOrgTimeZone`'s comment) is too strong: the ordinary rule admits no one, but a manage-all operator
-  passes every check. The guide, the changeset and the comment now say "the ordinary rule admits no one".
+  passes it (`manageAll` allows before the per-subject rules, `core/abilities.ts`). The guide, the changeset and the
+  comment now say "the ordinary rule admits no one".
 - **Fixed in place:** L1 (the changesets' gaps: where `tenantId` and `orgId` come from, what the layout wraps, the
   `tenants` import in the theme scaffold), L7 and L8 (a clause in the guide on what a browser-zone person's inner
   provider drops, and a line in its Personal data section on the zone kept on the account), L10 (the two exports in
