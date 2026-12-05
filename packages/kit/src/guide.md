@@ -408,7 +408,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   to the app. `auth.getCurrentUser()` answers null and `auth.requireUser()` throws `SecondFactorRequiredError`, which
   `src/app/api/respond.ts` answers 401 `{ error: 'second-factor-required' }` (checked before `AuthRequiredError`, which
   it extends), with which a client can send the person to the security page rather than to sign in. Nothing in SSSB's
-  clients reads that body yet (safeinsights/sssb#449): a session that becomes pending while a page is open sees its
+  clients reads that body yet: a session that becomes pending while a page is open sees its
   calls fail until the next navigation, which the sign-in page routes to the security page.
 - What such a session still reaches: sign-in, accept-invite, sign-out, the security page, the identity provider's own
   browser API and, in simulated mode, the Simulator's enrolment routes. The security page stays out of `(protected)`, reads `auth.pendingSecondFactor()` (which

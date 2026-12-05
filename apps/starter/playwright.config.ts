@@ -39,7 +39,7 @@ const E2E_BUILD = process.env['E2E_BUILD'] === '1'
  *
  * It always serves a production build, since `next dev` allows one server per app directory: with `E2E_BUILD=1` the
  * build the first server made (Playwright starts them in order), otherwise one it makes while that dev server runs.
- * If you add a project, check which projects `sssb ci` runs in its e2e shards (safeinsights/sssb#445).
+ * If you add a project, check which projects `sssb ci` runs in its e2e shards.
  */
 const APP_PORT = Number(new URL(BASE_URL).port)
 const SECOND_FACTOR_PORT =
