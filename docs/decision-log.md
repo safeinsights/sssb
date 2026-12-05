@@ -11674,6 +11674,7 @@ these are its medium and low findings, fixed or left with a reason.
   covers no adopter's app.
 - **No contrast check on the color.** Rejected: refusing hues whose shade 8 is light under white text, a rule the
   seed's tenants have never been held to; filed as safeinsights/sssb#458.
+
 ## The app's legal links on SSSB's sign-in and accept-invite screens (2026-12-05, `feat/legal-links-slot`)
 
 safeinsights/sssb#457 first proposed deployment parameters and a footer component. The maintainer narrowed it: the app
