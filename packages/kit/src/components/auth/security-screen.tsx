@@ -141,6 +141,8 @@ export function SecurityScreen({
     if (pending && pending.returnTo !== returnTo) setReturnTo(pending.returnTo)
     const [leaving, setLeaving] = useState(false)
     const [leaveFailed, setLeaveFailed] = useState(false)
+    /** A pending person's code was taken: while the server still says pending, the screen says so and offers sign-in. */
+    const [codeTaken, setCodeTaken] = useState(false)
     const [state, setState] = useState(initial ?? NO_SECOND_FACTOR)
     const [view, setView] = useState<View>({ name: 'overview' })
     const [busy, setBusy] = useState(false)
@@ -348,6 +350,7 @@ export function SecurityScreen({
             done: async () => {
                 setView({ name: 'overview' })
                 setNotice('removed')
+                setCodeTaken(false)
                 setState((current) => withAuthenticator(current, false))
                 await changed()
             },
@@ -367,6 +370,7 @@ export function SecurityScreen({
         void run(() => client.verify(), {
             done: async () => {
                 setView({ name: 'overview' })
+                setCodeTaken(true)
                 await changed()
             },
         })
@@ -541,8 +545,14 @@ export function SecurityScreen({
                 {view.name !== 'overview' ? null : pending ? (
                     <Stack gap="sm" align="flex-start">
                         {hasFactor ? (
-                            <Text size="sm">
-                                {t(hasAuthenticator ? 'securityPendingVerifyLead' : 'securityPendingFinish')}
+                            <Text size="sm" data-testid="security-pending-finish">
+                                {t(
+                                    codeTaken
+                                        ? 'securityPendingCodeTaken'
+                                        : hasAuthenticator
+                                          ? 'securityPendingVerifyLead'
+                                          : 'securityPendingFinish',
+                                )}
                             </Text>
                         ) : null}
                         {leaveFailed ? (
@@ -550,13 +560,14 @@ export function SecurityScreen({
                                 {t('refusedSignOutError')}
                             </Text>
                         ) : null}
-                        {hasAuthenticator ? (
-                            <Button loading={busy} onClick={verifyToContinue} data-testid="security-verify">
+                        {/* Once a code was taken and the session still does not count, another code would not help. */}
+                        {hasAuthenticator && !codeTaken ? (
+                            <Button disabled={busy || leaving} onClick={verifyToContinue} data-testid="security-verify">
                                 {t('securityPendingVerify')}
                             </Button>
                         ) : null}
                         <Button
-                            variant={hasFactor && !hasAuthenticator ? 'filled' : 'default'}
+                            variant={hasFactor && (!hasAuthenticator || codeTaken) ? 'filled' : 'default'}
                             disabled={busy}
                             loading={leaving}
                             onClick={() => void leave(pending.signInAgain)}

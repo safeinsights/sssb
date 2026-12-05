@@ -33,7 +33,9 @@ const E2E_BUILD = process.env['E2E_BUILD'] === '1'
  * A second server, with a second factor required of every session (`AUTH_SECOND_FACTOR=all`), for the
  * `second-factor-required` project: the setting is read when a server starts, so it cannot share the first one. Its
  * port is 10000 above the app's own where that stays below 32768, Linux's first port for outbound connections, and
- * 10000 below it otherwise, so each app and each worktree has its own (`E2E_SECOND_FACTOR_PORT` overrides it). It has a
+ * 10000 below it otherwise, so each app and each worktree has its own. Two cases still collide or reach that range, and
+ * fail loudly (a port already in use): an app on 23000-23599 meets a built-in slot's second server (13000-13599), and an
+ * app's own port of 42768 or more gives one at 32768 or more. `E2E_SECOND_FACTOR_PORT` overrides it. It has a
  * world of its own, emptied each time it starts, and the spec resets it before it begins, so nobody has a factor on a
  * retry either.
  *

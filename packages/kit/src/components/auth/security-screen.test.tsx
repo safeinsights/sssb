@@ -895,8 +895,26 @@ describe('a person whose session lacks a required second factor', () => {
         expect(screen.onChanged).toHaveBeenCalledTimes(1)
         await screen.rerender({ pending: pendingOn(signInAgain) })
         expect(id(screen.container, 'security-continue')).toBeNull()
+        // Says the code was taken, and offers only what can still help: signing in again.
+        expect(id(screen.container, 'security-pending-finish')?.textContent).toBe(copy.securityPendingCodeTaken)
+        expect(id(screen.container, 'security-verify')).toBeNull()
+        expect(id(screen.container, 'security-sign-in-again')?.getAttribute('data-variant')).toBe('filled')
         await click(screen.container, 'security-sign-in-again')
         expect(signInAgain).toHaveBeenCalledTimes(1)
+    })
+
+    it('holds both ways on while a code is being asked for, and the code while signing out', async () => {
+        const screen = await render(APP, { extras: { pending: pendingOn(() => new Promise<boolean>(() => {})) } })
+        let answer: (outcome: SecondFactorChallenge<void>) => void = () => {}
+        screen.client.verify.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+        await click(screen.container, 'security-verify')
+        expect(id(screen.container, 'security-sign-in-again')?.hasAttribute('disabled')).toBe(true)
+        expect(id(screen.container, 'security-verify')?.hasAttribute('disabled')).toBe(true)
+        await act(async () => answer({ status: 'refused', reason: 'failed' }))
+        await settleUi()
+        expect(id(screen.container, 'security-sign-in-again')?.hasAttribute('disabled')).toBe(false)
+        await click(screen.container, 'security-sign-in-again')
+        expect(id(screen.container, 'security-verify')?.hasAttribute('disabled')).toBe(true)
     })
 
     it('says so when the code cannot be asked for, and changes nothing', async () => {

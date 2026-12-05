@@ -11605,7 +11605,10 @@ these are its medium and low findings, fixed or left with a reason.
   with nobody holding a factor, as the first attempt does. Rejected: a seed person per attempt (the starter's tenant has
   two people and CI tries three times) and `retries: 0` for the project (a flake becomes a failure).
 - **The second e2e server's port stays below 32768** (L6): 10000 above the app's own where that is below 32768, else
-  10000 below, so a worktree's derived port (20000-29999) never lands in Linux's range for outbound connections.
+  10000 below, so a worktree's derived port (20000-29999) never lands in Linux's range for outbound connections. Two
+  cases remain, both loud (a port in use): a derived port of 23000-23599 gives the second port of a built-in slot
+  (13000-13599), and a declared default of 42768 or more still gives one at 32768 or more; no offset keeps
+  every band apart below 32768.
   Rejected: a port slot of `@sssb/tools/ports` for it, which slice 3 rejected (the config could fail to load). Its
   comment no longer describes safeinsights/sssb#445 as behaviour.
 - **Changesets** (M2, M3, L5). The step-up entry points real mode at `RealSecondFactorClientBridge`, names who must
@@ -11621,6 +11624,9 @@ these are its medium and low findings, fixed or left with a reason.
   the restricted flag alone. ADR-0003 gets a correcting addendum. The guide's examples name invitations and webhook
   endpoints, and say nothing holds an app's own routes to the step-up. The cutover row asks for a refused Server Action
   only where the app has one, and carries the phone-only check (M5, safeinsights/sssb#448).
+- **A code taken while the server still says pending** (from this PR's review): the screen says the code was taken
+  and that signing in again finishes, and stops offering another code, which would not help. The code button is held
+  while a sign-out is out, and both are held while a code is asked for.
 - **Stories** (L9) for each `AccountRefused` reason and the pending screen's code, Continue and home link; **Spanish**
   (L11) "agregó", as the card's button says.
 - **Left as they are.** L7, a download whose check and navigation straddle the step-up's minute: rare, and the person

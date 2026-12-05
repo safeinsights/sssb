@@ -95,6 +95,7 @@
         "securityPendingFinish": "Vuelve a iniciar sesión para que esta sesión se compruebe con tu segundo factor.",
         "securityPendingVerifyLead": "Escribe un código de tu aplicación de autenticación, o un código de respaldo, para terminar de iniciar esta sesión. O vuelve a iniciar sesión.",
         "securityPendingVerify": "Escribir un código para continuar",
+        "securityPendingCodeTaken": "Se aceptó tu código, pero esta sesión aún no lo cuenta. Vuelve a iniciar sesión para terminar.",
         "securitySignInAgain": "Volver a iniciar sesión para terminar",
         "securityPendingDone": "Esta sesión ya ha superado tu segundo factor.",
         "securityContinue": "Continuar",

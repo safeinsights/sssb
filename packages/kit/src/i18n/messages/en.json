@@ -95,6 +95,7 @@
         "securityPendingFinish": "Sign in again so that this session is checked with your second factor.",
         "securityPendingVerifyLead": "Enter a code from your authenticator app, or a backup code, to finish signing in to this session. Or sign in again.",
         "securityPendingVerify": "Enter a code to continue",
+        "securityPendingCodeTaken": "Your code was taken, but this session does not count it yet. Sign in again to finish.",
         "securitySignInAgain": "Sign in again to finish",
         "securityPendingDone": "This session has passed your second factor.",
         "securityContinue": "Continue",
