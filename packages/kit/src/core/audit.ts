@@ -61,7 +61,7 @@ export type FrameworkAuditAction = (typeof FRAMEWORK_AUDIT_ACTIONS)[number]
 const FRAMEWORK_ACTION_SET: ReadonlySet<string> = new Set(FRAMEWORK_AUDIT_ACTIONS)
 
 /** Whether `action` is one of SSSB's own verbs, labelled in the framework catalog. */
-export function isFrameworkAuditAction(action: string): action is FrameworkAuditAction {
+function isFrameworkAuditAction(action: string): action is FrameworkAuditAction {
     return FRAMEWORK_ACTION_SET.has(action)
 }
 
