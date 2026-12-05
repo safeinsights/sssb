@@ -7,8 +7,9 @@ import type { CheckImpl } from './types'
 
 /**
  * `theme-tokens`: the theme the app renders is the one its deployment declares. `getTenantTheme` reads the identity
- * seam's optional `themeTokens`, while `SssbApp` checks `params.ui.theme` (`config/params.ts`): an app that sets one
- * and not the other would deploy and show nothing of it. An app that sets neither passes.
+ * seam's optional `themeTokens`, while `SssbApp` checks `params.ui.theme` (`config/params.ts`): an app that set only
+ * the parameter would deploy and show nothing of it, and one that set only the export would skip synth's check. An app
+ * that sets neither passes.
  */
 export const themeTokens: CheckImpl = {
     tests: {

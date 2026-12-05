@@ -4,8 +4,9 @@ import { parseThemeTokens } from './core/theme-tokens'
 import { seamThemeTokens } from './seam-theme-tokens'
 
 /**
- * Per-tenant theming seam (ADR-0005). A tenant's theme comes from its seed record; each seeded tenant has a distinct
- * theme so the seam stays exercised.
+ * Per-tenant theming seam (ADR-0005). A tenant's theme comes from its seed record, then the deployment's tokens
+ * (`getTenantTheme`, below); each seeded tenant here and in a generated app has a distinct theme so the seam stays
+ * exercised.
  */
 /**
  * The first seeded tenant's slug, from the app's OWN seed rather than named here: a framework constant spelling one

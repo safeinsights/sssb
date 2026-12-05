@@ -1156,13 +1156,14 @@ multi-factor requirement complements `all`; it cannot scope, and on a shared ins
 
 ### The deployment's theme: `params.ui.theme`
 
-A deployment sets its look in `apps/<app>/config/theme.ts`, which `apps/<app>/config/params.ts` holds as `params.ui.theme`:
-`primaryColor`, one of Mantine's own color names, and `radius`, `xs`, `sm`, `md`, `lg` or `xl`. These are the tokens
-`getTenantTheme` reads from a tenant; the shade stays SSSB's. The app renders them through the identity seam's
-`themeTokens`, an export of that same object (`apps/<app>/src/app-config/identity.ts`), in `pnpm dev` as in a deployment;
-`SssbApp` fails synth on a token or choice the app would throw on. They are built into the app: a change needs a new
-build. The conformance suite's `theme-tokens` check fails an app where the parameter and the export differ. The static
-demo is themed as no tenant, as a signed-out page is, so it shows the deployment's tokens.
+A deployment sets its look in `apps/<app>/config/theme.ts`, which `apps/<app>/config/params.ts` holds as
+`params.ui.theme`: `primaryColor`, one of Mantine's own color names, and `radius`, `xs`, `sm`, `md`, `lg` or `xl`.
+These are the tokens `getTenantTheme` reads from a tenant; the shade stays SSSB's. The app renders them through the
+identity seam's `themeTokens`, an export of that same object (`apps/<app>/src/app-config/identity.ts`), in `pnpm
+dev` as in a deployment; `SssbApp` fails synth on a token or choice the app would throw on. They are built into the
+app: a change needs a new build. The conformance suite's `theme-tokens` check fails an app where the parameter and
+the export differ. The generated app's static demo is themed as no tenant, as a signed-out page is, so it shows the
+deployment's tokens.
 
 Each token is taken from the first that has it:
 
@@ -1172,8 +1173,8 @@ Each token is taken from the first that has it:
 4. SSSB's default (`indigo`, `md`).
 
 So it holds under every org source, for any tenant with no value of its own. A tenant whose seed record sets a token
-keeps it whatever the deployment says. The color is not checked for contrast: SSSB puts white text on its shade 8, which is below WCAG AA's 4.5:1 for
-`cyan`, `teal`, `green`, `lime`, `yellow` and `orange` (safeinsights/sssb#458).
+keeps it whatever the deployment says. The color is not checked for contrast: SSSB puts white text on its shade 8,
+which is below WCAG AA's 4.5:1 for `cyan`, `teal`, `green`, `lime`, `yellow` and `orange` (safeinsights/sssb#458).
 
 ### The security page: a person's own second factor
 
