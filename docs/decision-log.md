@@ -11652,9 +11652,10 @@ otherwise add a link.
   Rejected: a typed list of label and URL pairs, which cannot hold a copyright line and would choose the app's anchor or
   router link for it. Rejected: an `@sssb/app-config/*` seam export the screens read, which would save the app passing
   it in each branch of its page but makes every app register a module for an optional line.
-- **Rendered as passed, in one unstyled `div` below the card; no landmark, heading, label or catalog key of SSSB's.**
-  The accessible names are the app's. Rejected: a `nav` named from the framework catalog, which is wrong where the app
-  passes only a copyright line.
+- **Rendered as passed below the card: no wrapper, style, landmark, heading, label or catalog key of SSSB's.** The
+  accessible names are the app's. Rejected: a `nav` named from the framework catalog, which is wrong where the app passes
+  only a copyright line. Rejected: a wrapping `div`, which leaves a gap under the card when the app's component renders
+  nothing; so several elements passed side by side are spaced as items of the screen's column.
 - **Accept-invite included**, both states: it is the other framework screen a person with no account reaches, and it is
   where joining records acceptance of the current agreements. **The security page left out**: its reader has already
   passed sign-in.

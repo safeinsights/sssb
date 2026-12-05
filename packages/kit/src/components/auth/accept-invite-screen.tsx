@@ -32,7 +32,7 @@ export function AcceptInviteShell({
                 <Card withBorder padding="lg" radius="md">
                     {body}
                 </Card>
-                {legal ? <div>{legal}</div> : null}
+                {legal}
             </Stack>
         </Container>
     )

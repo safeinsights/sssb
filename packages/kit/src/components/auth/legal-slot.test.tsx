@@ -56,7 +56,12 @@ describe.each(screens)('%s, its legal slot', (_name, screen) => {
         const without = await column(screen())
         const withLegal = await column(screen(<a href="#terms">{TERMS}</a>))
         expect(withLegal).toHaveLength(without.length + 1)
-        expect(withLegal.at(-1)?.innerHTML).toBe('<a href="#terms">Terms</a>')
+        expect(withLegal.at(-1)?.outerHTML).toBe('<a href="#terms">Terms</a>')
+    })
+
+    it('adds nothing for a component of the app that renders nothing', async () => {
+        const Empty = () => null
+        expect(await column(screen(<Empty />))).toHaveLength((await column(screen())).length)
     })
 
     it.each([undefined, null, false, ''])('adds nothing for %j', async (nothing) => {

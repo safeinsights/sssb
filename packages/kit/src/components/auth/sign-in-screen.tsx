@@ -21,7 +21,7 @@ export function SignInScreen({ body, legal }: { body: ReactNode; legal?: ReactNo
                 <Card withBorder padding="lg" radius="md">
                     {body}
                 </Card>
-                {legal ? <div>{legal}</div> : null}
+                {legal}
             </Stack>
         </Container>
     )
