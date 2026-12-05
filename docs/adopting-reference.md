@@ -478,7 +478,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 171 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 138 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 139 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -1161,8 +1161,8 @@ A deployment sets its look in `apps/<app>/config/theme.ts`, which `apps/<app>/co
 `getTenantTheme` reads from a tenant; the shade stays SSSB's. The app renders them through the identity seam's
 `themeTokens`, an export of that same object (`apps/<app>/src/app-config/identity.ts`), in `pnpm dev` as in a deployment;
 `SssbApp` fails synth on a token or choice the app would throw on. They are built into the app: a change needs a new
-build. The generated app's static demo is themed as its first seeded tenant, so they show there only for a token that
-record leaves out.
+build. The conformance suite's `theme-tokens` check fails an app where the parameter and the export differ. The static
+demo is themed as no tenant, as a signed-out page is, so it shows the deployment's tokens.
 
 Each token is taken from the first that has it:
 

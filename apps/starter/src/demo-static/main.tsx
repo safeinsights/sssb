@@ -12,7 +12,6 @@ import esFramework from '@sssb/kit/i18n/messages/es.json'
 import { getTenantTheme } from '@sssb/kit/theme'
 import enApp from '../../messages/en.json'
 import esApp from '../../messages/es.json'
-import { tenants } from '../seed'
 import { StaticDemoApp } from './app'
 
 // The catalogs are physically split (ADR-0012), so the static shell composes both halves exactly like
@@ -26,7 +25,7 @@ function Root() {
     const [locale, setLocale] = useState<Locale>('en')
     return (
         <NextIntlClientProvider locale={locale} messages={MESSAGES[locale]}>
-            <MantineProvider theme={getTenantTheme(tenants[0]!.slug)}>
+            <MantineProvider theme={getTenantTheme()}>
                 <StaticDemoApp locale={locale} onLocaleChange={setLocale} />
             </MantineProvider>
         </NextIntlClientProvider>

@@ -13,7 +13,8 @@
 `getTenantTheme` reads through a new optional export of the identity seam, `themeTokens`, and `SssbApp` checks at synth.
 Each token is the tenant's own seed value, else the deployment's, else what it was before; it holds under every org
 source. `SeedTenant`'s `themePrimaryColor` and `themeRadius` are now optional, `getTenantTheme`'s slug may be left out,
-and the token types are published at `@sssb/kit/core/theme-tokens`. With no tokens set, pages render as before.
+and the token types are published at `@sssb/kit/core/theme-tokens`. A conformance check, `theme-tokens`, fails an app whose
+`params.ui.theme` and `themeTokens` differ. With neither set, pages render as before and the check passes.
 
 **To adopt.** Add `config/theme.ts`:
 
@@ -25,7 +26,7 @@ export const theme: ThemeTokens = { primaryColor: 'violet', radius: 'sm' }
 
 Put it in `config/params.ts` as `ui: { theme }`, and in `src/app-config/identity.ts` write
 `export { theme as themeTokens } from '../../config/theme'` (both are needed: the app renders the export, synth checks
-the parameter). A tenant whose seed record sets a token keeps it, so leave the token out of the record of a tenant that
+the parameter, and the conformance check holds them together). A tenant whose seed record sets a token keeps it, so leave the token out of the record of a tenant that
 should take the deployment's. Code of yours that reads `themePrimaryColor` or `themeRadius` from a `SeedTenant` now
 gets `undefined` in its type.
 

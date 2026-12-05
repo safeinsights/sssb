@@ -11667,5 +11667,10 @@ these are its medium and low findings, fixed or left with a reason.
 - **`@sssb/kit/core/theme-tokens` is published** for the type. Rejected: re-exporting it from `@sssb/kit/theme`, which
   pulled the app's seam into the typecheck of its `infra/`.
 - **No runtime setting**: `SssbApp` checks `params.ui.theme` and sets nothing; the tokens are built into the app.
+- **The static demo calls `getTenantTheme()`**, with no slug: its one theme is the app's look, not a person's tenant,
+  and renders as before with nothing set. Rejected: the first seeded tenant's slug, under which a set theme never shows.
+- **A conformance check, `theme-tokens`, holds `params.ui.theme` to `themeTokens`**: an app that set only the
+  parameter would deploy and show nothing of it (found in review). Rejected: a test in this repository alone, which
+  covers no adopter's app.
 - **No contrast check on the color.** Rejected: refusing hues whose shade 8 is light under white text, a rule the
   seed's tenants have never been held to; filed as safeinsights/sssb#458.

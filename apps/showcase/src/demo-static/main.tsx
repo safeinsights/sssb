@@ -11,7 +11,7 @@ import type { Locale } from '@sssb/kit/core/locale'
 import { mergeMessages, type MessageTree } from '@sssb/kit/i18n/messages'
 import enFramework from '@sssb/kit/i18n/messages/en.json'
 import esFramework from '@sssb/kit/i18n/messages/es.json'
-import { DEFAULT_TENANT_SLUG, getTenantTheme } from '@sssb/kit/theme'
+import { getTenantTheme } from '@sssb/kit/theme'
 import { StaticDemoApp } from './app'
 
 // The catalogs are physically split (ADR-0012), so the static shell composes both halves exactly
@@ -26,7 +26,7 @@ function Root() {
     const [locale, setLocale] = useState<Locale>('en')
     return (
         <NextIntlClientProvider locale={locale} messages={MESSAGES[locale]}>
-            <MantineProvider theme={getTenantTheme(DEFAULT_TENANT_SLUG)}>
+            <MantineProvider theme={getTenantTheme()}>
                 <StaticDemoApp locale={locale} onLocaleChange={setLocale} />
             </MantineProvider>
         </NextIntlClientProvider>
