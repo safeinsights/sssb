@@ -968,6 +968,37 @@ describe('RealSecurityScreen and RealUserMenu', () => {
         expect(clients.at(-1)).toBeNull()
     })
 
+    it('lets a pending person with an app give a code over Clerk, renews the token and asks the page again', async () => {
+        user.totpEnabled = true
+        user.backupCodeEnabled = true
+        const { RealSecurityScreen } = await import('./security-form')
+        const { SecurityScreenContext } = await import('../../components/auth/security-screen')
+        const onChanged = vi.fn()
+        const signInAgain = vi.fn()
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={enFramework}>
+                    <MantineProvider>
+                        <SecurityScreenContext.Provider value={{ pending: { returnTo: '/en/dashboard', signInAgain } }}>
+                            <RealSecurityScreen
+                                initial={secondFactorState({ authenticator: true, phone: false, backupCodes: true })}
+                                onChanged={onChanged}
+                            />
+                        </SecurityScreenContext.Provider>
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        await click('security-verify')
+        expect(session.startVerification).toHaveBeenCalledWith({ level: 'second_factor' })
+        await type('confirm-identity-code', GOOD_CODE)
+        await click('confirm-identity-submit')
+        expect(session.attemptSecondFactorVerification).toHaveBeenCalledWith({ strategy: 'totp', code: GOOD_CODE })
+        expect(session.getToken).toHaveBeenCalledWith({ skipCache: true })
+        expect(onChanged).toHaveBeenCalledTimes(1)
+        expect(signInAgain).not.toHaveBeenCalled()
+    })
+
     async function renderScreen(state = secondFactorState({ authenticator: false, phone: false, backupCodes: false })) {
         const { RealSecurityScreen } = await import('./security-form')
         await act(async () => {

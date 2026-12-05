@@ -118,6 +118,34 @@ describe('a simulated world that requires a second factor of every session', () 
         })
     })
 
+    test('sets one up, then gives a code in the same session and gets through without signing in again', async () => {
+        await becomeByWorldControl('fixture-lead')
+        const started = (await (await call('second-factor/start', {})).json()) as { value: { secret: string } }
+        await call('second-factor/confirm', { code: totpCode(started.value.secret, Date.now()) })
+        expect(await simulatedAuthNow().getCurrentUser()).toBeNull()
+        // The security screen's way on: the step-up's check, which serves a pending person as it does a user.
+        expect(await (await call('second-factor/verify', {})).json()).toEqual({ status: 'confirm', needs: ['code'] })
+        const wrong = await call('second-factor/verify', { proof: { code: '000000' } })
+        expect(wrong.status).toBe(422)
+        expect(await simulatedAuthNow().getCurrentUser()).toBeNull()
+        const code = totpCode(started.value.secret, Date.now() + 30_000)
+        const done = await call('second-factor/verify', { proof: { code } })
+        expect(await done.json()).toEqual({ status: 'done', value: null })
+        expect(await simulatedAuthNow().getCurrentUser()).toMatchObject({
+            id: 'fixture-lead',
+            sessionSecondFactor: { ageMinutes: 0 },
+        })
+        expect(await simulatedAuthNow().pendingSecondFactor?.()).toBeNull()
+    })
+
+    test('a pending person with nothing set up cannot get through with a code', async () => {
+        await becomeByWorldControl('fixture-lead')
+        const refused = await call('second-factor/verify', { proof: { code: '123456' } })
+        expect(refused.status).toBe(409)
+        expect(await simulatedAuthNow().getCurrentUser()).toBeNull()
+        expect(await simulatedAuthNow().pendingSecondFactor?.()).toMatchObject({ id: 'fixture-lead' })
+    })
+
     test("the world's own control stands in for the sign-in of a person with one, and for nothing else", async () => {
         const { startAuthenticator, confirmAuthenticator } = await import('../adapters/fake/second-factor-store')
         await becomeByWorldControl('fixture-lead')

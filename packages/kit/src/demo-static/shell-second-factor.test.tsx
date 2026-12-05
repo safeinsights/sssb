@@ -62,7 +62,23 @@ async function mount(options: DemoWorldOptions = {}) {
         container.remove()
     })
     const there = (testId: string) => container.querySelector(`[data-testid="${testId}"]`) !== null
-    return { world, there }
+    const byId = (testId: string) => container.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+    const press = async (testId: string) => {
+        const element = byId(testId)
+        if (!element) throw new Error(`no ${testId} on the screen`)
+        await run(() => element.click())
+    }
+    const typeCode = async (code: string) => {
+        const field = byId('confirm-identity-code') as HTMLInputElement
+        await run(() => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, code)
+            field.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        await run(() =>
+            byId('confirm-identity')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+        )
+    }
+    return { world, there, byId, press, typeCode }
 }
 
 /** Lets the hash change the shell makes reach its router. */
@@ -123,6 +139,37 @@ describe('the static demo with a required second factor', () => {
         await run(() => world.current.signIn(PERSON))
         await run(() => world.current.verifySignIn(PERSON, 'authenticator', totpCode(secret, Date.now() + 30_000)))
         expect(world.current.pendingSecondFactor).toBe(false)
+        expect(there('app-nav')).toBe(true)
+    })
+
+    it('lets a pending person with an app give a code on the security screen and continue where they were going', async () => {
+        const { world, there, byId, press, typeCode } = await mount({ secondFactor: 'all' })
+        await run(() => world.current.signIn(PERSON))
+        await run(() => void (window.location.hash = '#/profile'))
+        // Set up on the screen itself, so the screen knows the app is there.
+        await press('security-set-up')
+        const secret = byId('security-secret')!.textContent!.trim()
+        const field = byId('security-code') as HTMLInputElement
+        await run(() => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+                field,
+                totpCode(secret, Date.now()),
+            )
+            field.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        await run(() => field.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+        await press('security-backup-saved')
+        await press('security-done')
+        expect(world.current.pendingSecondFactor).toBe(true)
+        await press('security-verify')
+        await typeCode('000000')
+        expect(world.current.pendingSecondFactor).toBe(true)
+        await typeCode(totpCode(secret, Date.now() + 30_000))
+        expect(world.current.pendingSecondFactor).toBe(false)
+        // Signed in to this session, without signing in again: the screen offers the way on.
+        expect(world.current.person?.id).toBe(PERSON)
+        expect(byId('security-continue')?.getAttribute('href')).toBe('#/profile')
+        expect(there('security-sign-in-again')).toBe(false)
         expect(there('app-nav')).toBe(true)
     })
 
