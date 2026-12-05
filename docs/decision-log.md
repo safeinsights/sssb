@@ -11641,3 +11641,55 @@ these are its medium and low findings, fixed or left with a reason.
   (nothing acts on the 401) and safeinsights/sssb#450 (the internal-module count has no rule). Not filed, as fixed
   here: the pending screen's code, the e2e's retry, the port's range, the demo budget, the stories and the README's
   snapshot rule.
+
+## Readable framework audit rows (2026-12-05, `feat/readable-audit`)
+
+safeinsights/sssb#455: an app's activity page could not say what a framework audit row meant. Each choice below names
+the alternative it rejected.
+
+- **Which rows lacked context.** Every framework verb was read against what its row alone can say once the thing it
+  names has changed or gone. `schedule.fired` and `schedule.disabled` now carry `jobKind` (and the firing's `jobId`):
+  a schedule's kind can be edited and the row deleted. `webhook.delivered` and `webhook.dead` carry `eventKind`,
+  `endpointId` and `attempts`, and a death its `reason` (`retries-exhausted` or `endpoint-disabled`): deleting an
+  endpoint deletes its deliveries. `membership.invited` carries the `role`. The showcase's `job.submitted` records
+  `jobKind` and its `agreement.accepted` the `version`, and the static demo's twin does the same for invites and
+  acceptances. Left as they were: `org.binding-refused`, `inbound-email.received` and the `personal-data.*` verbs
+  already say why in their detail, and `webhook-endpoint.*` names an endpoint whose only further context is its URL,
+  which can carry a credential. Rejected: recording the webhook URL or the invitee's address, which the detail rules
+  refuse (an address) or should (a URL's query), and which an erasure could not find in a code.
+- **No per-verb detail type.** `recordAuditEvent` still takes any `AuditDetail` for any verb. Rejected: a map from
+  each framework verb to its required detail, which would fail every adopter's existing `job.submitted` and
+  `agreement.accepted` call at compile time, for rows a reader handles without the detail anyway.
+- **The verb list moved to `@sssb/kit/core/audit`** as `FRAMEWORK_AUDIT_ACTIONS`, a runtime list, and `db/audit.ts`
+  takes its type from there. Rejected: keeping the bare union in `db/audit.ts`, which no test can enumerate, so a new
+  framework verb could ship without a label.
+- **Labels: a framework namespace and an app one, as `personalData.sections` and `personalDataSections` are.** SSSB's
+  verbs are `auditTrail.actions.<verb>` in the framework catalog; an app's are `auditActions.<verb>` in its own, the
+  verb's dots nesting the keys. The catalogs stay partitioned, so an app cannot relabel SSSB's verbs. Rejected: one
+  shared namespace deep-merged from both catalogs, which the `i18n-partition` check forbids for good reason. The
+  framework namespace is `auditTrail`, not `audit`, to make a collision with an adopter's own namespace less likely;
+  the changeset says what to do if one has it.
+- **"Which" is separate from "what" for SSSB's verbs.** The label has no placeholders and the line adds the detail's
+  code in parentheses (`auditTrail.lineWhich`), so a row written before its verb carried the detail still reads
+  (`auditTrail.line`). Rejected: ICU placeholders in SSSB's labels, which next-intl cannot fill from an old row. An
+  app's labels do take the detail's top-level values as arguments, since the app knows what it records. Job kinds and
+  roles are shown as their codes: no catalog labels them today. Rejected: inventing a job-kind label namespace here.
+- **The translator is next-intl's, as it comes.** `AuditTranslator` types its keys `never`, so a translator typed to an
+  app's own catalog (next-intl's `AppConfig`) is accepted as readily as an untyped one; the helpers ask by keys built
+  from a row. Rejected: `(key: string) => string`, which a typed translator does not satisfy, and returning key/values
+  pairs for the app to translate, which moves the fallback rule into every app.
+- **Actor names: an authorizing loader, a pure core.** `loadAuditActors({ db, auth }, user)` authorizes reading the
+  team's member list (`Membership` read, the org page's own check) before it calls `auth.listMembers`, only for the
+  session's own org, and binds the names to that org's id; `resolveAuditActor` names nobody on another org's rows.
+  Rejected: a resolver that calls `auth.getMember(org, id)` per row, which asks the identity provider about whoever
+  an id names (an erased person's former id included, were it ever passed) and would answer for any org slug the
+  caller gives; and a loader that trusts its caller to have authorized, which leaves the leak one forgotten line away.
+- **An erased person is never looked up.** An actor id beginning `erased:` is returned as `{ kind: 'erased',
+pseudonym }` before any lookup, and `auditActorsOf` drops any member id holding a `:`, since migration 0023 refuses
+  such a person id (machines, `system:` writers and pseudonyms all have one), so no list of names can hold a pseudonym.
+  The line shows the pseudonym, as the row already does. Rejected: hiding the pseudonym, which an operator needs to
+  find the person's evidence again (`findErasedPseudonyms`).
+- **A person not among the current members is "Someone"**, never their raw id. Rejected: showing the provider's user
+  id, which tells a reader nothing and is one more identifier on screen.
+- **No screen.** The helpers are the deliverable; neither app nor the Simulator renders labelled rows yet. Rejected:
+  relabelling the Simulator's audit list, a god view across every tenant, where the per-org name rules do not fit.

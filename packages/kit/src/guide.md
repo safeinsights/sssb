@@ -454,6 +454,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   merged catalogs stay key- and placeholder-identical.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
+- An audit row is shown through `describeAuditEvent` (`@sssb/kit/core/audit`): label each of your audit verbs in your
+  catalog's `auditActions` namespace (`auditActions.<verb>`), and name actors only from `loadAuditActors`
+  (`@sssb/kit/server-lib/audit-actors`), which authorizes the member list first. Never look up an erased person's
+  pseudonym (`erased:<uuid>`) anywhere: show it as it is.
 
 ## Tests
 

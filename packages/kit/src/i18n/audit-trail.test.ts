@@ -56,6 +56,14 @@ describe('the framework catalog labels every framework verb', () => {
     })
 })
 
+describe('the translator', () => {
+    test('one typed to its catalog is taken as it comes, as an app that declares its messages type has it', () => {
+        // The JSON import's own type: next-intl narrows this translator's keys to the catalog's paths.
+        const typed = createTranslator({ locale: 'en', messages: enFramework })
+        expect(auditActionLabel(typed, { action: 'webhook.delivered' })).toBe('delivered a webhook event')
+    })
+})
+
 describe('what: auditActionLabel', () => {
     test("a framework verb reads from the framework catalog, in the reader's language", () => {
         expect(auditActionLabel(t, { action: 'schedule.fired' })).toBe('ran a scheduled job')

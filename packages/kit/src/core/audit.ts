@@ -85,11 +85,24 @@ const WHICH_KEY: Partial<Record<FrameworkAuditAction, string>> = {
 /** The longest value a line repeats from a row's detail; a row written another way is not bounded. */
 const VALUE_MAX = 120
 
-/** A next-intl translator over the MERGED catalog, without a namespace: `getTranslations()` or `useTranslations()`. */
+/**
+ * A next-intl translator over the MERGED catalog, without a namespace: `getTranslations()` or `useTranslations()`, as
+ * they come. Its keys are typed `never` so that a translator whose keys are narrowed to the app's own catalog type (an
+ * app that declares next-intl's `AppConfig` `Messages`) is accepted as readily as an untyped one: the keys asked for
+ * here are built from a row, which no catalog type can name in advance.
+ */
 export interface AuditTranslator {
+    (key: never, values?: never): string
+    has(key: never): boolean
+}
+
+/** What the helpers call: a translator asked by any key. Every key is one SSSB or the app's catalog defines. */
+interface AnyKeyTranslator {
     (key: string, values?: Record<string, string | number>): string
     has(key: string): boolean
 }
+
+const anyKey = (t: AuditTranslator): AnyKeyTranslator => t as unknown as AnyKeyTranslator
 
 /** The columns of an audit row a line is made from (`audit_events`, camel-cased as the app reads them). */
 export interface AuditRowView {
@@ -197,7 +210,8 @@ function topLevel(detail: unknown): Record<string, string> {
  * `auditActions.<verb>` with the detail's top-level values as arguments, or the verb itself when the app's catalog has
  * no label for it.
  */
-export function auditActionLabel(t: AuditTranslator, row: Pick<AuditRowView, 'action' | 'detail'>): string {
+export function auditActionLabel(translator: AuditTranslator, row: Pick<AuditRowView, 'action' | 'detail'>): string {
+    const t = anyKey(translator)
     if (isFrameworkAuditAction(row.action)) return t(`auditTrail.actions.${row.action}`)
     if (!VERB.test(row.action)) return clip(row.action)
     const key = `auditActions.${row.action}`
@@ -213,7 +227,8 @@ export function auditWhich(row: Pick<AuditRowView, 'action' | 'detail'>): string
 }
 
 /** Who acted, in words: a member's name or address, an erased person's pseudonym, or SSSB's label for the rest. */
-export function auditActorLabel(t: AuditTranslator, actor: AuditActorView): string {
+export function auditActorLabel(translator: AuditTranslator, actor: AuditActorView): string {
+    const t = anyKey(translator)
     switch (actor.kind) {
         case 'person':
             return actor.label ?? t('auditTrail.actor.someone')
@@ -232,9 +247,10 @@ export function auditActorLabel(t: AuditTranslator, actor: AuditActorView): stri
  * The row as one line, "who: what (which)", in the reader's language. `actors` are the names of the row's org that
  * the reader may see ({@link auditActorsOf}); null names nobody.
  */
-export function describeAuditEvent(t: AuditTranslator, row: AuditRowView, actors: AuditActors | null): string {
-    const who = auditActorLabel(t, resolveAuditActor(row, actors))
-    const what = auditActionLabel(t, row)
+export function describeAuditEvent(translator: AuditTranslator, row: AuditRowView, actors: AuditActors | null): string {
+    const t = anyKey(translator)
+    const who = auditActorLabel(translator, resolveAuditActor(row, actors))
+    const what = auditActionLabel(translator, row)
     const which = auditWhich(row)
     return which === null ? t('auditTrail.line', { who, what }) : t('auditTrail.lineWhich', { who, what, which })
 }
