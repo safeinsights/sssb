@@ -15,6 +15,7 @@ import { FORWARDED_HOST_SOURCE } from './forwarded-host.js'
 import { authEnvironment } from './auth-tenancy.js'
 import { PERSONAL_DATA_COPY_EXPIRY_DAYS, PERSONAL_DATA_COPY_PREFIX } from './personal-data-lifecycle.js'
 import { portsEnvironment } from './optional-ports.js'
+import { assertUiTheme } from './theme-tokens.js'
 import { addScheduledTick } from './scheduled-tick.js'
 
 const { aws_budgets, aws_cloudfront, aws_cloudfront_origins, aws_cloudwatch, aws_ec2, aws_lambda } = cdk
@@ -427,6 +428,8 @@ export class SssbApp extends Construct {
         const portsEnv = portsEnvironment(props.params?.ports)
         // The auth settings (AUTH_TENANCY, AUTH_ORG_SOURCE, …), from `params.auth`: validated here too.
         const authEnv = authEnvironment(props.params?.auth)
+        // The theme tokens (`params.ui.theme`): nothing to set, only refused here when the app could not render them.
+        assertUiTheme(props.params?.ui)
         // Storage left out is the framework's default, `s3`: the bucket below exists for `s3` alone. `s3-compatible`
         // keeps its objects in a store this stack does not own (R2, MinIO, B2), and `none` stores nothing.
         const storesObjects = (portsEnv['STORAGE_PROVIDER'] ?? 's3') === 's3'

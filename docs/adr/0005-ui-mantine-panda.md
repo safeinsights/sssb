@@ -50,3 +50,10 @@ that.
 - Choosing one kit is what makes the "does this component belong in the framework?" question answerable
   at all: generic presentation is a recipe (`docs/recipes/list-kit.md`), and only components encoding a
   framework invariant ship in `packages/keel`.
+
+## Addendum 2026-12-05: a deployment's theme tokens (safeinsights/sssb#456)
+
+`getTenantTheme` no longer takes a theme from the seed alone. Each token (primary color, radius) is the tenant's seed
+value, else the deployment's (`params.ui.theme`, handed over by the identity seam's optional `themeTokens`), else, for
+no tenant or an unseeded one, the first seeded tenant's, else SSSB's default. The seed's two theme fields are optional,
+and so is the slug.

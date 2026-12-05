@@ -1,3 +1,5 @@
+import { theme } from './theme'
+
 /**
  * Single source of truth for deployment and external-service parameters.
  *
@@ -18,6 +20,10 @@
  */
 
 export const params = {
+    ui: {
+        // The deployment's look (./theme.ts); SssbApp validates it at synth. Empty: the seed's themes, else SSSB's.
+        theme,
+    },
     aws: {
         // cutover: cloud-accounts
         devAccountId: 'PLACEHOLDER_AWS_DEV_ACCOUNT_ID',

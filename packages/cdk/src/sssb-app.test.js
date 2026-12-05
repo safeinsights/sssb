@@ -31,6 +31,7 @@ import {
     ROLES,
 } from './auth-tenancy.js'
 import { PORT_SWITCHES } from './optional-ports.js'
+import { THEME_PRIMARY_COLOR_CHOICES, THEME_RADIUS_CHOICES } from './theme-tokens.js'
 import { HSTS_MAX_AGE_SECONDS, MANAGED_SECURITY_HEADERS_POLICY_ID, toolsVersionProblem } from './sssb-app.js'
 
 /** @typedef {import('@sssb/tools/assembly-checks').Resources} Resources */
@@ -424,6 +425,12 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
         expect(Object.keys(lambdaFunction(plain.all, 'Server').env).filter((name) => name.startsWith('AUTH_'))).toEqual(
             [],
         )
+    })
+
+    it("checks the theme tokens with the framework's own choices", async () => {
+        const kit = await import(pathToFileURL(path.join(kitDirOf(appDir), 'src/core/theme-tokens.ts')).href)
+        expect(kit.THEME_PRIMARY_COLOR_CHOICES).toEqual(THEME_PRIMARY_COLOR_CHOICES)
+        expect(kit.THEME_RADIUS_CHOICES).toEqual(THEME_RADIUS_CHOICES)
     })
 
     it("sets the switch of each optional port its params declare, with the framework's names and choices", async () => {
@@ -832,6 +839,20 @@ describe('the synth assertions fail', () => {
         )
         expect(withPorts('none')).toThrow(/params\.ports must be an object/)
         expect(withPorts({ llm: 'none', jobs: 'in-process' })).not.toThrow()
+    })
+
+    it('when the params name a theme the app would throw on', () => {
+        /** @param {unknown} ui */
+        const withUi = (ui) => construct({ params: { database: { transport: 'pg' }, ui: /** @type {any} */ (ui) } })
+        expect(withUi('teal')).toThrow(/params\.ui must be an object/)
+        expect(withUi({ theme: 'teal' })).toThrow(/params\.ui\.theme must be an object/)
+        expect(withUi({ theme: { colour: 'teal' } })).toThrow(/params\.ui\.theme has no colour/)
+        expect(withUi({ theme: { primaryColor: '#123456' } })).toThrow(
+            /params\.ui\.theme\.primaryColor must be dark, .* \(got "#123456"\)/,
+        )
+        expect(withUi({ theme: { radius: 'round' } })).toThrow(/params\.ui\.theme\.radius must be xs, /)
+        expect(withUi({ theme: {} })).not.toThrow()
+        expect(withUi({ theme: { primaryColor: 'cyan', radius: 'lg' } })).not.toThrow()
     })
 
     it('when the params name an auth tenancy the framework would refuse at boot', () => {

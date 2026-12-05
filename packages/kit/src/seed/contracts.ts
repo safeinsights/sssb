@@ -24,10 +24,13 @@ import type { StoragePort } from '../ports/storage'
 export interface SeedTenant {
     slug: string
     name: string
-    /** Mantine primary color name; the app's getTenantTheme() maps tokens to a real theme. */
-    themePrimaryColor: string
-    /** Mantine radius token — a second, shape-level signal that per-tenant theming is real. */
-    themeRadius: 'xs' | 'sm' | 'md' | 'lg' | 'xl'
+    /**
+     * Mantine primary color name; the app's getTenantTheme() maps tokens to a real theme. Left out, the tenant takes
+     * the deployment's (`params.ui.theme`), or SSSB's default.
+     */
+    themePrimaryColor?: string
+    /** Mantine radius token — a second, shape-level signal that per-tenant theming is real. Left out, as the color. */
+    themeRadius?: 'xs' | 'sm' | 'md' | 'lg' | 'xl'
 }
 
 /** Alias of the canonical core union (same weld as the agreement/schedule shapes above). */

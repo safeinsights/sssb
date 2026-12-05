@@ -73,6 +73,29 @@ export type AuthTenancyParams = (
           }
 }
 
+/**
+ * The deployment's theme, the app's `params.ui.theme`, which the app itself renders (`@sssb/kit`'s `getTenantTheme`):
+ * the construct sets nothing from it, and fails synth on a token or choice the app would throw on.
+ */
+export interface ThemeTokensParams {
+    readonly primaryColor?:
+        | 'dark'
+        | 'gray'
+        | 'red'
+        | 'pink'
+        | 'grape'
+        | 'violet'
+        | 'indigo'
+        | 'blue'
+        | 'cyan'
+        | 'teal'
+        | 'green'
+        | 'lime'
+        | 'yellow'
+        | 'orange'
+    readonly radius?: 'xs' | 'sm' | 'md' | 'lg' | 'xl'
+}
+
 /** The scheduled tick: what runs the app's scheduled work (its cron route) in the deployment. */
 export interface ScheduledTickProps {
     /**
@@ -96,8 +119,12 @@ export interface SssbAppProps {
      * underscore (`databaseNameFor`).
      */
     readonly slug: string
-    /** The app's deployment params (`config/params.ts`); the construct reads `database.transport` and `ports`. */
+    /**
+     * The app's deployment params (`config/params.ts`); the construct reads `database.transport`, `ports` and `auth`,
+     * and checks `ui.theme`.
+     */
     readonly params: {
+        readonly ui?: { readonly theme?: ThemeTokensParams }
         readonly database: { readonly transport: DatabaseTransport }
         readonly ports?: OptionalPorts
         readonly auth?: AuthTenancyParams

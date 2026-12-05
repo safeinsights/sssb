@@ -12,12 +12,11 @@ export default {
             // The locale layout and the (protected) group's layout share this URL, so this one entry covers both.
             '[locale]/layout.tsx': {
                 reason:
-                    "The seed's tenants, the instance's own list, not an org's data: the locale layout falls back to the " +
-                    "first seeded tenant's theme for a signed-out page (tenants), and the signed-in header names the " +
+                    "The seed's tenants, the instance's own list, not an org's data: the signed-in header names the " +
                     "caller's tenant (findTenant).",
                 mustMatch: {
                     kind: 'reads-only',
-                    names: { findTenant: 'src/seed/index.ts', tenants: 'src/seed/index.ts' },
+                    names: { findTenant: 'src/seed/index.ts' },
                 },
             },
             '[locale]/signin/page.tsx': {
