@@ -17,8 +17,8 @@ const VERIFY_TIMEOUT_MS = 30_000
  * - asks the person for a code over `client.verify()` (`SecondFactorClient`) in a dialog (`ConfirmIdentityStep`), and
  *   once it is taken makes the call ONCE more and answers with that second answer, whatever it is, so a server that still
  *   refuses is never looped on;
- * - with `enrol` (the person has no second factor set up), shows a link to the security page (`securityHref`) instead,
- *   and answers with the 403;
+ * - with `enrol` (the person has no authenticator app: nothing set up, or a phone alone), shows a link to the security
+ *   page (`securityHref`) instead, and answers with the 403;
  * - on a cancel, a refusal it cannot get past, or a body it cannot read, answers with the 403 as it came.
  * Any other answer passes through untouched. Render `dialog` once in the component that calls `run`.
  *

@@ -32,17 +32,21 @@ const E2E_BUILD = process.env['E2E_BUILD'] === '1'
 /**
  * A second server, with a second factor required of every session (`AUTH_SECOND_FACTOR=all`), for the
  * `second-factor-required` project: the setting is read when a server starts, so it cannot share the first one. Its
- * port is 10000 above the app's own (below it, for an app's port over 55535), so each app and each worktree has its
- * own (`E2E_SECOND_FACTOR_PORT` overrides it), and it has a world of its own, emptied each time it starts, so nobody has a
- * factor.
+ * port is 10000 above the app's own where that stays below 32768, Linux's first port for outbound connections, and
+ * 10000 below it otherwise, so each app and each worktree has its own. Two cases still collide or reach that range, and
+ * fail loudly (a port already in use): an app on 23000-23599 meets a built-in slot's second server (13000-13599), and an
+ * app's own port of 42768 or more gives one at 32768 or more. `E2E_SECOND_FACTOR_PORT` overrides it. It has a
+ * world of its own, emptied each time it starts, and the spec resets it before it begins, so nobody has a factor on a
+ * retry either.
  *
  * It always serves a production build, since `next dev` allows one server per app directory: with `E2E_BUILD=1` the
  * build the first server made (Playwright starts them in order), otherwise one it makes while that dev server runs.
- * If you add a `destructive` project, note that `sssb ci` then runs only it and `chromium`.
+ * If you add a project, check which projects `sssb ci` runs in its e2e shards.
  */
 const APP_PORT = Number(new URL(BASE_URL).port)
 const SECOND_FACTOR_PORT =
-    Number(process.env['E2E_SECOND_FACTOR_PORT']) || (APP_PORT <= 55_535 ? APP_PORT + 10_000 : APP_PORT - 10_000)
+    Number(process.env['E2E_SECOND_FACTOR_PORT']) ||
+    (APP_PORT + 10_000 < 32_768 ? APP_PORT + 10_000 : APP_PORT - 10_000)
 const SECOND_FACTOR_URL = `http://localhost:${SECOND_FACTOR_PORT}`
 const SECOND_FACTOR_WORLD = path.join(
     tmpdir(),

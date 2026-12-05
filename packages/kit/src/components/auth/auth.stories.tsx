@@ -15,8 +15,18 @@ const people = [
 
 export const SignIn = () => <SignInScreen body={<PeoplePicker people={people} onPick={() => {}} />} />
 
-/** A person the provider signed in whose account names another tenant: why, and an explicit sign-out. */
+/** A refusal whose reason the page did not pass: both causes named, with the security page's link and a sign-out. */
 export const SignInRefused = () => <SignInScreen body={<AccountRefused onSignOut={() => {}} />} />
+
+/** A person the provider signed in whose account names another site: why, and an explicit sign-out. */
+export const SignInRefusedOtherTenant = () => (
+    <SignInScreen body={<AccountRefused reason="other-tenant" onSignOut={() => {}} />} />
+)
+
+/** A person whose session lacks the second factor the deployment requires: the security page's link. */
+export const SignInRefusedSecondFactor = () => (
+    <SignInScreen body={<AccountRefused reason="second-factor-required" securityHref="#" onSignOut={() => {}} />} />
+)
 
 const secondFactorStep = (factors: readonly [SecondFactor, ...SecondFactor[]], newDevice = false) => (
     <SignInScreen

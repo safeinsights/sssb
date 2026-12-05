@@ -1,5 +1,6 @@
 ---
 '@sssb/kit': minor
+'@sssb/tools': minor
 ---
 
 ### A person who still needs a second factor can set one up, and is told so everywhere
@@ -10,15 +11,17 @@
 
 **What changed.** For `params.auth.secondFactor`. The security page moves from `(protected)` to a new `(account)`
 group whose layout turns nobody away, and serves a person whose session lacks a required factor: the screen says one is
-required, offers set-up, then "Sign in again to finish" (or Continue, where the provider already counts the session),
-and returns them to `returnTo`. The sign-in page sends such a person there, and `respond.ts` answers
+required, offers set-up, then a code from the new authenticator app (`SecondFactorClient.verify()`, the step-up's
+check) to continue in the same session, with "Sign in again to finish" beside it as the fallback (and alone for a person
+whose one factor is a phone), and returns them to `returnTo`. The sign-in page sends such a person there, and `respond.ts` answers
 `SecondFactorRequiredError` with 401 `{ error: 'second-factor-required' }` and `SecondFactorStepUpError` with 403
 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol }`. `SecurityScreen` takes `pending` and
 `homeHref`, `AccountRefused` takes `reason` and `securityHref` (given no reason, it now names both causes, another
 site's account or a missing second factor, and links to the security page), and real mode has `RealPendingSecurityScreen`
 (`@sssb/kit/adapters/real/pending-security-screen`). The static demo's world takes a `secondFactor` option. The
 starter gains a `second-factor-required` Playwright project on a server of its own, which serves a production build:
-a local `pnpm test:e2e` now builds the app once. The security page no longer carries the app's header.
+a local `pnpm test:e2e` now builds the app once. The security page no longer carries the app's header. `sssb remove-items` (`@sssb/tools`) follows the starter's
+static demo, which takes the option from `?second-factor=all`.
 
 **To adopt.** Required for an app that turns the setting on; the security page's move is required either way by the
 `second-factor-page` check. Copy the starter's `src/app/[locale]/(account)/` directory in place of

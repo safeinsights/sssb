@@ -18,6 +18,15 @@ and calls one of those
 `auth.pendingSecondFactor()`, and the authorization scan no longer counts `authorize` over a call that names it, or
 that reads SSSB's `auth` by a key not written out.
 
-**To adopt.** Move your security page out of `(protected)`, to `src/app/[locale]/(account)/security/` (the release's
-scaffold change shows it), or, for an app with no security page that will never require a second factor, opt out by
-name with the reason: `optOut: { 'second-factor-page': '<why>' }` in `src/sssb.conformance.test.ts`.
+**To adopt.** Your CI fails this check on upgrade, whatever the setting, until the security page meets it:
+
+1. Move the page out of `(protected)`, to `src/app/[locale]/(account)/security/page.tsx`, under a layout that turns
+   nobody away (the starter's `(account)/layout.tsx` sets the locale and renders its children).
+2. In the page, read `const user = await auth.getCurrentUser()`, then
+   `const pending = user ? null : await auth.pendingSecondFactor?.()`, and send the person to sign in only when both
+   are null. Never call `auth.requireUser()` or `auth.requireRole()` there.
+3. Copy the rest from the starter's `src/app/[locale]/(account)/security/page.tsx` and its `security-glue.tsx` (the
+   entry "A person who still needs a second factor can set one up, and is told so everywhere").
+
+For an app with no security page that will never require a second factor, opt out by name with the reason instead:
+`optOut: { 'second-factor-page': '<why>' }` in `src/sssb.conformance.test.ts`.

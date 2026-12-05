@@ -844,12 +844,94 @@ describe('a person whose session lacks a required second factor', () => {
         await act(async () => (container.querySelector('input[type="checkbox"]') as HTMLInputElement).click())
         await click(container, 'security-done')
         expect(screen.onChanged).toHaveBeenCalledTimes(1)
-        // The server still says pending.
+        // The server still says pending: a code now, or signing in again.
         await screen.rerender({ pending: pendingOn(signInAgain) })
-        expect(text(container)).toContain(copy.securityPendingFinish)
+        expect(text(container)).toContain(copy.securityPendingVerifyLead)
+        expect(id(container, 'security-verify')).not.toBeNull()
         expect(id(container, 'security-continue')).toBeNull()
         await click(container, 'security-sign-in-again')
         expect(signInAgain).toHaveBeenCalledTimes(1)
+    })
+
+    it('takes a code from a person with an app, and offers Continue once the server counts the session', async () => {
+        const signInAgain = vi.fn()
+        const screen = await render(APP, { extras: { pending: pendingOn(signInAgain) } })
+        const { container, client } = screen
+        const step = challenge<void>(['code'], { status: 'refused', reason: 'invalid-code' }, done(undefined))
+        client.verify.mockResolvedValueOnce(step)
+        expect(buttons(container)).toEqual([
+            copy.securityRemove,
+            copy.securityNewBackupCodes,
+            copy.securityPendingVerify,
+            copy.securitySignInAgain,
+        ])
+        await click(container, 'security-verify')
+        expect(client.verify).toHaveBeenCalledTimes(1)
+        // The way out stays away while the step is open.
+        expect(id(container, 'security-sign-in-again')).toBeNull()
+        await type(container, 'confirm-identity-code', '000000')
+        await submit(container)
+        expect(alertText(container)).toBe(copy.confirmIdentityError)
+        expect(screen.onChanged).not.toHaveBeenCalled()
+        await type(container, 'confirm-identity-code', '123456')
+        await submit(container)
+        expect(step.confirm).toHaveBeenLastCalledWith({ code: '123456', kind: 'authenticator' })
+        // The code was taken: the host asks the server again.
+        expect(id(container, 'confirm-identity')).toBeNull()
+        expect(screen.onChanged).toHaveBeenCalledTimes(1)
+        await screen.rerender({})
+        expect(id(container, 'security-continue')?.getAttribute('href')).toBe('/en/dashboard')
+        expect(id(container, 'security-verify')).toBeNull()
+        expect(id(container, 'security-sign-in-again')).toBeNull()
+        expect(signInAgain).not.toHaveBeenCalled()
+    })
+
+    it('keeps signing in again when the server does not yet count a session that gave a code', async () => {
+        const signInAgain = vi.fn()
+        const screen = await render(APP, { extras: { pending: pendingOn(signInAgain) } })
+        await click(screen.container, 'security-verify')
+        await type(screen.container, 'confirm-identity-code', '123456')
+        await submit(screen.container)
+        expect(screen.onChanged).toHaveBeenCalledTimes(1)
+        await screen.rerender({ pending: pendingOn(signInAgain) })
+        expect(id(screen.container, 'security-continue')).toBeNull()
+        // Says the code was taken, and offers only what can still help: signing in again.
+        expect(id(screen.container, 'security-pending-finish')?.textContent).toBe(copy.securityPendingCodeTaken)
+        expect(id(screen.container, 'security-verify')).toBeNull()
+        expect(id(screen.container, 'security-sign-in-again')?.getAttribute('data-variant')).toBe('filled')
+        await click(screen.container, 'security-sign-in-again')
+        expect(signInAgain).toHaveBeenCalledTimes(1)
+    })
+
+    it('holds both ways on while a code is being asked for, and the code while signing out', async () => {
+        const screen = await render(APP, { extras: { pending: pendingOn(() => new Promise<boolean>(() => {})) } })
+        let answer: (outcome: SecondFactorChallenge<void>) => void = () => {}
+        screen.client.verify.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+        await click(screen.container, 'security-verify')
+        expect(id(screen.container, 'security-sign-in-again')?.hasAttribute('disabled')).toBe(true)
+        expect(id(screen.container, 'security-verify')?.hasAttribute('disabled')).toBe(true)
+        await act(async () => answer({ status: 'refused', reason: 'failed' }))
+        await settleUi()
+        expect(id(screen.container, 'security-sign-in-again')?.hasAttribute('disabled')).toBe(false)
+        await click(screen.container, 'security-sign-in-again')
+        expect(id(screen.container, 'security-verify')?.hasAttribute('disabled')).toBe(true)
+    })
+
+    it('says so when the code cannot be asked for, and changes nothing', async () => {
+        const screen = await render(APP, { extras: { pending: pendingOn() } })
+        screen.client.verify.mockResolvedValueOnce({ status: 'refused', reason: 'too-many-attempts' })
+        await click(screen.container, 'security-verify')
+        expect(alertText(screen.container)).toBe(copy.securityTooManyAttempts)
+        expect(screen.onChanged).not.toHaveBeenCalled()
+        expect(id(screen.container, 'security-sign-in-again')).not.toBeNull()
+    })
+
+    it('offers a person whose one factor is a phone only signing in again, since a code cannot be asked for', async () => {
+        const { container, client } = await render(PHONE, { extras: { pending: pendingOn() } })
+        expect(id(container, 'security-verify')).toBeNull()
+        expect(text(container)).toContain(copy.securityPendingFinish)
+        expect(id(container, 'security-sign-in-again')).not.toBeNull()
+        expect(client.verify).not.toHaveBeenCalled()
     })
 
     it('offers Continue to where they were going once the server says they are no longer pending', async () => {

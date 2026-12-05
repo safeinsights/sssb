@@ -36,7 +36,9 @@ export `secondFactorRequiredFor` from `src/app-config/abilities.ts`
 (`SecondFactorRule`, from `@sssb/kit/ports/auth`) and set `people: true`. Name people by user id, never by email, and
 read through `ctx.db`: the module is bundled for the browser too, so it imports types only. Anything but `false`
 requires a second factor. Before you mint a personal token, approve a command-line sign-in, or grant anything that
-outlives the session, ask for a recent second factor.
+outlives the session, ask for a recent second factor where the setting covers the person:
+`if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })` (the entry "Ask
+for a recent second factor before a sensitive action").
 
 **Now deletable.** A hand-rolled check of `hasSecondFactor(user)` in a layout that sends people to the security page
 (it never covered API routes).
