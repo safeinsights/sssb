@@ -1,6 +1,6 @@
 ---
 '@sssb/kit': minor
-'@sssb/tools': patch
+'@sssb/tools': minor
 ---
 
 ### A person who still needs a second factor can set one up, and is told so everywhere

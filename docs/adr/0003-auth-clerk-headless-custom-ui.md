@@ -304,3 +304,12 @@ person and nothing that places them, serves the security page, which moves out o
 such a person can reach it. The conformance check `second-factor-page` holds an app to that. It has not run against a
 real Clerk instance (`auth-second-factor` in `docs/cutover-checklist.md`). The decision log's entries of this date have
 the rejected alternatives.
+
+## Addendum (2026-12-04, later): a correction to the addendum above
+
+The addendum above says the port enforces the requirement from the session's factor-verification age, "never from what
+the person has set up". It reads both: a covered session passes only when its person also has a factor set up
+(`packages/kit/src/adapters/configured-auth.ts`), so the session's age is necessary and not sufficient. A person who
+removes their last factor is pending again in the same session, whatever its age says. A pending person who sets up an
+authenticator app may then pass in that same session with a code from it (`SecondFactorClient.verify()`, the step-up's
+check), rather than only by signing in again.

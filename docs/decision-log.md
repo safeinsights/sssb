@@ -11577,3 +11577,61 @@ safeinsights/sssb#421, the last slice.
 - **Re-enabling a webhook endpoint is not stepped up** (a note from the second review round): the PATCH changes only
   `enabled`, so it cannot point deliveries anywhere new or show a secret. Rejected: stepping up every endpoint edit,
   which asks for a code to resume what a person with a recent factor already created.
+
+## The release review's fixes (2026-12-04, `fix/require-2fa-release-review`)
+
+safeinsights/sssb#421's whole-branch release review found no HIGH finding and no code defect that blocks the release;
+these are its medium and low findings, fixed or left with a reason.
+
+- **A pending person continues with a code** (finding M4, option a). Once a pending person has an authenticator app, the
+  security screen offers "Enter a code to continue": the step-up's own check (`SecondFactorClient.verify()`), after
+  which the host asks the server again and, where it now counts the session, the screen offers Continue. "Sign in again
+  to finish" stays beside it as the fallback, and alone for a person whose one factor is a phone, which `verify` cannot
+  ask for. It is a code from the person's own factor, as at sign-in, so it proves no less than signing in again. Pinned
+  in every mode: the screen over a stub, the simulated routes under `AUTH_SECOND_FACTOR=all`, the real screen over a
+  faked Clerk, the static demo's shell, and the starter's `second-factor-required` e2e, which now takes this path.
+  Rejected: option (b), keeping only "sign in again" with a test that states the route's behaviour for a pending
+  person, which sends someone who has just set up an app through a second sign-in the step-up's check makes unneeded.
+- **The step-up's docs name its guard** (M1). The guide, both changesets and the reference show
+  `if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(...)`, as SSSB's own routes call it, and say
+  the bare call is the stricter choice. Rejected: making `requireRecentSecondFactor` read the coverage itself, which
+  would make a synchronous check of the user an asynchronous one of the port, and take the stricter choice away.
+- **The starter's demo budget goes to 1010000** (L4), keeping its rule (room to grow to the showcase's size, rounded
+  up): showcase 1005182 bytes, starter 927133, unpruned starter 1068714, all measured on this branch. Rejected:
+  rewording the rule to fit the old number, since a rule rewritten whenever it stops holding is no rule. The showcase's
+  own figure in the entry "The showcase's static-demo budget, raised for the step-up" (31096 bytes of room) is 29818 on
+  this branch.
+- **The `second-factor-required` e2e resets its world first** (L3), through the Simulator's `reset`, so a retry starts
+  with nobody holding a factor, as the first attempt does. Rejected: a seed person per attempt (the starter's tenant has
+  two people and CI tries three times) and `retries: 0` for the project (a flake becomes a failure).
+- **The second e2e server's port stays below 32768** (L6): 10000 above the app's own where that is below 32768, else
+  10000 below, so a worktree's derived port (20000-29999) never lands in Linux's range for outbound connections.
+  Rejected: a port slot of `@sssb/tools/ports` for it, which slice 3 rejected (the config could fail to load). Its
+  comment no longer describes safeinsights/sssb#445 as behaviour.
+- **Changesets** (M2, M3, L5). The step-up entry points real mode at `RealSecondFactorClientBridge`, names who must
+  act (a `SecondFactorClient` of one's own needs `verify()`) and leaves the `respond.ts` block to the surfaces entry.
+  The page check's "To adopt" says what keeps CI green. "Your screens ask for the second factor..." is Action optional,
+  since nothing breaks while the setting is off; its `?check` snippet has `no-store` and the import. The surfaces
+  entry names `@sssb/tools` for `remove-items`. The changeset README and the gate's message no longer say a snapshot
+  change is always Action required: the setting's entry is optional, correctly. This PR adds an empty changeset, since
+  what it changes is described in those pending entries.
+- **Docs precision** (L1, L2, L8, L13, L14). The 401's body is something a client "can" act on, and nothing in SSSB's
+  clients does yet (safeinsights/sssb#449). `enrol` means no authenticator app, a phone alone included, in the docs and
+  in the dialog's copy. The guide and reference say a slug covers its name in every tenant, and `roles` never matches
+  the restricted flag alone. ADR-0003 gets a correcting addendum. The guide's examples name invitations and webhook
+  endpoints, and say nothing holds an app's own routes to the step-up. The cutover row asks for a refused Server Action
+  only where the app has one, and carries the phone-only check (M5, safeinsights/sssb#448).
+- **Stories** (L9) for each `AccountRefused` reason and the pending screen's code, Continue and home link; **Spanish**
+  (L11) "agregó", as the card's button says.
+- **Left as they are.** L7, a download whose check and navigation straddle the step-up's minute: rare, and the person
+  sees the 403 and asks again; a tighter bound on `?check` would change `stepUpForPersonalData` for a minute's edge.
+  L10, exports only their own file or test uses: `stepUpOf`, `PERSONAL_DATA_STEP_UP_MINUTES` and `appSecondFactorRule`
+  are each imported by a unit test of their own, and `AuthSecondFactor` names a field of an exported settings type;
+  `knip` passes. Rejected: unexporting them and testing only through their callers. L12, the static demo forgets a
+  session's factor when the app is removed while the fake and Clerk keep it: the demo is the stricter side, and with
+  the pending code a person who sets one up again in the same session gives a code and goes on. Rejected: copying the
+  server's behaviour, which reverses a tested rule of the demo for no visible gain.
+- **Issues filed**: safeinsights/sssb#448 (a phone-only person and the step-up, real mode), safeinsights/sssb#449
+  (nothing acts on the 401) and safeinsights/sssb#450 (the internal-module count has no rule). Not filed, as fixed
+  here: the pending screen's code, the e2e's retry, the port's range, the demo budget, the stories and the README's
+  snapshot rule.
