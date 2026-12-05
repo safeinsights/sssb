@@ -1,5 +1,215 @@
 # @sssb/kit
 
+## 0.19.0
+
+### Minor Changes
+
+- 0f3a47b: ### A deployment can require a second factor of every session, or of some
+
+    **Kind.** operator
+
+    **Action.** optional
+
+    **What changed.** `params.auth.secondFactor` (the server's `AUTH_SECOND_FACTOR`) says which signed-in sessions must
+    have passed a second factor. `'off'` is the default, and nothing changes. `'all'` requires it of every session. With
+    `{ some: { orgs?, roles?, people? } }`, a person's sessions need it when any scope matches any of their teams: `orgs`
+    (team slugs), `roles` (the person's role in a team) and `people: true` (the app's own rule,
+    `secondFactorRequiredFor`, exported from its abilities seam). A person covered in one team is covered in all of them,
+    since some of what a session reaches is the person's across teams. Under `some`, standing in the operator org, whose
+    manage-all reaches every team, always requires it. It is enforced in the auth port, on the server, from the
+    session itself: Clerk's factor-verification age (`fva`), never whether the person has set a factor up. A session
+    without one is nobody to the app, so every page, layout and API route treats it as signed out, and `requireUser`
+    throws `SecondFactorRequiredError` (a 401). Only the security page and the simulated enrolment routes reach the person
+    (`auth.pendingSecondFactor()`). A session passes only when the person also has a factor set up. Personal tokens
+    and inbound mail have no session and are not covered. `SssbApp` refuses a setting that is half there or means nothing:
+    `some` with no scope; under `orgSource: 'fixed'`, `orgs` or `roles`. The server refuses to start with `people: true`
+    when the app exports no rule.
+
+    **To adopt.** Leave it out (or `'off'`) to change nothing. To require it, set it in `config/params.ts`:
+
+    ```ts
+    auth: { tenancy: 'multi', orgSource: 'provider', secondFactor: 'all' }
+    // or: secondFactor: { some: { orgs: ['ops'], roles: ['admin'] } }
+    ```
+
+    Then turn on Clerk's authenticator-app and backup-code strategies (cutover row `auth-dev`). Turn it on only once your app's security page is reachable by a person without a second factor (out of `(protected)`) and its sign-in page sends such a person there, which this release's scaffold change describes: until then, they are sent to sign in and cannot get past it. To name people,
+    export `secondFactorRequiredFor` from `src/app-config/abilities.ts`
+    (`SecondFactorRule`, from `@sssb/kit/ports/auth`) and set `people: true`. Name people by user id, never by email, and
+    read through `ctx.db`: the module is bundled for the browser too, so it imports types only. Anything but `false`
+    requires a second factor. Before you mint a personal token, approve a command-line sign-in, or grant anything that
+    outlives the session, ask for a recent second factor where the setting covers the person:
+    `if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })` (the entry "Ask
+    for a recent second factor before a sensitive action").
+
+    **Now deletable.** A hand-rolled check of `hasSecondFactor(user)` in a layout that sends people to the security page
+    (it never covered API routes).
+
+- 768684c: ### A new conformance check holds the security page where a pending person can reach it
+
+    **Kind.** seam
+
+    **Action.** required
+
+    **What changed.** The conformance suite gains `second-factor-page`. It fails unless a page serves `/[locale]/security`
+    (route groups dropped), that page reads `auth.pendingSecondFactor` and neither `auth.requireUser` nor
+    `auth.requireRole`, and no layout or template above it turns away a person who is not a user, with `redirect`,
+    `permanentRedirect`, `unauthorized`, `forbidden`, `auth.requireUser` or `auth.requireRole`. App modules those layouts
+    import are read too; under one that also wraps the sign-in page, a module counts only when it both reads the session
+    and calls one of those
+    `next/navigation` functions. It holds whether or not `params.auth.secondFactor` is set. The page rules now let a page call
+    `auth.pendingSecondFactor()`, and the authorization scan no longer counts `authorize` over a call that names it, or
+    that reads SSSB's `auth` by a key not written out.
+
+    **To adopt.** Your CI fails this check on upgrade, whatever the setting, until the security page meets it:
+
+    1. Move the page out of `(protected)`, to `src/app/[locale]/(account)/security/page.tsx`, under a layout that turns
+       nobody away (the starter's `(account)/layout.tsx` sets the locale and renders its children).
+    2. In the page, read `const user = await auth.getCurrentUser()`, then
+       `const pending = user ? null : await auth.pendingSecondFactor?.()`, and send the person to sign in only when both
+       are null. Never call `auth.requireUser()` or `auth.requireRole()` there.
+    3. Copy the rest from the starter's `src/app/[locale]/(account)/security/page.tsx` and its `security-glue.tsx` (the
+       entry "A person who still needs a second factor can set one up, and is told so everywhere").
+
+    For an app with no security page that will never require a second factor, opt out by name with the reason instead:
+    `optOut: { 'second-factor-page': '<why>' }` in `src/sssb.conformance.test.ts`.
+
+- 768684c: ### A person who still needs a second factor can set one up, and is told so everywhere
+
+    **Kind.** scaffold
+
+    **Action.** required
+
+    **What changed.** For `params.auth.secondFactor`. The security page moves from `(protected)` to a new `(account)`
+    group whose layout turns nobody away, and serves a person whose session lacks a required factor: the screen says one is
+    required, offers set-up, then a code from the new authenticator app (`SecondFactorClient.verify()`, the step-up's
+    check) to continue in the same session, with "Sign in again to finish" beside it as the fallback (and alone for a person
+    whose one factor is a phone), and returns them to `returnTo`. The sign-in page sends such a person there, and `respond.ts` answers
+    `SecondFactorRequiredError` with 401 `{ error: 'second-factor-required' }` and `SecondFactorStepUpError` with 403
+    `{ error: 'second-factor-step-up', maxAgeMinutes, enrol }`. `SecurityScreen` takes `pending` and
+    `homeHref`, `AccountRefused` takes `reason` and `securityHref` (given no reason, it now names both causes, another
+    site's account or a missing second factor, and links to the security page), and real mode has `RealPendingSecurityScreen`
+    (`@sssb/kit/adapters/real/pending-security-screen`). The static demo's world takes a `secondFactor` option. The
+    starter gains a `second-factor-required` Playwright project on a server of its own, which serves a production build:
+    a local `pnpm test:e2e` now builds the app once. The security page no longer carries the app's header. `sssb remove-items` (`@sssb/tools`) follows the starter's
+    static demo, which takes the option from `?second-factor=all`.
+
+    **To adopt.** Required for an app that turns the setting on; the security page's move is required either way by the
+    `second-factor-page` check. Copy the starter's `src/app/[locale]/(account)/` directory in place of
+    `(protected)/security/`. In `signin/page.tsx`, before showing a refusal:
+
+    ```ts
+    const refusal = await auth.refusal?.()
+    if (refusal?.reason === 'second-factor-required') {
+        redirect(`/${locale}/security?returnTo=${encodeURIComponent(target)}` as Route)
+    }
+    ```
+
+    Pass the reason on to the refusal screen, or it no longer says the account belongs to another site: `<AccountRefused
+reason={…}>` in your glue, `<RealAccountRefused reason={refusal.reason} />` in real mode.
+
+    In `src/app/api/respond.ts`, before the `AuthRequiredError` line:
+
+    ```ts
+    if (error instanceof SecondFactorRequiredError) {
+        return Response.json({ error: 'second-factor-required' }, { status: 401 })
+    }
+    ```
+
+    and, before the `ForbiddenError` line:
+
+    ```ts
+    if (error instanceof SecondFactorStepUpError) {
+        return Response.json(
+            { error: 'second-factor-step-up', maxAgeMinutes: error.maxAgeMinutes, enrol: error.enrol },
+            { status: 403 },
+        )
+    }
+    ```
+
+    Add `secondFactor: 'off' as const` to `params.auth` in `config/params.ts`. A spec that signs out from the security
+    page goes back to the app first (`security-home`). The e2e project is optional: copy it from the starter's
+    `playwright.config.ts` with `tests/e2e/second-factor-required.spec.ts`.
+
+    **Now deletable.** A layout or client guard of your own that sends people without a second factor to the security page.
+
+- cf83051: ### Ask for a recent second factor before a sensitive action
+
+    **Kind.** seam
+
+    **Action.** required
+
+    **What changed.** `requireRecentSecondFactor(user, { maxAgeMinutes })` (`@sssb/kit/server-lib/second-factor`) throws
+    `SecondFactorStepUpError` (`@sssb/kit/ports/errors`, a `ForbiddenError`) unless the session passed a second factor that
+    recently. It reads the session itself (Clerk's `fva`), never a fresh password, and carries `enrol` for a person with
+    no authenticator app (nothing set up, or a phone alone, which a step-up cannot ask for). `SecondFactorClient` gains `verify()`, which proves a factor now on SSSB's own screen and refreshes the
+    session. `useSecondFactorStepUp` (`@sssb/kit/components/auth/second-factor-step-up`) asks for the code in a dialog when a
+    call is answered 403 `second-factor-step-up`, then makes the call once more. `useRealSecondFactorClient()`
+    (`@sssb/kit/adapters/real/security-form`) is the real client outside the security screen. Where a deployment requires a second factor of the caller (`params.auth.secondFactor`), SSSB's personal-data helpers ask for one in the last ten minutes before a copy is asked for or downloaded, and before an erasure is asked for, approved or resumed. A `SecondFactorClient` of your own needs `verify()`.
+
+    **To adopt.** Required for an app with a `SecondFactorClient` of its own, which needs `verify()`, and for an app that
+    turns `params.auth.secondFactor` on, whose personal-data routes now answer the step-up: map the error in `respond.ts`
+    (the entry "A person who still needs a second factor can set one up, and is told so everywhere" gives the block) and
+    send those calls through `useSecondFactorStepUp`. For the download, which the browser navigates to, have the route
+    answer `await stepUpForPersonalData(user)` alone (a 204) when asked with `?check`, call that through `run(...)` first,
+    then navigate; the entry "Your screens ask for the second factor a sensitive action needs" walks through both.
+    Elsewhere it is optional: before an action that outlives the session (a personal token, a command-line sign-in's
+    approval, a role granted, an invitation, a webhook endpoint), ask for it on the route's own path after
+    `authorize(...)`, where the deployment requires a second factor of the person:
+
+    ```ts
+    if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })
+    ```
+
+    Called without the guard it is the stricter choice: it asks every person on that route, with the setting off too, and
+    sends one with no authenticator app to set one up first.
+
+    In the component that makes the call, wrap it: `const { run, dialog } = useSecondFactorStepUp(client, { securityHref })`,
+    then `await run(() => fetch(...))`, and render `dialog`. The client is `simulatedSecondFactorClient()`
+    (`@sssb/kit/adapters/fake/second-factor-client`) in simulated mode. In real mode it is `useRealSecondFactorClient()` in
+    a component that may import the real adapter; a component that loads it with `import()` (one that also serves
+    simulated mode) cannot call a hook of it, so it renders `RealSecondFactorClientBridge` from the same module and keeps the
+    client it hands back, as the starter's `src/app/[locale]/step-up-glue.tsx` does.
+
+    **Now deletable.** A hand-rolled re-authentication before a sensitive action, or Clerk's reverification modal opened by
+    the app.
+
+- e3e7643: ### Your screens ask for the second factor a sensitive action needs
+
+    **Kind.** scaffold
+
+    **Action.** optional
+
+    **What changed.** The generated app's screens now answer a step-up. Personal-data calls go through `run` from the new
+    `src/app/[locale]/step-up-glue.tsx`, which asks for a code in SSSB's dialog, and the copy download is checked first with
+    `?check` before the browser navigates to it. `RealSecondFactorClientBridge` (`@sssb/kit/adapters/real/security-form`)
+    hands the real client to a component that loads it with `import()`. The static demo asks for a recent second factor before a webhook endpoint or an invitation where it requires one. `YourDataSection`'s `onDownload` may return a promise, and a rejection shows the section's error; `WebhookEndpointsCard` keeps the form and says so when `onCreate` rejects (new copy `webhooks.createFailed`). The
+    starter's static-demo budget (`check:demo-size`) is 1010000, for the dialog (its `DEMO-SIZE.md` says why).
+
+    **To adopt.** Nothing while `params.auth.secondFactor` is off. Before you turn it on, required, since your
+    personal-data routes then answer a step-up that your screens must act on:
+
+    1. Copy the starter's `src/app/[locale]/step-up-glue.tsx`, and in your profile page pass `simulated={isSimulated}` and
+       `locale` to the glue.
+    2. In the glue, send each personal-data `fetch` through `run(...)` and render `dialog`.
+    3. In the copy's download route, import `stepUpForPersonalData` from `@sssb/kit/server-lib/personal-data-routes`, and
+       after your `authorize(...)` and before `redirectToCopy`, add:
+
+    ```ts
+    if (new URL(request.url).searchParams.has('check')) {
+        await stepUpForPersonalData(user)
+        return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
+    }
+    ```
+
+    4. In the glue's download, call `run(() => fetch(url + '?check', { cache: 'no-store' }))` and navigate only on a 204.
+
+    Do the same for any action of your own that asks for a recent second factor.
+
+    The real-mode path runs on code that has not been run against a real Clerk instance (cutover rows `auth-dev` and
+    `auth-second-factor`).
+
+    **Now deletable.** A hand-rolled "sign in again" step before a sensitive action.
+
 ## 0.18.0
 
 ### Minor Changes
