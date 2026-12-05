@@ -66,6 +66,15 @@ const exportOf = (state: NonNullable<PersonalDataSelfView['export']>['state'], m
 })
 
 describe('YourDataSection', () => {
+    it("shows the section's error when a download is refused, rather than doing nothing", async () => {
+        const screen = await mount(
+            { ...base, ...exportOf('done') },
+            { onDownload: vi.fn(() => Promise.reject(new Error('refused'))) },
+        )
+        await screen.click('your-data-export-download')
+        expect(screen.get('personal-data-error')).not.toBeNull()
+    })
+
     it('renders nothing when neither part is offered', async () => {
         const screen = await mount({ ...base, offers: { export: false, erase: 'none', holdDays: 14 } })
         expect(screen.get('your-data')).toBeNull()

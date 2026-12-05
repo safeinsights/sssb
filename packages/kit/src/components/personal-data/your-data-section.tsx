@@ -22,7 +22,8 @@ export function YourDataSection({
 }: {
     view: PersonalDataSelfView
     onRequestExport: () => Promise<void>
-    onDownload: () => void
+    /** Fetches the copy. A rejection shows the section's error, as a refused request does. */
+    onDownload: () => void | Promise<void>
     onRequestErase: (confirmEmail: string) => Promise<void>
     onCancelErase: () => Promise<void>
 }) {
@@ -111,7 +112,8 @@ export function YourDataSection({
                                     <Button
                                         variant="light"
                                         data-testid="your-data-export-download"
-                                        onClick={onDownload}
+                                        disabled={busy}
+                                        onClick={() => void run(async () => void (await onDownload()))}
                                     >
                                         {t('exportDownload')}
                                     </Button>

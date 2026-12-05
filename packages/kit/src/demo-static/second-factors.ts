@@ -68,6 +68,20 @@ export interface DemoSecondFactors {
         code: string,
     ): 'ok' | 'invalid-code' | 'too-many-attempts'
     currentCode(personId: string): string | null
+    /**
+     * When the demo's session of `personId` last passed a second factor (epoch milliseconds), or null: its sign-in's
+     * second step (`verifySignIn`), a step-up (`client(...).verify`) and the Simulator's `standIn` set it; `endSession`
+     * (which its host calls at sign-out), a removal and `forget` clear it. The twin of the fake session's `sf` claim and
+     * of Clerk's `fva`.
+     */
+    passedAt(personId: string): number | null
+    /**
+     * The Simulator becoming `personId`: its control stands in for their sign-in with the code, so their session passed
+     * one now, but only where they have a factor set up to give.
+     */
+    standIn(personId: string): void
+    /** Forgets that `personId`'s session passed a second factor: for the host to call at their sign-out. */
+    endSession(personId: string): void
     /** The port client acting ONLY on the person `who()` names at call time (null = signed out: every call refuses `failed`). It takes no person id. */
     client(who: () => { id: string; email: string } | null): SecondFactorClient
     /** Called after every change to any person's state, so a host can re-render. Returns the unsubscribe. */
@@ -101,6 +115,7 @@ export function createDemoSecondFactors(
     // A Map keyed by person id: an id like `__proto__` is a key, never the prototype.
     const entries = new Map<string, Entry>()
     const listeners = new Set<() => void>()
+    const passed = new Map<string, number>()
 
     function changed(): void {
         for (const listener of [...listeners]) listener()
@@ -224,8 +239,10 @@ export function createDemoSecondFactors(
     function remove(personId: string, proof: SecondFactorProof): Outcome<void> {
         const checked = checkProof(personId, proof, false)
         if (!checked.ok) return { status: 'refused', reason: checked.reason }
-        // Everything goes: the secret, any pending one, the replay floor and every backup code.
+        // Everything goes: the secret, any pending one, the replay floor and every backup code, and what the session
+        // passed with it, so a later step-up starts again from a code.
         entries.delete(personId)
+        passed.delete(personId)
         changed()
         return { status: 'done', value: undefined }
     }
@@ -261,7 +278,10 @@ export function createDemoSecondFactors(
         // world never gets here for one (it checks `signInChallenge` first), so the second step cannot sign anyone in alone.
         if (!entries.get(personId)?.secret) return 'ok'
         const checked = checkProof(personId, { code, kind }, true)
-        if (checked.ok) return 'ok'
+        if (checked.ok) {
+            passed.set(personId, now())
+            return 'ok'
+        }
         // `failed` cannot happen for a person who has an authenticator; it is refused like a wrong code.
         return checked.reason === 'too-many-attempts' ? 'too-many-attempts' : 'invalid-code'
     }
@@ -318,7 +338,17 @@ export function createDemoSecondFactors(
             },
             removeAuthenticator: () => challenge(remove),
             regenerateBackupCodes: () => challenge(regenerate),
+            verify: () => challenge(verifyNow),
         }
+    }
+
+    /** A step-up: the person's code checked as any other, and their session passed a second factor now. */
+    function verifyNow(personId: string, proof: SecondFactorProof): Outcome<void> {
+        const checked = checkProof(personId, proof, false)
+        if (!checked.ok) return { status: 'refused', reason: checked.reason }
+        passed.set(personId, now())
+        changed()
+        return { status: 'done', value: undefined }
     }
 
     return {
@@ -326,6 +356,15 @@ export function createDemoSecondFactors(
         signInChallenge,
         verifySignIn,
         currentCode,
+        passedAt: (personId) => passed.get(personId) ?? null,
+        standIn(personId) {
+            if (!entries.get(personId)?.secret) return
+            passed.set(personId, now())
+            changed()
+        },
+        endSession(personId) {
+            if (passed.delete(personId)) changed()
+        },
         client,
         subscribe(listener) {
             listeners.add(listener)
@@ -335,10 +374,12 @@ export function createDemoSecondFactors(
         },
         reset() {
             entries.clear()
+            passed.clear()
             changed()
         },
         forget(personId) {
-            if (entries.delete(personId)) changed()
+            const had = entries.delete(personId)
+            if (passed.delete(personId) || had) changed()
         },
     }
 }

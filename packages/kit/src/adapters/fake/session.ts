@@ -19,6 +19,11 @@ import { readSimulatorState, writeViewpointCookie } from './simulator'
 export const SESSION_COOKIE = `${APP_SLUG}_session`
 export const SESSION_ISSUER = `${APP_SLUG}-fake-auth`
 
+/** Now, in whole epoch seconds: the `sf` claim's unit, as a JWT's `iat`. */
+export function nowSeconds(): number {
+    return Math.floor(Date.now() / 1000)
+}
+
 /** Stable per-checkout signing secret so dev sessions survive restarts. Never used in real mode. */
 export function sessionSecret(): Uint8Array {
     const file = path.join(dataDir('auth'), 'dev-secret')
@@ -34,8 +39,15 @@ export function resolveMembership(person: SeedPerson, activeOrgSlug: string) {
     return person.memberships.find((m) => m.orgSlug === activeOrgSlug) ?? person.memberships[0]
 }
 
-export async function writeSession(personId: string, orgSlug: string): Promise<void> {
-    const token = await new SignJWT({ org: orgSlug })
+/**
+ * Writes the session cookie: the person, the org they act in, and, when this session passed a second factor, when it did
+ * (`secondFactorAt`, epoch seconds, the `sf` claim): the fake's twin of Clerk's `fva`, read back as
+ * `AuthUser.sessionSecondFactor`. A rewrite for the same session carries it over (an org switch) or sets it to now (a
+ * step-up the session just passed, `markSessionSecondFactorPassed` in ./auth.ts); a new sign-in writes it only when a
+ * second factor was passed then.
+ */
+export async function writeSession(personId: string, orgSlug: string, secondFactorAt?: number): Promise<void> {
+    const token = await new SignJWT({ org: orgSlug, ...(secondFactorAt === undefined ? {} : { sf: secondFactorAt }) })
         .setProtectedHeader({ alg: 'HS256' })
         .setSubject(personId)
         .setIssuer(SESSION_ISSUER)
@@ -47,15 +59,16 @@ export async function writeSession(personId: string, orgSlug: string): Promise<v
 }
 
 /**
- * Signs `person` in, with NO check of any kind: the caller has already decided they may be. Restores the person's
+ * Signs `person` in, with NO check of any kind: the caller has already decided they may be, and says whether a second
+ * factor was passed on the way (`secondFactorPassed`, the `sf` claim; left out, the session has passed none). Restores the person's
  * remembered active org (Simulator continuity) when it's still one they belong to, else falls back to their first
  * membership; also sets the viewpoint cookie so the Simulator panel's "whose world am I looking at" follows this
  * sign-in. (Cross-tenant hopping is picking a person whose home tenant differs: the person IS the site you're
  * inhabiting.)
  */
-export async function startSession(person: SeedPerson): Promise<void> {
+export async function startSession(person: SeedPerson, options: { secondFactorPassed?: boolean } = {}): Promise<void> {
     const remembered = readSimulatorState().people[`person:${person.id}`]?.activeOrgSlug
     const orgSlug = resolveMembership(person, remembered ?? '')?.orgSlug ?? ''
-    await writeSession(person.id, orgSlug)
+    await writeSession(person.id, orgSlug, options.secondFactorPassed === true ? nowSeconds() : undefined)
     await writeViewpointCookie(`person:${person.id}`)
 }

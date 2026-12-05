@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeTestTmpDir } from '../../testing/tmp-dir'
-import { AUTH_ORG_SOURCE_CHOICES, AUTH_TENANCY_CHOICES } from '../auth-tenancy'
+import { AUTH_ORG_SOURCE_CHOICES, AUTH_SECOND_FACTOR_CHOICES, AUTH_TENANCY_CHOICES } from '../auth-tenancy'
 import { DATABASE_TRANSPORTS } from './database-transport'
 import { OPTIONAL_PORTS } from './optional-ports'
 
@@ -774,7 +774,7 @@ describe('the required environment', () => {
     const COMMENT =
         'The environment variables a real deployment must set (assertRealEnv, under NODE_ENV=production), per DATABASE_TRANSPORT with every ' +
         "optional port at its default, under 'ports' what each choice of an optional port's switch requires, and under " +
-        "'auth' what each choice of AUTH_TENANCY and AUTH_ORG_SOURCE requires, from " +
+        "'auth' what each choice of AUTH_TENANCY, AUTH_ORG_SOURCE and AUTH_SECOND_FACTOR requires, from " +
         "packages/kit/src/adapters/real/index.test.ts. A new one breaks every deployment that lacks it: change this file only with a 'minor' " +
         'changeset (ADR-0014 part 10; .github/scripts/require-changeset.sh).'
 
@@ -813,13 +813,18 @@ describe('the required environment', () => {
         return result
     }
 
-    /** What each choice of the two auth settings requires beyond a deployment on the defaults. */
+    /** What each choice of the three auth settings requires beyond a deployment on the defaults. */
     async function requiredByAuth(): Promise<Record<string, Record<string, string[]>>> {
         const baseline = new Set(await requiredOn('pg'))
-        const result: Record<string, Record<string, string[]>> = { AUTH_TENANCY: {}, AUTH_ORG_SOURCE: {} }
+        const result: Record<string, Record<string, string[]>> = {
+            AUTH_TENANCY: {},
+            AUTH_ORG_SOURCE: {},
+            AUTH_SECOND_FACTOR: {},
+        }
         for (const [variable, choices] of [
             ['AUTH_TENANCY', AUTH_TENANCY_CHOICES],
             ['AUTH_ORG_SOURCE', AUTH_ORG_SOURCE_CHOICES],
+            ['AUTH_SECOND_FACTOR', AUTH_SECOND_FACTOR_CHOICES],
         ] as const) {
             for (const choice of choices) {
                 const required = await requiredOn('pg', { [variable]: choice })

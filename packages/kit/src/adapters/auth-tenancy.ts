@@ -1,3 +1,4 @@
+import { isRole, ROLES, type Role } from '../core/roles'
 /**
  * How the auth adapters place a signed-in person: the deployment's two choices, read here from the environment, which
  * `SssbApp` sets from the app's `params.auth` (an app's own infra sets it itself). Both adapters read them, the fake as
@@ -29,6 +30,17 @@
  *   the tenant's, or, under a fixed org source, its tenant claim does not name the tenant (`deleteAccount` then keeps
  *   it; ./configured-auth.ts). For an app that owns its instance.
  *
+ * **Whether a session must have passed a second factor, `AUTH_SECOND_FACTOR`** (safeinsights/sssb#421):
+ * - `off` (the default): no session needs one. A person may still set one up, and sign-in then asks for it.
+ * - `all`: every signed-in session must have passed a second factor; until it has, the person is nobody to the app but
+ *   their own security page (./configured-auth.ts).
+ * - `some`: a person's sessions must have passed one when ANY of its scopes matches ANY of their teams:
+ *   `AUTH_SECOND_FACTOR_ORGS` (comma-separated org slugs), `AUTH_SECOND_FACTOR_ROLES` (comma-separated roles, the
+ *   person's role in a team) and `AUTH_SECOND_FACTOR_PEOPLE=app` (the people the app's own rule names,
+ *   `secondFactorRequiredFor` on its abilities seam). At least one is set. Standing in the operator org, whose
+ *   manage-all reaches every team, always requires one under `some`. Under a fixed org source everyone shares one
+ *   org and one role, so only `AUTH_SECOND_FACTOR_PEOPLE` means anything there, and the other two are refused.
+ *
  * One pairing is refused: a fixed org source needs a single tenancy. It reads nothing from the provider about orgs or
  * roles, so with a multi tenancy the tenant claim in the provider's metadata would be the only thing deciding whose
  * data a person reaches, and a credential (`getMember`) could not be checked against the tenant its org belongs to.
@@ -45,10 +57,20 @@ export const AUTH_ACCOUNT_ERASURE_CHOICES = ['keep', 'delete'] as const
 /** The roles a fixed org source may give everyone, lowest first: neither writes anything org-scoped in SSSB's rules. */
 export const FIXED_ORG_ROLES = ['none', 'restricted'] as const
 export type FixedOrgRole = (typeof FIXED_ORG_ROLES)[number]
+/** Whether a session must have passed a second factor; the first is the default. */
+export const AUTH_SECOND_FACTOR_CHOICES = ['off', 'all', 'some'] as const
 
 export type AuthTenancy = { kind: 'multi' } | { kind: 'single'; tenantSlug: string }
 export type AuthOrgSource = { kind: 'provider' } | { kind: 'fixed'; homeOrgSlug: string; role: FixedOrgRole }
 export type AuthAccountErasure = (typeof AUTH_ACCOUNT_ERASURE_CHOICES)[number]
+/**
+ * Which sessions must have passed a second factor: none, all, or those a scope of `some` matches (any of them). `orgs`
+ * and `roles` are read against every team of the person's; `people` asks the app's own rule about each.
+ */
+export type AuthSecondFactor =
+    | { kind: 'off' }
+    | { kind: 'all' }
+    | { kind: 'some'; orgs: readonly string[]; roles: readonly Role[]; people: boolean }
 
 export interface AuthSettings {
     tenancy: AuthTenancy
@@ -57,6 +79,8 @@ export interface AuthSettings {
     tenantMetadataKey: string
     /** Whether an erasure deletes the provider's account (`delete`) or leaves it (`keep`, the default). */
     accountErasure: AuthAccountErasure
+    /** Which sessions must have passed a second factor (`off`, the default, for none). */
+    secondFactor: AuthSecondFactor
 }
 
 const DEFAULT_TENANT_METADATA_KEY = 'tenantSlug'
@@ -70,6 +94,50 @@ const SINGLE_TENANCY_ENV: Readonly<Record<string, string>> = { AUTH_TENANT_SLUG:
 const FIXED_ORG_ENV: Readonly<Record<string, string>> = { AUTH_HOME_ORG_SLUG: 'auth-tenancy' }
 /** Optional in a fixed org source (it defaults to `none`), so required nowhere, and refused elsewhere. */
 const FIXED_ORG_OPTIONAL = ['AUTH_DEFAULT_ROLE']
+/** The scopes of a second factor's `some`, each optional (one at least), and refused under `off` and `all`. */
+const SECOND_FACTOR_SCOPES = ['AUTH_SECOND_FACTOR_ORGS', 'AUTH_SECOND_FACTOR_ROLES', 'AUTH_SECOND_FACTOR_PEOPLE']
+
+/** A comma-separated list's entries, trimmed, empty ones dropped. */
+function listOf(env: Env, name: string): string[] {
+    return (env[name] ?? '')
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter((entry) => entry !== '')
+}
+
+function secondFactorSettings(env: Env, orgSource: AuthOrgSource): AuthSecondFactor {
+    const kind = choice(env, 'AUTH_SECOND_FACTOR', AUTH_SECOND_FACTOR_CHOICES)
+    if (kind !== 'some') {
+        strays(env, SECOND_FACTOR_SCOPES, `AUTH_SECOND_FACTOR is ${kind}`, 'AUTH_SECOND_FACTOR=some')
+        return { kind }
+    }
+    const orgs = listOf(env, 'AUTH_SECOND_FACTOR_ORGS')
+    const badOrg = orgs.find((org) => !SLUG.test(org))
+    if (badOrg !== undefined) throw new Error(`AUTH_SECOND_FACTOR_ORGS must list org slugs (got "${badOrg}")`)
+    const roles = listOf(env, 'AUTH_SECOND_FACTOR_ROLES')
+    const badRole = roles.find((role) => !isRole(role))
+    if (badRole !== undefined) {
+        throw new Error(`AUTH_SECOND_FACTOR_ROLES must list roles of ${ROLES.join(', ')} (got "${badRole}")`)
+    }
+    const people = env['AUTH_SECOND_FACTOR_PEOPLE'] ?? ''
+    if (people !== '' && people !== 'app') {
+        throw new Error(`AUTH_SECOND_FACTOR_PEOPLE must be app, the app's own rule (got "${people}")`)
+    }
+    if (orgs.length === 0 && roles.length === 0 && people === '') {
+        throw new Error(
+            'AUTH_SECOND_FACTOR=some needs a scope: AUTH_SECOND_FACTOR_ORGS, AUTH_SECOND_FACTOR_ROLES or ' +
+                'AUTH_SECOND_FACTOR_PEOPLE=app',
+        )
+    }
+    if (orgSource.kind === 'fixed' && (orgs.length > 0 || roles.length > 0)) {
+        throw new Error(
+            'AUTH_SECOND_FACTOR_ORGS and AUTH_SECOND_FACTOR_ROLES mean nothing under AUTH_ORG_SOURCE=fixed, where ' +
+                "everyone has one org and one role: use AUTH_SECOND_FACTOR=all, or the app's rule " +
+                '(AUTH_SECOND_FACTOR_PEOPLE=app)',
+        )
+    }
+    return { kind: 'some', orgs: [...new Set(orgs)], roles: [...new Set(roles)] as Role[], people: people === 'app' }
+}
 
 function choice<T extends string>(env: Env, name: string, choices: readonly T[]): T {
     const value = env[name] || choices[0]
@@ -143,7 +211,7 @@ export function authSettings(env: Env = process.env): AuthSettings {
             )
         }
     }
-    return { tenancy, orgSource, tenantMetadataKey, accountErasure }
+    return { tenancy, orgSource, tenantMetadataKey, accountErasure, secondFactor: secondFactorSettings(env, orgSource) }
 }
 
 /**

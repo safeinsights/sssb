@@ -228,7 +228,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   count: `const user = await auth.requireUser()` (or `auth.getCurrentUser()`) in the handler, `abilityActorFromUser`
   over such a user, a service route's `withServiceCaller` `actor`, the `actor` of `requirePersonCaller` (the next rule),
   a helper imported from another module that is handed nothing of the request (`await currentUser()`; no parameter,
-  body, `headers()` or `cookies()`), or a module-level value. Never a parameter of the handler or of another wrapper's
+  body, `headers()` or `cookies()`), or a module-level value. Never `auth.pendingSecondFactor()`, whose person has not
+  passed a required second factor. Never a parameter of the handler or of another wrapper's
   function, a value read from the request (`(await request.json()).user`), or one captured from an enclosing function.
 - A route a person may call with a token of your own in a header (a command-line tool's personal API token) as well as
   with the session resolves the caller with `requirePersonCaller(request, verifier)` from
@@ -327,8 +328,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `generateMetadata`, `generateImageMetadata`, `generateSitemaps` and `generateViewport` are each judged as a read
   handler is, and fail the check the same way. A `'use client'` component file is not judged: it reaches data only
   through routes (a metadata route always is). Besides the inert values above, a page reads nothing when it names only
-  the session (`auth.getCurrentUser()`, `auth.requireUser()`, `auth.signInPath()`, `auth.refusal()` and
-  `auth.listMyOrgs()`, never `auth` itself, another member of it, or an `auth` from any other module: `auth.listMembers`
+  the session (`auth.getCurrentUser()`, `auth.requireUser()`, `auth.signInPath()`, `auth.refusal()`,
+  `auth.pendingSecondFactor()` and `auth.listMyOrgs()`, never `auth` itself, another member of it, or an `auth` from any other module: `auth.listMembers`
   is a team's member list), its copy and locale (`setRequestLocale`, `getTranslations`, `getMessages` and `getLocale`
   from `next-intl/server`, `hasLocale` and `useTranslations` from `next-intl`, `routing.locales`), React's `use` (a sync
   page's `use(params)`; not `headers()` or `cookies()` from `next/headers`, whose Cookie and Authorization carry the
@@ -395,9 +396,55 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `@sssb/kit/core/second-factor`, which reads an absent field as no factor and never counts backup codes alone. Setting
   one up, removing it and renewing backup codes go through a `SecondFactorClient` (`@sssb/kit/ports/second-factor`),
   which acts only on the signed-in person and asks for a fresh proof before a removal or a renewal. The security page
-  (`src/app/[locale]/(protected)/security/page.tsx`) reads only the session and passes `user.secondFactor` through to
-  the screen, importing nothing else for it, so by the page rules above it needs no `authorize`. SSSB does not require a factor: an app that
-  wants one for everyone, or for a role, checks `hasSecondFactor(user)` in its own layout.
+  (`src/app/[locale]/(account)/security/page.tsx`) reads only the session and passes the person's `secondFactor` through
+  to the screen, so by the page rules above it needs no `authorize`.
+- A deployment requires a second factor of sessions with `params.auth.secondFactor`: `'off'` (the default), `'all'`, or
+  `{ some: { orgs?, roles?, people? } }` (`people: true` asks the app's own `secondFactorRequiredFor`, exported from the
+  abilities seam). Under `some` a person any of whose teams matches any scope is covered in every team of theirs, and
+  standing in the operator org always covers. A mistyped org slug matches nobody, so it covers nobody: check the slugs.
+  Under a multi tenancy a slug is not tenant-qualified, so it covers the team of that name in every tenant; and `roles`
+  matches the person's role in a team, never the restricted flag (`user.restricted`) alone.
+  The auth port enforces it on the server, from the session itself: a covered session that has not passed one is nobody
+  to the app. `auth.getCurrentUser()` answers null and `auth.requireUser()` throws `SecondFactorRequiredError`, which
+  `src/app/api/respond.ts` answers 401 `{ error: 'second-factor-required' }` (checked before `AuthRequiredError`, which
+  it extends), with which a client can send the person to the security page rather than to sign in. Nothing in SSSB's
+  clients reads that body yet: a session that becomes pending while a page is open sees its
+  calls fail until the next navigation, which the sign-in page routes to the security page.
+- What such a session still reaches: sign-in, accept-invite, sign-out, the security page, the identity provider's own
+  browser API and, in simulated mode, the Simulator's enrolment routes. The security page stays out of `(protected)`, reads `auth.pendingSecondFactor()` (which
+  answers who the person is and what they have set up, nothing to authorize with), and sits under no layout that
+  redirects: the conformance suite's `second-factor-page` check holds it there. The sign-in page sends a person whose
+  `auth.refusal()` says `second-factor-required` to it, with `returnTo`. Once they have an authenticator app there, a
+  code from it (the step-up's check, `SecondFactorClient.verify()`) lets them continue in the same session where the
+  identity provider then counts it (in real mode, unverified: cutover row `auth-second-factor`), with signing in again
+  as the fallback.
+- Before an action that outlives the session or reaches what a stolen session should not (minting a personal token,
+  approving a command-line sign-in, granting someone a role, sending an invitation, creating a webhook endpoint), ask
+  for a recent second factor on the route's own path, after `authorize(...)`, where the deployment requires one of the
+  person: `if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })`, with
+  `requireRecentSecondFactor` from `@sssb/kit/server-lib/second-factor`. It throws `SecondFactorStepUpError`
+  (`@sssb/kit/ports/errors`) unless the session passed a second factor that recently. Called without the guard it is
+  the stricter choice: it asks every person on that route for a recent factor, the setting off included, and sends one
+  with no authenticator app to set one up first. Nothing holds your own routes to it: SSSB's own helpers step up only
+  personal data (below). Answer it
+  in `src/app/api/respond.ts` with 403 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol }` (`enrol` is true for a
+  person with no authenticator app: nothing set up, or a phone alone, which a step-up cannot ask for), before the
+  `ForbiddenError` line, and make the call from the browser through
+  `useSecondFactorStepUp` (`@sssb/kit/components/auth/second-factor-step-up`), which asks for a code on SSSB's own dialog
+  and makes the call once more. Its client is the security page's: `useRealSecondFactorClient()` from
+  `@sssb/kit/adapters/real/security-form` in real mode, `simulatedSecondFactorClient()` in simulated mode. Where the
+  real client must be loaded with `import()` (a component that also serves simulated mode), render
+  `RealSecondFactorClientBridge` from the same module and keep the client it hands back, as the generated app's
+  `src/app/[locale]/step-up-glue.tsx` does. SSSB's own personal-data helpers ask for one in the last ten minutes wherever the deployment requires a second
+  factor of the caller: asking for a copy and downloading it, and asking for, approving and resuming an erasure. A
+  download is a navigation, which shows no dialog: have its route answer a `?check` request with
+  `stepUpForPersonalData(user)` alone and a 204, after the same lookup and `authorize` as the download
+  (`@sssb/kit/server-lib/personal-data-routes`), and let the browser navigate only after that 204, made through the
+  hook's `run`.
+- Turning the setting on revokes no token minted before, and credentials with no session, personal tokens and inbound
+  mail, are not covered by it or by the step-up.
+- An account with no factor set up is protected only once its owner sets one up: whoever holds its password can sign
+  in as pending and enrol first.
 
 ## UI
 

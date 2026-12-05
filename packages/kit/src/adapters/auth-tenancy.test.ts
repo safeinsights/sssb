@@ -10,6 +10,7 @@ describe('the auth settings', () => {
             orgSource: { kind: 'provider' },
             tenantMetadataKey: 'tenantSlug',
             accountErasure: 'keep',
+            secondFactor: { kind: 'off' },
         })
         expect(authRequiredEnv({})).toEqual({})
     })
@@ -35,6 +36,7 @@ describe('the auth settings', () => {
             orgSource: { kind: 'provider' },
             tenantMetadataKey: 'tenantSlug',
             accountErasure: 'keep',
+            secondFactor: { kind: 'off' },
         })
         expect(authRequiredEnv(env)).toEqual({ AUTH_TENANT_SLUG: 'auth-tenancy' })
     })
@@ -51,6 +53,7 @@ describe('the auth settings', () => {
             orgSource: { kind: 'fixed', homeOrgSlug: 'depot', role: 'none' },
             tenantMetadataKey: 'tenantSlug',
             accountErasure: 'keep',
+            secondFactor: { kind: 'off' },
         })
         expect(authSettings({ ...env, AUTH_DEFAULT_ROLE: 'restricted' }).orgSource).toEqual({
             kind: 'fixed',
@@ -104,5 +107,57 @@ describe('the auth settings', () => {
         expect(fixedOrgProblem(fixed('none'), 'depot')).toBeNull()
         expect(fixedOrgProblem(fixed('restricted', 'annex'), 'depot')).toBeNull()
         expect(fixedOrgProblem({ kind: 'provider' }, 'depot')).toBeNull()
+    })
+
+    it('require a second factor of no session by default, of all, or of those a scope of some matches', () => {
+        expect(authSettings({}).secondFactor).toEqual({ kind: 'off' })
+        expect(authSettings({ AUTH_SECOND_FACTOR: 'all' }).secondFactor).toEqual({ kind: 'all' })
+        expect(
+            authSettings({
+                AUTH_SECOND_FACTOR: 'some',
+                AUTH_SECOND_FACTOR_ORGS: ' ops, depot ,ops',
+                AUTH_SECOND_FACTOR_ROLES: 'admin,staff',
+                AUTH_SECOND_FACTOR_PEOPLE: 'app',
+            }).secondFactor,
+        ).toEqual({ kind: 'some', orgs: ['ops', 'depot'], roles: ['admin', 'staff'], people: true })
+        expect(authSettings({ AUTH_SECOND_FACTOR: 'some', AUTH_SECOND_FACTOR_ROLES: 'admin' }).secondFactor).toEqual({
+            kind: 'some',
+            orgs: [],
+            roles: ['admin'],
+            people: false,
+        })
+        // Nothing to require is no setting, and there is nothing to set at cutover.
+        expect(authRequiredEnv({ AUTH_SECOND_FACTOR: 'some' })).toEqual({})
+    })
+
+    it('refuse a second-factor setting that is half there, or means nothing', () => {
+        expect(() => authSettings({ AUTH_SECOND_FACTOR: 'always' })).toThrow(
+            /AUTH_SECOND_FACTOR must be one of off, all, some/,
+        )
+        expect(() => authSettings({ AUTH_SECOND_FACTOR: 'some' })).toThrow(/AUTH_SECOND_FACTOR=some needs a scope/)
+        expect(() => authSettings({ AUTH_SECOND_FACTOR_ORGS: 'ops' })).toThrow(
+            /AUTH_SECOND_FACTOR_ORGS is set but AUTH_SECOND_FACTOR is off/,
+        )
+        expect(() => authSettings({ AUTH_SECOND_FACTOR: 'all', AUTH_SECOND_FACTOR_PEOPLE: 'app' })).toThrow(
+            /AUTH_SECOND_FACTOR_PEOPLE is set but AUTH_SECOND_FACTOR is all/,
+        )
+        const some = { AUTH_SECOND_FACTOR: 'some' }
+        expect(() => authSettings({ ...some, AUTH_SECOND_FACTOR_ORGS: 'Ops' })).toThrow(
+            /must list org slugs \(got "Ops"\)/,
+        )
+        expect(() => authSettings({ ...some, AUTH_SECOND_FACTOR_ROLES: 'owner' })).toThrow(/must list roles/)
+        expect(() => authSettings({ ...some, AUTH_SECOND_FACTOR_PEOPLE: 'yes' })).toThrow(/must be app/)
+        const fixed = {
+            AUTH_TENANCY: 'single',
+            AUTH_TENANT_SLUG: 'harbor',
+            AUTH_ORG_SOURCE: 'fixed',
+            AUTH_HOME_ORG_SLUG: 'depot',
+        }
+        expect(() => authSettings({ ...fixed, ...some, AUTH_SECOND_FACTOR_ROLES: 'none' })).toThrow(
+            /mean nothing under AUTH_ORG_SOURCE=fixed/,
+        )
+        expect(authSettings({ ...fixed, ...some, AUTH_SECOND_FACTOR_PEOPLE: 'app' }).secondFactor).toMatchObject({
+            people: true,
+        })
     })
 })

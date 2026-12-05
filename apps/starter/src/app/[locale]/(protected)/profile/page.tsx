@@ -1,6 +1,6 @@
 import { setRequestLocale } from 'next-intl/server'
 import { redirect } from 'next/navigation'
-import { auth } from '@sssb/kit/adapters/index'
+import { auth, isSimulated } from '@sssb/kit/adapters/index'
 import { ProfileGlue } from './profile-glue'
 
 /**
@@ -12,5 +12,5 @@ export default async function ProfilePage({ params }: { params: Promise<{ locale
     setRequestLocale(locale)
     const user = await auth.getCurrentUser()
     if (!user) redirect(`/${locale}${auth.signInPath()}`)
-    return <ProfileGlue />
+    return <ProfileGlue simulated={isSimulated} locale={locale} />
 }

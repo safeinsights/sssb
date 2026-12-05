@@ -13,6 +13,10 @@
             "what": "Under the provider's org source: each org row bound to its provider organization's id, and members kept from creating organizations"
         },
         {
+            "id": "auth-second-factor",
+            "what": "A required second factor (`params.auth.secondFactor`) against a real Clerk instance"
+        },
+        {
             "id": "auth-erasure",
             "what": "The auth port's personal-data methods against a real Clerk instance (ADR-0016)"
         },

@@ -66,6 +66,33 @@ export function RealSecurityScreen({
     initial?: SecondFactorState | undefined
     onChanged?: () => void
 }) {
+    const client = useRealSecondFactorClient()
+    return <SecurityScreen client={client} initial={initial} {...(onChanged ? { onChanged } : {})} />
+}
+
+/**
+ * Renders nothing, and hands `onClient` the signed-in person's client over Clerk once it is built (null when it goes):
+ * for a component that loads this adapter with `import()` and cannot call a hook of it, as an app's step-up glue does.
+ * Mount it under `RealAuthProviders`.
+ */
+export function RealSecondFactorClientBridge({ onClient }: { onClient: (client: SecondFactorClient | null) => void }) {
+    const client = useRealSecondFactorClient()
+    useEffect(() => {
+        onClient(client)
+        return () => onClient(null)
+    }, [client, onClient])
+    return null
+}
+
+/**
+ * The person's own second-factor client over Clerk (`SecondFactorClient`), for a component of the app's: the security
+ * screen's, and a step-up's (`useSecondFactorStepUp`, `verify`) before a sensitive action. Clerk's request to prove it is
+ * them again is answered by SSSB's own confirm step, never Clerk's modal. One client for the component's life, built
+ * once it has mounted: a call before then is refused with an error. Mount it under `RealAuthProviders`.
+ *
+ * AUTHORED — CUTOVER (`auth-dev`): never run against a real Clerk instance.
+ */
+export function useRealSecondFactorClient(): SecondFactorClient {
     const { user } = useUser()
     const { session } = useSession()
     /** The newest user and session, read when a call is made rather than when the client was built. */
@@ -107,7 +134,7 @@ export function RealSecurityScreen({
     }, [])
     const client = useMemo<SecondFactorClient>(() => {
         const ready = () => {
-            if (!impl.current) throw new Error('the security screen is not ready')
+            if (!impl.current) throw new Error('the second-factor client is not ready')
             return impl.current
         }
         return {
@@ -116,10 +143,10 @@ export function RealSecurityScreen({
             confirmAuthenticator: (code) => ready().confirmAuthenticator(code),
             removeAuthenticator: () => ready().removeAuthenticator(),
             regenerateBackupCodes: () => ready().regenerateBackupCodes(),
+            verify: () => ready().verify(),
         }
     }, [])
-
-    return <SecurityScreen client={client} initial={initial} {...(onChanged ? { onChanged } : {})} />
+    return client
 }
 
 type ClerkUser = NonNullable<ReturnType<typeof useUser>['user']>
@@ -604,6 +631,26 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
             const user = access.user()
             if (!user) return refused('failed')
             return challenge(() => newCodes(user))
+        },
+
+        /**
+         * A step-up: the same code-only check, on Clerk's session at `second_factor`, then a fresh session token, so the
+         * server reads the new verification (`fva`) on the next request rather than in up to a minute, when Clerk would
+         * renew the token itself. The check passing is what counts: a token that cannot be renewed is refused, since the
+         * caller would retry against the old one.
+         */
+        async verify() {
+            if (!access.user()) return refused('failed')
+            return challenge(async (): Promise<SecondFactorOutcome<void>> => {
+                const session = access.session()
+                if (!session) return refused('failed')
+                try {
+                    await session.getToken({ skipCache: true })
+                } catch {
+                    return refused('failed')
+                }
+                return { status: 'done', value: undefined }
+            })
         },
     }
 }

@@ -6,11 +6,46 @@ export class AuthRequiredError extends Error {
     }
 }
 
+/**
+ * Thrown by `requireUser` (and so every route's) for a person the identity provider has signed in whose session has not
+ * passed the second factor the deployment requires of it (`AUTH_SECOND_FACTOR`, safeinsights/sssb#421). An
+ * `AuthRequiredError`, so a route mapper that knows only that one still answers 401. A mapper that names it can answer
+ * `{ error: 'second-factor-required' }`, with which a browser can send the person to the security page rather than to
+ * sign in (no client in the kit reads it yet: safeinsights/sssb#449).
+ */
+export class SecondFactorRequiredError extends AuthRequiredError {
+    constructor() {
+        super()
+        this.message = 'a second factor is required'
+        this.name = 'SecondFactorRequiredError'
+    }
+}
+
 /** Thrown by requireRole when the signed-in user lacks the required role. */
 export class ForbiddenError extends Error {
     constructor(message = 'forbidden') {
         super(message)
         this.name = 'ForbiddenError'
+    }
+}
+
+/**
+ * Thrown by `requireRecentSecondFactor` (`@sssb/kit/server-lib/second-factor`) before a sensitive action, when the
+ * session has not passed a second factor within `maxAgeMinutes`: the person proves one now (`SecondFactorClient.verify`)
+ * and tries again. `enrol` is true for a person with no authenticator app (nothing set up, or a phone alone, which a
+ * step-up cannot ask for), who has nothing to prove one with: they set one up first. A `ForbiddenError`, so a route
+ * mapper that knows only that one still answers 403; a mapper that names it answers
+ * `{ error: 'second-factor-step-up', maxAgeMinutes, enrol? }`, which the kit's `useSecondFactorStepUp` reads.
+ */
+export class SecondFactorStepUpError extends ForbiddenError {
+    readonly maxAgeMinutes: number
+    readonly enrol: boolean
+
+    constructor(maxAgeMinutes: number, enrol: boolean) {
+        super(enrol ? 'a second factor must be set up for this' : 'a recent second factor is required for this')
+        this.name = 'SecondFactorStepUpError'
+        this.maxAgeMinutes = maxAgeMinutes
+        this.enrol = enrol
     }
 }
 

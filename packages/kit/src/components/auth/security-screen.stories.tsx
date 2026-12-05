@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { secondFactorState, type SecondFactorState } from '../../core/second-factor'
 import type {
     AuthenticatorKey,
@@ -24,8 +24,11 @@ const NONE = secondFactorState({ authenticator: false, phone: false, backupCodes
 const APP = secondFactorState({ authenticator: true, phone: false, backupCodes: true })
 const PHONE = secondFactorState({ authenticator: false, phone: true, backupCodes: true })
 
-/** A client in memory that accepts `123456` and asks for it before removing or renewing. It keeps no one's secret. */
-function memoryClient(start: SecondFactorState): SecondFactorClient {
+/**
+ * A client in memory that accepts `123456` and asks for it before removing, renewing or a step-up (`onVerified` hears
+ * a step-up taken). It keeps no one's secret.
+ */
+function memoryClient(start: SecondFactorState, onVerified: () => void = () => {}): SecondFactorClient {
     let state = start
     const asked = <T,>(then: () => T): SecondFactorChallenge<T> => ({
         status: 'confirm',
@@ -55,6 +58,7 @@ function memoryClient(start: SecondFactorState): SecondFactorClient {
                 })
             }),
         regenerateBackupCodes: async () => asked(() => ({ backupCodes: CODES })),
+        verify: async () => asked(onVerified),
     }
 }
 
@@ -73,6 +77,52 @@ export const AuthenticatorSetUp = () => <Screen initial={APP} />
 export const PhoneManagedElsewhere = () => <Screen initial={PHONE} />
 
 const noop = () => {}
+
+/**
+ * A session that lacks a required second factor. The story stands in for the server: once a code is taken it counts the
+ * session, so the screen offers Continue. `passed` starts it there.
+ */
+function Pending({ initial, passed = false }: { initial: SecondFactorState; passed?: boolean }) {
+    const [story] = useState(() => {
+        const taken = { verified: false }
+        return { taken, client: memoryClient(initial, () => void (taken.verified = true)) }
+    })
+    const [pending, setPending] = useState(true)
+    // The page read again from a server that counts the session, a moment after it opened.
+    useEffect(() => {
+        if (!passed) return
+        const timer = setTimeout(() => setPending(false), 0)
+        return () => clearTimeout(timer)
+    }, [passed])
+    return (
+        <SecurityScreen
+            client={story.client}
+            initial={initial}
+            onChanged={() => {
+                if (story.taken.verified) setPending(false)
+            }}
+            pending={pending ? { returnTo: '#', signInAgain: async () => false } : undefined}
+        />
+    )
+}
+
+/** A session that lacks a required second factor, with nothing set up: set one up, or sign out. */
+export const RequiredNothingSetUp = () => <Pending initial={NONE} />
+
+/** The same with an app set up that this session has not used: give a code (123456) to continue, or sign in again. */
+export const RequiredSignInAgain = () => <Pending initial={APP} />
+
+/** The same with a phone alone, which the screen cannot ask a code of: sign in again to finish. */
+export const RequiredPhoneOnly = () => <Pending initial={PHONE} />
+
+/** Once the server counts the session: Continue to where the person was going. */
+export const RequiredContinue = () => <Pending initial={APP} passed />
+
+/** A signed-in person on a page outside the app's header: the way back to the app. */
+export const BackToTheApp = () => {
+    const [client] = useState(() => memoryClient(APP))
+    return <SecurityScreen client={client} initial={APP} homeHref="#" />
+}
 
 /** The QR code, the secret in groups of four and the code field. */
 export const Setup = () => (

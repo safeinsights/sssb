@@ -6,6 +6,7 @@ import {
     refusedAsMissing,
     requestForRoute,
     requireScope,
+    stepUpForPersonalData,
 } from '@sssb/kit/server-lib/personal-data-routes'
 import { requireUuidParam, withPortErrors } from '../../../../respond'
 
@@ -31,6 +32,12 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
             })
         } catch (error) {
             throw refusedAsMissing(error)
+        }
+        // `?check` is the browser asking whether the download would be let through, so a recent second factor can be asked
+        // for in a dialog before it navigates here: only the subject, authorized above, is ever answered.
+        if (new URL(request.url).searchParams.has('check')) {
+            await stepUpForPersonalData(user)
+            return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
         }
         return redirectToCopy(user, scope, id)
     })

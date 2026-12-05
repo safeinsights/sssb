@@ -1,19 +1,29 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
-import { GET } from './route'
+import { GET, POST } from './route'
 
 // Real authorize (pure abilities) runs — only the adapters and data modules are faked. Low-entropy
 // fixture ids/slugs (gitleaks): no hex, no UUIDs.
 const h = vi.hoisted(() => ({
     requireUser: vi.fn(),
+    covers: vi.fn(async () => false),
+    createEndpoint: vi.fn(),
+    recordAuditEvent: vi.fn(),
     tenantIdForSlug: vi.fn(),
     orgIdForSlug: vi.fn(),
     listEndpointsForOrg: vi.fn(),
 }))
-vi.mock('@sssb/kit/adapters/index', () => ({ auth: { requireUser: h.requireUser }, db: {} }))
+vi.mock('@sssb/kit/adapters/index', () => ({
+    auth: { requireUser: h.requireUser, secondFactorCoversPerson: h.covers },
+    db: {},
+}))
+vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEvent: h.recordAuditEvent }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
-vi.mock('@sssb/kit/db/webhooks', () => ({ listEndpointsForOrg: h.listEndpointsForOrg, createEndpoint: vi.fn() }))
+vi.mock('@sssb/kit/db/webhooks', () => ({
+    listEndpointsForOrg: h.listEndpointsForOrg,
+    createEndpoint: h.createEndpoint,
+}))
 
 function user(overrides: Partial<AuthUser> = {}): AuthUser {
     return {
@@ -36,6 +46,8 @@ beforeEach(() => {
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockResolvedValue('org-frontline')
     h.listEndpointsForOrg.mockResolvedValue([])
+    h.covers.mockResolvedValue(false)
+    h.createEndpoint.mockResolvedValue({ id: 'endpoint-new' })
 })
 
 describe('GET /api/webhook-endpoints (list)', () => {
@@ -67,5 +79,51 @@ describe('GET /api/webhook-endpoints (list)', () => {
 
         expect((await GET(new Request('http://localhost/api/x'))).status).toBe(403)
         expect(h.listEndpointsForOrg).not.toHaveBeenCalled()
+    })
+})
+
+describe('POST /api/webhook-endpoints (create): a step-up, the worked example (safeinsights/sssb#421)', () => {
+    const admin = (sessionSecondFactor?: { ageMinutes: number }) =>
+        user({
+            role: 'admin',
+            secondFactor: { factors: ['authenticator'], backupCodes: true },
+            ...(sessionSecondFactor ? { sessionSecondFactor } : {}),
+        })
+    const create = () =>
+        POST(
+            new Request('http://localhost/api/webhook-endpoints', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ url: 'https://hooks.example.test/a', eventKinds: ['job.status_changed'] }),
+            }),
+        )
+
+    test('where the requirement covers the person, a stale or missing second factor creates nothing', async () => {
+        h.covers.mockResolvedValue(true)
+        for (const stale of [admin({ ageMinutes: 11 }), admin()]) {
+            h.requireUser.mockResolvedValue(stale)
+            const refused = await create()
+            expect(refused.status).toBe(403)
+            expect(await refused.json()).toMatchObject({ error: 'second-factor-step-up', maxAgeMinutes: 10 })
+        }
+        expect(h.createEndpoint).not.toHaveBeenCalled()
+    })
+
+    test('a recent one creates it, as does anyone the requirement does not cover', async () => {
+        h.requireUser.mockResolvedValue(admin({ ageMinutes: 10 }))
+        h.covers.mockResolvedValue(true)
+        expect((await create()).status).toBe(201)
+        h.covers.mockResolvedValue(false)
+        h.requireUser.mockResolvedValue(admin())
+        expect((await create()).status).toBe(201)
+        expect(h.createEndpoint).toHaveBeenCalledTimes(2)
+    })
+
+    test('a member who may not create one is refused as before, and asked for no second factor', async () => {
+        h.covers.mockResolvedValue(true)
+        h.requireUser.mockResolvedValue(user({ role: 'member' }))
+        const refused = await create()
+        expect(refused.status).toBe(403)
+        expect(await refused.json()).toEqual({ error: 'forbidden' })
     })
 })

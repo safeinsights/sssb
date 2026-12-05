@@ -39,6 +39,8 @@ export function simulatedSecondFactorClient(basePath: string = '/api/simulator/s
         confirmAuthenticator: (code) => outcome(() => post('confirm', { code }), isBackupCodes),
         removeAuthenticator: () => challenge('remove', post, (value): value is void => value === undefined),
         regenerateBackupCodes: () => challenge('backup-codes', post, isBackupCodes),
+        // `null` is the route's `done` for a verification: the session, not the body, carries what changed.
+        verify: () => challenge('verify', post, (value): value is void => value === null),
     }
 }
 

@@ -1,8 +1,8 @@
 'use client'
 
-import { Button, Card, Container, Group, Stack, Text, Title } from '@mantine/core'
+import { Anchor, Button, Card, Container, Group, Stack, Text, Title } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { hasSecondFactor, NO_SECOND_FACTOR, secondFactorState, type SecondFactorState } from '../../core/second-factor'
 import type {
     AuthenticatorKey,
@@ -70,6 +70,33 @@ const withAuthenticator = (state: SecondFactorState, authenticator: boolean) =>
     })
 
 /**
+ * A person whose session lacks the second factor the deployment requires (`AuthPort.pendingSecondFactor`): the screen
+ * is the one page they have, so it says so, and offers the way on once a factor is set up.
+ */
+export interface SecurityPending {
+    /** Where the person was going, a path on this origin: the Continue link, once the session counts. */
+    returnTo: string
+    /**
+     * Ends this session and goes to sign-in, which then asks for the second factor. `false` (or a rejection) says it
+     * did not happen, and the screen offers it again; anything else keeps the spinner while the page leaves.
+     */
+    signInAgain: () => void | Promise<boolean | void>
+}
+
+/** What a page around the screen may add to it. */
+export interface SecurityScreenExtras {
+    pending?: SecurityPending | undefined
+    /** Where a person who is signed in goes back to the app, since the page may stand outside its header. */
+    homeHref?: string | undefined
+}
+
+/**
+ * The same two as the screen's props, for a host that renders the screen through a component it cannot pass them
+ * through (`@sssb/kit/adapters/real/pending-security-screen`). A prop wins over the context.
+ */
+export const SecurityScreenContext = createContext<SecurityScreenExtras>({})
+
+/**
  * The person's own second factor: whether an authenticator app and backup codes are set up, and the ways to change
  * them: set up an app (a QR code, its secret, a code that proves the app has it, then backup codes shown once),
  * remove it, and replace the backup codes. It is vendor-free: everything it does goes through `client`, and it
@@ -84,6 +111,13 @@ const withAuthenticator = (state: SecondFactorState, authenticator: boolean) =>
  * called once a change is complete: for new backup codes that is when the person is done with them, never while they
  * are on screen, so a caller that refreshes its page in answer cannot take them away unseen.
  *
+ * `pending` is for a person whose session lacks a required second factor. The screen says one is required, and offers
+ * a way on: sign out while nothing is set up; once an authenticator app is, a code now (`client.verify()`, the check a
+ * step-up makes), with "sign in again to finish" beside it as the fallback; and only "sign in again" for a person whose
+ * one factor is a phone, which `verify` cannot ask for. After a change or a code the host asks the server again
+ * (`onChanged`); when `pending` is then gone, the session counts and the screen offers Continue to where the person was
+ * going. All of it stays out of the way while a step is open, backup codes above all, since leaving would lose them.
+ *
  * The backup codes are held in this component's state while they are shown and dropped when the person presses Done
  * (or leaves). They are never put in a URL, a log, storage or an attribute.
  */
@@ -91,12 +125,24 @@ export function SecurityScreen({
     client,
     initial,
     onChanged,
+    pending: pendingProp,
+    homeHref: homeHrefProp,
 }: {
     client: SecondFactorClient
     initial?: SecondFactorState | undefined
     onChanged?: () => void
-}) {
+} & SecurityScreenExtras) {
     const t = useTranslations('auth')
+    const extras = useContext(SecurityScreenContext)
+    const pending = pendingProp ?? extras.pending
+    const homeHref = homeHrefProp ?? extras.homeHref
+    // Where a person who was pending was going, kept once the server says they no longer are.
+    const [returnTo, setReturnTo] = useState(pending?.returnTo)
+    if (pending && pending.returnTo !== returnTo) setReturnTo(pending.returnTo)
+    const [leaving, setLeaving] = useState(false)
+    const [leaveFailed, setLeaveFailed] = useState(false)
+    /** A pending person's code was taken: while the server still says pending, the screen says so and offers sign-in. */
+    const [codeTaken, setCodeTaken] = useState(false)
     const [state, setState] = useState(initial ?? NO_SECOND_FACTOR)
     const [view, setView] = useState<View>({ name: 'overview' })
     const [busy, setBusy] = useState(false)
@@ -107,15 +153,15 @@ export function SecurityScreen({
     const locked = useRef(false)
     const alive = useRef(true)
     /** The challenge being shown, so leaving the screen cancels it. */
-    const pending = useRef<(() => void) | null>(null)
+    const openChallenge = useRef<(() => void) | null>(null)
     const confirmCount = useRef(0)
 
     useEffect(() => {
         alive.current = true
         return () => {
             alive.current = false
-            if (pending.current) dropChallenge({ cancel: pending.current })
-            pending.current = null
+            if (openChallenge.current) dropChallenge({ cancel: openChallenge.current })
+            openChallenge.current = null
         }
     }, [])
 
@@ -167,29 +213,29 @@ export function SecurityScreen({
                 outcome.needs.length > 0 && outcome.needs.every((need) => need === 'password' || need === 'code')
             if (!alive.current || !known) {
                 dropChallenge(outcome)
-                pending.current = null
+                openChallenge.current = null
                 if (alive.current) then.refused('failed')
                 return
             }
         }
         if (!alive.current) return
         if (outcome.status === 'done') {
-            pending.current = null
+            openChallenge.current = null
             void then.done(outcome.value)
         } else if (outcome.status === 'refused') {
-            pending.current = null
+            openChallenge.current = null
             then.refused(outcome.reason)
         } else {
             const id = ++confirmCount.current
             const cancel = () => dropChallenge(outcome)
-            pending.current = cancel
+            openChallenge.current = cancel
             setView({
                 name: 'confirm',
                 id,
                 needs: outcome.needs,
                 error: null,
                 cancel: () => {
-                    pending.current = null
+                    openChallenge.current = null
                     cancel()
                     setView({ name: 'overview' })
                     // What the call that asked behind this step did before it asked (a set-up whose code was taken and
@@ -304,6 +350,7 @@ export function SecurityScreen({
             done: async () => {
                 setView({ name: 'overview' })
                 setNotice('removed')
+                setCodeTaken(false)
                 setState((current) => withAuthenticator(current, false))
                 await changed()
             },
@@ -314,10 +361,39 @@ export function SecurityScreen({
         void run(() => client.regenerateBackupCodes(), { done: showCodes })
     }
 
+    /**
+     * The pending person's way on, once they hold an authenticator app: a code now (`client.verify()`, the step-up's
+     * check), after which the host asks the server again (`onChanged`). Where it then counts the session, `pending` is
+     * gone and the screen offers Continue; where it does not, "sign in again" is still there.
+     */
+    function verifyToContinue() {
+        void run(() => client.verify(), {
+            done: async () => {
+                setView({ name: 'overview' })
+                setCodeTaken(true)
+                await changed()
+            },
+        })
+    }
+
     function codesDone() {
         // The codes are dropped before anything else happens: from here on nothing in the page holds them.
         setView({ name: 'overview' })
         if (alive.current) onChanged?.()
+    }
+
+    /** The pending person's way out: signing out, to sign in again. */
+    async function leave(signInAgain: SecurityPending['signInAgain']) {
+        setLeaving(true)
+        setLeaveFailed(false)
+        // A rejection is a sign-out that did not happen, as `false` is.
+        const left = await Promise.resolve()
+            .then(signInAgain)
+            .catch(() => false)
+        if (left === false && alive.current) {
+            setLeaving(false)
+            setLeaveFailed(true)
+        }
     }
 
     const hasAuthenticator = state.factors.includes('authenticator')
@@ -338,6 +414,7 @@ export function SecurityScreen({
                 <Text role="status" size="sm" c="gray.7" data-testid="security-notice">
                     {view.name === 'overview' && notice === 'removed' ? t('securityRemoved') : null}
                 </Text>
+                {pending ? <Text data-testid="security-pending-lead">{t('securityPendingLead')}</Text> : null}
                 <Card withBorder padding="lg" radius="md">
                     {view.name === 'overview' ? (
                         <Stack>
@@ -465,6 +542,52 @@ export function SecurityScreen({
                     ) : null}
                     {view.name === 'codes' ? <BackupCodesPanel codes={view.codes} onDone={codesDone} /> : null}
                 </Card>
+                {view.name !== 'overview' ? null : pending ? (
+                    <Stack gap="sm" align="flex-start">
+                        {hasFactor ? (
+                            <Text size="sm" data-testid="security-pending-finish">
+                                {t(
+                                    codeTaken
+                                        ? 'securityPendingCodeTaken'
+                                        : hasAuthenticator
+                                          ? 'securityPendingVerifyLead'
+                                          : 'securityPendingFinish',
+                                )}
+                            </Text>
+                        ) : null}
+                        {leaveFailed ? (
+                            <Text c="red.8" role="alert">
+                                {t('refusedSignOutError')}
+                            </Text>
+                        ) : null}
+                        {/* Once a code was taken and the session still does not count, another code would not help. */}
+                        {hasAuthenticator && !codeTaken ? (
+                            <Button disabled={busy || leaving} onClick={verifyToContinue} data-testid="security-verify">
+                                {t('securityPendingVerify')}
+                            </Button>
+                        ) : null}
+                        <Button
+                            variant={hasFactor && (!hasAuthenticator || codeTaken) ? 'filled' : 'default'}
+                            disabled={busy}
+                            loading={leaving}
+                            onClick={() => void leave(pending.signInAgain)}
+                            data-testid={hasFactor ? 'security-sign-in-again' : 'security-sign-out'}
+                        >
+                            {t(hasFactor ? 'securitySignInAgain' : 'signOut')}
+                        </Button>
+                    </Stack>
+                ) : returnTo !== undefined ? (
+                    <Stack gap="sm" align="flex-start">
+                        <Text size="sm">{t('securityPendingDone')}</Text>
+                        <Anchor href={returnTo} data-testid="security-continue">
+                            {t('securityContinue')}
+                        </Anchor>
+                    </Stack>
+                ) : homeHref !== undefined ? (
+                    <Anchor href={homeHref} data-testid="security-home" style={{ alignSelf: 'flex-start' }}>
+                        {t('securityBackToApp')}
+                    </Anchor>
+                ) : null}
             </Stack>
         </Container>
     )

@@ -171,7 +171,7 @@ if [ "${#snapshots[@]}" -gt 0 ]; then
     }
   ' ${changesets[@]+"${changesets[@]}"})
   if [ -z "$minors" ]; then
-    echo "::error::This PR changes a release snapshot, which is breaking (ADR-0014 part 10: a replaced stateful resource or a new required environment variable), but adds no changeset that files 'minor' for an @sssb/* package. Add .changeset/<what-changed>.md with \"'@sssb/<package>': minor\" (Kind operator, Action required; template in .changeset/README.md). Changed snapshots:"
+    echo "::error::This PR changes a release snapshot, which is breaking (ADR-0014 part 10: a replaced stateful resource or a new required environment variable), but adds no changeset that files 'minor' for an @sssb/* package. Add .changeset/<what-changed>.md with \"'@sssb/<package>': minor\" (Kind operator; Action required unless an adopter who does nothing keeps working; template in .changeset/README.md). Changed snapshots:"
     printf '  %s\n' "${snapshots[@]}"
     exit 1
   fi

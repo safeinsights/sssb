@@ -52,7 +52,26 @@ export type AuthTenancyParams = (
           readonly homeOrgSlug: string
           readonly defaultRole?: 'none' | 'restricted'
       }
-) & { readonly tenantMetadataKey?: string; readonly accountErasure?: 'keep' | 'delete' }
+) & {
+    readonly tenantMetadataKey?: string
+    readonly accountErasure?: 'keep' | 'delete'
+    /**
+     * Whether a session must have passed a second factor (safeinsights/sssb#421): `'off'` (the default), `'all'`, or
+     * `some`, when any scope matches any of the person's teams: `orgs` (slugs), `roles` (the person's role in a
+     * team), `people: true` (the app's own rule, `secondFactorRequiredFor` on its abilities seam). Under
+     * `orgSource: 'fixed'` only `people`.
+     */
+    readonly secondFactor?:
+        | 'off'
+        | 'all'
+        | {
+              readonly some: {
+                  readonly orgs?: readonly string[]
+                  readonly roles?: readonly ('admin' | 'staff' | 'member' | 'guest' | 'restricted' | 'none')[]
+                  readonly people?: true
+              }
+          }
+}
 
 /** The scheduled tick: what runs the app's scheduled work (its cron route) in the deployment. */
 export interface ScheduledTickProps {

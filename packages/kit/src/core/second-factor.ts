@@ -51,6 +51,43 @@ export function hasSecondFactor(user: { secondFactor?: SecondFactorState | undef
     return Array.isArray(factors) && factors.some((factor) => factor === 'authenticator' || factor === 'phone')
 }
 
+/**
+ * That THIS SESSION passed a second factor, and how long ago, in whole minutes (`AuthUser.sessionSecondFactor`): what a
+ * requirement for one (`AUTH_SECOND_FACTOR`, ../adapters/configured-auth.ts) and a step-up for a sensitive action read.
+ * It is never what a person has set up (`SecondFactorState`): a person with an authenticator app can hold a session that
+ * never used it.
+ */
+export interface SessionSecondFactor {
+    readonly ageMinutes: number
+}
+
+/**
+ * The session's second factor from an identity provider's factor-verification age, `[firstFactorAge,
+ * secondFactorAge]` in minutes with -1 for "not in this session" (Clerk's `auth().factorVerificationAge`, its session
+ * token's `fva` claim). Fail-closed: anything but a pair whose second entry is a whole number of minutes, zero or more,
+ * is no second factor (undefined).
+ */
+export function sessionSecondFactorFrom(factorVerificationAge: unknown): SessionSecondFactor | undefined {
+    if (!Array.isArray(factorVerificationAge) || factorVerificationAge.length !== 2) return undefined
+    const age: unknown = factorVerificationAge[1]
+    if (typeof age !== 'number' || !Number.isInteger(age) || age < 0) return undefined
+    return Object.freeze({ ageMinutes: age })
+}
+
+/**
+ * Whether `user`'s session passed a second factor, at most `maxAgeMinutes` ago when given. Fail-closed: a user that
+ * does not say (the field is optional, so a stand-in written before it existed type-checks), a malformed age, and no
+ * user at all, have not.
+ */
+export function passedSecondFactor(
+    user: { sessionSecondFactor?: SessionSecondFactor | undefined } | null | undefined,
+    maxAgeMinutes?: number,
+): boolean {
+    const age: unknown = user?.sessionSecondFactor?.ageMinutes
+    if (typeof age !== 'number' || !Number.isInteger(age) || age < 0) return false
+    return maxAgeMinutes === undefined || age <= maxAgeMinutes
+}
+
 /** How many backup codes a person is given at once. */
 export const BACKUP_CODE_COUNT = 10
 

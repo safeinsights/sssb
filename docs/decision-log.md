@@ -11327,3 +11327,317 @@ the fix (store the provider's id) and to ship it as an ordinary public PR, since
   membership in; the personal-data operations ask Clerk afresh, so they agree with the person's own org list, and a
   remembered org Clerk answers 404 for is forgotten at once. Rejected: id-based adapter methods (`membersOf(orgId)`),
   which would widen the port for the one adapter that needs it.
+
+## A deployment can require a second factor of a session, enforced in the auth port (2026-12-04, `feat/require-2fa-core`)
+
+safeinsights/sssb#421, slice 1 of the plan the maintainer approved on 2026-12-04. The plan has three modes, "off,
+required for all, required for some", optional for adopters, with "some" scoped to certain orgs, roles or people.
+#421 proposed a layout gate, but a gate is presentation only: a password-only session still reaches every API route.
+
+- **The fact is the session's, never the enrolment.** `AuthUser.sessionSecondFactor` (`{ ageMinutes }`) is optional and
+  fail-closed. It is set only when the session passed a second factor.
+    - Clerk's adapter reads it from `auth().factorVerificationAge[1]`, the token's `fva`, which is a local read. `-1`
+      means none in this session (`sessionSecondFactorFrom`, `packages/kit/src/core/second-factor.ts`).
+    - The fake's session JWT carries an `sf` claim:
+        - `devSignIn` writes it only when a code was asked for and given;
+        - `setActiveOrg` carries it over;
+        - the Simulator's "become this person" writes it only for a person with a factor set up, since the world's control
+          stands in for the sign-in with the code;
+        - `acceptInvite` never writes it.
+    - A session counts as passed only when its person also has a factor set up. Clerk may count an emailed code for a new
+      device as the session's second factor (`needs_client_trust`; unverified, so the cutover row `auth-second-factor`, added with the security page in slice 3, tests it), and that is no factor of the person's.
+
+    Rejected:
+    - `AuthUser.secondFactor` (enrolled, not used), or Clerk's `twoFactorEnabled`. A person with an authenticator app can
+      hold a session that never used it.
+    - `has({ reverification: 'second_factor' })`. `@clerk/shared`'s `checkReverificationAuthorization` passes it on a
+      fresh first factor when the second-factor age is -1.
+
+- **The setting.**
+    - `params.auth.secondFactor` sets `AUTH_SECOND_FACTOR`: `off` (the default), `all` or `some`.
+    - `some` takes `AUTH_SECOND_FACTOR_ORGS`, `_ROLES` and `_PEOPLE=app`.
+    - It is validated by both `authSettings()` and cdk's `authEnvironment()`, with a parity test on the choices and on
+      the roles.
+    - Rejected: a seam setting, which cannot differ per deployment; Clerk's instance-wide multi-factor switch, which
+      cannot scope and, on a shared instance, would force every product.
+- **`some` covers a person in every team of theirs once any scope matches any of their placements.** A placement is the
+  team the session acts in, or any bound membership. It is covered when:
+    - the team is in `orgs`;
+    - the person's role there is in `roles`;
+    - they hold standing in the operator org, whose manage-all reaches every team, the covered ones included;
+    - or the app's rule `secondFactorRequiredFor` (`SecondFactorRule`, `packages/kit/src/ports/auth.ts`) answers anything
+      but `false` for the placement.
+
+    Under a fixed org source, orgs and roles are refused, since everyone shares one org and one role. The rule is read by
+    a namespace cast, as `jobRetry` is, and asked once per render per placement. The server refuses to start with
+    `people` set and no rule.
+
+    Rejected, after the first review round: following only the team the session acts in, as the approved plan said. Both
+    reviewers found person-scoped, tenant-wide surfaces that a session in an uncovered team reaches across a covered
+    one: a person's notifications, their own data's copy and erasure. The operator org's manage-all reaches every team
+    outright. So "every authorization is anchored to the active org" does not hold for them. Covering the person closes
+    the class, not its instances. The cost is one read of the person's teams and their bindings per resolution, for a session that has not passed a factor. The maintainer's example still holds: one org, or certain admins, need it, and everyone else does not.
+
+- **Enforcement in `configuredAuth`, after the org binding.**
+    - `getCurrentUser` answers null for a covered session that has not passed one. Every page, layout, beacon and route
+      then treats it as signed out, so none can forget the requirement.
+    - `requireUser` throws `SecondFactorRequiredError`, an `AuthRequiredError`, so a mapper that knows only the older error
+      still answers 401.
+    - `refusal()` says `second-factor-required`.
+    - `updateProfile` and `setActiveOrg` refuse such a session.
+    - `pendingSecondFactor()` hands the security page a `PendingPerson`: who they are and what they have set up, with no
+      role, org or tenant, so it cannot be authorized.
+    - The Simulator's enrolment routes serve the pending person (`requireSelf`).
+    - `secondFactorCoversPerson()` says whether the requirement covers the signed-in person, for the step-up's sensitive
+      actions (slice 2).
+    - Under a multi tenancy, `createInvite` leaves the session check to its route's `requireUser`, as with the setting off, since a demo preset
+      replays an invitation with whatever session the browser holds.
+    - Credentials (`getMember`: tokens, inbound mail) have no session and are not covered. A token minted before the
+      setting is turned on keeps working.
+
+    Rejected:
+    - A thrown `getCurrentUser`, which would break every null-or-user caller, the header among them.
+    - A check in `requireUser` alone, which pages bypass.
+    - A proxy check, which cannot read bindings, roles or the app's rule without the database.
+    - Refusing every credential of a covered person, which ends every command-line token.
+    - The escape the plan had, a pending session switching to an uncovered team, which covering the person makes moot.
+      In real mode the active team is the account's browser-writable `currentOrgSlug` anyway, so nothing may rely on
+      where a pending session can switch.
+
+- **The fake's enrolment does not pass the factor for the session that set it up.** The person signs in again with the
+  new code. Clerk's behaviour here is unverified: whether `fva` updates when an authenticator is confirmed mid-session.
+  The security page will ask the server again after enrolment and take whichever way Clerk allows (slice 3), and the
+  cutover row `auth-second-factor` settles it.
+- **An account with no factor set up has no second factor to protect it.** Under the requirement, a person who holds its
+  password is pending, sets up their own authenticator, and signs in again. The requirement makes every session use a
+  factor; it cannot tell the account's owner from whoever enrols first.
+
+## The surfaces of a required second factor: a security page outside `(protected)` (2026-12-04, `feat/require-2fa-surfaces`)
+
+safeinsights/sssb#421, slice 3, over slice 1's port (the entry above of this date).
+
+- **The security page moves to an `(account)` group with a layout that does nothing.** `(protected)` redirects a null
+  user, which a pending person is, so the page there was a loop. The page carries no header; the screen links back to
+  the app (`homeHref`). Rejected: rendering the app's header in the new layout for a signed-in user, which repeats the
+  protected layout's wiring (its orgs, menus and, in the reference app, its operator check) in a second place.
+- **The screen's pending mode is driven by the server.** The page passes `pending` while `pendingSecondFactor` answers;
+  after a change the screen asks again (`router.refresh()`). Still pending with a factor set up reads "Sign in again to
+  finish"; no longer pending reads Continue. Both stay away while a step or the backup codes are on screen, so nothing
+  can be lost by leaving. Before a factor is set up the same action is labelled Sign out.
+- **Real mode reaches the screen through a context** (`SecurityScreenContext`, from `RealPendingSecurityScreen`),
+  because `RealSecurityScreen` forwards no such prop and its module was the parallel step-up work's. Rejected: editing
+  it from both branches at once.
+- **`AccountRefused` given no reason names both causes and links to the security page.** A sign-in page written before
+  this passes none, and the conformance check makes such an app move its security page, not edit its sign-in page, so
+  the screen has to be right for a pending person there. The apps pass the reason, and so keep the other-tenant text.
+  Rejected: reading no reason as `other-tenant`, which leaves that pending person told their account belongs to another
+  site, with no way to set a factor up. The cost: an app that does not pass the reason shows the vaguer text to another
+  tenant's person too.
+- **The page allow-list gains `auth.pendingSecondFactor()`**, the case being the security page: it answers the caller's
+  own name, address and factors, with no role, org or tenant, so it reads nothing org-scoped.
+- **The authorization scan refuses a pending person as an actor.** The plan expected the scan to refuse one already; it
+  counted it, as an imported helper handed nothing of the request. A call that names a member `pendingSecondFactor`, or
+  reads SSSB's `auth` by a key not written out, is now refused. `PendingPerson` does not type-check as an actor either.
+  Not seen: a helper of the app's own that returns it.
+- **`second-factor-page` follows the layouts' app imports** and counts `redirect`, `permanentRedirect`, `unauthorized`,
+  `forbidden`, `auth.requireUser` and `auth.requireRole`, whether or not they would run for a pending person; a
+  `'use server'` module or function body is skipped, since it answers an action. Under a layout that does not also wrap
+  the sign-in page every imported module is read that way; under one that does, which cannot turn every signed-out
+  visitor away without looping, a module counts only when it both reads the session and calls one of those `next/navigation`
+  functions. Rejected,
+  each after a review found what it got wrong: reading every import strictly, which fails an app for a helper in an
+  unrelated module; going by the directory's name, which misses a guard under a second root layout; and reading only the
+  layout file, which a guard component walks past. Not seen: a helper handed the user, imported by a layout that wraps
+  sign-in too.
+- **The starter's e2e for it runs on a second server that always serves a production build**, since the setting is
+  read at boot and `next dev` allows one server per app directory. With `E2E_BUILD=1` it serves the first server's
+  build. The cost is one build on a local run. It asks `/api/personal-data` for the 401, not `/api/items`, so the spec
+  survives `sssb remove-items`. Rejected: a second `next dev` with its own `distDir`, which Next writes into the app's
+  `tsconfig.json`; and a second `playwright test` invocation, which builds again on CI.
+- **The static demo requires nothing unless asked.** `useDemoWorld({ secondFactor })` records the factor at the
+  sign-in code, or when the Simulator becomes a person who has one; the starter's entry turns it on for
+  `?second-factor=all`, which is how its spec walks it. The scopes are a twin of the port's, kept in `demo-static`.
+- **The step-up's answer is mapped here**, merged in after it landed: both apps' `respond.ts` and the simulator's mapper
+  answer `SecondFactorStepUpError` with 403 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol }`. The demo's
+  session fact is the twin's own `passedAt`, ended at sign-out and at a new sign-in, with a `standIn` for the Simulator's
+  control. Left for slice 4: the profile's "Your data" actions do not yet open the step-up dialog, so a covered person
+  whose factor is older than ten minutes is refused there, and the download's check.
+- **The second e2e server's port is the app's port plus 10000** (minus 10000 above 55535), not a port slot of its own:
+  a slot's default is validated against SSSB's reserved ranges, which a valid app default plus an offset can land in,
+  and the whole config then fails to load.
+- **Accepted as they are.** The security page is now outside the agreement gate, as it is outside `(protected)`: it
+  changes only the person's own factors. In real mode, where Clerk's client sign-out fails, the route's sign-out leaves
+  the browser's short-lived token, so sign-in sends the person back to the page until it lapses, as `RealUserMenu`'s
+  fallback lags.
+
+## A step-up before a sensitive action, on SSSB's own screen (2026-12-04, `feat/require-2fa-step-up`)
+
+safeinsights/sssb#421, slice 2. An app needs to ask for a recent second factor before an action that outlives the
+session: minting a token, approving a command-line sign-in, granting a role.
+
+- **The check is the server's, from the session.** `requireRecentSecondFactor(user, { maxAgeMinutes })`
+  (`packages/kit/src/server-lib/second-factor.ts`) throws `SecondFactorStepUpError` unless
+  `passedSecondFactor(user, maxAgeMinutes)` holds and the person has a factor set up.
+    - The error is a `ForbiddenError`, so a mapper that knows only that one answers 403. It carries `maxAgeMinutes`, and
+      `enrol` for a person with nothing to prove one with.
+    - A bound outside 0–1440 minutes is a programming error (a 500), never a 403.
+    - Rejected: Clerk's `has({ reverification })`, whose `second_factor` level passes on a fresh password when the
+      second-factor age is -1; and Clerk's reverification modal, since SSSB keeps one auth UI.
+- **The client proves one now: `SecondFactorClient.verify()`.** It is always a `confirm` first (a code from the app or
+  a backup code), never `done` on the session alone, as removal is.
+    - Real: the security form's own code-only `sessionCheck` at `second_factor`, then `session.getToken({ skipCache: true })`,
+      so the next request carries the new `fva` rather than one up to a minute old. A token that cannot be renewed is
+      refused, since a retry would carry the old one. The screen's client is now `useRealSecondFactorClient()`, which an
+      app's component can use outside the security screen.
+    - Fake: `POST /api/simulator/second-factor/verify` checks the code through the store's `checkProof` (replay floor,
+      lockout, single-use backup codes). It then rewrites the session's `sf` claim for the session's own person and org
+      (`markSessionSecondFactorPassed`).
+    - Static demo: the twin records `passedAt` at a step-up and at the sign-in's second step, and forgets it on
+      `endSession`, `forget` and `reset`, for slice 3's world to read.
+- **The browser: `useSecondFactorStepUp(client, { securityHref })`.**
+    - `run(call)` passes every answer through but a 403 `second-factor-step-up`. On that answer it asks for a code in a
+      dialog over `verify()` and makes the call once more, answering with the second answer whatever it is, so a server
+      that still refuses is never looped on.
+    - `enrol` links to the security page instead.
+    - A cancel, a refusal it cannot get past, or an unreadable body answers with the 403.
+
+    Rejected: retrying until the server accepts, which loops on a server-side refusal the dialog cannot fix.
+
+- **Personal data steps up for ten minutes wherever the requirement covers the caller** (`auth.secondFactorCoversPerson()`,
+  `PERSONAL_DATA_STEP_UP_MINUTES` and the exported `stepUpForPersonalData` in
+  `packages/kit/src/server-lib/personal-data-routes.ts`):
+    - asking for a copy, the person's own or an operator's for someone;
+    - downloading one;
+    - asking for an erasure, approving it, and resuming it.
+
+    A copy holds everything about a person in every team of theirs, and an erasure cannot be undone. Where nothing is
+    required, nothing changes.
+    - The download steps up too, after the first review round. A copy an operator asked for, or one the person asked for
+      days ago, is no proof that the session now downloading just passed a second factor. A navigation shows no dialog, so an app's download route should answer a browser's `fetch` check (say `?check`) with `stepUpForPersonalData` alone, made through `useSecondFactorStepUp`, and the browser navigate once that passes. Neither SSSB app does this yet: the apps' wiring (`respond.ts`, the glue, the check) is slices 3 and 4, and both keep the setting off until then. Rejected: leaving the download out because "the
+      copy exists only because someone asked behind a fresh factor", which is false for an operator's copy and for any copy
+      a stolen session finds waiting.
+    - Rejected: a person's cancel of their erasure, which only keeps their data.
+
+- **Who can prove a step-up.** A fresh check passes anyone whose session passed a second factor, of a person who has one
+  set up. A stale one sends a person whose only factor is a phone to set up an authenticator app (`enrol`), since
+  `verify()` asks only for an app's code or a backup code. Phone codes stay in safeinsights/sssb#102.
+- **The bound counts whole minutes as the provider does.** Clerk's `fva` is whole minutes, so `maxAgeMinutes: 10` admits
+  a check made up to just under 11 minutes ago, and 0 one made this minute.
+- **The dialog is one at a time.**
+    - A code still being checked when its dialog closes settles nothing in a later dialog.
+    - A check that never starts fails after 30 seconds rather than holding every later call's step-up.
+    - An unmount ends the held call with its 403.
+    - A second call answered with a step-up while a dialog is open gets its 403 back.
+- **Twins.** The demo twin forgets `passedAt` when the factor is removed; slice 3's world forgets it at sign-out
+  (`endSession`). The fake's step-up rewrites the session cookie as `setActiveOrg` does (a new seven-day expiry), and a
+  verify answered after a sign-out in the same browser can sign the person back in. That is simulated only, and needs
+  their code.
+- **Unverified against Clerk** (to go into the cutover row `auth-second-factor` in slice 3):
+    - whether a `second_factor` session verification sets `fva[1]` to 0;
+    - whether `getToken({ skipCache: true })` carries it to the next request.
+
+## The showcase's static-demo budget, raised for the step-up (2026-12-04, `feat/require-2fa-step-up-apps`)
+
+The step-up dialog in the demo (Mantine's `Modal`, the confirm step it shows and the hook, imported by the demo shell)
+adds about 26 KB to the single-file build: showcase 977977 bytes before, 1003904 after (1004332 with the review's fixes); starter 900040 to 925861 (before those fixes). The
+showcase's budget goes from 1002000 to 1035000, its 3% rule (31096 bytes of room). The starter's 980000 still holds.
+Rejected: building the demo's step-up without the dialog, which would leave the demo's twin showing nothing of what the
+server asks.
+
+## The step-up in the apps (2026-12-04, `feat/require-2fa-step-up-apps`)
+
+safeinsights/sssb#421, the last slice.
+
+- **One glue per app, `src/app/[locale]/step-up-glue.tsx`.** It wraps `useSecondFactorStepUp` and picks the client: the
+  Simulator's routes in simulated mode, and in real mode the identity provider's, loaded with `import()` through a new
+  kit component, `RealSecondFactorClientBridge`, since an app cannot call a hook of a module it loads lazily. Rejected:
+  a static import of the real adapter in the glue (the vendor rule), and a kit component that loads Clerk itself (the
+  kit's screens import no real adapter).
+- **The personal-data screens** (both apps' profile, the showcase's operator screen) send their calls through `run`. The
+  download is checked with `?check`, which the route answers with `stepUpForPersonalData` and a 204 after the same lookup
+  and `authorize`, so only the subject is ever asked and every refusal stays the one 404; only a 204 navigates.
+- **The showcase's worked example** is creating a webhook endpoint, which mints a signing secret and an egress URL that
+  outlive the session: `requireRecentSecondFactor` at ten minutes, asked only where the requirement covers the person
+  (`auth.secondFactorCoversPerson`), so the showcase with the setting off behaves as before. Rejected: asking always,
+  which would refuse every person with no second factor, the showcase's default world included.
+- **Invitations step up too** (after the first review round): an invitation grants a role that outlives the session, as
+  broad a grant as the endpoint, so the showcase's invite route asks the same way and its screen goes through `run`.
+  Rejected: leaving them out as no part of the worked example, which would let a stolen session do with an invitation
+  what it is refused with an endpoint.
+- **The static demo** answers the step-up for the webhook endpoint and the invitation in the shell
+  (`world.stepUpNeeded`). Its personal-data actions are not stepped up: the demo has no server to enforce them, and the
+  grants show the dialog.
+- **E2E.** The starter's `second-factor-required` project ages the session by re-signing its cookie with the test world's
+  own secret (no route of the app ages a session), and asks for a copy. The showcase's step-up before an endpoint is walked in its
+  static demo with Playwright's clock; its server half is held by route tests. Rejected: a second showcase server with
+  the setting on, for one spec, and a test-only route that ages a session, which would ship.
+- **A refused call says so.** The "Your data" section shows its error for a download the check refused, and the webhook
+  card keeps what was typed and says the endpoint was not added. The `?check` answer is `no-store` and asked with
+  `cache: 'no-store'`.
+- **Re-enabling a webhook endpoint is not stepped up** (a note from the second review round): the PATCH changes only
+  `enabled`, so it cannot point deliveries anywhere new or show a secret. Rejected: stepping up every endpoint edit,
+  which asks for a code to resume what a person with a recent factor already created.
+
+## The release review's fixes (2026-12-04, `fix/require-2fa-release-review`)
+
+safeinsights/sssb#421's whole-branch release review found no HIGH finding and no code defect that blocks the release;
+these are its medium and low findings, fixed or left with a reason.
+
+- **A pending person continues with a code** (finding M4, option a). Once a pending person has an authenticator app, the
+  security screen offers "Enter a code to continue": the step-up's own check (`SecondFactorClient.verify()`), after
+  which the host asks the server again and, where it now counts the session, the screen offers Continue. "Sign in again
+  to finish" stays beside it as the fallback, and alone for a person whose one factor is a phone, which `verify` cannot
+  ask for. It is a code from the person's own factor, as at sign-in, so it proves no less than signing in again. Pinned
+  in every mode: the screen over a stub, the simulated routes under `AUTH_SECOND_FACTOR=all`, the real screen over a
+  faked Clerk, the static demo's shell, and the starter's `second-factor-required` e2e, which now takes this path.
+  Rejected: option (b), keeping only "sign in again" with a test that states the route's behaviour for a pending
+  person, which sends someone who has just set up an app through a second sign-in the step-up's check makes unneeded.
+- **The step-up's docs name its guard** (M1). The guide, both changesets and the reference show
+  `if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(...)`, as SSSB's own routes call it, and say
+  the bare call is the stricter choice. Rejected: making `requireRecentSecondFactor` read the coverage itself, which
+  would make a synchronous check of the user an asynchronous one of the port, and take the stricter choice away.
+- **The starter's demo budget goes to 1010000** (L4), keeping its rule (room to grow to the showcase's size, rounded
+  up): showcase 1005535 bytes, starter 927492, unpruned starter 1069073, all measured on this branch. Rejected:
+  rewording the rule to fit the old number, since a rule rewritten whenever it stops holding is no rule. The showcase's
+  own figure in the entry "The showcase's static-demo budget, raised for the step-up" (31096 bytes of room) is 29465 on
+  this branch.
+- **The `second-factor-required` e2e resets its world first** (L3), through the Simulator's `reset`, so a retry starts
+  with nobody holding a factor, as the first attempt does. Rejected: a seed person per attempt (the starter's tenant has
+  two people and CI tries three times) and `retries: 0` for the project (a flake becomes a failure).
+- **The second e2e server's port stays below 32768** (L6): 10000 above the app's own where that is below 32768, else
+  10000 below, so a worktree's derived port (20000-29999) never lands in Linux's range for outbound connections. Two
+  cases remain, both loud (a port in use): a derived port of 23000-23599 gives the second port of a built-in slot
+  (13000-13599), and a declared default of 42768 or more still gives one at 32768 or more; no offset keeps
+  every band apart below 32768.
+  Rejected: a port slot of `@sssb/tools/ports` for it, which slice 3 rejected (the config could fail to load). Its
+  comment no longer describes safeinsights/sssb#445 as behaviour.
+- **Changesets** (M2, M3, L5). The step-up entry points real mode at `RealSecondFactorClientBridge`, names who must
+  act (a `SecondFactorClient` of one's own needs `verify()`) and leaves the `respond.ts` block to the surfaces entry.
+  The page check's "To adopt" says what keeps CI green. "Your screens ask for the second factor..." is Action optional,
+  since nothing breaks while the setting is off; its `?check` snippet has `no-store` and the import. The surfaces
+  entry names `@sssb/tools` for `remove-items`. The changeset README and the gate's message no longer say a snapshot
+  change is always Action required: the setting's entry is optional, correctly. This PR adds an empty changeset, since
+  what it changes is described in those pending entries.
+- **Docs precision** (L1, L2, L8, L13, L14). The 401's body is something a client "can" act on, and nothing in SSSB's
+  clients does yet (safeinsights/sssb#449). `enrol` means no authenticator app, a phone alone included, in the docs and
+  in the dialog's copy. The guide and reference say a slug covers its name in every tenant, and `roles` never matches
+  the restricted flag alone. ADR-0003 gets a correcting addendum. The guide's examples name invitations and webhook
+  endpoints, and say nothing holds an app's own routes to the step-up. The cutover row asks for a refused Server Action
+  only where the app has one, and carries the phone-only check (M5, safeinsights/sssb#448).
+- **A code taken while the server still says pending** (from this PR's review): the screen says the code was taken
+  and that signing in again finishes, and stops offering another code, which would not help. The code button is held
+  while a sign-out is out, and both are held while a code is asked for.
+- **Stories** (L9) for each `AccountRefused` reason and the pending screen's code, Continue and home link; **Spanish**
+  (L11) "agregó", as the card's button says.
+- **Left as they are.** L7, a download whose check and navigation straddle the step-up's minute: rare, and the person
+  sees the 403 and asks again; a tighter bound on `?check` would change `stepUpForPersonalData` for a minute's edge.
+  L10, exports only their own file or test uses: `stepUpOf`, `PERSONAL_DATA_STEP_UP_MINUTES` and `appSecondFactorRule`
+  are each imported by a unit test of their own, and `AuthSecondFactor` names a field of an exported settings type;
+  `knip` passes. Rejected: unexporting them and testing only through their callers. L12, the static demo forgets a
+  session's factor when the app is removed while the fake and Clerk keep it: the demo is the stricter side, and with
+  the pending code a person who sets one up again in the same session gives a code and goes on. Rejected: copying the
+  server's behaviour, which reverses a tested rule of the demo for no visible gain.
+- **Issues filed**: safeinsights/sssb#448 (a phone-only person and the step-up, real mode), safeinsights/sssb#449
+  (nothing acts on the 401) and safeinsights/sssb#450 (the internal-module count has no rule). Not filed, as fixed
+  here: the pending screen's code, the e2e's retry, the port's range, the demo budget, the stories and the README's
+  snapshot rule.

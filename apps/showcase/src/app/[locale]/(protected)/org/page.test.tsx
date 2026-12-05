@@ -6,6 +6,7 @@ import OrgPage from './page'
 const h = vi.hoisted(() => ({ getCurrentUser: vi.fn(), listMembers: vi.fn(), redirect: vi.fn() }))
 vi.mock('@sssb/kit/adapters/index', () => ({
     auth: { getCurrentUser: h.getCurrentUser, listMembers: h.listMembers, signInPath: () => '/signin' },
+    isSimulated: true,
 }))
 vi.mock('next/navigation', () => ({
     redirect: (to: string) => {

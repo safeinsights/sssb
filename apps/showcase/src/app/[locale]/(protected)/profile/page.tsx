@@ -1,6 +1,6 @@
 import { setRequestLocale } from 'next-intl/server'
 import { redirect } from 'next/navigation'
-import { auth, db } from '@sssb/kit/adapters/index'
+import { auth, db, isSimulated } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
 import { LOCALES } from '@sssb/kit/core/locale'
 import { listUserAcceptanceRecords } from '@sssb/kit/db/agreements'
@@ -28,6 +28,7 @@ export default async function ProfilePage({ params }: { params: Promise<{ locale
             locale={locale}
             acceptances={acceptances}
             secondFactor={user.secondFactor ?? { factors: [], backupCodes: false }}
+            simulated={isSimulated}
         />
     )
 }

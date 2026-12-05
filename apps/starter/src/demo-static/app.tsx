@@ -30,8 +30,11 @@ interface DemoItem extends Item {
 
 export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLocaleChange: (l: Locale) => void }) {
     const t = useTranslations('welcome')
+    // No second factor is required here, as in `config/params.ts`'s default. `?second-factor=all` in the URL turns it
+    // on, to show what a deployment that requires one is like.
+    const secondFactor = new URLSearchParams(window.location.search).get('second-factor') === 'all' ? 'all' : 'off'
     const [items, setItems] = useState<DemoItem[]>([])
-    const world = useDemoWorld({ onReset: () => setItems([]) })
+    const world = useDemoWorld({ onReset: () => setItems([]), secondFactor })
 
     function renderDashboard(person: SeedPerson) {
         const { tenant, activeOrgSlug } = world

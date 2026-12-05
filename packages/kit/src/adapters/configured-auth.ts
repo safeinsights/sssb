@@ -1,7 +1,12 @@
 import { bindingHolds } from '../core/org-binding'
-import { isRestricted } from '../core/roles'
+import { hasStanding, isRestricted } from '../core/roles'
 import type { Locale } from '../core/locale'
-import type { SecondFactorState } from '../core/second-factor'
+import {
+    hasSecondFactor,
+    passedSecondFactor,
+    type SecondFactorState,
+    type SessionSecondFactor,
+} from '../core/second-factor'
 import type {
     Account,
     AccountDeletion,
@@ -13,8 +18,10 @@ import type {
     MemberStanding,
     Membership,
     OrgRef,
+    PendingPerson,
+    SecondFactorPerson,
 } from '../ports/auth'
-import { AmbiguousAccountError, AuthRequiredError, ForbiddenError } from '../ports/errors'
+import { AmbiguousAccountError, AuthRequiredError, ForbiddenError, SecondFactorRequiredError } from '../ports/errors'
 import { type AuthSettings, fixedOrgProblem } from './auth-tenancy'
 
 /** A signed-in person as the identity provider knows them: who they are, and any tenant they claim. */
@@ -26,6 +33,8 @@ export interface ProviderIdentity {
     emailVerified: boolean
     /** `AuthUser.secondFactor`: left out when the provider does not say, which reads as no factor. */
     secondFactor?: SecondFactorState
+    /** `AuthUser.sessionSecondFactor`: that this session passed a second factor; left out when it has not. */
+    sessionSecondFactor?: SessionSecondFactor
     locale: Locale
     /**
      * The account's tenant claim under the metadata key: the slug it names, `undefined` when it names none (the key is
@@ -299,6 +308,19 @@ const REFUSALS_REMEMBERED = 1000
  * failed write is tried again by the next refusal. Refusals in `listMembers`, `createInvite` and `listMyOrgs`, and an
  * org with no row or two, are not recorded.
  *
+ * **A required second factor (`AUTH_SECOND_FACTOR`, ./auth-tenancy.ts; safeinsights/sssb#421) is checked last, on the
+ * person the rules above placed.** A session the setting covers and that has not passed a second factor
+ * (`AuthUser.sessionSecondFactor`, of a person who has one set up) is nobody to the app:
+ * - `getCurrentUser` answers null, so every page, layout and route that reads the session treats them as signed out;
+ * - `requireUser` throws `SecondFactorRequiredError`, a 401;
+ * - `refusal` says `second-factor-required`;
+ * - `updateProfile`, `setActiveOrg` and `listMyOrgs` refuse them or list nothing;
+ * - `pendingSecondFactor` hands the security page who they are, and nothing that places them.
+ *
+ * `some` covers a person in every team of theirs once a scope matches any of their bound teams, their role there,
+ * standing in the operator org, or the app's rule for any of those placements. Credentials (`getMember`: a token, an
+ * inbound email) have no session and are not covered.
+ *
  * **Single tenancy changes where the tenant comes from, and nothing else.** The person's tenant is the configured one,
  * and a person whose account names a different tenant under the metadata key, or holds there something that is not a
  * slug, is no user at all, and has no standing anywhere as a credential (`getMember`): that is a multi-tenant instance
@@ -336,10 +358,22 @@ export function configuredAuth(
     source: ProviderIdentitySource,
     staffOrgSlug: string,
     rows: OrgRows,
+    /**
+     * The app's own rule for which people need a second factor (`secondFactorRequiredFor` on its abilities seam, over the
+     * database: ./second-factor-rule.ts), or undefined when it has none. Read only under `AUTH_SECOND_FACTOR=some` with
+     * `AUTH_SECOND_FACTOR_PEOPLE=app`, which refuses to start without it.
+     */
+    secondFactorRequiredFor?: (person: SecondFactorPerson) => Promise<boolean>,
 ): AuthPort {
-    const { tenancy, orgSource } = settings
+    const { tenancy, orgSource, secondFactor } = settings
     const problem = fixedOrgProblem(orgSource, staffOrgSlug)
     if (problem) throw new Error(problem)
+    if (secondFactor.kind === 'some' && secondFactor.people && !secondFactorRequiredFor) {
+        throw new Error(
+            "AUTH_SECOND_FACTOR_PEOPLE=app names the app's own rule, and the app's abilities seam exports no " +
+                'secondFactorRequiredFor',
+        )
+    }
     // authSettings refuses this pairing; refused again here, for a caller that builds the settings itself.
     if (orgSource.kind === 'fixed' && tenancy.kind !== 'single')
         throw new Error('a fixed org source needs a single tenancy')
@@ -416,47 +450,132 @@ export function configuredAuth(
         return rest
     }
 
+    /**
+     * Whether the deployment requires a second factor of `user` (`AUTH_SECOND_FACTOR`). Under `some` the scopes cover a
+     * PERSON, read against every placement they hold, not only the team the session acts in now: some of what a session
+     * reaches is the person's across all their teams (their notifications, their own data's copy and erasure), so a
+     * person covered in one team is covered in all of them. Covered under `some` when any of these holds:
+     * - one of their teams (the one acted in, or any bound membership) is in `orgs`;
+     * - their role there is in `roles`;
+     * - they hold standing in the operator org, whose manage-all reaches every team, the covered ones included;
+     * - the app's rule answers anything but `false` for any of those placements.
+     */
+    const requiresSecondFactor = async (user: AuthUser, orgs: () => Promise<OrgRef[]>): Promise<boolean> => {
+        if (secondFactor.kind === 'off') return false
+        if (secondFactor.kind === 'all') return true
+        const placements: { orgSlug: string; role: AuthUser['role'] }[] = [{ orgSlug: user.orgSlug, role: user.role }]
+        if (!fixed) {
+            for (const org of await orgs()) placements.push({ orgSlug: org.slug, role: org.role })
+        }
+        for (const { orgSlug, role } of placements) {
+            if (orgSlug !== '' && orgSlug === staffOrgSlug && hasStanding(role)) return true
+            if (orgSlug !== '' && secondFactor.orgs.includes(orgSlug)) return true
+            if (secondFactor.roles.includes(role)) return true
+        }
+        if (!secondFactor.people || !secondFactorRequiredFor) return false
+        for (const { orgSlug, role } of placements) {
+            // Anything but `false` requires one, so a rule that forgets to answer never waives it.
+            const answer: unknown = await secondFactorRequiredFor({
+                userId: user.id,
+                tenantSlug: user.tenantSlug,
+                orgSlug,
+                role,
+            })
+            if (answer !== false) return true
+        }
+        return false
+    }
+
+    /**
+     * The signed-in person as the settings place them, and whether all that stands between them and the app is the second
+     * factor the deployment requires of their session (`pending`); null for nobody, or a person the settings refuse.
+     */
+    const resolve = async (): Promise<{
+        user: AuthUser
+        pending: boolean
+        /** The person's bound orgs, read at most once per resolution and shared by whoever needs them. */
+        orgs: () => Promise<OrgRef[]>
+    } | null> => {
+        const user = await placed()
+        if (!user) return null
+        let read: Promise<OrgRef[]> | undefined
+        const orgs = () => (read ??= boundOrgsOf(user))
+        // Passed only by a session that passed a second factor of a person who has one set up: a provider may count a
+        // check that is no factor of theirs (Clerk's emailed code for a new device) as the session's second factor.
+        if (secondFactor.kind === 'off' || (passedSecondFactor(user) && hasSecondFactor(user))) {
+            return { user, pending: false, orgs }
+        }
+        return { user, pending: await requiresSecondFactor(user, orgs), orgs }
+    }
+
+    /**
+     * The orgs the person belongs to whose rows are bound to their provider organizations, in the person's tenant: what
+     * the switcher offers.
+     */
+    const boundOrgsOf = async (user: AuthUser): Promise<OrgRef[]> => {
+        const mine = await base.listMyOrgs()
+        if (mine.length === 0) return []
+        const held = await rows.bindings(
+            mine.map((org) => org.slug),
+            user.tenantSlug,
+        )
+        return mine.filter((org) => {
+            const rowsOfSlug = held.filter((row) => row.slug === org.slug)
+            return rowsOfSlug.length === 1 && bindingHolds(rowsOfSlug[0]!.providerOrgId, org.providerOrgId)
+        })
+    }
+
+    /** The signed-in person as the settings place them, before the second-factor requirement. */
+    const placed = async (): Promise<AuthUser | null> => {
+        if (fixed) {
+            const identity = await source.current()
+            if (!identity || !admitted(identity.tenantClaim)) return null
+            return {
+                id: identity.id,
+                name: identity.name,
+                email: identity.email,
+                emailVerified: identity.emailVerified,
+                ...(identity.secondFactor ? { secondFactor: identity.secondFactor } : {}),
+                ...(identity.sessionSecondFactor ? { sessionSecondFactor: identity.sessionSecondFactor } : {}),
+                locale: identity.locale,
+                role: fixed.role,
+                // A fixed org source needs a single tenancy (refused above otherwise).
+                tenantSlug: tenancy.kind === 'single' ? tenancy.tenantSlug : '',
+                orgSlug: fixed.homeOrgSlug,
+                restricted: fixedRestricted,
+            }
+        }
+        let user: AuthUser | null
+        if (tenancy.kind === 'single') {
+            // Single tenancy over the provider's organizations: the adapter's user, in the configured tenant. The
+            // adapter reads the signed-in account again; within a server render Clerk's adapter shares that read with
+            // the identity source's, so it costs no second call there (a route handler still makes both).
+            const identity = await source.current()
+            if (!identity || !admitted(identity.tenantClaim)) return null
+            const read = await base.getCurrentUser()
+            if (!read || read.id !== identity.id) return null
+            user = { ...read, tenantSlug: tenancy.tenantSlug }
+        } else {
+            user = await base.getCurrentUser()
+            if (!user) return null
+        }
+        if (user.orgSlug === '') return inNoOrg(user)
+        return (await bound(user.orgSlug, user.providerOrgId, user.tenantSlug, user.id)) ? user : inNoOrg(user)
+    }
+
     const port: AuthPort = {
         async getCurrentUser(): Promise<AuthUser | null> {
-            if (fixed) {
-                const identity = await source.current()
-                if (!identity || !admitted(identity.tenantClaim)) return null
-                return {
-                    id: identity.id,
-                    name: identity.name,
-                    email: identity.email,
-                    emailVerified: identity.emailVerified,
-                    ...(identity.secondFactor ? { secondFactor: identity.secondFactor } : {}),
-                    locale: identity.locale,
-                    role: fixed.role,
-                    // A fixed org source needs a single tenancy (refused above otherwise).
-                    tenantSlug: tenancy.kind === 'single' ? tenancy.tenantSlug : '',
-                    orgSlug: fixed.homeOrgSlug,
-                    restricted: fixedRestricted,
-                }
-            }
-            let user: AuthUser | null
-            if (tenancy.kind === 'single') {
-                // Single tenancy over the provider's organizations: the adapter's user, in the configured tenant. The
-                // adapter reads the signed-in account again; within a server render Clerk's adapter shares that read with
-                // the identity source's, so it costs no second call there (a route handler still makes both).
-                const identity = await source.current()
-                if (!identity || !admitted(identity.tenantClaim)) return null
-                const read = await base.getCurrentUser()
-                if (!read || read.id !== identity.id) return null
-                user = { ...read, tenantSlug: tenancy.tenantSlug }
-            } else {
-                user = await base.getCurrentUser()
-                if (!user) return null
-            }
-            if (user.orgSlug === '') return inNoOrg(user)
-            return (await bound(user.orgSlug, user.providerOrgId, user.tenantSlug, user.id)) ? user : inNoOrg(user)
+            // A person whose session lacks the second factor required of it is nobody to the app: every page, layout and
+            // route that reads the session treats them as signed out, so none can forget the requirement.
+            const resolved = await resolve()
+            return resolved && !resolved.pending ? resolved.user : null
         },
 
         async requireUser(): Promise<AuthUser> {
-            const user = await port.getCurrentUser()
-            if (!user) throw new AuthRequiredError()
-            return user
+            const resolved = await resolve()
+            if (!resolved) throw new AuthRequiredError()
+            if (resolved.pending) throw new SecondFactorRequiredError()
+            return resolved.user
         },
 
         async requireRole(...roles): Promise<AuthUser> {
@@ -474,9 +593,9 @@ export function configuredAuth(
         },
 
         async updateProfile(update): Promise<AuthUser> {
-            // A single tenancy's guard (and a fixed org source's) runs before the write; the adapter requires a session
-            // itself, so under a multi tenancy that read would guard nothing.
-            if (tenancy.kind === 'single') await port.requireUser()
+            // A single tenancy's guard (and a fixed org source's), and a required second factor, run before the write; the
+            // adapter requires only a session, so under a multi tenancy with none required that read would guard nothing.
+            if (tenancy.kind === 'single' || secondFactor.kind !== 'off') await port.requireUser()
             await base.updateProfile(update)
             return port.requireUser()
         },
@@ -532,8 +651,9 @@ export function configuredAuth(
         },
 
         async listMyOrgs(): Promise<OrgRef[]> {
-            const user = await port.getCurrentUser()
-            if (!user) return []
+            const resolved = await resolve()
+            if (!resolved || resolved.pending) return []
+            const { user } = resolved
             if (fixed) {
                 // The org row's name, read per call (a rename shows at once); the slug when the row is missing,
                 // which the cutover row `auth-tenancy` says to create.
@@ -542,33 +662,54 @@ export function configuredAuth(
                     (await rows.name?.(user.tenantSlug, fixed.homeOrgSlug).catch(() => null)) ?? fixed.homeOrgSlug
                 return [{ slug: fixed.homeOrgSlug, name, role: fixed.role }]
             }
-            const mine = await base.listMyOrgs()
-            if (mine.length === 0) return []
-            const held = await rows.bindings(
-                mine.map((org) => org.slug),
-                user.tenantSlug,
-            )
-            return mine.filter((org) => {
-                const rowsOfSlug = held.filter((row) => row.slug === org.slug)
-                return rowsOfSlug.length === 1 && bindingHolds(rowsOfSlug[0]!.providerOrgId, org.providerOrgId)
-            })
+            return resolved.orgs()
         },
 
         async refusal(): Promise<AuthRefusal | null> {
-            if (tenancy.kind === 'multi') return null
-            // The guard's own reason, from the same identity read. Its callers are the sign-in pages, not every request.
-            const identity = await source.current()
-            return identity && !admitted(identity.tenantClaim) ? { reason: 'other-tenant' } : null
+            // The guard's own reason first, from the same identity read. Its callers are the sign-in pages, not every
+            // request.
+            if (tenancy.kind === 'single') {
+                const identity = await source.current()
+                if (identity && !admitted(identity.tenantClaim)) return { reason: 'other-tenant' }
+            }
+            if (secondFactor.kind === 'off') return null
+            return (await resolve())?.pending ? { reason: 'second-factor-required' } : null
+        },
+
+        async secondFactorCoversPerson(): Promise<boolean> {
+            if (secondFactor.kind === 'off') return false
+            const resolved = await resolve()
+            if (!resolved) return false
+            return resolved.pending || (await requiresSecondFactor(resolved.user, resolved.orgs))
+        },
+
+        async pendingSecondFactor(): Promise<PendingPerson | null> {
+            if (secondFactor.kind === 'off') return null
+            const resolved = await resolve()
+            if (!resolved?.pending) return null
+            const { user } = resolved
+            // Who they are and what they have set up, and nothing that places them: no role, org or tenant.
+            return {
+                id: user.id,
+                name: user.name,
+                email: user.email,
+                locale: user.locale,
+                ...(user.secondFactor ? { secondFactor: user.secondFactor } : {}),
+            }
         },
 
         async setActiveOrg(orgSlug: string): Promise<void> {
-            await port.requireUser()
+            // A session that lacks a required second factor switches nowhere: the requirement covers the person in every
+            // team of theirs, so there is nowhere it would not apply.
+            const resolved = await resolve()
+            if (!resolved) throw new AuthRequiredError()
+            if (resolved.pending) throw new SecondFactorRequiredError()
             if (fixed) {
                 if (orgSlug !== fixed.homeOrgSlug) throw new ForbiddenError(`no membership in org: ${orgSlug}`)
                 return
             }
             // Only an org the switcher offers: one the person belongs to whose row is bound to its provider organization.
-            if (!(await port.listMyOrgs()).some((org) => org.slug === orgSlug)) {
+            if (!(await resolved.orgs()).some((org) => org.slug === orgSlug)) {
                 throw new ForbiddenError(`no membership in org: ${orgSlug}`)
             }
             return base.setActiveOrg(orgSlug)

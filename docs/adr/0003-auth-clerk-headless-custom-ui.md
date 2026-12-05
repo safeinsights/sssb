@@ -292,3 +292,24 @@ holds its slug before it lets the org leave the port, on the defaults too: an un
 organization, gives nobody standing. An operator binds rows (cutover row `auth-org-binding`); no request binds or rebinds
 one. The port's types carry the id the adapters already read (`providerOrgId`). The decision log's entry of
 this date has the rejected alternatives.
+
+## Addendum (2026-12-04): a deployment can require a second factor of a session
+
+Requiring a factor was left as a seam, a gate of the app's own (the addenda of 2026-11-25 and 2026-12-02). A gate is
+presentation: a password-only session still reaches every API route. A deployment now sets
+`params.auth.secondFactor` (`off`, the default, `all`, or `some` of its teams, roles or people), and the configured
+auth port enforces it from the session itself, Clerk's factor-verification age, never from what the person has set up
+(safeinsights/sssb#421). A covered session without one is nobody to the app; `pendingSecondFactor()`, which names the
+person and nothing that places them, serves the security page, which moves out of the apps' `(protected)` group so
+such a person can reach it. The conformance check `second-factor-page` holds an app to that. It has not run against a
+real Clerk instance (`auth-second-factor` in `docs/cutover-checklist.md`). The decision log's entries of this date have
+the rejected alternatives.
+
+## Addendum (2026-12-04, later): a correction to the addendum above
+
+The addendum above says the port enforces the requirement from the session's factor-verification age, "never from what
+the person has set up". It reads both: a covered session passes only when its person also has a factor set up
+(`packages/kit/src/adapters/configured-auth.ts`), so the session's age is necessary and not sufficient. A person who
+removes their last factor is pending again in the same session, whatever its age says. A pending person who sets up an
+authenticator app may then pass in that same session with a code from it (`SecondFactorClient.verify()`, the step-up's
+check), rather than only by signing in again.

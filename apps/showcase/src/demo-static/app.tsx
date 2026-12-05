@@ -243,7 +243,11 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
             return { status: 'handled', actorUserId: sender.id, subjectId: id }
         }
 
+    // No second factor is required here, as in `config/params.ts`'s default. `?second-factor=all` in the URL turns it
+    // on, as in the starter's demo, so a step-up before a webhook endpoint can be walked.
+    const secondFactor = new URLSearchParams(window.location.search).get('second-factor') === 'all' ? 'all' : 'off'
     const world = useDemoWorld({
+        secondFactor,
         inboundHandlers: { support: ticketFromEmail('open'), feedback: ticketFromEmail('resolved') },
         // Static halves of the app's demo-preset operation kinds — the twins of the server halves on
         // @sssb/app-config/preset-operations. Built from THIS render's rows, like the inbound twins above.

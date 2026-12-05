@@ -7,7 +7,7 @@ import type { CheckImpl } from './types'
 /**
  * `real-auth-provider`: a page that renders one of SSSB's real-mode auth forms sits under a layout that mounts their
  * provider. The forms (`@sssb/kit/adapters/real/sign-in-form`, `.../accept-invite-form`, `.../account-refused-form`,
- * `.../user-menu`) call the auth vendor's client
+ * `.../user-menu`, `.../security-form`, `.../pending-security-screen`) call the auth vendor's client
  * hooks, which throw outside its provider (`RealAuthProviders`, `@sssb/kit/adapters/real/providers`). In simulated mode
  * neither the form nor the provider loads, so nothing but real mode shows the gap: a real sign-in page that fails to
  * render. SSSB's own starter once shipped without the provider, and no gate saw it.
@@ -35,6 +35,7 @@ const FORMS: ReadonlySet<string> = new Set([
     '@sssb/kit/adapters/real/account-refused-form',
     '@sssb/kit/adapters/real/user-menu',
     '@sssb/kit/adapters/real/security-form',
+    '@sssb/kit/adapters/real/pending-security-screen',
 ])
 const PROVIDER = '@sssb/kit/adapters/real/providers'
 /**
@@ -57,7 +58,7 @@ const LAYOUT = /^layout\.(tsx?|jsx?)$/
 const TEMPLATE = /^template\.(tsx?|jsx?)$/
 
 /** Paths as the report prints them: relative to the app, with `/` on every platform. */
-const relativeTo = (appDir: string, file: string) => path.relative(appDir, file).split(path.sep).join('/')
+export const relativeTo = (appDir: string, file: string) => path.relative(appDir, file).split(path.sep).join('/')
 
 /** The entries of `dir`, or none when it cannot be read, which is then recorded. */
 function entriesOf(dir: string, unreadable: Map<string, string>) {
@@ -70,7 +71,7 @@ function entriesOf(dir: string, unreadable: Map<string, string>) {
 }
 
 /** Every rendering file under `dir`, recursively, as absolute paths. Symbolic links are not followed. */
-function renderingFiles(dir: string, unreadable: Map<string, string>): string[] {
+export function renderingFiles(dir: string, unreadable: Map<string, string>): string[] {
     const files: string[] = []
     for (const entry of entriesOf(dir, unreadable)) {
         const full = path.join(dir, entry.name)
@@ -109,7 +110,7 @@ function typeOnly(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
  * The specifiers `file` loads at run time: value import and export declarations, `import x = require()` (not
  * `import type`), and `import()` or `require()` of a literal.
  */
-function loadedSpecifiers(file: string): string[] {
+export function loadedSpecifiers(file: string): string[] {
     const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
     const found: string[] = []
     const visit = (node: ts.Node): void => {
@@ -146,7 +147,7 @@ const isFile = (file: string) => {
     }
 }
 
-const isDirectory = (dir: string) => {
+export const isDirectory = (dir: string) => {
     try {
         return statSync(dir).isDirectory()
     } catch {
@@ -155,7 +156,7 @@ const isDirectory = (dir: string) => {
 }
 
 /** The app file a specifier names, through a relative path, `@/` or `@sssb/app-config/`; undefined for anything else. */
-function resolverFor(srcDir: string): (specifier: string, from: string) => string | undefined {
+export function resolverFor(srcDir: string): (specifier: string, from: string) => string | undefined {
     const cache = new Map<string, string | undefined>()
     return (specifier, from) => {
         let base: string
@@ -243,7 +244,7 @@ function reachOf(roots: readonly string[], srcDir: string, unreadable: Map<strin
  * and template in each directory above wraps it, up to `appRoot`. A `global-error` replaces the root layout, so it
  * wraps itself and nothing else does.
  */
-function wrappersOf(file: string, appRoot: string, unreadable: Map<string, string>): string[] {
+export function wrappersOf(file: string, appRoot: string, unreadable: Map<string, string>): string[] {
     const name = path.basename(file)
     if (/^global-error\./.test(name)) return [file]
     const wrappers = LAYOUT.test(name) || TEMPLATE.test(name) ? [file] : []
