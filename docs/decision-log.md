@@ -11656,9 +11656,9 @@ otherwise add a link.
   accessible names are the app's. Rejected: a `nav` named from the framework catalog, which is wrong where the app passes
   only a copyright line. Rejected: a wrapping `div`, which leaves a gap under the card when the app's component renders
   nothing; so several elements passed side by side are spaced as items of the screen's column.
-- **Accept-invite included**, both states: it is the other framework screen a person with no account reaches, and it is
-  where joining records acceptance of the current agreements. **The security page left out**: its reader has already
-  passed sign-in.
+- **Accept-invite included**, both states: an invitee reaches it before they have an account, and its form says that
+  joining accepts the current agreements. **The security page left out**: its reader has already given their password or
+  other first factor.
 - **The apps pass nothing.** The starter says how in a comment on its sign-in page, a Ladle story shows the slot filled.
 - **The guide asks for a `'use client'` component.** The page scan refuses a server component of the app's own on the
   sign-in page, which authorizes nothing: seen in the starter, where the conformance suite passed with the client
