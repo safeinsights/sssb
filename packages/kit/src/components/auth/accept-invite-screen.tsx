@@ -9,17 +9,19 @@ import { useState } from 'react'
 /**
  * Shared shell for every accept-invite state — the fake name-form flow below AND the real
  * Clerk-ticket flow (whose form slots in from packages/kit/src/adapters/real/accept-invite-form.tsx). One
- * auth UI in every mode (ADR-0003), same as SignInScreen wrapping RealSignInForm.
+ * auth UI in every mode (ADR-0003), same as SignInScreen wrapping RealSignInForm, `legal` included.
  */
 export function AcceptInviteShell({
     title,
     lead,
     body,
+    legal,
     testId,
 }: {
     title: string
     lead?: ReactNode
     body: ReactNode
+    legal?: ReactNode
     testId?: string
 }) {
     return (
@@ -30,6 +32,7 @@ export function AcceptInviteShell({
                 <Card withBorder padding="lg" radius="md">
                     {body}
                 </Card>
+                {legal ? <div>{legal}</div> : null}
             </Stack>
         </Container>
     )
@@ -53,15 +56,18 @@ export type AcceptInviteState = AcceptInviteValidState | AcceptInviteInvalidStat
  * Router-agnostic accept-invitation screen (ADR-0006 twin lives in @sssb/kit/demo-static): the real
  * product surface the invite email's accept link lands on. `valid` shows who's being invited into
  * which tenant, as what role, and collects the one field a brand-new person can supply — their
- * name; `invalid` covers an unknown or already-consumed invite id, with a way back to sign-in.
+ * name; `invalid` covers an unknown or already-consumed invite id, with a way back to sign-in. Either state shows the
+ * app's `legal` node below its card (see `SignInScreen`).
  */
 export function AcceptInviteScreen({
     state,
     error,
     onAccept,
     onSignIn,
+    legal,
 }: {
     state: AcceptInviteState
+    legal?: ReactNode
     error?: string | null
     onAccept: (values: { name: string }) => Promise<void>
     onSignIn: () => void
@@ -78,6 +84,7 @@ export function AcceptInviteScreen({
             <AcceptInviteShell
                 title={t('invalidTitle')}
                 testId="accept-invalid"
+                legal={legal}
                 body={
                     <Stack gap="sm">
                         <Text c="gray.7">{t('invalidBody')}</Text>
@@ -94,6 +101,7 @@ export function AcceptInviteScreen({
         <AcceptInviteShell
             title={t('title', { org: state.orgName })}
             lead={<Text c="gray.7">{t('subtitle', { role: state.role, email: state.email })}</Text>}
+            legal={legal}
             body={
                 <form
                     onSubmit={form.onSubmit((values) => {
