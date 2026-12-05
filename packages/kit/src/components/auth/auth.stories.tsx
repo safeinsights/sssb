@@ -1,4 +1,4 @@
-import { Group } from '@mantine/core'
+import { Anchor, Group } from '@mantine/core'
 import { OrgScreen } from '../org-screen'
 import { AccountRefused } from './account-refused'
 import { OrgSwitcher } from './org-switcher'
@@ -14,6 +14,25 @@ const people = [
 ]
 
 export const SignIn = () => <SignInScreen body={<PeoplePicker people={people} onPick={() => {}} />} />
+
+const legalLinks = { label: 'Legal', terms: 'Terms', privacy: 'Privacy' }
+
+/** The legal slot filled, as an app fills it: its own content and names. */
+export const SignInLegalLinks = () => (
+    <SignInScreen
+        body={<PeoplePicker people={people} onPick={() => {}} />}
+        legal={
+            <Group component="nav" aria-label={legalLinks.label} gap="md" justify="center">
+                <Anchor href="#" size="sm">
+                    {legalLinks.terms}
+                </Anchor>
+                <Anchor href="#" size="sm">
+                    {legalLinks.privacy}
+                </Anchor>
+            </Group>
+        }
+    />
+)
 
 /** A refusal whose reason the page did not pass: both causes named, with the security page's link and a sign-out. */
 export const SignInRefused = () => <SignInScreen body={<AccountRefused onSignOut={() => {}} />} />

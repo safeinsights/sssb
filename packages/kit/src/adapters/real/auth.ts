@@ -2,6 +2,7 @@ import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
 import { auth, clerkClient, currentUser } from '@clerk/nextjs/server'
 import { cache } from 'react'
 import { DEFAULT_LOCALE, LOCALES, type Locale } from '../../core/locale'
+import { canonicalPersonTimeZone } from '../../core/time-zone'
 import { isRestricted, isRole, type Role } from '../../core/roles'
 import {
     secondFactorState,
@@ -56,6 +57,8 @@ import { assertClerkKeylessClosed } from './clerk-keyless'
 interface AppPublicMetadata {
     role?: string
     locale?: string
+    /** The person's display time zone, an IANA name or `browser` (safeinsights/sssb#454); kept beside `locale`. */
+    timeZone?: string
     restricted?: boolean
 }
 
@@ -73,6 +76,12 @@ function tenantClaim(metadata: unknown): string | null | undefined {
             : undefined
     if (value === undefined || value === null || value === '') return undefined
     return typeof value === 'string' ? value : null
+}
+
+/** The person's display time zone from their public metadata; absent when it holds none, or nothing valid. */
+function timeZoneFrom(metadata: unknown): { timeZone?: string } {
+    const timeZone = canonicalPersonTimeZone((metadata as AppPublicMetadata | null | undefined)?.timeZone)
+    return timeZone === undefined ? {} : { timeZone }
 }
 
 function localeFrom(metadata: unknown): Locale {
@@ -397,7 +406,7 @@ export const clerkAccounts: ProviderAccounts = {
     async clearAppData(userId, orgSlugs) {
         // Of what SSSB writes to a Clerk account, only the remembered active team (`setActiveOrg`) is this app's, and it
         // is cleared only when it names one of this tenant's teams, since another SSSB app on the instance writes the
-        // same key. The name and locale the person sets through `updateProfile` are the account's own on an instance
+        // same key. The name, locale and display time zone the person sets through `updateProfile` are the account's own on an instance
         // other products may share, so they stay.
         const client = await guardedClient()
         try {
@@ -460,6 +469,7 @@ export const realAuth: AuthPort = {
             ...sessionSecondFactorOf(factorVerificationAge),
             role,
             locale,
+            ...timeZoneFrom(metadata),
             // Ambient site claim — never the active org's business.
             tenantSlug: tenantClaim(user.publicMetadata) ?? '',
             orgSlug: active ? (active.organization.slug ?? active.organization.id) : '',
@@ -501,6 +511,14 @@ export const realAuth: AuthPort = {
         // Same guards the fake adapter enforces, and as early: before any write, so a refused update changes nothing.
         if (update.name !== undefined && !isProfileName(update.name)) throw new ForbiddenError('invalid name')
         if (update.locale !== undefined && !LOCALES.includes(update.locale)) throw new ForbiddenError('unknown locale')
+        const timeZone =
+            update.timeZone === undefined
+                ? undefined
+                : // '' is `ProfileScreen`'s "none of my own" (`TIME_ZONE_UNSET`): it clears, as null does.
+                  update.timeZone === null || update.timeZone === ''
+                  ? null
+                  : canonicalPersonTimeZone(update.timeZone)
+        if (update.timeZone !== undefined && timeZone === undefined) throw new ForbiddenError('unknown time zone')
         const client = await guardedClient()
         // Forgotten even when a write fails part way: the first may have landed.
         try {
@@ -510,6 +528,10 @@ export const realAuth: AuthPort = {
             }
             if (update.locale !== undefined) {
                 await client.users.updateUserMetadata(userId, { publicMetadata: { locale: update.locale } })
+            }
+            if (timeZone !== undefined) {
+                // Clerk merges public metadata, and a null removes the key: the person's zone is then unset.
+                await client.users.updateUserMetadata(userId, { publicMetadata: { timeZone } })
             }
         } finally {
             forgetReads(userId)
@@ -702,6 +724,7 @@ export const clerkIdentitySource: ProviderIdentitySource = {
             secondFactor: secondFactorOf(user),
             ...sessionSecondFactorOf(factorVerificationAge),
             locale: localeFrom(user.publicMetadata),
+            ...timeZoneFrom(user.publicMetadata),
             tenantClaim: tenantClaim(user.publicMetadata),
         }
     },

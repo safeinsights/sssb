@@ -11641,3 +11641,247 @@ these are its medium and low findings, fixed or left with a reason.
   (nothing acts on the 401) and safeinsights/sssb#450 (the internal-module count has no rule). Not filed, as fixed
   here: the pending screen's code, the e2e's retry, the port's range, the demo budget, the stories and the README's
   snapshot rule.
+
+## 2026-12-05 — theme tokens from deployment config (safeinsights/sssb#456)
+
+- **The theme was never on the org row.** The issue says it lives on SSSB's org row; no table holds it. `getTenantTheme`
+  reads the seed's tenant record, in a deployment too. So "an org's own value" is that record, and the precedence is
+  per tenant: its record, then the deployment's, then what applied before.
+- **Every tenant with no value of its own**, under any org source. Rejected: only under a fixed org source:
+  `getTenantTheme` knows nothing of the org source, and a deployment under provider organizations has the same need.
+- **The deployment beats the first seeded tenant**, which stood in for an unknown tenant and a signed-out page: its
+  tokens are demo data, not the tenant's own. Rejected: the stand-in first, which would leave the parameter dead for
+  exactly the tenant a deployment has and its seed does not.
+- **Per token**, so a deployment may set only a radius. Rejected: all or nothing.
+- **`SeedTenant`'s theme fields are optional**, so a seeded tenant can take the deployment's. Rejected: required
+  fields, under which no seeded tenant ever would; and the deployment beating the seed, which reverses the precedence.
+- **Two tokens, the two `getTenantTheme` reads**: Mantine's own color names and radius tokens. Rejected: a hex color
+  or a custom palette (ten shades and their contrast to settle; one tokens source is safeinsights/sssb#119), and
+  `primaryShade`, which SSSB fixes for contrast.
+- **Read through the identity seam** (`themeTokens`, optional, looked up by name as `appSeedRows` is). Rejected: the
+  layout passing `params.ui.theme`, since the page scan refuses a layout that names `params`, and widening its
+  allow-list for an app's own file is worse; a new seam module, which would break every app's build; a server
+  environment variable, which `pnpm dev` and the static demo would not have.
+- **The tokens live in `config/theme.ts`**, which `params.ui.theme` holds. Rejected: written inside `params.ts` and
+  re-exported from it, which pulls every deployment parameter into the static demo's bundle.
+- **`@sssb/kit/core/theme-tokens` is published** for the type. Rejected: re-exporting it from `@sssb/kit/theme`, which
+  pulled the app's seam into the typecheck of its `infra/`.
+- **No runtime setting**: `SssbApp` checks `params.ui.theme` and sets nothing; the tokens are built into the app.
+- **The static demo calls `getTenantTheme()`**, with no slug: its one theme is the app's look, not a person's tenant,
+  and renders as before with nothing set. Rejected: the first seeded tenant's slug, under which a set theme never shows.
+- **A conformance check, `theme-tokens`, holds `params.ui.theme` to `themeTokens`**: an app that set only the
+  parameter would deploy and show nothing of it (found in review). Rejected: a test in this repository alone, which
+  covers no adopter's app.
+- **No contrast check on the color.** Rejected: refusing hues whose shade 8 is light under white text, a rule the
+  seed's tenants have never been held to; filed as safeinsights/sssb#458.
+
+## Readable framework audit rows (2026-12-05, `feat/readable-audit`)
+
+safeinsights/sssb#455: an app's activity page could not say what a framework audit row meant. Each choice below names
+the alternative it rejected.
+
+- **Which rows lacked context.** Every framework verb was read against what its row alone can say once the thing it
+  names has changed or gone. `schedule.fired` and `schedule.disabled` now carry `jobKind`, and a firing its `jobId`:
+  `app_user` may edit a schedule's kind or delete it (migration 0009's grant). `webhook.delivered` and `webhook.dead`
+  carry `eventKind` and `endpointId`, `attempts` where a dispatch was tried, and a death its `reason`
+  (`retries-exhausted` or `endpoint-disabled`): deleting an endpoint deletes its deliveries (migration 0010's
+  cascade). `membership.invited` carries the `role`. The showcase's `job.submitted` records `jobKind` and its
+  `agreement.accepted` the `version`, and the static demo's twin does the same for invites and acceptances. Left as
+  they were: `org.binding-refused`, `inbound-email.received` and the `personal-data.*` verbs already say why in their
+  detail, and `webhook-endpoint.*` names an endpoint whose only further context is its URL, which can carry a
+  credential. Rejected: recording the webhook URL or the invitee's address, which the detail rules refuse (an address)
+  or should (a URL's query).
+- **No per-verb detail type.** `recordAuditEvent` still takes any `AuditDetail` for any verb. Rejected: a map from
+  each framework verb to its required detail, which would fail every adopter's existing `job.submitted` and
+  `agreement.accepted` call at compile time, for rows a reader handles without the detail anyway.
+- **A refused job kind is not guarded at the scheduler.** `schedule.fired`'s audit write comes before `jobs.start`, so
+  a kind the detail rules refuse (one shaped like an address) would leave each firing's job queued until the runner's
+  sweep fails it. Kinds are the app's own constants, so this was left (review round 1, low). Rejected: starting the
+  job before the audit write, which changes the house order of a system-initiated mutation for a kind no app has.
+- **The verb list moved to `@sssb/kit/core/audit`** as `FRAMEWORK_AUDIT_ACTIONS`, a runtime list, and `db/audit.ts`
+  takes its type from there. Rejected: keeping the bare union in `db/audit.ts`, which no test can enumerate, so a new
+  framework verb could ship without a label.
+- **Labels: a framework namespace and an app one, as `personalData.sections` and `personalDataSections` are.** SSSB's
+  verbs are `auditTrail.actions.<verb>` in the framework catalog; an app's are `auditActions.<verb>` in its own, the
+  verb's dots nesting the keys. The catalogs stay partitioned, so an app cannot relabel SSSB's verbs. Rejected: one
+  shared namespace deep-merged from both catalogs, which the `i18n-partition` check forbids. The framework namespace is
+  `auditTrail`, not `audit`, to make a collision with an adopter's own namespace less likely; the changeset says what
+  to do if one has it.
+- **Every label is plain text.** SSSB's have no placeholders, and the line adds the detail's code in parentheses
+  (`auditTrail.lineWhich`), so a row written before its verb carried the detail still reads (`auditTrail.line`). An
+  app's label is used only when `t.raw` gives a string with no brace and no tag; otherwise, and for a branch of the
+  catalog or an inherited name such as `constructor` (both of which `t.has` answers true for), the line shows the verb,
+  and next-intl's `onError` is never called. Rejected, in order: passing the detail's values to an app's label as ICU
+  arguments (a missing one is a formatting error, shown as the raw key: review round 1, medium); scanning the label
+  for the arguments it names with a pattern (it took a `select`'s branch text for arguments and missed numeric and
+  non-ASCII names: review round 2, medium); and parsing it with an ICU parser, a new dependency of the kit for a
+  label an app can write without arguments. Job kinds and roles are shown as their codes: no catalog labels them
+  today.
+- **The translator is next-intl's, as it comes.** `AuditTranslator` types its keys `never`, so a translator typed to an
+  app's own catalog (next-intl's `AppConfig`) is accepted as readily as an untyped one; the helpers ask by keys built
+  from a row. They throw, saying why, when `auditTrail.line` is missing, which a namespaced translator or a partial
+  catalog gives. Rejected: `(key: string) => string`, which a typed translator does not satisfy; returning key and
+  values for the app to translate, which moves the fallback rule into every app; and letting a namespaced translator
+  through, which turns every line into fallback keys.
+- **Actor names: an authorizing loader, a pure core.** `loadAuditActors({ db, auth }, user)` authorizes reading the
+  team's member list (`Membership` read, the org page's own check) before it calls `auth.listMembers`, only for the
+  session's own org, and binds the names to that org's id; `resolveAuditActor` names nobody on another org's rows.
+  `auditActorsOf(orgId, members)` stays public for a page that already holds an authorized list, and trusts its caller
+  on both. Rejected: a resolver that calls `auth.getMember(org, id)` per row, which asks the identity provider about
+  whoever an id names and would answer for any org slug the caller gives; and a loader that trusts its caller to have
+  authorized, which leaves the leak one forgotten line away.
+- **An erased person is never looked up, and not printed.** An actor id beginning `erased:` is returned as
+  `{ kind: 'erased', pseudonym }` before any lookup, and `auditActorsOf` drops any member id holding a `:` (migration
+  0023 refuses to erase such an id; machines, `system:` writers and pseudonyms all have one), so no list of names can
+  hold a pseudonym. The line says "An erased person". Rejected: printing the pseudonym (the independent privacy
+  review's residual risk): one string across the tenant, it ties all the person's rows together for every reader of
+  the trail, where an operator who needs it to find the person's evidence (`findErasedPseudonyms`) reads it from the
+  resolved actor.
+- **A person not among the current members is "Someone"**, never their raw id. Rejected: showing the provider's user
+  id, which tells a reader nothing and is one more identifier on screen. Member names are clipped to 120 characters,
+  as every value a line repeats is.
+- **No screen.** The helpers are the deliverable; neither app nor the Simulator renders labelled rows yet. Rejected:
+  relabelling the Simulator's audit list, a view across every tenant, where the per-org name rules do not fit.
+
+## A layered display time zone (2026-12-05, `feat/display-time-zone`)
+
+safeinsights/sssb#454, widened by the maintainer on 2026-12-05 from one deployment zone to a chain: the person's
+setting, then the org's, then the deployment's (`params.ui.timeZone`), then UTC. Storage stays UTC.
+
+- **"Unset" renders as before, not as UTC with a name.** With no layer set, `resolveDisplayTimeZone` answers
+  `undefined` and every surface formats as it did: the personal-data days in UTC, the Simulator's and the bell's times
+  in the runtime's zone (the browser's, once the page is live), next-intl at its own default (the server's zone, UTC on Lambda), and no zone name anywhere.
+  The chain's "then UTC" is that server default. Rejected: ending the chain in a literal `UTC`, which would add "UTC"
+  to every time and move the Simulator's from the browser's zone on every deployment that sets nothing, against the
+  issue's "an unset parameter renders exactly as today".
+- **The zone's short name is appended from a second formatter** (`timeZoneAbbreviation`), so a time keeps the
+  `dateStyle`/`timeStyle` look it had. Rejected: `timeZoneName` in the same formatter, which `Intl` refuses beside
+  `dateStyle` and `timeStyle`, so every format's shape would change. The short name is whatever `Intl` gives the
+  locale: "CST" in `en-US`, "GMT-6" where the locale has no abbreviation.
+- **A day carries the name too** ("Dec 6, 2026 GMT+9"): it is that zone's day, which can differ from UTC's. Rejected:
+  a bare day, which would not say whose calendar it is.
+- **SSSB's screens read a context of the kit's (`useDisplayTimeZone`), not next-intl's `useTimeZone()`.** next-intl
+  always has a zone (it falls back to the server's), so it cannot say "unset"; screens reading it would render every
+  unset deployment in the server's zone with a name. next-intl's zone is still set from the same layers, by SSSB's
+  request config, so an app's own `useFormatter()` agrees with SSSB's screens wherever a layer is set.
+- **"Use my browser's zone" is the browser's to resolve, after hydration.** `DisplayTimeZoneProvider` reads it through
+  `useSyncExternalStore`, whose server snapshot is the server's resolution, so the server's markup and the first client
+  render agree (no hydration error), and the browser's zone replaces it once the page is live; the provider then
+  re-provides next-intl's locale and messages with that zone. Rejected: a cookie the browser writes with its zone
+  (another cookie on every request, untrusted input to validate, and a stale zone after travel until it is rewritten),
+  and rendering times only on the client (empty markup and a layout shift on every page).
+- **The org layer is read without `authorize`, as the theme is**: it is the display setting of the org the session
+  itself places the person in. `DisplayTimeZone` is a kit component the layout renders as a JSX tag, so the layout
+  stays a page that reads nothing, and the page check's allow-list (`PAGE_IMPORTS`) does not grow. Rejected: a getter
+  the layout calls, which would have needed an allow-list entry.
+- **Who sets the org's zone: its admins** (`authorize(user, user.orgSlug, 'update', { type: 'Org', orgId })`, which
+  `canManageOrg` already decides), through a route of the app's that calls `setOrgTimeZone`; it records
+  `org.time-zone-set` with the zone as its detail. Under a fixed org source no one may update the `Org`, so an app there
+  authorizes on a subject of its own. Rejected: an operator-only setting (no request may write it, as
+  `provider_org_id`), which leaves a team no say in its own zone; and any member, which lets one member change every
+  colleague's times. The audit row is written after the update, not in its transaction, as `recordAuditEvent` takes
+  the port: a failure between the two leaves the change unrecorded.
+- **The person's setting is stored where their locale is**: the identity provider's public metadata (`timeZone`
+  beside `locale`) in real mode, the profile overrides in simulated mode, set through `updateProfile`, with `null`
+  clearing it. Like the locale it is the account's own, so `clearAppData` leaves it. Rejected: a table of SSSB's, which
+  would need its own personal-data inventory entry, RLS and erasure for one string the provider already keeps.
+- **A name is checked twice, and stored in the runtime's spelling.** `isIanaTimeZone` takes a name `Intl` accepts and
+  whose shape is an IANA name's (no offsets such as `+05:00`, which recent engines accept), within 64 characters;
+  migration 0027's CHECK holds the column to the same shape and bound, and `@sssb/cdk` repeats the check (its test
+  holds the two to one verdict, as its other settings are held). Rejected: membership in `Intl.supportedValuesOf`,
+  which leaves out aliases (`US/Central`) and, on some engines, `UTC`.
+- **A malformed `DISPLAY_TIME_ZONE` throws** when the zone is resolved, so a deployment that sets one fails loudly;
+  `SssbApp` refuses it at synth first. Rejected: passing over it, which would show times in the wrong zone unnoticed.
+- **The profile route answers 400 `invalid-time-zone`** for a zone that is not one, where it ignores an unknown locale:
+  a mistyped zone would otherwise silently fall back to the team's. `ProfileScreen` shows its field only when the app
+  gives `initial.timeZone`, so an app that has not wired it sees the screen it had.
+- **The static demo has one layer, from its URL** (`?time-zone=America/Chicago`, none by default), as
+  `?second-factor=all` turns on a required factor there: it has no server, and its world has no profile zone or org
+  setting. Rejected (review round 1): importing `config/params.ts` for `params.ui.timeZone`, which put every deployment
+  parameter (account ids, domains, secret names) into the public bundle, since a bundler keeps a whole object. **Schedule summaries stay in UTC** ("Mondays at 13:00 UTC"): a schedule's rule is
+  defined in UTC (`@sssb/kit/core/schedules`), and the summary states the rule. **Emails and notification copy keep
+  their UTC days**: they are rendered for a recipient outside any request, which has none of the layers;
+  safeinsights/sssb#460 carries it.
+- **Review round 1 (Opus), judgement calls.** The personal-data screens' days now follow the display zone, as the issue
+  asks of that file, while the notices and emails about the same request still carry the UTC day: with a zone west of
+  UTC a held erasure's screen can say "Dec 5, 2026 CST" where its notice says 2026-12-06. The zone's name on the
+  screen says whose day it is; carrying the instant to the notices is safeinsights/sssb#460, raised to P2. Rejected:
+  keeping those screens in UTC, the hardcoded zone the issue names. The request config resolves the session and the
+  org row on each resolution, which outside a render (a route handler's `getTranslations`, a deferred notification)
+  React's `cache` does not share: an extra session read and one indexed query per call, and no catalog message formats
+  a date yet. Rejected: resolving the deployment layer alone there, which would leave an app's own server-rendered
+  `getFormatter()` disagreeing with SSSB's screens. The org's zone shows, as its short name, to someone placed in the
+  org without `read` on it (the role `none` under a fixed org source): it is display, as the theme is. Fixed: next-intl
+  keeps its outer zone for a "browser" person with no layer below (it had dropped it, and an app's own formatted
+  times mismatched at hydration), and the picker always offers the saved zone, which another engine may list under
+  another spelling (`Asia/Calcutta`, `Asia/Kolkata`).
+
+## The app's legal links on SSSB's sign-in and accept-invite screens (2026-12-05, `feat/legal-links-slot`)
+
+safeinsights/sssb#457 first proposed deployment parameters and a footer component. The maintainer narrowed it: the app
+owns the content, any legal pages, any settings UI and its footer; SSSB opens only its own screens, where an app cannot
+otherwise add a link.
+
+- **A `legal?: ReactNode` prop** on `SignInScreen`, `AcceptInviteShell`, `AcceptInviteScreen` and `DemoShell`.
+  Rejected: a typed list of label and URL pairs, which cannot hold a copyright line and would choose the app's anchor or
+  router link for it. Rejected: an `@sssb/app-config/*` seam export the screens read, which would save the app passing
+  it in each branch of its page but makes every app register a module for an optional line.
+- **Rendered as passed below the card: no wrapper, style, landmark, heading, label or catalog key of SSSB's.** The
+  accessible names are the app's. Rejected: a `nav` named from the framework catalog, which is wrong where the app passes
+  only a copyright line. Rejected: a wrapping `div`, which leaves a gap under the card when the app's component renders
+  nothing; so several elements passed side by side are spaced as items of the screen's column.
+- **Accept-invite included**, both states: an invitee reaches it before they have an account, and its form says that
+  joining accepts the current agreements. **The security page left out**: its reader has already given their password or
+  other first factor.
+- **The apps pass nothing.** The starter says how in a comment on its sign-in page, a Ladle story shows the slot filled.
+- **The guide asks for a `'use client'` component.** The page scan refuses a server component of the app's own on the
+  sign-in page, which authorizes nothing: seen in the starter, where the conformance suite passed with the client
+  component in all four branches and failed `sssb:authz-mutations` with the directive removed.
+
+## The app-asks release review's fixes (2026-12-05, `fix/app-asks-release-review`)
+
+The whole-branch review of `int-app-asks` found no HIGH, five MEDIUM and fourteen LOW findings. This records what was
+done with each, and corrects one sentence of "A layered display time zone" above.
+
+- **M1. `''` clears a person's zone in both auth adapters.** `ProfileScreen`'s "none of my own" is `''`, which the
+  adapters refused, so an app that sent the screen's values to `auth.updateProfile`, as the guide and the changeset
+  said, answered 403 to every profile save by a person with no zone. Now `''` clears, as `null` does, and the text
+  says to send the values as they are. Rejected: changing only the text to have every app map `''` to `null` in its
+  route, which leaves a trap each adopter must find.
+- **M2.** `SECURITY.md` and the coverage check's reason name the team's zone among the columns and the grants.
+- **M3.** The adopter reference has a section on the display time zone, which says `pnpm dev` reads
+  `DISPLAY_TIME_ZONE` alone.
+- **M4. The seam and operator changesets file `minor`, with Action `optional`.** Each now says what breaks the
+  adopters it breaks: an app's own `params.ui` keys (refused at synth) and an app's own top-level `timeZone` catalog
+  namespace (refused by `i18n-partition`). Action stays `optional`, since an adopter with neither does nothing; the
+  release is `minor` whatever they say. Rejected: Action `required`, which would tell every adopter to act.
+- **M5. Tests of the server's resolution.** `server-lib/display-time-zone.test.tsx` holds the layer order, the `browser`
+  flag, a signed-out request, a session that cannot be read, the request config's `timeZone` (present only when a layer
+  is set) and what `DisplayTimeZone` hands the provider; three mutations each turned it red (no org layer, no `browser`
+  flag, no zone in the request config). An e2e (`apps/showcase/tests/e2e/display-time-zone.spec.ts`) sets a team's zone
+  through `OrgTimeZoneCard` and sees `GMT+9` on a job's timeline, clearing the zone in an `afterEach` hook. It fits the
+  chromium project's budget (a test gets 20 s; it signs in, opens the org page, waits for its reload, opens the
+  dashboard and runs one job, as `jobs-export.spec.ts` runs one). It runs on CI, since these sessions start no dev
+  server.
+- **L2. A failed read of the org's row is logged and passed over** (`console.warn`, then the layers below the team's).
+  A first fix let it fail the request; this PR's review found that a server updated before migration 0027 has run
+  would then fail every signed-in page and drop every notification whose copy goes through the request config, for a
+  display setting. Rejected: failing the request; catching only Postgres's undefined-column error, which leaves a
+  database that cannot be reached to fail the same pages.
+- **L13, corrected.** "Under a fixed org source no one may update the `Org`" (in "A layered display time zone" above,
+  the guide and `setOrgTimeZone`'s comment) is too strong: the ordinary rule admits no one, but a manage-all operator
+  passes it (`manageAll` allows before the per-subject rules, `core/abilities.ts`). The guide, the changeset and the
+  comment now say "the ordinary rule admits no one".
+- **Fixed in place:** L1 (the changesets' gaps: where `tenantId` and `orgId` come from, what the layout wraps, the
+  `tenants` import in the theme scaffold), L7 and L8 (a clause in the guide on what a browser-zone person's inner
+  provider drops, and a line in its Personal data section on the zone kept on the account), L10 (the two exports in
+  order), L14 (the fixture labels `docket.flagged`).
+- **Left, with reasons.** L4, the showcase's demo budget at 2.0% headroom: raised deliberately at the change that
+  needs it, with its own record, not ahead of one. L5, a cleared team zone reads as "changed the team's time zone",
+  as the audit slice's own test pins: saying "cleared" needs new copy in both catalogs for a cosmetic difference.
+  L11, the static demo's single layer: recorded in "A layered display time zone". Issues filed for L3
+  (safeinsights/sssb#464), L6 (safeinsights/sssb#465) and L9 (safeinsights/sssb#466); safeinsights/sssb#450 is closed
+  as done (L12). The review's first issue, tests of the resolver and an e2e, is not filed: M5 lands them.
+- **An empty changeset** (`.changeset/app-asks-release-review.md`): what this PR changes for an adopter is described in
+  the pending time zone entries it corrects, which no release has carried yet, and the `changeset-required` gate counts
+  only an added file.

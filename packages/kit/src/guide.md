@@ -206,6 +206,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   server has no `PUBLIC_ORIGIN`: set it. The scheduled tick makes the copy and runs the erasure, so a deployment with no
   tick answers requests and never carries them out. SSSB's recipe on personal data, in its repository,
   composes the routes, the hook and an outside tool.
+- A person's display time zone, like their locale, is kept on their account with the identity provider: an erasure
+  that keeps the account keeps it, and their copy of their data leaves it out. An IANA zone is a coarse location; say
+  so in your privacy notice if you offer the setting.
 - `expectPersonErased` (`@sssb/kit/testing`) asserts in the app's own tests that no text or json column of the tenant
   still holds a person's id or an address.
   The check's dynamic part erases each seed person and proves only what the seed holds: give the seed rows in a listed
@@ -452,8 +455,33 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   included (`sssb/no-jsx-literals`, `sssb/no-literal-a11y-copy`). The app's namespaces live in `messages/en.json` and
   `messages/es.json`; the framework ships its own catalog, and the two are deep-merged wherever messages load. The
   merged catalogs stay key- and placeholder-identical.
+- The deployment's theme tokens (primary color, radius) are `config/theme.ts`, held in `params.ui.theme` and exported
+  by the identity seam as `themeTokens`. A tenant whose seed record sets its own keeps them. Never fork `getTenantTheme`
+  to change either.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
+- An audit row is shown through `describeAuditEvent` (`@sssb/kit/core/audit`): label each of your audit verbs in your
+  catalog's `auditActions` namespace (`auditActions.<verb>`), as plain text, and name actors from `loadAuditActors`
+  (`@sssb/kit/server-lib/audit-actors`), which authorizes the member list first, or from `auditActorsOf` over a member
+  list your page has authorized for the rows' own org. Never look up an erased person's pseudonym (`erased:<uuid>`).
+- Times are shown in the display time zone, with the zone's short name; storage stays UTC. The zone is the person's
+  own, else their team's, else `params.ui.timeZone` (an IANA name, which `SssbApp` passes as `DISPLAY_TIME_ZONE`, the
+  one `pnpm dev` reads); with none set, every time renders as before. Emails, notification copy and schedule summaries
+  keep UTC. The locale layout renders `DisplayTimeZone` (`@sssb/kit/server-lib/display-time-zone`) inside
+  `NextIntlClientProvider`, around everything that shows a time, and the static demo gives `DisplayTimeZoneProvider`
+  (`@sssb/kit/components/time-zone`) a zone of its own, never by importing `config/params.ts`, which would put every
+  parameter in its bundle. A component of your own formats an instant with `formatInstant` (`@sssb/kit/core/time-zone`)
+  and `useDisplayTimeZone()`, or with next-intl's `useFormatter()` (for a person who chose their browser's zone, an
+  outer provider's `formats`, `now` and `onError` do not reach it). A person sets theirs where `ProfileScreen` is given
+  `initial.timeZone`, saved by sending the screen's values to `auth.updateProfile` as they are (`''`, "none of my own",
+  clears it); an org admin sets the team's through a route of yours that authorizes `update` on the `Org` and calls
+  `setOrgTimeZone` (`@sssb/kit/db/org-time-zone`), as `OrgTimeZoneCard` expects. Under a fixed org source the ordinary
+  rule admits no one to update the `Org`: authorize on a subject of your own.
+- Terms, privacy notice and copyright are yours: their text, any pages or settings for them, and the footer, in your own
+  layout. SSSB's sign-in and invitation screens take them as an optional `legal` node, shown below the card: pass it
+  wherever you render `SignInScreen`, `AcceptInviteScreen` or `AcceptInviteShell`, in every branch of the page, and to
+  `DemoShell` in your static demo. Make it a `'use client'` component, since a page
+  may render one without authorizing, with its copy and accessible names from your catalog. Nothing renders without it.
 
 ## Tests
 

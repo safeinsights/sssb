@@ -118,7 +118,9 @@
         "securitySection": "Security",
         "securityStatusOff": "Sign-in asks for your password only.",
         "securityStatusOn": "Sign-in asks for a code as well as your password.",
-        "securityManage": "Manage security"
+        "securityManage": "Manage security",
+        "timeZoneLabel": "Time zone",
+        "timeZoneUnset": "Your team's time zone"
     },
     "org": {
         "switchLabel": "Switch team",
@@ -140,6 +142,17 @@
         "inviteSent": "Invitation sent to {email}",
         "inviteDuplicate": "That address is already a member or has a pending invitation.",
         "inviteFailed": "Something went wrong sending the invitation. Please try again."
+    },
+    "timeZone": {
+        "browser": "Use my browser's time zone",
+        "noMatch": "No time zone matches.",
+        "orgTitle": "Time zone",
+        "orgHint": "Times are shown in this zone to everyone in the team who has not chosen their own.",
+        "orgLabel": "Team's time zone",
+        "orgUnset": "The site's default",
+        "save": "Save",
+        "saveError": "The time zone could not be saved: try again.",
+        "saved": "Saved."
     },
     "events": {
         "toggleGlyph": "▸",
@@ -626,5 +639,67 @@
         "paused": "The erasure is paused. An operator will decide what happens next.",
         "none": "There is nothing for you to do here.",
         "error": "That did not work, and nothing changed. Try again in a moment."
+    },
+    "auditTrail": {
+        "line": "{who}: {what}",
+        "lineWhich": "{who}: {what} ({which})",
+        "actor": {
+            "someone": "Someone",
+            "erased": "An erased person",
+            "machine": "A service credential ({id})",
+            "system": "The app"
+        },
+        "systemActors": {
+            "scheduler": "The scheduler",
+            "webhooks": "Webhook delivery",
+            "inbound-email": "Inbound email",
+            "erasure-replay": "Erasure replay"
+        },
+        "actions": {
+            "membership": {
+                "invited": "invited someone to the team"
+            },
+            "job": {
+                "submitted": "started a job"
+            },
+            "agreement": {
+                "accepted": "accepted an agreement"
+            },
+            "schedule": {
+                "fired": "ran a scheduled job",
+                "disabled": "turned off a schedule whose timing does not parse"
+            },
+            "webhook-endpoint": {
+                "created": "added a webhook endpoint",
+                "enabled": "turned on a webhook endpoint",
+                "disabled": "turned off a webhook endpoint",
+                "deleted": "deleted a webhook endpoint"
+            },
+            "webhook": {
+                "delivered": "delivered a webhook event",
+                "dead": "gave up delivering a webhook event"
+            },
+            "inbound-email": {
+                "received": "received an email"
+            },
+            "org": {
+                "binding-refused": "refused a sign-in through an organization the team is not linked to",
+                "time-zone-set": "changed the team's time zone"
+            },
+            "personal-data": {
+                "erasure-requested": "asked for a person's data to be erased",
+                "erasure-held": "held an erasure and told the team",
+                "erasure-paused": "paused an erasure",
+                "erasure-resumed": "resumed an erasure",
+                "erased": "erased a person's data",
+                "erasure-cancelled": "cancelled an erasure",
+                "erasure-replayed": "erased a person again after a restore",
+                "export-requested": "asked for a copy of a person's data",
+                "exported": "made a copy of a person's data",
+                "export-downloaded": "downloaded a copy of their data",
+                "export-cancelled": "cancelled a copy of a person's data",
+                "export-expired": "deleted an expired copy of a person's data"
+            }
+        }
     }
 }

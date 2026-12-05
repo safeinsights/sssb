@@ -23,6 +23,12 @@ interface OrganizationsTable {
      * the simulated world's seed); a request holds no grant on it.
      */
     provider_org_id: ColumnType<string | null, string | null | undefined, string | null>
+    /**
+     * The org's display time zone, an IANA name, or null when it has none (migration 0027, safeinsights/sssb#454): the
+     * org layer of `@sssb/kit/core/time-zone`. Display only. A request (an org admin's) writes it through
+     * `setOrgTimeZone` (../db/org-time-zone.ts); a new row starts without one.
+     */
+    time_zone: ColumnType<string | null, never, string | null>
 }
 
 interface JobsTable {

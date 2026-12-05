@@ -11,6 +11,7 @@ import { llmStreamFailure } from './llm-stream-failure'
 import { personalDataCheck } from './personal-data'
 import { checkOptOut, registerChecks } from './register'
 import { seamMap } from './seam-map'
+import { themeTokens } from './theme-tokens'
 import type { CheckContext, CheckImpl } from './types'
 import { registerTestTmpDirCleanup } from '../tmp-dir'
 
@@ -36,6 +37,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, CheckImpl>> = {
     'authz-mutations': authzMutations,
     'real-auth-provider': realAuthProvider,
     'second-factor-page': secondFactorPage,
+    'theme-tokens': themeTokens,
     'i18n-partition': i18nPartition,
     'i18n-parity': i18nParity,
     'rls-pglite': rlsPglite,

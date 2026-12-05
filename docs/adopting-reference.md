@@ -476,9 +476,9 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 170 subpaths your app may
+lists the 177 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 138 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 142 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -559,7 +559,7 @@ a lint fence enforces the direction. Each module there is the app-side half of o
 | `inbound-email.ts`                            | your `<org>+<slug>@domain` email handlers                                                                           | `{}`                                                |
 | `assistant.ts`                                | your LLM tools + system prompt                                                                                      | omit the module and its route                       |
 | `messages.ts`                                 | your i18n namespaces + catalog loader (partitioned)                                                                 | (every app registers some)                          |
-| `identity.ts`                                 | `APP_SLUG`, re-exported from the app's app config                                                                   | (every app registers it)                            |
+| `identity.ts`                                 | `APP_SLUG`, re-exported from the app's app config; optionally `themeTokens` ("The deployment's theme")              | (every app registers it)                            |
 | `seed.ts`                                     | your seed data re-export                                                                                            | (every app registers it)                            |
 
 An app with no extra subject fields writes `export type AppSubjectFields = Record<never, never>` in `abilities.ts`, as
@@ -616,6 +616,31 @@ against the starter's registrations — a framework module that assumed the show
 vocabulary fails there and nowhere else. `apps/starter/src/sssb.conformance.test.ts` then runs SSSB's
 conformance suite a second time, under the starter's aliases, and every release is gated on both apps and on a
 workspace generated from the packed packages. Each check was watched failing before being trusted.
+
+### Showing the audit trail
+
+An activity page reads its org's rows of `audit_events` itself, inside `db.withTenant()` after authorizing the read,
+and makes each one line, who did what to which, with `describeAuditEvent(t, row, actors)` from `@sssb/kit/core/audit`.
+`t` is `getTranslations()` or `useTranslations()` with no namespace, over the merged catalog: the helpers throw when
+`auditTrail.line` is not in it (a namespaced translator, or a client provider handed only some namespaces). SSSB's own
+verbs are labelled in its catalog; label yours in your catalog's `auditActions` namespace
+(`"auditActions": { "item": { "archived": "archived an item" } }`, and `auditActions` in `APP_NAMESPACES`). A label is
+plain text: one with a brace (an ICU argument) or a tag, and a verb with no label, read as the verb itself, so nothing
+a row holds is formatted as a message. SSSB's verbs carry their own "which" in the detail: `schedule.fired` the
+`jobKind` and the spawned `jobId`, `schedule.disabled` the `jobKind`, `webhook.delivered` and `webhook.dead` the
+`eventKind` and `endpointId` (and `attempts`, but for a death at an endpoint turned off), `membership.invited` the
+`role`; your own `job.submitted` and `agreement.accepted` rows say which when you record `{ jobKind }` and
+`{ version }`, as SSSB's demonstration app does. Rows written before a verb carried its detail read without it.
+
+The names come from `loadAuditActors({ db, auth }, user)` (`@sssb/kit/server-lib/audit-actors`): the members of the
+session's own org, after it authorizes reading that team's member list (`Membership`), so it throws `ForbiddenError`
+to anyone the team's own page would not show them to, the role `none` included. A page such a person may open checks
+`canInActiveOrg(user, 'read', 'Membership')` first and passes `null` for `actors`, which names nobody. A person is
+named only on that org's rows; one who has left is "Someone". An erased person's actor is the pseudonym the erasure
+wrote, `erased:<uuid>`: `resolveAuditActor` returns it unchanged and nothing looks it up, and the line says "An erased
+person" without it, since one string ties all their rows together for whoever reads the trail. SSSB's own writers
+(`system:scheduler`) and machine credentials are labelled, never looked up. To name actors from a member list you
+already hold and may show, build the names with `auditActorsOf(orgId, members)`: it trusts you on both.
 
 ## Where your data lives, and what SSSB guarantees for it
 
@@ -1153,6 +1178,59 @@ factor passed recently: SSSB's personal-data helpers ask for one, and the guide 
 where the setting covers the person (`auth.secondFactorCoversPerson`). The guide's Authorization section has what a pending session reaches and what the setting
 does not cover, and cutover row `auth-second-factor` what to verify against a real instance. Clerk's own instance-wide
 multi-factor requirement complements `all`; it cannot scope, and on a shared instance it would bind every product.
+
+### The deployment's theme: `params.ui.theme`
+
+A deployment sets its look in `apps/<app>/config/theme.ts`, which `apps/<app>/config/params.ts` holds as
+`params.ui.theme`: `primaryColor`, one of Mantine's own color names, and `radius`, `xs`, `sm`, `md`, `lg` or `xl`.
+These are the tokens `getTenantTheme` reads from a tenant; the shade stays SSSB's. The app renders them through the
+identity seam's `themeTokens`, an export of that same object (`apps/<app>/src/app-config/identity.ts`), in `pnpm
+dev` as in a deployment; `SssbApp` fails synth on a token or choice the app would throw on. They are built into the
+app: a change needs a new build. The conformance suite's `theme-tokens` check fails an app where the parameter and
+the export differ. The generated app's static demo is themed as no tenant, as a signed-out page is, so it shows the
+deployment's tokens.
+
+Each token is taken from the first that has it:
+
+1. the tenant's own seed record (`themePrimaryColor`, `themeRadius` in the seed's `tenants`), both optional;
+2. the deployment's;
+3. for a signed-out page, or a tenant with no seed record, the first seeded tenant's;
+4. SSSB's default (`indigo`, `md`).
+
+So it holds under every org source, for any tenant with no value of its own. A tenant whose seed record sets a token
+keeps it whatever the deployment says. The color is not checked for contrast: SSSB puts white text on its shade 8,
+which is below WCAG AA's 4.5:1 for `cyan`, `teal`, `green`, `lime`, `yellow` and `orange` (safeinsights/sssb#458).
+
+### The display time zone: `params.ui.timeZone`
+
+SSSB shows a time in a display time zone, followed by the zone's short name ("Dec 5, 2026, 12:30 PM CST"). Storage
+stays UTC: this is display only. The zone is the first of these that is set:
+
+1. the person's own: an IANA name, or "use my browser's zone", which the browser resolves once the page is live. It is
+   kept where their locale is, on their account with the identity provider (its public metadata; the simulated
+   world's profile overrides), and set with `auth.updateProfile({ timeZone })`;
+2. their active team's: `organizations.time_zone` (framework migration 0027), which the team's admins set through
+   `setOrgTimeZone` (`@sssb/kit/db/org-time-zone`), audited as `org.time-zone-set`;
+3. the deployment's: `params.ui.timeZone` in `apps/<app>/config/params.ts`, an IANA name such as `America/Chicago`.
+
+With none set, every time renders exactly as it did before the zone existed: no short name, the personal-data screens'
+days in UTC, and everything else in the runtime's own zone. Emails, notification copy and schedule summaries keep
+their UTC days and times whatever is set (safeinsights/sssb#460).
+
+The deployment's layer is read from the server's environment alone, `DISPLAY_TIME_ZONE`, which `SssbApp` sets from
+`params.ui.timeZone` and refuses at synth when it is no zone. **`pnpm dev` ignores `params.ui.timeZone`**: set
+`DISPLAY_TIME_ZONE` in your dev environment to see a zone there, and in a deployment not built by `SssbApp`. A
+`DISPLAY_TIME_ZONE` that is no zone makes every page fail. The static demo, which has no server, takes one from
+`?time-zone=America/Chicago` in its URL and never from `apps/<app>/config/params.ts`, whose every value would otherwise
+be in its bundle.
+
+The generated app wires the deployment's layer only: its locale layout renders `DisplayTimeZone`
+(`@sssb/kit/server-lib/display-time-zone`) inside `NextIntlClientProvider`, and SSSB's request config gives next-intl
+the same zone, so `useFormatter()` in your own components agrees with SSSB's screens. It has neither a profile field
+nor a team setting: give `ProfileScreen` `initial.timeZone` and send its values to `auth.updateProfile` as they are
+(`''` clears the person's zone), and add a route that authorizes `update` on the `Org` and calls `setOrgTimeZone`,
+with `OrgTimeZoneCard` (`@sssb/kit/components/time-zone`) for the team's admins. SSSB's demonstration app has both
+(`apps/showcase/src/app/api/profile/route.ts`, `apps/showcase/src/app/api/org/time-zone/route.ts`).
 
 ### The security page: a person's own second factor
 

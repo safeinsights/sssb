@@ -30,7 +30,9 @@ import {
     FIXED_ORG_ROLES,
     ROLES,
 } from './auth-tenancy.js'
+import { isIanaTimeZone, uiEnvironment } from './display-time-zone.js'
 import { PORT_SWITCHES } from './optional-ports.js'
+import { THEME_PRIMARY_COLOR_CHOICES, THEME_RADIUS_CHOICES } from './theme-tokens.js'
 import { HSTS_MAX_AGE_SECONDS, MANAGED_SECURITY_HEADERS_POLICY_ID, toolsVersionProblem } from './sssb-app.js'
 
 /** @typedef {import('@sssb/tools/assembly-checks').Resources} Resources */
@@ -53,6 +55,7 @@ const APPS = readdirSync(path.join(REPO, 'apps')).filter((app) =>
  *   configure?: (app: SssbApp) => void,
  *   ports?: import('./index.d.ts').OptionalPorts,
  *   auth?: import('./index.d.ts').AuthTenancyParams,
+ *   ui?: { timeZone?: string },
  *   scheduledTick?: (stack: cdk.Stack) => import('./index.d.ts').ScheduledTickProps,
  * }} options
  */
@@ -66,6 +69,7 @@ function synthesize({
     configure,
     ports,
     auth,
+    ui,
     scheduledTick,
 }) {
     const outdir = makeTestTmpDir('sssb-cdk-')
@@ -75,7 +79,7 @@ function synthesize({
     const construct = new SssbApp(stack, 'Default', {
         appDir,
         slug,
-        params: { database: { transport }, ...(ports && { ports }), ...(auth && { auth }) },
+        params: { database: { transport }, ...(ports && { ports }), ...(auth && { auth }), ...(ui && { ui }) },
         environment: production ? 'Production' : 'Staging',
         production,
         ...(scheduledTick && { scheduledTick: scheduledTick(stack) }),
@@ -423,6 +427,61 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
         const plain = synthesize({ appDir, slug: APP_SLUG, transport: 'pg', bundle: false })
         expect(Object.keys(lambdaFunction(plain.all, 'Server').env).filter((name) => name.startsWith('AUTH_'))).toEqual(
             [],
+        )
+    })
+
+    it("checks the theme tokens with the framework's own choices", async () => {
+        const kit = await import(pathToFileURL(path.join(kitDirOf(appDir), 'src/core/theme-tokens.ts')).href)
+        expect(kit.THEME_PRIMARY_COLOR_CHOICES).toEqual(THEME_PRIMARY_COLOR_CHOICES)
+        expect(kit.THEME_RADIUS_CHOICES).toEqual(THEME_RADIUS_CHOICES)
+    })
+
+    it('sets the display time zone its params declare, judged as the framework judges one', async () => {
+        const { APP_SLUG } = await import(pathToFileURL(path.join(appDir, 'config/app.ts')).href)
+        const { params } = await import(pathToFileURL(path.join(appDir, 'config/params.ts')).href)
+        const kitZone = await import(pathToFileURL(path.join(kitDirOf(appDir), 'src/core/time-zone.ts')).href)
+        const kitDeployment = await import(
+            pathToFileURL(path.join(kitDirOf(appDir), 'src/adapters/display-time-zone.ts')).href
+        )
+        // The same verdict on names and near-names, the bound's edge included.
+        for (const value of [
+            'UTC',
+            'America/Chicago',
+            'america/chicago',
+            'US/Central',
+            'Etc/GMT+5',
+            'Europe/Pariss',
+            '+05:00',
+            'GMT-6',
+            '',
+            ' UTC',
+            'America/',
+            `Area/${'x'.repeat(64)}`,
+            42,
+            null,
+        ]) {
+            expect(isIanaTimeZone(value), JSON.stringify(value)).toBe(kitZone.isIanaTimeZone(value))
+        }
+        // The apps leave it unset: nothing reaches the server, and every time renders as before.
+        expect(params.ui).toEqual({ theme: {}, timeZone: undefined })
+        const plain = synthesize({ appDir, slug: APP_SLUG, transport: 'pg', bundle: false, ui: params.ui })
+        expect(lambdaFunction(plain.all, 'Server').env).not.toHaveProperty(['DISPLAY_TIME_ZONE'])
+        // Set, it reaches the server, where the framework reads it as given.
+        const { all } = synthesize({
+            appDir,
+            slug: APP_SLUG,
+            transport: 'pg',
+            bundle: false,
+            ui: { timeZone: 'America/Chicago' },
+        })
+        const env = lambdaFunction(all, 'Server').env
+        expect(env['DISPLAY_TIME_ZONE']).toBe('America/Chicago')
+        expect(kitDeployment.deploymentTimeZone(env)).toBe('America/Chicago')
+        // A name that is not one, or a key the construct does not know, fails the synth.
+        expect(() => uiEnvironment({ timeZone: 'Mars/Olympus' })).toThrow(/params\.ui\.timeZone must be an IANA/)
+        expect(() => uiEnvironment({ timezone: 'UTC' })).toThrow(/params\.ui has no timezone/)
+        expect(() => kitDeployment.deploymentTimeZone({ DISPLAY_TIME_ZONE: 'Mars/Olympus' })).toThrow(
+            /DISPLAY_TIME_ZONE/,
         )
     })
 
@@ -832,6 +891,20 @@ describe('the synth assertions fail', () => {
         )
         expect(withPorts('none')).toThrow(/params\.ports must be an object/)
         expect(withPorts({ llm: 'none', jobs: 'in-process' })).not.toThrow()
+    })
+
+    it('when the params name a theme the app would throw on', () => {
+        /** @param {unknown} ui */
+        const withUi = (ui) => construct({ params: { database: { transport: 'pg' }, ui: /** @type {any} */ (ui) } })
+        expect(withUi('teal')).toThrow(/params\.ui must be an object/)
+        expect(withUi({ theme: 'teal' })).toThrow(/params\.ui\.theme must be an object/)
+        expect(withUi({ theme: { colour: 'teal' } })).toThrow(/params\.ui\.theme has no colour/)
+        expect(withUi({ theme: { primaryColor: '#123456' } })).toThrow(
+            /params\.ui\.theme\.primaryColor must be dark, .* \(got "#123456"\)/,
+        )
+        expect(withUi({ theme: { radius: 'round' } })).toThrow(/params\.ui\.theme\.radius must be xs, /)
+        expect(withUi({ theme: {} })).not.toThrow()
+        expect(withUi({ theme: { primaryColor: 'cyan', radius: 'lg' } })).not.toThrow()
     })
 
     it('when the params name an auth tenancy the framework would refuse at boot', () => {

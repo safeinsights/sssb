@@ -3,6 +3,7 @@
 import { Badge, Box, Group, Stack, Text } from '@mantine/core'
 import { useLocale, useTranslations } from 'next-intl'
 import { formatWhen } from './format-when'
+import { useDisplayTimeZone } from '../time-zone'
 
 /** One caught SMS as the tab sees it — local row type, decoupled from the fake adapter's CaughtSms
  *  (the hooks-app HookDeliveryRow precedent), so the twin can produce it with no server types. */
@@ -23,6 +24,7 @@ export interface SmsMessageRow {
 export function MessagesApp({ messages }: { messages: SmsMessageRow[] }) {
     const t = useTranslations('messages')
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
 
     return (
         <Stack gap="sm" data-testid="simulator-messages">
@@ -49,7 +51,7 @@ export function MessagesApp({ messages }: { messages: SmsMessageRow[] }) {
                                     </Text>
                                 </Group>
                                 <Text size="xs" c="gray.6" style={{ whiteSpace: 'nowrap' }}>
-                                    {formatWhen(message.at, locale)}
+                                    {formatWhen(message.at, locale, timeZone)}
                                 </Text>
                             </Group>
                             <Text size="xs" c="gray.4" mt={2} data-testid="message-body">

@@ -59,6 +59,8 @@ export async function POST(request: Request): Promise<Response> {
             action: 'agreement.accepted',
             subjectType: 'AgreementAcceptance',
             subjectId: acceptance.id,
+            // Which version was accepted (safeinsights/sssb#455): the agreement moves on, the trail must not.
+            detail: { version: agreement.version },
         })
 
         return Response.json({ ok: true, version: agreement.version })
