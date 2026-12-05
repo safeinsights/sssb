@@ -19,6 +19,7 @@ export const FRAMEWORK_NAMESPACES = [
     'auth',
     'profile',
     'org',
+    'timeZone',
     'events',
     'errors',
     'banner',

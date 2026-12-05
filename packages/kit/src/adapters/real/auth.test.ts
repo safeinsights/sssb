@@ -137,7 +137,7 @@ vi.mock('@clerk/nextjs/server', () => {
                         if (h.user && update.publicMetadata) {
                             // Clerk merges public metadata, and a null removes the key.
                             const merged: Record<string, unknown> = {
-                                ...h.user.publicMetadata,
+                                ...(h.user['publicMetadata'] as Record<string, unknown> | undefined),
                                 ...update.publicMetadata,
                             }
                             for (const [key, value] of Object.entries(update.publicMetadata))
@@ -484,13 +484,13 @@ describe('the Clerk adapter, updating a profile', () => {
             timeZone: 'America/Chicago',
             locale: 'es',
         })
-        expect(h.user.publicMetadata).toEqual({ locale: 'es', timeZone: 'America/Chicago' })
+        expect(h.user?.['publicMetadata']).toEqual({ locale: 'es', timeZone: 'America/Chicago' })
         expect(await clerkIdentitySource.current()).toMatchObject({ timeZone: 'America/Chicago' })
         expect(await realAuth.updateProfile({ timeZone: 'browser' })).toMatchObject({ timeZone: 'browser' })
         // Absent leaves it as it is; null clears it.
         expect(await realAuth.updateProfile({ name: 'Pat Q' })).toMatchObject({ timeZone: 'browser' })
         expect(await realAuth.updateProfile({ timeZone: null })).not.toHaveProperty('timeZone')
-        expect(h.user.publicMetadata).toEqual({ locale: 'es' })
+        expect(h.user?.['publicMetadata']).toEqual({ locale: 'es' })
     })
 
     it('refuses a time zone that is no zone before writing anything, and reads a stored one that is no zone as none', async () => {

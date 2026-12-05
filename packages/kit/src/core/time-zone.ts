@@ -23,14 +23,14 @@ export const BROWSER_TIME_ZONE = 'browser'
  * The longest name accepted. The longest IANA name today is 32 characters (`America/Argentina/ComodRivadavia`); the
  * bound keeps what a request may store small. Migration 0027's CHECK holds the column to the same bound.
  */
-export const TIME_ZONE_MAX_LENGTH = 64
+const TIME_ZONE_MAX_LENGTH = 64
 
 /**
  * The shape of an IANA name: `Area/Location[/Sublocation]`, or a single word (`UTC`). It refuses an offset (`+05:00`,
  * which recent engines accept as a zone), so a stored value is always a name. Migration 0027's CHECK is the same
  * pattern, as `@sssb/cdk`'s check of `params.ui.timeZone` is.
  */
-export const TIME_ZONE_PATTERN = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/
+const TIME_ZONE_PATTERN = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/
 
 /**
  * Whether `value` is an IANA time zone name the runtime knows: the shape above, within the bound, and one

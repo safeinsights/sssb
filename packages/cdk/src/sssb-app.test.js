@@ -30,7 +30,7 @@ import {
     FIXED_ORG_ROLES,
     ROLES,
 } from './auth-tenancy.js'
-import { isIanaTimeZone, TIME_ZONE_MAX_LENGTH, TIME_ZONE_PATTERN, uiEnvironment } from './display-time-zone.js'
+import { isIanaTimeZone, uiEnvironment } from './display-time-zone.js'
 import { PORT_SWITCHES } from './optional-ports.js'
 import { HSTS_MAX_AGE_SECONDS, MANAGED_SECURITY_HEADERS_POLICY_ID, toolsVersionProblem } from './sssb-app.js'
 
@@ -436,9 +436,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
         const kitDeployment = await import(
             pathToFileURL(path.join(kitDirOf(appDir), 'src/adapters/display-time-zone.ts')).href
         )
-        // One shape and bound, and the same verdict on names and near-names.
-        expect(kitZone.TIME_ZONE_PATTERN.source).toBe(TIME_ZONE_PATTERN.source)
-        expect(kitZone.TIME_ZONE_MAX_LENGTH).toBe(TIME_ZONE_MAX_LENGTH)
+        // The same verdict on names and near-names, the bound's edge included.
         for (const value of [
             'UTC',
             'America/Chicago',

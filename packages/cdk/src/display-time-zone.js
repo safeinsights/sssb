@@ -5,10 +5,10 @@
  * `Area/Location` path, or one word such as `UTC`, and never an offset such as `+05:00`. This package's test checks
  * the two agree, through the framework each app resolves.
  */
-export const TIME_ZONE_PATTERN = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/
+const TIME_ZONE_PATTERN = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/
 
 /** The longest name accepted, as @sssb/kit's `TIME_ZONE_MAX_LENGTH`. */
-export const TIME_ZONE_MAX_LENGTH = 64
+const TIME_ZONE_MAX_LENGTH = 64
 
 /**
  * Whether `value` is an IANA time zone name this Node knows: the shape and bound above, and one `Intl.DateTimeFormat`
