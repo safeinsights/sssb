@@ -113,8 +113,9 @@ export interface ProfileUpdate {
     name?: string
     locale?: Locale
     /**
-     * The person's display time zone: an IANA name or `browser` sets it, null clears it, absent leaves it as it is. An
-     * adapter refuses (`ForbiddenError`) anything else, as it refuses an unknown locale.
+     * The person's display time zone: an IANA name or `browser` sets it, null or `''` (`ProfileScreen`'s "none of my
+     * own") clears it, absent leaves it as it is. An adapter refuses (`ForbiddenError`) anything else, as it refuses an
+     * unknown locale.
      */
     timeZone?: string | null
 }

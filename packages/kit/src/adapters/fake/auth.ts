@@ -364,9 +364,12 @@ export const fakeAuth: AuthPort = {
         if (update.name !== undefined && !isProfileName(update.name)) throw new ForbiddenError('invalid name')
         if (update.locale !== undefined && !LOCALES.includes(update.locale)) throw new ForbiddenError('unknown locale')
         const timeZone =
-            update.timeZone === undefined || update.timeZone === null
-                ? update.timeZone
-                : canonicalPersonTimeZone(update.timeZone)
+            update.timeZone === undefined
+                ? undefined
+                : // '' is `ProfileScreen`'s "none of my own" (`TIME_ZONE_UNSET`): it clears, as null does.
+                  update.timeZone === null || update.timeZone === ''
+                  ? null
+                  : canonicalPersonTimeZone(update.timeZone)
         if (update.timeZone !== undefined && timeZone === undefined) throw new ForbiddenError('unknown time zone')
         const overrides = readOverrides()
         const { timeZone: previousTimeZone, ...rest } = overrides[session.person.id] ?? {}
