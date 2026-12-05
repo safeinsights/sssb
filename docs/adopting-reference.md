@@ -1141,14 +1141,16 @@ the home org whatever it names).
 - **`'off'`** (the default): no session needs one.
 - **`'all'`**: every signed-in session does.
 - **`{ some: { orgs?, roles?, people? } }`**: a person is covered, in every team of theirs, once any scope matches any
-  of their teams: `orgs` (team slugs; a mistyped one covers nobody), `roles` (their role in a team) or `people: true`
+  of their teams: `orgs` (team slugs; a mistyped one covers nobody, and under a multi tenancy one covers the team of
+  that name in every tenant), `roles` (their role in a team, never the restricted flag alone) or `people: true`
   (the app's `secondFactorRequiredFor`, on its abilities seam). Standing in the operator org always covers. Under a
   fixed org source only `people` means anything.
 
 Turning it on needs the Clerk instance's authenticator-app and backup-code strategies, and, in an app generated before
 this setting, the security page out of `(protected)`, the sign-in redirect, the `respond.ts` mapping and the screens'
 step-up wiring (the release notes' scaffold changes). A step-up is what sensitive actions ask for on top of it, a second
-factor passed recently: SSSB's personal-data helpers ask for one, and the guide says when an app's own routes should. The guide's Authorization section has what a pending session reaches and what the setting
+factor passed recently: SSSB's personal-data helpers ask for one, and the guide says when an app's own routes should, and how to ask only
+where the setting covers the person (`auth.secondFactorCoversPerson`). The guide's Authorization section has what a pending session reaches and what the setting
 does not cover, and cutover row `auth-second-factor` what to verify against a real instance. Clerk's own instance-wide
 multi-factor requirement complements `all`; it cannot scope, and on a shared instance it would bind every product.
 
@@ -1173,8 +1175,9 @@ to the app itself (`homeHref`).
 - **Requiring one** is the deployment's choice, `params.auth.secondFactor` (below), enforced in the auth port from the
   session itself; `hasSecondFactor(user)` (`@sssb/kit/core/second-factor`) says only that a person has one set up, never
   that their session used it. The page is where a person whose session lacks one goes: it reads
-  `auth.pendingSecondFactor()`, gives the screen its `pending` mode (set one up, then "Sign in again to finish", or
-  Continue where the session already counts), and returns them to `returnTo`. The sign-in page redirects there when
+  `auth.pendingSecondFactor()`, gives the screen its `pending` mode (set one up, then give a code from the app to
+  continue in the same session, with "Sign in again to finish" as the fallback; a person whose one factor is a phone
+  signs in again), and returns them to `returnTo` once the server counts the session. The sign-in page redirects there when
   `auth.refusal()` says `second-factor-required`, and `apps/<app>/src/app/api/respond.ts` answers `SecondFactorRequiredError` with
   401 `{ error: 'second-factor-required' }`.
 
