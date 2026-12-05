@@ -11641,3 +11641,24 @@ these are its medium and low findings, fixed or left with a reason.
   (nothing acts on the 401) and safeinsights/sssb#450 (the internal-module count has no rule). Not filed, as fixed
   here: the pending screen's code, the e2e's retry, the port's range, the demo budget, the stories and the README's
   snapshot rule.
+
+## The app's legal links on SSSB's sign-in and accept-invite screens (2026-12-05, `feat/legal-links-slot`)
+
+safeinsights/sssb#457 first proposed deployment parameters and a footer component. The maintainer narrowed it: the app
+owns the content, any legal pages, any settings UI and its footer; SSSB opens only its own screens, where an app cannot
+otherwise add a link.
+
+- **A `legal?: ReactNode` prop** on `SignInScreen`, `AcceptInviteShell`, `AcceptInviteScreen` and `DemoShell`.
+  Rejected: a typed list of label and URL pairs, which cannot hold a copyright line and would choose the app's anchor or
+  router link for it. Rejected: an `@sssb/app-config/*` seam export the screens read, which would save the app passing
+  it in each branch of its page but makes every app register a module for an optional line.
+- **Rendered as passed, in one unstyled `div` below the card; no landmark, heading, label or catalog key of SSSB's.**
+  The accessible names are the app's. Rejected: a `nav` named from the framework catalog, which is wrong where the app
+  passes only a copyright line.
+- **Accept-invite included**, both states: it is the other framework screen a person with no account reaches, and it is
+  where joining records acceptance of the current agreements. **The security page left out**: its reader has already
+  passed sign-in.
+- **The apps pass nothing.** The starter says how in a comment on its sign-in page, a Ladle story shows the slot filled.
+- **The guide asks for a `'use client'` component.** The page scan refuses a server component of the app's own on the
+  sign-in page, which authorizes nothing: seen in the starter, where the conformance suite passed with the client
+  component in all four branches and failed `sssb:authz-mutations` with the directive removed.
