@@ -67,8 +67,8 @@ the interesting reports are about that shape being wrong:
     `tenants` and `service_keys` are `SELECT`-only. `organizations` also grants `INSERT` (of a team's
     tenant, slug and name), `UPDATE` (of its name, and of its display time zone since 0027) and `DELETE`,
     and nothing on its provider id (so a request never binds or rebinds a team to a provider
-    organization: the owner does), so a request can create, rename and delete teams, and set a team's
-    zone (`packages/kit/src/db/migrations/0018_organizations_write.ts`), and those writes are
+    organization: the owner does), so a request can create, rename and delete teams
+    (`packages/kit/src/db/migrations/0018_organizations_write.ts`) and set a team's zone (0027), and those writes are
     NOT exempt: row-level security confines each to the request's own tenant (a write with no tenant
     context lands nowhere), a new team may not take a slug another tenant's team holds (a team's slug
     is its inbound mail address, resolved across tenants; the gaps that remain are

@@ -1221,8 +1221,8 @@ The deployment's layer is read from the server's environment alone, `DISPLAY_TIM
 `params.ui.timeZone` and refuses at synth when it is no zone. **`pnpm dev` ignores `params.ui.timeZone`**: set
 `DISPLAY_TIME_ZONE` in your dev environment to see a zone there, and in a deployment not built by `SssbApp`. A
 `DISPLAY_TIME_ZONE` that is no zone makes every page fail. The static demo, which has no server, takes one from
-`?time-zone=America/Chicago` in its URL and never from `apps/<app>/config/params.ts`, whose every value would otherwise be in its
-bundle.
+`?time-zone=America/Chicago` in its URL and never from `apps/<app>/config/params.ts`, whose every value would otherwise
+be in its bundle.
 
 The generated app wires the deployment's layer only: its locale layout renders `DisplayTimeZone`
 (`@sssb/kit/server-lib/display-time-zone`) inside `NextIntlClientProvider`, and SSSB's request config gives next-intl
