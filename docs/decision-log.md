@@ -11709,3 +11709,25 @@ the alternative it rejected.
   as every value a line repeats is.
 - **No screen.** The helpers are the deliverable; neither app nor the Simulator renders labelled rows yet. Rejected:
   relabelling the Simulator's audit list, a view across every tenant, where the per-org name rules do not fit.
+
+## The app's legal links on SSSB's sign-in and accept-invite screens (2026-12-05, `feat/legal-links-slot`)
+
+safeinsights/sssb#457 first proposed deployment parameters and a footer component. The maintainer narrowed it: the app
+owns the content, any legal pages, any settings UI and its footer; SSSB opens only its own screens, where an app cannot
+otherwise add a link.
+
+- **A `legal?: ReactNode` prop** on `SignInScreen`, `AcceptInviteShell`, `AcceptInviteScreen` and `DemoShell`.
+  Rejected: a typed list of label and URL pairs, which cannot hold a copyright line and would choose the app's anchor or
+  router link for it. Rejected: an `@sssb/app-config/*` seam export the screens read, which would save the app passing
+  it in each branch of its page but makes every app register a module for an optional line.
+- **Rendered as passed below the card: no wrapper, style, landmark, heading, label or catalog key of SSSB's.** The
+  accessible names are the app's. Rejected: a `nav` named from the framework catalog, which is wrong where the app passes
+  only a copyright line. Rejected: a wrapping `div`, which leaves a gap under the card when the app's component renders
+  nothing; so several elements passed side by side are spaced as items of the screen's column.
+- **Accept-invite included**, both states: an invitee reaches it before they have an account, and its form says that
+  joining accepts the current agreements. **The security page left out**: its reader has already given their password or
+  other first factor.
+- **The apps pass nothing.** The starter says how in a comment on its sign-in page, a Ladle story shows the slot filled.
+- **The guide asks for a `'use client'` component.** The page scan refuses a server component of the app's own on the
+  sign-in page, which authorizes nothing: seen in the starter, where the conformance suite passed with the client
+  component in all four branches and failed `sssb:authz-mutations` with the directive removed.

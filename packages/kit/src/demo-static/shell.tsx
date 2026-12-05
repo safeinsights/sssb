@@ -82,6 +82,8 @@ export interface DemoShellProps {
     /** The product's display name for the header. REQUIRED, and passed straight to AppHeader — see the
      *  note there on why the framework catalog no longer carries a default for it. */
     appName: ReactNode
+    /** The app's legal links or text for the sign-in and accept-invite screens, as its server pages pass them. */
+    legal?: ReactNode
 }
 
 /** The twin of the age the showcase's endpoint and invitation routes ask for. */
@@ -96,6 +98,7 @@ export function DemoShell({
     dashboard,
     extraTabs,
     appName,
+    legal,
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
@@ -180,6 +183,7 @@ export function DemoShell({
 
     const signInScreen = (
         <SignInScreen
+            legal={legal}
             body={
                 <PeoplePicker
                     people={world.allPeople.map((p) => ({
@@ -221,6 +225,7 @@ export function DemoShell({
                         world.acceptInvite(state.inviteId, acceptedName)
                     }}
                     onSignIn={() => go('')}
+                    legal={legal}
                 />
             )
         }

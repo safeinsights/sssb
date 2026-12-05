@@ -458,6 +458,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   catalog's `auditActions` namespace (`auditActions.<verb>`), as plain text, and name actors from `loadAuditActors`
   (`@sssb/kit/server-lib/audit-actors`), which authorizes the member list first, or from `auditActorsOf` over a member
   list your page has authorized for the rows' own org. Never look up an erased person's pseudonym (`erased:<uuid>`).
+- Terms, privacy notice and copyright are yours: their text, any pages or settings for them, and the footer, in your own
+  layout. SSSB's sign-in and invitation screens take them as an optional `legal` node, shown below the card: pass it
+  wherever you render `SignInScreen`, `AcceptInviteScreen` or `AcceptInviteShell`, in every branch of the page, and to
+  `DemoShell` in your static demo. Make it a `'use client'` component, since a page
+  may render one without authorizing, with its copy and accessible names from your catalog. Nothing renders without it.
 
 ## Tests
 
