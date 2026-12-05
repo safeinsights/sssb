@@ -38,7 +38,9 @@ branch; and a file a PR carries only because it merged `main` in. The rule and i
   `cdk deploy`) and `packages/kit/release-snapshots/required-env.json` (the variables a real deployment must set) are
   held to the code by `packages/cdk/src/stateful-logical-ids.test.js` and `packages/kit/src/adapters/real/index.test.ts`.
   A PR that changes a file under `packages/*/release-snapshots/` must add a changeset filing `minor` for an `@sssb/*`
-  package (ADR-0014 part 10's "breaking"; Kind `operator`, Action `required`); an empty or `patch` one fails. Dependabot
+  package (ADR-0014 part 10's "breaking"; Kind `operator`); an empty or `patch` one fails. Its Action is `required` when
+  an adopter who does nothing breaks (a new required variable, a replaced resource), and `optional` when the change
+  asks nothing of them (a new switch none of whose choices needs a new variable). Dependabot
   is not exempt; the release merge, a PR opened before the gate's cutover, a file merged in from `main` and a
   snapshot's first commit are. The snapshots are
   plain JSON, which `vitest -u` never rewrites: copy the new content from the failing test's message.

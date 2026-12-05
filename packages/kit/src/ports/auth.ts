@@ -28,8 +28,9 @@ export interface AuthUser {
      * That THIS session passed a second factor, and how many minutes ago: from the identity provider's session (Clerk's
      * `fva`), never from what the person has set up (`secondFactor`). Optional and fail-closed: absent means the
      * session has not passed one, or the provider does not say. Read it with `passedSecondFactor(user, maxAgeMinutes?)`
-     * (`@sssb/kit/core/second-factor`). Where the deployment requires a second factor (`AUTH_SECOND_FACTOR`), a session
-     * without one never reaches the app as an `AuthUser` at all (`pendingSecondFactor`).
+     * (`@sssb/kit/core/second-factor`). Where the deployment requires a second factor of the person
+     * (`AUTH_SECOND_FACTOR` covers them), a session of theirs without one never reaches the app as an `AuthUser` at
+     * all (`pendingSecondFactor`); a person it does not cover reaches it either way.
      */
     sessionSecondFactor?: SessionSecondFactor
     /** Role in the ACTIVE org (the Clerk org-membership role analog). */
