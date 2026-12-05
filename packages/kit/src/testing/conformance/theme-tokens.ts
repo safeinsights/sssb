@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import * as appIdentity from '@sssb/app-config/identity'
 import { expect } from 'vitest'
 import { parseThemeTokens } from '../../core/theme-tokens'
+import { seamThemeTokens } from '../../seam-theme-tokens'
 import type { CheckImpl } from './types'
 
 /**
@@ -15,7 +15,7 @@ export const themeTokens: CheckImpl = {
         "params.ui.theme and the identity seam's themeTokens agree": async ({ appDir }) => {
             const file = path.join(appDir, 'config/params.ts')
             const loaded = existsSync(file) ? ((await import(/* @vite-ignore */ file)) as ParamsModule) : {}
-            expectThemesAgree((appIdentity as Record<string, unknown>)['themeTokens'], loaded.params?.ui?.theme)
+            expectThemesAgree(seamThemeTokens(), loaded.params?.ui?.theme)
         },
     },
 }

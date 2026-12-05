@@ -1,7 +1,7 @@
 import { createTheme, type MantineThemeOverride } from '@mantine/core'
-import * as appIdentity from '@sssb/app-config/identity'
 import { findTenant, tenants } from '@sssb/app-config/seed'
 import { parseThemeTokens } from './core/theme-tokens'
+import { seamThemeTokens } from './seam-theme-tokens'
 
 /**
  * Per-tenant theming seam (ADR-0005). A tenant's theme comes from its seed record; each seeded tenant has a distinct
@@ -20,8 +20,7 @@ export const DEFAULT_TENANT_SLUG = tenants[0]?.slug ?? ''
  * `params.ui.theme`); for a tenant with no seed record, or none, the first seeded tenant's; SSSB's default.
  */
 export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
-    // Looked up rather than imported by name, as the seeder looks up `appSeedRows`: an app need not export it.
-    const deployment = parseThemeTokens((appIdentity as Record<string, unknown>)['themeTokens'])
+    const deployment = parseThemeTokens(seamThemeTokens())
     const own = tenantSlug === undefined ? undefined : findTenant(tenantSlug)
     const standIn = own ? undefined : tenants[0]
     return createTheme({
