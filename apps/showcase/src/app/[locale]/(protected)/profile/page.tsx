@@ -22,7 +22,7 @@ export default async function ProfilePage({ params }: { params: Promise<{ locale
 
     return (
         <ProfileGlue
-            initial={{ name: user.name, locale: user.locale }}
+            initial={{ name: user.name, locale: user.locale, timeZone: user.timeZone ?? '' }}
             email={user.email}
             locales={[...LOCALES]}
             locale={locale}

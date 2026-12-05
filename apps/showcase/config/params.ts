@@ -74,6 +74,12 @@ export const params = {
         // every team of theirs once any scope matches any of their teams (`people: true` asks the app's own rule).
         secondFactor: 'off' as const,
     },
+    ui: {
+        // The deployment's display time zone, an IANA name such as 'America/Chicago'; SssbApp sets DISPLAY_TIME_ZONE
+        // from it. Times then show in it, with the zone's short name, to everyone whose team and own profile set none.
+        // Left undefined, every time renders as it did before there was a display zone. Storage stays UTC.
+        timeZone: undefined as string | undefined,
+    },
     clerk: {
         // cutover: auth-dev (development instance), auth-prod (production instance)
         publishableKeyName: 'PLACEHOLDER_CLERK_PUBLISHABLE_KEY_NAME',

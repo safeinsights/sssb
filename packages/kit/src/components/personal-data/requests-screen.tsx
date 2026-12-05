@@ -10,6 +10,7 @@ import {
     type PersonalDataPersonFound,
 } from '../../core/personal-data-view'
 import { formatDay, pauseReasonOptions } from './shared'
+import { useDisplayTimeZone } from '../time-zone'
 
 /**
  * The operators' screen for personal-data requests: find a person and start a copy or an erasure for them, work
@@ -231,6 +232,7 @@ function OpenRequests({
 }) {
     const t = useTranslations('personalDataRequests')
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
     const [pausing, setPausing] = useState<string | null>(null)
     const [reason, setReason] = useState<PersonalDataPauseReason | null>(null)
 
@@ -272,7 +274,9 @@ function OpenRequests({
                                     <Table.Td>{row.email ?? t('blank')}</Table.Td>
                                     <Table.Td>{stateLabel(row.state)}</Table.Td>
                                     <Table.Td>
-                                        {row.holdUntil === null ? t('blank') : formatDay(row.holdUntil, locale)}
+                                        {row.holdUntil === null
+                                            ? t('blank')
+                                            : formatDay(row.holdUntil, locale, timeZone)}
                                     </Table.Td>
                                     <Table.Td>{reasonLabel(row.pauseReason)}</Table.Td>
                                     <Table.Td>
@@ -374,6 +378,7 @@ function Acceptances({
 }) {
     const t = useTranslations('personalDataRequests')
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
     const [email, setEmail] = useState('')
 
     return (
@@ -426,7 +431,7 @@ function Acceptances({
                                         {t('acceptanceLine', {
                                             agreementId: a.agreementId,
                                             version: a.version,
-                                            acceptedAt: formatDay(a.acceptedAt, locale),
+                                            acceptedAt: formatDay(a.acceptedAt, locale, timeZone),
                                         })}
                                     </List.Item>
                                 ))}

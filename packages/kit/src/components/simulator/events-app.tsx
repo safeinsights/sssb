@@ -4,6 +4,7 @@ import { Box, Divider, Group, Stack, Text, UnstyledButton } from '@mantine/core'
 import { useLocale, useTranslations } from 'next-intl'
 import { useState } from 'react'
 import { formatTimeShort, formatWhen } from './format-when'
+import { useDisplayTimeZone } from '../time-zone'
 
 export interface AnalyticsEvent {
     id: string
@@ -57,6 +58,7 @@ function LogRow({
     testidPrefix: string
 }) {
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
     return (
         <Box data-testid={`${testidPrefix}-${id}`} style={{ borderBottom: '1px solid rgba(255,255,255,0.12)' }}>
             <UnstyledButton
@@ -90,14 +92,14 @@ function LogRow({
                         <span style={{ flex: 1 }} />
                     )}
                     <Text size="xs" c="gray.5" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
-                        {formatTimeShort(at, locale)}
+                        {formatTimeShort(at, locale, timeZone)}
                     </Text>
                 </Group>
             </UnstyledButton>
             {open ? (
                 <Stack gap={6} pb="xs" px={4}>
                     <Text size="xs" c="gray.5">
-                        {formatWhen(at, locale)}
+                        {formatWhen(at, locale, timeZone)}
                     </Text>
                     <Box
                         component="pre"

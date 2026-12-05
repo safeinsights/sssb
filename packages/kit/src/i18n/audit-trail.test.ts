@@ -139,8 +139,13 @@ describe('which: auditWhich', () => {
         ['job.submitted', { jobKind: 'fixture-export' }, 'fixture-export'],
         ['agreement.accepted', { version: 3 }, '3'],
         ['inbound-email.received', { outcome: 'unmatched', cause: 'declined' }, 'unmatched'],
+        ['org.time-zone-set', { timeZone: 'Europe/Madrid' }, 'Europe/Madrid'],
     ])('%s says which from its detail', (action, detail, which) => {
         expect(auditWhich({ action, detail })).toBe(which)
+    })
+
+    test('a team time zone cleared back to the default says no zone', () => {
+        expect(auditWhich({ action: 'org.time-zone-set', detail: { timeZone: null } })).toBeNull()
     })
 
     test('a row written before its verb carried the detail says nothing more', () => {
