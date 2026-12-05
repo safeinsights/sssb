@@ -11857,7 +11857,8 @@ done with each, and corrects one sentence of "A layered display time zone" above
   release is `minor` whatever they say. Rejected: Action `required`, which would tell every adopter to act.
 - **M5. Tests of the server's resolution.** `server-lib/display-time-zone.test.tsx` holds the layer order, the
   `browser` flag, a signed-out request, a session that cannot be read, the request config's `timeZone` (present only
-  when a layer is set) and what `DisplayTimeZone` hands the provider, each seen red under a mutation. An e2e
+  when a layer is set) and what `DisplayTimeZone` hands the provider; three mutations each turned it red (no org layer, no `browser`
+  flag, no zone in the request config). An e2e
   (`apps/showcase/tests/e2e/display-time-zone.spec.ts`) sets a team's zone through `OrgTimeZoneCard` and sees `GMT+9` on
   a job's timeline, clearing the zone in a `finally`. It fits the chromium project's budget (a test gets 20 s; it
   makes two navigations and one job, as `jobs-export.spec.ts` does). It ran first on CI, since these sessions start no
