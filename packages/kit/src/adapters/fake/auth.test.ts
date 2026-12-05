@@ -191,6 +191,31 @@ describe('updateProfile', () => {
     })
 })
 
+describe("updateProfile, the person's display time zone", () => {
+    test('is stored beside their locale, read back on every session read, and cleared with null', async () => {
+        const { devSignIn, fakeAuth, fakeIdentitySource } = await import('./auth')
+        await devSignIn('fixture-crew')
+        expect(await fakeAuth.getCurrentUser()).not.toHaveProperty('timeZone')
+        expect(await fakeAuth.updateProfile({ timeZone: 'asia/tokyo' })).toMatchObject({ timeZone: 'Asia/Tokyo' })
+        expect(await fakeAuth.getCurrentUser()).toMatchObject({ timeZone: 'Asia/Tokyo' })
+        expect(await fakeIdentitySource.current()).toMatchObject({ timeZone: 'Asia/Tokyo' })
+        // Absent leaves it; `browser` is a setting too; null clears it.
+        expect(await fakeAuth.updateProfile({ name: 'Crew Renamed' })).toMatchObject({ timeZone: 'Asia/Tokyo' })
+        expect(await fakeAuth.updateProfile({ timeZone: 'browser' })).toMatchObject({ timeZone: 'browser' })
+        expect(await fakeAuth.updateProfile({ timeZone: null })).not.toHaveProperty('timeZone')
+        expect((await fakeAuth.getCurrentUser())?.name).toBe('Crew Renamed')
+    })
+
+    test.each(['Mars/Olympus', '+05:00', '', 42])('refuses %j and stores nothing', async (timeZone) => {
+        const { devSignIn, fakeAuth } = await import('./auth')
+        await devSignIn('fixture-crew')
+        const before = await fakeAuth.getCurrentUser()
+        const update = { name: 'Never Stored', timeZone } as unknown as Parameters<typeof fakeAuth.updateProfile>[0]
+        await expect(fakeAuth.updateProfile(update)).rejects.toThrow('unknown time zone')
+        expect((await fakeAuth.getCurrentUser())?.name).toBe(before?.name)
+    })
+})
+
 // safeinsights/sssb#332: the fake reads a person with no membership as the real adapter reads such an account, the role
 // `none` in no org (''), rather than throwing, so a simulated test can sign one in. Added through the dynamic-people
 // overlay (where an accepted invite lives), since the fixture's seed people all belong somewhere.

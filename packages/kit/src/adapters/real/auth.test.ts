@@ -127,10 +127,23 @@ vi.mock('@clerk/nextjs/server', () => {
                         h.writes.push('name')
                         if (h.user) h.user = { ...h.user, fullName: `${update.firstName} ${update.lastName}`.trim() }
                     },
-                    updateUserMetadata: async (_userId: string, update: { unsafeMetadata?: unknown }) => {
+                    updateUserMetadata: async (
+                        _userId: string,
+                        update: { unsafeMetadata?: unknown; publicMetadata?: Record<string, unknown> },
+                    ) => {
                         h.writes.push('metadata')
                         if (h.user && update.unsafeMetadata)
                             h.user = { ...h.user, unsafeMetadata: update.unsafeMetadata }
+                        if (h.user && update.publicMetadata) {
+                            // Clerk merges public metadata, and a null removes the key.
+                            const merged: Record<string, unknown> = {
+                                ...h.user.publicMetadata,
+                                ...update.publicMetadata,
+                            }
+                            for (const [key, value] of Object.entries(update.publicMetadata))
+                                if (value === null) delete merged[key]
+                            h.user = { ...h.user, publicMetadata: merged }
+                        }
                     },
                 },
             }
@@ -459,6 +472,36 @@ describe('the Clerk adapter, updating a profile', () => {
         const { realAuth } = await import('./auth')
         const update = { name: 'New Name', locale: 'xx' } as unknown as Parameters<typeof realAuth.updateProfile>[0]
         await expect(realAuth.updateProfile(update)).rejects.toThrow('unknown locale')
+        expect(h.writes).toEqual([])
+    })
+
+    it("keeps the person's display time zone beside their locale, reads it back, and clears it with null", async () => {
+        h.myMemberships = []
+        h.user = { ...PAT, publicMetadata: { locale: 'es' } }
+        const { realAuth, clerkIdentitySource } = await import('./auth')
+        expect(await realAuth.getCurrentUser()).not.toHaveProperty('timeZone')
+        expect(await realAuth.updateProfile({ timeZone: 'america/chicago' })).toMatchObject({
+            timeZone: 'America/Chicago',
+            locale: 'es',
+        })
+        expect(h.user.publicMetadata).toEqual({ locale: 'es', timeZone: 'America/Chicago' })
+        expect(await clerkIdentitySource.current()).toMatchObject({ timeZone: 'America/Chicago' })
+        expect(await realAuth.updateProfile({ timeZone: 'browser' })).toMatchObject({ timeZone: 'browser' })
+        // Absent leaves it as it is; null clears it.
+        expect(await realAuth.updateProfile({ name: 'Pat Q' })).toMatchObject({ timeZone: 'browser' })
+        expect(await realAuth.updateProfile({ timeZone: null })).not.toHaveProperty('timeZone')
+        expect(h.user.publicMetadata).toEqual({ locale: 'es' })
+    })
+
+    it('refuses a time zone that is no zone before writing anything, and reads a stored one that is no zone as none', async () => {
+        h.myMemberships = []
+        h.user = { ...PAT, publicMetadata: { timeZone: 'Mars/Olympus' } }
+        const { realAuth } = await import('./auth')
+        expect(await realAuth.getCurrentUser()).not.toHaveProperty('timeZone')
+        for (const timeZone of ['Mars/Olympus', '+05:00', '', 42]) {
+            const update = { name: 'New Name', timeZone } as unknown as Parameters<typeof realAuth.updateProfile>[0]
+            await expect(realAuth.updateProfile(update)).rejects.toThrow('unknown time zone')
+        }
         expect(h.writes).toEqual([])
     })
 
