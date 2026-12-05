@@ -112,10 +112,11 @@ export const SecurityScreenContext = createContext<SecurityScreenExtras>({})
  * are on screen, so a caller that refreshes its page in answer cannot take them away unseen.
  *
  * `pending` is for a person whose session lacks a required second factor. The screen says one is required, and offers
- * a way out: sign out while nothing is set up, and "sign in again to finish" once a factor is. After a change the host
- * asks the server again (`onChanged`); when `pending` is then gone, the session counts and the screen offers Continue
- * to where the person was going. Both stay out of the way while a step is open, backup codes above all, since leaving
- * would lose them.
+ * a way on: sign out while nothing is set up; once an authenticator app is, a code now (`client.verify()`, the check a
+ * step-up makes), with "sign in again to finish" beside it as the fallback; and only "sign in again" for a person whose
+ * one factor is a phone, which `verify` cannot ask for. After a change or a code the host asks the server again
+ * (`onChanged`); when `pending` is then gone, the session counts and the screen offers Continue to where the person was
+ * going. All of it stays out of the way while a step is open, backup codes above all, since leaving would lose them.
  *
  * The backup codes are held in this component's state while they are shown and dropped when the person presses Done
  * (or leaves). They are never put in a URL, a log, storage or an attribute.
@@ -357,6 +358,20 @@ export function SecurityScreen({
         void run(() => client.regenerateBackupCodes(), { done: showCodes })
     }
 
+    /**
+     * The pending person's way on, once they hold an authenticator app: a code now (`client.verify()`, the step-up's
+     * check), after which the host asks the server again (`onChanged`). Where it then counts the session, `pending` is
+     * gone and the screen offers Continue; where it does not, "sign in again" is still there.
+     */
+    function verifyToContinue() {
+        void run(() => client.verify(), {
+            done: async () => {
+                setView({ name: 'overview' })
+                await changed()
+            },
+        })
+    }
+
     function codesDone() {
         // The codes are dropped before anything else happens: from here on nothing in the page holds them.
         setView({ name: 'overview' })
@@ -525,14 +540,24 @@ export function SecurityScreen({
                 </Card>
                 {view.name !== 'overview' ? null : pending ? (
                     <Stack gap="sm" align="flex-start">
-                        {hasFactor ? <Text size="sm">{t('securityPendingFinish')}</Text> : null}
+                        {hasFactor ? (
+                            <Text size="sm">
+                                {t(hasAuthenticator ? 'securityPendingVerifyLead' : 'securityPendingFinish')}
+                            </Text>
+                        ) : null}
                         {leaveFailed ? (
                             <Text c="red.8" role="alert">
                                 {t('refusedSignOutError')}
                             </Text>
                         ) : null}
+                        {hasAuthenticator ? (
+                            <Button loading={busy} onClick={verifyToContinue} data-testid="security-verify">
+                                {t('securityPendingVerify')}
+                            </Button>
+                        ) : null}
                         <Button
-                            variant={hasFactor ? 'filled' : 'default'}
+                            variant={hasFactor && !hasAuthenticator ? 'filled' : 'default'}
+                            disabled={busy}
                             loading={leaving}
                             onClick={() => void leave(pending.signInAgain)}
                             data-testid={hasFactor ? 'security-sign-in-again' : 'security-sign-out'}
