@@ -26,6 +26,8 @@ export const APP_NAMESPACES = [
     'tours',
     'presets',
     'personalDataSections',
+    // Labels for this app's own audit verbs (`@sssb/kit/core/audit` reads `auditActions.<verb>`).
+    'auditActions',
 ] as const
 
 /**

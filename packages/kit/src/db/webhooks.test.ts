@@ -28,6 +28,18 @@ async function ids(slug: string, orgSlug: string): Promise<{ tenantId: string; o
 
 const T0 = new Date('2027-01-01T00:00:00.000Z')
 
+/** The audit rows recorded for one delivery: what the trail says happened to it (safeinsights/sssb#455). */
+async function auditOf(deliveryId: string): Promise<{ action: string; detail: unknown }[]> {
+    const { fakeDb } = await import('../adapters/fake/db')
+    return fakeDb
+        .getDb()
+        .selectFrom('audit_events')
+        .select(['action', 'detail'])
+        .where('subject_id', '=', deliveryId)
+        .orderBy('at')
+        .execute()
+}
+
 describe('webhook emission + drain', () => {
     test('delivers a job.status_changed event and signs it verifiably', async () => {
         const { fakeDb } = await import('../adapters/fake/db')
@@ -76,6 +88,10 @@ describe('webhook emission + drain', () => {
         expect(verified).toEqual({ ok: true })
         // The signed body is the envelope carrying the delivery id (for consumer dedupe) + the payload.
         expect(JSON.parse(caught!.body)).toMatchObject({ id: deliveries[0]!.id, kind: 'job.status_changed' })
+        // The trail says which event went to which endpoint, never the URL.
+        expect(await auditOf(deliveries[0]!.id)).toEqual([
+            { action: 'webhook.delivered', detail: { eventKind: 'job.status_changed', endpointId, attempts: 1 } },
+        ])
     })
 
     test('retries a failing endpoint on the backoff schedule, then recovers', async () => {
@@ -137,6 +153,88 @@ describe('webhook emission + drain', () => {
         const recovered = await only()
         expect(recovered.status).toBe('delivered')
         expect(recovered.attemptCount).toBe(3)
+        expect(await auditOf(recovered.id)).toEqual([
+            { action: 'webhook.delivered', detail: { eventKind: 'docket.filed', endpointId, attempts: 3 } },
+        ])
+    })
+
+    test('a delivery that runs out of attempts is recorded dead, with its event, endpoint and attempts', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { createEndpoint, enqueueWebhookEvent, runDueDeliveries, listDeliveriesForWorld } =
+            await import('./webhooks')
+        const { setEndpointFailing, fakeDispatchWebhook } = await import('../adapters/fake/webhooks')
+        const { MAX_DELIVERY_ATTEMPTS } = await import('../core/webhook-events')
+        const { tenantId, orgId } = await ids('harbor', 'annex')
+        const { id: endpointId } = await createEndpoint(fakeDb, {
+            tenantId,
+            orgId,
+            url: 'https://gone.example.test/hook?token=never-recorded',
+            eventKinds: ['docket.filed'],
+            secret: 'whsec_gone',
+            createdBy: 'test',
+        })
+        setEndpointFailing(endpointId, true)
+        await enqueueWebhookEvent(
+            fakeDb,
+            { tenantId, orgId, kind: 'docket.filed', payload: { docketId: 'd9', label: 'l', orgId } },
+            T0,
+        )
+        let at = T0
+        for (let attempt = 1; attempt <= MAX_DELIVERY_ATTEMPTS; attempt++) {
+            await runDueDeliveries(fakeDb, at, fakeDispatchWebhook)
+            at = new Date(at.getTime() + backoffDelayMs(attempt) + 1_000)
+        }
+        const dead = (await listDeliveriesForWorld(fakeDb)).find((d) => d.endpointId === endpointId)!
+        expect(dead.status).toBe('dead')
+        const trail = await auditOf(dead.id)
+        expect(trail).toEqual([
+            {
+                action: 'webhook.dead',
+                detail: {
+                    eventKind: 'docket.filed',
+                    endpointId,
+                    attempts: MAX_DELIVERY_ATTEMPTS,
+                    reason: 'retries-exhausted',
+                },
+            },
+        ])
+        expect(JSON.stringify(trail)).not.toContain('never-recorded')
+    })
+
+    test('a delivery whose endpoint was turned off after it was queued is recorded dead, saying so', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { createEndpoint, setEndpointEnabled, enqueueWebhookEvent, runDueDeliveries, listDeliveriesForWorld } =
+            await import('./webhooks')
+        const { fakeDispatchWebhook } = await import('../adapters/fake/webhooks')
+        const { tenantId, orgId } = await ids('lakeside', 'wharf')
+        const { id: endpointId } = await createEndpoint(fakeDb, {
+            tenantId,
+            orgId,
+            url: 'https://later-off.example.test/hook',
+            eventKinds: ['job.status_changed'],
+            secret: 'whsec_later_off',
+            createdBy: 'test',
+        })
+        await enqueueWebhookEvent(
+            fakeDb,
+            {
+                tenantId,
+                orgId,
+                kind: 'job.status_changed',
+                payload: { jobId: 'j3', jobKind: 'x', status: 'running', orgId },
+            },
+            T0,
+        )
+        await setEndpointEnabled(fakeDb, tenantId, endpointId, false)
+        await runDueDeliveries(fakeDb, T0, fakeDispatchWebhook)
+        const dead = (await listDeliveriesForWorld(fakeDb)).find((d) => d.endpointId === endpointId)!
+        expect(dead.status).toBe('dead')
+        expect(await auditOf(dead.id)).toEqual([
+            {
+                action: 'webhook.dead',
+                detail: { eventKind: 'job.status_changed', endpointId, reason: 'endpoint-disabled' },
+            },
+        ])
     })
 
     test('a disabled endpoint receives no deliveries', async () => {

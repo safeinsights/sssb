@@ -3,7 +3,8 @@
  * (`./messages/*.json`) that the framework owns: shell chrome, auth, profile, org, events, errors,
  * banner, simulator, invite acceptance, email templates, the job-status timeline, and the layered
  * subsystems (agreements, messages/sms, notifications, webhooks), and a person's copy of their data (`personalData`:
- * its README and the framework's sections; an app's own sections are labelled in its `personalDataSections`). The app's namespaces register through
+ * its README and the framework's sections; an app's own sections are labelled in its `personalDataSections`), and the
+ * audit trail's labels (`auditTrail`: SSSB's own verbs; an app's are in its `auditActions`). The app's namespaces register through
  * the seam (src/app-config/messages.ts APP_NAMESPACES) and live in the host's `messages/*.json`.
  *
  * FRAMEWORK and APP namespaces are DISJOINT and together partition the merged catalog — enforced by
@@ -35,4 +36,5 @@ export const FRAMEWORK_NAMESPACES = [
     'yourData',
     'personalDataRequests',
     'heldNotice',
+    'auditTrail',
 ] as const

@@ -130,6 +130,9 @@ async function drainOne(
         action: 'schedule.fired',
         subjectType: 'JobSchedule',
         subjectId: schedule.id,
+        // Which job kind ran and the job it spawned (safeinsights/sssb#455): the schedule row alone is no record of
+        // what a firing did, since `app_user` may change its kind or delete it (migration 0009's grant).
+        detail: { jobKind: result.kind, jobId: result.jobId },
     })
     await jobs.start({
         id: result.jobId,
@@ -228,7 +231,7 @@ async function recordSpawnFailure(
         const disabled = await db.withTenant(schedule.tenant_id, async (trx) => {
             const row = await trx
                 .selectFrom('job_schedules')
-                .select(['enabled', 'spec', 'org_id', 'next_run_at', 'failure_count'])
+                .select(['enabled', 'spec', 'kind', 'org_id', 'next_run_at', 'failure_count'])
                 .where('id', '=', schedule.id)
                 .$call(family.lockRow)
                 .executeTakeFirst()
@@ -253,7 +256,7 @@ async function recordSpawnFailure(
                 })
                 .where('id', '=', schedule.id)
                 .execute()
-            return unparseable ? { orgId: row.org_id } : null
+            return unparseable ? { orgId: row.org_id, kind: row.kind } : null
         })
         if (!disabled) return
         await recordAuditEvent(db, {
@@ -263,9 +266,9 @@ async function recordSpawnFailure(
             action: 'schedule.disabled',
             subjectType: 'JobSchedule',
             subjectId: schedule.id,
-            // The reason alone: the error echoes the stored spec, whatever it holds, which the audit log may refuse (an
-            // address, a token). The error itself is the schedule's `last_error`.
-            detail: { reason: 'spec does not parse' },
+            // The reason and the job kind (safeinsights/sssb#455), never the error: it echoes the stored spec, whatever it
+            // holds, which the audit log may refuse (an address, a token). The error itself is the schedule's `last_error`.
+            detail: { reason: 'spec does not parse', jobKind: disabled.kind },
         })
     } catch (failure) {
         console.warn(

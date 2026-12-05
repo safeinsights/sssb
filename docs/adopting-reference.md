@@ -476,7 +476,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 174 subpaths your app may
+lists the 176 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
 other 140 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
@@ -616,6 +616,31 @@ against the starter's registrations — a framework module that assumed the show
 vocabulary fails there and nowhere else. `apps/starter/src/sssb.conformance.test.ts` then runs SSSB's
 conformance suite a second time, under the starter's aliases, and every release is gated on both apps and on a
 workspace generated from the packed packages. Each check was watched failing before being trusted.
+
+### Showing the audit trail
+
+An activity page reads its org's rows of `audit_events` itself, inside `db.withTenant()` after authorizing the read,
+and makes each one line, who did what to which, with `describeAuditEvent(t, row, actors)` from `@sssb/kit/core/audit`.
+`t` is `getTranslations()` or `useTranslations()` with no namespace, over the merged catalog: the helpers throw when
+`auditTrail.line` is not in it (a namespaced translator, or a client provider handed only some namespaces). SSSB's own
+verbs are labelled in its catalog; label yours in your catalog's `auditActions` namespace
+(`"auditActions": { "item": { "archived": "archived an item" } }`, and `auditActions` in `APP_NAMESPACES`). A label is
+plain text: one with a brace (an ICU argument) or a tag, and a verb with no label, read as the verb itself, so nothing
+a row holds is formatted as a message. SSSB's verbs carry their own "which" in the detail: `schedule.fired` the
+`jobKind` and the spawned `jobId`, `schedule.disabled` the `jobKind`, `webhook.delivered` and `webhook.dead` the
+`eventKind` and `endpointId` (and `attempts`, but for a death at an endpoint turned off), `membership.invited` the
+`role`; your own `job.submitted` and `agreement.accepted` rows say which when you record `{ jobKind }` and
+`{ version }`, as SSSB's demonstration app does. Rows written before a verb carried its detail read without it.
+
+The names come from `loadAuditActors({ db, auth }, user)` (`@sssb/kit/server-lib/audit-actors`): the members of the
+session's own org, after it authorizes reading that team's member list (`Membership`), so it throws `ForbiddenError`
+to anyone the team's own page would not show them to, the role `none` included. A page such a person may open checks
+`canInActiveOrg(user, 'read', 'Membership')` first and passes `null` for `actors`, which names nobody. A person is
+named only on that org's rows; one who has left is "Someone". An erased person's actor is the pseudonym the erasure
+wrote, `erased:<uuid>`: `resolveAuditActor` returns it unchanged and nothing looks it up, and the line says "An erased
+person" without it, since one string ties all their rows together for whoever reads the trail. SSSB's own writers
+(`system:scheduler`) and machine credentials are labelled, never looked up. To name actors from a member list you
+already hold and may show, build the names with `auditActorsOf(orgId, members)`: it trusts you on both.
 
 ## Where your data lives, and what SSSB guarantees for it
 

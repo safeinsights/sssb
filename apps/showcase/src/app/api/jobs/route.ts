@@ -69,6 +69,8 @@ export async function POST(request: Request): Promise<Response> {
             action: 'job.submitted',
             subjectType: 'Job',
             subjectId: id,
+            // Which kind, so the trail says what was started (safeinsights/sssb#455); never the payload.
+            detail: { jobKind: kind },
         })
         return Response.json({ id }, { status: 201 })
     })
