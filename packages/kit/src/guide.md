@@ -454,6 +454,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   merged catalogs stay key- and placeholder-identical.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
+- Terms, privacy notice and copyright are yours: their text, any pages or settings for them, and the footer, in your own
+  layout. SSSB's sign-in and invitation screens take them as an optional `legal` node, shown below the card: pass it
+  wherever you render `SignInScreen`, `AcceptInviteScreen` or `AcceptInviteShell`, in every branch of the page, and to
+  `DemoShell` in your static demo. Make it a `'use client'` component, since a page
+  may render one without authorizing, with its copy and accessible names from your catalog. Nothing renders without it.
 
 ## Tests
 

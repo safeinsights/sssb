@@ -7,8 +7,11 @@ import type { ReactNode } from 'react'
 /**
  * The single sign-in surface (ADR-0003). In simulated mode `body` is the PeoplePicker; in real mode
  * it is the Clerk-headless credential form injected by the route glue. Same card either way.
+ *
+ * `legal` is the app's own terms, privacy notice or copyright line, shown below the card as passed, accessible names
+ * included. Nothing renders without it.
  */
-export function SignInScreen({ body }: { body: ReactNode }) {
+export function SignInScreen({ body, legal }: { body: ReactNode; legal?: ReactNode }) {
     const t = useTranslations('auth')
     return (
         <Container component="main" size="xs" py="xl">
@@ -18,6 +21,7 @@ export function SignInScreen({ body }: { body: ReactNode }) {
                 <Card withBorder padding="lg" radius="md">
                     {body}
                 </Card>
+                {legal}
             </Stack>
         </Container>
     )
