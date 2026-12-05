@@ -27,10 +27,10 @@ None yet: this app's own changes go here.
 ## How it started (SSSB's history for the starter)
 
 Raised 2026-12-04, 980000 → 1010000, for the required second factor. Since the last entry the starter's demo has
-grown from 894972 to 927133 bytes, most of it (about 26 KB) the step-up dialog, and the showcase's to 1005182, which
+grown from 894972 to 927492 bytes, most of it (about 26 KB) the step-up dialog, and the showcase's to 1005535, which
 is past this number, so the number no longer kept its rule, room to grow to the size of SSSB's showcase rounded up.
-1010000 keeps it and leaves 82867 bytes (8.2%). Built with the Mantine pruning taken out, the starter's demo is
-1068714 bytes, over the number, so it still sits below the unpruned starter.
+1010000 keeps it and leaves 82508 bytes (8.1%). Built with the Mantine pruning taken out, the starter's demo is
+1069073 bytes, over the number, so it still sits below the unpruned starter.
 
 Raised 2026-12-02, 920000 → 980000, merging v0.15.0 into the second-factor work. The two lines had each raised the
 number from 840000 on their own (to 910000 for the personal-data screens, to 920000 for the security screen);

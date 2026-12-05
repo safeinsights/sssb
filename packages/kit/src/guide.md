@@ -415,8 +415,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   answers who the person is and what they have set up, nothing to authorize with), and sits under no layout that
   redirects: the conformance suite's `second-factor-page` check holds it there. The sign-in page sends a person whose
   `auth.refusal()` says `second-factor-required` to it, with `returnTo`. Once they have an authenticator app there, a
-  code from it (the step-up's check, `SecondFactorClient.verify()`) lets them continue in the same session, with
-  signing in again as the fallback.
+  code from it (the step-up's check, `SecondFactorClient.verify()`) lets them continue in the same session where the
+  identity provider then counts it (in real mode, unverified: cutover row `auth-second-factor`), with signing in again
+  as the fallback.
 - Before an action that outlives the session or reaches what a stolen session should not (minting a personal token,
   approving a command-line sign-in, granting someone a role, sending an invitation, creating a webhook endpoint), ask
   for a recent second factor on the route's own path, after `authorize(...)`, where the deployment requires one of the

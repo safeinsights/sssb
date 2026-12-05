@@ -11597,9 +11597,9 @@ these are its medium and low findings, fixed or left with a reason.
   the bare call is the stricter choice. Rejected: making `requireRecentSecondFactor` read the coverage itself, which
   would make a synchronous check of the user an asynchronous one of the port, and take the stricter choice away.
 - **The starter's demo budget goes to 1010000** (L4), keeping its rule (room to grow to the showcase's size, rounded
-  up): showcase 1005182 bytes, starter 927133, unpruned starter 1068714, all measured on this branch. Rejected:
+  up): showcase 1005535 bytes, starter 927492, unpruned starter 1069073, all measured on this branch. Rejected:
   rewording the rule to fit the old number, since a rule rewritten whenever it stops holding is no rule. The showcase's
-  own figure in the entry "The showcase's static-demo budget, raised for the step-up" (31096 bytes of room) is 29818 on
+  own figure in the entry "The showcase's static-demo budget, raised for the step-up" (31096 bytes of room) is 29465 on
   this branch.
 - **The `second-factor-required` e2e resets its world first** (L3), through the Simulator's `reset`, so a retry starts
   with nobody holding a factor, as the first attempt does. Rejected: a seed person per attempt (the starter's tenant has
