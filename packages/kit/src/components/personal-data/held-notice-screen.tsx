@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useState } from 'react'
 import type { PersonalDataHeldNotice, PersonalDataPauseReason } from '../../core/personal-data-view'
 import { formatDay, pauseReasonOptions } from './shared'
+import { useDisplayTimeZone } from '../time-zone'
 
 /**
  * Where a team admin lands from a held notice: someone on their team asked to be erased and it is held. The admin
@@ -25,6 +26,7 @@ export function PersonalDataHeldNoticeScreen({
     const t = useTranslations('heldNotice')
     const tReasons = useTranslations('personalDataRequests')
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
     const [reason, setReason] = useState<PersonalDataPauseReason | null>(null)
     const [busy, setBusy] = useState(false)
     const [failed, setFailed] = useState(false)
@@ -54,7 +56,7 @@ export function PersonalDataHeldNoticeScreen({
         <Container component="main" size="sm" py="xl">
             <Stack gap="md">
                 <Title order={1}>{t('title', { email: notice.email })}</Title>
-                <Text>{t('willBeErased', { holdUntil: formatDay(notice.holdUntil, locale) })}</Text>
+                <Text>{t('willBeErased', { holdUntil: formatDay(notice.holdUntil, locale, timeZone) })}</Text>
                 {paused ? (
                     <Text data-testid="held-notice-paused" aria-live="polite">
                         {t('paused')}

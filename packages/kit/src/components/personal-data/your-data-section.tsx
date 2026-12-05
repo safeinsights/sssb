@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useState } from 'react'
 import type { PersonalDataSelfView } from '../../core/personal-data-view'
 import { formatDay } from './shared'
+import { useDisplayTimeZone } from '../time-zone'
 
 /**
  * The "Your data" section of the profile: ask for a copy of your data and download it, or ask to be erased.
@@ -29,6 +30,7 @@ export function YourDataSection({
 }) {
     const t = useTranslations('yourData')
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
     const [confirmOpen, setConfirmOpen] = useState(false)
     const [typed, setTyped] = useState('')
     const [busy, setBusy] = useState(false)
@@ -105,7 +107,8 @@ export function YourDataSection({
                                     aria-live="polite"
                                 >
                                     {t('exportReady', {
-                                        expiresAt: exp.expiresAt === null ? '' : formatDay(exp.expiresAt, locale),
+                                        expiresAt:
+                                            exp.expiresAt === null ? '' : formatDay(exp.expiresAt, locale, timeZone),
                                     })}
                                 </Text>
                                 <Group>
@@ -229,7 +232,9 @@ export function YourDataSection({
                                     {erase.state === 'held'
                                         ? t('eraseStatusHeld', {
                                               holdUntil:
-                                                  erase.holdUntil === null ? '' : formatDay(erase.holdUntil, locale),
+                                                  erase.holdUntil === null
+                                                      ? ''
+                                                      : formatDay(erase.holdUntil, locale, timeZone),
                                           })
                                         : null}
                                     {erase.state === 'paused' ? t('eraseStatusPaused') : null}
