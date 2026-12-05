@@ -78,6 +78,13 @@ describe('the display time zone provider', () => {
         expect(hydrationErrors).toBe(0)
     })
 
+    it("keeps next-intl's outer zone while a browser-zone person has no layer below, so hydration agrees", async () => {
+        const { serverText, liveText, hydrationErrors } = await hydrate({ timeZone: undefined, browser: true })
+        expect(serverText).toBe('unset|UTC')
+        expect(liveText).toBe(`${runtimeZone}|${runtimeZone}`)
+        expect(hydrationErrors).toBe(0)
+    })
+
     it('reaches a screen: a job timeline in the zone, with its short name', async () => {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
         const container = document.createElement('div')
@@ -137,6 +144,18 @@ describe("the profile screen's time zone field", () => {
             container.querySelector<HTMLButtonElement>('[data-testid="profile-save"]')!.click()
         })
         expect(saved).toEqual([{ name: 'Ada Keeper', locale: 'en', timeZone: 'browser' }])
+    })
+
+    it("shows a saved zone the runtime's list spells another way", async () => {
+        // Some engines list `Asia/Calcutta`, others `Asia/Kolkata`: the saved one is always an option.
+        const listed = vi.spyOn(Intl, 'supportedValuesOf').mockReturnValue(['Asia/Calcutta'])
+        try {
+            const container = await render({ name: 'Ada Keeper', locale: 'en', timeZone: 'Asia/Kolkata' })
+            const field = container.querySelector<HTMLInputElement>('[data-testid="profile-time-zone"]')!
+            expect(field.value).toBe('Asia/Kolkata')
+        } finally {
+            listed.mockRestore()
+        }
     })
 
     it("names the team's zone when the person has none of their own", async () => {

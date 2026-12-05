@@ -1,9 +1,9 @@
 'use client'
 
 import { Button, Card, Group, Select, Stack, Text, Title } from '@mantine/core'
-import { NextIntlClientProvider, useLocale, useMessages, useTranslations } from 'next-intl'
+import { NextIntlClientProvider, useLocale, useMessages, useTimeZone, useTranslations } from 'next-intl'
 import { createContext, type ReactNode, useContext, useMemo, useState, useSyncExternalStore } from 'react'
-import { BROWSER_TIME_ZONE, listTimeZones, resolveDisplayTimeZone } from '../core/time-zone'
+import { BROWSER_TIME_ZONE, isIanaTimeZone, listTimeZones, resolveDisplayTimeZone } from '../core/time-zone'
 
 /**
  * The display time zone on the client (safeinsights/sssb#454; the layers are `@sssb/kit/core/time-zone`'s). SSSB's
@@ -54,8 +54,12 @@ export function DisplayTimeZoneProvider({
 function BrowserZoneIntl({ timeZone, children }: { timeZone: string | undefined; children: ReactNode }) {
     const locale = useLocale()
     const messages = useMessages()
+    // With no zone resolved yet (no layer below the browser's), next-intl keeps the zone its outer provider had, as the
+    // server rendered with it.
+    const outer = useTimeZone()
+    const zone = timeZone ?? outer
     return (
-        <NextIntlClientProvider locale={locale} messages={messages} {...(timeZone === undefined ? {} : { timeZone })}>
+        <NextIntlClientProvider locale={locale} messages={messages} {...(zone === undefined ? {} : { timeZone: zone })}>
             {children}
         </NextIntlClientProvider>
     )
@@ -91,9 +95,14 @@ export function TimeZoneSelect({
         () => [
             { value: UNSET_OPTION, label: unsetLabel },
             ...(withBrowser ? [{ value: BROWSER_TIME_ZONE, label: t('browser') }] : []),
-            ...listTimeZones().map((zone) => ({ value: zone, label: zone })),
+            // The current value is always an option: a runtime may spell a zone another way than the one that stored it
+            // (`Asia/Calcutta` and `Asia/Kolkata`), and a Select whose value is no option shows nothing.
+            ...[...new Set([...(isIanaTimeZone(value) ? [value] : []), ...listTimeZones()])].map((zone) => ({
+                value: zone,
+                label: zone,
+            })),
         ],
-        [t, unsetLabel, withBrowser],
+        [t, unsetLabel, withBrowser, value],
     )
     return (
         <Select

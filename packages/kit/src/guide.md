@@ -458,7 +458,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   own, else their team's, else `params.ui.timeZone` (an IANA name, which `SssbApp` passes as `DISPLAY_TIME_ZONE`); with
   none set, every time renders as before. The locale layout renders `DisplayTimeZone`
   (`@sssb/kit/server-lib/display-time-zone`) inside `NextIntlClientProvider`, around everything that shows a time, and
-  the static demo passes `params.ui.timeZone` to `DisplayTimeZoneProvider` (`@sssb/kit/components/time-zone`). A
+  the static demo gives `DisplayTimeZoneProvider` (`@sssb/kit/components/time-zone`) a zone of its own, never by
+  importing `config/params.ts`, which would put every parameter in its bundle. A
   component of your own formats an instant with `formatInstant` (`@sssb/kit/core/time-zone`) and `useDisplayTimeZone()`,
   or with next-intl's `useFormatter()`. A person sets theirs where `ProfileScreen` is given `initial.timeZone`, saved
   with `auth.updateProfile({ timeZone })`; an org admin sets the team's through a route of yours that authorizes

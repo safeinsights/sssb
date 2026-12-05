@@ -11694,8 +11694,23 @@ setting, then the org's, then the deployment's (`params.ui.timeZone`), then UTC.
 - **The profile route answers 400 `invalid-time-zone`** for a zone that is not one, where it ignores an unknown locale:
   a mistyped zone would otherwise silently fall back to the team's. `ProfileScreen` shows its field only when the app
   gives `initial.timeZone`, so an app that has not wired it sees the screen it had.
-- **The static demo has the deployment layer alone** (`params.ui.timeZone`): it has no server, and its world has no
-  profile zone or org setting. **Schedule summaries stay in UTC** ("Mondays at 13:00 UTC"): a schedule's rule is
+- **The static demo has one layer, from its URL** (`?time-zone=America/Chicago`, none by default), as
+  `?second-factor=all` turns on a required factor there: it has no server, and its world has no profile zone or org
+  setting. Rejected (review round 1): importing `config/params.ts` for `params.ui.timeZone`, which put every deployment
+  parameter (account ids, domains, secret names) into the public bundle, since a bundler keeps a whole object. **Schedule summaries stay in UTC** ("Mondays at 13:00 UTC"): a schedule's rule is
   defined in UTC (`@sssb/kit/core/schedules`), and the summary states the rule. **Emails and notification copy keep
   their UTC days**: they are rendered for a recipient outside any request, which has none of the layers;
   safeinsights/sssb#460 carries it.
+- **Review round 1 (Opus), judgement calls.** The personal-data screens' days now follow the display zone, as the issue
+  asks of that file, while the notices and emails about the same request still carry the UTC day: with a zone west of
+  UTC a held erasure's screen can say "Dec 5, 2026 CST" where its notice says 2026-12-06. The zone's name on the
+  screen says whose day it is; carrying the instant to the notices is safeinsights/sssb#460, raised to P2. Rejected:
+  keeping those screens in UTC, the hardcoded zone the issue names. The request config resolves the session and the
+  org row on each resolution, which outside a render (a route handler's `getTranslations`, a deferred notification)
+  React's `cache` does not share: an extra session read and one indexed query per call, and no catalog message formats
+  a date yet. Rejected: resolving the deployment layer alone there, which would leave an app's own server-rendered
+  `getFormatter()` disagreeing with SSSB's screens. The org's zone shows, as its short name, to someone placed in the
+  org without `read` on it (the role `none` under a fixed org source): it is display, as the theme is. Fixed: next-intl
+  keeps its outer zone for a "browser" person with no layer below (it had dropped it, and an app's own formatted
+  times mismatched at hydration), and the picker always offers the saved zone, which another engine may list under
+  another spelling (`Asia/Calcutta`, `Asia/Kolkata`).

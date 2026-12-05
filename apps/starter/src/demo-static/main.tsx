@@ -15,7 +15,6 @@ import { getTenantTheme } from '@sssb/kit/theme'
 import enApp from '../../messages/en.json'
 import esApp from '../../messages/es.json'
 import { tenants } from '../seed'
-import { params } from '../../config/params'
 import { StaticDemoApp } from './app'
 
 // The catalogs are physically split (ADR-0012), so the static shell composes both halves exactly like
@@ -25,8 +24,10 @@ const MESSAGES: Record<Locale, MessageTree> = {
     es: mergeMessages(esFramework, esApp),
 }
 
-// The display time zone: with no server, the static demo has the deployment's layer alone (`params.ui.timeZone`).
-const TIME_ZONE = canonicalTimeZone(params.ui.timeZone)
+// The display time zone: with no server, the static demo has the deployment's layer alone, none by default, as in
+// `config/params.ts`. `?time-zone=America/Chicago` in the URL sets one, to show what a deployment that sets one is like.
+// (Not read from `config/params.ts`: the bundle would then carry every deployment parameter.)
+const TIME_ZONE = canonicalTimeZone(new URLSearchParams(window.location.search).get('time-zone'))
 
 function Root() {
     const [locale, setLocale] = useState<Locale>('en')
