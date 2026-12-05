@@ -58,15 +58,17 @@ the interesting reports are about that shape being wrong:
     is calling — before a tenant context exists — so `app_user` holds a cross-tenant `SELECT` on each
     that no policy narrows: `tenants` (`packages/kit/src/db/migrations/0001_tenants.ts`), the tenant
     registry itself; `organizations` (`packages/kit/src/db/migrations/0003_organizations.ts`), which
-    holds a team's slug, display name and the identity provider's id for the team
-    (`packages/kit/src/db/migrations/0026_org_provider_binding.ts`); and `service_keys`
+    holds a team's slug, display name, the identity provider's id for the team
+    (`packages/kit/src/db/migrations/0026_org_provider_binding.ts`) and the team's display time zone
+    (`packages/kit/src/db/migrations/0027_org_time_zone.ts`); and `service_keys`
     (`packages/kit/src/db/migrations/0005_service_keys.ts`), which holds only PUBLIC key material —
     its boundary is cryptographic, a caller proving possession of the matching private key.
 
     `tenants` and `service_keys` are `SELECT`-only. `organizations` also grants `INSERT` (of a team's
-    tenant, slug and name), `UPDATE` (of its name) and `DELETE`, and nothing on its provider id (so a request never binds
-    or rebinds a team to a provider organization: the owner does), so a request can create, rename and
-    delete teams (`packages/kit/src/db/migrations/0018_organizations_write.ts`), and those writes are
+    tenant, slug and name), `UPDATE` (of its name, and of its display time zone since 0027) and `DELETE`,
+    and nothing on its provider id (so a request never binds or rebinds a team to a provider
+    organization: the owner does), so a request can create, rename and delete teams, and set a team's
+    zone (`packages/kit/src/db/migrations/0018_organizations_write.ts`), and those writes are
     NOT exempt: row-level security confines each to the request's own tenant (a write with no tenant
     context lands nowhere), a new team may not take a slug another tenant's team holds (a team's slug
     is its inbound mail address, resolved across tenants; the gaps that remain are
