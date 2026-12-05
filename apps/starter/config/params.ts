@@ -1,3 +1,5 @@
+import { theme } from './theme'
+
 /**
  * Single source of truth for deployment and external-service parameters.
  *
@@ -82,6 +84,8 @@ export const params = {
         // from it. Times then show in it, with the zone's short name, to everyone whose team and own profile set none.
         // Left undefined, every time renders as it did before there was a display zone. Storage stays UTC.
         timeZone: undefined as string | undefined,
+        // The deployment's look (./theme.ts); SssbApp validates it at synth. Empty: the seed's themes, else SSSB's.
+        theme,
     },
     clerk: {
         // cutover: auth-dev (development instance), auth-prod (production instance)

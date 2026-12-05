@@ -13,7 +13,7 @@ import { canonicalTimeZone } from '@sssb/kit/core/time-zone'
 import { mergeMessages, type MessageTree } from '@sssb/kit/i18n/messages'
 import enFramework from '@sssb/kit/i18n/messages/en.json'
 import esFramework from '@sssb/kit/i18n/messages/es.json'
-import { DEFAULT_TENANT_SLUG, getTenantTheme } from '@sssb/kit/theme'
+import { getTenantTheme } from '@sssb/kit/theme'
 import { StaticDemoApp } from './app'
 
 // The catalogs are physically split (ADR-0012), so the static shell composes both halves exactly
@@ -38,7 +38,7 @@ function Root() {
             {...(TIME_ZONE ? { timeZone: TIME_ZONE } : {})}
         >
             <DisplayTimeZoneProvider timeZone={TIME_ZONE}>
-                <MantineProvider theme={getTenantTheme(DEFAULT_TENANT_SLUG)}>
+                <MantineProvider theme={getTenantTheme()}>
                     <StaticDemoApp locale={locale} onLocaleChange={setLocale} />
                 </MantineProvider>
             </DisplayTimeZoneProvider>

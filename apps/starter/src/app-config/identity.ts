@@ -6,3 +6,7 @@
  * names, and the infra resource names. See `config/app.ts` for the collision-risk doctrine.
  */
 export { APP_SLUG } from '../../config/app'
+/**
+ * The deployment's theme tokens (`params.ui.theme`), which SSSB's `getTenantTheme` looks up here by name.
+ */
+export { theme as themeTokens } from '../../config/theme'

@@ -452,6 +452,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   included (`sssb/no-jsx-literals`, `sssb/no-literal-a11y-copy`). The app's namespaces live in `messages/en.json` and
   `messages/es.json`; the framework ships its own catalog, and the two are deep-merged wherever messages load. The
   merged catalogs stay key- and placeholder-identical.
+- The deployment's theme tokens (primary color, radius) are `config/theme.ts`, held in `params.ui.theme` and exported
+  by the identity seam as `themeTokens`. A tenant whose seed record sets its own keeps them. Never fork `getTenantTheme`
+  to change either.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - An audit row is shown through `describeAuditEvent` (`@sssb/kit/core/audit`): label each of your audit verbs in your

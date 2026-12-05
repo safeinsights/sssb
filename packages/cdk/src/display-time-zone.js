@@ -31,8 +31,8 @@ export function isIanaTimeZone(value) {
 /**
  * The server's settings for an app's `params.ui`, or a thrown error naming what is wrong. `timeZone`, the deployment's
  * display time zone (safeinsights/sssb#454), sets `DISPLAY_TIME_ZONE`; left out (or undefined), nothing is set and the
- * app renders every time as it did before. A key the construct does not know is refused, so a typo is not silently
- * dropped.
+ * app renders every time as it did before. `theme` sets nothing here (./theme-tokens.js checks it). A key the construct
+ * does not know is refused, so a typo is not silently dropped.
  * @param {unknown} ui
  * @returns {Record<string, string>}
  */
@@ -41,8 +41,10 @@ export function uiEnvironment(ui) {
     if (typeof ui !== 'object' || ui === null || Array.isArray(ui)) {
         throw new Error(`SssbApp: params.ui must be an object (got ${JSON.stringify(ui)})`)
     }
-    const unknown = Object.keys(ui).filter((key) => key !== 'timeZone')
-    if (unknown.length > 0) throw new Error(`SssbApp: params.ui has no ${unknown.join(', ')} (it takes timeZone)`)
+    const unknown = Object.keys(ui).filter((key) => key !== 'timeZone' && key !== 'theme')
+    if (unknown.length > 0) {
+        throw new Error(`SssbApp: params.ui has no ${unknown.join(', ')} (it takes timeZone, theme)`)
+    }
     const timeZone = /** @type {{ timeZone?: unknown }} */ (ui).timeZone
     if (timeZone === undefined) return {}
     if (!isIanaTimeZone(timeZone)) {

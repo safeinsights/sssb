@@ -13,3 +13,7 @@
  * supplies its own slug and neither can see the other's.
  */
 export { APP_SLUG } from '../../config/app'
+/**
+ * The deployment's theme tokens (`params.ui.theme`), which SSSB's `getTenantTheme` looks up here by name.
+ */
+export { theme as themeTokens } from '../../config/theme'

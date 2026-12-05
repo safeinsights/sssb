@@ -114,6 +114,7 @@
         "./core/schedules": "./src/core/schedules.ts",
         "./core/second-factor": "./src/core/second-factor.ts",
         "./core/state-machine": "./src/core/state-machine.ts",
+        "./core/theme-tokens": "./src/core/theme-tokens.ts",
         "./core/totp": "./src/core/totp.ts",
         "./core/webhook-events": "./src/core/webhook-events.ts",
         "./core/webhook-signing": "./src/core/webhook-signing.ts",

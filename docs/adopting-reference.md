@@ -476,9 +476,9 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 176 subpaths your app may
+lists the 177 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 140 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 142 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -559,7 +559,7 @@ a lint fence enforces the direction. Each module there is the app-side half of o
 | `inbound-email.ts`                            | your `<org>+<slug>@domain` email handlers                                                                           | `{}`                                                |
 | `assistant.ts`                                | your LLM tools + system prompt                                                                                      | omit the module and its route                       |
 | `messages.ts`                                 | your i18n namespaces + catalog loader (partitioned)                                                                 | (every app registers some)                          |
-| `identity.ts`                                 | `APP_SLUG`, re-exported from the app's app config                                                                   | (every app registers it)                            |
+| `identity.ts`                                 | `APP_SLUG`, re-exported from the app's app config; optionally `themeTokens` ("The deployment's theme")              | (every app registers it)                            |
 | `seed.ts`                                     | your seed data re-export                                                                                            | (every app registers it)                            |
 
 An app with no extra subject fields writes `export type AppSubjectFields = Record<never, never>` in `abilities.ts`, as
@@ -1178,6 +1178,28 @@ factor passed recently: SSSB's personal-data helpers ask for one, and the guide 
 where the setting covers the person (`auth.secondFactorCoversPerson`). The guide's Authorization section has what a pending session reaches and what the setting
 does not cover, and cutover row `auth-second-factor` what to verify against a real instance. Clerk's own instance-wide
 multi-factor requirement complements `all`; it cannot scope, and on a shared instance it would bind every product.
+
+### The deployment's theme: `params.ui.theme`
+
+A deployment sets its look in `apps/<app>/config/theme.ts`, which `apps/<app>/config/params.ts` holds as
+`params.ui.theme`: `primaryColor`, one of Mantine's own color names, and `radius`, `xs`, `sm`, `md`, `lg` or `xl`.
+These are the tokens `getTenantTheme` reads from a tenant; the shade stays SSSB's. The app renders them through the
+identity seam's `themeTokens`, an export of that same object (`apps/<app>/src/app-config/identity.ts`), in `pnpm
+dev` as in a deployment; `SssbApp` fails synth on a token or choice the app would throw on. They are built into the
+app: a change needs a new build. The conformance suite's `theme-tokens` check fails an app where the parameter and
+the export differ. The generated app's static demo is themed as no tenant, as a signed-out page is, so it shows the
+deployment's tokens.
+
+Each token is taken from the first that has it:
+
+1. the tenant's own seed record (`themePrimaryColor`, `themeRadius` in the seed's `tenants`), both optional;
+2. the deployment's;
+3. for a signed-out page, or a tenant with no seed record, the first seeded tenant's;
+4. SSSB's default (`indigo`, `md`).
+
+So it holds under every org source, for any tenant with no value of its own. A tenant whose seed record sets a token
+keeps it whatever the deployment says. The color is not checked for contrast: SSSB puts white text on its shade 8,
+which is below WCAG AA's 4.5:1 for `cyan`, `teal`, `green`, `lime`, `yellow` and `orange` (safeinsights/sssb#458).
 
 ### The security page: a person's own second factor
 

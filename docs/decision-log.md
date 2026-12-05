@@ -11642,6 +11642,39 @@ these are its medium and low findings, fixed or left with a reason.
   here: the pending screen's code, the e2e's retry, the port's range, the demo budget, the stories and the README's
   snapshot rule.
 
+## 2026-12-05 — theme tokens from deployment config (safeinsights/sssb#456)
+
+- **The theme was never on the org row.** The issue says it lives on SSSB's org row; no table holds it. `getTenantTheme`
+  reads the seed's tenant record, in a deployment too. So "an org's own value" is that record, and the precedence is
+  per tenant: its record, then the deployment's, then what applied before.
+- **Every tenant with no value of its own**, under any org source. Rejected: only under a fixed org source:
+  `getTenantTheme` knows nothing of the org source, and a deployment under provider organizations has the same need.
+- **The deployment beats the first seeded tenant**, which stood in for an unknown tenant and a signed-out page: its
+  tokens are demo data, not the tenant's own. Rejected: the stand-in first, which would leave the parameter dead for
+  exactly the tenant a deployment has and its seed does not.
+- **Per token**, so a deployment may set only a radius. Rejected: all or nothing.
+- **`SeedTenant`'s theme fields are optional**, so a seeded tenant can take the deployment's. Rejected: required
+  fields, under which no seeded tenant ever would; and the deployment beating the seed, which reverses the precedence.
+- **Two tokens, the two `getTenantTheme` reads**: Mantine's own color names and radius tokens. Rejected: a hex color
+  or a custom palette (ten shades and their contrast to settle; one tokens source is safeinsights/sssb#119), and
+  `primaryShade`, which SSSB fixes for contrast.
+- **Read through the identity seam** (`themeTokens`, optional, looked up by name as `appSeedRows` is). Rejected: the
+  layout passing `params.ui.theme`, since the page scan refuses a layout that names `params`, and widening its
+  allow-list for an app's own file is worse; a new seam module, which would break every app's build; a server
+  environment variable, which `pnpm dev` and the static demo would not have.
+- **The tokens live in `config/theme.ts`**, which `params.ui.theme` holds. Rejected: written inside `params.ts` and
+  re-exported from it, which pulls every deployment parameter into the static demo's bundle.
+- **`@sssb/kit/core/theme-tokens` is published** for the type. Rejected: re-exporting it from `@sssb/kit/theme`, which
+  pulled the app's seam into the typecheck of its `infra/`.
+- **No runtime setting**: `SssbApp` checks `params.ui.theme` and sets nothing; the tokens are built into the app.
+- **The static demo calls `getTenantTheme()`**, with no slug: its one theme is the app's look, not a person's tenant,
+  and renders as before with nothing set. Rejected: the first seeded tenant's slug, under which a set theme never shows.
+- **A conformance check, `theme-tokens`, holds `params.ui.theme` to `themeTokens`**: an app that set only the
+  parameter would deploy and show nothing of it (found in review). Rejected: a test in this repository alone, which
+  covers no adopter's app.
+- **No contrast check on the color.** Rejected: refusing hues whose shade 8 is light under white text, a rule the
+  seed's tenants have never been held to; filed as safeinsights/sssb#458.
+
 ## Readable framework audit rows (2026-12-05, `feat/readable-audit`)
 
 safeinsights/sssb#455: an app's activity page could not say what a framework audit row meant. Each choice below names

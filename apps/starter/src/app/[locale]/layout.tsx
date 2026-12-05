@@ -11,7 +11,6 @@ import { DemoBadge } from '@sssb/kit/components/demo-badge'
 import { routing } from '@sssb/kit/i18n/routing'
 import { DisplayTimeZone } from '@sssb/kit/server-lib/display-time-zone'
 import { getTenantTheme } from '@sssb/kit/theme'
-import { tenants } from '@/seed'
 
 // The auth provider's client runtime, in real mode only: SSSB's real sign-in and invite forms
 // (`@sssb/kit/adapters/real/*`) call its hooks, which throw outside it. Simulated mode loads none of it.
@@ -48,11 +47,10 @@ export default async function LocaleLayout({
     if (!hasLocale(routing.locales, locale)) notFound()
     setRequestLocale(locale)
 
-    // The theming seam (ADR-0005): the ACTIVE tenant drives the theme. Signed-out pages fall back to
-    // this app's FIRST seeded tenant rather than SSSB's DEFAULT_TENANT_SLUG, which names the
-    // world of SSSB's reference app — see the seam notes in SSSB's adoption guide.
+    // The theming seam (ADR-0005): the ACTIVE tenant drives the theme. A signed-out page has no tenant:
+    // it takes the deployment's theme (`params.ui.theme`), else the first seeded tenant's.
     const user = await auth.getCurrentUser()
-    const theme = getTenantTheme(user?.tenantSlug ?? tenants[0]!.slug)
+    const theme = getTenantTheme(user?.tenantSlug)
 
     return (
         <html lang={locale} {...mantineHtmlProps}>

@@ -73,6 +73,29 @@ export type AuthTenancyParams = (
           }
 }
 
+/**
+ * The deployment's theme, the app's `params.ui.theme`, which the app itself renders (`@sssb/kit`'s `getTenantTheme`):
+ * the construct sets nothing from it, and fails synth on a token or choice the app would throw on.
+ */
+export interface ThemeTokensParams {
+    readonly primaryColor?:
+        | 'dark'
+        | 'gray'
+        | 'red'
+        | 'pink'
+        | 'grape'
+        | 'violet'
+        | 'indigo'
+        | 'blue'
+        | 'cyan'
+        | 'teal'
+        | 'green'
+        | 'lime'
+        | 'yellow'
+        | 'orange'
+    readonly radius?: 'xs' | 'sm' | 'md' | 'lg' | 'xl'
+}
+
 /** The scheduled tick: what runs the app's scheduled work (its cron route) in the deployment. */
 export interface ScheduledTickProps {
     /**
@@ -96,7 +119,10 @@ export interface SssbAppProps {
      * underscore (`databaseNameFor`).
      */
     readonly slug: string
-    /** The app's deployment params (`config/params.ts`); the construct reads `database.transport`, `ports`, `auth` and `ui`. */
+    /**
+     * The app's deployment params (`config/params.ts`); the construct reads `database.transport`, `ports`, `auth` and
+     * `ui`.
+     */
     readonly params: {
         readonly database: { readonly transport: DatabaseTransport }
         readonly ports?: OptionalPorts
@@ -104,8 +130,9 @@ export interface SssbAppProps {
         /**
          * Display settings. `timeZone`: the deployment's display time zone, an IANA name such as `America/Chicago`
          * (safeinsights/sssb#454), set as `DISPLAY_TIME_ZONE`; left undefined, times render as they did before.
+         * `theme`: the theme tokens, checked and not set (safeinsights/sssb#456).
          */
-        readonly ui?: { readonly timeZone?: string | undefined }
+        readonly ui?: { readonly timeZone?: string | undefined; readonly theme?: ThemeTokensParams }
     }
     /** The deployment's name, as the app's own policy spells it (`Staging`, `Production`). */
     readonly environment: string

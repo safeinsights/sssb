@@ -9,13 +9,6 @@
 export default {
     outsideApi: {
         files: {
-            // The (protected) group's layout shares this URL; it authorizes, so this entry does not govern it.
-            '[locale]/layout.tsx': {
-                reason:
-                    "The locale layout themes a signed-out page with the default tenant's theme: DEFAULT_TENANT_SLUG is a " +
-                    'constant naming that tenant, and a theme is branding, not org data.',
-                mustMatch: { kind: 'reads-only', names: { DEFAULT_TENANT_SLUG: '@sssb/kit/theme' } },
-            },
             '[locale]/signin/page.tsx': {
                 reason:
                     "Signed out by definition. In simulated mode the dev picker lists the simulated world's people " +
