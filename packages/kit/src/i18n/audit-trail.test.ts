@@ -132,6 +132,14 @@ describe('who: resolveAuditActor', () => {
         })
     })
 
+    test("a member's name is clipped like any other value the line repeats", () => {
+        const long = auditActorsOf(ORG, [
+            { id: 'user_long', name: 'n'.repeat(500), email: 'l@example.test', status: 'active' },
+        ])
+        const view = resolveAuditActor({ orgId: ORG, actorUserId: 'user_long' }, long)
+        expect(Array.from(auditActorLabel(t, view)).length).toBeLessThanOrEqual(120)
+    })
+
     test('a pending invitation is no person: its id is never matched', () => {
         expect(resolveAuditActor({ orgId: ORG, actorUserId: 'inv_cy' }, actors)).toMatchObject({ label: null })
     })
@@ -149,7 +157,9 @@ describe('who: resolveAuditActor', () => {
         const pseudonym = 'erased:6f1c2a9e-1b7d-4c3e-9a55-0d2f8e4b7c61'
         // A member list that somehow held the pseudonym as an id still names nobody: an id with a `:` is never a
         // person's, so the names in hand never hold one.
-        const trap = auditActorsOf(ORG, [{ id: pseudonym, name: 'Re Identified', email: 're@example.test' }])
+        const trap = auditActorsOf(ORG, [
+            { id: pseudonym, name: 'Re Identified', email: 're@example.test', status: 'active' },
+        ])
         const names = new Proxy(trap.names, {
             get(target, key, receiver) {
                 if (key === 'get' || key === 'has') throw new Error('looked up an erased person')
@@ -159,7 +169,8 @@ describe('who: resolveAuditActor', () => {
         const view = resolveAuditActor({ orgId: ORG, actorUserId: pseudonym }, { orgId: ORG, names })
         expect(view).toEqual({ kind: 'erased', pseudonym })
         expect(trap.names.size).toBe(0)
-        expect(auditActorLabel(t, view)).toBe(`An erased person (${pseudonym})`)
+        // The line does not print the pseudonym either: it would tie the person's rows together for every reader.
+        expect(auditActorLabel(t, view)).toBe('An erased person')
         expect(auditActorLabel(t, view)).not.toContain('Re Identified')
     })
 
@@ -220,7 +231,8 @@ describe('the whole line: describeAuditEvent', () => {
             { orgId: ORG, actorUserId: pseudonym, action: 'agreement.accepted', detail: { version: 2 } },
             actors,
         )
-        expect(line).toBe(`An erased person (${pseudonym}): accepted an agreement (2)`)
+        expect(line).toBe('An erased person: accepted an agreement (2)')
+        expect(line).not.toContain(pseudonym)
     })
 
     test('in Spanish', () => {

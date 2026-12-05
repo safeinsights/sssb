@@ -120,7 +120,7 @@ export interface AuditActorMember {
     name: string | null
     email: string
     /** An invitation's id is not a person's: `invited` members are never matched. */
-    status?: 'active' | 'invited'
+    status: 'active' | 'invited'
 }
 
 /** The people one org's rows can be attributed to by name: build it with {@link auditActorsOf}. */
@@ -134,7 +134,11 @@ export interface AuditActors {
 export type AuditActorView =
     /** A person: `label` is their name, else their address, or null when they are not among the members in hand. */
     | { kind: 'person'; id: string; label: string | null }
-    /** An erased person: the pseudonym the erasure wrote, unchanged, and nothing else. */
+    /**
+     * An erased person: the pseudonym the erasure wrote, unchanged, and nothing else. The line does not print it (one
+     * string across the tenant, it ties every row of theirs together for whoever reads the trail); an operator's screen
+     * that needs it to find the person's evidence again reads it here.
+     */
     | { kind: 'erased'; pseudonym: string }
     /** One of SSSB's own writers (`system:scheduler`): `name` is what follows `system:`. */
     | { kind: 'system'; name: string }
@@ -156,7 +160,7 @@ export function auditActorsOf(orgId: string, members: readonly AuditActorMember[
         // `system:` writer, an erased person's pseudonym), so no member list can name one.
         if (member.status === 'invited' || member.id.includes(':')) continue
         const label = member.name?.trim() || member.email.trim()
-        if (label) names.set(member.id, label)
+        if (label) names.set(member.id, clip(label))
     }
     return { orgId, names }
 }
@@ -226,14 +230,14 @@ export function auditWhich(row: Pick<AuditRowView, 'action' | 'detail'>): string
     return topLevel(row.detail)[key] ?? null
 }
 
-/** Who acted, in words: a member's name or address, an erased person's pseudonym, or SSSB's label for the rest. */
+/** Who acted, in words: a member's name or address, or SSSB's label for the rest (an erased person included). */
 export function auditActorLabel(translator: AuditTranslator, actor: AuditActorView): string {
     const t = anyKey(translator)
     switch (actor.kind) {
         case 'person':
             return actor.label ?? t('auditTrail.actor.someone')
         case 'erased':
-            return t('auditTrail.actor.erased', { pseudonym: actor.pseudonym })
+            return t('auditTrail.actor.erased')
         case 'machine':
             return t('auditTrail.actor.machine', { id: clip(actor.id) })
         case 'system': {

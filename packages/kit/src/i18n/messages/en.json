@@ -632,7 +632,7 @@
         "lineWhich": "{who}: {what} ({which})",
         "actor": {
             "someone": "Someone",
-            "erased": "An erased person ({pseudonym})",
+            "erased": "An erased person",
             "machine": "A service credential ({id})",
             "system": "The app"
         },
