@@ -3,6 +3,7 @@
 import { Group, Stack, Text } from '@mantine/core'
 import { useLocale, useTranslations } from 'next-intl'
 import { formatWhen } from './simulator/format-when'
+import { useDisplayTimeZone } from './time-zone'
 
 /** Presentational shape — the timeline entry as both the product route and the world view expose it. */
 export interface JobTimelineItem {
@@ -20,6 +21,7 @@ export interface JobTimelineItem {
 export function JobTimeline({ timeline }: { timeline: JobTimelineItem[] }) {
     const t = useTranslations('jobTimeline')
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
 
     function statusLabel(status: string): string {
         switch (status) {
@@ -50,7 +52,7 @@ export function JobTimeline({ timeline }: { timeline: JobTimelineItem[] }) {
                         {statusLabel(entry.status)}
                     </Text>
                     <Text size="xs" style={{ color: 'inherit', opacity: 0.7, whiteSpace: 'nowrap' }}>
-                        {formatWhen(entry.at, locale)}
+                        {formatWhen(entry.at, locale, timeZone)}
                     </Text>
                     {entry.message ? (
                         <Text size="xs" truncate style={{ color: 'inherit', opacity: 0.7, minWidth: 0 }}>

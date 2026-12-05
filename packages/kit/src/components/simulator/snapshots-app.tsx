@@ -7,6 +7,7 @@ import { presets as appPresets } from '@sssb/app-config/presets'
 import { flags as appSimulatorFlags } from '@sssb/app-config/simulator'
 import { isReservedWorldStartName, WORLD_START_NAME_PATTERN } from '../../core/presets'
 import { formatWhen } from './format-when'
+import { useDisplayTimeZone } from '../time-zone'
 
 export interface Snapshot {
     name: string
@@ -94,6 +95,7 @@ export function SnapshotsApp({
     // Root translator: an app-registered flag's label lives in the APP's catalog (see flagLabel).
     const tRoot = useTranslations()
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
     const [confirmingReset, setConfirmingReset] = useState(false)
     const [name, setName] = useState('')
     // A saved snapshot may not shadow 'reset' or a preset (the server refuses it too): a tour names its
@@ -365,7 +367,9 @@ export function SnapshotsApp({
                                                 {snapshot.name}
                                             </Text>
                                             <Text size="xs" c="gray.5">
-                                                {rowBusy ? t('snapshotsWorking') : formatWhen(snapshot.at, locale)}
+                                                {rowBusy
+                                                    ? t('snapshotsWorking')
+                                                    : formatWhen(snapshot.at, locale, timeZone)}
                                             </Text>
                                         </Stack>
                                         <Group gap={6} wrap="nowrap">

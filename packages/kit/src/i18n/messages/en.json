@@ -118,7 +118,9 @@
         "securitySection": "Security",
         "securityStatusOff": "Sign-in asks for your password only.",
         "securityStatusOn": "Sign-in asks for a code as well as your password.",
-        "securityManage": "Manage security"
+        "securityManage": "Manage security",
+        "timeZoneLabel": "Time zone",
+        "timeZoneUnset": "Your team's time zone"
     },
     "org": {
         "switchLabel": "Switch team",
@@ -140,6 +142,17 @@
         "inviteSent": "Invitation sent to {email}",
         "inviteDuplicate": "That address is already a member or has a pending invitation.",
         "inviteFailed": "Something went wrong sending the invitation. Please try again."
+    },
+    "timeZone": {
+        "browser": "Use my browser's time zone",
+        "noMatch": "No time zone matches.",
+        "orgTitle": "Time zone",
+        "orgHint": "Times are shown in this zone to everyone in the team who has not chosen their own.",
+        "orgLabel": "Team's time zone",
+        "orgUnset": "The site's default",
+        "save": "Save",
+        "saveError": "The time zone could not be saved: try again.",
+        "saved": "Saved."
     },
     "events": {
         "toggleGlyph": "▸",
