@@ -454,6 +454,16 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   merged catalogs stay key- and placeholder-identical.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
+- Times are shown in the display time zone, with the zone's short name; storage stays UTC. The zone is the person's
+  own, else their team's, else `params.ui.timeZone` (an IANA name, which `SssbApp` passes as `DISPLAY_TIME_ZONE`); with
+  none set, every time renders as before. The locale layout renders `DisplayTimeZone`
+  (`@sssb/kit/server-lib/display-time-zone`) inside `NextIntlClientProvider`, around everything that shows a time, and
+  the static demo passes `params.ui.timeZone` to `DisplayTimeZoneProvider` (`@sssb/kit/components/time-zone`). A
+  component of your own formats an instant with `formatInstant` (`@sssb/kit/core/time-zone`) and `useDisplayTimeZone()`,
+  or with next-intl's `useFormatter()`. A person sets theirs where `ProfileScreen` is given `initial.timeZone`, saved
+  with `auth.updateProfile({ timeZone })`; an org admin sets the team's through a route of yours that authorizes
+  `update` on the `Org` and calls `setOrgTimeZone` (`@sssb/kit/db/org-time-zone`), as `OrgTimeZoneCard` expects. Under
+  a fixed org source no one may update the `Org`: authorize on a subject of your own.
 
 ## Tests
 

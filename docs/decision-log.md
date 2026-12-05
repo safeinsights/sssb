@@ -11641,3 +11641,61 @@ these are its medium and low findings, fixed or left with a reason.
   (nothing acts on the 401) and safeinsights/sssb#450 (the internal-module count has no rule). Not filed, as fixed
   here: the pending screen's code, the e2e's retry, the port's range, the demo budget, the stories and the README's
   snapshot rule.
+
+## A layered display time zone (2026-12-05, `feat/display-time-zone`)
+
+safeinsights/sssb#454, widened by the maintainer on 2026-12-05 from one deployment zone to a chain: the person's
+setting, then the org's, then the deployment's (`params.ui.timeZone`), then UTC. Storage stays UTC.
+
+- **"Unset" renders as before, not as UTC with a name.** With no layer set, `resolveDisplayTimeZone` answers
+  `undefined` and every surface formats as it did: the personal-data days in UTC, the Simulator's and the bell's times
+  in the browser's zone, next-intl at its own default (the server's zone, UTC on Lambda), and no zone name anywhere.
+  The chain's "then UTC" is that server default. Rejected: ending the chain in a literal `UTC`, which would add "UTC"
+  to every time and move the Simulator's from the browser's zone on every deployment that sets nothing, against the
+  issue's "an unset parameter renders exactly as today".
+- **The zone's short name is appended from a second formatter** (`timeZoneAbbreviation`), so a time keeps the
+  `dateStyle`/`timeStyle` look it had. Rejected: `timeZoneName` in the same formatter, which `Intl` refuses beside
+  `dateStyle` and `timeStyle`, so every format's shape would change. The short name is whatever `Intl` gives the
+  locale: "CST" in `en-US`, "GMT-6" where the locale has no abbreviation.
+- **A day carries the name too** ("Dec 6, 2026 GMT+9"): it is that zone's day, which can differ from UTC's. Rejected:
+  a bare day, which would not say whose calendar it is.
+- **SSSB's screens read a context of the kit's (`useDisplayTimeZone`), not next-intl's `useTimeZone()`.** next-intl
+  always has a zone (it falls back to the server's), so it cannot say "unset"; screens reading it would render every
+  unset deployment in the server's zone with a name. next-intl's zone is still set from the same layers, by SSSB's
+  request config, so an app's own `useFormatter()` agrees with SSSB's screens wherever a layer is set.
+- **"Use my browser's zone" is the browser's to resolve, after hydration.** `DisplayTimeZoneProvider` reads it through
+  `useSyncExternalStore`, whose server snapshot is the server's resolution, so the server's markup and the first client
+  render agree (no hydration error), and the browser's zone replaces it once the page is live; the provider then
+  re-provides next-intl's locale and messages with that zone. Rejected: a cookie the browser writes with its zone
+  (another cookie on every request, untrusted input to validate, and a stale zone after travel until it is rewritten),
+  and rendering times only on the client (empty markup and a layout shift on every page).
+- **The org layer is read without `authorize`, as the theme is**: it is the display setting of the org the session
+  itself places the person in. `DisplayTimeZone` is a kit component the layout renders as a JSX tag, so the layout
+  stays a page that reads nothing, and the page check's allow-list (`PAGE_IMPORTS`) does not grow. Rejected: a getter
+  the layout calls, which would have needed an allow-list entry.
+- **Who sets the org's zone: its admins** (`authorize(user, user.orgSlug, 'update', { type: 'Org', orgId })`, which
+  `canManageOrg` already decides), through a route of the app's that calls `setOrgTimeZone`; it records
+  `org.time-zone-set` with the zone as its detail. Under a fixed org source no one may update the `Org`, so an app there
+  authorizes on a subject of its own. Rejected: an operator-only setting (no request may write it, as
+  `provider_org_id`), which leaves a team no say in its own zone; and any member, which lets one member change every
+  colleague's times. The audit row is written after the update, not in its transaction, as `recordAuditEvent` takes
+  the port: a failure between the two leaves the change unrecorded, as every audited write here would.
+- **The person's setting is stored where their locale is**: the identity provider's public metadata (`timeZone`
+  beside `locale`) in real mode, the profile overrides in simulated mode, set through `updateProfile`, with `null`
+  clearing it. Like the locale it is the account's own, so `clearAppData` leaves it. Rejected: a table of SSSB's, which
+  would need its own personal-data inventory entry, RLS and erasure for one string the provider already keeps.
+- **A name is checked twice, and stored in the runtime's spelling.** `isIanaTimeZone` takes a name `Intl` accepts and
+  whose shape is an IANA name's (no offsets such as `+05:00`, which recent engines accept), within 64 characters;
+  migration 0027's CHECK holds the column to the same shape and bound, and `@sssb/cdk` repeats the check (its test
+  holds the two to one verdict, as its other settings are held). Rejected: membership in `Intl.supportedValuesOf`,
+  which leaves out aliases (`US/Central`) and, on some engines, `UTC`.
+- **A malformed `DISPLAY_TIME_ZONE` throws** when the zone is resolved, so a deployment that sets one fails loudly;
+  `SssbApp` refuses it at synth first. Rejected: passing over it, which would show times in the wrong zone unnoticed.
+- **The profile route answers 400 `invalid-time-zone`** for a zone that is not one, where it ignores an unknown locale:
+  a mistyped zone would otherwise silently fall back to the team's. `ProfileScreen` shows its field only when the app
+  gives `initial.timeZone`, so an app that has not wired it sees the screen it had.
+- **The static demo has the deployment layer alone** (`params.ui.timeZone`): it has no server, and its world has no
+  profile zone or org setting. **Schedule summaries stay in UTC** ("Mondays at 13:00 UTC"): a schedule's rule is
+  defined in UTC (`@sssb/kit/core/schedules`), and the summary states the rule. **Emails and notification copy keep
+  their UTC days**: they are rendered for a recipient outside any request, which has none of the layers;
+  safeinsights/sssb#460 carries it.
