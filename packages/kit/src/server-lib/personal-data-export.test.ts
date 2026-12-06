@@ -1822,7 +1822,7 @@ describe("an export run's time to make its copy is bounded by the tick's deadlin
      * A run of a fresh person's export that starts `startsAt` milliseconds into the tick, whose export hook takes
      * `takes` milliseconds of the wall clock (`Date.now`, moved by the hook rather than waited for).
      */
-    async function runStartingAt(startsAt: number, takes: number) {
+    async function runStartingAt(startsAt: number, takes: number, exportMinBudgetMs?: number) {
         const person = newPerson()
         const { request } = await ask(person)
         let wall = TICK + startsAt
@@ -1839,7 +1839,11 @@ describe("an export run's time to make its copy is bounded by the tick's deadlin
                 port,
                 harbor,
                 request.id,
-                deps({ inventory: hook, exportDeadline: DEADLINE }),
+                deps({
+                    inventory: hook,
+                    exportDeadline: DEADLINE,
+                    ...(exportMinBudgetMs !== undefined && { exportMinBudgetMs }),
+                }),
                 T0,
             )
             return { id: request.id, outcome }
@@ -1862,7 +1866,7 @@ describe("an export run's time to make its copy is bounded by the tick's deadlin
 
     it('does not start a build with under a second left: the export stays due, unclaimed, no attempt spent', async () => {
         const { id, outcome } = await runStartingAt(26_500, 0)
-        expect(outcome).toEqual({ outcome: 'skipped', state: 'requested' })
+        expect(outcome).toEqual({ outcome: 'skipped', state: 'requested', reason: 'export.deadline' })
         expect(await getPersonalDataRequest(port, harbor, id)).toMatchObject({
             state: 'requested',
             attempts: 0,
@@ -1870,5 +1874,21 @@ describe("an export run's time to make its copy is bounded by the tick's deadlin
         })
         expect(copiesOf(id)).toEqual([])
         expect(sent).toEqual([])
+    })
+
+    it('given a least time to start with (`exportMinBudgetMs`, the tick passes 6 s), claims no copy with less (safeinsights/sssb#471)', async () => {
+        // 5 seconds left: a copy a second-floor run would start, and this one does not.
+        const { id, outcome } = await runStartingAt(22_000, 0, 6_000)
+        expect(outcome).toEqual({ outcome: 'skipped', state: 'requested', reason: 'export.deadline' })
+        expect(await getPersonalDataRequest(port, harbor, id)).toMatchObject({ state: 'requested', attempts: 0 })
+        expect(copiesOf(id)).toEqual([])
+        // At 21 seconds, 6 left: the copy is made as in any tick, in what is left.
+        expect((await runStartingAt(21_000, 5_900, 6_000)).outcome).toEqual({ outcome: 'done' })
+    })
+
+    it('refuses an `exportMinBudgetMs` that is not a number of milliseconds, before claiming anything', async () => {
+        for (const bad of [Number.NaN, -1, Number.POSITIVE_INFINITY]) {
+            await expect(runStartingAt(1_000, 0, bad)).rejects.toThrow(/exportMinBudgetMs/)
+        }
     })
 })

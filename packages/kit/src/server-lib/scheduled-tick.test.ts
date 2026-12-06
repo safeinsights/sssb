@@ -736,17 +736,17 @@ describe('runScheduledTick', () => {
         expect(await erasureState(erasure), 'the next tick runs it').toBe('settling')
     })
 
-    test('starts no export build with under 3 seconds left in a tick, and leaves it due, unclaimed (safeinsights/sssb#471)', async () => {
+    test('starts no export build with under 6 seconds left in a tick, and leaves it due, unclaimed and counted deferred (safeinsights/sssb#471)', async () => {
         const { runScheduledTick } = await import('./scheduled-tick')
         const id = await insertExport('fixture-export-short')
-        // Every reading of the wall clock after the tick's first is 24.5 seconds on: 2.5 left before the copy's deadline,
-        // which a run of its own (a second at least) would start a copy with.
+        // Every reading of the wall clock after the tick's first is 22 seconds on: 5 left before the copy's deadline, which
+        // a run of its own (a second at least) would start a copy with, and an unmoved tick never starts one with.
         const start = Date.now()
         let readings = 0
-        const wall = vi.spyOn(Date, 'now').mockImplementation(() => (readings++ === 0 ? start : start + 24_500))
+        const wall = vi.spyOn(Date, 'now').mockImplementation(() => (readings++ === 0 ? start : start + 22_000))
         try {
             const late = await runScheduledTick({ clock: () => 0 })
-            expect(late.personalDataExports).toMatchObject({ failed: 0 })
+            expect(late.personalDataExports).toMatchObject({ ran: 0, failed: 0, deferred: 1 })
         } finally {
             wall.mockRestore()
         }

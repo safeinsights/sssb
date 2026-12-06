@@ -134,10 +134,12 @@ export interface PersonalDataRunDeps {
      */
     exportDeadline?: number | undefined
     /**
-     * The least time left until `exportDeadline`, in milliseconds, in which a run starts making a copy, and which its
-     * replay of its tenant's erasure log leaves it: a second unless given. The scheduled tick passes
-     * `PERSONAL_DATA_EXPORT_MIN_BUILD_MS` (../db/drain-budget.ts, 3 seconds), so a run started late in a tick whose
-     * windows moved (safeinsights/sssb#471) does not spend an attempt on a copy it has no time to make.
+     * The least time left until `exportDeadline`, in milliseconds, at a run's start, in which it claims an export to
+     * make its copy: a second unless given. With less, the run claims nothing, spends no attempt and leaves the export
+     * due (outcome `skipped`, reason `export.deadline`). The scheduled tick passes `PERSONAL_DATA_EXPORT_MIN_START_MS`
+     * (../db/drain-budget.ts, 6 seconds), so a run started late in a tick whose windows moved (safeinsights/sssb#471)
+     * never starts a copy with less time than an unmoved tick gives it. What the run's replay of its tenant's log leaves
+     * the build is held to a second whatever this says.
      */
     exportMinBudgetMs?: number | undefined
     /**
@@ -794,7 +796,8 @@ export type PersonalDataRunOutcome =
           /**
            * `export.replay`: an export to make that waits for its tenant's erasure log to be replayed, in full and with
            * a second of the tick left for its build: nothing of the person read, no attempt spent, still due, and
-           * `last_error` `export.replay` on its row. `erase.deadline`: an erasure whose run reached its `eraseDeadline`
+           * `last_error` `export.replay` on its row. `export.deadline`: an export to make whose run started with less than
+           * its `exportMinBudgetMs` left before its `exportDeadline`: not claimed, nothing written, still due. `erase.deadline`: an erasure whose run reached its `eraseDeadline`
            * between steps, released where it was, no attempt spent, due at once (or, released again straight after a
            * release with none of step 3's calls finished, its attempt kept and backed off), `last_error`
            * `erase.deadline`. `erase.replay`: an erasure the
@@ -802,7 +805,7 @@ export type PersonalDataRunOutcome =
            * left to the replay after a backup restore to resume (./personal-data-replay.ts), nothing recorded or
            * erased, no attempt spent, due at once, `last_error` `erase.replay`. The tick counts each `deferred`.
            */
-          reason?: 'export.replay' | 'erase.deadline' | 'erase.replay'
+          reason?: 'export.replay' | 'export.deadline' | 'erase.deadline' | 'erase.replay'
       }
     /**
      * A held request whose hold was never announced (no `-held` event): its missing `-requested` recorded, announced
@@ -1737,6 +1740,9 @@ const PERSONAL_DATA_EXPORT_REPLAY_MS = 3_000
 /** What an export waiting for its tenant's erasure log to be replayed says, as its `last_error` and its run's reason. */
 const EXPORT_REPLAY_WAIT = 'export.replay'
 
+/** The reason of a run that left an export to make unclaimed, with too little of the tick left (`exportMinBudgetMs`). */
+const EXPORT_DEADLINE = 'export.deadline'
+
 /**
  * Says that no export is made in a tenant for now: once per tenant per tick where the tick's verdicts are given
  * (`replayVerdicts`), on every such run otherwise.
@@ -1820,7 +1826,7 @@ async function tellExportReady(
     })
 }
 
-/** The least time left until `exportDeadline` in which a run starts its copy: `exportMinBudgetMs`, checked, or a second. */
+/** The least time left until `exportDeadline` at a run's start to claim a copy: `exportMinBudgetMs`, checked, or a second. */
 function exportMinBudgetOf(deps: PersonalDataRunDeps): number {
     const least = deps.exportMinBudgetMs ?? PERSONAL_DATA_EXPORT_MIN_BUDGET_MS
     if (!Number.isFinite(least) || least < 0) {
@@ -1946,7 +1952,7 @@ async function runExportRequest(
         deps.exportDeadline - started < exportMinBudgetOf(deps)
     ) {
         // Too little of the tick left to make a copy: not claimed, so no attempt is spent, and a later tick runs it.
-        return { outcome: 'skipped', state: found.state }
+        return { outcome: 'skipped', state: found.state, reason: EXPORT_DEADLINE }
     }
     if (
         (found.state === 'requested' || found.state === 'running') &&
@@ -2136,14 +2142,16 @@ async function runExportRequest(
                         maxItems: PERSONAL_DATA_EXPORT_REPLAY_MAX_ITEMS,
                         deadline: Math.min(
                             started + PERSONAL_DATA_EXPORT_REPLAY_MS,
-                            (deps.exportDeadline ?? Number.POSITIVE_INFINITY) - exportMinBudgetOf(deps),
+                            (deps.exportDeadline ?? Number.POSITIVE_INFINITY) - PERSONAL_DATA_EXPORT_MIN_BUDGET_MS,
                         ),
                     },
                 )
                 deps.replayVerdicts?.set(tenantId, { clean, told: false })
                 // A replay that ran long (an entry's work after its read of the values is never cut short) may have left
                 // the build too little of the tick.
-                late = deps.exportDeadline !== undefined && deps.exportDeadline - Date.now() < exportMinBudgetOf(deps)
+                late =
+                    deps.exportDeadline !== undefined &&
+                    deps.exportDeadline - Date.now() < PERSONAL_DATA_EXPORT_MIN_BUDGET_MS
             }
             if (!clean || late) {
                 // Released: the attempt the claim counted given back (the claimed row's, whatever this run first read),

@@ -185,18 +185,6 @@ export const PERSONAL_DATA_EXPORTS_WINDOW_MS = 21_000
 export const PERSONAL_DATA_MAX_SHIFT_MS = 4_000
 
 /**
- * The least time an export's run started by the tick keeps for its copy (safeinsights/sssb#471): 3 seconds before
- * `PERSONAL_DATA_EXPORT_DEADLINE_MS`, at its start and after its replay of its tenant's erasure log (the run's
- * `exportMinBudgetMs`, ../server-lib/personal-data.ts). It is the least an export started in an unmoved window could
- * have after that replay (started at 21, replaying until 24), so in an unmoved tick a run starts, and replays, as before;
- * only a replay whose last entry ran past its own deadline now releases the export where it built with 1 to 3 seconds
- * before. A run that starts after 24 seconds in a moved tick makes no copy and spends no attempt: the export stays due
- * for a later tick. An
- * expiry, a cancel or a cleanup, which make no copy, still run until the exports' window closes.
- */
-export const PERSONAL_DATA_EXPORT_MIN_BUILD_MS = 3_000
-
-/**
  * What an export's run needs of the server's 30 seconds once its copy is made (safeinsights/sssb#388): 3 seconds, for
  * the put of a copy no larger than its size bound, the move to `done`, its audit, the notice and the response.
  */
@@ -210,6 +198,16 @@ const PERSONAL_DATA_EXPORT_FINISH_MS = 3_000
  * start its build, and the export stays due for a later tick.
  */
 export const PERSONAL_DATA_EXPORT_DEADLINE_MS = 30_000 - PERSONAL_DATA_EXPORT_FINISH_MS
+
+/**
+ * The least time an export's run started by the tick must have left before `PERSONAL_DATA_EXPORT_DEADLINE_MS`, at its
+ * start, to claim an export and make its copy (safeinsights/sssb#471): 6 seconds, what a run started at the close of
+ * an unmoved exports' window (21 seconds) has. So an unmoved tick runs its exports exactly as before, and a tick whose
+ * windows moved starts no copy with less time than an unmoved one gives it: a copy reached after 21 seconds is left due
+ * for a later tick, with no attempt spent (the run's `exportMinBudgetMs`, ../server-lib/personal-data.ts). An expiry,
+ * a cancel or a cleanup, which make no copy, still run until the exports' window closes.
+ */
+export const PERSONAL_DATA_EXPORT_MIN_START_MS = PERSONAL_DATA_EXPORT_DEADLINE_MS - PERSONAL_DATA_EXPORTS_WINDOW_MS
 
 /**
  * The share of a bounded drain's window, from the moment it starts to its deadline, in which it may list tenants: half.

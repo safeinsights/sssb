@@ -8,7 +8,7 @@ import {
     ERASURE_REPLAY_WINDOW_MS,
     PERSONAL_DATA_ERASE_DEADLINE_MS,
     PERSONAL_DATA_EXPORT_DEADLINE_MS,
-    PERSONAL_DATA_EXPORT_MIN_BUILD_MS,
+    PERSONAL_DATA_EXPORT_MIN_START_MS,
     PERSONAL_DATA_EXPORTS_WINDOW_MS,
     PERSONAL_DATA_MAX_SHIFT_MS,
     PERSONAL_DATA_WINDOW_MS,
@@ -381,7 +381,7 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         tickPersonalDataDeps(
             wallStart + PERSONAL_DATA_EXPORT_DEADLINE_MS,
             wallStart + PERSONAL_DATA_ERASE_DEADLINE_MS + shift,
-            PERSONAL_DATA_EXPORT_MIN_BUILD_MS,
+            PERSONAL_DATA_EXPORT_MIN_START_MS,
         ),
         {
             erasures: drainBudget(budget.maxPersonalData, budget.personalDataWindowMs),

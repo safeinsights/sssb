@@ -266,10 +266,10 @@ describe("the personal-data work's windows after drains that ran long (#471)", (
         )
     })
 
-    test('an export run is told to keep 3 seconds for its copy, whatever moved', async () => {
+    test('an export run is told to claim a copy only with 6 seconds left, whatever moved', async () => {
         for (const endedAt of [0, 19_500, 25_000]) {
             await tickAfterWake(0, undefined, endedAt)
-            expect(seen.exportMinBudgetMs, String(endedAt)).toBe(3_000)
+            expect(seen.exportMinBudgetMs, String(endedAt)).toBe(6_000)
         }
     })
 

@@ -11904,16 +11904,20 @@ exports never started.
   call that runs past its deadline, the replay and the exports, where it had 11. The shift is measured on the tick's
   clock and added to the run deadlines on the wall clock, as the windows are. It applies whatever made the work start
   late: a long wake, a slow delivery or an inline job.
-- **An export's run started by the tick keeps 3 seconds for its copy** (`PERSONAL_DATA_EXPORT_MIN_BUILD_MS`, passed as
-  the run's new `exportMinBudgetMs`; a second unless given, as before). The review found that a moved window let an
-  export start at up to 25 seconds against the copy's fixed 27, where a run with as little as a second left claims the
-  export and builds, and a copy that misses its budget spends one of its five attempts (`export.timeout`). Before,
-  such an export did not start at all and spent nothing. Three seconds is the least an export in an unmoved window
-  could have after its own replay of its tenant's log (started at 21, replaying until 24), so an unmoved tick starts
-  and replays as it did. A run past 24 seconds is not claimed, and an expiry, a cancel or a cleanup, which make no
-  copy, still run until 25. Rejected: not counting an attempt for a timeout the tick's deadline caused, which needs a
-  guard against a copy released on every tick for ever, as the erasures' `erase.deadline` has; and not moving the
-  exports' window, which would let the erasures and the replay, moved, take the exports' whole window.
+- **An export's run started by the tick claims a copy only with 6 seconds left before the copy's deadline**
+  (`PERSONAL_DATA_EXPORT_MIN_START_MS`, 27 less the exports' 21, passed as the run's new `exportMinBudgetMs`; a second
+  unless given, as before). With less, it claims nothing, spends no attempt and says `export.deadline`, which the tick
+  counts as deferred. The first review found that a moved window let an export start at up to 25 seconds, where a run
+  with a second left claims the export and builds, and a copy that misses its budget spends one of its five attempts
+  (`export.timeout`). A first fix kept 3 seconds at the start and after the run's own log replay. The second review
+  found that still let a moved tick on a many-tenant deployment, whose erasures and replay fill their moved windows,
+  build in 3 seconds a copy an unmoved tick builds in 6, and that two of the floor's three sites had no test. Six
+  seconds at the start only is what an unmoved tick always gives: such a tick runs its exports exactly as before, and a
+  moved one starts no copy with less. So the moved exports' window serves the runs that make no copy (an expiry, a
+  cancel, a cleanup), and a copy reached after 21 seconds waits for a later tick, as before the change. Rejected: not
+  counting an attempt for a timeout the tick's deadline caused, which needs a guard against a copy released on every
+  tick for ever, as the erasures' `erase.deadline` has; and not moving the exports' window, which would let the moved
+  erasures and replay take the exports' whole window.
 - **The overrun is measured from the later of the deliveries' window and 2 seconds before the erasures' window**,
   which with the defaults are both 16 seconds. With a custom deliveries' window that closes early (8 seconds, say), a
   delivery ending at 12 would otherwise have moved the work 4 seconds for nothing, giving away the export's and the
@@ -11942,5 +11946,6 @@ exports never started.
   moving with them, the copy deadline not moving, and the other drains' windows unchanged. Its wake cases now expect the
   shift after a wake past 16 seconds. Forcing the shift to 0 turned 13 of them red, and removing the 4-second bound
   turned 7 red. After the review: a slow delivery moves the windows too (red with the shift measured before the
-  deliveries), an early deliveries' window does not (red when measured from it alone), and an export with 2.5 seconds
-  left is not claimed and spends no attempt (red without the floor passed).
+  deliveries), an early deliveries' window does not (red when measured from it alone), and an export with 5 seconds left is
+  not claimed, spends no attempt and counts as deferred (red without the floor passed, with a floor of 3, and without
+  the reason).
