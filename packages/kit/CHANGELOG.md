@@ -1,5 +1,194 @@
 # @sssb/kit
 
+## 0.20.0
+
+### Minor Changes
+
+- 06fbeaa: ### A deployment's display time zone: `params.ui.timeZone`
+
+    **Kind.** operator
+
+    **Action.** optional
+
+    **What changed.** `SssbApp` reads `params.ui.timeZone`, an IANA name such as `America/Chicago`, refuses one that is not
+    (and any key under `ui` it does not know) at synth, and sets `DISPLAY_TIME_ZONE` on the server. The server throws on a
+    `DISPLAY_TIME_ZONE` that is not a zone name. Left out, nothing is set and times render as before.
+
+    **To adopt.** To show times in one zone to everyone whose team and profile set none, add
+    `ui: { timeZone: 'America/Chicago' }` to `config/params.ts`. A deployment not built by `SssbApp` sets
+    `DISPLAY_TIME_ZONE` itself. `pnpm dev` reads `DISPLAY_TIME_ZONE` alone, not `params.ui.timeZone`: set it in your dev
+    environment to see the zone there. If your `config/params.ts` already has a `ui` block of its own and passes it to
+    `SssbApp`, move or rename its keys: `SssbApp` now refuses any key under `ui` but `timeZone` and `theme`.
+
+- 06fbeaa: ### A layered display time zone
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** SSSB shows times in a display time zone, with the zone's short name ("Dec 5, 2026, 12:30 PM CST"): the
+    person's own (an IANA name, or "use my browser's zone"), else their team's, else the deployment's
+    (`params.ui.timeZone`); with none set, every time renders exactly as before. SSSB's screens and the Simulator read it
+    (emails, notification copy and schedule summaries keep their UTC days and times: safeinsights/sssb#460), and SSSB's
+    next-intl request config gives it to next-intl as `timeZone`. Storage stays UTC. Four subpaths are new:
+    `@sssb/kit/core/time-zone` (`isIanaTimeZone`, `resolveDisplayTimeZone`, `formatInstant`),
+    `@sssb/kit/components/time-zone` (`DisplayTimeZoneProvider`, `useDisplayTimeZone`, `TimeZoneSelect`, `OrgTimeZoneCard`),
+    `@sssb/kit/server-lib/display-time-zone` (`DisplayTimeZone`, `requestDisplayTimeZone`) and `@sssb/kit/db/org-time-zone`
+    (`setOrgTimeZone`, `orgTimeZone`). `AuthUser` carries an optional `timeZone`, and `ProfileUpdate` takes one (`null` or
+    `''` clears it); SSSB's auth adapters keep it beside the locale. `ProfileScreen` shows a time zone field when
+    `initial.timeZone` is given. A team admin's change is audited as `org.time-zone-set`.
+
+    **To adopt.** In the locale layout, wrap what sits inside `NextIntlClientProvider` in `DisplayTimeZone`:
+
+    ```tsx
+    import { DisplayTimeZone } from '@sssb/kit/server-lib/display-time-zone'
+
+    ;<NextIntlClientProvider>
+        <DisplayTimeZone>
+            <MantineProvider theme={theme}>…</MantineProvider>
+        </DisplayTimeZone>
+    </NextIntlClientProvider>
+    ```
+
+    Without it SSSB's screens keep their old zones (the request config still sets next-intl's). To let a person choose, pass
+    `timeZone: user.timeZone ?? ''` in `ProfileScreen`'s `initial` and send its values to `auth.updateProfile` as they are:
+    `''`, the screen's "none of my own", clears the person's zone, as `null` does. To let a team's admins choose, add a
+    route that authorizes `authorize(user, user.orgSlug, 'update', { type: 'Org', orgId: user.orgSlug })` and calls
+    `setOrgTimeZone(db, { tenantId, orgId, timeZone, actorUserId: user.id })`, with `tenantId` from `tenantIdForSlug(db,
+user.tenantSlug)` (`@sssb/kit/db/tenant-lookup`) and `orgId` from `orgIdForSlug(db, tenantId, user.orgSlug)`
+    (`@sssb/kit/db/org-lookup`), and render `OrgTimeZoneCard` for them. Under a fixed org source the ordinary rule admits no
+    one to update the `Org`: authorize on a subject of your own. An auth adapter of your own may leave `timeZone` out of
+    `AuthUser`; one that takes it reads `''` as a clear, as `null`, since that is what `ProfileScreen` sends for "none of my
+    own". If your catalogs have a top-level `timeZone` namespace of your own, rename it: the name is now the framework's,
+    and the conformance suite's `i18n-partition` check fails an app namespace that takes a framework name.
+
+    **Now deletable.** A hand-rolled `Intl.DateTimeFormat` with a hardcoded `timeZone` around SSSB's times.
+
+- fc1baf3: ### A slot for your legal links on the sign-in and invitation screens
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** `SignInScreen`, `AcceptInviteScreen`, `AcceptInviteShell` and the static demo's `DemoShell` take an
+    optional `legal` node, shown below the screen's card. Nothing renders without it. The content, any legal pages and any
+    footer stay your app's.
+
+    **To adopt.** Write a `'use client'` component of your own with your links or text, its copy and accessible names from
+    your catalog, and pass it as `legal={<LegalLinks />}` in every branch of your sign-in and accept-invite pages and to
+    `DemoShell` in your static demo.
+
+    **Now deletable.** A copy or wrapper of SSSB's sign-in or accept-invite screen made only to put legal links on it.
+
+- 7d3c70a: ### Audit rows you can show as one line: which job ran, labels for SSSB's verbs, and actor names
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** SSSB's audit rows now say which thing they acted on, in the row's `detail`: `schedule.fired` the
+    `jobKind` and the fired job's `jobId`, `schedule.disabled` the `jobKind`, `webhook.delivered` and `webhook.dead` the
+    `eventKind` and `endpointId` (with `attempts` where a delivery was tried, and a death's `reason`), and `membership.invited` the `role` offered.
+    Rows written before the upgrade stay as they were. Two new subpaths make a row one readable line:
+    `@sssb/kit/core/audit` (`describeAuditEvent`, with `auditActionLabel`, `auditWhich`, `auditActorLabel`,
+    `resolveAuditActor` and `auditActorsOf` beside it, and `FRAMEWORK_AUDIT_ACTIONS`) labels SSSB's verbs from the
+    framework catalog's new `auditTrail` namespace, in English and Spanish, and your own verbs from your catalog's
+    `auditActions` namespace; `@sssb/kit/server-lib/audit-actors` (`loadAuditActors`) names actors from the members of the
+    session's own org, after it authorizes reading that team's member list. An erased person's pseudonym is never looked
+    up, and the line says "An erased person" without printing it.
+
+    **To adopt.** Nothing breaks unless your app's catalog already has a top-level `auditTrail` namespace, which is now
+    SSSB's: the conformance suite's `i18n-partition` check fails on it, so rename yours. To show your trail, read your
+    org's `audit_events` rows inside `db.withTenant()` after authorizing, then
+    `const actors = await loadAuditActors({ db, auth }, user)` (it throws `ForbiddenError` for a person who may not read
+    the team's member list: check `canInActiveOrg(user, 'read', 'Membership')` first and pass `null` for them) and
+    `describeAuditEvent(await getTranslations(), { orgId, actorUserId, action, detail }, actors)` for each row, with a
+    translator that has no namespace. Label your own verbs, as plain text with no ICU arguments, under `auditActions` in
+    `messages/en.json` and `messages/es.json` (`"auditActions": { "item": { "archived": "archived an item" } }`) and add
+    `'auditActions'` to `APP_NAMESPACES` in `src/app-config/messages.ts`. If your routes record `job.submitted` or
+    `agreement.accepted`, add `detail: { jobKind: kind }` and `detail: { version: agreement.version }` so those rows say
+    which.
+
+    **Now deletable.** A hand-written map from audit verbs to display text for SSSB's own verbs, and a lookup of each
+    audit actor's id against the identity provider.
+
+- 86bb486: ### A signed-out page and the static demo take the deployment's theme
+
+    **Kind.** scaffold
+
+    **Action.** optional
+
+    **What changed.** The generated app's locale layout calls `getTenantTheme(user?.tenantSlug)`, with no fallback slug, so a
+    signed-out page takes the deployment's theme tokens and otherwise the first seeded tenant's, as before. It no longer
+    imports `tenants`, and its authorization exemption no longer names it. Its static demo calls `getTenantTheme()`, so the
+    demo shows the deployment's tokens too.
+
+    **To adopt.** In `src/app/[locale]/layout.tsx`, drop the fallback slug and the `tenants` import, and in
+    `src/demo-static/main.tsx` call `getTenantTheme()` and drop its `tenants` import. In
+    `authz-exemptions.mjs`, remove `tenants` from the `[locale]/layout.tsx` entry's `names`: the conformance suite fails a
+    listed name no page uses. Left as it is, your layout themes a signed-out page as the tenant it names, whose own seed
+    tokens beat the deployment's.
+
+    **Now deletable.** A fallback tenant slug passed to `getTenantTheme` in a layout or the static demo.
+
+- 86bb486: ### Theme tokens from deployment config
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** A deployment can set its primary color and radius in config: `params.ui.theme`, which
+    `getTenantTheme` reads through a new optional export of the identity seam, `themeTokens`, and `SssbApp` checks at synth.
+    Each token is the tenant's own seed value, else the deployment's, else what it was before; it holds under every org
+    source. `SeedTenant`'s `themePrimaryColor` and `themeRadius` are now optional, `getTenantTheme`'s slug may be left out,
+    and the token types are published at `@sssb/kit/core/theme-tokens`. A conformance check, `theme-tokens`, fails an app whose
+    `params.ui.theme` and `themeTokens` differ. With neither set, pages render as before and the check passes.
+
+    **To adopt.** Add `config/theme.ts`:
+
+    ```ts
+    import type { ThemeTokens } from '@sssb/kit/core/theme-tokens'
+
+    export const theme: ThemeTokens = { primaryColor: 'violet', radius: 'sm' }
+    ```
+
+    Put it under `ui` in `config/params.ts` (`ui: { theme }`, beside any `timeZone`), and in `src/app-config/identity.ts` write `export { theme as
+themeTokens } from '../../config/theme'` (both are needed: the app renders the export, synth checks the parameter,
+    and the conformance check holds them together). A tenant whose seed record sets a token keeps it, so leave the token
+    out of the record of a tenant that should take the deployment's. Code of yours that reads `themePrimaryColor` or
+    `themeRadius` from a `SeedTenant` must now allow for `undefined`.
+
+    **Now deletable.** A seed record added or edited only to give a deployment its look; a hand-merged theme override
+    around `getTenantTheme` for the primary color or radius.
+
+### Patch Changes
+
+- 06fbeaa: ### Migration 0027: an org's display time zone
+
+    **Kind.** migration
+
+    **Action.** none
+
+    **What changed.** Framework migration 0027 adds `organizations.time_zone`, nullable text holding an IANA name's shape
+    (at most 64 characters), and grants `app_user` UPDATE on it, which the existing update policy keeps inside the request's
+    tenant. Every row starts without one, so nothing renders differently until an org admin sets it. The migration names
+    only the table it alters, so it runs the same before or after your own migrations.
+
+- 06fbeaa: ### The generated app shows times in the display time zone
+
+    **Kind.** scaffold
+
+    **Action.** optional
+
+    **What changed.** The generated app's locale layout (`src/app/[locale]/layout.tsx`) wraps what sits inside
+    `NextIntlClientProvider` in `DisplayTimeZone`, its static demo (`src/demo-static/main.tsx`) gives
+    `DisplayTimeZoneProvider` and next-intl the zone a `?time-zone=` in its URL names (none by default; it does not import
+    `config/params.ts`, which would put every parameter in the bundle), and `config/params.ts` has `ui: { timeZone:
+undefined as string | undefined }`.
+
+    **To adopt.** Apply the same three changes to your app by hand; the seam entry "A layered display time zone" shows the
+    layout's.
+
 ## 0.19.0
 
 ### Minor Changes
