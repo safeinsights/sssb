@@ -2882,6 +2882,39 @@ describe("an export's run leaves its build the time its replay took, and a tick 
         expect(await getPersonalDataRequest(restored.port, harbor, id)).toMatchObject({ attempts: 1, lastError: null })
     })
 
+    it("keeps the run's own replay its 3 s and the build its second's floor, whatever `exportMinBudgetMs` (the tick's floor to start) says (safeinsights/sssb#471)", async () => {
+        const { restored, store, timing, deps, id, now } = await bystander()
+        // Listing the log takes half a second, and replaying the one entry 2 s: a run started 6.6 s before its deadline,
+        // told to start a copy only with 6.4 left, replays the entry inside its 3 s and leaves the build about 4, more
+        // than the second it needs.
+        const list = store.storage.list.bind(store.storage)
+        store.storage.list = async (prefix: string) => {
+            if (prefix.startsWith(ERASURE_LOG_PREFIX)) timing.skew += 500
+            return list(prefix)
+        }
+        timing.reopenMs = 2_000
+        try {
+            expect(
+                await runPersonalDataRequest(
+                    restored.port,
+                    harbor,
+                    id,
+                    { ...deps, exportDeadline: Date.now() + 6_600, exportMinBudgetMs: 6_400 },
+                    at(DAY_MS),
+                ),
+            ).toEqual({ outcome: 'done' })
+        } finally {
+            now.mockRestore()
+        }
+        const erasure = await restored.db
+            .selectFrom('personal_data_requests')
+            .select('state')
+            .where('kind', '=', 'erase')
+            .where('subject_user_id', '=', 'fixture-erased')
+            .execute()
+        expect(erasure, 'the replay ran').toEqual([{ state: 'running' }])
+    })
+
     it('gives the build its whole budget after a clean replay that ran long, in a run with no deadline', async () => {
         const { restored, timing, deps, id, now } = await bystander()
         try {

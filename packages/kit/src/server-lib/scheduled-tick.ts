@@ -381,7 +381,8 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         tickPersonalDataDeps(
             wallStart + PERSONAL_DATA_EXPORT_DEADLINE_MS,
             wallStart + PERSONAL_DATA_ERASE_DEADLINE_MS + shift,
-            PERSONAL_DATA_EXPORT_MIN_START_MS,
+            // Only where the windows moved: an unmoved tick's exports run as they always did, with a second's floor.
+            shift > 0 ? PERSONAL_DATA_EXPORT_MIN_START_MS : undefined,
         ),
         {
             erasures: drainBudget(budget.maxPersonalData, budget.personalDataWindowMs),

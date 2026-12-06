@@ -1886,6 +1886,14 @@ describe("an export run's time to make its copy is bounded by the tick's deadlin
         expect((await runStartingAt(21_000, 5_900, 6_000)).outcome).toEqual({ outcome: 'done' })
     })
 
+    it('keeps making the runs that make no copy with less left: a done export past its 7 days is expired (safeinsights/sssb#471)', async () => {
+        const { id } = await doneExport()
+        const late = deps({ exportDeadline: Date.now() + 2_000, exportMinBudgetMs: 6_000 })
+        expect(await runPersonalDataRequest(port, harbor, id, late, at(PERSONAL_DATA_EXPORT_TTL_MS))).toEqual({
+            outcome: 'expired',
+        })
+    })
+
     it('refuses an `exportMinBudgetMs` that is not a number of milliseconds, before claiming anything', async () => {
         for (const bad of [Number.NaN, -1, Number.POSITIVE_INFINITY]) {
             await expect(runStartingAt(1_000, 0, bad)).rejects.toThrow(/exportMinBudgetMs/)

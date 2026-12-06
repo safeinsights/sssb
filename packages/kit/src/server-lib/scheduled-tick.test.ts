@@ -740,12 +740,14 @@ describe('runScheduledTick', () => {
         const { runScheduledTick } = await import('./scheduled-tick')
         const id = await insertExport('fixture-export-short')
         // Every reading of the wall clock after the tick's first is 22 seconds on: 5 left before the copy's deadline, which
-        // a run of its own (a second at least) would start a copy with, and an unmoved tick never starts one with.
+        // a run of its own (a second at least) would start a copy with, and an unmoved tick never starts one with. The
+        // tick's own clock says the drains before the personal-data work ran to 20 seconds, so its windows moved 4.
         const start = Date.now()
         let readings = 0
         const wall = vi.spyOn(Date, 'now').mockImplementation(() => (readings++ === 0 ? start : start + 22_000))
+        let ticks = 0
         try {
-            const late = await runScheduledTick({ clock: () => 0 })
+            const late = await runScheduledTick({ clock: () => (ticks++ < 2 ? 0 : 20_000) })
             expect(late.personalDataExports).toMatchObject({ ran: 0, failed: 0, deferred: 1 })
         } finally {
             wall.mockRestore()

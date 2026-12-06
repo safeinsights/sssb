@@ -1946,10 +1946,12 @@ async function runExportRequest(
         found = due
     }
     if (!isExportDue(found, now)) return { outcome: 'skipped', state: found.state }
+    // Checked on every run, whether or not it is read below, so a bad value fails the same way wherever it is passed.
+    const minBudget = exportMinBudgetOf(deps)
     if (
         (found.state === 'requested' || found.state === 'running') &&
         deps.exportDeadline !== undefined &&
-        deps.exportDeadline - started < exportMinBudgetOf(deps)
+        deps.exportDeadline - started < minBudget
     ) {
         // Too little of the tick left to make a copy: not claimed, so no attempt is spent, and a later tick runs it.
         return { outcome: 'skipped', state: found.state, reason: EXPORT_DEADLINE }
