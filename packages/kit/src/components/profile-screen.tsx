@@ -5,10 +5,16 @@ import { useForm } from '@mantine/form'
 import { useTranslations } from 'next-intl'
 import { type ReactNode, useState } from 'react'
 import { hasSecondFactor, type SecondFactorState } from '../core/second-factor'
+import { TIME_ZONE_UNSET, TimeZoneSelect } from './time-zone'
 
 export interface ProfileValues {
     name: string
     locale: string
+    /**
+     * The person's display time zone (safeinsights/sssb#454): an IANA name, `browser`, or `''` for none of their own
+     * (their team's then applies). Leave it out and the screen shows no time zone field, as before it had one.
+     */
+    timeZone?: string
 }
 
 /** The longest display name SSSB's auth adapters accept; a blank one is refused too. */
@@ -94,6 +100,16 @@ export function ProfileScreen({
                                 data-testid="profile-locale"
                                 {...form.getInputProps('locale')}
                             />
+                            {initial.timeZone === undefined ? null : (
+                                <TimeZoneSelect
+                                    value={form.values.timeZone ?? TIME_ZONE_UNSET}
+                                    onChange={(next) => form.setFieldValue('timeZone', next)}
+                                    label={t('timeZoneLabel')}
+                                    unsetLabel={t('timeZoneUnset')}
+                                    withBrowser
+                                    testId="profile-time-zone"
+                                />
+                            )}
                             <Button
                                 type="submit"
                                 loading={busy}

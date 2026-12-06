@@ -31,6 +31,12 @@
             ]
         },
         {
+            "id": "theme-tokens",
+            "runner": "unit",
+            "title": "the app renders the theme its deployment declares",
+            "tests": ["params.ui.theme and the identity seam's themeTokens agree"]
+        },
+        {
             "id": "i18n-partition",
             "runner": "unit",
             "title": "i18n namespace partition",

@@ -175,7 +175,7 @@ async function deliverOne(
     // Phase 1: claim under the row lock.
     const claim = await db.withTenant(
         delivery.tenant_id,
-        async (trx): Promise<Claim | 'skip' | { disabledOrgId: string }> => {
+        async (trx): Promise<Claim | 'skip' | { disabledOrgId: string; endpointId: string; eventKind: string }> => {
             const row = await trx
                 .selectFrom('webhook_deliveries as d')
                 .innerJoin('webhook_endpoints as e', 'e.id', 'd.endpoint_id')
@@ -208,7 +208,7 @@ async function deliverOne(
                     .set({ status: 'dead', attempt_count: attempt, last_error: 'endpoint disabled' })
                     .where('id', '=', delivery.id)
                     .execute()
-                return { disabledOrgId: row.org_id }
+                return { disabledOrgId: row.org_id, endpointId: row.endpoint_id, eventKind: row.event_kind }
             }
             // Pessimistic claim: bump the attempt and arm the next retry NOW (assume this attempt fails).
             // Phase 3 overwrites status on success. Even the would-be-final attempt arms a future
@@ -246,6 +246,7 @@ async function deliverOne(
             action: 'webhook.dead',
             subjectType: 'WebhookDelivery',
             subjectId: delivery.id,
+            detail: { eventKind: claim.eventKind, endpointId: claim.endpointId, reason: 'endpoint-disabled' },
         })
         return 'dead'
     }
@@ -293,7 +294,11 @@ async function deliverOne(
         return dead ? 'dead' : 'failed'
     })
 
-    // Audit on first success and on death — the durable record (own transaction, the audit precedent).
+    // Audit on first success and on death — the durable record (own transaction, the audit precedent). The detail says
+    // which event went to which endpoint, and after how many attempts (safeinsights/sssb#455): deleting an endpoint
+    // deletes its deliveries, so the subject id alone stops saying what happened. Never the URL, which may
+    // carry a credential in its query.
+    const which = { eventKind: claim.kind, endpointId: claim.endpointId, attempts: claim.attempt }
     if (outcome === 'delivered') {
         await recordAuditEvent(db, {
             tenantId: delivery.tenant_id,
@@ -302,6 +307,7 @@ async function deliverOne(
             action: 'webhook.delivered',
             subjectType: 'WebhookDelivery',
             subjectId: delivery.id,
+            detail: which,
         })
     } else if (outcome === 'dead') {
         await recordAuditEvent(db, {
@@ -311,6 +317,7 @@ async function deliverOne(
             action: 'webhook.dead',
             subjectType: 'WebhookDelivery',
             subjectId: delivery.id,
+            detail: { ...which, reason: 'retries-exhausted' },
         })
     }
     return outcome

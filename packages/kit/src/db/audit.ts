@@ -1,49 +1,15 @@
 import type { AppAuditAction } from '@sssb/app-config/audit'
 import { type Actor, type Credential, principalIdOf, type SubjectType } from '../core/abilities'
+import type { FrameworkAuditAction } from '../core/audit'
 import type { DbPort } from '../ports/db'
 import { family } from './family'
 
 /**
- * The FRAMEWORK's audit-action vocabulary. The app's own verbs register through the seam
- * (src/app-config/audit.ts AppAuditAction), composed into AuditAction below exactly like SubjectType
- * composes base + app (ADR-0012).
+ * The FRAMEWORK's audit-action vocabulary is `FRAMEWORK_AUDIT_ACTIONS` (`@sssb/kit/core/audit`, where each verb's
+ * label and detail are described). The app's own verbs register through the seam (src/app-config/audit.ts
+ * AppAuditAction), composed into AuditAction below exactly like SubjectType composes base + app (ADR-0012):
+ * the full audit-action union, framework verbs + the app's registered verbs.
  */
-type FrameworkAuditAction =
-    | 'membership.invited'
-    | 'job.submitted'
-    | 'agreement.accepted'
-    | 'schedule.fired'
-    | 'schedule.disabled'
-    | 'webhook-endpoint.created'
-    | 'webhook-endpoint.enabled'
-    | 'webhook-endpoint.disabled'
-    | 'webhook-endpoint.deleted'
-    | 'webhook.delivered'
-    | 'webhook.dead'
-    | 'inbound-email.received'
-    // The auth port refused to place a person in an org through a provider organization whose id its row is not bound
-    // to (safeinsights/sssb#438, ../adapters/configured-auth.ts): subject `Org`, the row's id; detail `reason`
-    // (`unbound` or `mismatch`) and the refused `providerOrgId`.
-    | 'org.binding-refused'
-    // A personal-data erasure's life (safeinsights/sssb#101, `@sssb/kit/server-lib/personal-data`), each with the
-    // subject `PersonalDataRequest` and the request's id.
-    | 'personal-data.erasure-requested'
-    | 'personal-data.erasure-held'
-    | 'personal-data.erasure-paused'
-    | 'personal-data.erasure-resumed'
-    | 'personal-data.erased'
-    | 'personal-data.erasure-cancelled'
-    | 'personal-data.erasure-replayed'
-    // A person's copy of their data (safeinsights/sssb#101): asked for, made, downloaded by the person, cancelled (an
-    // erasure opened, the account or the storage gone, or blocked and not asked for again), and expired (the copy
-    // deleted).
-    | 'personal-data.export-requested'
-    | 'personal-data.exported'
-    | 'personal-data.export-downloaded'
-    | 'personal-data.export-cancelled'
-    | 'personal-data.export-expired'
-
-/** The full audit-action union: framework verbs + the app's registered verbs. */
 type AuditAction = FrameworkAuditAction | AppAuditAction
 
 /**

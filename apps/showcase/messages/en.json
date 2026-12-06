@@ -161,5 +161,23 @@
             "title": "Attachments",
             "description": "The files you uploaded, and what is known about each."
         }
+    },
+    "auditActions": {
+        "ticket": {
+            "created": "opened a ticket",
+            "updated": "updated a ticket",
+            "assigned": "assigned a ticket",
+            "deleted": "deleted a ticket"
+        },
+        "attachment": {
+            "minted": "started an attachment upload",
+            "confirmed": "attached a file"
+        },
+        "escalation": {
+            "created": "escalated a ticket to another team",
+            "accepted": "accepted an escalation",
+            "rejected": "turned down an escalation",
+            "cancelled": "withdrew an escalation"
+        }
     }
 }

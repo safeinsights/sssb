@@ -4,6 +4,7 @@ import { useTranslations } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { OrgScreen, type OrgMember } from '@sssb/kit/components/org-screen'
+import { OrgTimeZoneCard } from '@sssb/kit/components/time-zone'
 import { WebhookEndpointsCard, type WebhookEndpointItem } from '@sssb/kit/components/webhook-endpoints-card'
 import { WEBHOOK_EVENT_KINDS } from '@sssb/kit/core/webhook-events'
 import { useStepUp } from '../../step-up-glue'
@@ -41,6 +42,15 @@ export function OrgGlue({
         if (seq === refreshSeq.current) setEndpoints(data.endpoints)
     }, [])
 
+    // The org's display time zone (undefined until read): admins set it, as the route's authorize() requires.
+    const [orgTimeZone, setOrgTimeZone] = useState<string | null | undefined>(undefined)
+    useEffect(() => {
+        if (!canManage) return
+        void fetch('/api/org/time-zone').then(async (response) => {
+            if (response.ok) setOrgTimeZone(((await response.json()) as { timeZone: string | null }).timeZone)
+        })
+    }, [canManage])
+
     useEffect(() => {
         // Only admins see and manage endpoints (the route also authorize()-gates every mutation).
 
@@ -75,6 +85,21 @@ export function OrgGlue({
             }}
         >
             {dialog}
+            {canManage && orgTimeZone !== undefined ? (
+                <OrgTimeZoneCard
+                    initial={orgTimeZone}
+                    onSave={async (timeZone) => {
+                        const response = await fetch('/api/org/time-zone', {
+                            method: 'PUT',
+                            headers: { 'content-type': 'application/json' },
+                            body: JSON.stringify({ timeZone }),
+                        })
+                        if (!response.ok) throw new Error(`PUT /api/org/time-zone answered ${response.status}`)
+                        // Every time on the page is the server's to render in the org's new zone.
+                        window.location.reload()
+                    }}
+                />
+            ) : null}
             {canManage ? (
                 <WebhookEndpointsCard
                     endpoints={endpoints}

@@ -68,8 +68,11 @@ const RLS_EXEMPT: Record<string, Exemption> = {
         reason: 'the tenant registry itself, read to resolve a tenant before any tenant context exists',
     },
     'public.organizations': {
-        reason: "read to resolve a caller org before a tenant context exists; holds a team slug, display name and the identity provider's id for the team only",
-        // A request creates, renames and deletes its own tenant's teams (0018_organizations_write).
+        reason:
+            'read to resolve a caller org before a tenant context exists; holds a team slug, display name, ' +
+            "the identity provider's id for the team and its display time zone only",
+        // A request creates, renames and deletes its own tenant's teams (0018_organizations_write), and sets a team's
+        // display time zone (0027_org_time_zone).
         writes: ['INSERT', 'UPDATE', 'DELETE'],
     },
     'public.service_keys': {

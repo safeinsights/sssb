@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useState } from 'react'
 import { chipStyle } from './people-app'
 import { formatWhen } from './format-when'
+import { useDisplayTimeZone } from '../time-zone'
 
 /** One inbound message as the Simulator world view sees it (packages/kit/src/db/inbound-email.ts WorldInboundEmail). */
 export interface InboundEmailRow {
@@ -62,6 +63,7 @@ function statusColor(status: string): string {
 export function InboundApp({ inbound, orgs, people, handlers, domain, onCompose }: InboundAppProps) {
     const t = useTranslations('simulator')
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
     const [from, setFrom] = useState('')
     const [orgSlug, setOrgSlug] = useState('')
     const [handler, setHandler] = useState('note')
@@ -185,7 +187,7 @@ export function InboundApp({ inbound, orgs, people, handlers, domain, onCompose 
                                             {t(`inboundStatus_${item.status}` as 'inboundStatus_handled')}
                                         </Text>
                                         <Text size="xs" c="gray.6" style={{ whiteSpace: 'nowrap' }}>
-                                            {formatWhen(item.createdAt, locale)}
+                                            {formatWhen(item.createdAt, locale, timeZone)}
                                         </Text>
                                     </Group>
                                 </Group>

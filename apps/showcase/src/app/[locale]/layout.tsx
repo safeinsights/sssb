@@ -9,7 +9,8 @@ import type { ReactNode } from 'react'
 import { auth, isDemoMode, isSimulated } from '@sssb/kit/adapters/index'
 import { DemoBadge } from '@sssb/kit/components/demo-badge'
 import { routing } from '@sssb/kit/i18n/routing'
-import { DEFAULT_TENANT_SLUG, getTenantTheme } from '@sssb/kit/theme'
+import { DisplayTimeZone } from '@sssb/kit/server-lib/display-time-zone'
+import { getTenantTheme } from '@sssb/kit/theme'
 
 // Real mode mounts ClerkProvider (from the adapter layer — the only place vendor SDKs live);
 // simulated mode ships zero Clerk code.
@@ -49,9 +50,10 @@ export default async function LocaleLayout({
     setRequestLocale(locale)
 
     // The theming seam for real (ADR-0005): the ACTIVE tenant drives the theme, so switching
-    // tenants restyles the whole app. Signed-out pages use the default tenant's theme.
+    // tenants restyles the whole app. A signed-out page has no tenant: it takes the deployment's theme
+    // (`params.ui.theme`), else the first seeded tenant's.
     const user = await auth.getCurrentUser()
-    const theme = getTenantTheme(user?.tenantSlug ?? DEFAULT_TENANT_SLUG)
+    const theme = getTenantTheme(user?.tenantSlug)
 
     return (
         <html lang={locale} {...mantineHtmlProps}>
@@ -60,12 +62,15 @@ export default async function LocaleLayout({
             </head>
             <body>
                 <NextIntlClientProvider>
-                    <MantineProvider theme={theme}>
-                        <SimulatorChrome locale={locale}>
-                            <AuthProviders>{children}</AuthProviders>
-                        </SimulatorChrome>
-                        {isDemoMode ? <DemoBadge /> : null}
-                    </MantineProvider>
+                    {/* The display time zone: the person's, else the team's, else params.ui.timeZone's. */}
+                    <DisplayTimeZone>
+                        <MantineProvider theme={theme}>
+                            <SimulatorChrome locale={locale}>
+                                <AuthProviders>{children}</AuthProviders>
+                            </SimulatorChrome>
+                            {isDemoMode ? <DemoBadge /> : null}
+                        </MantineProvider>
+                    </DisplayTimeZone>
                 </NextIntlClientProvider>
             </body>
         </html>

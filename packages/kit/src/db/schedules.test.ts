@@ -108,10 +108,15 @@ describe('runDueSchedules', () => {
         const audit = await fakeDb
             .getDb()
             .selectFrom('audit_events')
-            .select(['action', 'subject_type'])
+            .select(['action', 'subject_type', 'detail'])
             .where('subject_id', '=', id)
             .executeTakeFirst()
-        expect(audit).toEqual({ action: 'schedule.fired', subject_type: 'JobSchedule' })
+        // The detail says which kind ran and which job it spawned (safeinsights/sssb#455).
+        expect(audit).toEqual({
+            action: 'schedule.fired',
+            subject_type: 'JobSchedule',
+            detail: { jobKind: 'digest-email', jobId: spawnedJob.id },
+        })
     })
 
     test('is idempotent: a second scan at the same now does not double-spawn', async () => {
@@ -348,7 +353,7 @@ describe('a schedule whose spawn keeps failing (safeinsights/sssb#215)', () => {
             .where('subject_id', '=', id)
             .where('action', '=', 'schedule.disabled')
             .executeTakeFirstOrThrow()
-        expect(audit.detail).toMatchObject({ reason: 'spec does not parse' })
+        expect(audit.detail).toEqual({ reason: 'spec does not parse', jobKind: 'digest-email' })
         // Off, so no later tick lists it.
         expect(await runDueSchedules(fakeDb, jobs.port, new Date(now.getTime() + 86_400_000))).toMatchObject({
             failed: 0,
@@ -399,7 +404,7 @@ describe('a schedule whose spawn keeps failing (safeinsights/sssb#215)', () => {
             .where('subject_id', '=', id)
             .where('action', '=', 'schedule.disabled')
             .executeTakeFirst()
-        expect(audit?.detail).toEqual({ reason: 'spec does not parse' })
+        expect(audit?.detail).toEqual({ reason: 'spec does not parse', jobKind: 'digest-email' })
         expect((await scheduleRow(id)).last_error).toContain('ops@example.com')
     })
 

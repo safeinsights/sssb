@@ -5,6 +5,7 @@ import { jwtVerify } from 'jose'
 import { cookies } from 'next/headers'
 import { LOCALES, type Locale } from '../../core/locale'
 import { simulatedProviderOrgId } from '../../core/org-binding'
+import { canonicalPersonTimeZone } from '../../core/time-zone'
 import { isRestricted, isRole, type Role } from '../../core/roles'
 import type {
     AuthPort,
@@ -49,6 +50,8 @@ import {
 interface ProfileOverride {
     name?: string
     locale?: Locale
+    /** The person's display time zone (an IANA name or `browser`); absent when they have set none. */
+    timeZone?: string
 }
 
 function overridesFile(): string {
@@ -170,6 +173,7 @@ function toUser(person: SeedPerson, activeOrgSlug: string, secondFactorAt?: numb
         ...sessionSecondFactorAt(secondFactorAt),
         role,
         locale: override.locale ?? person.locale,
+        ...(override.timeZone === undefined ? {} : { timeZone: override.timeZone }),
         // Ambient site: a person's tenant is fixed, never the active org's business.
         tenantSlug: person.tenantSlug,
         orgSlug: membership?.orgSlug ?? '',
@@ -355,14 +359,27 @@ export const fakeAuth: AuthPort = {
         if (!session) throw new AuthRequiredError()
         // Refused as the real adapter refuses (./../real/auth.ts), before anything is stored: a name that is not a
         // non-blank string of at most 256 characters, a locale this app does not ship. Only the two known fields are
-        // stored, so a body with anything else in it cannot reach every page that renders this person.
+        // stored, so a body with anything else in it cannot reach every page that renders this person. A display time
+        // zone that is neither an IANA name nor `browser` is refused too; null clears it.
         if (update.name !== undefined && !isProfileName(update.name)) throw new ForbiddenError('invalid name')
         if (update.locale !== undefined && !LOCALES.includes(update.locale)) throw new ForbiddenError('unknown locale')
+        const timeZone =
+            update.timeZone === undefined
+                ? undefined
+                : // '' is `ProfileScreen`'s "none of my own" (`TIME_ZONE_UNSET`): it clears, as null does.
+                  update.timeZone === null || update.timeZone === ''
+                  ? null
+                  : canonicalPersonTimeZone(update.timeZone)
+        if (update.timeZone !== undefined && timeZone === undefined) throw new ForbiddenError('unknown time zone')
         const overrides = readOverrides()
+        const { timeZone: previousTimeZone, ...rest } = overrides[session.person.id] ?? {}
+        // null clears the person's zone; absent keeps the one they had.
+        const keptTimeZone = timeZone === null ? undefined : (timeZone ?? previousTimeZone)
         overrides[session.person.id] = {
-            ...overrides[session.person.id],
+            ...rest,
             ...(update.name === undefined ? {} : { name: update.name }),
             ...(update.locale === undefined ? {} : { locale: update.locale }),
+            ...(keptTimeZone === undefined ? {} : { timeZone: keptTimeZone }),
         }
         await writeJsonAtomic(overridesFile(), overrides)
         return toUser(session.person, session.orgSlug, session.secondFactorAt)
@@ -562,6 +579,7 @@ export const fakeIdentitySource: ProviderIdentitySource = {
             ...(user.secondFactor ? { secondFactor: user.secondFactor } : {}),
             ...(user.sessionSecondFactor ? { sessionSecondFactor: user.sessionSecondFactor } : {}),
             locale: user.locale,
+            ...(user.timeZone === undefined ? {} : { timeZone: user.timeZone }),
             // An empty claim is no claim, as Clerk's adapter reads it.
             tenantClaim: session.person.tenantSlug || undefined,
         }

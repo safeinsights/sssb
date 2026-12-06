@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ActorId } from '@sssb/app-config/actors'
 import type { ActorLog, ActorLogEntry } from './actor-runtime'
 import { formatTimeShort } from './format-when'
+import { useDisplayTimeZone } from '../time-zone'
 
 const MAX_LOG_ENTRIES = 50
 const DEFAULT_INTERVAL_MS = 3_000
@@ -63,6 +64,7 @@ export interface ActorShellProps {
 export function ActorShell({ actor, tick, startPaused, held, intervalMs, inline = false }: ActorShellProps) {
     const t = useTranslations('simulator')
     const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
     const baseInterval = intervalMs ?? DEFAULT_INTERVAL_MS
 
     const [paused, setPaused] = useState(startPaused)
@@ -250,7 +252,7 @@ export function ActorShell({ actor, tick, startPaused, held, intervalMs, inline 
                             >
                                 <Group gap={8} wrap="nowrap" align="baseline">
                                     <Text size="xs" c="gray.6" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
-                                        {formatTimeShort(entry.at, locale)}
+                                        {formatTimeShort(entry.at, locale, timeZone)}
                                     </Text>
                                     <Text
                                         size="xs"

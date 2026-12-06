@@ -161,5 +161,23 @@
             "title": "Adjuntos",
             "description": "Los archivos que subiste y lo que se sabe de cada uno."
         }
+    },
+    "auditActions": {
+        "ticket": {
+            "created": "abrió un ticket",
+            "updated": "actualizó un ticket",
+            "assigned": "asignó un ticket",
+            "deleted": "eliminó un ticket"
+        },
+        "attachment": {
+            "minted": "empezó a subir un adjunto",
+            "confirmed": "adjuntó un archivo"
+        },
+        "escalation": {
+            "created": "escaló un ticket a otro equipo",
+            "accepted": "aceptó una escalación",
+            "rejected": "rechazó una escalación",
+            "cancelled": "retiró una escalación"
+        }
     }
 }
