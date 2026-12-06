@@ -13,7 +13,10 @@ export interface PersonalDataTickResult {
     erasures: PersonalDataDrainResult
     /** The replay after a backup restore; null where no erasure log is kept (storage `none`). */
     erasureReplay: ErasureReplayResult | null
-    /** The export half of the drain; an export waiting for its tenant's log to be replayed counts as `deferred`. */
+    /**
+     * The export half of the drain; an export waiting for its tenant's log to be replayed (`export.replay`), or left
+     * unclaimed with too little of the tick left to make its copy (`export.deadline`), counts as `deferred`.
+     */
     exports: PersonalDataDrainResult
 }
 
@@ -45,7 +48,8 @@ export interface PersonalDataTickResult {
  * counts as `deferred`, as does an export whose run released it.
  *
  * A SLOW ERASURE does not take the rest of the tick: given `eraseDeadline` (the scheduled tick passes its start plus
- * `PERSONAL_DATA_ERASE_DEADLINE_MS`, ../db/drain-budget.ts), an erasure's run past it starts no further step or
+ * `PERSONAL_DATA_ERASE_DEADLINE_MS`, moved later with the windows after drains that overran: ../db/drain-budget.ts), an
+ * erasure's run past it starts no further step or
  * provider call and releases its request, due again, which counts as `deferred`; the replay and the exports then run in
  * what is left of their windows.
  */
@@ -64,8 +68,8 @@ export async function runPersonalDataTick(
     const run = async (tenantId: string, requestId: string) => {
         const outcome = await runPersonalDataRequest(db, tenantId, requestId, runDeps, now)
         if (outcome.outcome === 'failed') return 'failed' as const
-        // Left due for a later tick, nothing spent: an export waiting for its tenant's log, an erasure released at its
-        // deadline.
+        // Left due for a later tick, nothing spent: an export waiting for its tenant's log, or left unclaimed with too
+        // little of the tick left; an erasure released at its deadline, or left to the replay.
         return outcome.outcome === 'skipped' && outcome.reason !== undefined ? ('deferred' as const) : ('ran' as const)
     }
     const erasures = await runDuePersonalDataRequests(db, now, run, budgets.erasures, ['erase'])

@@ -20,7 +20,9 @@ const SIGN_OUT_ROUTE = '/api/auth/signout'
  * Render it for both kinds of person, so the screen keeps its state when the server's answer changes. Its props are
  * plain data, so a server page can render it.
  *
- * AUTHORED — CUTOVER (`auth-second-factor`): never run against a real Clerk instance. Lives in
+ * AUTHORED — CUTOVER (`auth-second-factor`): run once against a Clerk development instance, on an app's sandbox on
+ * 2026-12-06, where a pending person set up an app, gave a code and went on with no new sign-in; the row stays open for
+ * what that run left out (docs/cutover-checklist.md in SSSB's repository). Lives in
  * packages/kit/src/adapters because it imports the vendor SDK; mount it under `RealAuthProviders`.
  */
 export function RealPendingSecurityScreen({
