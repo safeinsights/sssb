@@ -8,6 +8,7 @@ import {
     ERASURE_REPLAY_WINDOW_MS,
     PERSONAL_DATA_ERASE_DEADLINE_MS,
     PERSONAL_DATA_EXPORT_DEADLINE_MS,
+    PERSONAL_DATA_EXPORT_MIN_BUILD_MS,
     PERSONAL_DATA_EXPORTS_WINDOW_MS,
     PERSONAL_DATA_MAX_SHIFT_MS,
     PERSONAL_DATA_WINDOW_MS,
@@ -154,6 +155,9 @@ export class ScheduledTickIncompleteError extends Error {
  * and lose the same window, so the tick answers 503 instead, and is tried again while the database is still up.
  */
 const COLD_WAKE_MS = 1_000
+
+/** The erasures' window after deliveries that stopped on time, with the defaults: 16 to 18 seconds. */
+const PERSONAL_DATA_ERASURES_KEPT_MS = PERSONAL_DATA_WINDOW_MS - DELIVERIES_WINDOW_MS
 
 /** The longest delay Node's `setTimeout` honours (2^31 - 1 ms); a longer one fires at once. */
 const MAX_TIMER_MS = 2_147_483_647
@@ -360,7 +364,10 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
     // much, at most `PERSONAL_DATA_MAX_SHIFT_MS`, so it keeps the windows it has after deliveries that stopped on time.
     // The export's copy deadline does not move: it is the server's limit less what follows the copy. It runs only after
     // the wake answered, so never against a database that is not up.
-    const overran = clock() - (startedAt + budget.deliveriesWindowMs)
+    // Measured from the later of the deliveries' window and two seconds before the erasures' window (the same instant with
+    // the defaults), so a budget whose deliveries' window closes early does not move the work for nothing.
+    const onTime = Math.max(budget.deliveriesWindowMs, budget.personalDataWindowMs - PERSONAL_DATA_ERASURES_KEPT_MS)
+    const overran = clock() - (startedAt + onTime)
     const shift = Math.min(PERSONAL_DATA_MAX_SHIFT_MS, Math.max(0, overran))
     const drainBudget = (maxItems: number, windowMs: number) => ({
         maxItems,
@@ -374,6 +381,7 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         tickPersonalDataDeps(
             wallStart + PERSONAL_DATA_EXPORT_DEADLINE_MS,
             wallStart + PERSONAL_DATA_ERASE_DEADLINE_MS + shift,
+            PERSONAL_DATA_EXPORT_MIN_BUILD_MS,
         ),
         {
             erasures: drainBudget(budget.maxPersonalData, budget.personalDataWindowMs),
@@ -519,13 +527,18 @@ export async function notifyRetryEnd(input: { tenantId: string; jobId: string })
 
 /**
  * What a run of the tick's personal-data work needs, from the registry (safeinsights/sssb#101): the scheduled tick
- * passes its export and erasure deadlines, and the Simulator's clock and run-due controls none, as they run under no
+ * passes its export and erasure deadlines and the least time a copy is started with, and the Simulator's clock and
+ * run-due controls none, as they run under no
  * server limit. The fan-out's dependencies are built only when a notice is to go out. An export's size bound and the
  * origin its email links on are the server's (`PUBLIC_ORIGIN`: the tick has no request to read one from). The
  * registry's ports are read when a run (or the replay) first needs them, never before: an app's route test that mocks
  * the registry with only the database and the jobs port still runs a tick with nothing personal due.
  */
-export function tickPersonalDataDeps(exportDeadline?: number, eraseDeadline?: number): PersonalDataRunDeps {
+export function tickPersonalDataDeps(
+    exportDeadline?: number,
+    eraseDeadline?: number,
+    exportMinBudgetMs?: number,
+): PersonalDataRunDeps {
     return {
         get auth() {
             return auth
@@ -542,6 +555,7 @@ export function tickPersonalDataDeps(exportDeadline?: number, eraseDeadline?: nu
         },
         ...(exportDeadline !== undefined && { exportDeadline }),
         ...(eraseDeadline !== undefined && { eraseDeadline }),
+        ...(exportMinBudgetMs !== undefined && { exportMinBudgetMs }),
         publicOrigin: () => publicOrigin(),
     }
 }

@@ -13,6 +13,10 @@ const seen = vi.hoisted(() => ({
     wakeMs: 0,
     /** Where the schedules drain leaves the clock, when a test has it run long (an in-process job run inline). */
     schedulesEndAt: undefined as number | undefined,
+    /** Where the deliveries drain leaves the clock, when a test has it run long (a slow endpoint's POST). */
+    deliveriesEndAt: undefined as number | undefined,
+    /** The least time an export's run is told to keep for its copy. */
+    exportMinBudgetMs: undefined as number | undefined,
     /** The erasures' deadline less the exports' copy deadline, both on the wall clock, as the tick hands them over. */
     eraseLessExportDeadline: undefined as number | undefined,
     db: undefined as unknown,
@@ -53,6 +57,7 @@ vi.mock('../db/webhooks', async (importOriginal) => ({
     ...(await importOriginal<typeof import('../db/webhooks')>()),
     runDueDeliveries: async (_db: unknown, _now: unknown, _dispatch: unknown, budget: DrainBudget) => {
         seen.deadlines['deliveries'] = budget.deadline
+        if (seen.deliveriesEndAt !== undefined) seen.t = seen.deliveriesEndAt
         return { delivered: 0, failed: 0, dead: 0, deferred: 0, stoppedBy: null }
     },
 }))
@@ -61,10 +66,11 @@ vi.mock('./personal-data-tick', () => ({
     runPersonalDataTick: async (
         _db: unknown,
         _now: unknown,
-        deps: { eraseDeadline?: number; exportDeadline?: number },
+        deps: { eraseDeadline?: number; exportDeadline?: number; exportMinBudgetMs?: number },
         budgets: { erasures: DrainBudget; replay: DrainBudget; exports: DrainBudget },
     ) => {
         seen.eraseLessExportDeadline = deps.eraseDeadline! - deps.exportDeadline!
+        seen.exportMinBudgetMs = deps.exportMinBudgetMs
         seen.deadlines['erasures'] = budgets.erasures.deadline
         seen.deadlines['replay'] = budgets.replay.deadline
         seen.deadlines['exports'] = budgets.exports.deadline
@@ -125,10 +131,12 @@ async function tickAfterWake(
     wakeMs: number,
     budget?: Record<string, number>,
     schedulesEndAt?: number,
+    deliveriesEndAt?: number,
 ): Promise<Record<string, number>> {
     const { runScheduledTick, ScheduledTickIncompleteError } = await import('./scheduled-tick')
     seen.wakeMs = wakeMs
     seen.schedulesEndAt = schedulesEndAt
+    seen.deliveriesEndAt = deliveriesEndAt
     await freshTick()
     await runScheduledTick({ clock: () => seen.t, ...(budget && { budget }) }).catch((error: unknown) => {
         // A wake past every window starts nothing, and says so; the deadlines it handed out are still the ones to check.
@@ -243,6 +251,27 @@ describe("the personal-data work's windows after drains that ran long (#471)", (
             expect(deadlines['retries']).toBe(10_000)
         },
     )
+
+    test('a slow delivery moves them as an overrunning job does', async () => {
+        // A POST started at 15.9 seconds that answers at 20.
+        expect(await tickAfterWake(0, undefined, undefined, 20_000)).toMatchObject(personalAfter(20_000))
+        expect(await tickAfterWake(0, undefined, undefined, 12_000)).toMatchObject(PERSONAL)
+    })
+
+    test('a deliveries window that closes early does not move them for nothing: they count from 16 seconds', async () => {
+        // A delivery ending at 12 seconds, past an 8-second deliveries window, before 16.
+        expect(await tickAfterWake(0, { deliveriesWindowMs: 8_000 }, undefined, 12_000)).toMatchObject(PERSONAL)
+        expect(await tickAfterWake(0, { deliveriesWindowMs: 8_000 }, undefined, 17_000)).toMatchObject(
+            personalAfter(17_000),
+        )
+    })
+
+    test('an export run is told to keep 3 seconds for its copy, whatever moved', async () => {
+        for (const endedAt of [0, 19_500, 25_000]) {
+            await tickAfterWake(0, undefined, endedAt)
+            expect(seen.exportMinBudgetMs, String(endedAt)).toBe(3_000)
+        }
+    })
 
     test('a job that ends by 20 seconds leaves the work the windows it has after deliveries that stopped on time', async () => {
         for (const endedAt of [16_000, 18_000, 20_000]) {

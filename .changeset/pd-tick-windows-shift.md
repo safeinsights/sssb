@@ -12,7 +12,9 @@
 now move later by as much, up to 4 seconds. That work includes a job that the in-process jobs runner runs inline for a
 schedule or a retry. Erasures may then start until 22 seconds, the erasure log's replay until 24 and copies until 25.
 A due erasure or copy now starts on a tick whose daily job ran to about 20 seconds. Before, it waited for a tick with
-nothing long due. The copy's own deadline, 27 seconds, does not move. The app guide's job rules now say that under the
+nothing long due. The copy's own deadline, 27 seconds, does not move, and an export the tick
+starts with under 3 seconds left before it is left due, with no attempt spent, rather than started (the run's new
+`exportMinBudgetMs`; a second unless given, as before). The app guide's job rules now say that under the
 in-process runner a job a schedule or a retry starts runs inside the tick and starves the tick's later work, and that a
 long one belongs on the CodeBuild runner.
 
