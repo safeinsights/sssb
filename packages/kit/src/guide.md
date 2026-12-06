@@ -417,17 +417,19 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   The auth port enforces it on the server, from the session itself: a covered session that has not passed one is nobody
   to the app. `auth.getCurrentUser()` answers null and `auth.requireUser()` throws `SecondFactorRequiredError`, which
   `src/app/api/respond.ts` answers 401 `{ error: 'second-factor-required' }` (checked before `AuthRequiredError`, which
-  it extends), with which a client can send the person to the security page rather than to sign in. Nothing in SSSB's
-  clients reads that body yet: a session that becomes pending while a page is open sees its
-  calls fail until the next navigation, which the sign-in page routes to the security page.
+  it extends), with which a client can send the person to the security page rather than to sign in. In real mode a
+  browser's `fetch` from such a session has been seen to answer 401 `unauthorized` instead, while a navigation gets
+  `second-factor-required`: read either 401 as a refusal. Nothing in SSSB's clients reads that body yet: a session that
+  becomes pending while a page is open sees its calls fail until the next navigation, which the sign-in page routes to
+  the security page.
 - What such a session still reaches: sign-in, accept-invite, sign-out, the security page, the identity provider's own
   browser API and, in simulated mode, the Simulator's enrolment routes. The security page stays out of `(protected)`, reads `auth.pendingSecondFactor()` (which
   answers who the person is and what they have set up, nothing to authorize with), and sits under no layout that
   redirects: the conformance suite's `second-factor-page` check holds it there. The sign-in page sends a person whose
   `auth.refusal()` says `second-factor-required` to it, with `returnTo`. Once they have an authenticator app there, a
   code from it (the step-up's check, `SecondFactorClient.verify()`) lets them continue in the same session where the
-  identity provider then counts it (in real mode, unverified: cutover row `auth-second-factor`), with signing in again
-  as the fallback.
+  identity provider then counts it (Clerk does, with no new sign-in: cutover row `auth-second-factor`), with signing in
+  again as the fallback.
 - Before an action that outlives the session or reaches what a stolen session should not (minting a personal token,
   approving a command-line sign-in, granting someone a role, sending an invitation, creating a webhook endpoint), ask
   for a recent second factor on the route's own path, after `authorize(...)`, where the deployment requires one of the

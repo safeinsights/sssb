@@ -24,7 +24,9 @@ type SignIn = ReturnType<typeof useSignIn>['signIn']
  * - `needs_identifier` and `needs_first_factor`: Clerk did not take the password. The generic error.
  * - Any other (`needs_new_password`, `needs_protect_check`, one a later Clerk adds): the unsupported message.
  *
- * AUTHORED — CUTOVER (`auth-dev`): never run against a real Clerk instance.
+ * AUTHORED — CUTOVER (`auth-dev`): run once against a Clerk development instance, in cutover row
+ * `auth-second-factor`'s live run on 2026-12-06 (`needs_second_factor` with an app's code and with backup codes;
+ * `needs_client_trust` was not met); open until `auth-dev` closes.
  * Lives in packages/kit/src/adapters because it imports the vendor SDK; the SignInScreen renders it as a slot. The
  * password step's copy is the page's `labels`; what comes after it reads the framework's catalog itself (`auth`), so it
  * renders under `NextIntlClientProvider`, as `SignInScreen` does.
