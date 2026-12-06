@@ -74,6 +74,13 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   in-process runner's invocation ended, or a CodeBuild build ended without posting its webhook) is failed by the
   runner's sweep on the scheduled tick, and retried like any failure. If the static demo starts the kind,
   pass the same map as `useDemoWorld`'s `jobRetry`.
+- Under the in-process jobs runner (`ports.jobs` `'in-process'`), a job that a schedule spawns or a retry starts runs
+  inside the scheduled tick, in the server's function, before the tick's later work. A long one starves that work: it
+  leaves the tick's job retries and webhook deliveries no time once it runs past their windows, and one that ends after
+  about 20 seconds leaves the tick's personal-data work less than its windows, after 25 none, so erasures and copies
+  wait for a later tick. One that reaches the function's 30 seconds is cut off, and the first tick's sweep five minutes
+  after its start fails it as lost. Keep such a kind to a few seconds, or run the app's jobs on the CodeBuild runner
+  (`'codebuild'`, cutover row `job-runner`).
 - A route that submits a job for a person passes `requestedBy: user.id` to `submitJob` (`@sssb/kit/db/jobs`): when the
   team has no admin to tell (a fixed org source, `params.auth`, has none), the job's end reaches the person who started
   it, and a job submitted without one reaches no one. Under a fixed org source SSSB's `Job` rule admits no one (its

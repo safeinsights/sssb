@@ -45,7 +45,8 @@ export interface PersonalDataTickResult {
  * counts as `deferred`, as does an export whose run released it.
  *
  * A SLOW ERASURE does not take the rest of the tick: given `eraseDeadline` (the scheduled tick passes its start plus
- * `PERSONAL_DATA_ERASE_DEADLINE_MS`, ../db/drain-budget.ts), an erasure's run past it starts no further step or
+ * `PERSONAL_DATA_ERASE_DEADLINE_MS`, moved later with the windows after drains that overran: ../db/drain-budget.ts), an
+ * erasure's run past it starts no further step or
  * provider call and releases its request, due again, which counts as `deferred`; the replay and the exports then run in
  * what is left of their windows.
  */

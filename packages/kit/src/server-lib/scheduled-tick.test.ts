@@ -15,6 +15,8 @@ const state = vi.hoisted(() => ({
     sweepBudget: undefined as unknown,
     /** Runs inside the sweep: a test moves its clock there, or makes the sweep throw. */
     onSweep: undefined as (() => void) | undefined,
+    /** Runs inside the runner's start: a test moves its clock there, as an in-process job that runs inline would. */
+    onStart: undefined as (() => void) | undefined,
     /** The database the tick is handed, when a test wants another than the fake one. */
     db: undefined as unknown,
 }))
@@ -25,6 +27,7 @@ vi.mock('../adapters/index', async () => {
             if (state.startThrows) throw new Error('the runner refused it')
             state.sweeps.push('start')
             state.calls.push(job)
+            state.onStart?.()
         },
         async sweep(_now, budget) {
             state.sweeps.push('sweep')
@@ -66,6 +69,7 @@ afterEach(async () => {
     state.simulated = true
     state.startThrows = false
     state.onSweep = undefined
+    state.onStart = undefined
     state.db = undefined
     vi.restoreAllMocks()
     vi.useRealTimers()
@@ -684,6 +688,52 @@ describe('runScheduledTick', () => {
 
         await runScheduledTick()
         expect(await erasureState(id), 'the provider does not know the person').toBe('cancelled')
+    })
+
+    test('a schedule whose in-process job runs past the personal-data windows leaves a due erasure and a due export their start on that tick (safeinsights/sssb#471)', async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const schedule = await insertSchedule(new Date(Date.now() - 60_000))
+        const erasure = await insertErasure(new Date(Date.now() - 60_000), true, 'fixture-overrun-erased')
+        const exported = await insertExport('fixture-overrun-export')
+        // The wake answers at once. The schedule's spawn runs its job inline, as the in-process runner does, until 19.5
+        // seconds: past the erasures' window from the tick's start (18), the retries' and the deliveries' (10 and 16).
+        let t = 0
+        state.onStart = () => {
+            t = 19_500
+        }
+
+        const result = await runScheduledTick({ clock: () => t })
+
+        expect(firedFor(schedule)).toBe(1)
+        expect(result.deliveries.stoppedBy, "the deliveries' window does not move").toBe('time')
+        // The personal-data windows moved 3.5 seconds later, the overrun: erasures until 21.5, exports until 24.5.
+        expect(result.personalData).toMatchObject({ failed: 0, stoppedBy: null })
+        expect(result.personalData.ran).toBeGreaterThanOrEqual(1)
+        expect(result.personalDataExports).toMatchObject({ failed: 0, stoppedBy: null })
+        expect(result.personalDataExports.ran).toBeGreaterThanOrEqual(1)
+        expect(await erasureState(erasure), 'the first pass ran; the settle pass is 15 minutes away').toBe('settling')
+        expect(await erasureState(exported), 'the provider does not know the person').toBe('cancelled')
+    })
+
+    test('a job that runs past the most the personal-data windows move leaves them for a later tick (safeinsights/sssb#471)', async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        await insertSchedule(new Date(Date.now() - 60_000))
+        const erasure = await insertErasure(new Date(Date.now() - 60_000), true, 'fixture-overrun-long')
+        // Until 25 seconds: the windows move 4 seconds at most, so erasures close at 22, the replay at 24, exports at 25.
+        let t = 0
+        state.onStart = () => {
+            t = 25_000
+        }
+
+        const result = await runScheduledTick({ clock: () => t })
+        expect(result.personalData).toMatchObject({ ran: 0, stoppedBy: 'time' })
+        expect(result.erasureReplay).toMatchObject({ stoppedBy: 'time' })
+        expect(result.personalDataExports).toMatchObject({ ran: 0, stoppedBy: 'time' })
+        expect(await erasureState(erasure)).toBe('held')
+
+        state.onStart = undefined
+        await runScheduledTick()
+        expect(await erasureState(erasure), 'the next tick runs it').toBe('settling')
     })
 
     test('announces a held erasure whose hold was never announced, and holds it again, rather than erasing (safeinsights/sssb#101)', async () => {

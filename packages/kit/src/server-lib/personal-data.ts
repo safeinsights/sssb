@@ -135,7 +135,8 @@ export interface PersonalDataRunDeps {
     exportDeadline?: number | undefined
     /**
      * The instant (epoch milliseconds, `Date.now`'s) after which an erasure's run starts no further step, and no further
-     * identity-provider call within step 3: the tick passes its start plus `PERSONAL_DATA_ERASE_DEADLINE_MS`
+     * identity-provider call within step 3: the tick passes its start plus `PERSONAL_DATA_ERASE_DEADLINE_MS`, later by
+     * as much as the drains before the personal-data work overran, at most `PERSONAL_DATA_MAX_SHIFT_MS`
      * (../db/drain-budget.ts), so a slow provider leaves the replay and the exports their windows. Checked before the
      * repair of an unannounced hold, before the person's addresses are read and between their lookups, and before each
      * of steps 2 to 6; past it the run releases the request where it is (`held`, `running` or `settling`), due at
