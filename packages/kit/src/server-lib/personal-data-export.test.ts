@@ -1876,7 +1876,7 @@ describe("an export run's time to make its copy is bounded by the tick's deadlin
         expect(sent).toEqual([])
     })
 
-    it('given a least time to start with (`exportMinBudgetMs`, the tick passes 6 s), claims no copy with less (safeinsights/sssb#471)', async () => {
+    it('given a least time to start with (`exportMinBudgetMs`, which the tick passes as 6 s where its windows moved), claims no copy with less (safeinsights/sssb#471)', async () => {
         // 5 seconds left: a copy a second-floor run would start, and this one does not.
         const { id, outcome } = await runStartingAt(22_000, 0, 6_000)
         expect(outcome).toEqual({ outcome: 'skipped', state: 'requested', reason: 'export.deadline' })

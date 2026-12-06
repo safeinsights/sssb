@@ -1727,7 +1727,10 @@ function isExportDue(request: PersonalDataRequest, now: Date): boolean {
  */
 const PERSONAL_DATA_EXPORT_BUDGET_MS = 10_000
 
-/** The least time left until `exportDeadline` in which a run starts making a copy: a second. */
+/**
+ * The least time left until `exportDeadline` in which a run starts making a copy unless its `exportMinBudgetMs` says
+ * more, and what its replay of its tenant's log always leaves the build: a second.
+ */
 const PERSONAL_DATA_EXPORT_MIN_BUDGET_MS = 1_000
 
 /**
@@ -1891,8 +1894,8 @@ function exportBudgetOf(deps: PersonalDataRunDeps, started: number): number {
  *    (`personal-data.export-ready`), best-effort.
  * The run stops as a failed attempt (`export.timeout`, backed off), storing nothing, once it has taken longer than its
  * budget, `exportBudgetMs` or what is left until `exportDeadline` if less (checked after the sections are read, after
- * the hook returns, and before the put). With under a second left until `exportDeadline` it does not start: nothing
- * claimed, no attempt spent, the export still due.
+ * the hook returns, and before the put). With less than its `exportMinBudgetMs` (a second unless given) left until
+ * `exportDeadline` it does not start: nothing claimed, no attempt spent, the export still due (`export.deadline`).
  *
  * A step that throws leaves the export where it was, `last_error` the step's code, backed off; a copy it had put is
  * deleted. A move that misses (another run claimed it, or an erasure moved it) deletes the copy this run put, if any,

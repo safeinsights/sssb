@@ -11899,8 +11899,8 @@ exports never started.
   seconds it has after deliveries that stopped on time, wherever it starts up to 20 seconds. The windows run from
   18-22 (erasures), 20-24 (the replay) and 21-25 (exports), with the step deadline at 19-23. The export's copy deadline
   (`PERSONAL_DATA_EXPORT_DEADLINE_MS`, 27) does not move: it is the server's 30 seconds less the 3 that follow a copy.
-  The bound of 4 comes from it: an export started at 25 still has 2 seconds for its replay and copy, and one with under a
-  second left does not build. An erasure step starts by 23, which leaves 7 seconds of the 30 for the step or provider
+  An export's run may then start at 25, two seconds before it; a run that would make a copy starts by 21 (the floor
+  below). An erasure step starts by 23, which leaves 7 seconds of the 30 for the step or provider
   call that runs past its deadline, the replay and the exports, where it had 11. The shift is measured on the tick's
   clock and added to the run deadlines on the wall clock, as the windows are. It applies whatever made the work start
   late: a long wake, a slow delivery or an inline job.
@@ -11916,8 +11916,8 @@ exports never started.
   (a third review found that an export reached a few milliseconds before 21 seconds in an unmoved tick, after its
   run's first read, would otherwise have been left to the next tick): an unmoved tick runs its exports exactly as
   before, and a moved one starts no copy with less. The run's own replay of its tenant's log keeps its 3 seconds and
-  its second's floor, whatever the tick passes. So the moved exports' window serves the runs that make no copy (an expiry, a
-  cancel, a cleanup), and a copy reached after 21 seconds waits for a later tick, as before the change. Rejected: not
+  its second's floor, whatever the tick passes. So the moved exports' window serves the runs on other states, which make no
+  copy (a `done` export's expiry, a `blocked` one's cancel, an ended one's cleanup), and a copy reached after 21 seconds waits for a later tick, as before the change. Rejected: not
   counting an attempt for a timeout the tick's deadline caused, which needs a guard against a copy released on every
   tick for ever, as the erasures' `erase.deadline` has; and not moving the exports' window, which would let the moved
   erasures and replay take the exports' whole window.
@@ -11930,14 +11930,14 @@ exports never started.
   and then again in what is left (`drainFairly`). On a deployment with many tenants, a drain spends its whole window
   listing even with nothing due, so the work placed first would take its windows from the schedules, the retries and
   the deliveries on every tick, not only on the rare tick with personal data due. Keeping them their time would mean
-  personal-data windows of a second or less at the front, which would cut an erasure's progress per tick from about 18
-  seconds to one or two. An export's copy (up to 10 seconds) at the front would push the deliveries, which are waited
+  personal-data windows of a second or less at the front, where today an erasure on a tick with nothing else due may
+  start until 18 seconds. An export's copy (up to 10 seconds) at the front would push the deliveries, which are waited
   on now, out of their window. Also rejected: counting the windows from the work's start without a bound (the 2026-12-02
   entry's reason: an export could start past the server's limit), and running the work twice, before the schedules and
   again at the end, which would replay the erasure log twice and release an erasure at the first pass's deadline only
   to back it off at the second.
-- **What it does not fix.** A job that ends after about 20 seconds leaves the work less than its windows, and one that
-  ends after 25 leaves it none. The rows stay due and a later tick runs them: on `SssbApp`'s five-minute tick, the next
+- **What it does not fix.** A job that ends after about 20 seconds leaves the work less than its windows: one that
+  ends after 21 leaves no copy started, after 22 no erasure, after 24 no replay and after 25 no export run at all. The rows stay due and a later tick runs them: on `SssbApp`'s five-minute tick, the next
   one. Such a job is within a few seconds of the server's limit anyway. The guide's job rules now say so, and that such a
   kind belongs on the CodeBuild runner (safeinsights/sssb#356, which this closes).
 - **Retries and deliveries stay as #356 describes.** Their windows cannot move. The deliveries' closes at 16 seconds
@@ -11947,7 +11947,8 @@ exports never started.
   erasure and a due export, which both run on that tick; and one that runs to 25, which leaves them due for the next.
   `scheduled-tick-windows.test.ts`: the windows after a schedules drain that ran to 0 to 29 seconds, the step deadline
   moving with them, the copy deadline not moving, and the other drains' windows unchanged. Its wake cases now expect the
-  shift after a wake past 16 seconds. Forcing the shift to 0 turned 13 of them red, and removing the 4-second bound
+  shift after a wake past 16 seconds. Forcing the shift to 0 turned 17 of them red (measured at the branch's last commit, across both files and the
+  export and replay tests), and removing the 4-second bound
   turned 7 red. After the review: a slow delivery moves the windows too (red with the shift measured before the
   deliveries), an early deliveries' window does not (red when measured from it alone), and an export with 5 seconds left in a
   moved tick is not claimed, spends no attempt and counts as deferred (red without the floor passed, with a floor of

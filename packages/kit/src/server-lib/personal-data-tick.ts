@@ -13,7 +13,10 @@ export interface PersonalDataTickResult {
     erasures: PersonalDataDrainResult
     /** The replay after a backup restore; null where no erasure log is kept (storage `none`). */
     erasureReplay: ErasureReplayResult | null
-    /** The export half of the drain; an export waiting for its tenant's log to be replayed counts as `deferred`. */
+    /**
+     * The export half of the drain; an export waiting for its tenant's log to be replayed (`export.replay`), or left
+     * unclaimed with too little of the tick left to make its copy (`export.deadline`), counts as `deferred`.
+     */
     exports: PersonalDataDrainResult
 }
 
@@ -65,8 +68,8 @@ export async function runPersonalDataTick(
     const run = async (tenantId: string, requestId: string) => {
         const outcome = await runPersonalDataRequest(db, tenantId, requestId, runDeps, now)
         if (outcome.outcome === 'failed') return 'failed' as const
-        // Left due for a later tick, nothing spent: an export waiting for its tenant's log, an erasure released at its
-        // deadline.
+        // Left due for a later tick, nothing spent: an export waiting for its tenant's log, or left unclaimed with too
+        // little of the tick left; an erasure released at its deadline, or left to the replay.
         return outcome.outcome === 'skipped' && outcome.reason !== undefined ? ('deferred' as const) : ('ran' as const)
     }
     const erasures = await runDuePersonalDataRequests(db, now, run, budgets.erasures, ['erase'])

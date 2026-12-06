@@ -2484,19 +2484,19 @@ world per test closes the client itself; the conformance check's copies already 
 The maintainer ran cutover row `auth-second-factor` on an app's sandbox: SSSB 0.19.0, `params.auth.secondFactor`
 `'all'`, a Clerk development instance with the authenticator-app and backup-code strategies on. The results are on
 safeinsights/sssb#421. The row's proof column now says what ran and what did not. It stays open: a phone-only person
-(safeinsights/sssb#448), cancelling the step-up dialog and Clerk's new-device check (`needs_client_trust`) were not
-run, and each deployment walks it against its own instance. Three questions the 2026-12-04 entries of
+(safeinsights/sssb#448) and cancelling the step-up dialog were not run, the run does not report Clerk's new-device
+check (`needs_client_trust`), and each deployment walks it against its own instance. Three questions the 2026-12-04 entries of
 the decision log left open are settled:
 
 - **A code given mid-session counts, with no new sign-in.** A pending person set up an authenticator on the security
   page, gave a code ("Enter a code to continue", the step-up's `second_factor` check) and reached the dashboard in the
   same session. Clerk counts that verification in the session's factor verification age (`fva`). So the security
-  page's continue path is the one a person takes on Clerk, and "Sign in again to finish" is only the fallback. Whether
-  the enrolment's own confirmation counts without that further code was not looked at, since the page asks for the code
-  either way. A step-up more than 10 minutes after the last code also passed on the call made again, before a
-  sensitive action and before approving a command-line sign-in. So the verification reaches the server's next read of
-  the session. Whether it does so through `fva[1]` at 0 and `getToken({ skipCache: true })`, as
-  `useRealSecondFactorClient`'s `verify` expects, was not looked at separately.
+  page's continue path is the one a person takes on Clerk, and "Sign in again to finish" is only the fallback. The run
+  does not say whether the enrolment's own confirmation counts without that further code; the page asks for the code
+  either way. A step-up more than 10 minutes after the last code, before a sensitive action and before approving a
+  command-line sign-in, asked for a code and succeeded, and the command-line tool then worked, which the server allows
+  only once it reads the new verification. The run does not say how (`fva[1]` at 0 and `getToken({ skipCache: true })`
+  are what `useRealSecondFactorClient`'s `verify` relies on).
 - **Clerk accepts backup codes as SSSB sends them.** A code typed as shown signed in. Another typed in upper case
   signed in, which `normalizeBackupCode` (`@sssb/kit/core/second-factor`) turns to lower case with no spaces or hyphens
   before Clerk sees it. A used code was refused.

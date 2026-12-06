@@ -84,8 +84,9 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
  * work starts, later by at most `PERSONAL_DATA_MAX_SHIFT_MS` (4 seconds; safeinsights/sssb#471): so the work keeps the
  * 2, 4 and 5 seconds it has after deliveries that stopped at 16, whether what ran long was a long wake, a slow delivery or
  * a job that a schedule or a retry ran inline under the in-process jobs runner, which no window can bound (below). With
- * the most shift, erasures may start until 22 seconds, the replay until 24 and exports until 25; past that, the work
- * starts nothing on that tick, and a later tick runs it. Running it before the schedules was rejected (docs/decision-log.md,
+ * the most shift, erasures may start until 22 seconds, the replay until 24 and exports until 25, but a copy is started
+ * only until 21 (`PERSONAL_DATA_EXPORT_MIN_START_MS`, below); past each, that part starts nothing on that tick, and a
+ * later tick runs it. Running it before the schedules was rejected (docs/decision-log.md,
  * 2026-12-06): every drain lists every tenant, so on a deployment with many tenants any drain placed first spends its whole
  * window listing, on every tick, which the schedules, the retries and the deliveries would then lose. With the defaults
  * its windows close no earlier than the wake is given up on (18 seconds), so a wake that answered leaves them open; what
@@ -106,8 +107,9 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
  * counted from the end of that replay, and never past `PERSONAL_DATA_EXPORT_DEADLINE_MS` (27 seconds from the tick's
  * start, which no shift moves), which leaves `PERSONAL_DATA_EXPORT_FINISH_MS` (3) for the put of a copy no larger than
  * its size bound, the move to `done`, its audit, the notice and the response: one started at 21 seconds has at most 6
- * for its replay and its copy together, one started at 25 (the most shift) at most 2, and one with under a second
- * left, at its start or after its replay, does not start its build.
+ * for its replay and its copy together. One with under a second left at its start, or after its replay, does not start
+ * its build; in a tick whose windows moved, one with under 6 seconds left at its start does not
+ * (`PERSONAL_DATA_EXPORT_MIN_START_MS`), so no copy is started after 21 seconds in any tick.
  * None of it can a window bound (`runPersonalDataRequest`, ../server-lib/personal-data.ts), as a POST cannot be; a run
  * cut off by the server's limit stays claimed until its backoff, then runs again, every step being idempotent.
  *
@@ -119,7 +121,7 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
  * schedule's spawn and a retry's start under the in-process jobs runner run the job itself (`jobs.start`), which no
  * window can bound: a job that runs past a later drain's window leaves that drain nothing on that tick (the retries'
  * and the deliveries' windows do not move; safeinsights/sssb#475), and one that ends after about 20 seconds leaves the
- * personal-data work less than its windows, after 25 none. Such work belongs on a runner with compute of its own (the
+ * personal-data work less than its windows: after 21 it starts no copy, after 22 no erasure, after 25 nothing. Such work belongs on a runner with compute of its own (the
  * app guide's job rules, safeinsights/sssb#356). A change to the server's timeout has to change these too.
  */
 /**
@@ -177,10 +179,10 @@ export const PERSONAL_DATA_EXPORTS_WINDOW_MS = 21_000
 /**
  * How much later the personal-data work's windows and its erasures' deadline may move when the drains before it ran past
  * the deliveries' window (safeinsights/sssb#471): 4 seconds. The tick moves them by as much as those drains overran, up
- * to this, so the work keeps the windows it has after deliveries that stopped on time. The bound is the export's copy:
- * an export may then start until 25 seconds and still has 2 before `PERSONAL_DATA_EXPORT_DEADLINE_MS` (27), which does
- * not move, and an erasure step starts no later than 23, which leaves 7 seconds of the server's 30 for one that runs
- * past it, the replay and the exports.
+ * to this, so the work keeps the windows it has after deliveries that stopped on time. With it, an erasure step starts
+ * no later than 23 seconds, which leaves 7 of the server's 30 for one that runs past it, the replay and the exports, and
+ * an export's run no later than 25, two before `PERSONAL_DATA_EXPORT_DEADLINE_MS` (27), which does not move; a run that
+ * would make a copy starts no later than 21 (`PERSONAL_DATA_EXPORT_MIN_START_MS`).
  */
 export const PERSONAL_DATA_MAX_SHIFT_MS = 4_000
 
@@ -194,18 +196,21 @@ const PERSONAL_DATA_EXPORT_FINISH_MS = 3_000
  * How long after the tick's start, on the wall clock, an export's run may still be making its copy: the server's 30
  * seconds less `PERSONAL_DATA_EXPORT_FINISH_MS`, so 27 (the tick passes it as the runs' `exportDeadline`,
  * ../server-lib/personal-data.ts). A run's time for its copy is the lesser of its `exportBudgetMs`, counted from the
- * end of its replay of its tenant's erasure log, and what is left until then; with under a second left it does not
- * start its build, and the export stays due for a later tick.
+ * end of its replay of its tenant's erasure log, and what is left until then; with under a second left (or, in a tick
+ * whose windows moved, under `PERSONAL_DATA_EXPORT_MIN_START_MS` at its start) it does not start its build, and the
+ * export stays due for a later tick.
  */
 export const PERSONAL_DATA_EXPORT_DEADLINE_MS = 30_000 - PERSONAL_DATA_EXPORT_FINISH_MS
 
 /**
  * The least time an export's run started by the tick must have left before `PERSONAL_DATA_EXPORT_DEADLINE_MS`, at its
  * start, to claim an export and make its copy (safeinsights/sssb#471): 6 seconds, what a run started at the close of
- * an unmoved exports' window (21 seconds) has. So an unmoved tick runs its exports exactly as before, and a tick whose
- * windows moved starts no copy with less time than an unmoved one gives it: a copy reached after 21 seconds is left due
- * for a later tick, with no attempt spent (the run's `exportMinBudgetMs`, ../server-lib/personal-data.ts). An expiry,
- * a cancel or a cleanup, which make no copy, still run until the exports' window closes.
+ * an unmoved exports' window (21 seconds) has. The tick passes it only when its windows moved (as the run's
+ * `exportMinBudgetMs`, ../server-lib/personal-data.ts), so an unmoved tick runs its exports exactly as before, and a
+ * moved one starts no copy with less time than an unmoved one gives it: an export to make (`requested` or `running`)
+ * reached after 21 seconds is left due for a later tick, with no attempt spent, and so is a cancel of one, which its
+ * run decides after claiming it. The runs on other states, which make no copy (a `done` export's expiry, a `blocked`
+ * one's cancel, an ended one's cleanup), still run until the exports' window closes.
  */
 export const PERSONAL_DATA_EXPORT_MIN_START_MS = PERSONAL_DATA_EXPORT_DEADLINE_MS - PERSONAL_DATA_EXPORTS_WINDOW_MS
 

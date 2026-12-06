@@ -26,7 +26,7 @@ type SignIn = ReturnType<typeof useSignIn>['signIn']
  *
  * AUTHORED — CUTOVER (`auth-dev`): run once against a Clerk development instance, in cutover row
  * `auth-second-factor`'s live run on 2026-12-06 (`needs_second_factor` with an app's code and with backup codes;
- * `needs_client_trust` was not met); open until `auth-dev` closes.
+ * `needs_client_trust` is not reported); open until `auth-dev` closes.
  * Lives in packages/kit/src/adapters because it imports the vendor SDK; the SignInScreen renders it as a slot. The
  * password step's copy is the page's `labels`; what comes after it reads the framework's catalog itself (`auth`), so it
  * renders under `NextIntlClientProvider`, as `SignInScreen` does.

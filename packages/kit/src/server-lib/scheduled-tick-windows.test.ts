@@ -243,7 +243,8 @@ describe("the personal-data work's windows after drains that ran long (#471)", (
             // The erasures' deadline moves with them; the export's copy deadline, the server's limit less the copy's
             // tail, never does.
             expect(seen.eraseLessExportDeadline).toBe(ERASE_DEADLINE_MS + shift - EXPORT_DEADLINE_MS)
-            // So an erasure step starts by 23 seconds, and an export by 25, two before its copy must end.
+            // So an erasure step starts by 23 seconds, and an export's run by 25, two before its copy must end (a run that
+            // would make a copy is held to 21 by its floor, below).
             expect(ERASE_DEADLINE_MS + shift).toBeLessThanOrEqual(23_000)
             expect(windows.exports! + 2_000).toBeLessThanOrEqual(EXPORT_DEADLINE_MS)
             // The other drains' windows do not move.
