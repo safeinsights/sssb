@@ -2494,8 +2494,7 @@ the decision log left open are settled:
   page's continue path is the one a person takes on Clerk, and "Sign in again to finish" is only the fallback. The run
   does not say whether the enrolment's own confirmation counts without that further code; the page asks for the code
   either way. A step-up more than 10 minutes after the last code, before a sensitive action and before approving a
-  command-line sign-in, asked for a code and succeeded, and the command-line tool then worked, which the server allows
-  only once it reads the new verification. The run does not say how (`fva[1]` at 0 and `getToken({ skipCache: true })`
+  command-line sign-in, asked for a code and succeeded, and the command-line tool then worked. The run does not say how (`fva[1]` at 0 and `getToken({ skipCache: true })`
   are what `useRealSecondFactorClient`'s `verify` relies on).
 - **Clerk accepts backup codes as SSSB sends them.** A code typed as shown signed in. Another typed in upper case
   signed in, which `normalizeBackupCode` (`@sssb/kit/core/second-factor`) turns to lower case with no spaces or hyphens
