@@ -21,6 +21,8 @@ const h = vi.hoisted(() => ({
     cancelRequest: vi.fn(),
     downloadExport: vi.fn(),
 }))
+// The app's storage, or null where it declared storage `none`: read when the view is built.
+const storage = vi.hoisted((): { current: object | null } => ({ current: {} }))
 // The abilities read `personalData.policy` when they judge, so a test changes it by writing these fields.
 const policy = vi.hoisted((): { -readonly [K in keyof PersonalDataPolicy]: PersonalDataPolicy[K] } => ({
     selfErase: 'immediate',
@@ -42,7 +44,9 @@ vi.mock('../adapters/index', () => ({
             return run(query)
         },
     },
-    storageInUse: {},
+    get storageInUse() {
+        return storage.current
+    },
     erasureLog: null,
     isSimulated: false,
 }))
@@ -124,6 +128,7 @@ const answer = async (response: Response) => ({ status: response.status, body: a
 beforeEach(() => {
     for (const fn of Object.values(h)) fn.mockReset()
     Object.assign(policy, { selfErase: 'immediate', selfExport: true })
+    storage.current = {}
     h.covers.mockResolvedValue(false)
     h.requireUser.mockResolvedValue(user())
     h.tenantIdForSlug.mockResolvedValue('tenant-harbor')
@@ -160,6 +165,11 @@ describe('ownDataGET: the signed-in person’s own view', () => {
     it('offers what the app’s policy says: no copy, and no erase button', async () => {
         Object.assign(policy, { selfExport: false, selfErase: 'none' })
         expect(await (await view()).json()).toMatchObject({ offers: { export: false, erase: 'none' } })
+    })
+
+    it('offers no copy where the app keeps no storage, even when the policy allows one', async () => {
+        storage.current = null
+        expect(await (await view()).json()).toMatchObject({ offers: { export: false } })
     })
 
     it('answers a person with the role none (no standing): their own account is theirs', async () => {

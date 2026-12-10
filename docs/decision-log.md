@@ -11983,3 +11983,7 @@ authorize(...)`, then the line was restored.
   red (4 failures, 156 of 156 after restore); the handler tests fail with the download's cross-site refusal removed (1),
   a refusal answered 403 instead of missing (9), the confirmation check removed (4) and the cancel narrowing removed
   (1).
+- **Review round 1 (Opus)** found no behaviour regression and two test cases the move lost: each app's own operator and
+  team admin against its real abilities and staff org (medium), and the view offering no copy where the app keeps no
+  storage (low). Both restored (the wiring tests, and one kit case); `hasStorage` forced true fails the kit case, and a
+  changed `staffOrgSlug` fails two of the starter's.

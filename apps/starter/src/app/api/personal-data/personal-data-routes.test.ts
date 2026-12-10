@@ -22,7 +22,18 @@ const h = vi.hoisted(() => ({
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({
     auth: { requireUser: h.requireUser },
-    db: {},
+    // The tenant's orgs, read through `withTenant` and a query builder (a person with no membership uses the staff org).
+    db: {
+        withTenant: (_tenantId: string, run: (trx: unknown) => unknown) => {
+            const query: Record<string, unknown> = {}
+            for (const step of ['selectFrom', 'select', 'where', 'orderBy']) query[step] = () => query
+            query['execute'] = () => [
+                { id: 'org-frontline', slug: 'frontline' },
+                { id: 'org-ops', slug: 'ops' },
+            ]
+            return run(query)
+        },
+    },
     storageInUse: {},
     erasureLog: null,
     isSimulated: false,
@@ -109,4 +120,46 @@ describe('the personal-data routes, as this app mounts them', () => {
         expect((await postCancel(post(`/api/personal-data/requests/${ID}/cancel`), params)).status).toBe(404)
         expect(h.cancelRequest).not.toHaveBeenCalled()
     })
+})
+
+// This app's own operator and team admin: the staff org is the app's (`staffOrgSlug`, src/app-config/abilities.ts), so
+// these cases go red if an edit to the app's abilities lets an operator or a team admin reach someone's copy, or stops
+// an operator cancelling.
+const OPERATOR: AuthUser = { ...user, id: 'user-ops', role: 'admin', orgSlug: 'ops' }
+const TEAM_ADMIN: AuthUser = { ...user, id: 'user-lead', role: 'admin' }
+const OTHER_ID = '22222222-2222-4222-8222-222222222222'
+const download = (id: string) =>
+    getDownload(get(`/api/personal-data/export/${id}/download`), { params: Promise.resolve({ id }) })
+const cancel = () => postCancel(post(`/api/personal-data/requests/${ID}/cancel`), params)
+
+describe('what this app’s operators and team admins may do with someone else’s requests', () => {
+    test.each([
+        ['an operator', OPERATOR],
+        ['a team admin', TEAM_ADMIN],
+    ])('%s is refused another person’s copy exactly as a missing copy is', async (_name, someone) => {
+        h.requireUser.mockResolvedValue(someone)
+        h.getPersonalDataRequest.mockResolvedValue(row('export'))
+        const refused = await download(ID)
+        h.getPersonalDataRequest.mockResolvedValue(null)
+        const missing = await download(OTHER_ID)
+        expect(refused.status).toBe(404)
+        expect([refused.status, await refused.text()]).toEqual([missing.status, await missing.text()])
+        expect(h.downloadExport).not.toHaveBeenCalled()
+    })
+
+    test('an operator cancels any erasure, from any state; a team admin cancels none', async () => {
+        h.getPersonalDataRequest.mockResolvedValue({ ...row('erase'), state: 'paused', requestedBy: 'user-ops' })
+        h.requireUser.mockResolvedValue(TEAM_ADMIN)
+        expect((await cancel()).status).toBe(404)
+        expect(h.cancelRequest).not.toHaveBeenCalled()
+        h.requireUser.mockResolvedValue(OPERATOR)
+        expect((await cancel()).status).toBe(200)
+        expect(h.cancelRequest.mock.calls.at(-1)?.[1]).not.toHaveProperty('from')
+    })
+})
+
+test('a person with no membership asks to be erased, recorded in this app’s staff org', async () => {
+    h.requireUser.mockResolvedValue({ ...user, role: 'none', restricted: true, orgSlug: '' })
+    expect((await postErase(post('/api/personal-data/erase', { confirm: user.email }))).status).toBe(200)
+    expect(h.requestErasure).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ orgId: 'org-ops' }))
 })
