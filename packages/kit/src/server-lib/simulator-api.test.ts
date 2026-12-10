@@ -182,12 +182,18 @@ describe('where the people directory has seen someone', () => {
         ])
         expect(Date.now() - Date.parse(seen![0]!.at)).toBeLessThan(60_000)
         expect(await seenOf('fixture-crew')).toEqual([])
+        // Seen in one team is seen there alone.
+        await record('fixture-lead', 'harbor', 'annex')
+        expect((await seenOf('fixture-lead'))?.map((s) => s.orgSlug)).toEqual(['annex'])
     })
 
     test("a row under a binding the team no longer has, or in another tenant, is not the person's sighting", async () => {
         await record('fixture-steward', 'harbor', 'steward', 'org_previous')
         // A harbor person's id on a row of lakeside's team: it is never asked there.
         await record('fixture-steward', 'lakeside', 'wharf')
+        // A row of annex that carries steward's binding is annex's, not steward's, and annex does not read it.
+        const { simulatedProviderOrgId } = await import('../core/org-binding')
+        await record('fixture-steward', 'harbor', 'annex', simulatedProviderOrgId('steward'))
         expect(await seenOf('fixture-steward')).toEqual([])
     })
 })
