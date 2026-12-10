@@ -19,10 +19,11 @@ import type { CheckImpl } from './types'
  * - `auditVerbGroups`: group ids of the app's own (none of SSSB's), each listing audit verbs, each verb in one group;
  * - every group labelled `auditGroups.<id>`, as plain text, in every locale the app ships;
  * - `auditListSubject`: never one of SSSB's subjects but `AuditEvent`, and refusing a person with no grant of the app's:
- *   a person of role `none`, and, under a fixed org source (`params.auth.orgSource`, or when the app's parameters
- *   cannot be read), a `restricted` one too, since that source places every person of the identity provider so. A
- *   subject that admits them opens the trail to everyone the provider knows. Under a provider org source `restricted`
- *   is a member's role, which an app may choose to admit.
+ *   a person of role `none`, and a `restricted` one too unless the app's `params.auth.orgSource` is `provider` (so
+ *   also when it is absent, mistyped or cannot be read), since a fixed org source places every person of the identity
+ *   provider so; each in an org of nobody's, and in the app's `params.auth.homeOrgSlug` with the role the source gives
+ *   (`defaultRole`, `none` when left out). A subject that admits them opens the trail to everyone the provider knows.
+ *   Under a provider org source `restricted` is a member's role, which an app may choose to admit.
  *
  * An app subject named like one of SSSB's (an `AuditEvent` of the app's own) is refused before this runs: the kit does
  * not compile against such a seam (`@sssb/kit/core/abilities`).

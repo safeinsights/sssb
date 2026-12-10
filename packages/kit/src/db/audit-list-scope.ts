@@ -7,7 +7,7 @@
  * scope only by SSSB's own code, the list's authorization above all.
  * Two guards, one for each way round them:
  *
- * - the brand makes a plain `{ tenantId, orgId }`, such as one built from a request's parameters, a compile error
+ * - the brand makes a plain object of the same fields, such as one built from a request's parameters, a compile error
  *   where a scope is expected;
  * - a cast gets past the brand, so the query also checks, at run time, that the object it was handed is one this module
  *   minted ({@link requireAuditListScope}), and refuses any other.

@@ -185,8 +185,9 @@ const STEP_MS = 15 * 60_000
 /**
  * The first instant whose day in `timeZone` is `day` or later, and that day: what a day's start, or the end of the day
  * before it, is in that zone. Every zone's offset lies within ±16 hours, so the day's start lies within that much of
- * its UTC midnight. The search steps a quarter of an hour at a time from 16 hours before it (offsets change in quarter
- * hours), then halves the step it crossed down to the second.
+ * its UTC midnight. The search steps a quarter of an hour at a time from 16 hours before it (no day is shorter than a
+ * step, so none is stepped over), then halves the step it crossed down to the second, which finds an offset in seconds
+ * too (Monrovia's -0:44:30, until 1972).
  */
 function firstInstantFrom(dayStartUtc: number, day: string, timeZone: string): { at: number; day: string } {
     let before = dayStartUtc - 16 * HOUR_MS

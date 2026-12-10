@@ -12015,14 +12015,15 @@ and the search are the next slice; the screen the one after.
   refuses at run time any of SSSB's subjects but `AuditEvent`: a subject anyone may read (`Notification` with the
   reader as owner) would open the trail to all. Its type (`AuditListSubjectOf`) admits only the app's subjects or
   `AuditEvent`. Rejected: a subject parameter on `authorizeAuditList`, which a route could vary.
-- **`audit-seam` refuses a `restricted` outsider only under a fixed org source.** It always refuses a person of role
-  `none`; it refuses `restricted` too when the app's `params.auth.orgSource` is not `provider` (or cannot be read).
+- **`audit-seam` refuses a `restricted` outsider unless the app's parameters say provider.** It always refuses a person
+  of role `none`; it refuses `restricted` too unless the app's `params.auth.orgSource` is `provider` (so also when it is
+  absent, mistyped or cannot be read).
   Under a provider org source `restricted` is a member's role, which an app may choose to admit to the trail; under a
   fixed one every person of the identity provider is placed so. Found building the check: the fixture's `Docket`
   admits a restricted member to read. Rejected: refusing `restricted` under every source, which fails a provider-source
   app for a choice that is its own.
-- **The scope gains `orgSlug` and the reader's `actor`** (`abilityActorFromUser(user, user.orgSlug)`, slug-anchored as
-  a route's `authorize` is). The hooks of the next slice ask the reader's abilities of it. `authorizeAuditList`
+- **The scope gains `orgSlug` and the reader's `actor`** (`abilityActorFromUser(user, orgId)`, anchored to the org's
+  row id, as round 1 of review below explains). The hooks of the next slice ask the reader's abilities of it. `authorizeAuditList`
   authorizes before it looks up the tenant and the org, so an org with no row is a `NotFoundError` only for a reader
   the subject admits.
 - **The `auditList` catalog namespace lands now, not with the screen.** It holds SSSB's four group labels and
@@ -12038,7 +12039,9 @@ and the search are the next slice; the screen the one after.
   `invalid`, naming the field.
 - **A day's end is null where the day itself was skipped** (`zonedDayEnd`), as its start is, so a range ending on a day
   a zone skipped is refused rather than silently widened to the next. The search steps a quarter hour, then halves to
-  the second, inside 16 hours of the day's UTC midnight, so it costs about 130 `Intl` calls a bound.
+  the second, inside 16 hours of the day's UTC midnight: about 100 `Intl` calls a search. `zonedDayEnd` makes two (it
+  checks the day has a start, then searches for the next day's), so a range's two bounds cost about 300 (counted in
+  America/Chicago).
 - **What a hook's answer keeps** (`auditRowExtra`): a non-blank string `detail`, cut to 120 code points; an `href` that
   `sameOriginPath` accepts; neither when it holds `erased:` anywhere. A row whose subject, or any string of whose
   detail, holds `erased:` is never handed to a hook (`auditHookRows`). The test is `includes`, not `startsWith`: it
