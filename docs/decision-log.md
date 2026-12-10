@@ -11885,3 +11885,48 @@ done with each, and corrects one sentence of "A layered display time zone" above
 - **An empty changeset** (`.changeset/app-asks-release-review.md`): what this PR changes for an adopter is described in
   the pending time zone entries it corrects, which no release has carried yet, and the `changeset-required` gate counts
   only an added file.
+
+## A team's audit list, the query and its index (2026-12-10, `feat/audit-list-keyset-index`)
+
+The first slice of safeinsights/sssb#473 (a kit audit list): the query a team's activity page pages through, the
+index it reads, and the `keysetPage` typing it needed. Who may read the list, how a filter or a search resolves, the
+hooks and the screen are later slices on the same branch.
+
+- **`keysetPage` takes a table with no `created_at`, through two overloads.** One requires `orderBy` and accepts any
+  table with an `id` (`KeysetPagedTableName`); the other is the old signature, `orderBy` optional, for a
+  `KeysetTableName`. Rejected: one signature whose trailing argument is optional or required by a conditional type
+  on the table, the approved plan's first choice. Compiled, it broke every inline-arrow caller with no `orderBy`:
+  TypeScript checks the call's arity while the table is still at its constraint, and the union of all pageable tables
+  has no `created_at` in common. Also rejected: a sibling `keysetPageBy` (two functions whose contract must stay in
+  step), loosening the bound alone (a table with no `created_at` and no `orderBy` would compile and fail in SQL), and a
+  generated `created_at` column on `audit_events` (a rewrite of an append-only table).
+- **The index is `audit_events_org_at_id_idx`, migration 0029,** on `(tenant_id, org_id, at DESC, id DESC)`. Not
+  named after the `<table>_keyset_idx` convention: an app that paged its own trail may have built that name, and a
+  plain `CREATE INDEX` of it would fail its upgrade. 0029 because the people directory (safeinsights/sssb#474) takes
+  0028 on the same integration branch, in the same release. A plain `CREATE INDEX`: `CONCURRENTLY` cannot run in the
+  migrator's transaction.
+- **A person's own copy of their data is never listed** (`PERSONAL_COPY_AUDIT_ACTIONS` in `@sssb/kit/core/audit`,
+  the maintainer's decision of 2026-12-10). The five `personal-data.export-*` verbs are recorded in the person's org
+  with the person as actor; shown to a team's admins, often the person's manager, they would say who asked for their
+  own data. The trail's scope (`db/audit.ts`) already leaves self-service out, and the design gives admins no part in a
+  copy (only the person may download it). Erasure verbs stay listed: admins already see an erasure's hold and may
+  pause it. The rows stay in the table, for the personal-data service and the person's own copy. Rejected: listing
+  them, and listing them to operators only (who handle requests on their own screen already).
+- **The scope is a branded type minted by an unpublished module** (`db/audit-list-scope.ts`, no `exports` entry), so
+  an app cannot hand the query a `{ tenantId, orgId }` built from a request. It holds the tenant and the org only for
+  now; the slice that authorizes the list adds what its hooks need. Rejected: a plain `{ tenantId, orgId }` parameter,
+  the shape that let a list's org come from anywhere.
+- **`@sssb/kit/db/audit-list` is not published in this slice.** Nothing an app can call reaches it until the list's
+  authorization lands (the next slice mints the scope), so its `exports` entry, and its release-note entry, come with
+  that slice. Rejected: publishing it now, which would release a subpath no app could use.
+- **Filters are lists of values, checked before any query.** A list over 200 values throws (a caller's bug, refused
+  with its name and never its values), a bound that is not an instant throws rather than failing as a cast inside the
+  query, and an empty `verbs`, `actorIds` or search admits nothing, so a filter that resolved to nothing never reads as
+  "no filter". The plan's top-level subject filter is left out: nothing offers one, and a search's subjects cover the
+  use. Rejected: truncating a long list silently, which would change a walk's rows without saying so.
+- **A row's `at` is the pager's own rendering** (`keyset_at`: UTC, microseconds, the same text on every driver), not
+  the driver's `Date`, which loses the microseconds.
+- **Actor candidates (`listAuditActorIds`)** are the org's distinct `actor_user_id`s with no `:`, most recently active
+  first, at most 200, leaving out anyone whose only rows are their own copy. The list offers one only once the
+  reader's people source names it (a later slice). Rejected: candidates from a people source alone, which the
+  people directory's ids-only reader cannot list.
