@@ -168,6 +168,17 @@ async function insertErasure(holdUntil: Date, announced = true, subject = 'fixtu
 }
 
 /** An export of harbor asked for a minute ago, of a person the identity provider does not know; returns its id. */
+async function attemptsOf(id: string): Promise<number> {
+    const { fakeDb } = await import('../adapters/fake/db')
+    const row = await fakeDb
+        .getDb()
+        .selectFrom('personal_data_requests')
+        .select('attempts')
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+    return row.attempts
+}
+
 async function insertExport(subject: string): Promise<string> {
     const { fakeDb } = await import('../adapters/fake/db')
     await fakeDb.ready()
@@ -697,7 +708,11 @@ describe('runScheduledTick', () => {
         const exported = await insertExport('fixture-overrun-export')
         // The wake answers at once. The schedule's spawn runs its job inline, as the in-process runner does, until 19.5
         // seconds: past the erasures' window from the tick's start (18), the retries' and the deliveries' (10 and 16).
+        // The wall clock moves with it, so the export's run starts 19.5 seconds into the tick, with 7.5 left before the
+        // copy's deadline: enough to claim it (the floor is 6).
         let t = 0
+        const realNow = Date.now.bind(Date)
+        vi.spyOn(Date, 'now').mockImplementation(() => realNow() + t)
         state.onStart = () => {
             t = 19_500
         }
@@ -712,7 +727,10 @@ describe('runScheduledTick', () => {
         expect(result.personalDataExports).toMatchObject({ failed: 0, stoppedBy: null })
         expect(result.personalDataExports.ran).toBeGreaterThanOrEqual(1)
         expect(await erasureState(erasure), 'the first pass ran; the settle pass is 15 minutes away').toBe('settling')
-        expect(await erasureState(exported), 'the provider does not know the person').toBe('cancelled')
+        expect(await erasureState(exported), 'claimed, then cancelled: the provider does not know the person').toBe(
+            'cancelled',
+        )
+        expect(await attemptsOf(exported), 'claimed on that tick').toBe(1)
     })
 
     test('a job that runs past the most the personal-data windows move leaves them for a later tick (safeinsights/sssb#471)', async () => {
@@ -739,6 +757,8 @@ describe('runScheduledTick', () => {
     test('starts no export build with under 6 seconds left in a tick, and leaves it due, unclaimed and counted deferred (safeinsights/sssb#471)', async () => {
         const { runScheduledTick } = await import('./scheduled-tick')
         const id = await insertExport('fixture-export-short')
+        const other = await insertExport('fixture-export-short-too')
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         // Every reading of the wall clock after the tick's first is 22 seconds on: 5 left before the copy's deadline, which
         // a run of its own (a second at least) would start a copy with, and an unmoved tick never starts one with. The
         // tick's own clock says the drains before the personal-data work ran to 20 seconds, so its windows moved 4.
@@ -748,22 +768,24 @@ describe('runScheduledTick', () => {
         let ticks = 0
         try {
             const late = await runScheduledTick({ clock: () => (ticks++ < 2 ? 0 : 20_000) })
-            expect(late.personalDataExports).toMatchObject({ ran: 0, failed: 0, deferred: 1 })
+            expect(late.personalDataExports).toMatchObject({ ran: 0, failed: 0, deferred: 2 })
         } finally {
             wall.mockRestore()
         }
         expect(await erasureState(id), 'no time to build: not claimed').toBe('requested')
-        const { fakeDb } = await import('../adapters/fake/db')
-        const row = await fakeDb
-            .getDb()
-            .selectFrom('personal_data_requests')
-            .select('attempts')
-            .where('id', '=', id)
-            .executeTakeFirstOrThrow()
-        expect(row.attempts, 'no attempt spent').toBe(0)
+        expect(await attemptsOf(id), 'no attempt spent').toBe(0)
+        expect(await attemptsOf(other), 'no attempt spent').toBe(0)
+        const told = warn.mock.calls.filter(([message]) => String(message).includes('export.deadline'))
+        expect(told, 'one warning for the tick, however many it left').toHaveLength(1)
+        expect(String(told[0]?.[0])).toContain('2 export(s) left due')
 
+        warn.mockClear()
         await runScheduledTick()
         expect(await erasureState(id), 'the provider does not know the person').toBe('cancelled')
+        expect(
+            warn.mock.calls.filter(([message]) => String(message).includes('export.deadline')),
+            'a tick that leaves none says nothing',
+        ).toHaveLength(0)
     })
 
     test('announces a held erasure whose hold was never announced, and holds it again, rather than erasing (safeinsights/sssb#101)', async () => {
