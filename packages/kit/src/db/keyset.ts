@@ -62,13 +62,22 @@ import type { DB } from './schema'
  */
 
 /**
- * The tables this pager can page: those with both an `id` and a `created_at`. Structural, not a
- * hand-kept list, so an app table registered through the seam (`@sssb/app-config/db/schema`) qualifies
- * automatically and a table without an ordering key is rejected by the compiler rather than by a
- * runtime SQL error.
+ * The tables this pager can page by its DEFAULT ordering: those with both an `id` and a `created_at`.
+ * Structural, not a hand-kept list, so an app table registered through the seam
+ * (`@sssb/app-config/db/schema`) qualifies automatically.
  */
 export type KeysetTableName = {
     [K in keyof DB & string]: DB[K] extends { id: unknown; created_at: unknown } ? K : never
+}[keyof DB & string]
+
+/**
+ * Every table this pager can page: those with an `id`. A table without a `created_at` (`audit_events`,
+ * whose time is `at`) is pageable too, but only with an explicit `orderBy`: `keysetPage`'s overload that
+ * leaves `orderBy` out takes a {@link KeysetTableName} alone, so a table with no ordering key to fall
+ * back on is rejected by the compiler rather than by a runtime SQL error.
+ */
+export type KeysetPagedTableName = {
+    [K in keyof DB & string]: DB[K] extends { id: unknown } ? K : never
 }[keyof DB & string]
 
 /**
@@ -87,7 +96,7 @@ export type KeysetTableName = {
  * parameter, so naming a non-timestamp column fails with a Postgres type error on the first page.
  * It is loud, not a silently wrong order.
  */
-export type KeysetOrderColumn<TB extends KeysetTableName> = {
+export type KeysetOrderColumn<TB extends KeysetPagedTableName> = {
     [K in keyof DB[TB] & string]: null extends DB[TB][K] ? never : K
 }[keyof DB[TB] & string]
 
@@ -127,12 +136,14 @@ export function parseDbKeysetCursor(raw: string | null | undefined): KeysetCurso
  * `limit` is clamped here as well as at the route: the cap is a property of the primitive, not a
  * discipline the caller has to remember.
  *
- * `orderBy` (optional, last) names a NOT NULL timestamptz column to order by instead of `created_at`;
- * see the file header for what it changes and why it must be fixed per route, never client-chosen.
+ * `orderBy` (last) names a NOT NULL timestamptz column to order by instead of `created_at`; see the
+ * file header for what it changes and why it must be fixed per route, never client-chosen. It is
+ * optional for a table with a `created_at` (the second overload), and required for one without, such
+ * as `audit_events` (this one).
  * Type inference note: pass `orderBy` with a `build` whose parameter is typed (a named function, or
  * `(trx: Transaction<DB>) => …`). With an inline arrow whose `trx` is left to be inferred, TypeScript
  * has to settle `TB` while checking the literal `orderBy` — before `build` has been read — and falls
- * back to the whole `KeysetTableName` bound, which then rejects `build`'s return type.
+ * back to the whole `KeysetPagedTableName` bound, which then rejects `build`'s return type.
  *
  * Two things `build` must NOT do. It must not add its own `orderBy` — the total order is what makes the
  * cursor mean anything, and a caller's ordering would silently take precedence over it. And it should
@@ -141,17 +152,38 @@ export function parseDbKeysetCursor(raw: string | null | undefined): KeysetCurso
  * all do). The ordering column and `id` are referenced UNQUALIFIED, so a `build` that joins another table
  * carrying a column of the same name gets Postgres's "column reference is ambiguous".
  */
-export async function keysetPage<TB extends KeysetTableName, O extends { id: string }>(
+export function keysetPage<TB extends KeysetPagedTableName, O extends { id: string }>(
+    db: DbPort,
+    request: { tenantId: string; after: KeysetPosition | null; limit: number },
+    build: (trx: Transaction<DB>) => SelectQueryBuilder<DB, TB, O>,
+    orderBy: KeysetOrderColumn<TB>,
+): Promise<KeysetPage<O & { keyset_at: string }>>
+/**
+ * {@link keysetPage} ordered by `created_at`, for a table that has one: `orderBy` may be left out.
+ *
+ * Two overloads rather than one signature whose trailing argument is optional or required by a
+ * conditional type on `TB`: compiled, that conditional refused an inline-arrow caller that leaves `orderBy`
+ * out ("Expected 4 arguments, but got 3", the jobs walk in ./rls-proofs.ts), as if `TB` were still its
+ * constraint, whose tables share no `created_at` (safeinsights/sssb#473).
+ */
+export function keysetPage<TB extends KeysetTableName, O extends { id: string }>(
     db: DbPort,
     request: { tenantId: string; after: KeysetPosition | null; limit: number },
     build: (trx: Transaction<DB>) => SelectQueryBuilder<DB, TB, O>,
     orderBy?: KeysetOrderColumn<TB>,
-): Promise<KeysetPage<O>> {
+): Promise<KeysetPage<O & { keyset_at: string }>>
+export async function keysetPage<TB extends KeysetPagedTableName, O extends { id: string }>(
+    db: DbPort,
+    request: { tenantId: string; after: KeysetPosition | null; limit: number },
+    build: (trx: Transaction<DB>) => SelectQueryBuilder<DB, TB, O>,
+    orderBy?: KeysetOrderColumn<TB>,
+): Promise<KeysetPage<O & { keyset_at: string }>> {
     const limit = clampKeysetLimit(request.limit)
     const after = request.after
     // The type already restricted the ordering column to a real column of `TB`, and nothing from a request ever
     // reaches it. The family writes the ordering, the cursor comparison and the cursor's rendering (./family.ts).
-    const orderColumn = (orderBy ?? 'created_at') as KeysetOrderColumn<TB>
+    // `created_at` is reached only where an overload let `orderBy` be left out, which is only for a table that has one.
+    const orderColumn: string = orderBy ?? 'created_at'
     return db.withTenant(request.tenantId, async (trx) => {
         // The caller's scope, applied on EVERY page — this is the query, not a first-page-only one. The cursor can
         // only ADD a conjunct to it, and both its halves are bound parameters, pattern-checked before they got here

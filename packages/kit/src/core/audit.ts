@@ -61,6 +61,23 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
 /** SSSB's own audit verbs (`recordAuditEvent` takes these and the app's `AppAuditAction`). */
 export type FrameworkAuditAction = (typeof FRAMEWORK_AUDIT_ACTIONS)[number]
 
+/**
+ * The verbs of a person's own copy of their data: asked for, made, downloaded, cancelled and expired. Each is recorded
+ * in the org the request was opened from, under whoever asked for the copy (the person, or an operator who asked for
+ * them; `auditActor` in ../server-lib/personal-data.ts), as evidence for the personal-data service. A team's audit list
+ * (../db/audit-list.ts) never shows them: the copy is the person's alone (only they may download it),
+ * the trail's scope leaves a person's self-service out, and a team admin, often the person's manager, has no part in
+ * it. Erasure verbs stay in the list, because admins already see an erasure's hold and may pause it
+ * (safeinsights/sssb#473, the maintainer's decision of 2026-12-10). The rows themselves stay in the table.
+ */
+export const PERSONAL_COPY_AUDIT_ACTIONS = [
+    'personal-data.export-requested',
+    'personal-data.exported',
+    'personal-data.export-downloaded',
+    'personal-data.export-cancelled',
+    'personal-data.export-expired',
+] as const satisfies readonly FrameworkAuditAction[]
+
 const FRAMEWORK_ACTION_SET: ReadonlySet<string> = new Set(FRAMEWORK_AUDIT_ACTIONS)
 
 /** Whether `action` is one of SSSB's own verbs, labelled in the framework catalog. */
