@@ -10,7 +10,7 @@
 
 **What changed.** `@sssb/kit/server-lib/personal-data-handlers` ships route handlers that an app mounts with a one-line
 re-export instead of a copied route: the person's own "Your data" view (`ownDataGET`) and their request for a copy of
-their data (`askForOwnCopyPOST`). The rest of the personal-data routes follow. `@sssb/kit/server-lib/route-respond`
+their data (`askForOwnCopyPOST`). `@sssb/kit/server-lib/route-respond`
 ships what they answer through: `withPortErrors` (the cross-site guard, then the port errors as HTTP), `mapPortError`,
 `readJsonObject`, `requireUuidParam` and `refuseOtherMethod`. The conformance suite's `authz-mutations` check follows
 such a re-export into the kit and judges the kit's own handler by the rules it judges a route by (it reaches
