@@ -12351,3 +12351,17 @@ and the specs. It closes safeinsights/sssb#465.
 - **The showcase's static demo** is 1,033,722 bytes of its 1,035,000 budget (1,278, or 0.1%, to spare; it was 18,362).
   The cost is the list's own logic; the components cost nothing to swap. The budget is not raised, since this change
   fits; the next feature that adds to the showcase's demo will need to raise it, deliberately, with its own record.
+- **What round 1 of review changed** (two Opus reviewers: code, and accessibility with leaks across teams; neither
+  found a leak or a disagreement between the page's check and the API's).
+    - The filter form no longer remounts on a new query, so the control used keeps its focus; "Clear filters" is always
+      shown for the same reason; "Show more" is `aria-disabled`, not `disabled`, while it loads, and once the last page
+      lands focus moves to the status line. That line is always mounted (`role="status"`) and says loading, empty or how
+      many are shown, so a screen reader hears results. The grey text is `gray.7`, which meets AA.
+    - A one-character search says so under the field and keeps the other filters, instead of reaching a parser that
+      refuses it. A group the URL names stays chosen before the list of groups arrives. Applying unchanged filters reads
+      the page again, so a failed load can be retried.
+    - The demo logs the page view's path without its query (search words and ids), and replaces a query it cannot read
+      with the plain route, as the server's page redirects.
+    - Left: the demo offers the page to a team's managers only, where the server also admits an operator in the staff
+      org of any role (the demo's operator is an admin there). Under a fixed org source the team page, which links the
+      activity, is closed to people of role `none`: an app there links it from its own header (the release note says so).

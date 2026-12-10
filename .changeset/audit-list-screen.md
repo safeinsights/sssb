@@ -26,6 +26,9 @@ linked from its team page.
    with the query, `tz` (`useDisplayTimeZone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone`) and the cursor,
    and on a query change replaces the URL with `auditListQueryString(query)`.
 
+Under a fixed org source (`params.auth.orgSource: 'fixed'`) your team page is closed to most people, so offer the
+link to this page from your own header, to those `canReadAuditList(user)` admits.
+
 Label your own verbs in `auditActions` and your groups in `auditGroups`, in every locale.
 
 **Now deletable.** An app's own activity screen and its filter and paging components.

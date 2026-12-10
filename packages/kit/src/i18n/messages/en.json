@@ -737,6 +737,9 @@
         "loadMore": "Show more",
         "loading": "Loading activity…",
         "failed": "The activity could not be loaded. Change or clear the filters and try again.",
-        "actorLabel": "Person"
+        "actorLabel": "Person",
+        "shown": "{count, plural, one {# entry} other {# entries}} shown",
+        "searchTooShort": "Type at least two characters.",
+        "selectedGroup": "Selected type"
     }
 }

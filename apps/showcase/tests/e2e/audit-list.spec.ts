@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test'
 import { pickOrg } from './support/org-switcher'
 import { signInAs } from './support/people'
-import { coldRoute } from './support/budgets'
+import { coldRoute, slowerOnDev } from './support/budgets'
 
 /** The page size the list asks for when the route is told none (`AUDIT_LIST_PAGE_SIZE`). */
 const AUDIT_LIST_PAGE_SIZE = 50
@@ -30,6 +30,8 @@ const rows = (page: Page) => page.getByTestId('audit-list-row')
 test('an admin sees an assignment with the ticket and the assignee, and filters and searches for it', async ({
     page,
 }) => {
+    // The first test to open the page compiles its routes on `next dev`.
+    slowerOnDev(120_000)
     await signInAs(page, 'person-admin')
     await pickOrg(page, 'frontline')
     const subject = `Activity audit ${Date.now()}`

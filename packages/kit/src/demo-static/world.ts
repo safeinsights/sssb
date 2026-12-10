@@ -1633,8 +1633,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         // Mirrors the real app's PageViewTracker beacon (fire on every route change); the static
         // shell has no server to send it to, so it goes straight into the in-memory event log.
         // Deliberately keyed on `route` only — an org switch alone shouldn't log a page_view.
+        // The path alone, as the server's tracker sends it: a query holds search words and ids.
         // eslint-disable-next-line react-hooks/set-state-in-effect
-        logEvent('page_view', { tenant: tenant.slug, path: route || 'welcome' })
+        logEvent('page_view', { tenant: tenant.slug, path: route.split('?')[0] || 'welcome' })
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [route])
 

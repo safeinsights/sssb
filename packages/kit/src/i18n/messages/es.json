@@ -737,6 +737,9 @@
         "loadMore": "Mostrar más",
         "loading": "Cargando la actividad…",
         "failed": "No se pudo cargar la actividad. Cambia o quita los filtros y vuelve a intentarlo.",
-        "actorLabel": "Persona"
+        "actorLabel": "Persona",
+        "shown": "{count, plural, one {# entrada} other {# entradas}} en pantalla",
+        "searchTooShort": "Escribe al menos dos caracteres.",
+        "selectedGroup": "Tipo seleccionado"
     }
 }

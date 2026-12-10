@@ -14,7 +14,7 @@ import {
     VisuallyHidden,
 } from '@mantine/core'
 import { useLocale, useTranslations } from 'next-intl'
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { auditActionLabel, type AuditTranslator } from '../core/audit'
 import {
     type AuditGroup,
@@ -65,41 +65,47 @@ export function AuditListScreen({
     const t = useTranslations('auditList')
     const [loadingMore, setLoadingMore] = useState(false)
     const filtered = auditListQueryString(query) !== ''
+    const status = useRef<HTMLDivElement>(null)
+    // Set when "Show more" was pressed: once the last page lands the button goes, and focus moves to the status line.
+    const askedForMore = useRef(false)
+    useEffect(() => {
+        if (!askedForMore.current || hasMore) return
+        askedForMore.current = false
+        status.current?.focus()
+    }, [hasMore])
 
     return (
         <Container component="main" size="lg" py="xl">
             <Stack gap="lg">
                 <Title order={1}>{t('title')}</Title>
-                {/* Keyed by the query: a new query (from the URL) resets what was typed to it. */}
-                <Filters
-                    key={auditListQueryString(query)}
-                    query={query}
-                    groups={groups}
-                    actors={actors}
-                    onQueryChange={onQueryChange}
-                />
+                <Filters query={query} groups={groups} actors={actors} onQueryChange={onQueryChange} />
                 {failed ? (
                     <Text role="alert" c="red.8" size="sm" data-testid="audit-list-error">
                         {t('failed')}
                     </Text>
                 ) : null}
                 <Rows rows={rows} />
-                {loading ? (
-                    <Text role="status" size="sm" c="dimmed" data-testid="audit-list-loading">
-                        {t('loading')}
+                {/* Always there, so a screen reader hears what changes inside it. */}
+                <div role="status" tabIndex={-1} ref={status} data-testid="audit-list-status">
+                    <Text size="sm" c="gray.7">
+                        {loading ? (
+                            <span data-testid="audit-list-loading">{t('loading')}</span>
+                        ) : failed ? null : rows.length === 0 ? (
+                            <span data-testid="audit-list-empty">{filtered ? t('emptyFiltered') : t('empty')}</span>
+                        ) : (
+                            t('shown', { count: rows.length })
+                        )}
                     </Text>
-                ) : null}
-                {!loading && !failed && rows.length === 0 ? (
-                    <Text size="sm" data-testid="audit-list-empty">
-                        {filtered ? t('emptyFiltered') : t('empty')}
-                    </Text>
-                ) : null}
+                </div>
                 {hasMore ? (
                     <Button
                         variant="light"
                         data-testid="audit-list-load-more"
-                        loading={loadingMore}
+                        // Not `disabled`, which would drop the focus of whoever pressed it.
+                        aria-disabled={loadingMore}
                         onClick={() => {
+                            if (loadingMore) return
+                            askedForMore.current = true
                             setLoadingMore(true)
                             void onLoadMore().finally(() => setLoadingMore(false))
                         }}
@@ -127,6 +133,15 @@ function Filters({
     // Group labels live in the framework's catalog (SSSB's) or the app's (`auditGroups`): read by their full key.
     const tRoot = useTranslations() as unknown as (key: string) => string
     const [draft, setDraft] = useState<AuditListQuery>(query)
+    const [tooShort, setTooShort] = useState(false)
+    // A new query (the URL's) resets what was typed to it, in place, so the control that was used keeps its focus.
+    const queryString = auditListQueryString(query)
+    const [seen, setSeen] = useState(queryString)
+    if (seen !== queryString) {
+        setSeen(queryString)
+        setDraft(query)
+        setTooShort(false)
+    }
 
     const field = (name: keyof AuditListQuery, value: string) =>
         setDraft((previous) => ({ ...previous, [name]: value }))
@@ -136,6 +151,9 @@ function Filters({
         const next: AuditListQuery = {}
         for (const name of ['group', 'actor', 'from', 'to'] as const) if (draft[name]) next[name] = draft[name]
         const q = draft.q?.trim()
+        // The URL's parser counts characters after trimming: a term it would refuse must not cost the other filters.
+        if (q && Array.from(q).length < 2) return setTooShort(true)
+        setTooShort(false)
         if (q) next.q = q
         onQueryChange(next)
     }
@@ -157,6 +175,10 @@ function Filters({
                     data={[
                         { value: '', label: t('allGroups') },
                         ...groups.map((group) => ({ value: group.id, label: tRoot(auditGroupLabelKey(group)) })),
+                        // A group the URL names before the list of groups arrives stays shown as chosen.
+                        ...(query.group && !groups.some((each) => each.id === query.group)
+                            ? [{ value: query.group, label: t('selectedGroup') }]
+                            : []),
                     ]}
                 />
                 {people.length > 0 ? (
@@ -193,7 +215,7 @@ function Filters({
                     type="search"
                     label={t('search')}
                     data-testid="audit-list-search"
-                    minLength={2}
+                    error={tooShort ? t('searchTooShort') : undefined}
                     maxLength={100}
                     value={draft.q ?? ''}
                     onChange={(event) => field('q', event.currentTarget.value)}
@@ -201,16 +223,16 @@ function Filters({
                 <Button type="submit" data-testid="audit-list-apply">
                     {t('apply')}
                 </Button>
-                {auditListQueryString(query) !== '' ? (
-                    <Button
-                        variant="subtle"
-                        color="gray"
-                        data-testid="audit-list-clear"
-                        onClick={() => onQueryChange({})}
-                    >
-                        {t('clear')}
-                    </Button>
-                ) : null}
+                {/* Always there: a button that vanishes when pressed would take the focus with it. */}
+                <Button
+                    type="button"
+                    variant="subtle"
+                    color="gray"
+                    data-testid="audit-list-clear"
+                    onClick={() => onQueryChange({})}
+                >
+                    {t('clear')}
+                </Button>
             </Group>
         </form>
     )
@@ -255,7 +277,7 @@ function Rows({ rows }: { rows: readonly AuditListItem[] }) {
                                             {row.detail ?? t('open')}
                                         </Anchor>
                                     ) : row.detail ? (
-                                        <Text size="sm" c="dimmed" data-testid="audit-list-detail">
+                                        <Text size="sm" c="gray.7" data-testid="audit-list-detail">
                                             {row.detail}
                                         </Text>
                                     ) : null}

@@ -1,5 +1,5 @@
 import { useLocale, useTranslations } from 'next-intl'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AuditListScreen } from '../components/audit-list-screen'
 import { useDisplayTimeZone } from '../components/time-zone'
 import { type AuditActorMember, auditActorsOf, type AuditTranslator } from '../core/audit'
@@ -53,6 +53,10 @@ export function AuditListRoute({
 
     const parsed = parseAuditListQuery(new URLSearchParams(search))
     const query = parsed.kind === 'query' ? parsed.query : {}
+    // A query that cannot be read is replaced by the plain route, as the server's page redirects.
+    useEffect(() => {
+        if (parsed.kind === 'invalid') go(AUDIT_ROUTE)
+    }, [parsed.kind])
     const groups = auditGroupsOf(seamAuditVerbGroups())
     const actors = auditActorsOf(orgSlug, members)
 
@@ -70,7 +74,7 @@ export function AuditListRoute({
 
     const filter: AuditRowFilter = {}
     // A query the server would answer with a 400 shows as refused, and lists nothing.
-    let refused = parsed.kind === 'invalid'
+    let refused = false
     if (query.group !== undefined) {
         const group = groups.find((each) => each.id === query.group)
         if (group) filter.verbs = group.verbs

@@ -90,6 +90,8 @@ export function ActivityGlue({ query }: { query: AuditListQuery }) {
             onLoadMore={() => load(cursor)}
             onQueryChange={(next) => {
                 const string = auditListQueryString(next)
+                // The same filters again: the URL does not change, so read it again here (a failed page can be retried).
+                if (string === search) return void load(null)
                 router.replace((string ? `${pathname}?${string}` : pathname) as Route)
             }}
         />
