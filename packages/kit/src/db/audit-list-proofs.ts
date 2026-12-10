@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { encodeKeysetCursor } from '../core/keyset'
 import { listAuditActorIds, listAuditEvents, type AuditEventFilter, type AuditEventRow } from './audit-list'
+import type { AbilityActor } from '../core/abilities'
 import { auditListScope, type AuditListScope } from './audit-list-scope'
 import { parseDbKeysetCursor } from './keyset'
 import type { RlsProofSuite } from './rls-proofs'
@@ -67,8 +68,21 @@ export const auditListProofs: RlsProofSuite = async (context) => {
         ])
         .execute()
 
-    const alpha = auditListScope({ tenantId: alphaTenantId, orgId: alphaOrg })
-    const alphaOther = auditListScope({ tenantId: alphaTenantId, orgId: alphaOtherOrg })
+    /** A scope as the list's authorization mints one: the proofs judge the query, not who may run it. */
+    const reader = (tenantId: string, orgId: string) => {
+        const actor: AbilityActor = {
+            kind: 'person',
+            credential: { kind: 'session', id: null },
+            userId: 'proof-admin',
+            role: 'admin',
+            restricted: false,
+            activeOrgId: orgId,
+            manageAll: false,
+        }
+        return auditListScope({ tenantId, orgId, orgSlug: `audit-list-${stamp}`, actor })
+    }
+    const alpha = reader(alphaTenantId, alphaOrg)
+    const alphaOther = reader(alphaTenantId, alphaOtherOrg)
 
     /** One page, through the real query and a cursor parsed the way a route parses one. */
     const readPage = (scope: AuditListScope, filter: AuditEventFilter, cursor: string | null, limit: number) => {
@@ -166,10 +180,10 @@ export const auditListProofs: RlsProofSuite = async (context) => {
     expect(craftedPage.rows.length).toBe(11)
     expect(craftedPage.rows.every((r) => r.orgId === alphaOrg)).toBe(true)
     // A scope naming another tenant's org reads nothing: the tenant is RLS's, whatever the org says.
-    const crossed = auditListScope({ tenantId: alphaTenantId, orgId: demoOrg })
+    const crossed = reader(alphaTenantId, demoOrg)
     expect((await readPage(crossed, {}, null, 50)).rows.length).toBe(0)
     expect((await listAuditActorIds(dbPort, crossed)).length).toBe(0)
-    const crossedBack = auditListScope({ tenantId: demoTenantId, orgId: alphaOrg })
+    const crossedBack = reader(demoTenantId, alphaOrg)
     expect((await readPage(crossedBack, {}, null, 50)).rows.length).toBe(0)
     expect((await listAuditActorIds(dbPort, crossedBack)).length).toBe(0)
 

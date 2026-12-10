@@ -11997,6 +11997,91 @@ recorded with those slices.
   the stored first sighting cannot fail the row's CHECK for good; and it logs a failed write by SQLSTATE and constraint
   alone, since Postgres's error detail prints the whole row, name and address included (the privacy reviewer).
 
+## A team's audit list, who may read it (2026-12-10, `feat/audit-list-authorization`)
+
+The second slice of safeinsights/sssb#473: the subject the list is read on, the scope its query reads in, the pure half
+the server, the screen and the static demo share, and the `audit-seam` conformance check. The people source, the hooks
+and the search are the next slice; the screen the one after.
+
+- **`AuditEvent`, a framework subject: `read` is `canManageOrg && sameOrg`.** A team's admins and staff, operators
+  through the staff org, and nobody else; nothing but a read; no machine. Rejected: `Membership` read, which
+  `loadAuditActors` asks and every member with standing holds (they would read every admin's action); and leaving the
+  subject to each app, which would re-decide the framework's own trail in every one.
+- **An app subject named like a framework one fails to compile**, in `@sssb/kit/core/abilities`, naming the clash
+  (`appSubjectTypeNamesAFrameworkSubject`). The switch reaches SSSB's case first, so an app's `AuditEvent` would be
+  decided by SSSB's rule. Rejected: the approved plan's conformance assertion, since `AppSubjectType` is a type the
+  suite cannot read at run time; the compiler can, in every app's own program.
+- **The subject is one seam export, `auditListSubject(user)`, never an argument.** `auditListSubjectFor` reads it, and
+  refuses at run time any of SSSB's subjects but `AuditEvent`: a subject anyone may read (`Notification` with the
+  reader as owner) would open the trail to all. Its type (`AuditListSubjectOf`) admits only the app's subjects or
+  `AuditEvent`. Rejected: a subject parameter on `authorizeAuditList`, which a route could vary.
+- **`audit-seam` refuses a `restricted` outsider unless the app's parameters say provider.** It always refuses a person
+  of role `none`; it refuses `restricted` too unless the app's `params.auth.orgSource` is `provider` (so also when it is
+  absent, mistyped or cannot be read).
+  Under a provider org source `restricted` is a member's role, which an app may choose to admit to the trail; under a
+  fixed one every person of the identity provider is placed so. Found building the check: the fixture's `Docket`
+  admits a restricted member to read. Rejected: refusing `restricted` under every source, which fails a provider-source
+  app for a choice that is its own.
+- **The scope gains `orgSlug` and the reader's `actor`** (`abilityActorFromUser(user, orgId)`, anchored to the org's
+  row id, as round 1 of review below explains). The hooks of the next slice ask the reader's abilities of it. `authorizeAuditList`
+  authorizes before it looks up the tenant and the org, so an org with no row is a `NotFoundError` only for a reader
+  the subject admits.
+- **The `auditList` catalog namespace lands now, not with the screen.** It holds SSSB's four group labels and
+  `auditList.actor.machine`: a machine's id does not travel to the browser, so the wire's label for it needs copy of
+  its own. Rejected: sending the machine's id so `auditTrail.actor.machine` could print it.
+- **Groups.** SSSB's are `team`, `jobs`, `integrations` and `personal-data` (erasures only; a person's own copy is never
+  listed), and a test holds every other framework verb in exactly one. The app's come first, in its order; a framework
+  verb the app claims leaves SSSB's group, and a group left empty is dropped. A malformed seam throws, naming each
+  problem, where `audit-seam` fails the app first.
+- **The URL query is parsed for shape only.** Whether a group or an actor is one the reader is offered is the
+  server's (next slice). A field given twice, a group id not of the group shape, an actor holding a `:`, a day outside
+  1970..9998 or not on the calendar, `from` after `to`, and a search term outside 2..100 code points are each
+  `invalid`, naming the field.
+- **A day's end is null where the day itself was skipped** (`zonedDayEnd`), as its start is, so a range ending on a day
+  a zone skipped is refused rather than silently widened to the next. The search steps a quarter hour, then halves to
+  the second, inside 16 hours of the day's UTC midnight: about 100 `Intl` calls a search. `zonedDayEnd` makes two (it
+  checks the day has a start, then searches for the next day's), so a range's two bounds cost about 300 (counted in
+  America/Chicago).
+- **What a hook's answer keeps** (`auditRowExtra`): a non-blank string `detail`, cut to 120 code points; an `href` that
+  `sameOriginPath` accepts; neither when it holds `erased:` anywhere. A row whose subject, or any string of whose
+  detail, holds `erased:` is never handed to a hook (`auditHookRows`). The test is `includes`, not `startsWith`: it
+  withholds more than the eraser writes, never less.
+- **One filter type in both halves.** `AuditRowFilter` lives in `@sssb/kit/core/audit-list`; the query's
+  `AuditEventFilter` is that type, and `filterAuditRowsInMemory` holds its meaning in memory for the static demo.
+- **What round 1 of review changed.** An Opus code reviewer and a Fable reviewer on authorization found no read
+  through SSSB's rule or `authorizeAuditList` that should not be.
+    - Both found that `audit-seam` judged its outsiders in an invented org only, so a subject the app anchors to its home
+      org itself (`{ type: 'Desk', orgId: 'main' }`) passed while admitting everyone a fixed org source places there. The
+      check now also places them in the app's `params.auth.homeOrgSlug`, and makes them as favourable as a stranger can
+      be (a verified address, a second factor passed just now).
+    - A percent-encoded token in a hook's `href` passed; a path is now also checked decoded, and one that will not decode
+      is dropped. The token test reads keys and any letter case, and withholds past its depth limit rather than passing.
+    - `zonedDayStart` kept one formatter per spelling of a zone; it now takes only an IANA name and canonicalises it, so
+      the cache is bounded.
+    - The scope's actor is anchored to the org's row id (as `sessionCaller` anchors one), since what the list asks of the
+      reader is asked about rows. `auditListSubjectFor` returns a copy carrying the type it judged. A hook's rows are a
+      projection without the actor; an item copies a hook's `detail` and `href` by name, and drops a `which` holding a
+      token. The in-memory filter compares instants to the microsecond and refuses a malformed bound, as the query does.
+    - The clash check also refuses an `AppSubjectType` of `string`.
+- **Left as they are, with reasons.**
+    - The check reads `params.auth.orgSource`, while the auth adapter reads `AUTH_ORG_SOURCE`, which `SssbApp` sets from
+      the parameter. A deployment that sets the variable against its parameters is misconfigured in more than this, and
+      the kit's source may not read the environment. Anything but `provider` is judged strictly.
+    - `AuditEvent` read is not limited to a session. The kit's own entry, `authorizeAuditList`, takes a session's
+      `AuthUser`, and a personal token's holder who is an admin may read what the admin may. Refusing other credentials
+      is the app's to decide, per route.
+- **What round 2 changed** (a Fable reviewer, on round 1's fixes; every finding was in them).
+    - The home-org outsider was judged with every outsider role, so a fixed-source app whose home org is its staff org
+      (which the auth adapter allows) could never pass: a `restricted` person there wields the operators' power. The home
+      org is now judged with the role the source gives (`defaultRole`, `none` when left out).
+    - A hook's `href` is decoded escape by escape (`%XX` to its byte), as often as it nests, up to four rounds; one still
+      changing after that is withheld. Decoding once missed an encoded path inside a query parameter, and
+      `decodeURIComponent` threw on a lone `%`, dropping a legitimate link.
+    - `auditListSubjectFor` refuses a class instance, whose getters a copy would lose.
+    - The in-memory filter compares instants as microseconds since the epoch, so a bound whose offset carries it past
+      year 9999 in UTC still sorts after every row.
+    - The code rounds stop here: round 2 found defects only in round 1's fixes, each small and local.
+
 ## Recording people in the directory from their own sessions (2026-12-10, `feat/people-directory-hook`)
 
 The second slice of safeinsights/sssb#474 (with #469): the strategy that fills `people_directory`, its reader, the
