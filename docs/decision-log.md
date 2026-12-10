@@ -11970,8 +11970,9 @@ exports never started.
     - _The erasure step's 7 seconds is not the only tail that shrinks._ With the most shift a replay entry may start by
       24 seconds, leaving 6 of the server's 30 where it had 10, and an export's run that makes no copy (a `done`
       export's expiry, a `blocked` one's cancel, an ended one's cleanup, which lists and deletes objects in storage) by
-      25, leaving 5 where it had 9. None of them is cut short once started. A cut-off fails the server function and the
-      tick function (both alarms fire), leaves the claimed row to wait out its lease with its attempt counted, and loses
+      25, leaving 5 where it had 9. None of them is cut short once started. A cut-off counts as one of the server
+      function's errors (its alarm fires at 5 in five minutes, `packages/cdk/src/sssb-app.js:882-885`), fails the tick
+      function, whose alarm fires on one (`packages/cdk/src/scheduled-tick.js:70-73`), leaves the claimed row to wait out its lease with its attempt counted, and loses
       the rest of that tick's personal-data work; before the change none of this work started on such a tick.
       `db/drain-budget.ts` now states all three.
 
