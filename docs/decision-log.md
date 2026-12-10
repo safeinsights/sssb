@@ -12237,3 +12237,19 @@ reader could already see the person; former members named on their own team's re
   no `Membership` authorize; the authorize moved after the reads; pseudonyms and machine ids asked about; the chain
   asking every reader everything; the chain passing whole entries on; an unbound team reading the directory; the flag
   or `appPeople` accepted without `ids`; a `false` flag without `ids` refused.
+
+## The people directory's docs and params (2026-12-10, `docs/people-directory`)
+
+The last slice of safeinsights/sssb#474 and #469: the guide's sections ("Personal data", the fixed org source bullet
+under "Authorization", the audit bullet under "UI"), `auth.peopleDirectory` in both apps' `config/params.ts`, the
+cutover row `auth-tenancy`'s check, and the e2e that a person's copy carries what the directory recorded.
+
+- **The copy's e2e is the showcase's, not the starter's.** The plan named the starter, but the starter serves no stored
+  file (`/api/storage` is the showcase's, and the starter declares storage `none`), so its spec cannot open the copy it
+  downloads. The showcase's personal-data spec follows the download and reads `sections/peopleDirectory.json` out of
+  the zip with Node's own inflate, about fifteen lines in the spec, rather than add an unzip helper to
+  `@sssb/kit/testing/e2e`, whose closure is held seam-free and small. Rejected: asserting only that the file's name is in
+  the archive, which an empty section also passes.
+- **The guide cites no issue of SSSB's.** It is copied into an adopter's workspace, where `create-generate`'s prose test
+  refuses a survivor of this repository; retention and the operator limit are stated as facts, and their issues
+  (safeinsights/sssb#495, #496) are cited here.

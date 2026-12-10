@@ -209,6 +209,16 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - A person's display time zone, like their locale, is kept on their account with the identity provider: an erasure
   that keeps the account keeps it, and their copy of their data leaves it out. An IANA zone is a coarse location; say
   so in your privacy notice if you offer the setting.
+- The people directory (`people_directory`) keeps, for each team a person acts in, the name and, only while the
+  identity provider says it is verified, the primary address their own session carries, and when they were first and
+  last seen there: recorded as they use the app, never from a listing of the identity provider's users. Under the
+  provider's organizations it records a person with standing in a bound team; under a fixed org source nobody, unless
+  the abilities seam exports `peopleDirectoryRecords` (a `PeopleDirectoryRule` from `@sssb/kit/core/people-directory`,
+  which imports types only, names people by `userId` from your own data, and records only on `true`). A row stays while
+  its team exists, until the person is erased: say so in your privacy notice. Their erasure
+  deletes their rows, their copy lists them (`peopleDirectory`), and an account an erasure kept (`AUTH_ACCOUNT_ERASURE=keep`) may be recorded again when a later session of theirs acts in a team the rules admit them to. `params.auth.peopleDirectory: 'off'` records
+  nothing more and names nobody from it, and keeps what was recorded for the erasure and the copy. Never read or write
+  the table in your own code: names come through `loadPeopleNames` and `loadAuditActors` (UI).
 - `expectPersonErased` (`@sssb/kit/testing`) asserts in the app's own tests that no text or json column of the tenant
   still holds a person's id or an address.
   The check's dynamic part erases each seed person and proves only what the seed holds: give the seed rows in a listed
@@ -375,7 +385,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   grant on `actor.userId`, never an email, which another product on a shared instance may let anyone claim. Every person
   credential reaches your rules (a token, an inbound email from an authenticated sender: the same `userId`), so a grant
   meant for the person at the keyboard also checks `actor.credential?.kind === 'session'`. Your rules see `none` in no
-  org (`sameOrg` is false), so a grant that must be scoped to the home org needs `defaultRole: 'restricted'`.
+  org (`sameOrg` is false), so a grant that must be scoped to the home org needs `defaultRole: 'restricted'`. Before a
+  route or page passes `authorizedByApp: true` to `loadPeopleNames` or `loadAuditActors`, it authorizes on such a
+  subject of your own (your own admins, from your own data), never on `Membership`, which under `restricted` admits
+  every signed-in person, another product's people included; an `appPeople` reader it passes keeps to the tenant and
+  team of the `scope` it is handed.
 - An inbound-email handler (`src/app-config/inbound-email.ts`) matches a person only by `ctx.fromEmail`, which is null
   unless the message's `From` header names one plain address and the mail provider verified a DKIM signature made by
   that address's domain itself (`ctx.senderAuthenticated`). File anything else `unmatched`, or attribute it to a system
@@ -461,9 +475,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - An audit row is shown through `describeAuditEvent` (`@sssb/kit/core/audit`): label each of your audit verbs in your
-  catalog's `auditActions` namespace (`auditActions.<verb>`), as plain text, and name actors from `loadAuditActors`
-  (`@sssb/kit/server-lib/audit-actors`), which authorizes the member list first, or from `auditActorsOf` over a member
-  list your page has authorized for the rows' own org. Never look up an erased person's pseudonym (`erased:<uuid>`).
+  catalog's `auditActions` namespace (`auditActions.<verb>`), as plain text, and name actors from
+  `loadAuditActors(deps, user, { ids })` (`@sssb/kit/server-lib/audit-actors`), `ids` being the actors of the rows your
+  server read for the team (at most 500), never ids a request sends. It authorizes the member list first, then names current members, former members of the team from the people directory (on the team's own rows only), and last the people of an `appPeople` reader of your own (your own table, by id). Under a fixed org source, which lists no members, pass `authorizedByApp: true` after your own authorization (Authorization): the directory, then your reader. `loadPeopleNames`
+  (`@sssb/kit/server-lib/people-names`) names people by id the same way for any other screen. An operator acting on a team from the operator org is recorded only in the operator org, so that team's rows name them only if they are, or were, one of its members. Never look up an erased
+  person's pseudonym (`erased:<uuid>`).
 - Times are shown in the display time zone, with the zone's short name; storage stays UTC. The zone is the person's
   own, else their team's, else `params.ui.timeZone` (an IANA name, which `SssbApp` passes as `DISPLAY_TIME_ZONE`, the
   one `pnpm dev` reads); with none set, every time renders as before. Emails, notification copy and schedule summaries
