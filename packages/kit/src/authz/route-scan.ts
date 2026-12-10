@@ -97,6 +97,17 @@ import { parentDomainProblem } from '../server-lib/cross-site'
  * value import (not `import type`, not a JSDoc `@import`). A local function that happens to be named
  * `authorize` is followed like any other, so it counts only if it calls the real one.
  *
+ * THE KIT'S OWN HANDLERS (safeinsights/sssb#472). A route may re-export a handler SSSB's kit declares
+ * (`export { askForOwnCopyPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'`); the re-export is
+ * followed and the kit's own body is judged by every rule here, as a route's is. The kit's source imports its modules
+ * relatively (`../authz/authorize`), so a module is also matched by IDENTITY (`RootScanner.sameModule`), in one case
+ * only: a relative specifier, written in a file whose real path is inside the kit's own `src`, that resolves (by real
+ * path) to the very file the spelled module resolves to from the app's directory by Node's resolver (never through a
+ * tsconfig `paths` entry). An app's file is never inside the kit's `src`, so nothing an app writes is matched that
+ * way: its imports count by their spelling alone, as they always have. A kit barrel that re-exports `authorize`
+ * resolves to the barrel, not to the module, so it does not count either. The same identity holds for SSSB's
+ * `auth` (ADAPTERS_MODULE), so the tripwire on `auth[key]` fires inside the kit's handlers too.
+ *
  * WHOSE ACTOR (safeinsights/sssb#364). An `authorize` call counts only when its actor, the first argument, is the
  * caller the handler resolved for THIS request (`Reach.actorRefusal`), traced through the handler's own locals (every
  * value one is bound to: its initializer, a destructuring default, and each `=`, `??=`, `||=` or `&&=` to a `let`,
@@ -1232,6 +1243,14 @@ class RootScanner {
     private readonly kitDir: string | undefined
     /** The app directory's real path, which an installed package's `node_modules` sits at or above. */
     private readonly appReal: string
+    /**
+     * The real path of `@sssb/kit`'s own `src` as the app resolves the package (`kitPackageDir`), or undefined where it
+     * does not: the only files whose relative imports `sameModule` matches by identity. Set for an app inside the kit
+     * too (the fixture), unlike `kitDir`: it says where the kit's source is, not what is out of a page's sight.
+     */
+    private readonly kitSrc: string | undefined
+    /** Each spelled module's file as Node resolves it from the app's directory, by real path (`kitFileOf`). */
+    private readonly kitFiles = new Map<string, string | undefined>()
     /** Whether a component, by importing file, specifier and exported name, is one a page may render out of sight. */
     private readonly renderable = new Map<string, boolean>()
 
@@ -1250,6 +1269,39 @@ class RootScanner {
         const app = realpathOrUndefined(this.appDir) ?? this.appDir
         this.kitDir = kit !== undefined && (app === kit || app.startsWith(kit + path.sep)) ? undefined : kit
         this.appReal = app
+        this.kitSrc = kit === undefined ? undefined : path.join(kit, 'src')
+    }
+
+    /**
+     * Whether `specifier`, imported by `from`, is the module `spelled` (`@sssb/kit/authz/authorize`): written so, or
+     * the kit's own relative import of it (see the header, "THE KIT'S OWN HANDLERS"). Fails closed: a module Node
+     * cannot resolve from the app, a target outside the kit's `src`, an importer outside it, and a specifier that does
+     * not resolve to the same real file all answer false.
+     */
+    sameModule(from: Source, specifier: string, spelled: string): boolean {
+        if (specifier === spelled) return true
+        if (!/^\.\.?\//.test(specifier) || this.kitSrc === undefined) return false
+        const inKit = (file: string) => file.startsWith(this.kitSrc + path.sep)
+        const target = this.kitFileOf(spelled)
+        if (target === undefined || !inKit(target)) return false
+        const importer = realpathOrUndefined(from.fileName)
+        if (importer === undefined || !inKit(importer)) return false
+        const resolved = ts.resolveModuleName(specifier, from.fileName, this.resolution, ts.sys).resolvedModule
+        return resolved !== undefined && realpathOrUndefined(resolved.resolvedFileName) === target
+    }
+
+    /** The real path of the file Node resolves `spelled` to from the app's directory, or undefined (cached). */
+    private kitFileOf(spelled: string): string | undefined {
+        if (!this.kitFiles.has(spelled)) {
+            let file: string | undefined
+            try {
+                file = realpathOrUndefined(createRequire(path.join(this.appDir, 'package.json')).resolve(spelled))
+            } catch {
+                file = undefined
+            }
+            this.kitFiles.set(spelled, file)
+        }
+        return this.kitFiles.get(spelled)
     }
 
     /**
@@ -1685,7 +1737,13 @@ class RootScanner {
      */
     private facts(node: HandlerNode, page: boolean, action = false): HandlerFacts {
         const kind = action ? 'action' : page ? 'page' : 'route'
-        const reach = new Reach(node.src, this.authorizeModules, kind, 'fn' in node ? node.fn : undefined)
+        const reach = new Reach(
+            node.src,
+            this.authorizeModules,
+            kind,
+            'fn' in node ? node.fn : undefined,
+            (src, specifier, spelled) => this.sameModule(src, specifier, spelled),
+        )
         if ('fn' in node) {
             reach.invoke(node.fn)
             const {
@@ -1982,6 +2040,11 @@ class Reach {
 
     private readonly src: Source
     private readonly authorizeModules: readonly string[]
+    /**
+     * Whether an import's specifier, written in `src`, is the spelled module (`RootScanner.sameModule`): by spelling,
+     * or as the kit's own relative import of it. Default: by spelling alone.
+     */
+    private readonly sameModule: (src: Source, specifier: string, spelled: string) => boolean
     /** What the handler is: a route's (its wrapper's parameters are the wrapper's), a page's, or a Server Action. */
     private readonly kind: 'route' | 'page' | 'action'
     /** The function Next calls with the request, the page's props or the client's arguments, when the handler is one. */
@@ -1992,11 +2055,19 @@ class Reach {
         authorizeModules: readonly string[],
         kind: 'route' | 'page' | 'action' = 'route',
         entry?: ts.FunctionLikeDeclaration,
+        sameModule: (src: Source, specifier: string, spelled: string) => boolean = (_, specifier, spelled) =>
+            specifier === spelled,
     ) {
         this.src = src
         this.authorizeModules = authorizeModules
         this.kind = kind
         this.entry = entry
+        this.sameModule = sameModule
+    }
+
+    /** Whether `specifier`, imported by this handler's file, is one of the authorize modules (`sameModule`). */
+    private isAuthorizeModule(specifier: string): boolean {
+        return this.authorizeModules.some((spelled) => this.sameModule(this.src, specifier, spelled))
     }
 
     /** Walks `fn`'s body, where `outcome` says what reaches the handler's outcome from inside it. */
@@ -2261,9 +2332,7 @@ class Reach {
         if (ts.isIdentifier(callee)) {
             const imported = valueImportOf(declarationOf(this.src, callee))
             return (
-                imported?.kind === 'named' &&
-                imported.name === 'authorize' &&
-                this.authorizeModules.includes(imported.module)
+                imported?.kind === 'named' && imported.name === 'authorize' && this.isAuthorizeModule(imported.module)
             )
         }
         if (
@@ -2272,7 +2341,7 @@ class Reach {
             ts.isIdentifier(callee.expression)
         ) {
             const imported = valueImportOf(declarationOf(this.src, callee.expression))
-            return imported?.kind === 'namespace' && this.authorizeModules.includes(imported.module)
+            return imported?.kind === 'namespace' && this.isAuthorizeModule(imported.module)
         }
         return false
     }
@@ -2617,7 +2686,7 @@ class Reach {
         const head = namespaced ? unwrap((e as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression) : e
         if (!ts.isIdentifier(head)) return false
         const imported = valueImportOf(declarationOf(this.src, head))
-        if (imported?.module !== ADAPTERS_MODULE) return false
+        if (imported === undefined || !this.sameModule(this.src, imported.module, ADAPTERS_MODULE)) return false
         return namespaced ? imported.kind === 'namespace' : imported.kind === 'named' && imported.name === 'auth'
     }
 
