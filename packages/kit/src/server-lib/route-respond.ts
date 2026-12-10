@@ -113,14 +113,14 @@ const ANSWERS: readonly Answer[] = [
  * never a 500. Its fields are still `unknown`: check each one's type before using it.
  */
 export async function readJsonObject(request: Request): Promise<Record<string, unknown>> {
-    let body: unknown
-    try {
-        body = await request.json()
-    } catch {
-        throw new InvalidPayloadError()
-    }
-    if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new InvalidPayloadError()
-    return body as Record<string, unknown>
+    // A body that does not parse reads as `undefined`, which is no object either.
+    const body: unknown = await request.json().catch(() => undefined)
+    if (!isPlainObject(body)) throw new InvalidPayloadError()
+    return body
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** Postgres's own id shape (`gen_random_uuid()`), which every table's id has. */
