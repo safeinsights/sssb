@@ -179,6 +179,7 @@
         "./server-lib/invite": "./src/server-lib/invite.ts",
         "./server-lib/notify": "./src/server-lib/notify.ts",
         "./server-lib/notify-deps": "./src/server-lib/notify-deps.ts",
+        "./server-lib/people-names": "./src/server-lib/people-names.ts",
         "./server-lib/person-caller": "./src/server-lib/person-caller.ts",
         "./server-lib/personal-data": "./src/server-lib/personal-data.ts",
         "./server-lib/personal-data-routes": "./src/server-lib/personal-data-routes.ts",

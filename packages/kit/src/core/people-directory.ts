@@ -21,7 +21,11 @@ export interface DirectoryEntry {
     id: string
     /** Their name, or null when their session had none. */
     name: string | null
-    /** Their primary address, only while the identity provider said it was verified; else null. */
+    /**
+     * An address to show in place of a missing name, or null. The people directory's own entries hold the primary
+     * address only while the identity provider said it was verified; another reader's hold what that reader holds (the
+     * provider's member list, an app's own table).
+     */
     email: string | null
 }
 
@@ -70,3 +74,32 @@ export type PeopleDirectoryRule = (
     person: PeopleDirectoryPerson,
     ctx: { db: DbPort },
 ) => boolean | undefined | Promise<boolean | undefined>
+
+/** Whether an entry names the person: a name, or an address to show in its place. */
+function names(entry: DirectoryEntry | undefined): entry is DirectoryEntry {
+    return entry !== undefined && (Boolean(entry.name?.trim()) || Boolean(entry.email?.trim()))
+}
+
+/**
+ * One reader over several, asked in order: each is asked only about the ids the ones before it left unnamed (no entry,
+ * or one with neither a name nor an address), and an entry for an id nobody asked about is dropped. The deployment's
+ * directory first, then an app's own people (safeinsights/sssb#469), say.
+ */
+export function chainDirectories(...readers: readonly PeopleDirectoryReader[]): PeopleDirectoryReader {
+    return {
+        async lookup(scope, ids) {
+            const found = new Map<string, DirectoryEntry>()
+            let left = [...new Set(ids)]
+            for (const reader of readers) {
+                if (left.length === 0) break
+                const asked = new Set(left)
+                for (const [id, entry] of await reader.lookup(scope, left)) {
+                    // Only what an entry is: a reader that hands back whole rows of its own passes on nothing else.
+                    if (asked.has(id) && names(entry)) found.set(id, { id, name: entry.name, email: entry.email })
+                }
+                left = left.filter((id) => !found.has(id))
+            }
+            return found
+        },
+    }
+}
