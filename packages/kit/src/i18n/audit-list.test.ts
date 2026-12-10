@@ -4,7 +4,13 @@ import enFramework from './messages/en.json'
 import esFramework from './messages/es.json'
 import type { MessageTree } from './messages'
 import type { AuditTranslator } from '../core/audit'
-import { FRAMEWORK_AUDIT_GROUPS, auditGroupLabelKey, auditGroupsOf, auditWireActorLabel } from '../core/audit-list'
+import {
+    FRAMEWORK_AUDIT_GROUPS,
+    auditGroupLabelKey,
+    auditGroupsOf,
+    auditWireActorLabel,
+    resolveAuditSearch,
+} from '../core/audit-list'
 
 // The audit list's framework copy (safeinsights/sssb#473), through next-intl's own translator. Here rather than beside
 // the module, since a test in `core` may not import next-intl.
@@ -40,5 +46,30 @@ describe("the audit list's framework copy", () => {
         expect(auditWireActorLabel(t, { kind: 'erased' })).toBe('An erased person')
         expect(auditWireActorLabel(t, { kind: 'system', name: 'scheduler' })).toBe('The scheduler')
         expect(auditWireActorLabel(t, { kind: 'machine' })).toBe('A service credential')
+    })
+})
+
+// The search the server and the static demo's twin share: lists of values, never the term.
+describe('resolveAuditSearch', () => {
+    const t: AuditTranslator = createTranslator({
+        locale: 'en',
+        messages: { ...(enFramework as MessageTree), auditActions: { docket: { created: 'filed a docket' } } },
+    })
+    const groups = auditGroupsOf(undefined)
+    const people = [
+        { id: 'fixture-lead', label: 'Ada Keeper' },
+        { id: 'erased:abc', label: 'Ada Gone' },
+    ]
+    const search = (term: string) => resolveAuditSearch(term, t, 'en', groups, people)
+
+    test('finds an app verb by its label, a person by the shown name, and a writer by its label', () => {
+        expect(search('filed a')?.verbs).toEqual(['docket.created'])
+        expect(search('keeper')?.actorIds).toEqual(['fixture-lead'])
+        expect(search('scheduler')?.actorIds).toEqual(['system:scheduler'])
+    })
+
+    test('never offers an id holding a colon from the people it is given, and refuses a term of accents alone', () => {
+        expect(search('gone')?.actorIds).toEqual([])
+        expect(search('\u0301\u0301')).toBeNull()
     })
 })
