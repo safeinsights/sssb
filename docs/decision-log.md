@@ -12104,6 +12104,7 @@ and the static demo records the people it signs in.
   demo's reset, and its erasure, keeping the rows; the demo's copy taking everyone's rows; one saved name for the
   whole demo; an operator's copy taking the seed's name; the summary failing with the directory; the tab saying "here"
   whatever the team.
+
 ## Naming people from the directory (2026-12-10, `feat/people-directory-names`)
 
 The third slice of safeinsights/sssb#474 and the whole of #469: who may read the people directory, through
