@@ -96,7 +96,7 @@ Demand = how many of the 19 types need the capability as core. Status is the rep
 | File previews/thumbnails/media pipeline                              | 7                 | Partial — store/download only                                                    |
 | Per-item sharing/ACL, share links                                    | 6                 | Missing — abilities are role×subject-type                                        |
 | Versioning/revision history                                          | 5                 | Missing — audit log ≠ content versions                                           |
-| Activity feeds (product-facing)                                      | 5                 | Partial — audit_events is the seam                                               |
+| Activity feeds (product-facing)                                      | 5                 | Partial — a team's audit list ships; no product feed                             |
 | Custom fields/user-defined schemas                                   | 5                 | Missing                                                                          |
 | Calendar/recurrence/timezones                                        | 5                 | Missing                                                                          |
 | Realtime/multiplayer                                                 | 5                 | Recipe (deliberate — holds)                                                      |

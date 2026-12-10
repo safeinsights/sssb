@@ -12382,3 +12382,16 @@ what the server does; and keeping 1035000, which any later change would exceed.
   keeps the rows if it fails, and says it is loading; "Show more" says so too. A pasted control character in a search
   is read as a space. The demo replaces (not pushes) its redirect for an unreadable query, and logs a page view per
   path, not per filter change.
+
+## A team's audit list, its docs (2026-12-10, `docs/audit-list`)
+
+The last slice of safeinsights/sssb#473.
+
+- **The guide gains new bullets rather than edits** to the audit-row and fixed-org-source bullets, which the people
+  directory's slices own on the same branch: the list's route, page and screen (UI), what any other surface that reads
+  `audit_events` owes (UI), its hooks (UI), who may read it (Authorization), and `keysetPage`'s `orderBy` (Data). The doc steward's suggestion to reword the audit-row bullet's
+  opening was left for that reason.
+- **The adopter reference's route is abridged from the showcase's**, and its older advice (read `audit_events` yourself)
+  stays for a page that shows rows some other way.
+- **Follow-ups filed:** an operator's cross-tenant list (safeinsights/sssb#504, needs a decision) and a statement
+  timeout for the list's reads (safeinsights/sssb#505).

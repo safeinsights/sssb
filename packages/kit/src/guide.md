@@ -103,7 +103,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   existing file per entry, never a glob or a directory.
 - A list that can grow pages through `@sssb/kit/db/keyset`, never a hand-rolled `LIMIT`/`OFFSET`. Parse the cursor
   with `parseDbKeysetCursor` and answer 400 when it is `invalid`; clamp the page size on the server; fix the
-  `orderBy` column per route, never from the client.
+  `orderBy` column per route, never from the client. `orderBy` is optional for a table with a `created_at` and required
+  for one without (one whose time column has another name); when you pass it, type `build`'s parameter
+  (`(trx: Transaction<DB>) => …`) so TypeScript reads the table before it checks the column.
 - App migrations live in `src/app-config/db/migrations/`, numbered 1001 and up (0001–0999 are the framework's), and
   are listed in `src/app-config/db/migrations/index.ts`. A new tenant table copies the RLS pattern of
   `src/app-config/db/migrations/1001_items.ts`, the generated app's first migration (once you have removed it, read it
@@ -390,6 +392,17 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   subject of your own (your own admins, from your own data), never on `Membership`, which under `restricted` admits
   every signed-in person, another product's people included; an `appPeople` reader it passes keeps to the tenant and
   team of the `scope` it is handed.
+- A team's audit trail shown as a list is read on `AuditEvent`: the team's admins and staff, operators through the
+  staff org, and nobody else. Its route calls `authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))`
+  (`@sssb/kit/server-lib/audit-list`) on its own path before it reads anything; its page sends a person
+  `canReadAuditList(user)` refuses elsewhere, then authorizes the same. Under a fixed org source `AuditEvent` admits no
+  one: export `auditListSubject` from `src/app-config/audit.ts`, returning a subject of your own that your rules grant
+  to your admins (the rule above), never one of SSSB's. The conformance suite's `audit-seam` check fails one that
+  admits a stranger: of role `none`, or `restricted` unless the org source is `provider`, in an org of nobody's, and of
+  the source's `defaultRole` in your home org. Your `AppSubjectType` names no subject of SSSB's, or the kit does not compile. Under a fixed org source
+  the list names people only from your `appPeople` reader (passed to `loadAuditPage`) or a `peopleDirectoryRecords`
+  rule: with neither, every actor is "Someone" and the actor filter is hidden. The list passes `authorizedByApp`
+  itself.
 - An inbound-email handler (`src/app-config/inbound-email.ts`) matches a person only by `ctx.fromEmail`, which is null
   unless the message's `From` header names one plain address and the mail provider verified a DKIM signature made by
   that address's domain itself (`ctx.senderAuthenticated`). File anything else `unmatched`, or attribute it to a system
@@ -480,6 +493,29 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   server read for the team (at most 500), never ids a request sends. It authorizes the member list first, then names current members, former members of the team from the people directory (on the team's own rows only), and last the people of an `appPeople` reader of your own (your own table, by id). Under a fixed org source, which lists no members, pass `authorizedByApp: true` after your own authorization (Authorization): the directory, then your reader. `loadPeopleNames`
   (`@sssb/kit/server-lib/people-names`) names people by id the same way for any other screen. An operator acting on a team from the operator org is recorded only in the operator org, so that team's rows name them only if they are, or were, one of its members. Never look up an erased
   person's pseudonym (`erased:<uuid>`).
+- A team's activity page is SSSB's list, not a query of your own (another surface that shows audit rows follows the
+  bullet above). A `GET` route of yours parses the cursor (`parseDbKeysetCursor`) and the filters
+  (`parseAuditListQuery`, `@sssb/kit/core/audit-list`), answering 400 for either it cannot read, and calls
+  `loadAuditPage` (`@sssb/kit/server-lib/audit-list`) with them, the zone the screen sends as `tz`, a translator with
+  no namespace over the merged catalog in the reader's locale (`getTranslations({ locale: user.locale })`) and a
+  clamped limit; answer its `AuditListQueryError` with a 400. Your page parses the same filters from its URL, sending
+  one it cannot read to the plain path, so the address never claims a filter that is not applied. Your `'use client'`
+  glue renders `AuditListScreen` (`@sssb/kit/components/audit-list-screen`) and fetches your route with `tz` set to
+  `useDisplayTimeZone()`, else the browser's zone. Search matches verbs by label or name, the shown names of the team's
+  200 most recent actors, SSSB's writers and your `subjectSearch`, never a row's `detail`. Group your verbs for the
+  filter with `auditVerbGroups` in `src/app-config/audit.ts`, labelling each group `auditGroups.<id>` as plain text in
+  every catalog you ship, and list `auditGroups` (and `auditActions`, for your verbs' labels) in `APP_NAMESPACES` in
+  `src/app-config/messages.ts`.
+- The list never shows the rows of a person's copy of their own data (`PERSONAL_COPY_AUDIT_ACTIONS`,
+  `@sssb/kit/core/audit`). Any other surface that reads `audit_events` leaves them out too, and authorizes on
+  `auditListSubjectFor(user)` or a narrower subject, never `Membership` or `Org`, which every member may read.
+- The list's detail lines and links are your hooks, which your route passes to `loadAuditPage` (`details`, by verb, for
+  your own verbs only, SSSB's keeping their own; `subjectSearch`; and `appPeople` if you keep people of your own), never
+  exports of a seam module, which the static demo bundles. A hook is handed rows an erasure did not touch, never their
+  actors. It reads your tables only in `context.scope.orgId`, answers only for a subject `context.can('read', …)` admits
+  (its `orgId` the row's `org_id`, never the slug), and names a person only through `context.personLabels`, called
+  outside `context.withTenant`. Prove it with `expectAuditHooksScoped` (`@sssb/kit/testing`). What a hook should say
+  about a change, record on the audit row as an id or a code (`detail`), never a name or an address.
 - Times are shown in the display time zone, with the zone's short name; storage stays UTC. The zone is the person's
   own, else their team's, else `params.ui.timeZone` (an IANA name, which `SssbApp` passes as `DISPLAY_TIME_ZONE`, the
   one `pnpm dev` reads); with none set, every time renders as before. Emails, notification copy and schedule summaries
