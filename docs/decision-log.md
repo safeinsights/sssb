@@ -12310,6 +12310,7 @@ detail hooks and subject search, `expectAuditHooksScoped`, and the showcase's ro
       match the mixed batch's), and for the same reader with a `can` that admits nothing, where neither a hook nor the
       search may answer: a hook keeping to the team by its own org filter, never asking `can`, now fails.
     - The code rounds stop here: round 2's findings were in round 1's fixes, and these are their fixes.
+
 ## The people directory's docs and params (2026-12-10, `docs/people-directory`)
 
 The last slice of safeinsights/sssb#474 and #469: the guide's sections ("Personal data", the fixed org source bullet
