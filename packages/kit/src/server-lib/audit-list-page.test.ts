@@ -51,7 +51,14 @@ const MEMBERS: Record<string, Membership[]> = {
         { id: 'fixture-lead', name: 'Ada Keeper', email: 'ada.keeper@example.test', role: 'admin', status: 'active' },
     ],
 }
-const auth: Pick<AuthPort, 'listMembers'> = { listMembers: async (slug) => MEMBERS[slug] ?? [] }
+/** How many times the member list was asked: the identity provider's call, under the provider's organizations. */
+const listings = { count: 0 }
+const auth: Pick<AuthPort, 'listMembers'> = {
+    listMembers: async (slug) => {
+        listings.count += 1
+        return MEMBERS[slug] ?? []
+    },
+}
 
 let t: AuditTranslator
 let world: { depot: string; annex: string; docket: string; annexDocket: string }
@@ -104,6 +111,8 @@ beforeAll(async () => {
     await raw
         .insertInto('audit_events')
         .values([
+            // Someone who acted and whom no source names (they left, and no directory keeps them): shown unnamed.
+            row(depot, 0, 'left-the-team', 'membership.invited', 'Membership', 'member-2', { role: 'guest' }),
             row(depot, 1, 'fixture-lead', 'docket.created', 'Docket', own),
             row(depot, 2, 'fixture-hand', 'docket.flagged', 'Docket', own),
             row(depot, 3, PSEUDONYM, 'membership.invited', 'Membership', 'member-1', { role: 'member' }),
@@ -166,6 +175,7 @@ describe('loadAuditPage', () => {
             'membership.invited',
             'docket.flagged',
             'docket.created',
+            'membership.invited',
         ])
         expect(result.items.map((item) => item.actor)).toEqual([
             { kind: 'person', label: 'Ada Keeper' },
@@ -175,10 +185,27 @@ describe('loadAuditPage', () => {
             { kind: 'erased' },
             { kind: 'person', label: 'Bo Deckhand' },
             { kind: 'person', label: 'Ada Keeper' },
+            { kind: 'person', label: null },
         ])
         const wire = JSON.stringify(result)
-        for (const secret of [PSEUDONYM, 'key-1', 'request-1']) expect(wire).not.toContain(secret)
+        for (const secret of [PSEUDONYM, 'key-1', 'request-1', 'left-the-team']) expect(wire).not.toContain(secret)
         expect(wire).not.toContain(world.annex)
+    })
+
+    it('asks the member list once for a first page, however many people it names', async () => {
+        listings.count = 0
+        await page(ADA)
+        expect(listings.count).toBe(1)
+    })
+
+    it('refuses a hook that asks for names inside its own transaction, rather than wait on it', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { auditHookContext } = await import('./audit-list')
+        const context = await auditHookContext({ db: fakeDb, auth }, ADA)
+        await expect(context.withTenant(async () => context.personLabels(['fixture-hand']))).rejects.toThrow(
+            /outside withTenant/,
+        )
+        expect(await context.personLabels(['fixture-hand'])).toEqual(new Map([['fixture-hand', 'Bo Deckhand']]))
     })
 
     it('offers the app’s groups first, and the people who acted, on a walk’s first page only', async () => {
@@ -247,7 +274,8 @@ describe('the filters', () => {
         const { AuditListQueryError } = await import('./audit-list')
         const bo = await page(ADA, { actor: 'fixture-hand' })
         expect(bo.items.every((item) => item.actor.kind === 'person' && item.actor.label === 'Bo Deckhand')).toBe(true)
-        for (const actor of [PSEUDONYM.replace(':', ''), 'fixture-crew', 'someone-else']) {
+        // Never acted; named, with only their own copy's rows; never anyone; and acted, but named by no source.
+        for (const actor of [PSEUDONYM.replace(':', ''), 'fixture-crew', 'someone-else', 'left-the-team']) {
             await expect(page(ADA, { actor })).rejects.toBeInstanceOf(AuditListQueryError)
         }
     })
@@ -265,10 +293,10 @@ describe('the filters', () => {
         // Every row is at 10:0x UTC on 1 December: the 1st in UTC, the 2nd at UTC+14, the 30th of November at UTC-11.
         const days = async (from: string, to: string, timeZone: string) =>
             (await page(ADA, { from, to }, { timeZone })).items.length
-        expect(await days('2026-12-01', '2026-12-01', 'UTC')).toBe(7)
+        expect(await days('2026-12-01', '2026-12-01', 'UTC')).toBe(8)
         expect(await days('2026-12-01', '2026-12-01', 'Pacific/Kiritimati')).toBe(0)
-        expect(await days('2026-12-02', '2026-12-02', 'Pacific/Kiritimati')).toBe(7)
-        expect(await days('2026-11-30', '2026-11-30', 'Pacific/Pago_Pago')).toBe(7)
+        expect(await days('2026-12-02', '2026-12-02', 'Pacific/Kiritimati')).toBe(8)
+        expect(await days('2026-11-30', '2026-11-30', 'Pacific/Pago_Pago')).toBe(8)
     })
 
     it('holds an actor filter and a search on every page of a walk', async () => {
@@ -300,6 +328,15 @@ describe('search', () => {
             'docket.flagged',
             'docket.created',
         ])
+    })
+
+    it('refuses a term of accents alone, which would match everything', async () => {
+        await expect(page(ADA, { q: '\u0301\u0301' })).rejects.toMatchObject({ field: 'q' })
+    })
+
+    it('goes on without subjects when the app’s search answers no array', async () => {
+        const odd = (async () => null) as unknown as AuditSubjectSearch
+        expect((await page(ADA, { q: 'flagged a' }, {}, docketAuditDetails, odd)).items).toHaveLength(3)
     })
 
     it('reads a term as written, never as a pattern', async () => {
@@ -380,6 +417,28 @@ describe('expectAuditHooksScoped', () => {
             /proves nothing/,
         )
         await expect(prove(docketAuditDetails, docketSubjectSearch, [])).rejects.toThrow(/unproven/)
+    })
+
+    it('fails a hook that keeps to the team by its own filter alone, never asking context.can', async () => {
+        const orgOnly: AuditDetailResolvers = {
+            'docket.flagged': async (rows, context) => {
+                const dockets = await context.withTenant((trx) =>
+                    trx
+                        .selectFrom('dockets')
+                        .select(['id', 'label'])
+                        .where('org_id', '=', context.scope.orgId)
+                        .execute(),
+                )
+                const byId = new Map(dockets.map((docket) => [docket.id, docket.label]))
+                return new Map(
+                    rows.flatMap((row) => {
+                        const label = row.subjectId === null ? undefined : byId.get(row.subjectId)
+                        return label === undefined ? [] : [[row.id, { detail: label }]]
+                    }),
+                )
+            },
+        }
+        await expect(prove(orgOnly)).rejects.toThrow(/does not ask context.can/)
     })
 
     it('fails a hook with no seeded row of its verb', async () => {

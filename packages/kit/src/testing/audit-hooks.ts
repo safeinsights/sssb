@@ -55,6 +55,11 @@ export async function expectAuditHooksScoped(options: AuditHooksScopedOptions): 
     const context = await auditHookContext(options.deps, options.reader)
     const { foreign, own, terms } = await options.seed(context)
     const foreignRows = new Set(foreign.rows.map((row) => row.id))
+    // The same reader, who may read nothing: a hook that keeps to the team by its own org filter alone, never asking
+    // `can`, answers here, and fails.
+    const blind: AuditHookContext = { ...context, can: () => false }
+    const extras = (answers: ReadonlyMap<string, unknown>, rows: readonly AuditHookRow[]) =>
+        rows.map((row) => auditRowExtra(answers.get(row.id)))
 
     for (const [verb, resolver] of Object.entries(options.details ?? {})) {
         if (typeof resolver !== 'function') continue
@@ -62,17 +67,28 @@ export async function expectAuditHooksScoped(options: AuditHooksScopedOptions): 
         const ours = own.rows.filter((row) => row.action === verb)
         expect(theirs.length, `seed gave no foreign row of ${verb}: its hook is unproven`).toBeGreaterThan(0)
         expect(ours.length, `seed gave no own row of ${verb}: its hook is unproven`).toBeGreaterThan(0)
-        // One batch, the own rows first, as a page mixes them: a hook that decides once per batch is caught.
-        const answers = await resolver([...ours, ...theirs], context)
-        for (const row of theirs)
-            expect(
-                auditRowExtra(answers.get(row.id)),
-                `the ${verb} hook gave a detail or a link for ${row.subjectType} ${row.subjectId ?? ''}, which the reader may not see`,
-            ).toEqual({})
+        // As a page may hand them: mixed, the own rows first; the foreign rows alone; the own rows alone.
+        const mixed = await resolver([...ours, ...theirs], context)
+        const alone = await resolver(theirs, context)
+        for (const answers of [mixed, alone])
+            for (const row of theirs)
+                expect(
+                    auditRowExtra(answers.get(row.id)),
+                    `the ${verb} hook gave a detail or a link for ${row.subjectType} ${row.subjectId ?? ''}, which the reader may not see`,
+                ).toEqual({})
         expect(
-            ours.some((row) => !foreignRows.has(row.id) && Object.keys(auditRowExtra(answers.get(row.id))).length > 0),
+            ours.some((row) => !foreignRows.has(row.id) && Object.keys(auditRowExtra(mixed.get(row.id))).length > 0),
             `the ${verb} hook gave nothing for the reader's own rows: the proof proved nothing`,
         ).toBe(true)
+        // An own row's answer is its own, whatever else is in the batch: never another row's subject.
+        expect(
+            extras(await resolver(ours, context), ours),
+            `the ${verb} hook answered the reader's own rows differently beside the foreign ones`,
+        ).toEqual(extras(mixed, ours))
+        expect(
+            extras(await resolver(ours, blind), ours).filter((extra) => Object.keys(extra).length > 0),
+            `the ${verb} hook answered for a reader who may read nothing: it does not ask context.can`,
+        ).toEqual([])
     }
 
     if (options.subjectSearch) {
@@ -94,6 +110,10 @@ export async function expectAuditHooksScoped(options: AuditHooksScopedOptions): 
                 found.some((subject) => ours.has(key(subject))),
                 `the subject search found none of the reader's own subjects for "${term}": the term proves nothing`,
             ).toBe(true)
+            expect(
+                await options.subjectSearch(term, blind),
+                `the subject search found, for "${term}", subjects for a reader who may read nothing: it does not ask context.can`,
+            ).toEqual([])
         }
     }
 }

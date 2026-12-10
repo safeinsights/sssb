@@ -1,4 +1,5 @@
 import * as auditSeam from '@sssb/app-config/audit'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Transaction } from 'kysely'
 import { authSettings } from '../adapters/auth-tenancy'
 import { abilityActorFromUser, authorize } from '../authz/authorize'
@@ -144,8 +145,8 @@ export interface AuditHookContext {
     /**
      * The names of these people as the list shows its actors: only people the reader may see in this team, never an id
      * holding a `:`, never an erased person. Name a person in a detail only through this, never from a column of the
-     * app's own. Call it outside `withTenant`'s callback: it reads the database too, and on a one-connection driver
-     * (pglite) a call inside would wait on the transaction it sits in, until the hook's time runs out.
+     * app's own. Call it outside `withTenant`'s callback, where it throws: it reads the database too, and on a
+     * one-connection driver (pglite) a call inside would wait forever on the transaction it sits in.
      */
     personLabels(ids: readonly string[]): Promise<ReadonlyMap<string, string>>
 }
@@ -220,9 +221,14 @@ function cachedPeople(source: PeopleSource, orgId: string): PeopleSource {
     const known = new Map<string, string | null>()
     return async (ids) => {
         const unseen = [...new Set(ids)].filter((id) => !known.has(id))
-        if (unseen.length > 0) {
-            const answer = await source(unseen)
-            for (const id of unseen) known.set(id, answer.names.get(id) ?? null)
+        // An id the source is never asked about (a `:` id, an empty one) is no one; the rest are asked, in the
+        // source's own batches, and only an id it was asked about is recorded.
+        for (const id of unseen) if (id === '' || id.includes(':')) known.set(id, null)
+        const asking = unseen.filter((id) => !known.has(id))
+        for (let start = 0; start < asking.length; start += PEOPLE_DIRECTORY_MAX_IDS) {
+            const batch = asking.slice(start, start + PEOPLE_DIRECTORY_MAX_IDS)
+            const answer = await source(batch)
+            for (const id of batch) known.set(id, answer.names.get(id) ?? null)
         }
         const names = new Map<string, string>()
         for (const id of ids) {
@@ -258,9 +264,17 @@ function peopleSourceFor(
     }
 }
 
-/** `text` for matching: decomposed, its accents and other marks dropped, lower-cased in the reader's locale. */
+/**
+ * `text` for matching: lower-cased in the reader's locale first (so a Turkish `İ` is an `i`), then its Latin accents
+ * dropped (U+0300 to U+036F, after decomposing), and composed again. Marks that are letters' own in other scripts (a
+ * dakuten, a Devanagari vowel sign) are kept.
+ */
 function folded(text: string, locale: string): string {
-    return text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase(locale)
+    return text
+        .toLocaleLowerCase(locale)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .normalize('NFC')
 }
 
 /** Whether `text` holds `term`, in the reader's locale, letter case and accents aside (`escalacion`, `Escalación`). */
@@ -354,8 +368,10 @@ export async function loadAuditPage<Verb extends string = string>(
     // a walk, whoever has acted since. An unnamed id, a `:` id and an id that never acted here are refused alike.
     if (query.actor !== undefined) {
         const actor = query.actor
-        const named = !actor.includes(':') && (await people([actor])).names.has(actor)
-        if (!named || !(await auditActorActsIn(deps.db, scope, actor))) throw new AuditListQueryError('actor')
+        // Both asked, always, and refused alike: neither the answer nor how long it took tells "the source names this
+        // id" from "this id acted here".
+        const [names, acted] = await Promise.all([people([actor]), auditActorActsIn(deps.db, scope, actor)])
+        if (!names.names.has(actor) || !acted) throw new AuditListQueryError('actor')
         filter.actorIds = [actor]
     }
 
@@ -392,6 +408,8 @@ async function resolveSearch(
     parts: AuditListParts<string>,
     context: AuditHookContext,
 ): Promise<AuditRowSearch> {
+    // A term of accents alone folds to less than a search takes, and would match every label.
+    if (Array.from(folded(term, locale).trim()).length < 2) throw new AuditListQueryError('q')
     const personalCopy: ReadonlySet<string> = new Set(PERSONAL_COPY_AUDIT_ACTIONS)
     const candidates = new Set([
         ...FRAMEWORK_AUDIT_ACTIONS.filter((verb) => !personalCopy.has(verb)),
@@ -429,25 +447,9 @@ export async function auditHookContext(
     return hookContext(deps.db, scope, options.locale ?? user.locale, peopleSourceFor(deps, user, options.appPeople))
 }
 
-/** How long a detail hook or a subject search may take before the list goes on without it. */
-const HOOK_TIMEOUT_MS = 10_000
-
-/** `work`, or a rejection once {@link HOOK_TIMEOUT_MS} has passed: a hook that never settles cannot hang the page. */
-async function inTime<T>(work: Promise<T>): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('the hook took too long')), HOOK_TIMEOUT_MS)
-    })
-    try {
-        return await Promise.race([work, late])
-    } finally {
-        clearTimeout(timer)
-    }
-}
-
 /**
- * The app's subject search's answer, or none: a search that throws, runs out of time or answers no array leaves the
- * search to its verbs and people, and is logged by name alone, never with the term.
+ * The app's subject search's answer, or none: a search that throws or answers no array leaves the search to its verbs
+ * and people, and is logged by name alone, never with the term.
  */
 async function searchSubjects(
     search: AuditSubjectSearch | undefined,
@@ -456,7 +458,7 @@ async function searchSubjects(
 ): Promise<readonly AuditSubjectRef[]> {
     if (search === undefined) return []
     try {
-        const found = await inTime(search(term, context))
+        const found = await search(term, context)
         return Array.isArray(found) ? found : []
     } catch {
         console.warn("SSSB: the audit list's subject search failed; the search goes on without subjects")
@@ -464,15 +466,22 @@ async function searchSubjects(
     }
 }
 
+/** Set while a hook's own `withTenant` callback runs, so `personLabels` can refuse to be called inside it. */
+const insideHookTransaction = new AsyncLocalStorage<true>()
+
 /** The context a hook is handed: the reader's scope, a tenant transaction, the reader's abilities, and names. */
 function hookContext(db: DbPort, scope: AuditListScope, locale: string, people: PeopleSource): AuditHookContext {
     const ability = defineAbilitiesFor(scope.actor)
     return {
         scope,
         locale,
-        withTenant: (work) => db.withTenant(scope.tenantId, work),
+        withTenant: (work) => insideHookTransaction.run(true, () => db.withTenant(scope.tenantId, work)),
         can: (action, subject) => ability.can(action, subject),
         personLabels: async (ids) => {
+            // Names are read with the database too: asked from inside the hook's own transaction, they would wait on
+            // it, forever on a one-connection driver (pglite), so they are refused there rather than hang the page.
+            if (insideHookTransaction.getStore() === true)
+                throw new Error("SSSB: call personLabels outside withTenant's callback, not inside it")
             const names = await people(ids)
             return new Map(
                 plainIds(ids).flatMap((id) => {
@@ -502,7 +511,7 @@ async function runDetailHooks(
             if (typeof resolver !== 'function') return
             let answers: ReadonlyMap<string, AuditRowExtra>
             try {
-                answers = await inTime(resolver(handed, context))
+                answers = await resolver(handed, context)
             } catch {
                 // The verb alone: a row's data never reaches a log.
                 console.warn(`SSSB: the audit list's detail hook for ${verb} failed; its rows show no detail`)
