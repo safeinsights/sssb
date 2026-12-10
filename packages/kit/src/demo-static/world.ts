@@ -79,6 +79,7 @@ import type {
     StaticPresetOperationContext,
     StaticPresetOperationHandler,
 } from './contracts'
+import { type DemoSighting, recordDemoSighting } from './directory-twin'
 import {
     approveErasure,
     buildDemoArchive,
@@ -302,7 +303,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const secondFactorClient = useMemo(() => secondFactors.client(() => signedInPerson.current), [secondFactors])
     const [inviteError, setInviteError] = useState<string | null>(null)
     const [activeOrgSlug, setActiveOrgSlug] = useState(DEFAULT_ACTIVE_ORG)
-    const [displayName, setDisplayName] = useState<string | null>(null)
+    // The names people saved on their profile, by person id: one person's is never another's.
+    const [displayNames, setDisplayNames] = useState<Readonly<Record<string, string>>>({})
     const [emails, setEmails] = useState<MailItem[]>(() => seededMail(options.initialMail))
     const [invites, setInvites] = useState<DemoInvite[]>([])
     // People created by accepting an invite (Bob's lifecycle) — merged with the seed list
@@ -352,6 +354,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const [pdRequests, setPdRequests] = useState<DemoPersonalDataRequest[]>([])
     const pdRequestsRef = useRef<DemoPersonalDataRequest[]>([])
     const [erasedPeople, setErasedPeople] = useState<DemoErasedPerson[]>([])
+    // Twin of the people_directory table (./directory-twin.ts).
+    const [directory, setDirectory] = useState<readonly DemoSighting[]>([])
     const [mailScope, setMailScope] = useState<'person' | 'all'>('person')
     // Twin of mailSeenAt (the real app persists this to .data/simulator/state.json, keyed by PersonKey).
     const [mailSeenAt, setMailSeenAt] = useState<Record<string, string>>({})
@@ -381,7 +385,21 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     // The tenant (ambient site) is never user-switchable — it follows whoever's signed in, not the
     // active org (orgs never span tenants, so this always agrees with the active org's own site).
     const tenant = findTenant(person ? person.tenantSlug : org.tenantSlug) ?? tenants[0]!
-    const name = displayName ?? person?.name ?? ''
+    const name = person ? (displayNames[person.id] ?? person.name) : ''
+    // The demo's session fact: a sign-in's code, a step-up or the Simulator's stand-in, forgotten with the factor.
+    const pendingSecondFactor =
+        person !== null &&
+        secondFactors.passedAt(person.id) === null &&
+        demoRequiresSecondFactor(requiredSecondFactor, person, staffOrgSlug)
+
+    // Twin of the auth port's sighting: whoever is signed in, and not still owing a second factor, is seen in the team
+    // they act in, at sign-in, on each switch of team and when they save a new name.
+    useEffect(() => {
+        if (!person || pendingSecondFactor) return
+        const at = new Date().toISOString()
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setDirectory((rows) => recordDemoSighting(rows, person, activeOrgSlug, name, at))
+    }, [person, activeOrgSlug, name, pendingSecondFactor])
 
     function pushNotice(text: string) {
         const id = (noticeSeq.current += 1)
@@ -1133,7 +1151,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         return buildDemoArchive({
             sources: {
                 person: subject,
-                name: subject.id === person?.id ? name : subject.name,
+                name: displayNames[subject.id] ?? subject.name,
                 notifications,
                 notifPrefs,
                 acceptances,
@@ -1141,6 +1159,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 audit: auditEntries,
                 jobs,
                 inbound,
+                directory,
             },
             locale,
             nowMs: worldNowMs(),
@@ -1169,6 +1188,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             setJobs(erase.jobs)
             setInbound(erase.inbound)
             setInvites(erase.invites)
+            setDirectory((rows) => rows.filter((row) => row.personId !== erased.personId))
             requests = erase.requests(requests, request.id)
             appendAudit(
                 {
@@ -1517,7 +1537,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             throw new Error('role not assignable')
         }
         if (!person) return
-        // The display name honours an unsaved profile edit, like the rest of the signed-in header.
+        // The name they saved on their profile, like the rest of the signed-in header.
         if (!inviteInto({ ...person, name }, activeOrgSlug, email, role)) {
             setInviteError(tOrg('inviteDuplicate'))
             throw new Error('duplicate')
@@ -1596,7 +1616,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     }
 
     function saveProfile(values: { name: string }) {
-        setDisplayName(values.name)
+        if (!person) return
+        setDisplayNames((names) => ({ ...names, [person.id]: values.name }))
     }
 
     // ── The Simulator people, viewpoint and mail scoping ────────────────────────────────────────────
@@ -1632,6 +1653,10 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 hasAccount: true as const,
                 unreadMail: emails.filter((email) => email.to === p.email && (!seenAt || email.at > seenAt)).length,
                 authenticator: secondFactors.state(p.id).factors.includes('authenticator'),
+                lastSeen: directory
+                    .filter((row) => row.personId === p.id)
+                    .map((row) => ({ orgSlug: row.orgSlug, at: row.lastSeenAt }))
+                    .sort((a, b) => a.orgSlug.localeCompare(b.orgSlug)),
             }
         }),
         ...invites.map((invite) => {
@@ -1722,7 +1747,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setPerson(null)
         secondFactors.reset()
         setActiveOrgSlug(DEFAULT_ACTIVE_ORG)
-        setDisplayName(null)
+        setDisplayNames({})
         // Back to the SEEDED outbox, not an empty one — reset restores the world the app described.
         setEmails(seededMail(options.initialMail))
         setInvites([])
@@ -1748,6 +1773,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setAcceptances(makeSeedAcceptances())
         commitRequests([])
         setErasedPeople([])
+        setDirectory([])
         setClockOffsetMs(0)
         setMailScope('person')
         setMailSeenAt({})
@@ -1933,11 +1959,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         roleInOrg,
         signIn,
         verifySignIn,
-        pendingSecondFactor:
-            person !== null &&
-            // The demo's session fact: a sign-in's code, a step-up or the Simulator's stand-in, forgotten with the factor.
-            secondFactors.passedAt(person.id) === null &&
-            demoRequiresSecondFactor(requiredSecondFactor, person, staffOrgSlug),
+        pendingSecondFactor,
         secondFactorState: person ? secondFactors.state(person.id) : NO_SECOND_FACTOR,
         // The twin of the server's step-up (`requireRecentSecondFactor`): whether a sensitive action now asks for a
         // second factor, read as it is called, and whether this person has nothing to prove one with.
@@ -2050,6 +2072,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         smsMessages,
         events,
         auditEntries,
+        directory,
         schedules,
         jobsHeld: flags['jobs-held'] ?? false,
         runPendingJobs,

@@ -8,7 +8,7 @@ import type {
 } from '../core/people-directory'
 import { hasStanding } from '../core/roles'
 import { orgIdForSlug } from '../db/org-lookup'
-import { readDirectory, recordSighting } from '../db/people-directory'
+import { readDirectory, readSightings, recordSighting } from '../db/people-directory'
 import { tenantIdForSlug } from '../db/tenant-lookup'
 import type { AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
@@ -30,6 +30,11 @@ export interface PeopleDirectoryStrategy extends PeopleDirectoryReader {
      * Never throws, and waits at most {@link WRITE_BUDGET_MS} for the database.
      */
     seen?(session: SeenSession): Promise<void>
+    /**
+     * When each of `ids` was last recorded in the team, by the same rows `lookup` names them from: for the Simulator's
+     * People tab alone (../server-lib/simulator-sightings.ts). A strategy that keeps no sightings omits it.
+     */
+    lastSeen?(scope: DirectoryScope, ids: readonly string[]): Promise<ReadonlyMap<string, Date>>
     /** Forgets what this process remembers of past sightings (the Simulator's world reset and restore call it). */
     forget?(): void
 }
@@ -255,6 +260,7 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
     return {
         kind: 'sign-in',
         lookup: (scope: DirectoryScope, ids: readonly string[]) => readDirectory(db, scope, ids),
+        lastSeen: (scope, ids) => readSightings(db, scope, ids),
         async seen(session) {
             const { user } = session
             if (user.orgSlug === '' || user.id === '' || user.id.includes(':')) return
