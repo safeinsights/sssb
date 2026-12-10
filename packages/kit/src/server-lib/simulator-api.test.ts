@@ -151,6 +151,72 @@ describe('dispatch', () => {
     })
 })
 
+describe('where the people directory has seen someone', () => {
+    const seenOf = async (id: string) =>
+        ((await (await call('summary')).json()) as SimulatorSummary).people.find((p) => p.key === `person:${id}`)
+            ?.lastSeen
+
+    async function record(userId: string, tenantSlug: string, orgSlug: string, providerOrgId?: string) {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { orgBindingsForSlugs } = await import('../db/org-lookup')
+        const { recordSighting } = await import('../db/people-directory')
+        const [org] = await orgBindingsForSlugs(fakeDb, [orgSlug], tenantSlug)
+        const sighting = {
+            tenantId: org!.tenantId,
+            orgId: org!.id,
+            userId,
+            providerOrgId: providerOrgId ?? org!.providerOrgId,
+            name: null,
+            email: null,
+        }
+        expect(await recordSighting(fakeDb, sighting, new Date(Date.now() + 60_000))).toBe(true)
+    }
+
+    test('the summary says where each person was last seen, and nothing for one never seen', async () => {
+        await record('fixture-hand', 'harbor', 'depot')
+        await record('fixture-hand', 'harbor', 'annex')
+        const seen = await seenOf('fixture-hand')
+        expect(seen).toEqual([
+            { orgSlug: 'annex', at: expect.any(String) },
+            { orgSlug: 'depot', at: expect.any(String) },
+        ])
+        expect(Date.now() - Date.parse(seen![0]!.at)).toBeLessThan(60_000)
+        expect(await seenOf('fixture-crew')).toEqual([])
+        // Seen in one team is seen there alone.
+        await record('fixture-lead', 'harbor', 'annex')
+        expect((await seenOf('fixture-lead'))?.map((s) => s.orgSlug)).toEqual(['annex'])
+    })
+
+    test("a row under a binding the team no longer has, or in another tenant, is not the person's sighting", async () => {
+        await record('fixture-steward', 'harbor', 'steward', 'org_previous')
+        // A harbor person's id on a row of lakeside's team: it is never asked there.
+        await record('fixture-steward', 'lakeside', 'wharf')
+        // A row of annex that carries steward's binding is annex's, not steward's, and annex does not read it.
+        const { simulatedProviderOrgId } = await import('../core/org-binding')
+        await record('fixture-steward', 'harbor', 'annex', simulatedProviderOrgId('steward'))
+        expect(await seenOf('fixture-steward')).toEqual([])
+    })
+})
+
+describe('a people directory that cannot be read', () => {
+    test('leaves the summary its people, with no sightings', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { peopleDirectoryOf } = await import('../adapters/people-directory')
+        const read = vi.spyOn(peopleDirectoryOf(fakeDb), 'lastSeen').mockRejectedValue(new Error('unreadable'))
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            const response = await call('summary')
+            expect(response.status).toBe(200)
+            const { people } = (await response.json()) as SimulatorSummary
+            expect(people.find((p) => p.key === 'person:fixture-hand')?.lastSeen).toEqual([])
+            expect(log).toHaveBeenCalled()
+        } finally {
+            read.mockRestore()
+            log.mockRestore()
+        }
+    })
+})
+
 describe('people', () => {
     test('the summary lists every seeded person, signed out', async () => {
         const body = (await (await call('summary')).json()) as SimulatorSummary
