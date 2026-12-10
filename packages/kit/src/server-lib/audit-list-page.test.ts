@@ -1,5 +1,6 @@
 import { createTranslator } from 'next-intl'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { auditVerbGroups } from '@sssb/app-config/audit'
 import { loadAppMessages } from '@sssb/app-config/messages'
 import { docketAuditDetails, docketSubjectSearch } from '../../test-fixture/domain/audit-hooks'
 import type { AuditTranslator } from '../core/audit'
@@ -167,6 +168,9 @@ describe('loadAuditPage', () => {
     it('offers the app’s groups first, and the people who acted, on a walk’s first page only', async () => {
         const first = await page(ADA)
         expect(first.groups[0]).toEqual({ id: 'dockets', owner: 'app' })
+        // The group is the seam's: filtering by it lists its verbs only.
+        const grouped = await page(ADA, { group: 'dockets' })
+        expect(grouped.items.every((item) => auditVerbGroups.dockets.includes(item.action as never))).toBe(true)
         expect(first.actors).toEqual([
             { id: 'fixture-lead', label: 'Ada Keeper' },
             { id: 'fixture-hand', label: 'Bo Deckhand' },

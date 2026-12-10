@@ -12200,3 +12200,36 @@ reader could already see the person; former members named on their own team's re
   no `Membership` authorize; the authorize moved after the reads; pseudonyms and machine ids asked about; the chain
   asking every reader everything; the chain passing whole entries on; an unbound team reading the directory; the flag
   or `appPeople` accepted without `ids`; a `false` flag without `ids` refused.
+
+## A team's audit list, one page with its people, search and hooks (2026-12-10, `feat/audit-list-page`)
+
+The third slice of safeinsights/sssb#473: `loadAuditPage`, the people it names and offers, its search, the app's
+detail hooks and subject search, `expectAuditHooksScoped`, and the showcase's route and hooks.
+
+- **Names through #474's `loadAuditActors({ ids })`.** The people source dedupes the ids, drops any holding a `:`, and
+  caps them at the directory's 500. Under a fixed org source it passes `authorizedByApp: true` itself, and only after
+  `authorizeAuditList` passed on the seam's subject (never `AuditEvent` there, which admits no one); an app never sets
+  the flag for the list. Rejected: a people source the app passes in, which could be any reader at all.
+- **The offered actors are read on a walk's first page, and on any page whose actor filter or search needs them**, so
+  every page of a filtered walk judges the actor and the search's people against the same rows. The response carries
+  them on the first page only. Rejected: reading them on every page, which reads the whole trail per page.
+- **Search's verbs** are SSSB's (less a person's own copy), the app's verbs its catalog labels (`auditActions`, read
+  from the merged catalog), and the grouped verbs, matched on the label in the reader's language or the verb's name.
+  People match on the label the list shows, among the offered ones only. SSSB's writers match on their catalog label
+  and are named by the kit (`system:<name>`). Each list is cut to 200, so a term matching more verbs than that finds
+  the first 200. Rejected: refusing such a term, which a one-letter search would hit.
+- **`personLabels(ids)` is a batch, not the plan's `personLabel(id)`.** A hook finds whom to name in its rows (an
+  assignment's `detail.assignee`), after the page's names were read, so it asks for them in one call.
+- **The route passes a translator in the reader's locale** (`getTranslations({ locale: user.locale })`), rather than
+  the kit asking next-intl itself, so `loadAuditPage` needs no request context.
+- **A hook that throws** leaves its verb's rows without detail and logs the verb alone (`console.warn`), never a row's
+  data; an answer that is not a `Map`, or an entry for a row the hook was not handed, is ignored. Rejected: failing
+  the page, which would take the whole trail down for one verb's detail.
+- **`AuditListQueryError`** names the field (`group`, `actor`, `from`, `to`, `tz`) a route answers with a 400.
+- **`expectAuditHooksScoped` needs the app's own `seedForeign`**, since the kit cannot seed an app's tables, and fails
+  when it exercises nothing (no row a hook handles and no search term).
+- **The showcase** records whom a ticket was handed to (`detail.assignee`, an id the eraser rewrites), and its hooks
+  show a ticket's reference, with the assignee named through `personLabels`, for the created, updated and assigned
+  rows. They link to the queue (`/<locale>/dashboard`), since the showcase has no page per ticket. Its subject search
+  matches a ticket's subject or reference, escaped for `ilike`. Its route authorizes on `auditListSubjectFor(user)`
+  before it parses anything, and reads an absent `tz` as UTC.

@@ -56,6 +56,9 @@ export async function applyTicketChanges(
         action: reassigned ? 'ticket.assigned' : 'ticket.updated',
         subjectType: 'Ticket',
         subjectId: ticket.id,
+        // Whom it was handed to, as an id (null when unassigned): the audit list names them through the reader's own
+        // people source, and an erasure replaces the id with the person's pseudonym.
+        ...(reassigned ? { detail: { assignee: ticket.assigneeUserId } } : {}),
     })
 
     // Notification fan-out: being handed a ticket is news for the ASSIGNEE, not for the team's
