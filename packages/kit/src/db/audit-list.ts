@@ -30,9 +30,6 @@ import type { DB } from './schema'
 /** The most values one filter list, or one list of a search, may hold. */
 export const AUDIT_LIST_MAX_IDS = 200
 
-/** How many of the org's newest rows `listAuditActorIds` reads for its candidates. */
-export const AUDIT_ACTOR_SCAN_ROWS = 5000
-
 /** One audit subject a search resolved to: the row's `subject_type` and `subject_id`. */
 export interface AuditSubjectRef {
     type: string
@@ -196,8 +193,8 @@ export async function listAuditEvents(
  * pseudonym, a `system:` writer, a machine), and never someone whose only rows are their own copy of their data. These
  * are candidates only: the list offers one as a filter only once the reader's people source has named them.
  *
- * Read from the org's newest {@link AUDIT_ACTOR_SCAN_ROWS} rows, not its whole trail, so the cost does not grow with the
- * trail: someone whose last row is older than that is not a candidate.
+ * It reads the org's whole trail (a GROUP BY cannot stop early), so its cost grows with the trail: call it once when a
+ * walk starts, for the filter's options, and never per page.
  */
 export async function listAuditActorIds(
     db: DbPort,
@@ -210,20 +207,10 @@ export async function listAuditActorIds(
     requireAuditListScope(scope)
     const rows = await db.withTenant(scope.tenantId, (trx) =>
         trx
-            // The newest rows only, read down the list's own index, so the cost stays bounded however long the org's
-            // trail grows: a GROUP BY over the whole trail cannot stop early.
-            .selectFrom((eb) =>
-                eb
-                    .selectFrom('audit_events')
-                    .select(['actor_user_id', 'at'])
-                    .where('org_id', '=', scope.orgId)
-                    .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
-                    .where('actor_user_id', 'not like', '%:%')
-                    .orderBy('at', 'desc')
-                    .orderBy('id', 'desc')
-                    .limit(AUDIT_ACTOR_SCAN_ROWS)
-                    .as('recent'),
-            )
+            .selectFrom('audit_events')
+            .where('org_id', '=', scope.orgId)
+            .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
+            .where('actor_user_id', 'not like', '%:%')
             .select('actor_user_id')
             .groupBy('actor_user_id')
             .orderBy((eb) => eb.fn.max('at'), 'desc')

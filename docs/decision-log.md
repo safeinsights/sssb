@@ -11928,5 +11928,14 @@ hooks and the screen are later slices on the same branch.
   the driver's `Date`, which loses the microseconds.
 - **Actor candidates (`listAuditActorIds`)** are the org's distinct `actor_user_id`s with no `:`, most recently active
   first, at most 200, leaving out anyone whose only rows are their own copy. The list offers one only once the
-  reader's people source names it (a later slice). Rejected: candidates from a people source alone, which the
-  people directory's ids-only reader cannot list.
+  reader's people source names it (a later slice). It reads the org's whole trail, so it is called once when a walk
+  starts, never per page. Rejected: candidates from a people source alone, which the people directory's ids-only
+  reader cannot list; and a window over the org's newest 5000 rows, tried in review. Under RLS Postgres will not use
+  column statistics for a non-leakproof operator such as `LIKE`, so the window's plan still read and sorted the whole
+  trail (measured at 136k rows), and the window narrowed the candidates: one bulk invite of 5000 people would leave
+  everyone else unfilterable and unsearchable by name.
+- **What review left as it is.** A runtime check (a module-private `WeakSet`) refuses a scope the list's authorization
+  did not mint, a cast included; a test refuses a published module that re-exports the minter directly. A transitive
+  re-export or an alias of the minter in SSSB's own code is left to review: the guard is against an app handing the
+  query an org from a request, not against the kit's own code. Bounds must be ISO instants naming their zone, which
+  refuses a few forms Postgres would take (`24:00`, `+0530`); the list's own code writes the bounds.
