@@ -13,8 +13,9 @@ import { refuseCrossSite } from './cross-site'
 /**
  * What a route handler SSSB's kit declares answers with (safeinsights/sssb#472): the cross-site guard first, then the
  * port errors as HTTP, as the app guide specifies them for an app's own `src/app/api/respond.ts`. A route that
- * re-exports a kit handler (`@sssb/kit/server-lib/personal-data-handlers`) gets this mapping, not the app's: anything
- * an app added to its own `withPortErrors` (logging, a mapping of its own errors) does not run there.
+ * re-exports a kit handler (`@sssb/kit/server-lib/personal-data-handlers`, `personal-data-operator-handlers`) gets
+ * this mapping, not the app's: anything an app added to its own `withPortErrors` (logging, a mapping of its own errors)
+ * does not run there.
  *
  * Server-only in practice (a route imports it), though nothing here reads the adapter registry.
  */

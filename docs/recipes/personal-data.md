@@ -8,7 +8,8 @@ what the inventory cannot see (storage objects, an outside tool, something provi
 
 It is a recipe, not shipped code, for the reason every recipe is: the pieces SSSB cannot know are your app's. The
 person's own routes are shipped code (`@sssb/kit/server-lib/personal-data-handlers`, mounted by the starter), as is the
-profile page that shows them; the showcase ships the operators' side, which an app writes as below.
+profile page that shows them; so is the operators' side (`@sssb/kit/server-lib/personal-data-operator-handlers`,
+mounted by the showcase).
 
 ## 1. The routes
 
@@ -32,10 +33,12 @@ authorized; none of them decides who may act.
 | `POST /erase`                                        | `erase` on `User`, the person themselves, after the address is typed    | `requestErasure` |
 | `POST /requests/[id]/cancel`                         | `cancel` on the request, read first                                     | `cancelRequest`  |
 
-The showcase adds the operators' (`approve`, `pause`, `resume`, a list, finding a person by address, starting a copy or an
-erasure for someone, and finding an agreement acceptance again by the address a person gives) in the same shape.
+An app with operators mounts their side the same way, from `@sssb/kit/server-lib/personal-data-operator-handlers`:
+`approve`, `pause` and `resume`, a list, finding a person by address, starting a copy or an erasure for someone, and
+finding an agreement acceptance again by the address a person gives (the guide names each). Not under a fixed org
+source, where they refuse everyone.
 
-Four rules the routes keep, each with a test in the kit's `personal-data-handlers.test.ts` (and for approve, pause and resume, which the kit does not ship yet, the showcase's `operator-routes.test.ts`):
+Four rules the routes keep, each with a test in the kit's `personal-data-handlers.test.ts` (and for the operators', `personal-data-operator-handlers.test.ts`):
 
 - **A copy is the person's alone.** `download` is decided before `manageAll`: an operator may ask for someone's copy and
   never download it. The route reads the request, authorizes `download` with `ownerId` the request's subject, and a

@@ -116,6 +116,15 @@ describe('every API route handler is authorized', () => {
             'personal-data/erase/route.ts',
             'personal-data/export/[id]/download/route.ts',
             'personal-data/requests/[id]/cancel/route.ts',
+            'personal-data/requests/route.ts',
+            'personal-data/requests/[id]/route.ts',
+            'personal-data/requests/[id]/approve/route.ts',
+            'personal-data/requests/[id]/pause/route.ts',
+            'personal-data/requests/[id]/resume/route.ts',
+            'personal-data/find/route.ts',
+            'personal-data/people/export/route.ts',
+            'personal-data/people/erase/route.ts',
+            'personal-data/acceptances/route.ts',
         ]) {
             expect([...fixtureRels], rel).toContain(rel)
         }
@@ -176,6 +185,15 @@ describe('every API route handler is authorized', () => {
             ['personal-data/erase/route.ts', 'POST'],
             ['personal-data/export/[id]/download/route.ts', 'GET'],
             ['personal-data/requests/[id]/cancel/route.ts', 'POST'],
+            ['personal-data/requests/route.ts', 'GET'],
+            ['personal-data/requests/[id]/route.ts', 'GET'],
+            ['personal-data/requests/[id]/approve/route.ts', 'POST'],
+            ['personal-data/requests/[id]/pause/route.ts', 'POST'],
+            ['personal-data/requests/[id]/resume/route.ts', 'POST'],
+            ['personal-data/find/route.ts', 'POST'],
+            ['personal-data/people/export/route.ts', 'POST'],
+            ['personal-data/people/erase/route.ts', 'POST'],
+            ['personal-data/acceptances/route.ts', 'POST'],
         ] as const) {
             const route = fixture.find((r) => r.rel === rel)
             const handler = route?.handlers.find((h) => h.verb === verb)
