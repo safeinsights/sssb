@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { encodeKeysetCursor } from '../core/keyset'
-import { listAuditActorIds, listAuditEvents, type AuditEventFilter, type AuditEventRow } from './audit-list'
+import {
+    auditActorActsIn,
+    listAuditActorIds,
+    listAuditEvents,
+    type AuditEventFilter,
+    type AuditEventRow,
+} from './audit-list'
 import type { AbilityActor } from '../core/abilities'
 import { auditListScope, type AuditListScope } from './audit-list-scope'
 import { parseDbKeysetCursor } from './keyset'
@@ -192,4 +198,13 @@ export const auditListProofs: RlsProofSuite = async (context) => {
     expect((await listAuditActorIds(dbPort, alpha)).join()).toBe('person-b,person-a')
     expect((await listAuditActorIds(dbPort, alpha, 1)).join()).toBe('person-b')
     expect((await listAuditActorIds(dbPort, alphaOther)).join()).toBe('person-x')
+
+    // (f) whether one actor acted in the org, as the actor filter asks on every page: only in the scope's own org, never
+    // for a `:` id, never for someone whose only rows are their own copy, never across the tenant.
+    expect(await auditActorActsIn(dbPort, alpha, 'person-a')).toBe(true)
+    expect(await auditActorActsIn(dbPort, alpha, 'person-x')).toBe(false)
+    expect(await auditActorActsIn(dbPort, alpha, 'person-c')).toBe(false)
+    expect(await auditActorActsIn(dbPort, alpha, erased)).toBe(false)
+    expect(await auditActorActsIn(dbPort, alpha, 'system:scheduler')).toBe(false)
+    expect(await auditActorActsIn(dbPort, crossed, 'person-d')).toBe(false)
 }
