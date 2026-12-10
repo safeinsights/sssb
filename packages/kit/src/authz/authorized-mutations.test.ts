@@ -111,6 +111,8 @@ describe('every API route handler is authorized', () => {
             'dockets/badged/route.ts',
             'simulator/gate/route.ts',
             'simulator/sibling-gate/route.ts',
+            'personal-data/route.ts',
+            'personal-data/export/route.ts',
         ]) {
             expect([...fixtureRels], rel).toContain(rel)
         }
@@ -157,6 +159,33 @@ describe('every API route handler is authorized', () => {
         expect(readOf('dockets/route.ts')?.reachesAuthorize).toBe(true)
         expect(readOf('service/jobs/route.ts')?.reachesAuthorize).toBe(true)
         expect(readOf('health/route.ts')).toMatchObject({ reachesAuthorize: false, readsNothing: true })
+    })
+
+    it("the kit's own handlers, which a route only re-exports, pass by reaching authorize(...) in the kit (safeinsights/sssb#472)", () => {
+        // The fixture's personal-data routes are one line each, `export { … as GET } from
+        // '@sssb/kit/server-lib/personal-data-handlers'`: the scan follows the re-export and judges the kit's body, which
+        // imports `authorize` and `auth` relatively. Each must pass for that reason alone: no exemption names the path,
+        // it does not read nothing, it reaches authorize(...) with the session's caller, and the mutation opens with the
+        // cross-site guard through the kit's own withPortErrors.
+        for (const [rel, verb] of [
+            ['personal-data/route.ts', 'GET'],
+            ['personal-data/export/route.ts', 'POST'],
+        ] as const) {
+            const route = fixture.find((r) => r.rel === rel)
+            const handler = route?.handlers.find((h) => h.verb === verb)
+            expect(handler?.refusal, rel).toBeUndefined()
+            expect(exemptionFor(POLICY, rel, verb), rel).toBeUndefined()
+            expect(handler?.facts, rel).toMatchObject({
+                reachesAuthorize: true,
+                readsNothing: false,
+                reachesCrossSiteGuard: true,
+            })
+            expect([...(handler?.facts?.actorRefusals ?? [])], rel).toEqual([])
+            expect(
+                route?.handlers.map((h) => h.verb),
+                rel,
+            ).toEqual([verb])
+        }
     })
 
     it('at least one handler of each kind is NON-exempt and genuinely reaches authorize(...)', () => {

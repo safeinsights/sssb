@@ -227,6 +227,12 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   runs, or in a `try` whose `catch` does not rethrow. `await` the helper that authorizes, and let `withPortErrors`
   answer the 403. Over many items, `await Promise.all(items.map(...))`; `Promise.allSettled` does not count, and
   neither does a `.then(...)` chained after it.
+- A route may instead be one line that re-exports a handler SSSB's kit declares,
+  `export { askForOwnCopyPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'`: the check follows the
+  re-export and judges the kit's own handler by these same rules, in the kit's source, with no exemption. Mount each
+  under the verb its name ends with (any other method answers 405, but `HEAD`, which a `GET` handler takes). Such a route answers through the kit's
+  `withPortErrors` (`@sssb/kit/server-lib/route-respond`), not through your `respond.ts`. A re-export of a handler
+  from a module of your own is followed the same way and judged there.
 - The actor `authorize(...)` is handed is the caller the handler resolved for its own request, or the call does not
   count: `const user = await auth.requireUser()` (or `auth.getCurrentUser()`) in the handler, `abilityActorFromUser`
   over such a user, a service route's `withServiceCaller` `actor`, the `actor` of `requirePersonCaller` (the next rule),

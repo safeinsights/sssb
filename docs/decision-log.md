@@ -11885,3 +11885,71 @@ done with each, and corrects one sentence of "A layered display time zone" above
 - **An empty changeset** (`.changeset/app-asks-release-review.md`): what this PR changes for an adopter is described in
   the pending time zone entries it corrects, which no release has carried yet, and the `changeset-required` gate counts
   only an added file.
+
+## The kit's own personal-data handlers, slice 1: the scan sees them (2026-12-10, `authz/authorize-by-resolved-file`)
+
+safeinsights/sssb#472, slice 1 of 3 (the plan JP approved on 2026-12-10). An app mounts a personal-data route as one
+line, `export { askForOwnCopyPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'`, and the authorization
+scan judges the kit's own handler. This slice changes the scan and ships a tracer: `server-lib/route-respond.ts` and the
+first two handlers (`ownDataGET`, `askForOwnCopyPOST`), with fixture routes that re-export them. The other three
+handlers and the apps' routes are slice 2; the operators' handlers are slice 3. JP's standing rule for these sessions:
+decide, record the rejected alternative here, report it.
+
+- **The handler shape: plain functions a route re-exports, judged where they are declared.** No exemption, no
+  path-keyed entry, no new gate kind: a route an app writes itself at the same path is judged on its own body, and a
+  re-export from an app's own module is followed there. **Rejected: a factory with a `mustMatch` gate** (gates match by
+  name from any module, exemptions by path in every root, and a wrapper's result fails the cross-site guard). **Rejected:
+  the route keeps `withPortErrors`, `requireUser` and `authorize` and hands the rest to one kit call**: no scan change,
+  but the subject, the lookup-then-authorize order and the `?check` step-up stay copied in every app.
+- **The scan matches the kit's own relative import of `authorize` (and of `auth`) by identity**, and nothing else: a
+  relative specifier in a file inside the kit's `src` (by real path, the kit located by Node's resolver from the app)
+  that resolves by real path to the file the spelled module resolves to. ADR-0012 addendum, 2026-12-10. **Rejected:
+  identity through the app's own resolver** (a `types`/`main` split could pass), **the kit importing itself by name**,
+  and **identity as the only match** (filed as an issue). One tightening against the plan: the importer must be inside
+  the kit's `src`, not just its package directory, so the fixture's own files do not qualify.
+- **`route-respond.ts` is the kit's `withPortErrors`**, opening with the guard's two lines, and its port errors as HTTP
+  are a table (`mapPortError`), not a copy of an app's `respond.ts` if-chain: jscpd counts a clone of 70 tokens, and the
+  apps delegate to it in slice 2. It maps every port error the guide names, the model provider's 503 included, so an
+  app can call it last from its own `withPortErrors`. Its `readJsonObject` is written apart from the apps' for the same
+  reason.
+- **Each kit handler refuses any other method first** (405 with `Allow`; a `GET` handler takes `HEAD`, which Next
+  answers by calling the exported `GET`): the scan judges a handler under the verb it is exported as, so a mutation
+  mounted as `GET` would pass it without the cross-site guard. The scan is may-reach, so the 405 before `authorize`
+  does not fail it.
+- **Both modules ship in this slice**, so the published subpaths go from 177 to 179 here (`CLAUDE.md`,
+  `docs/adopting-reference.md`), not one per slice as the plan guessed; slice 3 adds the operators' module.
+- **Probes, each seen red and then green:**
+    1. Identity off (spelling alone): both fixture personal-data routes fail "does not reach authorize(...)".
+    2. `authorize` removed from the kit's `askForOwnCopyPOST`: its fixture POST fails.
+    3. The guard's two lines removed from the kit's `withPortErrors`: the POST fails "does not open with the cross-site
+       guard".
+    4. The actor read from the body (`authorize((await request.json()).user, …)`): the POST fails, the refusal naming
+       `request.json(…)`.
+    5. `@sssb/kit/adapters/index` back to spelling alone: the scan case for `auth[key]()` inside a kit handler fails
+       (received `authorized`).
+    6. Identity off again, against the new scan cases: the kit handler, the pnpm-linked kit and the guard-less kit
+       `withPortErrors` cases fail.
+    7. The importer-inside-`src` condition removed: the cases for a kit file outside `src` and for an app's own relative
+       import of the kit's real `authorize.ts` fail.
+    8. The method check removed from `askForOwnCopyPOST`: its 405 test fails.
+    9. Paths compared in the case they were written (`realpathSync`, before the review's fix): the case for a linked kit
+       under an app directory written in another case fails.
+    10. The `moduleCandidates` check removed: the case for an `authorize.js` beside `authorize.ts` fails.
+    11. The relative-specifier condition removed: the case for a tsconfig path from a kit file to the real file fails.
+    12. The namespace form back to spelling alone: its case fails.
+    13. The target-inside-the-kit's-`src` condition removed: the case for a module a scan is told to trust, imported
+        relatively from a kit file, fails.
+- **Review.** A Fable reviewer on the scan change found no bypass. It found one false red, fixed: TypeScript answers a
+  linked package's files in the case they have on disk and Node's resolver in the case the app's directory was written
+  in, so a correct handler read `open`; paths are now compared through `realpathSync.native`. Also fixed from it: an
+  import that could load an `authorize.js` beside `authorize.ts` no longer matches, and tests pin a second copy of the
+  kit, the namespace form and a non-relative specifier. An Opus reviewer on the whole diff found nothing at MEDIUM or
+  above; of its four LOW findings, one became a test (identity only for a module inside the kit's `src`), and three are
+  left: the kit's `readJsonObject` throws a class of its own, so under an app's own `withPortErrors` a bad body is a 500
+  until slice 2 has the apps re-export it; a caller of `scanRoutes` with custom `authorizeModules` or `crossSiteGuard`
+  sees the kit's handlers red; and an app whose tsconfig resolves with `node16` or `nodenext` cannot resolve the kit's
+  extensionless relative imports, so its re-exported kit handlers read `open`. All three are false reds or a gap the next
+  slice closes, never a pass.
+- **Not yet proven:** the scan resolving into `@sssb/kit` installed from a tarball. Both SSSB apps map `@sssb/kit/*` to
+  source through tsconfig `paths`, and no app re-exports a kit handler until slice 2, whose merge gate is
+  pack-and-consume's `generated` shape plus a local red probe.

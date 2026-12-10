@@ -1342,3 +1342,37 @@ the handler is that wrapper. Another wrapper (`withPortErrors`) may hand its fun
 module that exports a mutable caller, is out of sight, and a write through a property (`Object.assign(user, body)`,
 `session.user = body.user`) is not followed. The scan still proves may-reach, so one call with a resolved actor beside
 another with a refused one passes.
+
+## Addendum (2026-12-10): a handler the kit declares, re-exported by a route
+
+safeinsights/sssb#472. A route may be one line that re-exports a handler SSSB's kit declares
+(`export { askForOwnCopyPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'`). The scan already followed a
+re-export to the function that declares the handler and judged that body (the Simulator's stage 1, decision log
+2026-11-18); what it lacked was a way to see SSSB's `authorize` inside the kit's own source, which imports it relatively
+(`../authz/authorize`), where the scan matched `authorize` only by the specifier written (`@sssb/kit/authz/authorize`).
+
+**Decision.** A module the scan matches by name (`authorizeModules`, and `@sssb/kit/adapters/index` for the tripwire on
+SSSB's `auth` read by a computed key) is also matched by IDENTITY in one case: a relative specifier, written in a file
+whose real path is inside the kit's own `src` as the app resolves the package with Node's resolver, that resolves by real
+path to the very file the spelled module resolves to and could load no other file beside it (`RootScanner.sameModule`,
+`packages/kit/src/authz/route-scan.ts`). Paths are compared on the file system's own spelling (`realpathSync.native`),
+since TypeScript answers a linked package's files in the case they have on disk.
+Nothing else changes: the kit's handler is judged by every rule a route's handler is (reach, whose actor, the
+cross-site guard through its imported `withPortErrors`), and no exemption, path-keyed entry or gate kind is added. An
+app's own file is outside the kit's `src`, so an app's imports still count by their spelling alone; an app that makes
+itself the kit (its package named `@sssb/kit`, or the kit linked into its tree) gains nothing, since the spelled import
+already counts whatever that name resolves to.
+
+**Rejected.** A handler factory with a `mustMatch` gate (`export const POST = personalDataRoutes.erase()`): a gate is
+matched by name, from any module, and an exemption by path in every root, so a function of the same name in an app's
+module would pass at that path; a wrapper's result also fails the cross-site guard. Identity through the app's own
+resolver (any specifier that lands on the kit's file): a package whose `types` points at the kit's file and whose
+`main` is its own could pass the scan with code Next does not serve. The kit importing itself by its package name:
+no scan change, but the first self-import in shipped source, unproven under Vitest, Next's bundler and knip, and
+spelling is the weaker identity. Identity as the ONLY match (which would close the hole of an app's `paths` alias spelled
+`@sssb/kit/authz/authorize` pointing at a file of its own): a separate change, filed as an issue.
+
+**What it does not prove.** As before, the KIND of route: the kit's handler reaches `authorize` with the session's
+caller on some path. A handler mounted under another verb than its name's is judged under the verb it is exported as,
+so a mutation mounted as `GET` would pass the scan without the cross-site guard: each kit handler refuses any other
+method with a 405 (`refuseOtherMethod`, `@sssb/kit/server-lib/route-respond`), which its tests pin, not the scan.
