@@ -564,6 +564,8 @@ a lint fence enforces the direction. Each module there is the app-side half of o
 
 An app with no extra subject fields writes `export type AppSubjectFields = Record<never, never>` in `abilities.ts`, as
 `apps/starter` does: the framework's `AbilitySubject` intersects it, so it may be an interface, a type alias or a mapped type.
+`audit.ts` may also export the audit list's `auditVerbGroups` and, under a fixed org source, `auditListSubject`
+("Showing the audit trail").
 
 **To add a feature slice**: run `/sssb:new-slice` (and the per-capability scaffolds `/sssb:new-entity`,
 `/sssb:new-job`, `/sssb:new-actor`, `/sssb:new-notification-kind`, `/sssb:new-webhook-event`, `/sssb:new-tour`,
@@ -619,8 +621,51 @@ workspace generated from the packed packages. Each check was watched failing bef
 
 ### Showing the audit trail
 
-An activity page reads its org's rows of `audit_events` itself, inside `db.withTenant()` after authorizing the read,
-and makes each one line, who did what to which, with `describeAuditEvent(t, row, actors)` from `@sssb/kit/core/audit`.
+For a team's activity page, SSSB ships the list: a query, filters, search, keyset paging and a screen. You write a
+route, a page and a glue; the app guide's "Authorization" and "UI" rules say what each owes. The route, abridged from
+SSSB's demonstration app (`apps/showcase/src/app/api/audit/route.ts`):
+
+```ts
+export async function GET(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
+        const user = await auth.requireUser()
+        authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))
+        const params = new URL(request.url).searchParams
+        const cursor = parseDbKeysetCursor(params.get('cursor'))
+        if (cursor.kind === 'invalid') return Response.json({ error: 'invalid-cursor' }, { status: 400 })
+        const parsed = parseAuditListQuery(params)
+        if (parsed.kind === 'invalid') return Response.json({ error: 'invalid-query' }, { status: 400 })
+        try {
+            const page = await loadAuditPage(
+                { db, auth },
+                user,
+                {
+                    query: parsed.query,
+                    after: cursor.position ?? null,
+                    limit: clampKeysetLimit(params.get('limit'), AUDIT_LIST_PAGE_SIZE),
+                    timeZone: params.get('tz') || 'UTC',
+                    translator: await getTranslations({ locale: user.locale }),
+                    locale: user.locale,
+                },
+                { details, subjectSearch }, // your hooks; leave either out
+            )
+            return Response.json(page)
+        } catch (error) {
+            if (error instanceof AuditListQueryError) return Response.json({ error: 'invalid-query' }, { status: 400 })
+            throw error
+        }
+    })
+}
+```
+
+The page and its glue are that app's `apps/showcase/src/app/[locale]/(protected)/org/activity/page.tsx` and
+`apps/showcase/src/app/[locale]/(protected)/org/activity/activity-glue.tsx`, and its hooks
+`apps/showcase/src/domain/audit-hooks.ts`. If you built your own index on `audit_events` to page it, drop it: SSSB's
+migration 0029 adds `audit_events_org_at_id_idx`. Each page of a search reads the team's whole trail for the people it
+may match, and a search that finds few rows walks most of it, so on a very long trail search is slow.
+
+To show rows some other way, a page reads its org's rows of `audit_events` itself, inside `db.withTenant()` after
+authorizing the read, and makes each one line, who did what to which, with `describeAuditEvent(t, row, actors)` from `@sssb/kit/core/audit`.
 `t` is `getTranslations()` or `useTranslations()` with no namespace, over the merged catalog: the helpers throw when
 `auditTrail.line` is not in it (a namespaced translator, or a client provider handed only some namespaces). SSSB's own
 verbs are labelled in its catalog; label yours in your catalog's `auditActions` namespace
