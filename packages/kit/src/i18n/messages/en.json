@@ -717,6 +717,26 @@
             "jobs": "Jobs and schedules",
             "integrations": "Webhooks and inbound email",
             "personal-data": "Data erasures"
-        }
+        },
+        "title": "Activity",
+        "filtersLabel": "Filter activity",
+        "group": "Type of activity",
+        "allGroups": "All activity",
+        "anyone": "Anyone",
+        "selectedActor": "Selected person",
+        "from": "From",
+        "to": "To",
+        "search": "Search",
+        "apply": "Apply filters",
+        "clear": "Clear filters",
+        "columnWhen": "When",
+        "columnWhat": "What happened",
+        "open": "Open",
+        "empty": "No activity yet.",
+        "emptyFiltered": "Nothing matches these filters.",
+        "loadMore": "Show more",
+        "loading": "Loading activity…",
+        "failed": "The activity could not be loaded. Change or clear the filters and try again.",
+        "actorLabel": "Person"
     }
 }
