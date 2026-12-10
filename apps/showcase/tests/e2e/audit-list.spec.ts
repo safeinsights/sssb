@@ -96,11 +96,15 @@ test('"show more" appends the next page without repeating a row, and search find
     expect(new Set(after).size).toBe(after.length)
 })
 
-test('the endpoint refuses a cursor and a query it cannot read, and a member', async ({ page }) => {
+test('the endpoint refuses a cursor and a query it cannot read', async ({ page }) => {
     await signInAs(page, 'person-admin')
     await pickOrg(page, 'frontline')
     expect((await page.request.get('/api/audit?cursor=not-a-cursor')).status()).toBe(400)
     expect((await page.request.get('/api/audit?actor=erased%3Aabc')).status()).toBe(400)
+})
+
+// A test of its own: a signed-in session is sent on from the sign-in page, so a second person needs a clean one.
+test('a member is refused the endpoint, and sent from the page back to the team', async ({ page }) => {
     await signInAs(page, 'person-member')
     expect((await page.request.get('/api/audit')).status()).toBe(403)
     await page.goto('/en/org/activity')
