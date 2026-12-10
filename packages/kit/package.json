@@ -181,6 +181,7 @@
         "./server-lib/person-caller": "./src/server-lib/person-caller.ts",
         "./server-lib/personal-data": "./src/server-lib/personal-data.ts",
         "./server-lib/personal-data-handlers": "./src/server-lib/personal-data-handlers.ts",
+        "./server-lib/personal-data-operator-handlers": "./src/server-lib/personal-data-operator-handlers.ts",
         "./server-lib/personal-data-routes": "./src/server-lib/personal-data-routes.ts",
         "./server-lib/personal-data-views": "./src/server-lib/personal-data-views.ts",
         "./server-lib/preset-operations": "./src/server-lib/preset-operations.ts",
