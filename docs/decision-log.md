@@ -12247,7 +12247,7 @@ cutover row `auth-tenancy`'s check, and the e2e that a person's copy carries wha
 - **The copy's e2e is the showcase's, not the starter's.** The plan named the starter, but the starter serves no stored
   file (`/api/storage` is the showcase's, and the starter declares storage `none`), so its spec cannot open the copy it
   downloads. The showcase's personal-data spec follows the download and reads `sections/peopleDirectory.json` out of
-  the zip with Node's own inflate, a dozen lines in the spec, rather than add an unzip helper to
+  the zip with Node's own inflate, about fifteen lines in the spec, rather than add an unzip helper to
   `@sssb/kit/testing/e2e`, whose closure is held seam-free and small. Rejected: asserting only that the file's name is in
   the archive, which an empty section also passes.
 - **The guide cites no issue of SSSB's.** It is copied into an adopter's workspace, where `create-generate`'s prose test

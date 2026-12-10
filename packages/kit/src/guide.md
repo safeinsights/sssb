@@ -216,8 +216,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   the abilities seam exports `peopleDirectoryRecords` (a `PeopleDirectoryRule` from `@sssb/kit/core/people-directory`,
   which imports types only, names people by `userId` from your own data, and records only on `true`). A row stays while
   its team exists, until the person is erased: say so in your privacy notice. Their erasure
-  deletes their rows, their copy lists them (`peopleDirectory`), and an account an erasure kept
-  (`AUTH_ACCOUNT_ERASURE=keep`) is recorded again from its next session. `params.auth.peopleDirectory: 'off'` records
+  deletes their rows, their copy lists them (`peopleDirectory`), and an account an erasure kept (`AUTH_ACCOUNT_ERASURE=keep`) may be recorded again when a later session of theirs acts in a team the rules admit them to. `params.auth.peopleDirectory: 'off'` records
   nothing more and names nobody from it, and keeps what was recorded for the erasure and the copy. Never read or write
   the table in your own code: names come through `loadPeopleNames` and `loadAuditActors` (UI).
 - `expectPersonErased` (`@sssb/kit/testing`) asserts in the app's own tests that no text or json column of the tenant
@@ -478,12 +477,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - An audit row is shown through `describeAuditEvent` (`@sssb/kit/core/audit`): label each of your audit verbs in your
   catalog's `auditActions` namespace (`auditActions.<verb>`), as plain text, and name actors from
   `loadAuditActors(deps, user, { ids })` (`@sssb/kit/server-lib/audit-actors`), `ids` being the actors of the rows your
-  server read for the team (at most 500), never ids a request sends. It authorizes the member list first, then names
-  current members, former members of the team from the people directory (on the team's own rows only), and last the
-  people of an `appPeople` reader of your own (your own table, by id); under a fixed org source pass
-  `authorizedByApp: true` after your own authorization (Authorization). `loadPeopleNames`
-  (`@sssb/kit/server-lib/people-names`) names people by id the same way for any other screen. An operator acting on a
-  team from the operator org is named on that team's rows by nobody. Never look up an erased
+  server read for the team (at most 500), never ids a request sends. It authorizes the member list first, then names current members, former members of the team from the people directory (on the team's own rows only), and last the people of an `appPeople` reader of your own (your own table, by id). Under a fixed org source, which lists no members, pass `authorizedByApp: true` after your own authorization (Authorization): the directory, then your reader. `loadPeopleNames`
+  (`@sssb/kit/server-lib/people-names`) names people by id the same way for any other screen. An operator acting on a team from the operator org is recorded only in the operator org, so that team's rows name them only if they are, or were, one of its members. Never look up an erased
   person's pseudonym (`erased:<uuid>`).
 - Times are shown in the display time zone, with the zone's short name; storage stays UTC. The zone is the person's
   own, else their team's, else `params.ui.timeZone` (an IANA name, which `SssbApp` passes as `DISPLAY_TIME_ZONE`, the

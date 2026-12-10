@@ -16,7 +16,7 @@ declares `auth.peopleDirectory: 'sign-in'`, the default, with a comment saying w
 
 **To adopt.** Rerun `pnpm exec sssb guide` and review the diff. In your `config/params.ts`, add under `auth`
 `peopleDirectory: 'sign-in' as const` (or `'off'`, if your app names people from a table of its own and wants no
-directory kept); left out, `SssbApp` sets nothing and the framework records at sign-in. Say in your privacy notice
+directory kept); left out, `SssbApp` sets nothing and the framework records people as they use the app. Say in your privacy notice
 that the app keeps each person's name and verified address per team until they are erased.
 
 **Now deletable.** Nothing.
