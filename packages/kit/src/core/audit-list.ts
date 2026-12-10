@@ -6,9 +6,11 @@ import {
     type AuditActors,
     type AuditActorView,
     type AuditTranslator,
+    auditActionLabel,
     auditActorLabel,
     auditWhich,
     clipAuditText,
+    FRAMEWORK_AUDIT_ACTIONS,
     type FrameworkAuditAction,
     isAuditVerb,
     PERSONAL_COPY_AUDIT_ACTIONS,
@@ -81,8 +83,8 @@ export interface AuditGroup {
 }
 
 const GROUP_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
-/** The most verbs a group may list: what the list's query takes in one filter (`AUDIT_LIST_MAX_IDS`). */
-const GROUP_MAX_VERBS = 200
+/** The most values one filter or one list of a search holds: what the list's query takes (`AUDIT_LIST_MAX_IDS`). */
+const FILTER_MAX_VALUES = 200
 const FRAMEWORK_GROUP_IDS: ReadonlySet<string> = new Set(Object.keys(FRAMEWORK_AUDIT_GROUPS))
 const PERSONAL_COPY: ReadonlySet<string> = new Set(PERSONAL_COPY_AUDIT_ACTIONS)
 
@@ -105,8 +107,8 @@ export function auditVerbGroupProblems(groups: unknown, { sizes = true }: { size
             problems.push(`group "${id}" lists no verbs`)
             continue
         }
-        if (sizes && verbs.length > GROUP_MAX_VERBS)
-            problems.push(`group "${id}" lists ${verbs.length} verbs, over the ${GROUP_MAX_VERBS} a filter may hold`)
+        if (sizes && verbs.length > FILTER_MAX_VALUES)
+            problems.push(`group "${id}" lists ${verbs.length} verbs, over the ${FILTER_MAX_VALUES} a filter may hold`)
         for (const verb of verbs as unknown[]) {
             if (typeof verb !== 'string' || !isAuditVerb(verb))
                 problems.push(`group "${id}" lists ${JSON.stringify(verb)}, which is not an audit verb`)
@@ -504,3 +506,88 @@ export function toAuditListItems(
  *     export const auditListSubject: AuditListSubjectOf = (user) => ({ type: 'Desk', orgId: user.orgSlug })
  */
 export type AuditListSubjectOf = (user: AuthUser) => AbilitySubject & { type: AppSubjectType | 'AuditEvent' }
+
+/**
+ * `text` for matching: lower-cased in the reader's locale first (so a Turkish `İ` is an `i`), then its Latin accents
+ * dropped (U+0300 to U+036F, after decomposing), and composed again. Marks that are letters' own in other scripts (a
+ * dakuten, a Devanagari vowel sign) are kept.
+ */
+function folded(text: string, locale: string): string {
+    return text
+        .toLocaleLowerCase(locale)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .normalize('NFC')
+}
+
+/** Whether `text` holds `term`, in the reader's locale, letter case and accents aside (`escalacion`, `Escalación`). */
+function holds(text: string, term: string, locale: string): boolean {
+    return folded(text, locale).includes(folded(term, locale))
+}
+
+/** A translator read by any key, for the catalog's own lists of verbs and system writers. */
+function rawCatalog(translator: AuditTranslator): { has(key: string): boolean; raw(key: string): unknown } {
+    return translator as unknown as { has(key: string): boolean; raw(key: string): unknown }
+}
+
+/** The verbs the app labels in its catalog (`auditActions.<verb>`), read from the merged catalog. */
+function labelledAppVerbs(translator: AuditTranslator): string[] {
+    const t = rawCatalog(translator)
+    if (!t.has('auditActions')) return []
+    const verbs: string[] = []
+    const walk = (node: unknown, prefix: string) => {
+        if (typeof node === 'string') verbs.push(prefix)
+        else if (typeof node === 'object' && node !== null)
+            for (const [key, child] of Object.entries(node)) walk(child, prefix ? `${prefix}.${key}` : key)
+    }
+    walk(t.raw('auditActions'), '')
+    return verbs.filter(isAuditVerb)
+}
+
+/** SSSB's own writers the catalog names (`auditTrail.systemActors.<name>`). */
+function systemWriters(translator: AuditTranslator): string[] {
+    const t = rawCatalog(translator)
+    const node = t.has('auditTrail.systemActors') ? t.raw('auditTrail.systemActors') : undefined
+    return typeof node === 'object' && node !== null
+        ? Object.keys(node).filter((name) => /^[a-z0-9][a-z0-9-]*$/i.test(name))
+        : []
+}
+
+/** The fewest characters a search term holds once folded. */
+const AUDIT_SEARCH_FOLDED_MIN = 2
+
+/**
+ * What a search term finds, as SSSB itself resolves it, for the server and the static demo alike: the verbs whose label
+ * (in the reader's language) or name holds it, among SSSB's (less a person's own copy), the app's labelled
+ * (`auditActions`) and the grouped ones; the people among `offered` whose shown label holds it; and SSSB's writers
+ * whose label holds it (named by SSSB, never taken from a source). Matching sets letter case and Latin accents aside.
+ * Each list holds at most 200. The app's own subjects are the server's to add. Null when the term folds to fewer than
+ * two characters (accents alone), which would match every label.
+ */
+export function resolveAuditSearch(
+    term: string,
+    translator: AuditTranslator,
+    locale: string,
+    groups: readonly AuditGroup[],
+    offered: ReadonlyArray<{ id: string; label: string }>,
+): AuditRowSearch | null {
+    if (Array.from(folded(term, locale).trim()).length < AUDIT_SEARCH_FOLDED_MIN) return null
+    const personalCopy: ReadonlySet<string> = new Set(PERSONAL_COPY_AUDIT_ACTIONS)
+    const candidates = new Set([
+        ...FRAMEWORK_AUDIT_ACTIONS.filter((verb) => !personalCopy.has(verb)),
+        ...labelledAppVerbs(translator),
+        ...groups.flatMap((group) => group.verbs),
+    ])
+    const verbs = [...candidates]
+        .filter(
+            (verb) => holds(verb, term, locale) || holds(auditActionLabel(translator, { action: verb }), term, locale),
+        )
+        .slice(0, FILTER_MAX_VALUES)
+    const people = offered
+        .filter((person) => !person.id.includes(':') && holds(person.label, term, locale))
+        .map((person) => person.id)
+    const writers = systemWriters(translator)
+        .filter((name) => holds(auditActorLabel(translator, { kind: 'system', name }), term, locale))
+        .map((name) => `system:${name}`)
+    return { verbs, actorIds: [...new Set([...people, ...writers])].slice(0, FILTER_MAX_VALUES) }
+}

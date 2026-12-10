@@ -12326,3 +12326,59 @@ cutover row `auth-tenancy`'s check, and the e2e that a person's copy carries wha
 - **The guide cites no issue of SSSB's.** It is copied into an adopter's workspace, where `create-generate`'s prose test
   refuses a survivor of this repository; retention and the operator limit are stated as facts, and their issues
   (safeinsights/sssb#495, #496) are cited here.
+
+## A team's audit list, the screen, the showcase page and the demo's twin (2026-12-10, `feat/audit-list-screen`)
+
+The fourth slice of safeinsights/sssb#473: `AuditListScreen`, the showcase's `/org/activity`, the static demo's twin
+and the specs. It closes safeinsights/sssb#465.
+
+- **The filters apply on submit**, all of them together, selects included, so changing a control never reloads the list
+  under the reader. Rejected: applying each select as it changes.
+- **`NativeSelect`, not `Select`**: a native `<select>` needs no accessible names for a clear button and a dropdown, and
+  the two cost the same bytes.
+- **The screen takes the groups as `{ id, owner }`** (what `loadAuditPage` returns) and labels them itself, where the
+  approved plan had the glue pass labels.
+- **`canReadAuditList(user)`**, a non-throwing check on `auditListSubjectFor(user)`, for the page's redirect and the
+  team page's link. The page still calls `authorize` on its own path, which the authorization scan requires. Rejected:
+  `canInActiveOrg(user, 'read', 'AuditEvent')`, which under a fixed org source admits no one and would turn away the
+  app's own admins.
+- **A URL the list cannot read redirects to the plain one**, so the address never claims filters it is not applying.
+- **The search resolution moved to `@sssb/kit/core/audit-list`** (`resolveAuditSearch`), so the server and the demo's
+  twin share one meaning; the server adds the app's subjects.
+- **The twin** shows the active tenant and team's rows only, names the team's members only, holds the same groups,
+  days, actor and search, and runs no hooks and no subject search. It pages by slicing the sorted rows (20 at a time),
+  not through `keysetPageInMemory`: the list is whole in memory and newest first already.
+- **The showcase's static demo** grew past what its budget could carry: the entry below, "The showcase's static-demo
+  budget, raised for the audit list", has the measurements and the new number.
+- **What round 1 of review changed** (two Opus reviewers: code, and accessibility with leaks across teams; neither
+  found a leak or a disagreement between the page's check and the API's).
+    - The filter form no longer remounts on a new query, so the control used keeps its focus; "Clear filters" is always
+      shown for the same reason; "Show more" is `aria-disabled`, not `disabled`, while it loads, and once the last page
+      lands focus moves to the status line. That line is always mounted (`role="status"`) and says loading, empty or how
+      many are shown, so a screen reader hears results. The grey text is `gray.7`, which meets AA.
+    - A one-character search says so under the field and keeps the other filters, instead of reaching a parser that
+      refuses it. A group the URL names stays chosen before the list of groups arrives. Applying unchanged filters reads
+      the page again, so a failed load can be retried.
+    - The demo logs the page view's path without its query (search words and ids), and replaces a query it cannot read
+      with the plain route, as the server's page redirects.
+    - Left: the demo offers the page to a team's managers only, where the server also admits an operator in the staff
+      org of any role (the demo's operator is an admin there). Under a fixed org source the team page, which links the
+      activity, is closed to people of role `none`: an app there links it from its own header (the release note says so).
+
+## The showcase's static-demo budget, raised for the audit list (2026-12-10, `feat/audit-list-screen`)
+
+The activity page in the demo (the audit list's screen, the demo's twin of it, and the list's pure logic it shares with
+the server: verb groups, the URL query, filtering, the search's resolution, the wire, the day bounds) adds about 18 KB
+to the single-file build: showcase 1016638 bytes before, 1034589 after review round 1's fixes, leaving 411 bytes of 1035000. Tried before raising: `Table.ScrollContainer` swapped for a plain scrolling `div` (31 bytes), `Select` for
+`NativeSelect` (13 bytes more, not fewer). The cost is the logic itself, which the twin must run to hold the server's
+rules. The showcase's budget goes from 1035000 to 1065000, its 3% rule (30411 bytes of room). The starter's budget
+still holds. Rejected: a twin that shows rows with no filters or search, which would leave the demo showing little of
+what the server does; and keeping 1035000, which any later change would exceed.
+
+- **What round 2 of review changed** (an Opus reviewer on round 1's fixes). "Show more" remembered it had been pressed
+  until the last page landed, so a later filter change could pull focus off "Apply filters"; it now forgets once its
+  page lands, and any filter action forgets it. "Clear filters" also clears what was typed and not applied. A re-read
+  of unchanged filters hides "Show more" while it runs (a page was appended to a list being replaced, skipping rows),
+  keeps the rows if it fails, and says it is loading; "Show more" says so too. A pasted control character in a search
+  is read as a space. The demo replaces (not pushes) its redirect for an unreadable query, and logs a page view per
+  path, not per filter change.

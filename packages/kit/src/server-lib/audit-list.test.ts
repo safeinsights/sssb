@@ -77,6 +77,36 @@ describe('authorizeAuditList', () => {
     })
 })
 
+describe('canReadAuditList', () => {
+    it('agrees with authorizeAuditList for each role, throwing for none', async () => {
+        const { authorizeAuditList, canReadAuditList } = await import('./audit-list')
+        const { db } = await deps()
+        for (const role of ['admin', 'staff', 'member', 'guest', 'none', 'restricted'] as const) {
+            const reader = user({ role, restricted: role === 'restricted' || role === 'none' })
+            const admitted = await authorizeAuditList({ db }, reader).then(
+                () => true,
+                () => false,
+            )
+            expect(canReadAuditList(reader), role).toBe(admitted)
+        }
+    })
+
+    it("reads the app's own subject when it names one", async () => {
+        vi.resetModules()
+        vi.doMock('@sssb/app-config/audit', () => ({
+            auditListSubject: (u: AuthUser) => ({ type: 'Docket', orgId: u.orgSlug }),
+        }))
+        try {
+            const { canReadAuditList } = await import('./audit-list')
+            // The fixture's Docket admits any member with standing, where AuditEvent admits admins and staff only.
+            expect(canReadAuditList(user({ role: 'member' }))).toBe(true)
+        } finally {
+            vi.doUnmock('@sssb/app-config/audit')
+            vi.resetModules()
+        }
+    })
+})
+
 describe("the subject the list is read on: the audit seam's auditListSubject", () => {
     afterEach(() => {
         vi.doUnmock('@sssb/app-config/audit')

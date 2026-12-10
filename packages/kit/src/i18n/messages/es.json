@@ -717,6 +717,29 @@
             "jobs": "Trabajos y programaciones",
             "integrations": "Webhooks y correo entrante",
             "personal-data": "Borrado de datos"
-        }
+        },
+        "title": "Actividad",
+        "filtersLabel": "Filtrar la actividad",
+        "group": "Tipo de actividad",
+        "allGroups": "Toda la actividad",
+        "anyone": "Cualquiera",
+        "selectedActor": "Persona seleccionada",
+        "from": "Desde",
+        "to": "Hasta",
+        "search": "Buscar",
+        "apply": "Aplicar filtros",
+        "clear": "Quitar filtros",
+        "columnWhen": "Cuándo",
+        "columnWhat": "Qué pasó",
+        "open": "Abrir",
+        "empty": "Todavía no hay actividad.",
+        "emptyFiltered": "Nada coincide con estos filtros.",
+        "loadMore": "Mostrar más",
+        "loading": "Cargando la actividad…",
+        "failed": "No se pudo cargar la actividad. Cambia o quita los filtros y vuelve a intentarlo.",
+        "actorLabel": "Persona",
+        "shown": "{count, plural, one {# entrada} other {# entradas}} en pantalla",
+        "searchTooShort": "Escribe al menos dos caracteres.",
+        "selectedGroup": "Tipo seleccionado"
     }
 }

@@ -7,12 +7,7 @@ import { type AbilityAction, type AbilitySubject, BASE_SUBJECT_TYPES, defineAbil
 import {
     type AuditActors,
     type AuditTranslator,
-    auditActionLabel,
-    auditActorLabel,
     auditActorsOf,
-    FRAMEWORK_AUDIT_ACTIONS,
-    isAuditVerb,
-    PERSONAL_COPY_AUDIT_ACTIONS,
     isFrameworkAuditAction,
     resolveAuditActor,
 } from '../core/audit'
@@ -30,6 +25,7 @@ import {
     auditGroupsOf,
     auditHookRows,
     auditRowExtra,
+    resolveAuditSearch,
     seamAuditVerbGroups,
     toAuditListItems,
 } from '../core/audit-list'
@@ -88,6 +84,16 @@ export function auditListSubjectFor(user: AuthUser): AbilitySubject {
         )
     // A copy with the type just judged, so a getter cannot answer one type here and another to `authorize`.
     return { ...(subject as AbilitySubject), type } as AbilitySubject
+}
+
+/**
+ * Whether the person may read their org's audit trail, without throwing: for a page that sends a person who may not
+ * elsewhere, and a link that is offered only to those who may. The same subject as {@link authorizeAuditList}
+ * (`auditListSubjectFor`, the app's own under a fixed org source), so the two never disagree. It authorizes nothing: a
+ * page that shows the trail calls `authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))` on its own path.
+ */
+export function canReadAuditList(user: AuthUser): boolean {
+    return defineAbilitiesFor(abilityActorFromUser(user, user.orgSlug)).can('read', auditListSubjectFor(user))
 }
 
 /**
@@ -264,52 +270,6 @@ function peopleSourceFor(
     }
 }
 
-/**
- * `text` for matching: lower-cased in the reader's locale first (so a Turkish `İ` is an `i`), then its Latin accents
- * dropped (U+0300 to U+036F, after decomposing), and composed again. Marks that are letters' own in other scripts (a
- * dakuten, a Devanagari vowel sign) are kept.
- */
-function folded(text: string, locale: string): string {
-    return text
-        .toLocaleLowerCase(locale)
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .normalize('NFC')
-}
-
-/** Whether `text` holds `term`, in the reader's locale, letter case and accents aside (`escalacion`, `Escalación`). */
-function holds(text: string, term: string, locale: string): boolean {
-    return folded(text, locale).includes(folded(term, locale))
-}
-
-/** A translator read by any key, for the catalog's own lists of verbs and system writers. */
-function rawCatalog(translator: AuditTranslator): { has(key: string): boolean; raw(key: string): unknown } {
-    return translator as unknown as { has(key: string): boolean; raw(key: string): unknown }
-}
-
-/** The verbs the app labels in its catalog (`auditActions.<verb>`), read from the merged catalog. */
-function labelledAppVerbs(translator: AuditTranslator): string[] {
-    const t = rawCatalog(translator)
-    if (!t.has('auditActions')) return []
-    const verbs: string[] = []
-    const walk = (node: unknown, prefix: string) => {
-        if (typeof node === 'string') verbs.push(prefix)
-        else if (typeof node === 'object' && node !== null)
-            for (const [key, child] of Object.entries(node)) walk(child, prefix ? `${prefix}.${key}` : key)
-    }
-    walk(t.raw('auditActions'), '')
-    return verbs.filter(isAuditVerb)
-}
-
-/** SSSB's own writers the catalog names (`auditTrail.systemActors.<name>`). */
-function systemWriters(translator: AuditTranslator): string[] {
-    const t = rawCatalog(translator)
-    const node = t.has('auditTrail.systemActors') ? t.raw('auditTrail.systemActors') : undefined
-    return typeof node === 'object' && node !== null
-        ? Object.keys(node).filter((name) => /^[a-z0-9][a-z0-9-]*$/i.test(name))
-        : []
-}
-
 /** Ids that are no erasure token, machine or system writer's, at most the list's bound. */
 function plainIds(ids: readonly string[]): string[] {
     return [...new Set(ids.filter((id) => id !== '' && !id.includes(':')))].slice(0, AUDIT_LIST_MAX_IDS)
@@ -398,7 +358,7 @@ export async function loadAuditPage<Verb extends string = string>(
     }
 }
 
-/** The search's lists: never the term itself, never a row's text. */
+/** The search's lists: SSSB's own (`resolveAuditSearch`), then the app's subjects. Never the term, never a row's text. */
 async function resolveSearch(
     term: string,
     translator: AuditTranslator,
@@ -408,30 +368,14 @@ async function resolveSearch(
     parts: AuditListParts<string>,
     context: AuditHookContext,
 ): Promise<AuditRowSearch> {
-    // A term of accents alone folds to less than a search takes, and would match every label.
-    if (Array.from(folded(term, locale).trim()).length < 2) throw new AuditListQueryError('q')
-    const personalCopy: ReadonlySet<string> = new Set(PERSONAL_COPY_AUDIT_ACTIONS)
-    const candidates = new Set([
-        ...FRAMEWORK_AUDIT_ACTIONS.filter((verb) => !personalCopy.has(verb)),
-        ...labelledAppVerbs(translator),
-        ...groups.flatMap((group) => group.verbs),
-    ])
-    const verbs = [...candidates]
-        .filter(
-            (verb) => holds(verb, term, locale) || holds(auditActionLabel(translator, { action: verb }), term, locale),
-        )
-        .slice(0, AUDIT_LIST_MAX_IDS)
-    const named = offered.filter((person) => holds(person.label, term, locale)).map((person) => person.id)
-    // SSSB's writers are matched on their label alone and named by the kit, never taken from a source.
-    const writers = systemWriters(translator)
-        .filter((name) => holds(auditActorLabel(translator, { kind: 'system', name }), term, locale))
-        .map((name) => `system:${name}`)
+    const search = resolveAuditSearch(term, translator, locale, groups, offered)
+    if (search === null) throw new AuditListQueryError('q')
     const found = await searchSubjects(parts.subjectSearch, term, context)
     const subjects = found
         .filter((ref) => typeof ref?.type === 'string' && typeof ref.id === 'string' && !ref.id.includes(':'))
         .slice(0, AUDIT_LIST_MAX_IDS)
         .map(({ type, id }) => ({ type, id }))
-    return { verbs, actorIds: [...plainIds(named), ...writers].slice(0, AUDIT_LIST_MAX_IDS), subjects }
+    return { ...search, subjects }
 }
 
 /**
