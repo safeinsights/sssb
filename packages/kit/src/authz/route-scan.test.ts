@@ -5714,3 +5714,150 @@ describe('the cross-site guard', () => {
         })
     })
 })
+
+describe("the kit's own handlers, re-exported by a route (safeinsights/sssb#472)", () => {
+    /**
+     * A scratch `@sssb/kit` with what a kit handler imports relatively: SSSB's `authorize`, its `auth`, the cross-site
+     * guard and a `withPortErrors` that opens with it. `handlers.ts` is each case's subject; the route only re-exports.
+     */
+    const KIT_PKG = JSON.stringify({
+        name: '@sssb/kit',
+        type: 'module',
+        exports: {
+            './package.json': './package.json',
+            './authz/authorize': './src/authz/authorize.ts',
+            './adapters/index': './src/adapters/index.ts',
+            './server-lib/handlers': './src/server-lib/handlers.ts',
+            './server-lib/other': './other/handlers.ts',
+        },
+    })
+    const KIT_BASE: Record<string, string> = {
+        'package.json': KIT_PKG,
+        'src/authz/authorize.ts': 'export function authorize(..._args: unknown[]): void {}\n',
+        'src/authz/index.ts': "export { authorize } from './authorize'\n",
+        'src/adapters/index.ts': 'export const auth = { requireUser: async () => ({ id: "u" }) }\n',
+        'src/server-lib/cross-site.ts':
+            'export function refuseCrossSite(_request: Request): Response | null { return null }\n',
+        'src/server-lib/respond.ts':
+            "import { refuseCrossSite } from './cross-site'\n" +
+            'export async function withPortErrors(request: Request, fn: () => Promise<Response>) {\n' +
+            '    const refused = refuseCrossSite(request)\n    if (refused) return refused\n    return fn()\n}\n',
+    }
+    /** A kit handler module that imports `authorize` with `authorizeImport` and runs `body` inside withPortErrors. */
+    const handlers = (body: string, authorizeImport = "import { authorize } from '../authz/authorize'\n") =>
+        `${authorizeImport}import { auth } from '../adapters/index'\nimport { withPortErrors } from './respond'\n` +
+        'export async function kitPOST(request: Request): Promise<Response> {\n' +
+        `    return withPortErrors(request, async () => {\n${body}\n        return Response.json({})\n    })\n}\n`
+    const AUTHORIZED =
+        '        const user = await auth.requireUser()\n        authorize(user, "update", { type: "User" })'
+    const REEXPORT = "export { kitPOST as POST } from '@sssb/kit/server-lib/handlers'\n"
+
+    /** The POST of the case's `route.ts`, over a kit installed at `node_modules/@sssb/kit` (or linked there). */
+    function kitCase(
+        kit: Record<string, string>,
+        app: Record<string, string> = { 'route.ts': REEXPORT },
+        linked = false,
+    ): { outcome: string; guard: boolean | undefined } {
+        const dir = path.join(SCRATCH, `case-${++caseNumber}`)
+        const kitDir = linked
+            ? path.join(dir, 'store/@sssb+kit/node_modules/@sssb/kit')
+            : path.join(dir, 'node_modules/@sssb/kit')
+        const write = (base: string, files: Record<string, string>) => {
+            for (const [rel, src] of Object.entries(files)) {
+                mkdirSync(path.dirname(path.join(base, rel)), { recursive: true })
+                writeFileSync(path.join(base, rel), src)
+            }
+        }
+        write(kitDir, { ...KIT_BASE, ...kit })
+        write(dir, app)
+        if (linked) {
+            mkdirSync(path.join(dir, 'node_modules/@sssb'), { recursive: true })
+            symlinkSync(
+                path.relative(path.join(dir, 'node_modules/@sssb'), kitDir),
+                path.join(dir, 'node_modules/@sssb/kit'),
+            )
+        }
+        const route = scanRoutes([{ label: 'case', dir, exemptDir: dir }]).find((r) => r.rel === 'route.ts')
+        const handler = route?.handlers.find((h) => h.verb === 'POST')
+        if (!handler) throw new Error('no POST in the case')
+        return { outcome: outcome(handler), guard: handler.facts?.reachesCrossSiteGuard }
+    }
+
+    it("judges the kit handler in the kit, where its relative import of authorize is SSSB's authorize", () => {
+        expect(kitCase({ 'src/server-lib/handlers.ts': handlers(AUTHORIZED) })).toEqual({
+            outcome: 'authorized',
+            guard: true,
+        })
+    })
+
+    it('fails the same handler without the authorize call', () => {
+        const body = '        const user = await auth.requireUser()\n        void user'
+        expect(kitCase({ 'src/server-lib/handlers.ts': handlers(body) }).outcome).toBe('open')
+    })
+
+    it('holds for a kit linked in as pnpm installs it (a symbolic link into its store)', () => {
+        expect(kitCase({ 'src/server-lib/handlers.ts': handlers(AUTHORIZED) }, undefined, true).outcome).toBe(
+            'authorized',
+        )
+    })
+
+    it('does not count a kit barrel that re-exports authorize: the import resolves to the barrel', () => {
+        const kit = { 'src/server-lib/handlers.ts': handlers(AUTHORIZED, "import { authorize } from '../authz'\n") }
+        expect(kitCase(kit).outcome).toBe('open')
+    })
+
+    it("does not count a relative import from a kit file outside the kit's src", () => {
+        const other = handlers(AUTHORIZED, "import { authorize } from '../src/authz/authorize'\n")
+            .replaceAll("'../adapters/index'", "'../src/adapters/index'")
+            .replaceAll("'./respond'", "'../src/server-lib/respond'")
+        const route = { 'route.ts': "export { kitPOST as POST } from '@sssb/kit/server-lib/other'\n" }
+        expect(kitCase({ 'other/handlers.ts': other }, route).outcome).toBe('open')
+    })
+
+    it("never counts an app's own import by identity: a look-alike, or the kit's real file by a relative path", () => {
+        const body = (from: string) =>
+            `import { authorize } from '${from}'\ndeclare const auth: { requireUser(): Promise<unknown> }\n` +
+            'export async function POST(request: Request) {\n    const user = await auth.requireUser()\n' +
+            '    authorize(user, "update", {})\n    return Response.json({})\n}\n'
+        const lookAlike = { 'lib/authorize.ts': 'export function authorize(..._a: unknown[]) {}\n' }
+        expect(kitCase({}, { 'route.ts': body('./lib/authorize'), ...lookAlike }).outcome).toBe('open')
+        expect(kitCase({}, { 'route.ts': body('./node_modules/@sssb/kit/src/authz/authorize') }).outcome).toBe('open')
+        // The control: the same route importing it by its spelling counts, as it always has.
+        expect(kitCase({}, { 'route.ts': body('@sssb/kit/authz/authorize') }).outcome).toBe('authorized')
+    })
+
+    it("follows an app module's handler of the same name into the app, where it is judged as the app's", () => {
+        const app = {
+            'route.ts': "export { kitPOST as POST } from './handlers'\n",
+            'handlers.ts': 'export async function kitPOST(request: Request) { return Response.json({}) }\n',
+        }
+        expect(kitCase({ 'src/server-lib/handlers.ts': handlers(AUTHORIZED) }, app).outcome).toBe('open')
+    })
+
+    it("fires the tripwire on SSSB's auth read by a computed key inside a kit handler", () => {
+        const body =
+            '        const who = await (auth as Record<string, () => Promise<unknown>>)[request.url]!()\n' +
+            '        authorize(who, "update", { type: "User" })'
+        const plain =
+            '        const who = await auth[request.url as "requireUser"]()\n        authorize(who, "update", { type: "User" })'
+        expect(kitCase({ 'src/server-lib/handlers.ts': handlers(plain) }).outcome).toBe('open')
+        expect(kitCase({ 'src/server-lib/handlers.ts': handlers(body) }).outcome).toBe('open')
+    })
+
+    it("fails a kit mutation whose withPortErrors does not open with the guard's two lines", () => {
+        const kit = {
+            'src/server-lib/respond.ts':
+                'export async function withPortErrors(request: Request, fn: () => Promise<Response>) { return fn() }\n',
+            'src/server-lib/handlers.ts': handlers(AUTHORIZED),
+        }
+        expect(kitCase(kit)).toEqual({ outcome: 'authorized', guard: false })
+    })
+
+    it('refuses a re-export of a kit module that is not installed', () => {
+        const dir = path.join(SCRATCH, `case-${++caseNumber}`)
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(path.join(dir, 'route.ts'), REEXPORT)
+        const route = scanRoutes([{ label: 'case', dir, exemptDir: dir }]).find((r) => r.rel === 'route.ts')
+        expect(route?.handlers.map((h) => h.refusal)).toEqual([expect.stringMatching(/does not resolve/)])
+    })
+})
