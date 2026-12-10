@@ -11953,3 +11953,33 @@ decide, record the rejected alternative here, report it.
 - **Not yet proven:** the scan resolving into `@sssb/kit` installed from a tarball. Both SSSB apps map `@sssb/kit/*` to
   source through tsconfig `paths`, and no app re-exports a kit handler until slice 2, whose merge gate is
   pack-and-consume's `generated` shape plus a local red probe.
+
+## The kit's own personal-data handlers, slice 2: the person's routes (2026-12-10, `kit/personal-data-handlers`)
+
+safeinsights/sssb#472, slice 2 of 3: the other three handlers (`downloadOwnCopyGET`, `askToBeErasedPOST`,
+`cancelErasurePOST`), both apps' five personal-data routes as one-line re-exports, and both apps' `respond.ts`
+delegating to the kit.
+
+- **The handlers are the starter's routes moved**, with the method check added first (so in the download the method
+  check comes before `refuseCrossSiteDownload`, which stays ahead of every lookup).
+- **The apps' route suites are replaced by short wiring tests**, one case each depending on that app's policy
+  (`immediate` for the starter, `request` for the showcase); the handlers' rules are tested in the kit over each policy
+  case (the fixture's policy is mocked, since the app suites depended on theirs). Before replacing them, both old suites
+  ran unchanged against the re-export routes (`vitest run apps/*/src/app/api`: 456 of 456), so the move changed no
+  answer they check.
+- **Each app's `respond.ts` keeps its `withPortErrors`** (guard first) and maps its own errors before `mapPortError`
+  (the showcase's `InvalidTransitionError`); `readJsonObject` and `requireUuidParam` are re-exported from the kit, so one
+  `InvalidPayloadError` class serves an app and a bad body stays a 400. The showcase keeps its `isUuid` (its routes check
+  body ids with it).
+- **`sssb remove-items`' diffs did not move** (`tests/tooling/remove-items.test.ts` passes unchanged), so no
+  `@sssb/tools` changeset, against the plan's guess that the starter's `respond.ts` edit would touch a hunk's context.
+- **The installed-package proof, the merge gate:** `pnpm pack-and-consume --shape generated --skip-build-and-e2e` passed
+  over a generated workspace whose `@sssb/kit` is the packed tarball (so the scan resolves the kit through the package's
+  `exports`, not the workspace `paths`). The red probe ran locally (CI packs the PR's own kit and fails a changed file):
+  `authorize` deleted from `askToBeErasedPOST` before packing, strict `tsc` still green, the run failed with
+  `[sssb:authz-mutations] … console: personal-data/erase/route.ts POST exports a mutating handler that does not reach
+authorize(...)`, then the line was restored.
+- **Also probed:** the same deletion in-repo turns the kit fixture's, the starter's and the showcase's `authz-mutations`
+  red (4 failures, 156 of 156 after restore); the handler tests fail with the download's cross-site refusal removed (1),
+  a refusal answered 403 instead of missing (9), the confirmation check removed (4) and the cancel narrowing removed
+  (1).
