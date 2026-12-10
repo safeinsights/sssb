@@ -22,5 +22,8 @@ import { mapPortError } from '@sssb/kit/server-lib/route-respond'
 export { readJsonObject, requireUuidParam } from '@sssb/kit/server-lib/route-respond'
 ```
 
+The generated app re-exports only `readJsonObject`: keep `requireUuidParam` in yours while routes of your own import it
+from `respond.ts`.
+
 **Now deletable.** In `respond.ts`, the port-error mapping lines `mapPortError` covers, and local copies of
 `readJsonObject`, `requireUuidParam` and `InvalidPayloadError`.

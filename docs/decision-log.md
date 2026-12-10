@@ -12048,3 +12048,6 @@ The whole-branch review of safeinsights/sssb#472 (a Fable reviewer) found nothin
   re-export in the scaffold, one import away in the kit, and the comment says where.
 - **An empty changeset:** what changes for an adopter is described in the pending entries (the scaffold one is
   corrected).
+- **Review (Opus)**: S3's judgement holds (200 variants of `node16`, `nodenext` and their neighbours all read
+  authorized, guard true). Two LOWs, fixed: the scaffold changeset says why its snippet still re-exports
+  `requireUuidParam`, and the S5 case runs every operators' handler, not the list alone.

@@ -471,10 +471,15 @@ describe('nobody a fixed org source signs in passes an operators’ handler', ()
         expect(fixedOrgProblem({ kind: 'fixed', homeOrgSlug: staffOrgSlug, role: 'restricted' }, staffOrgSlug)).toMatch(
             /AUTH_HOME_ORG_SLUG is the staff org/,
         )
+        erasureLog.current = { storage: {}, key: async () => 'k' }
+        h.findAccount.mockResolvedValue({ id: 'fixture-other', name: 'Other', emails: ['other@example.test'] })
+        h.findErasedPseudonyms.mockResolvedValue([])
         h.requireUser.mockResolvedValue(
             user({ id: 'fixture-restricted', role: 'restricted', restricted: true, orgSlug: staffOrgSlug }),
         )
-        expect((await list()).status).toBe(200)
+        for (const [name, run] of ALL) {
+            expect((await run()).status, name).toBe(200)
+        }
     })
 
     it('lists every handler the module exports', () => {
