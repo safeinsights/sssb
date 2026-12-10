@@ -173,3 +173,24 @@ export async function listAuditActorIds(
     )
     return rows.map((row) => row.actor_user_id)
 }
+
+/**
+ * Whether `actorId` acted in the org: a row of theirs the list would show. What the actor filter asks of an actor the
+ * people source names, on any page of a walk, so a walk never depends on the actor still being among the most recent
+ * {@link AUDIT_LIST_MAX_IDS}. Never true for an id holding a `:`.
+ */
+export async function auditActorActsIn(db: DbPort, scope: AuditListScope, actorId: string): Promise<boolean> {
+    requireAuditListScope(scope)
+    if (actorId === '' || actorId.includes(':')) return false
+    const row = await db.withTenant(scope.tenantId, (trx) =>
+        trx
+            .selectFrom('audit_events')
+            .select('id')
+            .where('org_id', '=', scope.orgId)
+            .where('actor_user_id', '=', actorId)
+            .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
+            .limit(1)
+            .executeTakeFirst(),
+    )
+    return row !== undefined
+}

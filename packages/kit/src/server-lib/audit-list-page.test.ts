@@ -10,7 +10,7 @@ import { mergeMessages, type MessageTree } from '../i18n/messages'
 import type { AuthPort, AuthUser, Membership } from '../ports/auth'
 import { ForbiddenError } from '../ports/errors'
 import { makeTestTmpDir } from '../testing/tmp-dir'
-import type { AuditDetailResolvers, AuditListRequest } from './audit-list'
+import type { AuditDetailResolvers, AuditListRequest, AuditSubjectSearch } from './audit-list'
 
 // A page of a team's audit trail (safeinsights/sssb#473), end to end on the fixture's seed world: harbor's `depot` and
 // `annex`, its admin Ada (`fixture-lead`), staff Bo (`fixture-hand`) and member Cy (`fixture-crew`).
@@ -128,6 +128,7 @@ async function page(
     query: AuditListQuery = {},
     overrides: Partial<AuditListRequest> = {},
     details: AuditDetailResolvers = docketAuditDetails,
+    subjectSearch: AuditSubjectSearch = docketSubjectSearch,
 ) {
     const { fakeDb } = await import('../adapters/fake/db')
     const { loadAuditPage } = await import('./audit-list')
@@ -135,8 +136,23 @@ async function page(
         { db: fakeDb, auth },
         user,
         { query, after: null, limit: 50, timeZone: 'UTC', translator: t, locale: 'en', ...overrides },
-        { details, subjectSearch: docketSubjectSearch },
+        { details, subjectSearch },
     )
+}
+
+/** Every page of a walk, `limit` rows at a time, as the screen's "load more" walks it. */
+async function walk(user: AuthUser, query: AuditListQuery, limit: number) {
+    const { parseDbKeysetCursor } = await import('../db/keyset')
+    const seen: Array<{ action: string; detail?: string; actor: unknown }> = []
+    let after: AuditListRequest['after'] = null
+    for (let guard = 0; guard < 20; guard++) {
+        const result = await page(user, query, { after, limit })
+        seen.push(...result.items)
+        if (result.nextCursor === null) return seen
+        const parsed = parseDbKeysetCursor(result.nextCursor)
+        after = parsed.kind === 'after' ? parsed.position : null
+    }
+    throw new Error('the walk did not end')
 }
 
 describe('loadAuditPage', () => {
@@ -210,6 +226,13 @@ describe('loadAuditPage', () => {
         expect(result.items.every((item) => item.detail === undefined)).toBe(true)
     })
 
+    it("runs no app hook on SSSB's own verbs, which keep SSSB's which", async () => {
+        const meddling: AuditDetailResolvers = {
+            'schedule.fired': async (rows) => new Map(rows.map((row) => [row.id, { detail: 'meddled' }])),
+        }
+        expect(JSON.stringify(await page(ADA, {}, {}, meddling))).not.toContain('meddled')
+    })
+
     it('keeps only what a hook answers for a row it was handed', async () => {
         const stray: AuditDetailResolvers = {
             'docket.flagged': async () => new Map([['not-a-row', { detail: 'stray' }]]),
@@ -239,10 +262,21 @@ describe('the filters', () => {
     })
 
     it('reads a day range in the reader’s zone', async () => {
-        // 2026-12-01 in UTC holds minutes 1-9; in Tokyo (UTC+9) the 1st ends at 15:00 UTC, so the same rows.
-        expect((await page(ADA, { from: '2026-12-02', to: '2026-12-02' })).items).toHaveLength(0)
-        expect((await page(ADA, { to: '2026-12-01' }, { timeZone: 'Asia/Tokyo' })).items).toHaveLength(7)
-        expect((await page(ADA, { to: '2026-11-30' }, { timeZone: 'Asia/Tokyo' })).items).toHaveLength(0)
+        // Every row is at 10:0x UTC on 1 December: the 1st in UTC, the 2nd at UTC+14, the 30th of November at UTC-11.
+        const days = async (from: string, to: string, timeZone: string) =>
+            (await page(ADA, { from, to }, { timeZone })).items.length
+        expect(await days('2026-12-01', '2026-12-01', 'UTC')).toBe(7)
+        expect(await days('2026-12-01', '2026-12-01', 'Pacific/Kiritimati')).toBe(0)
+        expect(await days('2026-12-02', '2026-12-02', 'Pacific/Kiritimati')).toBe(7)
+        expect(await days('2026-11-30', '2026-11-30', 'Pacific/Pago_Pago')).toBe(7)
+    })
+
+    it('holds an actor filter and a search on every page of a walk', async () => {
+        const bo = await walk(ADA, { actor: 'fixture-hand' }, 1)
+        expect(bo).toHaveLength(2)
+        expect(bo.every((item) => JSON.stringify(item.actor).includes('Bo Deckhand'))).toBe(true)
+        const searched = await walk(ADA, { q: 'deckhand' }, 1)
+        expect(searched.map((item) => item.action)).toEqual(['docket.flagged', 'docket.flagged'])
     })
 })
 
@@ -268,6 +302,23 @@ describe('search', () => {
         ])
     })
 
+    it('reads a term as written, never as a pattern', async () => {
+        expect(await actions('__')).toEqual([])
+        expect(await actions('%%')).toEqual([])
+    })
+
+    it('folds accents and letter case, as a reader types', async () => {
+        expect((await page(ADA, { q: 'DÉCKHAND' })).items).toHaveLength(2)
+    })
+
+    it('goes on without subjects when the app’s search fails', async () => {
+        const failing: AuditSubjectSearch = async () => {
+            throw new Error('the app’s table is down')
+        }
+        const result = await page(ADA, { q: 'flagged a' }, {}, docketAuditDetails, failing)
+        expect(result.items).toHaveLength(3)
+    })
+
     it('never finds a row by its detail, an id, or an erased person', async () => {
         expect(await actions('digest-email')).toEqual([])
         expect(await actions('member-1')).toEqual([])
@@ -277,7 +328,20 @@ describe('search', () => {
 })
 
 describe('expectAuditHooksScoped', () => {
-    async function prove(details: AuditDetailResolvers, search = docketSubjectSearch) {
+    const flagged = (id: string, subjectId: string) => ({
+        id,
+        action: 'docket.flagged',
+        at: '2026-12-01T10:00:00.000Z',
+        subjectType: 'Docket',
+        subjectId,
+        detail: null,
+    })
+
+    async function prove(
+        details: AuditDetailResolvers,
+        search: AuditSubjectSearch = docketSubjectSearch,
+        terms = ['mooring'],
+    ) {
         const { fakeDb } = await import('../adapters/fake/db')
         const { expectAuditHooksScoped } = await import('../testing/audit-hooks')
         await expectAuditHooksScoped({
@@ -285,19 +349,13 @@ describe('expectAuditHooksScoped', () => {
             reader: ADA,
             details,
             subjectSearch: search,
-            seedForeign: async () => ({
-                rows: [
-                    {
-                        id: 'foreign-row',
-                        action: 'docket.flagged',
-                        at: '2026-12-01T10:00:00.000Z',
-                        subjectType: 'Docket',
-                        subjectId: world.annexDocket,
-                        detail: null,
-                    },
-                ],
-                subjects: [{ type: 'Docket', id: world.annexDocket }],
-                terms: ['annex'],
+            seed: async () => ({
+                foreign: {
+                    rows: [flagged('foreign-row', world.annexDocket)],
+                    subjects: [{ type: 'Docket', id: world.annexDocket }],
+                },
+                own: { rows: [flagged('own-row', world.docket)], subjects: [{ type: 'Docket', id: world.docket }] },
+                terms,
             }),
         })
     }
@@ -314,5 +372,21 @@ describe('expectAuditHooksScoped', () => {
         await expect(
             prove(docketAuditDetails, async () => [{ type: 'Docket', id: world.annexDocket }]),
         ).rejects.toThrow(/may not see/)
+    })
+
+    it('fails a proof that proves nothing: a hook that answers nothing, a term that matches nothing', async () => {
+        await expect(prove({ 'docket.flagged': async () => new Map() })).rejects.toThrow(/proved nothing/)
+        await expect(prove(docketAuditDetails, docketSubjectSearch, ['no such words'])).rejects.toThrow(
+            /proves nothing/,
+        )
+        await expect(prove(docketAuditDetails, docketSubjectSearch, [])).rejects.toThrow(/unproven/)
+    })
+
+    it('fails a hook with no seeded row of its verb', async () => {
+        const unproven: AuditDetailResolvers = {
+            ...docketAuditDetails,
+            'docket.created': docketAuditDetails['docket.flagged']!,
+        }
+        await expect(prove(unproven)).rejects.toThrow(/no foreign row of docket.created/)
     })
 })

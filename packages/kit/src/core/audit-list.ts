@@ -81,6 +81,8 @@ export interface AuditGroup {
 }
 
 const GROUP_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
+/** The most verbs a group may list: what the list's query takes in one filter (`AUDIT_LIST_MAX_IDS`). */
+const GROUP_MAX_VERBS = 200
 const FRAMEWORK_GROUP_IDS: ReadonlySet<string> = new Set(Object.keys(FRAMEWORK_AUDIT_GROUPS))
 const PERSONAL_COPY: ReadonlySet<string> = new Set(PERSONAL_COPY_AUDIT_ACTIONS)
 
@@ -99,6 +101,8 @@ export function auditVerbGroupProblems(groups: unknown): string[] {
             problems.push(`group "${id}" lists no verbs`)
             continue
         }
+        if (verbs.length > GROUP_MAX_VERBS)
+            problems.push(`group "${id}" lists ${verbs.length} verbs, over the ${GROUP_MAX_VERBS} a filter may hold`)
         for (const verb of verbs as unknown[]) {
             if (typeof verb !== 'string' || !isAuditVerb(verb))
                 problems.push(`group "${id}" lists ${JSON.stringify(verb)}, which is not an audit verb`)

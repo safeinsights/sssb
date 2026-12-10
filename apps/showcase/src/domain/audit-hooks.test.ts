@@ -86,23 +86,26 @@ describe("the desk's audit-list hooks", () => {
     })
 
     it('keep to the reader’s team (expectAuditHooksScoped)', async () => {
-        const { db, theirs, stamp } = await world()
+        const { db, own, theirs } = await world()
+        const rows = (subjectId: string, side: string) =>
+            (['ticket.created', 'ticket.updated', 'ticket.assigned'] as const).map((action) => ({
+                id: `${side}-${action}`,
+                action,
+                at: '2026-12-10T10:00:00.000Z',
+                subjectType: 'Ticket',
+                subjectId,
+                detail: action === 'ticket.assigned' ? { assignee: 'person-staff' } : null,
+            }))
         await expectAuditHooksScoped({
             deps: { db, auth },
             reader: DANA,
             details: deskAuditDetails,
             subjectSearch: deskSubjectSearch,
-            seedForeign: async () => ({
-                rows: (['ticket.created', 'ticket.updated', 'ticket.assigned'] as const).map((action) => ({
-                    id: `row-${action}`,
-                    action,
-                    at: '2026-12-10T10:00:00.000Z',
-                    subjectType: 'Ticket',
-                    subjectId: theirs,
-                    detail: action === 'ticket.assigned' ? { assignee: 'person-staff' } : null,
-                })),
-                subjects: [{ type: 'Ticket', id: theirs }],
-                terms: ['platform audit', `NW-B${stamp}`],
+            seed: async () => ({
+                foreign: { rows: rows(theirs, 'foreign'), subjects: [{ type: 'Ticket', id: theirs }] },
+                own: { rows: rows(own, 'own'), subjects: [{ type: 'Ticket', id: own }] },
+                // Both tickets' subjects hold these words; only the reader's own may be found.
+                terms: ['harbour', 'audit', `NW-`],
             }),
         })
     })

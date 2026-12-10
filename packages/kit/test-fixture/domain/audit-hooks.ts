@@ -9,6 +9,9 @@ import type { AppAuditAction } from '../app-config/audit'
  * `expectAuditHooksScoped` proves.
  */
 
+/** A row id's shape: an id of another shape names no row, and would be a cast error inside the query. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 /** A `like` pattern that matches `term` as written: its own `%`, `_` and `\` are no wildcards. */
 function containing(term: string): string {
     return `%${term.replace(/[\\%_]/g, (character) => `\\${character}`)}%`
@@ -16,7 +19,9 @@ function containing(term: string): string {
 
 export const docketAuditDetails: AuditDetailResolvers<AppAuditAction> = {
     'docket.flagged': async (rows, context) => {
-        const ids = rows.flatMap((row) => (row.subjectType === 'Docket' && row.subjectId ? [row.subjectId] : []))
+        const ids = rows.flatMap((row) =>
+            row.subjectType === 'Docket' && row.subjectId && UUID.test(row.subjectId) ? [row.subjectId] : [],
+        )
         if (ids.length === 0) return new Map()
         const dockets = await context.withTenant((trx) =>
             trx
@@ -47,6 +52,9 @@ export const docketSubjectSearch: AuditSubjectSearch = async (term, context) => 
             .select(['id', 'org_id'])
             .where('org_id', '=', context.scope.orgId)
             .where('label', 'ilike', containing(term))
+            // The newest first, so every page of a search walk searches the same dockets.
+            .orderBy('created_at', 'desc')
+            .orderBy('id', 'desc')
             .limit(200)
             .execute(),
     )

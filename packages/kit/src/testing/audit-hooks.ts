@@ -9,6 +9,12 @@ import {
     auditHookContext,
 } from '../server-lib/audit-list'
 
+/** Rows naming some subjects, and those subjects. */
+interface SeededSubjects {
+    rows: readonly AuditHookRow[]
+    subjects: readonly AuditSubjectRef[]
+}
+
 /** What an app's test hands {@link expectAuditHooksScoped}. */
 export interface AuditHooksScopedOptions {
     deps: { db: DbPort; auth: Pick<AuthPort, 'listMembers'> }
@@ -19,59 +25,75 @@ export interface AuditHooksScopedOptions {
     /** The app's subject search, as its audit route passes it. */
     subjectSearch?: AuditSubjectSearch
     /**
-     * Seeds, in the app's own tables, subjects the reader must never see through the list: one in another team of the
-     * reader's tenant, and one the reader's own rules refuse them (a restricted record), if the app has such. Returns
-     * rows naming them (as the reader's trail might: a two-sided row naming another team's record, a row naming a
-     * record the reader may not open), each with a verb the hooks handle, and search terms that the subjects' own text
-     * holds.
+     * Seeds subjects in the app's own tables, and returns rows naming them, and search terms.
+     *
+     * - `foreign`: subjects the reader must never see through the list, one in another team of the reader's tenant,
+     *   and one the reader's rules refuse them (a restricted record) if the app has such; with rows naming them, as the
+     *   reader's trail might (a two-sided row naming another team's record).
+     * - `own`: subjects of the reader's own team that the reader may see, with rows naming them: the control, which
+     *   proves the hooks were really asked and that a term really matches.
+     * - `terms`: words that both an own subject's text and a foreign subject's text hold.
+     *
+     * Every hook in `details` needs at least one row of its verb on each side.
      */
-    seedForeign: (context: AuditHookContext) => Promise<{
-        rows: readonly AuditHookRow[]
-        subjects: readonly AuditSubjectRef[]
+    seed: (context: AuditHookContext) => Promise<{
+        foreign: SeededSubjects
+        own: SeededSubjects
         terms: readonly string[]
     }>
 }
 
 /**
- * Proves an app's audit-list hooks keep to the reader (safeinsights/sssb#473): run over rows naming subjects the reader
- * may not see, no detail hook gives a line or a link for one, and the subject search never finds one. A hook reads the
- * app's own tables in the reader's tenant, so only the hook can keep to the reader's team and to what the reader may
- * open, through `context.scope.orgId` and `context.can`; this is the test that it does. Call it from the app's tests
- * with the hooks its route uses.
+ * Proves an app's audit-list hooks keep to the reader (safeinsights/sssb#473). Each detail hook is run on one batch
+ * mixing the reader's own rows and rows naming subjects the reader may not see, as a page mixes them: it must give a
+ * line or a link for an own row, and nothing for a foreign one. The subject search must find an own subject and no
+ * foreign one for every term. A hook reads the app's own tables in the reader's tenant, so only the hook can keep to
+ * the reader's team and to what the reader may open, through `context.scope.orgId` and `context.can`; this is the test
+ * that it does. Call it from the app's tests with the hooks its route uses.
  */
 export async function expectAuditHooksScoped(options: AuditHooksScopedOptions): Promise<void> {
     const context = await auditHookContext(options.deps, options.reader)
-    const seeded = await options.seedForeign(context)
-    let exercised = 0
+    const { foreign, own, terms } = await options.seed(context)
+    const foreignRows = new Set(foreign.rows.map((row) => row.id))
 
-    const byVerb = new Map<string, AuditHookRow[]>()
-    for (const row of seeded.rows) byVerb.set(row.action, [...(byVerb.get(row.action) ?? []), row])
-    for (const [verb, rows] of byVerb) {
-        const resolver = options.details?.[verb]
+    for (const [verb, resolver] of Object.entries(options.details ?? {})) {
         if (typeof resolver !== 'function') continue
-        exercised += 1
-        const answers = await resolver(rows, context)
-        for (const row of rows)
+        const theirs = foreign.rows.filter((row) => row.action === verb)
+        const ours = own.rows.filter((row) => row.action === verb)
+        expect(theirs.length, `seed gave no foreign row of ${verb}: its hook is unproven`).toBeGreaterThan(0)
+        expect(ours.length, `seed gave no own row of ${verb}: its hook is unproven`).toBeGreaterThan(0)
+        // One batch, the own rows first, as a page mixes them: a hook that decides once per batch is caught.
+        const answers = await resolver([...ours, ...theirs], context)
+        for (const row of theirs)
             expect(
                 auditRowExtra(answers.get(row.id)),
                 `the ${verb} hook gave a detail or a link for ${row.subjectType} ${row.subjectId ?? ''}, which the reader may not see`,
             ).toEqual({})
+        expect(
+            ours.some((row) => !foreignRows.has(row.id) && Object.keys(auditRowExtra(answers.get(row.id))).length > 0),
+            `the ${verb} hook gave nothing for the reader's own rows: the proof proved nothing`,
+        ).toBe(true)
     }
 
     if (options.subjectSearch) {
-        const foreign = new Set(seeded.subjects.map((subject) => `${subject.type}\u0000${subject.id}`))
-        for (const term of seeded.terms) {
-            exercised += 1
+        expect(terms.length, 'seed gave no search term: the subject search is unproven').toBeGreaterThan(0)
+        expect(foreign.subjects.length, 'seed gave no foreign subject: the subject search is unproven').toBeGreaterThan(
+            0,
+        )
+        expect(own.subjects.length, 'seed gave no own subject: the subject search is unproven').toBeGreaterThan(0)
+        const key = (subject: AuditSubjectRef) => `${subject.type}\u0000${subject.id}`
+        const theirs = new Set(foreign.subjects.map(key))
+        const ours = new Set(own.subjects.map(key))
+        for (const term of terms) {
             const found = await options.subjectSearch(term, context)
             expect(
-                found.filter((subject) => foreign.has(`${subject.type}\u0000${subject.id}`)),
+                found.filter((subject) => theirs.has(key(subject))),
                 `the subject search found, for "${term}", a subject the reader may not see`,
             ).toEqual([])
+            expect(
+                found.some((subject) => ours.has(key(subject))),
+                `the subject search found none of the reader's own subjects for "${term}": the term proves nothing`,
+            ).toBe(true)
         }
     }
-
-    expect(
-        exercised,
-        'seedForeign gave no row a hook handles, and no search term: the proof proved nothing',
-    ).toBeGreaterThan(0)
 }

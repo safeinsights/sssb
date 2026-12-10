@@ -12,6 +12,7 @@ import {
     FRAMEWORK_AUDIT_ACTIONS,
     isAuditVerb,
     PERSONAL_COPY_AUDIT_ACTIONS,
+    isFrameworkAuditAction,
     resolveAuditActor,
 } from '../core/audit'
 import {
@@ -34,7 +35,7 @@ import {
 import type { KeysetPosition } from '../core/keyset'
 import { PEOPLE_DIRECTORY_MAX_IDS, type PeopleDirectoryReader } from '../core/people-directory'
 import { canonicalTimeZone, zonedDayEnd, zonedDayStart } from '../core/time-zone'
-import { AUDIT_LIST_MAX_IDS, listAuditActorIds, listAuditEvents } from '../db/audit-list'
+import { AUDIT_LIST_MAX_IDS, auditActorActsIn, listAuditActorIds, listAuditEvents } from '../db/audit-list'
 import { auditListScope, type AuditListScope } from '../db/audit-list-scope'
 import { orgIdForSlug } from '../db/org-lookup'
 import type { DB } from '../db/schema'
@@ -143,7 +144,8 @@ export interface AuditHookContext {
     /**
      * The names of these people as the list shows its actors: only people the reader may see in this team, never an id
      * holding a `:`, never an erased person. Name a person in a detail only through this, never from a column of the
-     * app's own.
+     * app's own. Call it outside `withTenant`'s callback: it reads the database too, and on a one-connection driver
+     * (pglite) a call inside would wait on the transaction it sits in, until the hook's time runs out.
      */
     personLabels(ids: readonly string[]): Promise<ReadonlyMap<string, string>>
 }
@@ -209,6 +211,28 @@ export const AUDIT_LIST_PAGE_SIZE = 50
 /** A people source bound to the reader: names for ids, by the reader's own authorization (`loadAuditActors`). */
 type PeopleSource = (ids: readonly string[]) => Promise<AuditActors>
 
+/**
+ * `source`, asked once per id in one page's loading: the offered actors, the page's actors and the hooks' names share
+ * its answers, so a page asks the identity provider's member list, and the directory, as seldom as it can. The names
+ * are the scope's org's (`orgId`), whatever a call returns for no id.
+ */
+function cachedPeople(source: PeopleSource, orgId: string): PeopleSource {
+    const known = new Map<string, string | null>()
+    return async (ids) => {
+        const unseen = [...new Set(ids)].filter((id) => !known.has(id))
+        if (unseen.length > 0) {
+            const answer = await source(unseen)
+            for (const id of unseen) known.set(id, answer.names.get(id) ?? null)
+        }
+        const names = new Map<string, string>()
+        for (const id of ids) {
+            const label = known.get(id)
+            if (label) names.set(id, label)
+        }
+        return { orgId, names }
+    }
+}
+
 function peopleSourceFor(
     deps: { db: DbPort; auth: Pick<AuthPort, 'listMembers'> },
     user: AuthUser,
@@ -234,9 +258,14 @@ function peopleSourceFor(
     }
 }
 
-/** Whether `text` holds `term`, in the reader's locale, letter case aside. */
+/** `text` for matching: decomposed, its accents and other marks dropped, lower-cased in the reader's locale. */
+function folded(text: string, locale: string): string {
+    return text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase(locale)
+}
+
+/** Whether `text` holds `term`, in the reader's locale, letter case and accents aside (`escalacion`, `Escalación`). */
 function holds(text: string, term: string, locale: string): boolean {
-    return text.toLocaleLowerCase(locale).includes(term.toLocaleLowerCase(locale))
+    return folded(text, locale).includes(folded(term, locale))
 }
 
 /** A translator read by any key, for the catalog's own lists of verbs and system writers. */
@@ -301,7 +330,7 @@ export async function loadAuditPage<Verb extends string = string>(
     const timeZone = canonicalTimeZone(request.timeZone)
     if (timeZone === undefined) throw new AuditListQueryError('tz')
     const groups = auditGroupsOf(seamAuditVerbGroups())
-    const people = peopleSourceFor(deps, user, parts.appPeople)
+    const people = cachedPeople(peopleSourceFor(deps, user, parts.appPeople), scope.orgId)
     const context = hookContext(deps.db, scope, locale, people)
 
     const filter: AuditRowFilter = {}
@@ -321,19 +350,24 @@ export async function loadAuditPage<Verb extends string = string>(
         filter.to = to
     }
 
-    // The people the filter offers: the org's actors, named by the reader's source. Read on a walk's first page, and on
-    // any page whose actor filter or search needs them, from the same rows, so each page of a walk agrees.
-    const needOffered = request.after === null || query.actor !== undefined || query.q !== undefined
+    // The actor filter takes a person the reader's source names, who acted in the org: the same answer on every page of
+    // a walk, whoever has acted since. An unnamed id, a `:` id and an id that never acted here are refused alike.
+    if (query.actor !== undefined) {
+        const actor = query.actor
+        const named = !actor.includes(':') && (await people([actor])).names.has(actor)
+        if (!named || !(await auditActorActsIn(deps.db, scope, actor))) throw new AuditListQueryError('actor')
+        filter.actorIds = [actor]
+    }
+
+    // The people the filter offers, and search matches: the org's most recent actors, named by the reader's source. Read
+    // on a walk's first page, and on each page of a search, where a person who acts mid-walk may join them.
+    const needOffered = request.after === null || query.q !== undefined
     const candidates = needOffered ? await listAuditActorIds(deps.db, scope) : []
     const candidateNames = await people(candidates)
     const offered = candidates.flatMap((id) => {
         const view = resolveAuditActor({ orgId: candidateNames.orgId, actorUserId: id }, candidateNames)
         return view.kind === 'person' && view.label !== null ? [{ id, label: view.label }] : []
     })
-    if (query.actor !== undefined) {
-        if (!offered.some((each) => each.id === query.actor)) throw new AuditListQueryError('actor')
-        filter.actorIds = [query.actor]
-    }
     if (query.q !== undefined)
         filter.search = await resolveSearch(query.q, translator, locale, groups, offered, parts, context)
 
@@ -374,7 +408,7 @@ async function resolveSearch(
     const writers = systemWriters(translator)
         .filter((name) => holds(auditActorLabel(translator, { kind: 'system', name }), term, locale))
         .map((name) => `system:${name}`)
-    const found = parts.subjectSearch ? await parts.subjectSearch(term, context) : []
+    const found = await searchSubjects(parts.subjectSearch, term, context)
     const subjects = found
         .filter((ref) => typeof ref?.type === 'string' && typeof ref.id === 'string' && !ref.id.includes(':'))
         .slice(0, AUDIT_LIST_MAX_IDS)
@@ -393,6 +427,41 @@ export async function auditHookContext(
 ): Promise<AuditHookContext> {
     const scope = await authorizeAuditList(deps, user)
     return hookContext(deps.db, scope, options.locale ?? user.locale, peopleSourceFor(deps, user, options.appPeople))
+}
+
+/** How long a detail hook or a subject search may take before the list goes on without it. */
+const HOOK_TIMEOUT_MS = 10_000
+
+/** `work`, or a rejection once {@link HOOK_TIMEOUT_MS} has passed: a hook that never settles cannot hang the page. */
+async function inTime<T>(work: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('the hook took too long')), HOOK_TIMEOUT_MS)
+    })
+    try {
+        return await Promise.race([work, late])
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
+/**
+ * The app's subject search's answer, or none: a search that throws, runs out of time or answers no array leaves the
+ * search to its verbs and people, and is logged by name alone, never with the term.
+ */
+async function searchSubjects(
+    search: AuditSubjectSearch | undefined,
+    term: string,
+    context: AuditHookContext,
+): Promise<readonly AuditSubjectRef[]> {
+    if (search === undefined) return []
+    try {
+        const found = await inTime(search(term, context))
+        return Array.isArray(found) ? found : []
+    } catch {
+        console.warn("SSSB: the audit list's subject search failed; the search goes on without subjects")
+        return []
+    }
 }
 
 /** The context a hook is handed: the reader's scope, a tenant transaction, the reader's abilities, and names. */
@@ -427,11 +496,13 @@ async function runDetailHooks(
     for (const row of auditHookRows(rows)) byVerb.set(row.action, [...(byVerb.get(row.action) ?? []), row])
     await Promise.all(
         [...byVerb].map(async ([verb, handed]) => {
+            // SSSB's own verbs keep SSSB's `which`; an app's hook sees its own verbs' rows only.
+            if (isFrameworkAuditAction(verb)) return
             const resolver = Object.hasOwn(details, verb) ? details[verb] : undefined
             if (typeof resolver !== 'function') return
             let answers: ReadonlyMap<string, AuditRowExtra>
             try {
-                answers = await resolver(handed, context)
+                answers = await inTime(resolver(handed, context))
             } catch {
                 // The verb alone: a row's data never reaches a log.
                 console.warn(`SSSB: the audit list's detail hook for ${verb} failed; its rows show no detail`)

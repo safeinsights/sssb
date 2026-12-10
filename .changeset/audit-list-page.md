@@ -48,9 +48,15 @@ see.
 4. Answer `AuditListQueryError` with a 400.
 
 Each hook keeps to `context.scope.orgId` and asks `context.can('read', subject)` before it answers; it names a person
-only through `context.personLabels`. Prove it with `expectAuditHooksScoped({ deps, reader, details, subjectSearch,
-seedForeign })`, where `seedForeign` creates a subject in another team of the tenant and returns rows and search
-terms that name it. The screen comes in a later release note.
+only through `context.personLabels`, outside `withTenant`'s callback. Prove it with
+`expectAuditHooksScoped({ deps, reader, details, subjectSearch, seed })`. `seed` creates, in your own tables:
+
+- a subject in another team of the tenant;
+- a subject of the reader's own team;
+
+and returns, for each side, rows naming them (one per verb your hooks handle) and the subjects themselves, plus
+search terms that both subjects' text holds. The helper runs each hook on a mixed batch and each search term, and
+fails a hook that answers for the other team's subject, or a proof that proves nothing. The screen comes in a later release note.
 
 **Now deletable.** An app's own audit-list query, its search, its actor and day filters, and its detail lookups per
 verb.

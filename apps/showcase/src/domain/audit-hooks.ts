@@ -11,6 +11,9 @@ import type { AppAuditAction } from '@/app-config/audit'
  * `expectAuditHooksScoped`.
  */
 
+/** A row id's shape: an id of another shape names no ticket, and would be a cast error inside the query. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 /** A `like` pattern that matches `term` as written: its own `%`, `_` and `\` are no wildcards. */
 function containing(term: string): string {
     return `%${term.replace(/[\\%_]/g, (character) => `\\${character}`)}%`
@@ -25,7 +28,11 @@ function assigneeOf(detail: unknown): string | null {
 
 const ticketDetail: AuditDetailResolver = async (rows, context) => {
     const ids = [
-        ...new Set(rows.flatMap((row) => (row.subjectType === 'Ticket' && row.subjectId ? [row.subjectId] : []))),
+        ...new Set(
+            rows.flatMap((row) =>
+                row.subjectType === 'Ticket' && row.subjectId && UUID.test(row.subjectId) ? [row.subjectId] : [],
+            ),
+        ),
     ]
     if (ids.length === 0) return new Map()
     const tickets = await context.withTenant((trx) =>
@@ -71,6 +78,9 @@ export const deskSubjectSearch: AuditSubjectSearch = async (term, context) => {
             .select(['id', 'org_id'])
             .where('org_id', '=', context.scope.orgId)
             .where((eb) => eb.or([eb('subject', 'ilike', pattern), eb('ref', 'ilike', pattern)]))
+            // The newest first, so every page of a search walk searches the same tickets.
+            .orderBy('created_at', 'desc')
+            .orderBy('id', 'desc')
             .limit(200)
             .execute(),
     )
