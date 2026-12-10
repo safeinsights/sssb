@@ -31,7 +31,7 @@ async function mapPortErrors(fn: () => Promise<Response>): Promise<Response> {
 }
 
 /**
- * A request's JSON body as a plain object (a 400 otherwise), and a path segment that must name a row (a 404
- * otherwise): SSSB's own, so a bad body or id is answered as `mapPortError` expects.
+ * A request's JSON body as a plain object (a 400 otherwise): SSSB's own, so a bad body is answered as `mapPortError`
+ * expects. A route with an `[id]` segment takes `requireUuidParam` from the same module.
  */
-export { readJsonObject, requireUuidParam } from '@sssb/kit/server-lib/route-respond'
+export { readJsonObject } from '@sssb/kit/server-lib/route-respond'

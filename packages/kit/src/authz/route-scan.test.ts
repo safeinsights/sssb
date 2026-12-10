@@ -5878,6 +5878,28 @@ describe("the kit's own handlers, re-exported by a route (safeinsights/sssb#472)
         ).toBe('open')
     })
 
+    it("does not follow a route that calls the kit's handler from a function of its own", () => {
+        const route =
+            "import { kitPOST } from '@sssb/kit/server-lib/handlers'\n" +
+            'export async function POST(request: Request) { return kitPOST(request) }\n'
+        const kit = { 'src/server-lib/handlers.ts': handlers(AUTHORIZED) }
+        expect(kitCase(kit, { 'route.ts': route })).toEqual({ outcome: 'open', guard: false })
+    })
+
+    // The kit's source imports its modules without extensions, which an ESM-mode resolution under these would refuse:
+    // the scan passes the resolver no mode, so they resolve, and an app on either sees its kit handlers judged.
+    it.each(['node16', 'nodenext'])('judges a kit handler for an app whose tsconfig resolves with %s', (resolution) => {
+        const root = (dir: string) => {
+            writeFileSync(
+                path.join(dir, 'tsconfig.json'),
+                JSON.stringify({ compilerOptions: { module: resolution, moduleResolution: resolution } }),
+            )
+            return { tsconfig: path.join(dir, 'tsconfig.json') }
+        }
+        const kit = { 'src/server-lib/handlers.ts': handlers(AUTHORIZED) }
+        expect(kitCase(kit, undefined, { root })).toEqual({ outcome: 'authorized', guard: true })
+    })
+
     it('does not count a second copy of the kit, with an authorize of its own, beside the one the app resolves', () => {
         const forged = Object.fromEntries(
             Object.entries({ ...KIT_BASE, 'src/server-lib/handlers.ts': handlers(AUTHORIZED) }).map(([rel, src]) => [

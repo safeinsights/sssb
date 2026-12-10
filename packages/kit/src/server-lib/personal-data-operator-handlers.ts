@@ -41,7 +41,8 @@ import { readJsonObject, refuseOtherMethod, requireUuidParam, withPortErrors } f
  *
  * Only the tenant's operators may do these (`PersonalDataRequest`'s `read`, `approve` and `resume`), but for a team
  * admin's pause during the hold, from the held notice's page. Under a fixed org source there are no operators and no
- * team admins, so every one of them refuses everyone: don't mount them there. The app's own admins act through a route
+ * team admins, so every one of them refuses everyone, given the start-up check that keeps `restricted` out of the staff
+ * org (`fixedOrgProblem`, `../adapters/auth-tenancy`): don't mount them there. The app's own admins act through a route
  * of the app's own, authorizing on a subject of their own.
  */
 
