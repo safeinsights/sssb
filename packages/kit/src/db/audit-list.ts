@@ -1,5 +1,6 @@
 import type { Transaction } from 'kysely'
 import { PERSONAL_COPY_AUDIT_ACTIONS } from '../core/audit'
+import type { AuditListRow, AuditRowFilter, AuditSubjectRef } from '../core/audit-list'
 import type { KeysetPosition } from '../core/keyset'
 import type { DbPort } from '../ports/db'
 import { requireAuditListScope, type AuditListScope } from './audit-list-scope'
@@ -30,46 +31,19 @@ import type { DB } from './schema'
 /** The most values one filter list, or one list of a search, may hold. */
 export const AUDIT_LIST_MAX_IDS = 200
 
-/** One audit subject a search resolved to: the row's `subject_type` and `subject_id`. */
-export interface AuditSubjectRef {
-    type: string
-    id: string
-}
+/**
+ * The filters of one walk, and the search a server resolved a term to: `AuditRowFilter` (`@sssb/kit/core/audit-list`),
+ * whose meaning this query holds in SQL as `filterAuditRowsInMemory` holds it in memory. Each filter given narrows the
+ * list; an empty `verbs` or `actorIds`, or a search with nothing in it, admits no row at all, so a filter that resolved
+ * to nothing never reads as "no filter".
+ */
+export type AuditEventFilter = AuditRowFilter
 
 /**
- * What a search resolved to before it reached the log: never the term. A row matches when ANY list holds its value
- * (its verb, its actor, or its subject). Every list left out or empty, the search matches nothing.
+ * One row of the list, camel-cased: an `AuditListRow`, its `at` as Postgres renders it, in UTC with microseconds
+ * (`2026-12-10T09:30:00.123456Z`). `detail` is the row's own, unchecked: render it as text or not at all.
  */
-export interface AuditEventSearch {
-    verbs?: readonly string[]
-    actorIds?: readonly string[]
-    subjects?: readonly AuditSubjectRef[]
-}
-
-/**
- * The filters of one walk. Each one given narrows the list; an empty `verbs` or `actorIds` admits no row at all, so a
- * filter that resolved to nothing never reads as "no filter".
- */
-export interface AuditEventFilter {
-    verbs?: readonly string[]
-    actorIds?: readonly string[]
-    search?: AuditEventSearch
-    /** An instant (ISO 8601): rows at or after it. */
-    from?: string
-    /** An instant (ISO 8601): rows strictly before it. */
-    to?: string
-}
-
-/** One row of the list, camel-cased. `detail` is the row's own, unchecked: render it as text or not at all. */
-export interface AuditEventRow {
-    id: string
-    /** The row's instant as Postgres renders it, in UTC with microseconds (`2026-12-10T09:30:00.123456Z`). */
-    at: string
-    orgId: string
-    actorUserId: string
-    action: string
-    subjectType: string
-    subjectId: string | null
+export interface AuditEventRow extends AuditListRow {
     detail: unknown
 }
 

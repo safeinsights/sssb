@@ -146,3 +146,90 @@ export function listTimeZones(): string[] {
     const listed = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
     return ['UTC', ...listed.filter((zone) => zone !== 'UTC')]
 }
+
+/** A calendar day, `YYYY-MM-DD`, in the years a day filter takes (1970 to 9998: the day after stays a 4-digit year). */
+const DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
+
+/** Epoch milliseconds of `day` at 00:00 UTC, or null when it is no calendar day in 1970..9998. */
+function utcDayStart(day: string): number | null {
+    const match = DAY_PATTERN.exec(day)
+    if (match === null) return null
+    const [year, month, date] = [Number(match[1]), Number(match[2]), Number(match[3])]
+    if (year < 1970 || year > 9998) return null
+    const at = Date.UTC(year, month - 1, date)
+    return new Date(at).toISOString().slice(0, 10) === day ? at : null
+}
+
+/** Whether `day` is a calendar day, `YYYY-MM-DD`, in the years a day filter takes (1970 to 9998). */
+export function isFilterDay(day: string): boolean {
+    return utcDayStart(day) !== null
+}
+
+const DAY_FORMATTERS = new Map<string, Intl.DateTimeFormat>()
+
+/** The calendar day `at` falls on in `timeZone`, as `YYYY-MM-DD`. Throws a RangeError for a zone the runtime lacks. */
+function localDay(at: number, timeZone: string): string {
+    let formatter = DAY_FORMATTERS.get(timeZone)
+    if (formatter === undefined) {
+        formatter = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+        DAY_FORMATTERS.set(timeZone, formatter)
+    }
+    const parts = Object.fromEntries(formatter.formatToParts(at).map((part) => [part.type, part.value]))
+    return `${parts['year']}-${parts['month']}-${parts['day']}`
+}
+
+const HOUR_MS = 3_600_000
+const STEP_MS = 15 * 60_000
+
+/**
+ * The first instant whose day in `timeZone` is `day` or later, and that day: what a day's start, or the end of the day
+ * before it, is in that zone. Every zone's offset lies within ±16 hours, so the day's start lies within that much of
+ * its UTC midnight. The search steps a quarter of an hour at a time from 16 hours before it (offsets change in quarter
+ * hours), then halves the step it crossed down to the second.
+ */
+function firstInstantFrom(dayStartUtc: number, day: string, timeZone: string): { at: number; day: string } {
+    let before = dayStartUtc - 16 * HOUR_MS
+    let after = before
+    while (localDay(after, timeZone) < day) {
+        before = after
+        after += STEP_MS
+    }
+    while (after - before > 1000) {
+        const middle = before + Math.floor((after - before) / 2000) * 1000
+        if (localDay(middle, timeZone) < day) before = middle
+        else after = middle
+    }
+    return { at: after, day: localDay(after, timeZone) }
+}
+
+/**
+ * The instant `day` (`YYYY-MM-DD`) begins in `timeZone`, as an ISO string in UTC, for a day filter: the zone's midnight,
+ * or its first instant where a clock change skips midnight. Null for a day that is no calendar day in 1970..9998, a
+ * zone the runtime does not know, or a day the zone skipped whole (Pacific/Apia's 2011-12-30). Turning a day into
+ * instants is done here, in Node or the browser, never in SQL, where the session's zone would decide it.
+ */
+export function zonedDayStart(day: string, timeZone: string): string | null {
+    const utc = utcDayStart(day)
+    if (utc === null) return null
+    try {
+        const first = firstInstantFrom(utc, day, timeZone)
+        return first.day === day ? new Date(first.at).toISOString() : null
+    } catch {
+        return null
+    }
+}
+
+/**
+ * The instant `day` ends in `timeZone`, exclusive: when the next day the zone has begins. Null where
+ * {@link zonedDayStart} is, so a range whose last day the zone skipped is refused rather than widened.
+ */
+export function zonedDayEnd(day: string, timeZone: string): string | null {
+    const utc = utcDayStart(day)
+    if (utc === null || zonedDayStart(day, timeZone) === null) return null
+    const next = new Date(utc + 24 * HOUR_MS).toISOString().slice(0, 10)
+    try {
+        return new Date(firstInstantFrom(utc + 24 * HOUR_MS, next, timeZone).at).toISOString()
+    } catch {
+        return null
+    }
+}

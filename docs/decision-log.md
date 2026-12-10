@@ -11996,3 +11996,52 @@ recorded with those slices.
   (`GREATEST(people_directory.last_seen_at, excluded.last_seen_at)`, as the store's proof writes it), so a clock behind
   the stored first sighting cannot fail the row's CHECK for good; and it logs a failed write by SQLSTATE and constraint
   alone, since Postgres's error detail prints the whole row, name and address included (the privacy reviewer).
+
+## A team's audit list, who may read it (2026-12-10, `feat/audit-list-authorization`)
+
+The second slice of safeinsights/sssb#473: the subject the list is read on, the scope its query reads in, the pure half
+the server, the screen and the static demo share, and the `audit-seam` conformance check. The people source, the hooks
+and the search are the next slice; the screen the one after.
+
+- **`AuditEvent`, a framework subject: `read` is `canManageOrg && sameOrg`.** A team's admins and staff, operators
+  through the staff org, and nobody else; nothing but a read; no machine. Rejected: `Membership` read, which
+  `loadAuditActors` asks and every member with standing holds (they would read every admin's action); and leaving the
+  subject to each app, which would re-decide the framework's own trail in every one.
+- **An app subject named like a framework one fails to compile**, in `@sssb/kit/core/abilities`, naming the clash
+  (`appSubjectTypeNamesAFrameworkSubject`). The switch reaches SSSB's case first, so an app's `AuditEvent` would be
+  decided by SSSB's rule. Rejected: the approved plan's conformance assertion, since `AppSubjectType` is a type the
+  suite cannot read at run time; the compiler can, in every app's own program.
+- **The subject is one seam export, `auditListSubject(user)`, never an argument.** `auditListSubjectFor` reads it, and
+  refuses at run time any of SSSB's subjects but `AuditEvent`: a subject anyone may read (`Notification` with the
+  reader as owner) would open the trail to all. Its type (`AuditListSubjectOf`) admits only the app's subjects or
+  `AuditEvent`. Rejected: a subject parameter on `authorizeAuditList`, which a route could vary.
+- **`audit-seam` refuses a `restricted` outsider only under a fixed org source.** It always refuses a person of role
+  `none`; it refuses `restricted` too when the app's `params.auth.orgSource` is not `provider` (or cannot be read).
+  Under a provider org source `restricted` is a member's role, which an app may choose to admit to the trail; under a
+  fixed one every person of the identity provider is placed so. Found building the check: the fixture's `Docket`
+  admits a restricted member to read. Rejected: refusing `restricted` under every source, which fails a provider-source
+  app for a choice that is its own.
+- **The scope gains `orgSlug` and the reader's `actor`** (`abilityActorFromUser(user, user.orgSlug)`, slug-anchored as
+  a route's `authorize` is). The hooks of the next slice ask the reader's abilities of it. `authorizeAuditList`
+  authorizes before it looks up the tenant and the org, so an org with no row is a `NotFoundError` only for a reader
+  the subject admits.
+- **The `auditList` catalog namespace lands now, not with the screen.** It holds SSSB's four group labels and
+  `auditList.actor.machine`: a machine's id does not travel to the browser, so the wire's label for it needs copy of
+  its own. Rejected: sending the machine's id so `auditTrail.actor.machine` could print it.
+- **Groups.** SSSB's are `team`, `jobs`, `integrations` and `personal-data` (erasures only; a person's own copy is never
+  listed), and a test holds every other framework verb in exactly one. The app's come first, in its order; a framework
+  verb the app claims leaves SSSB's group, and a group left empty is dropped. A malformed seam throws, naming each
+  problem, where `audit-seam` fails the app first.
+- **The URL query is parsed for shape only.** Whether a group or an actor is one the reader is offered is the
+  server's (next slice). A field given twice, a group id not of the group shape, an actor holding a `:`, a day outside
+  1970..9998 or not on the calendar, `from` after `to`, and a search term outside 2..100 code points are each
+  `invalid`, naming the field.
+- **A day's end is null where the day itself was skipped** (`zonedDayEnd`), as its start is, so a range ending on a day
+  a zone skipped is refused rather than silently widened to the next. The search steps a quarter hour, then halves to
+  the second, inside 16 hours of the day's UTC midnight, so it costs about 130 `Intl` calls a bound.
+- **What a hook's answer keeps** (`auditRowExtra`): a non-blank string `detail`, cut to 120 code points; an `href` that
+  `sameOriginPath` accepts; neither when it holds `erased:` anywhere. A row whose subject, or any string of whose
+  detail, holds `erased:` is never handed to a hook (`auditHookRows`). The test is `includes`, not `startsWith`: it
+  withholds more than the eraser writes, never less.
+- **One filter type in both halves.** `AuditRowFilter` lives in `@sssb/kit/core/audit-list`; the query's
+  `AuditEventFilter` is that type, and `filterAuditRowsInMemory` holds its meaning in memory for the static demo.

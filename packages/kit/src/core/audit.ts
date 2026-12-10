@@ -238,6 +238,16 @@ const SEGMENT = /^[a-z0-9][a-z0-9-]*$/i
 /** A verb as a key path: segments joined by dots. */
 const VERB = /^[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)*$/i
 
+/** Whether `value` is shaped like an audit verb: segments of letters, digits and hyphens, joined by dots. */
+export function isAuditVerb(value: string): boolean {
+    return VERB.test(value)
+}
+
+/** `text` cut to the longest a line repeats from a row (120 code points), an ellipsis marking the cut. */
+export function clipAuditText(text: string): string {
+    return clip(text)
+}
+
 function clip(text: string): string {
     const points = Array.from(text)
     return points.length > VALUE_MAX ? `${points.slice(0, VALUE_MAX - 1).join('')}…` : text

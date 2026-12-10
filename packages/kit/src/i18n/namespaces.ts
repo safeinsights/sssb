@@ -4,7 +4,8 @@
  * banner, simulator, invite acceptance, email templates, the job-status timeline, and the layered
  * subsystems (agreements, messages/sms, notifications, webhooks), and a person's copy of their data (`personalData`:
  * its README and the framework's sections; an app's own sections are labelled in its `personalDataSections`), and the
- * audit trail's labels (`auditTrail`: SSSB's own verbs; an app's are in its `auditActions`). The app's namespaces register through
+ * audit trail's labels (`auditTrail`: SSSB's own verbs; an app's are in its `auditActions`), and its list's (`auditList`:
+ * SSSB's verb groups and a machine actor; an app's groups are in its `auditGroups`). The app's namespaces register through
  * the seam (src/app-config/messages.ts APP_NAMESPACES) and live in the host's `messages/*.json`.
  *
  * FRAMEWORK and APP namespaces are DISJOINT and together partition the merged catalog — enforced by
@@ -37,4 +38,5 @@ export const FRAMEWORK_NAMESPACES = [
     'personalDataRequests',
     'heldNotice',
     'auditTrail',
+    'auditList',
 ] as const
