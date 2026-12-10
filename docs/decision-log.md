@@ -12014,3 +12014,8 @@ safeinsights/sssb#472, slice 3 of 3: the nine operators' handlers
   fails its 405 case; the held notice's membership check deleted fails the outside-the-team case.
 - **No installed-package run for this slice:** the generated app mounts none of these (slice 2's run covered the
   resolution path, and CI's pack and consume runs on this PR).
+- **Review round 1 (Opus)** found no behaviour change and no authorization weakening. Medium: the showcase wiring test
+  could not tell which handler a route mounts (`people/export` exporting `eraseForPersonPOST` stayed green); each case
+  now names the one service its handler reaches, and mounting the wrong one fails it (probed for export/erase,
+  approve/resume and find/acceptances). Low: the kit suite had dropped the member and team-admin refusals for finding,
+  acceptances and another person's copy or erasure (restored), and the showcase its step-up case (restored).

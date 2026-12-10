@@ -403,6 +403,20 @@ describe('the operators’ lookups and starts', () => {
         nothingDone()
     })
 
+    it.each([
+        ['findPersonPOST', () => find()],
+        ['findAcceptancesPOST', () => acceptances()],
+        ['copyForPersonPOST', () => copyFor('fixture-other')],
+        ['eraseForPersonPOST', () => eraseFor('fixture-other')],
+    ])('%s is the operators’ alone: a member and a team admin are refused (403)', async (_n, run) => {
+        erasureLog.current = { storage: {}, key: async () => 'k' }
+        for (const someone of [MEMBER, TEAM_ADMIN]) {
+            h.requireUser.mockResolvedValue(someone)
+            expect((await run()).status).toBe(403)
+        }
+        nothingDone()
+    })
+
     it('shows the acceptances kept under the pseudonyms of the erased people who held the address', async () => {
         erasureLog.current = { storage: {}, key: async () => 'k' }
         h.findErasedPseudonyms.mockResolvedValue(['erased:aaaa'])

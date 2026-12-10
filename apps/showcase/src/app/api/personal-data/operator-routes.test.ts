@@ -26,9 +26,17 @@ const h = vi.hoisted(() => ({
     pauseRequest: vi.fn(),
     requestExport: vi.fn(),
     requestErasure: vi.fn(),
+    listOpenPersonalDataRequests: vi.fn(),
+    findErasedPseudonyms: vi.fn(),
+    covers: vi.fn(),
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({
-    auth: { requireUser: h.requireUser, listMembers: h.listMembers, findAccount: h.findAccount },
+    auth: {
+        requireUser: h.requireUser,
+        listMembers: h.listMembers,
+        findAccount: h.findAccount,
+        secondFactorCoversPerson: h.covers,
+    },
     db: {},
     storageInUse: null,
     erasureLog: {},
@@ -39,7 +47,7 @@ vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: async () => 'org-front
 vi.mock('@sssb/kit/db/personal-data', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@sssb/kit/db/personal-data')>()),
     getPersonalDataRequest: h.getPersonalDataRequest,
-    listOpenPersonalDataRequests: async () => [],
+    listOpenPersonalDataRequests: h.listOpenPersonalDataRequests,
     listPersonalDataRequestsOfPerson: async () => [],
 }))
 vi.mock('@sssb/kit/db/agreements', () => ({ listUserAcceptanceRecords: async () => [] }))
@@ -50,7 +58,7 @@ vi.mock('@sssb/kit/server-lib/personal-data', async (importOriginal) => ({
     pauseRequest: h.pauseRequest,
     requestExport: h.requestExport,
     requestErasure: h.requestErasure,
-    findErasedPseudonyms: async () => [],
+    findErasedPseudonyms: h.findErasedPseudonyms,
 }))
 
 const ID = '11111111-1111-4111-8111-111111111111'
@@ -77,17 +85,56 @@ const post = (path: string, body: unknown = {}) =>
         body: JSON.stringify(body),
     })
 
-/** Each route as it is mounted: `team` says whether a team admin may use it too. */
-const ROUTES: [string, () => Promise<Response>, { team: boolean }][] = [
-    ['requests', () => getRequests(get('/api/personal-data/requests')), { team: false }],
+/** What a route's handler does and no other's: the one service call it makes, or the body only it answers. */
+const SERVICES = [
+    'listOpenPersonalDataRequests',
+    'findAccount',
+    'approveRequest',
+    'pauseRequest',
+    'resumeRequest',
+    'requestExport',
+    'requestErasure',
+    'findErasedPseudonyms',
+] as const
+
+/**
+ * Each route as it is mounted: `calls`, the service only its handler reaches (none for the held notice, which answers a
+ * `notice`), and `team`, whether a team admin may use it too.
+ */
+const ROUTES: [string, () => Promise<Response>, { team: boolean; calls?: (typeof SERVICES)[number] }][] = [
+    [
+        'requests',
+        () => getRequests(get('/api/personal-data/requests')),
+        { team: false, calls: 'listOpenPersonalDataRequests' },
+    ],
     ['requests/[id]', () => getHeldNotice(get(`/api/personal-data/requests/${ID}`), params), { team: true }],
-    ['requests/[id]/approve', () => postApprove(post('/api/x/approve'), params), { team: false }],
-    ['requests/[id]/pause', () => postPause(post('/api/x/pause', { reason: 'handover' }), params), { team: true }],
-    ['requests/[id]/resume', () => postResume(post('/api/x/resume'), params), { team: false }],
-    ['find', () => postFind(post('/api/x/find', { email: 'bea@example.test' })), { team: false }],
-    ['people/export', () => postPeopleExport(post('/api/x/export', { userId: 'user-bea' })), { team: false }],
-    ['people/erase', () => postPeopleErase(post('/api/x/erase', { userId: 'user-bea' })), { team: false }],
-    ['acceptances', () => postAcceptances(post('/api/x/acceptances', { email: 'bea@example.test' })), { team: false }],
+    [
+        'requests/[id]/approve',
+        () => postApprove(post('/api/x/approve'), params),
+        { team: false, calls: 'approveRequest' },
+    ],
+    [
+        'requests/[id]/pause',
+        () => postPause(post('/api/x/pause', { reason: 'handover' }), params),
+        { team: true, calls: 'pauseRequest' },
+    ],
+    ['requests/[id]/resume', () => postResume(post('/api/x/resume'), params), { team: false, calls: 'resumeRequest' }],
+    ['find', () => postFind(post('/api/x/find', { email: 'bea@example.test' })), { team: false, calls: 'findAccount' }],
+    [
+        'people/export',
+        () => postPeopleExport(post('/api/x/export', { userId: 'user-bea' })),
+        { team: false, calls: 'requestExport' },
+    ],
+    [
+        'people/erase',
+        () => postPeopleErase(post('/api/x/erase', { userId: 'user-bea' })),
+        { team: false, calls: 'requestErasure' },
+    ],
+    [
+        'acceptances',
+        () => postAcceptances(post('/api/x/acceptances', { email: 'bea@example.test' })),
+        { team: false, calls: 'findErasedPseudonyms' },
+    ],
 ]
 
 beforeEach(() => {
@@ -110,12 +157,20 @@ beforeEach(() => {
     h.pauseRequest.mockResolvedValue({ id: ID, state: 'paused' })
     h.requestExport.mockResolvedValue({ request: { id: ID, state: 'requested' }, created: true })
     h.requestErasure.mockResolvedValue({ request: { id: ID, state: 'held' }, created: true })
+    h.listOpenPersonalDataRequests.mockResolvedValue([])
+    h.findErasedPseudonyms.mockResolvedValue([])
+    h.covers.mockResolvedValue(false)
 })
 
 describe('the operators’ routes, as this app mounts them', () => {
-    test.each(ROUTES)('%s: this app’s operator is let through', async (_name, run) => {
+    test.each(ROUTES)('%s: this app’s operator is let through, to its own handler', async (_name, run, { calls }) => {
         h.requireUser.mockResolvedValue(OPERATOR)
-        expect((await run()).status).toBe(200)
+        const response = await run()
+        expect(response.status).toBe(200)
+        for (const service of SERVICES) {
+            expect(h[service].mock.calls.length > 0, service).toBe(service === calls)
+        }
+        if (calls === undefined) expect(await response.json()).toHaveProperty('notice')
     })
 
     test.each(ROUTES)(
@@ -123,8 +178,20 @@ describe('the operators’ routes, as this app mounts them', () => {
         async (_name, run, { team }) => {
             h.requireUser.mockResolvedValue(TEAM_ADMIN)
             const status = (await run()).status
-            if (team) expect(status).toBe(200)
-            else expect(status).toBe(403)
+            expect(status).toBe(team ? 200 : 403)
         },
     )
+
+    test('an operator whose second factor is stale is asked for a step-up before an approval', async () => {
+        h.covers.mockResolvedValue(true)
+        h.requireUser.mockResolvedValue({
+            ...OPERATOR,
+            secondFactor: { factors: ['authenticator'], backupCodes: true },
+            sessionSecondFactor: { ageMinutes: 30 },
+        })
+        const response = await postApprove(post('/api/x/approve'), params)
+        expect(response.status).toBe(403)
+        expect(await response.json()).toMatchObject({ error: 'second-factor-step-up' })
+        expect(h.approveRequest).not.toHaveBeenCalled()
+    })
 })
