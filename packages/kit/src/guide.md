@@ -162,14 +162,16 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   rule that expires them after 8 days, which removes a copy a database restore left without its row; a bucket you bring
   yourself needs the same rule on that prefix, and none on `personal-data-log/`, the erasure log.
 - Under a fixed org source there are no team admins and no operators: the app's own admins start and approve requests
-  through the app's own route, authorizing on a subject of the app's own.
+  through the app's own route, authorizing on a subject of the app's own. Don't mount SSSB's operators' handlers
+  (below) there: they refuse everyone.
 - Every finished erasure is logged in storage, keyed with `ERASURE_LOG_KEY` and holding nothing in the clear, and the
   scheduled tick replays the log after a database restore: whoever the restore brought back is erased again, under
   the same pseudonym. Keep the key for as long as the log: an erasure logged under a lost or rotated key is never
   replayed. With storage `none` no log is kept, so a restore brings erased people back for good. Erased data also
   stays in database backups until they age out: the app's privacy notice says how long backups are kept.
 - To show a person a disputed agreement acceptance after their erasure, an operator's route (authorized with
-  `manageAll`) passes the address they give to `findErasedPseudonyms` from `@sssb/kit/server-lib/personal-data`, with
+  `manageAll`) passes the address they give to `findErasedPseudonyms` from `@sssb/kit/server-lib/personal-data` (`findAcceptancesPOST`
+  does), with
   `erasureLog` from `@sssb/kit/adapters/index`; the acceptances kept under each pseudonym it returns are theirs.
 - A person's copy of their data is built from the same inventory: each entry's `export` columns of the rows that name
   them, filed under its `section`, plus whatever the `export` hook returns (`sections`, and `files` under `files/`).
@@ -202,11 +204,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   whose body you change is yours, and then you keep its rules yourself. A route of your own that acts on a request
   reads it first where who may act depends on it, and answers a request that does not exist, one the person may not
   act on and one that belongs to someone else alike (404), so no id can be probed. A route's `authorize` is the whole
-  check wherever the service does not look at the actor (`cancelRequest`). The operators' side (a list, finding a
-  person by address, approving, pausing, resuming, a copy or an erasure for someone, `PersonalDataRequestsScreen`) and
-  a team admin's pause from a held notice (`PersonalDataHeldNoticeScreen`, reached from the notice by
-  `NotificationBell`'s `hrefFor`) are an app's to add where it has operators: SSSB's demonstration app has them, the
-  generated app does not. The copy's ready email links to `/<locale>/profile` (`personalDataPagePath`), and carries no
+  check wherever the service does not look at the actor (`cancelRequest`). The operators' side is the kit's too, one
+  re-export each from `@sssb/kit/server-lib/personal-data-operator-handlers`, for an app with operators to mount:
+  `openRequestsGET` (the list), `findPersonPOST`, `approveErasurePOST`, `resumeErasurePOST`, `copyForPersonPOST`,
+  `eraseForPersonPOST`, `findAcceptancesPOST`, and `pauseErasurePOST` and `heldNoticeGET`, which a team admin may use
+  too, from a held notice. Mount them under `src/app/api/personal-data/` (`requests/`, `requests/[id]/`, `find/`,
+  `people/`, `acceptances/`, the id segment named `[id]`) and show `PersonalDataRequestsScreen` and
+  `PersonalDataHeldNoticeScreen` (reached from the notice by `NotificationBell`'s `hrefFor`) from your own pages.
+  SSSB's demonstration app mounts them; the generated app does not. The copy's ready email links to `/<locale>/profile` (`personalDataPagePath`), and carries no
   link where the server has no `PUBLIC_ORIGIN`: set it. The scheduled tick makes the copy and runs the erasure, so a
   deployment with no tick answers requests and never carries them out. SSSB's recipe on personal data, in its
   repository, composes the routes, the hook and an outside tool.

@@ -11991,3 +11991,26 @@ authorize(...)`, then the line was restored.
   the e2e specs, anything scanning route files for literals): nothing at any severity. The claims pass then corrected
   four overstatements (the download's cross-site refusal, which lets a request with no `Sec-Fetch-Site` through; the
   recipe's list of operator moves the kit does not ship yet; the wiring tests' two comments).
+
+## The kit's own personal-data handlers, slice 3: the operators' side (2026-12-10, `kit/personal-data-operator-handlers`)
+
+safeinsights/sssb#472, slice 3 of 3: the nine operators' handlers
+(`@sssb/kit/server-lib/personal-data-operator-handlers`), with the showcase's routes as re-exports. Closes the issue.
+
+- **The bodies are the showcase's routes, moved**, with the method check first and one change of spelling: the pause
+  passes `ownerId` only when the request has a subject (a spread, as the other handlers do), where the route passed
+  `undefined`, which `exactOptionalPropertyTypes` refuses in the kit and which judges the same. Their 404 bodies are
+  unchanged (`unknown org` where the session's org is gone, `not found` otherwise; neither depends on an id).
+- **The authorize calls are unchanged**: `PersonalDataRequest`'s `read`, `approve`, `pause` and `resume`, not a bare
+  `manageAll` (the issue's wording), since they admit a team admin's pause and nobody else.
+- **No runtime check of the org source**: `fixedOrgProblem` lets only `none` into the staff org, and neither `none` nor
+  `restricted` holds these abilities; a kit test runs every exported handler as each, and holds the list to the module's
+  exports. Guide: don't mount them under a fixed org source.
+- **The showcase's operator suite is replaced by a short wiring test** against its real abilities (its operator through
+  every route, its team admin only to the pause and the held notice). The old suite ran unchanged against the re-exports
+  first (391 of 391 with the showcase's other API tests and conformance).
+- **Probes, red then green:** `approve`'s `authorize` deleted fails the kit fixture scan, the showcase's
+  `authz-mutations` and the member, team-admin and fixed-org cases; the method check deleted from `approveErasurePOST`
+  fails its 405 case; the held notice's membership check deleted fails the outside-the-team case.
+- **No installed-package run for this slice:** the generated app mounts none of these (slice 2's run covered the
+  resolution path, and CI's pack and consume runs on this PR).
