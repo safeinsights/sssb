@@ -12104,3 +12104,50 @@ and the static demo records the people it signs in.
   demo's reset, and its erasure, keeping the rows; the demo's copy taking everyone's rows; one saved name for the
   whole demo; an operator's copy taking the seed's name; the summary failing with the directory; the tab saying "here"
   whatever the team.
+## Naming people from the directory (2026-12-10, `feat/people-directory-names`)
+
+The third slice of safeinsights/sssb#474 and the whole of #469: who may read the people directory, through
+`loadPeopleNames` (`@sssb/kit/server-lib/people-names`) and `loadAuditActors`. The plan's rules (names only where the
+reader could already see the person; former members named on their own team's records, the maintainer's choice of
+2026-12-06; an app's own people through the same reader interface) are the maintainer's.
+
+- **One authorized helper, the audit loader on top.** `loadPeopleNames` names people by id in the session's own team
+  for any screen that shows a person; `loadAuditActors` with `ids` builds its `AuditActors` from it, and without `ids`
+  is what 0.20.0 shipped. Rejected: the directory read only inside the audit loader, which would leave every other
+  people screen to read the table itself.
+- **The order of sources.** The current member list first (the person as the team holds them now), then the directory
+  of that team under its binding now, then `appPeople`; each asked only about the ids still unnamed
+  (`chainDirectories`). Rejected: the app's people first, which would let an app's stale table override the provider's
+  current name.
+- **`authorizedByApp` throws under the provider's organizations, and needs `ids`.** Under a fixed org source SSSB's
+  `Membership` rule refuses everyone with `none` and admits everyone with `restricted`, so it cannot be the gate there:
+  the flag says the caller authorized on a subject of its own, as the guide asks of a fixed org source. Under the
+  provider's organizations the rule is the gate, and the flag can never skip it. Rejected: a scan rule over the flag
+  (the plan's first review), since the authorization scan already requires an `authorize(...)` on the handler's path
+  and cannot tell an app subject from another; `auditActorsOf`'s trust model is the same.
+- **Without the flag, a fixed org source reads nothing new.** The directory and `appPeople` are read only for a caller
+  the app authorized; `restricted` passes `Membership` yet is named nobody, so no visitor sees anyone's name.
+- **A fixed org source reads under no binding**, whatever the home org's row holds, since the recording writes none
+  there.
+- **The off switch is read at each call** (`AUTH_PEOPLE_DIRECTORY`), not only when the strategy was built.
+- **`authorizedByApp` stays a flag the kit cannot check.** The privacy reviewer of this slice proposed the app's subject
+  in its place (`{ action, subject }`), authorized by the kit, refusing a framework subject such as `Membership`.
+  Rejected: the authorization scan needs the app's own `authorize(...)` on the handler's path anyway, so a call inside
+  the kit adds no gate the scan sees, and the audit list's page (safeinsights/sssb#473) is built on the planned
+  `{ ids, authorizedByApp }`. What the app must authorize on, and that `Membership` is not it, is said where the flag
+  is documented and in the changeset; the guide says it with the rest of the directory (#474's docs slice). The flag
+  is a `boolean`, and only `true` counts, so a page can pass a computed one.
+- **Ids come from the server's own rows.** The directory answers for any id in the team, so a route that took ids from
+  a request would tell its caller whether a person ever acted there. The option's documentation and the changeset
+  say so; the directory, the member list and `appPeople` are asked only about the ids given.
+- **Only what an entry is.** `chainDirectories` copies an entry's id, name and address, so an app reader that hands back
+  whole rows of its own passes nothing else to a page.
+- **An unbound team reads no directory** under the provider's organizations: a team is placed only through its binding,
+  so a row recorded under none there is not one of its people.
+- **Left for later, filed:** pruning rows nobody will read again (safeinsights/sssb#495) and naming an
+  operator who acted on a team from the staff org (safeinsights/sssb#496).
+- **Probes, each seen red and then green:** the flag accepted under the provider's organizations; a fixed org source
+  reading the directory without the flag; a fixed org source reading under the row's binding; the off switch ignored;
+  no `Membership` authorize; the authorize moved after the reads; pseudonyms and machine ids asked about; the chain
+  asking every reader everything; the chain passing whole entries on; an unbound team reading the directory; the flag
+  or `appPeople` accepted without `ids`; a `false` flag without `ids` refused.
