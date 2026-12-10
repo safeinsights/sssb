@@ -5760,7 +5760,12 @@ describe("the kit's own handlers, re-exported by a route (safeinsights/sssb#472)
     function kitCase(
         kit: Record<string, string>,
         app: Record<string, string> = { 'route.ts': REEXPORT },
-        options: { linked?: boolean; scanAs?: string; root?: (dir: string) => Partial<ScanRoot> } = {},
+        options: {
+            linked?: boolean
+            scanAs?: string
+            root?: (dir: string) => Partial<ScanRoot>
+            scan?: ScanOptions
+        } = {},
     ): { outcome: string; guard: boolean | undefined } {
         const base = path.join(SCRATCH, `case-${++caseNumber}`)
         const dir = path.join(base, 'App')
@@ -5783,9 +5788,10 @@ describe("the kit's own handlers, re-exported by a route (safeinsights/sssb#472)
             )
         }
         const scanned = path.join(base, options.scanAs ?? 'App')
-        const route = scanRoutes([
-            { label: 'case', dir: scanned, exemptDir: scanned, ...options.root?.(scanned) },
-        ]).find((r) => r.rel === 'route.ts')
+        const route = scanRoutes(
+            [{ label: 'case', dir: scanned, exemptDir: scanned, ...options.root?.(scanned) }],
+            options.scan,
+        ).find((r) => r.rel === 'route.ts')
         const handler = route?.handlers.find((h) => h.verb === 'POST')
         if (!handler) throw new Error('no POST in the case')
         return { outcome: outcome(handler), guard: handler.facts?.reachesCrossSiteGuard }
@@ -5849,6 +5855,27 @@ describe("the kit's own handlers, re-exported by a route (safeinsights/sssb#472)
             'src/authz/authorize.js': 'export function authorize() {}\n',
         }
         expect(kitCase(kit).outcome).toBe('open')
+    })
+
+    it("matches by identity only a module inside the kit's src, never another a scan is told to trust", () => {
+        // A scan told that `@acme/authz` is the authorize module: a kit file's relative import of that package's file is
+        // not matched by identity, since the module is not the kit's own.
+        const acme = {
+            'node_modules/@acme/authz/package.json': JSON.stringify({
+                name: '@acme/authz',
+                exports: { '.': './authorize.ts' },
+            }),
+            'node_modules/@acme/authz/authorize.ts': 'export function authorize(..._args: unknown[]): void {}\n',
+        }
+        const kit = {
+            'src/server-lib/handlers.ts': handlers(
+                AUTHORIZED,
+                "import { authorize } from '../../../../@acme/authz/authorize'\n",
+            ),
+        }
+        expect(
+            kitCase(kit, { 'route.ts': REEXPORT, ...acme }, { scan: { authorizeModules: ['@acme/authz'] } }).outcome,
+        ).toBe('open')
     })
 
     it('does not count a second copy of the kit, with an authorize of its own, beside the one the app resolves', () => {
