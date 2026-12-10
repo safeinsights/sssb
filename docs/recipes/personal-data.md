@@ -35,7 +35,7 @@ authorized; none of them decides who may act.
 The showcase adds the operators' (`approve`, `pause`, `resume`, a list, finding a person by address, starting a copy or an
 erasure for someone, and finding an agreement acceptance again by the address a person gives) in the same shape.
 
-Four rules the routes keep, each with a test in the kit's `personal-data-handlers.test.ts` (and for approve and resume, which the kit does not ship yet, the showcase's `operator-routes.test.ts`):
+Four rules the routes keep, each with a test in the kit's `personal-data-handlers.test.ts` (and for approve, pause and resume, which the kit does not ship yet, the showcase's `operator-routes.test.ts`):
 
 - **A copy is the person's alone.** `download` is decided before `manageAll`: an operator may ask for someone's copy and
   never download it. The route reads the request, authorizes `download` with `ownerId` the request's subject, and a

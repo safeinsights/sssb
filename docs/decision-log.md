@@ -11987,3 +11987,7 @@ authorize(...)`, then the line was restored.
   team admin against its real abilities and staff org (medium), and the view offering no copy where the app keeps no
   storage (low). Both restored (the wiring tests, and one kit case); `hasStorage` forced true fails the kit case, and a
   changed `staffOrgSlug` fails two of the starter's.
+- **Review round 2 (Opus)**, on the restored cases and what round 1 did not read (the generated app, the static demo,
+  the e2e specs, anything scanning route files for literals): nothing at any severity. The claims pass then corrected
+  four overstatements (the download's cross-site refusal, which lets a request with no `Sec-Fetch-Site` through; the
+  recipe's list of operator moves the kit does not ship yet; the wiring tests' two comments).

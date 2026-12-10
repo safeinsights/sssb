@@ -9,8 +9,8 @@ import { GET as getDownload } from './export/[id]/download/route'
 import { POST as postCancel } from './requests/[id]/cancel/route'
 
 // The routes re-export SSSB's handlers, whose rules the kit's own tests prove. These cases prove this app mounted each
-// one at its place and verb, and that this app's policy is the one they read. Only the adapters, the data module and the
-// service are faked.
+// one at its place and verb, and that this app's policy is the one they read. Only the adapters, the lookups, the data
+// module and the service are faked.
 const h = vi.hoisted(() => ({
     requireUser: vi.fn(),
     listPersonalDataRequestsOfPerson: vi.fn(),
@@ -122,9 +122,9 @@ describe('the personal-data routes, as this app mounts them', () => {
     })
 })
 
-// This app's own operator and team admin: the staff org is the app's (`staffOrgSlug`, src/app-config/abilities.ts), so
-// these cases go red if an edit to the app's abilities lets an operator or a team admin reach someone's copy, or stops
-// an operator cancelling.
+// This app's own operator and team admin, against its real abilities and staff org (`staffOrgSlug`,
+// src/app-config/abilities.ts). Who may download a copy is the kit's rule, held here as this app mounts it; an
+// operator's cancel rests on this app's staff org.
 const OPERATOR: AuthUser = { ...user, id: 'user-ops', role: 'admin', orgSlug: 'ops' }
 const TEAM_ADMIN: AuthUser = { ...user, id: 'user-lead', role: 'admin' }
 const OTHER_ID = '22222222-2222-4222-8222-222222222222'

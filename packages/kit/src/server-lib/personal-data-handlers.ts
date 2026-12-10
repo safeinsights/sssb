@@ -74,9 +74,9 @@ type RequestParams = { params: Promise<{ id: string }> }
  * Sends the signed-in person to a short-lived link to their copy (mount as `GET` at
  * `src/app/api/personal-data/export/[id]/download/route.ts`). The copy is theirs alone: `download` on a request is
  * decided by the person it is about, through a session, before anything an operator holds, so an operator, another
- * person and a stranger all get what a missing copy gets, the same 404 with the same body. Another site cannot make
- * the person's browser fetch it (`refuseCrossSiteDownload`). The link is signed for five minutes and every download
- * is audited. `?check` is the browser asking whether the download would be let through, so a recent second factor can
+ * person and a stranger all get what a missing copy gets, the same 404 with the same body. A request the browser marks
+ * as sent by another site is refused (`refuseCrossSiteDownload`). The link is signed for five minutes and every
+ * download is audited. `?check` is the browser asking whether the download would be let through, so a recent second factor can
  * be asked for in a dialog before it navigates here: only the subject, authorized above, is ever answered, with a 204.
  */
 export async function downloadOwnCopyGET(request: Request, context: RequestParams): Promise<Response> {
