@@ -21,14 +21,19 @@ the kit, as a route of your own would be, and each refuses a method other than i
 export { openRequestsGET as GET } from '@sssb/kit/server-lib/personal-data-operator-handlers'
 // requests/[id]/route.ts
 export { heldNoticeGET as GET } from '@sssb/kit/server-lib/personal-data-operator-handlers'
-// requests/[id]/approve/route.ts, pause/route.ts, resume/route.ts
+// requests/[id]/approve/route.ts
 export { approveErasurePOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+// requests/[id]/pause/route.ts
 export { pauseErasurePOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+// requests/[id]/resume/route.ts
 export { resumeErasurePOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
-// find/route.ts, people/export/route.ts, people/erase/route.ts, acceptances/route.ts
+// find/route.ts
 export { findPersonPOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+// people/export/route.ts
 export { copyForPersonPOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+// people/erase/route.ts
 export { eraseForPersonPOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+// acceptances/route.ts
 export { findAcceptancesPOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
 ```
 

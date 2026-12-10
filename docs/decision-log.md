@@ -12019,3 +12019,7 @@ safeinsights/sssb#472, slice 3 of 3: the nine operators' handlers
   now names the one service its handler reaches, and mounting the wrong one fails it (probed for export/erase,
   approve/resume and find/acceptances). Low: the kit suite had dropped the member and team-admin refusals for finding,
   acceptances and another person's copy or erasure (restored), and the showcase its step-up case (restored).
+- **Review round 2 (Opus)**, on those fixes and on the adopter's side: nothing blocking. The claims pass corrected the
+  guide's line on the acceptance lookup (`findAcceptancesPOST` authorizes `read` on a `PersonalDataRequest`, not a bare
+  `manageAll`) and gave each route its own comment in the changeset. Filed safeinsights/sssb#493: the operators' client
+  glue is still copied from the demonstration app.

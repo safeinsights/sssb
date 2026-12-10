@@ -170,9 +170,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   replayed. With storage `none` no log is kept, so a restore brings erased people back for good. Erased data also
   stays in database backups until they age out: the app's privacy notice says how long backups are kept.
 - To show a person a disputed agreement acceptance after their erasure, an operator's route (authorized with
-  `manageAll`) passes the address they give to `findErasedPseudonyms` from `@sssb/kit/server-lib/personal-data` (`findAcceptancesPOST`
-  does), with
-  `erasureLog` from `@sssb/kit/adapters/index`; the acceptances kept under each pseudonym it returns are theirs.
+  `manageAll`) passes the address they give to `findErasedPseudonyms` from `@sssb/kit/server-lib/personal-data`, with
+  `erasureLog` from `@sssb/kit/adapters/index`; the acceptances kept under each pseudonym it returns are theirs. SSSB's
+  `findAcceptancesPOST` (below) does this, authorizing `read` on a `PersonalDataRequest`, which only operators hold.
 - A person's copy of their data is built from the same inventory: each entry's `export` columns of the rows that name
   them, filed under its `section`, plus whatever the `export` hook returns (`sections`, and `files` under `files/`).
   List columns, never `*`, and never a secret: a password or its hash, a token or its hash, an API key, a signing
@@ -211,7 +211,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   too, from a held notice. Mount them under `src/app/api/personal-data/` (`requests/`, `requests/[id]/`, `find/`,
   `people/`, `acceptances/`, the id segment named `[id]`) and show `PersonalDataRequestsScreen` and
   `PersonalDataHeldNoticeScreen` (reached from the notice by `NotificationBell`'s `hrefFor`) from your own pages.
-  SSSB's demonstration app mounts them; the generated app does not. The copy's ready email links to `/<locale>/profile` (`personalDataPagePath`), and carries no
+  SSSB's demonstration app mounts them; the generated app does not.
+  The copy's ready email links to `/<locale>/profile` (`personalDataPagePath`), and carries no
   link where the server has no `PUBLIC_ORIGIN`: set it. The scheduled tick makes the copy and runs the erasure, so a
   deployment with no tick answers requests and never carries them out. SSSB's recipe on personal data, in its
   repository, composes the routes, the hook and an outside tool.
