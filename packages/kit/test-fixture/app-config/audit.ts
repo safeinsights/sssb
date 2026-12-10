@@ -1,3 +1,5 @@
+import type { AuditVerbGroups } from '@sssb/kit/core/audit-list'
+
 /**
  * The APP's audit-action vocabulary (the seam side of @sssb/kit/db/audit.ts, ADR-0012).
  *
@@ -8,3 +10,11 @@
  * changes, like any product write.
  */
 export type AppAuditAction = 'docket.created' | 'docket.flagged'
+
+/**
+ * The fixture's group for the audit list's filter (safeinsights/sssb#473), labelled in `auditGroups.dockets`: an app's
+ * group the kit's tests and the `audit-seam` check judge against a real seam.
+ */
+export const auditVerbGroups = {
+    dockets: ['docket.created', 'docket.flagged'],
+} satisfies AuditVerbGroups<AppAuditAction>
