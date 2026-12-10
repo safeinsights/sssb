@@ -2,7 +2,7 @@ import type { Transaction } from 'kysely'
 import { PERSONAL_COPY_AUDIT_ACTIONS } from '../core/audit'
 import type { KeysetPosition } from '../core/keyset'
 import type { DbPort } from '../ports/db'
-import type { AuditListScope } from './audit-list-scope'
+import { requireAuditListScope, type AuditListScope } from './audit-list-scope'
 import { keysetPage, type KeysetPage } from './keyset'
 import type { DB } from './schema'
 
@@ -29,6 +29,9 @@ import type { DB } from './schema'
 
 /** The most values one filter list, or one list of a search, may hold. */
 export const AUDIT_LIST_MAX_IDS = 200
+
+/** How many of the org's newest rows `listAuditActorIds` reads for its candidates. */
+export const AUDIT_ACTOR_SCAN_ROWS = 5000
 
 /** One audit subject a search resolved to: the row's `subject_type` and `subject_id`. */
 export interface AuditSubjectRef {
@@ -84,10 +87,36 @@ function bounded<T>(name: string, list: readonly T[] | undefined): readonly T[] 
     return list
 }
 
-/** An instant, checked so that a malformed one is refused here rather than as a cast error inside the query. */
+/**
+ * An ISO 8601 instant that names its zone: a date, a time to the minute (seconds and up to six fraction digits
+ * optional), and `Z` or an offset. Without the zone Postgres would read the bound in the session's time zone, which no
+ * adapter pins.
+ */
+const INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?(?:Z|[+-](\d{2}):(\d{2}))$/
+
+/** Whether `text` is an instant {@link INSTANT} describes on a real calendar day, in a year `timestamptz` holds. */
+function isInstant(text: string): boolean {
+    const match = INSTANT.exec(text)
+    if (match === null) return false
+    const [year, month, day, hour, minute, second = 0, offsetHour = 0, offsetMinute = 0] = match
+        .slice(1)
+        .map((part) => (part === undefined ? undefined : Number(part)))
+    if (year! < 1 || hour! > 23 || minute! > 59 || second > 59 || offsetHour > 15 || offsetMinute > 59) return false
+    // Round-trip the date, so a day the month does not have (`2021-02-30`) is refused rather than rolled over.
+    const date = new Date(Date.UTC(2000, month! - 1, day!))
+    date.setUTCFullYear(year!)
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month! - 1 && date.getUTCDate() === day
+}
+
+/**
+ * A bound, checked so that a malformed one is refused here, never failing as a cast error inside the query (which the
+ * Data API reports with no SQLSTATE) or read in a zone it does not name.
+ */
 function instant(name: string, value: string | undefined): string | undefined {
-    if (value !== undefined && Number.isNaN(Date.parse(value)))
-        throw new Error(`SSSB: listAuditEvents: ${name} is not an instant (@sssb/kit/db/audit-list)`)
+    if (value !== undefined && !isInstant(value))
+        throw new Error(
+            `SSSB: listAuditEvents: ${name} is not an ISO 8601 instant with a zone (@sssb/kit/db/audit-list)`,
+        )
     return value
 }
 
@@ -108,6 +137,7 @@ export async function listAuditEvents(
     filter: AuditEventFilter,
     page: { after: KeysetPosition | null; limit: number },
 ): Promise<KeysetPage<AuditEventRow>> {
+    requireAuditListScope(scope)
     const verbs = bounded('verbs', filter.verbs)
     const actorIds = bounded('actorIds', filter.actorIds)
     const searchVerbs = bounded('search.verbs', filter.search?.verbs) ?? []
@@ -165,6 +195,9 @@ export async function listAuditEvents(
  * most `limit` of them (clamped to 1..{@link AUDIT_LIST_MAX_IDS}). Never an id with a `:` (an erased person's
  * pseudonym, a `system:` writer, a machine), and never someone whose only rows are their own copy of their data. These
  * are candidates only: the list offers one as a filter only once the reader's people source has named them.
+ *
+ * Read from the org's newest {@link AUDIT_ACTOR_SCAN_ROWS} rows, not its whole trail, so the cost does not grow with the
+ * trail: someone whose last row is older than that is not a candidate.
  */
 export async function listAuditActorIds(
     db: DbPort,
@@ -174,13 +207,24 @@ export async function listAuditActorIds(
     const take = Number.isFinite(limit)
         ? Math.min(Math.max(Math.floor(limit), 1), AUDIT_LIST_MAX_IDS)
         : AUDIT_LIST_MAX_IDS
+    requireAuditListScope(scope)
     const rows = await db.withTenant(scope.tenantId, (trx) =>
         trx
-            .selectFrom('audit_events')
+            // The newest rows only, read down the list's own index, so the cost stays bounded however long the org's
+            // trail grows: a GROUP BY over the whole trail cannot stop early.
+            .selectFrom((eb) =>
+                eb
+                    .selectFrom('audit_events')
+                    .select(['actor_user_id', 'at'])
+                    .where('org_id', '=', scope.orgId)
+                    .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
+                    .where('actor_user_id', 'not like', '%:%')
+                    .orderBy('at', 'desc')
+                    .orderBy('id', 'desc')
+                    .limit(AUDIT_ACTOR_SCAN_ROWS)
+                    .as('recent'),
+            )
             .select('actor_user_id')
-            .where('org_id', '=', scope.orgId)
-            .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
-            .where('actor_user_id', 'not like', '%:%')
             .groupBy('actor_user_id')
             .orderBy((eb) => eb.fn.max('at'), 'desc')
             .orderBy('actor_user_id', 'asc')

@@ -135,12 +135,30 @@ export const auditListProofs: RlsProofSuite = async (context) => {
     expect(
         subjects(await walk(alpha, { verbs: ['job.submitted'], search: { actorIds: ['person-b', 'person-a'] } }, 2)),
     ).toBe('job-1,job-2')
+    // A search's OR stays inside the org and the exclusion: it is one parenthesised conjunct, so a search naming
+    // another org's actor, another tenant's, or the person's own copy (by actor, verb or subject) finds nothing here,
+    // on every page, the cursor's conjunct included (a page of one row puts it after the OR group).
+    for (const search of [
+        { actorIds: ['person-x'] },
+        { actorIds: ['person-d'] },
+        { actorIds: ['person-c'] },
+        { verbs: ['personal-data.export-downloaded'] },
+        { subjects: [{ type: 'Membership', id: 'request-1' }] },
+        { subjects: [{ type: 'Job', id: 'other-0' }] },
+    ]) {
+        expect((await walk(alpha, { search }, 1)).length).toBe(0)
+    }
+    expect(subjects(await walk(alpha, { search: { verbs: ['job.submitted'], actorIds: ['person-x'] } }, 1))).toBe(
+        'job-1,job-2',
+    )
 
     // (d) THE ATTACKS. A cursor minted while walking another org of the same tenant, replayed against this one, and a
     // cursor crafted to name another tenant's row with an instant past everything: each reads this org's rows only.
     const otherFirst = await readPage(alphaOther, {}, null, 1)
     expect(otherFirst.nextCursor !== null).toBe(true)
     const smuggled = await readPage(alpha, {}, otherFirst.nextCursor, 50)
+    // Not vacuous: the batch and the later rows all sort below the smuggled position.
+    expect(smuggled.rows.length >= 9).toBe(true)
     expect(smuggled.rows.every((r) => r.orgId === alphaOrg)).toBe(true)
     const [demoRow] = await db.selectFrom('audit_events').select('id').where('org_id', '=', demoOrg).limit(1).execute()
     const crafted = encodeKeysetCursor({ at: '2999-01-01T00:00:00.000000Z', id: demoRow!.id })
@@ -151,6 +169,9 @@ export const auditListProofs: RlsProofSuite = async (context) => {
     const crossed = auditListScope({ tenantId: alphaTenantId, orgId: demoOrg })
     expect((await readPage(crossed, {}, null, 50)).rows.length).toBe(0)
     expect((await listAuditActorIds(dbPort, crossed)).length).toBe(0)
+    const crossedBack = auditListScope({ tenantId: demoTenantId, orgId: alphaOrg })
+    expect((await readPage(crossedBack, {}, null, 50)).rows.length).toBe(0)
+    expect((await listAuditActorIds(dbPort, crossedBack)).length).toBe(0)
 
     // (e) the actor candidates: the org's people, most recently active first, never a `:` id (the erased person's
     // pseudonym, a system writer), never someone whose only rows are their own copy, never another org's.

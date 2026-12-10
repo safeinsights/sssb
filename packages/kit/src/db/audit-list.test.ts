@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { DbPort } from '../ports/db'
-import { AUDIT_LIST_MAX_IDS, listAuditEvents } from './audit-list'
-import { auditListScope } from './audit-list-scope'
+import { AUDIT_LIST_MAX_IDS, listAuditActorIds, listAuditEvents } from './audit-list'
+import { auditListScope, type AuditListScope } from './audit-list-scope'
 
 // What the list decides before it reaches a database. Its SQL behaviour (the scope, the filters held on every page,
 // the search's OR, the order, the person's own copy left out) is proved on pglite and on real Postgres, through both
@@ -46,10 +48,71 @@ describe('listAuditEvents, before any query', () => {
         await expect(listAuditEvents(untouched, scope, { actorIds: long }, first)).rejects.not.toThrow(/person-/)
     })
 
-    it('refuses a bound that is not an instant, rather than letting the query fail on a cast', async () => {
-        await expect(listAuditEvents(untouched, scope, { from: 'yesterday' }, first)).rejects.toThrow(
-            /from is not an instant/,
-        )
-        await expect(listAuditEvents(untouched, scope, { to: '' }, first)).rejects.toThrow(/to is not an instant/)
+    it('refuses a bound that is not an ISO instant naming its zone, rather than letting the query fail or shift', async () => {
+        // Each of these parses in V8 (`Date.parse`), and Postgres refuses it or reads it in the session's zone.
+        for (const bound of [
+            'yesterday',
+            '',
+            '1',
+            '2021-05-06',
+            '2021-05-06T07:08',
+            '2021-02-30T00:00:00Z',
+            '0000-01-01T00:00:00Z',
+            '+010000-01-01T00:00:00Z',
+            '2021-05-06T24:00:00Z',
+            'May 6, 2021 07:08 UTC',
+        ]) {
+            await expect(listAuditEvents(untouched, scope, { from: bound }, first)).rejects.toThrow(
+                /from is not an ISO 8601 instant with a zone/,
+            )
+        }
+        await expect(listAuditEvents(untouched, scope, { to: '1' }, first)).rejects.toThrow(/to is not an ISO/)
+    })
+
+    it('accepts an instant in UTC or at an offset, to the minute or to the microsecond', async () => {
+        for (const bound of [
+            '2021-05-06T07:08Z',
+            '2021-05-06T07:08:09Z',
+            '2021-05-06T07:08:09.123456Z',
+            '2021-05-06T07:08:09+05:30',
+            '2024-02-29T00:00:00-08:00',
+        ]) {
+            // Past the checks, the query reaches the database: the untouched port is what refuses.
+            await expect(listAuditEvents(untouched, scope, { from: bound }, first)).rejects.toThrow(
+                /the database was reached/,
+            )
+        }
+    })
+})
+
+describe('the scope', () => {
+    it('refuses a scope its authorization did not mint, a cast to the type included', async () => {
+        const forged = { tenantId: scope.tenantId, orgId: scope.orgId } as unknown as AuditListScope
+        await expect(listAuditEvents(untouched, forged, {}, first)).rejects.toThrow(/did not mint/)
+        await expect(listAuditActorIds(untouched, forged)).rejects.toThrow(/did not mint/)
+        // A copy of a minted one is not minted either.
+        await expect(listAuditEvents(untouched, { ...scope }, {}, first)).rejects.toThrow(/did not mint/)
+    })
+
+    it('is a compile error to build from plain fields', () => {
+        // Never run: the compiler is the assertion.
+        const unrun = () =>
+            // @ts-expect-error -- a plain { tenantId, orgId } is no scope
+            listAuditEvents(untouched, { tenantId: 'a', orgId: 'b' }, {}, first)
+        expect(typeof unrun).toBe('function')
+    })
+
+    it('has no published subpath, and no published module re-exports its minter', () => {
+        const kit = path.resolve(__dirname, '../..')
+        const manifest = JSON.parse(readFileSync(path.join(kit, 'package.json'), 'utf8')) as {
+            exports: Record<string, string>
+        }
+        const targets = Object.values(manifest.exports)
+        expect(targets.some((target) => target.includes('audit-list-scope'))).toBe(false)
+        for (const target of targets.filter((t) => t.startsWith('./src/') && /\.tsx?$/.test(t))) {
+            const source = readFileSync(path.join(kit, target), 'utf8')
+            expect(/export\s*(?:\*|\{[^}]*\})\s*from\s*['"][^'"]*audit-list-scope/.test(source), target).toBe(false)
+            expect(/export\s*\{[^}]*\bauditListScope\b/.test(source), target).toBe(false)
+        }
     })
 })
