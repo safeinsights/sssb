@@ -23,6 +23,7 @@ import type {
 } from '../ports/auth'
 import { AmbiguousAccountError, AuthRequiredError, ForbiddenError, SecondFactorRequiredError } from '../ports/errors'
 import { type AuthSettings, fixedOrgProblem } from './auth-tenancy'
+import type { PeopleDirectoryStrategy } from './people-directory'
 
 /** A signed-in person as the identity provider knows them: who they are, and any tenant they claim. */
 export interface ProviderIdentity {
@@ -366,6 +367,11 @@ export function configuredAuth(
      * `AUTH_SECOND_FACTOR_PEOPLE=app`, which refuses to start without it.
      */
     secondFactorRequiredFor?: (person: SecondFactorPerson) => Promise<boolean>,
+    /**
+     * The people directory's strategy (`peopleDirectoryOf`, ./people-directory.ts), whose `seen` records a session this
+     * port resolved; left out (a test), nothing is recorded.
+     */
+    people?: Pick<PeopleDirectoryStrategy, 'seen'>,
 ): AuthPort {
     const { tenancy, orgSource, secondFactor } = settings
     const problem = fixedOrgProblem(orgSource, staffOrgSlug)
@@ -418,20 +424,20 @@ export function configuredAuth(
     }
 
     /**
-     * Whether the provider organization `providerOrgId`, holding `orgSlug`, stands for the one org row holding that
-     * slug (in `tenantSlug`, or in any tenant). A refusal for a person is recorded.
+     * The one org row holding `orgSlug` (in `tenantSlug`, or in any tenant) when the provider organization
+     * `providerOrgId`, holding that slug, stands for it; else null. A refusal for a person is recorded.
      */
     const bound = async (
         orgSlug: string,
         providerOrgId: string | null | undefined,
         tenantSlug: string | undefined,
         userId?: string,
-    ): Promise<boolean> => {
+    ): Promise<OrgBinding | null> => {
         const row = await rowOf(orgSlug, tenantSlug)
-        if (!row) return false
-        if (bindingHolds(row.providerOrgId, providerOrgId)) return true
+        if (!row) return null
+        if (bindingHolds(row.providerOrgId, providerOrgId)) return row
         if (userId && providerOrgId) await record(row, userId, providerOrgId)
-        return false
+        return null
     }
 
     /**
@@ -497,17 +503,20 @@ export function configuredAuth(
         pending: boolean
         /** The person's bound orgs, read at most once per resolution and shared by whoever needs them. */
         orgs: () => Promise<OrgRef[]>
+        /** The org row of the team the session acts in, where the binding check read it; null under a fixed source. */
+        row: OrgBinding | null
     } | null> => {
-        const user = await placed()
-        if (!user) return null
+        const placement = await placed()
+        if (!placement) return null
+        const { user, row } = placement
         let read: Promise<OrgRef[]> | undefined
         const orgs = () => (read ??= boundOrgsOf(user))
         // Passed only by a session that passed a second factor of a person who has one set up: a provider may count a
         // check that is no factor of theirs (Clerk's emailed code for a new device) as the session's second factor.
         if (secondFactor.kind === 'off' || (passedSecondFactor(user) && hasSecondFactor(user))) {
-            return { user, pending: false, orgs }
+            return { user, pending: false, orgs, row }
         }
-        return { user, pending: await requiresSecondFactor(user, orgs), orgs }
+        return { user, pending: await requiresSecondFactor(user, orgs), orgs, row }
     }
 
     /**
@@ -527,12 +536,15 @@ export function configuredAuth(
         })
     }
 
-    /** The signed-in person as the settings place them, before the second-factor requirement. */
-    const placed = async (): Promise<AuthUser | null> => {
+    /**
+     * The signed-in person as the settings place them, before the second-factor requirement, with the org row of the
+     * team they act in where the binding check read it (null under a fixed org source, and for a person in no org).
+     */
+    const placed = async (): Promise<{ user: AuthUser; row: OrgBinding | null } | null> => {
         if (fixed) {
             const identity = await source.current()
             if (!identity || !admitted(identity.tenantClaim)) return null
-            return {
+            const user: AuthUser = {
                 id: identity.id,
                 name: identity.name,
                 email: identity.email,
@@ -547,6 +559,7 @@ export function configuredAuth(
                 orgSlug: fixed.homeOrgSlug,
                 restricted: fixedRestricted,
             }
+            return { user, row: null }
         }
         let user: AuthUser | null
         if (tenancy.kind === 'single') {
@@ -562,8 +575,28 @@ export function configuredAuth(
             user = await base.getCurrentUser()
             if (!user) return null
         }
-        if (user.orgSlug === '') return inNoOrg(user)
-        return (await bound(user.orgSlug, user.providerOrgId, user.tenantSlug, user.id)) ? user : inNoOrg(user)
+        if (user.orgSlug === '') return { user: inNoOrg(user), row: null }
+        const row = await bound(user.orgSlug, user.providerOrgId, user.tenantSlug, user.id)
+        return row ? { user, row } : { user: inNoOrg(user), row: null }
+    }
+
+    /**
+     * Hands the people directory a session the port resolved, of a person acting in a team (./people-directory.ts):
+     * only from `getCurrentUser` and `requireUser`, after the second-factor check, so a session still owing a required
+     * factor, a refused one and a credential (`getMember`) are never recorded. The directory never throws and waits a
+     * bounded time; a failure here still never fails the request.
+     */
+    const see = async (resolved: { user: AuthUser; row: OrgBinding | null }): Promise<void> => {
+        if (!people?.seen || resolved.user.orgSlug === '') return
+        const { user, row } = resolved
+        try {
+            await people.seen({
+                user,
+                org: row ? { tenantId: row.tenantId, orgId: row.id, providerOrgId: row.providerOrgId } : null,
+            })
+        } catch {
+            // The directory reports its own failures; a sighting is never worth a request.
+        }
     }
 
     const port: AuthPort = {
@@ -571,13 +604,16 @@ export function configuredAuth(
             // A person whose session lacks the second factor required of it is nobody to the app: every page, layout and
             // route that reads the session treats them as signed out, so none can forget the requirement.
             const resolved = await resolve()
-            return resolved && !resolved.pending ? resolved.user : null
+            if (!resolved || resolved.pending) return null
+            await see(resolved)
+            return resolved.user
         },
 
         async requireUser(): Promise<AuthUser> {
             const resolved = await resolve()
             if (!resolved) throw new AuthRequiredError()
             if (resolved.pending) throw new SecondFactorRequiredError()
+            await see(resolved)
             return resolved.user
         },
 

@@ -3,6 +3,7 @@ import type { AuthPort } from '../../ports/auth'
 import { authSettings } from '../auth-tenancy'
 import { configuredAuth } from '../configured-auth'
 import { orgRowsOf } from '../org-rows'
+import { peopleDirectoryOf } from '../people-directory'
 import { secondFactorRuleOver } from '../second-factor-rule'
 import { fakeAuth, fakeIdentitySource } from './auth'
 import { fakeDb } from './db'
@@ -31,6 +32,7 @@ export function simulatedAuth(): AuthPort {
             staffOrgSlug,
             orgRowsOf(fakeDb),
             secondFactorRuleOver(fakeDb),
+            peopleDirectoryOf(fakeDb),
         )
     }
     return cached
