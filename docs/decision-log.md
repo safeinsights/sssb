@@ -11955,3 +11955,45 @@ exports never started.
   3, and without the reason); an unmoved tick passes no floor (red when it does); a done export past its time is still
   expired with less left (red when the floor applies to every state); and a run told to start with 6.4 seconds left
   still gives its own replay its 3 seconds and its build its second (red when either is read from the floor).
+- **Correction (2026-12-10, the release review of `int-pd-tick`).** Two things above are incomplete.
+    - _Copies can get less time on a moved tick than before the change._ The copies' cut-off stays at 21 seconds while
+      the work ahead of them moves: erasures may start until 18 plus the shift, their steps until 19 plus it, and the
+      replay until 20 plus it. After deliveries that end at 18 seconds (a shift of 2), the erasures may run until 20, a
+      step until 21 or past it and the replay until 22, where before the change the erasures were closed and the
+      exports had 20 to 21 for copies. So where the erasures or the replay use their moved windows (a slow erasure, many
+      tenants, a long log: safeinsights/sssb#401), a tick that overran by 1 to 4 seconds may start no copy where it used
+      to. "A copy reached after 21 seconds waits for a later tick, as before the change" is true of the cut-off, not of
+      the time before it; and the rejected alternative "not moving the exports' window, which would let the moved
+      erasures and replay take the exports' whole window" is, for copies, what the chosen design allows too. It touches
+      moved ticks only, and the next tick makes the copy; protecting an export to make from the moved windows ahead of
+      it is a design call, filed rather than made in the release.
+    - _The erasure step's 7 seconds is not the only tail that shrinks._ With the most shift a replay entry may start by
+      24 seconds, leaving 6 of the server's 30 where it had 10, and an export's run that makes no copy (a `done`
+      export's expiry, a `blocked` one's cancel, an ended one's cleanup, which lists and deletes objects in storage) by
+      25, leaving 5 where it had 9. None of them is cut short once started. A cut-off counts as one of the server
+      function's errors (its alarm fires at 5 in five minutes, `packages/cdk/src/sssb-app.js:882-885`), fails the tick
+      function, whose alarm fires on one (`packages/cdk/src/scheduled-tick.js:70-73`), leaves the claimed row to wait out its lease with its attempt counted, and loses
+      the rest of that tick's personal-data work; before the change none of this work started on such a tick.
+      `db/drain-budget.ts` now states all three.
+
+## The `int-pd-tick` release review's fixes (2026-12-10, `fix/pd-tick-release-review`)
+
+The whole-branch review of `int-pd-tick` before its release found no HIGH; its blocking finding was the changeset's
+wording. Decisions made here:
+
+- **The window-shift changeset is Kind `operator`, Action `optional`.** Its "To adopt" keeps one step, moving a long
+  scheduled or retried job to the CodeBuild runner (`ports.jobs`, a deployment parameter), and Kind `none` admits only
+  Action `none` (`scripts/release-notes.mjs`). Rejected: Kind `none` with no "To adopt", which would leave the advice
+  only in the guide, where an adopter upgrading reads it last; and Kind `scaffold`, since nothing in the starter
+  changes.
+- **An export left with `export.deadline` is warned of once per tick, by the tick's personal-data work**
+  (`runPersonalDataTick`), with the count. Rejected: a warning in the run, as `export.replay`'s, which would say it
+  once per export; and writing `last_error` on the row, which the floor exists to avoid (the run claims nothing and
+  writes nothing). Reporting the tick's shift and the count in its result is filed with the "overdue" signal.
+- **The widened `reason` union stays in that entry, not a `seam` file of its own.** An app that switches on it
+  exhaustively fails its type check, which the README's `seam` covers, but the release review judged it additive (on a
+  published subpath, not on ADR-0014 part 10's breaking list) and no code reads it but the tick; the entry tells such
+  code to add the case. Rejected: a second, `seam`/`optional` changeset for one sentence.
+- **An empty changeset** (`.changeset/pd-tick-release-review.md`): what this PR changes for an adopter (the warning, the
+  guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
+  yet, and the `changeset-required` gate counts only an added file.

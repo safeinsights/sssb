@@ -100,7 +100,8 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
  * releases the request, due again, with no attempt spent (unless it was released straight before and finished none of
  * step 3's calls since: then it backs off): one started at the end of its window has a second before it, and whatever
  * slow provider it meets, the replay and the exports keep part of their windows (one provider call, or one step, may run
- * past it: none is cut short; after the most shift that leaves it 7 seconds of the server's limit, not 11). An export
+ * past it: none is cut short; after the most shift that leaves it 7 seconds of the server's limit, not 11, as it leaves a
+ * replay entry 6, not 10, and an export's run that makes no copy 5, not 9). An export
  * run that would make a copy may first replay its tenant's erasure log (at most 20 entries, starting none after 3
  * seconds from the run's start; ../server-lib/personal-data.ts), then makes its copy (its reads, the app's export hook
  * and the zip, checked between them and before the put) in at most its `exportBudgetMs` (10 seconds by default),
@@ -109,7 +110,8 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
  * its size bound, the move to `done`, its audit, the notice and the response: one started at 21 seconds has at most 6
  * for its replay and its copy together. One with under a second left at its start, or after its replay, does not start
  * its build; in a tick whose windows moved, one with under 6 seconds left at its start does not
- * (`PERSONAL_DATA_EXPORT_MIN_START_MS`), so no copy is started after 21 seconds in any tick.
+ * (`PERSONAL_DATA_EXPORT_MIN_START_MS`), so no copy is started after about 21 seconds in any tick (in an unmoved tick, a
+ * run started just before its window closes may begin its copy a few milliseconds after it).
  * None of it can a window bound (`runPersonalDataRequest`, ../server-lib/personal-data.ts), as a POST cannot be; a run
  * cut off by the server's limit stays claimed until its backoff, then runs again, every step being idempotent.
  *
@@ -147,32 +149,36 @@ export const DELIVERIES_WINDOW_MS = 16_000
 export const START_LEEWAY_MS = 2_000
 /**
  * How long after the tick's start the personal-data drain's erasure half may start an erasure's run
- * (safeinsights/sssb#101). Until safeinsights/sssb#388 it bounded exports too; they have their own window now,
- * `PERSONAL_DATA_EXPORTS_WINDOW_MS`.
+ * (safeinsights/sssb#101), later by the tick's shift after drains that overran (`PERSONAL_DATA_MAX_SHIFT_MS`). Until
+ * safeinsights/sssb#388 it bounded exports too; they have their own window now, `PERSONAL_DATA_EXPORTS_WINDOW_MS`.
  */
 export const PERSONAL_DATA_WINDOW_MS = 18_000
 /**
  * How long after the tick's start, on the wall clock, an erasure's run may start its next step, or its next
- * identity-provider call within step 3 (safeinsights/sssb#101): 19 seconds, a second before the replay's window closes,
- * so a provider slower than the tick cannot take the replay's and the exports' windows, nor run the tick into the
- * server's 30 seconds (the tick passes it as the runs' `eraseDeadline`, ../server-lib/personal-data.ts). Past it the run
- * releases the request (`last_error` `erase.deadline`, no attempt spent, due at once; a release straight after a
- * release, with none of step 3's calls finished between them, keeps its attempt and backs off), and a later tick goes
- * on where it stopped, every step being idempotent. What it does not bound is the step or call already started when it passes.
+ * identity-provider call within step 3 (safeinsights/sssb#101): 19 seconds, later by the tick's shift after drains that
+ * overran (`PERSONAL_DATA_MAX_SHIFT_MS`), a second before the replay's window closes, so a provider slower than the
+ * tick cannot take the replay's and the exports' windows, nor run the tick into the server's 30 seconds (the tick
+ * passes it as the runs' `eraseDeadline`, ../server-lib/personal-data.ts). Past it the run releases the request
+ * (`last_error` `erase.deadline`, no attempt spent, due at once; a release straight after a release, with none of step
+ * 3's calls finished between them, keeps its attempt and backs off), and a later tick goes on where it stopped, every
+ * step being idempotent. What it does not bound is the step or call already started when it passes.
  */
 export const PERSONAL_DATA_ERASE_DEADLINE_MS = 19_000
 /**
  * How long after the tick's start the replay after a backup restore may replay an erasure-log entry
- * (`runErasureReplay`, ../server-lib/personal-data-replay.ts): it runs after the erasures, in what they leave until 20
- * seconds, so its work (a listing of every tenant's log, which grows with the erasures ever made, and after a restore a
- * read of each tenant's distinct person values) never takes the erasures' window. It starts no erasure: a request it
- * reopens is run by the next tick's erasure half.
+ * (`runErasureReplay`, ../server-lib/personal-data-replay.ts), later by the tick's shift after drains that overran
+ * (`PERSONAL_DATA_MAX_SHIFT_MS`): it runs after the erasures, in what they leave until 20 seconds, so its work (a
+ * listing of every tenant's log, which grows with the erasures ever made, and after a restore a read of each tenant's
+ * distinct person values) never takes the erasures' window. It starts no erasure: a request it reopens is run by the
+ * next tick's erasure half.
  */
 export const ERASURE_REPLAY_WINDOW_MS = 20_000
 /**
- * How long after the tick's start the personal-data drain's export half may start an export's run (safeinsights/sssb#388):
- * last, after the replay, in what it leaves until 21 seconds. What a run started in it may spend making its copy is
- * bounded by `PERSONAL_DATA_EXPORT_DEADLINE_MS`.
+ * How long after the tick's start the personal-data drain's export half may start an export's run
+ * (safeinsights/sssb#388): last, after the replay, in what it leaves until 21 seconds, later by the tick's shift after
+ * drains that overran (`PERSONAL_DATA_MAX_SHIFT_MS`; a run that would make a copy then needs
+ * `PERSONAL_DATA_EXPORT_MIN_START_MS`). What a run started in it may spend making its copy is bounded by
+ * `PERSONAL_DATA_EXPORT_DEADLINE_MS`.
  */
 export const PERSONAL_DATA_EXPORTS_WINDOW_MS = 21_000
 
@@ -180,8 +186,9 @@ export const PERSONAL_DATA_EXPORTS_WINDOW_MS = 21_000
  * How much later the personal-data work's windows and its erasures' deadline may move when the drains before it ran past
  * the deliveries' window (safeinsights/sssb#471): 4 seconds. The tick moves them by as much as those drains overran, up
  * to this, so the work keeps the windows it has after deliveries that stopped on time. With it, an erasure step starts
- * no later than 23 seconds, which leaves 7 of the server's 30 for one that runs past it, the replay and the exports, and
- * an export's run no later than 25, two before `PERSONAL_DATA_EXPORT_DEADLINE_MS` (27), which does not move; a run that
+ * no later than 23 seconds, which leaves 7 of the server's 30 for one that runs past it, the replay and the exports; a
+ * replay entry no later than 24, which leaves 6; and an export's run no later than 25, which leaves 5 (none of them is
+ * cut short once started), two before `PERSONAL_DATA_EXPORT_DEADLINE_MS` (27), which does not move; a run that
  * would make a copy starts no later than 21 (`PERSONAL_DATA_EXPORT_MIN_START_MS`).
  */
 export const PERSONAL_DATA_MAX_SHIFT_MS = 4_000

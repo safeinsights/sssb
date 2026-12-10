@@ -787,7 +787,7 @@ it with the rest of the app and nothing deletes it; the showcase carries the sam
   however long the wake took: no delivery starts after the deliveries' window, counted from the request's start, and
   no sweep, spawn or retry more than 2 seconds after it, 18 seconds with the defaults. The personal-data work, last,
   has windows of its own from the request's start (erasures until 18 seconds, exports until 21), moved up to 4 seconds
-  later when what ran before it overran, and starts no copy of a person's data after 21. The route's JSON says how long the wake took
+  later when what ran before it overran, and starts no copy of a person's data after about 21. The route's JSON says how long the wake took
   (`wakeMs`). It answers **503** with `Retry-After: 5` when the wake failed or did not answer by then
   (`{ ok: false, error: 'database-unavailable', reason }`, nothing ran), and when the tick ran but cannot say it did its
   work (`{ ok: false, error: 'tick-incomplete', starved, sweepFailed, … }`, with the counts): a wake of a second or more

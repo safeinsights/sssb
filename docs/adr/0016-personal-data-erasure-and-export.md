@@ -439,3 +439,26 @@ values is not cut short" (which the backstop addendum repeats) no longer holds.
   writes between a restore and the replayed request's settle pass, and the showcase's analytics by user id (#403, P3);
   the two apps' sign-in pickers disagreeing on a person kept after erasure (#404, P3); the key for a CodeBuild job
   runner (#405, P2, needs a decision); the deployment check's remaining shapes (#406, P3); and #396 above.
+
+## Addendum (2026-12-10): the windows move later after drains that overran (safeinsights/sssb#471)
+
+The addenda above give the personal-data work's windows and the erasure's step deadline as fixed times from the tick's
+start. Since safeinsights/sssb#471 that holds only on a tick whose earlier drains stopped on time. Where this addendum
+differs from them, on a moved tick, it supersedes them: the backstop addendum's "erasure runs may start until 18
+seconds, the replay until 20, export runs (build, cleanup, expiry) until 21", and the review addendum's "an
+`eraseDeadline` 19 seconds from its start".
+
+- **The three windows and the step deadline move later by the overrun, at most 4 seconds**
+  (`PERSONAL_DATA_MAX_SHIFT_MS`, `db/drain-budget.ts`). The overrun is how far the drains before the work ran past the
+  later of the deliveries' window and 2 seconds before the erasures' window (16 seconds with the defaults). So erasure
+  runs may start until 18 to 22 seconds, the replay until 20 to 24, export runs until 21 to 25, and the step deadline
+  falls at 19 to 23. The copy's deadline (`PERSONAL_DATA_EXPORT_DEADLINE_MS`, 27 seconds on the wall clock) does not
+  move.
+- **On a moved tick, a run that would make a copy is claimed only with 6 seconds left before that deadline**
+  (`PERSONAL_DATA_EXPORT_MIN_START_MS`, passed as the run's `exportMinBudgetMs`). With less, nothing is claimed, no
+  attempt is spent, and the run's outcome says `export.deadline`; the export stays due. An unmoved tick passes no such
+  floor and runs as the addenda above describe.
+- **What the moved windows cost.** An erasure step may start with 7 seconds of the server's 30 left (11 on an unmoved
+  tick), a replay entry with 6 (10), and an export's expiry, cancel or cleanup run with 5 (9); none is cut short once
+  started. A copy reached after 21 seconds waits for a later tick, and on a moved tick the erasures and the replay may
+  use the time before 21 that copies had: `docs/decision-log.md`, 2026-12-06, and its correction of 2026-12-10.
