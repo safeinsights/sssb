@@ -12067,3 +12067,28 @@ nobody but whom the app's rule admits) are the maintainer's, 2026-12-06 and 2026
   epoch check (in `seen`, and in a failed write's report); no database deadline; no bound on how far ahead a deadline
   may be; a declined write remembered; a rule's throw taken for a "no"; every failure pausing the process; an errno
   read as a SQLSTATE; whole addresses only dropped from names; format characters kept; an unshaped address kept.
+
+## The people directory in the Simulator and the static demo (2026-12-10, `feat/people-directory-twins`)
+
+The "Twins" slice of safeinsights/sssb#474: the Simulator's People tab shows where the directory has seen each person,
+and the static demo records the people it signs in.
+
+- **The time comes from a second read of the reader's own rows.** `lookup` answers a name and an address, and the tab
+  wants "last seen". The strategy gains `lastSeen`, over the one query both reads share (team, binding, tenant, id), so
+  a sighting is answered only where a name would be, and nothing with the directory off. Rejected: a `lastSeenAt` on
+  `DirectoryEntry`, a published type the name loaders hand to app pages, which would show every trail reader when a
+  former member was last in the app; a mark with no time.
+- **The Simulator asks as a reader would.** One team of the person's own tenant at a time (`peopleSightings`): under a
+  fixed org source the home team alone; under the provider's organizations no unbound team. A former member of a team
+  still shows there, as the team's trail still names them.
+- **The tab's time is the last RECORDED one.** A process records a person once an hour per team, so the tab can be up
+  to an hour behind their last request. Rejected: recording every request in simulated mode, which would run the dev
+  world unlike a deployment.
+- **The demo records whoever is signed in, in the team they act in**, at sign-in and on each switch of team, never a
+  session still owing a second factor, and its copy of a person's data carries the rows. It runs the provider's
+  organizations alone, so it has no fixed-source rule, and it applies the name rule in short (no `@`, no unverified
+  address) rather than the server's character filtering, which its seeded names never need. Rejected: recording only
+  from the sign-in picker, which would miss the Simulator's "become this person", invitations and team switches.
+- **Probes, each seen red and then green**: every tenant's people asked in every team; an unbound team asked; every
+  team asked under a fixed org source; no binding filter; no team filter; the demo recording a pending session; the
+  demo's reset keeping the rows; the demo's copy taking everyone's rows; the tab saying "here" whatever the team.
