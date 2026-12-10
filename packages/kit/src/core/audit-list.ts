@@ -280,13 +280,13 @@ export function isAuditInstant(text: string): boolean {
     return date.getUTCFullYear() === year && date.getUTCMonth() === month! - 1 && date.getUTCDate() === day
 }
 
-/** An instant as fixed-width UTC text to the microsecond, so instants compare as SQL compares them, as text. */
-function instantKey(at: string): string {
+/** An instant in microseconds since the epoch, so instants compare to the microsecond, as SQL compares them. */
+function instantKey(at: string): number {
     const ms = Date.parse(at)
     if (Number.isNaN(ms)) throw new Error('SSSB: filterAuditRowsInMemory: a row or a bound holds no instant')
-    // `Date.parse` keeps milliseconds; the digits below them are taken from the text.
-    const belowMs = (/\.\d{3}(\d{1,3})/.exec(at)?.[1] ?? '').padEnd(3, '0')
-    return `${new Date(ms).toISOString().slice(0, 23)}${belowMs}Z`
+    // `Date.parse` keeps milliseconds (truncating); the digits below them are taken from the text.
+    const belowMs = Number((/\.\d{3}(\d{1,3})/.exec(at)?.[1] ?? '').padEnd(3, '0'))
+    return ms * 1000 + belowMs
 }
 
 /**
@@ -387,7 +387,6 @@ export interface AuditListItem {
     href?: string
 }
 
-/** Whether `value`, or any string inside it, holds an erasure token. */
 /**
  * Whether `value`, or any key or string inside it, holds an erasure token, in any letter case. Past 8 levels an
  * object counts as holding one: a check that gives up must withhold, never pass.
@@ -399,14 +398,24 @@ function holdsErasureToken(value: unknown, depth = 0): boolean {
     return Object.entries(value).some(([key, child]) => holdsErasureToken(key) || holdsErasureToken(child, depth + 1))
 }
 
-/** Whether a path holds an erasure token as written or once percent-decoded; one that will not decode does too. */
+/** How many times a path is percent-decoded looking for a token; one still changing after that is withheld. */
+const DECODE_ROUNDS = 4
+
+/**
+ * Whether a path holds an erasure token, as written or percent-decoded, as often as it nests (an encoded path inside a
+ * query parameter): each round decodes every `%XX` escape to its byte as a character, which never throws, so a lone
+ * `%` or a non-UTF-8 escape is no reason to drop a link. A path still changing after {@link DECODE_ROUNDS} rounds
+ * counts as holding one.
+ */
 function pathHoldsErasureToken(path: string): boolean {
-    if (holdsErasureToken(path)) return true
-    try {
-        return holdsErasureToken(decodeURIComponent(path.replace(/\+/g, ' ')))
-    } catch {
-        return true
+    let text = path.replace(/\+/g, ' ')
+    for (let round = 0; round <= DECODE_ROUNDS; round++) {
+        if (holdsErasureToken(text)) return true
+        const decoded = text.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+        if (decoded === text) return false
+        text = decoded
     }
+    return true
 }
 
 /** A row as a detail hook sees it: never its actor. */

@@ -108,6 +108,17 @@ describe("the subject the list is read on: the audit seam's auditListSubject", (
         await expect(authorizeAuditList({ db }, user({ role: 'none' }))).rejects.toThrow(/one of SSSB's own/)
     })
 
+    it('refuses a class instance, whose fields a copy would not keep', async () => {
+        class Desk {
+            readonly type = 'Docket'
+            get orgId() {
+                return 'depot'
+            }
+        }
+        const { auditListSubjectFor } = await withSeam(() => new Desk())
+        expect(() => auditListSubjectFor(user({}))).toThrow(/class instance/)
+    })
+
     it('refuses an export that is not a function, or a function that returns no subject', async () => {
         expect(() => vi.isMockFunction).not.toThrow()
         const notFunction = await withSeam({ type: 'Docket' })

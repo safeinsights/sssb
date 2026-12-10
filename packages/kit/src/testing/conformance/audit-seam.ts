@@ -48,19 +48,26 @@ export const auditSeam: CheckImpl = {
             const auth = loaded.params?.auth
             const roles = auth?.orgSource === 'provider' ? (['none'] as const) : OUTSIDER_ROLES
             // Where a fixed org source places everyone, as well as an org of nobody's: a subject anchored to the home
-            // org by the app itself, rather than to the session, is judged where it would admit.
-            const homes = typeof auth?.homeOrgSlug === 'string' && auth.homeOrgSlug !== '' ? [auth.homeOrgSlug] : []
+            // org by the app itself, rather than to the session, is judged where it would admit. There, only with the
+            // role the source gives (its `defaultRole`, `none` when left out): a home org that is the staff org gives
+            // a `restricted` person the operators' power, which a source handing out `none` never places anyone with.
+            const homeRole: OutsiderRole = auth?.defaultRole === 'restricted' ? 'restricted' : 'none'
+            const homes =
+                typeof auth?.homeOrgSlug === 'string' && auth.homeOrgSlug !== ''
+                    ? [{ orgSlug: auth.homeOrgSlug, role: homeRole }]
+                    : []
             expect(outsiderAdmissions(auditListSubjectFor, roles, homes)).toEqual([])
         },
     },
 }
 
 interface ParamsModule {
-    params?: { auth?: { orgSource?: unknown; homeOrgSlug?: unknown } }
+    params?: { auth?: { orgSource?: unknown; homeOrgSlug?: unknown; defaultRole?: unknown } }
 }
 
 /** The roles a fixed org source gives every person of the identity provider, granted nothing by the app. */
 const OUTSIDER_ROLES = ['none', 'restricted'] as const
+type OutsiderRole = (typeof OUTSIDER_ROLES)[number]
 
 /** What looks like a message and is not plain text: an ICU argument or escape's brace, or a rich-text tag. */
 const NOT_PLAIN = /[{}]|<\/?[A-Za-z][\w-]*\s*\/?>/
@@ -81,12 +88,11 @@ export function auditGroupLabelProblems(groups: unknown, catalogs: Readonly<Reco
     return problems
 }
 
-/** A person of the identity provider whom the app has granted nothing, as a fixed org source places one. */
 /**
  * A person of the identity provider whom the app has granted nothing, placed in `orgSlug`, as favourable as a stranger
  * can be: a verified address, a second factor set up and passed just now.
  */
-function outsider(role: (typeof OUTSIDER_ROLES)[number], orgSlug: string): AuthUser {
+function outsider(role: OutsiderRole, orgSlug: string): AuthUser {
     return {
         id: `sssb-conformance-${role}`,
         name: 'A Stranger',
@@ -106,17 +112,19 @@ function outsider(role: (typeof OUTSIDER_ROLES)[number], orgSlug: string): AuthU
 const NOBODYS_ORG = 'sssb-conformance-home'
 
 /**
- * Who of `roles` (by default `none` and `restricted`), with no grant of the app's, the list's subject admits, placed in
- * an org of nobody's and in each of `homes` (the app's home org, under a fixed org source), one line each; empty when
- * it admits none. `subjectFor` is `auditListSubjectFor`, which refuses an app subject that names one of SSSB's.
+ * Who, with no grant of the app's, the list's subject admits, one line each; empty when it admits none: each of `roles`
+ * (by default `none` and `restricted`) placed in an org of nobody's, and each of `homes` (the app's home org under a
+ * fixed org source, with the role that source gives). `subjectFor` is `auditListSubjectFor`, which refuses an app
+ * subject that names one of SSSB's.
  */
 export function outsiderAdmissions(
     subjectFor: (user: AuthUser) => AbilitySubject,
-    roles: readonly (typeof OUTSIDER_ROLES)[number][] = OUTSIDER_ROLES,
-    homes: readonly string[] = [],
+    roles: readonly OutsiderRole[] = OUTSIDER_ROLES,
+    homes: readonly { orgSlug: string; role: OutsiderRole }[] = [],
 ): string[] {
     const admitted: string[] = []
-    for (const [role, orgSlug] of roles.flatMap((r) => [NOBODYS_ORG, ...homes].map((o) => [r, o] as const))) {
+    const placed = [...roles.map((role) => ({ role, orgSlug: NOBODYS_ORG })), ...homes]
+    for (const { role, orgSlug } of placed) {
         const user = outsider(role, orgSlug)
         let subject: AbilitySubject
         try {

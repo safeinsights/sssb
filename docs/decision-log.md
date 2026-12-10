@@ -12067,3 +12067,14 @@ and the search are the next slice; the screen the one after.
     - `AuditEvent` read is not limited to a session. The kit's own entry, `authorizeAuditList`, takes a session's
       `AuthUser`, and a personal token's holder who is an admin may read what the admin may. Refusing other credentials
       is the app's to decide, per route.
+- **What round 2 changed** (a Fable reviewer, on round 1's fixes; every finding was in them).
+    - The home-org outsider was judged with every outsider role, so a fixed-source app whose home org is its staff org
+      (which the auth adapter allows) could never pass: a `restricted` person there wields the operators' power. The home
+      org is now judged with the role the source gives (`defaultRole`, `none` when left out).
+    - A hook's `href` is decoded escape by escape (`%XX` to its byte), as often as it nests, up to four rounds; one still
+      changing after that is withheld. Decoding once missed an encoded path inside a query parameter, and
+      `decodeURIComponent` threw on a lone `%`, dropping a legitimate link.
+    - `auditListSubjectFor` refuses a class instance, whose getters a copy would lose.
+    - The in-memory filter compares instants as microseconds since the epoch, so a bound whose offset carries it past
+      year 9999 in UTC still sorts after every row.
+    - The code rounds stop here: round 2 found defects only in round 1's fixes, each small and local.

@@ -40,6 +40,11 @@ export function auditListSubjectFor(user: AuthUser): AbilitySubject {
     const type = typeof subject === 'object' && subject !== null ? (subject as { type?: unknown }).type : undefined
     if (typeof type !== 'string')
         throw new Error("SSSB: the audit seam's auditListSubject returned no subject (an object with a type)")
+    const proto: unknown = Object.getPrototypeOf(subject)
+    if (proto !== Object.prototype && proto !== null)
+        throw new Error(
+            "SSSB: the audit seam's auditListSubject returned a class instance: return a plain object, whose fields are its own",
+        )
     if (BASE_SUBJECTS.has(type) && type !== 'AuditEvent')
         throw new Error(
             `SSSB: the audit seam's auditListSubject names ${type}, one of SSSB's own subjects: name one of the app's, which its appAbilityRules grant to its admins`,

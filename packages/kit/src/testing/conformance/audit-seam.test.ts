@@ -26,8 +26,18 @@ describe('the audit-seam check', () => {
         // refused, and every person a fixed org source places in that home org is admitted.
         const anchored = (): AbilitySubject => ({ type: 'Docket', orgId: 'main' })
         expect(outsiderAdmissions(anchored, ['restricted'])).toEqual([])
-        expect(outsiderAdmissions(anchored, ['restricted'], ['main'])).toEqual([
+        expect(outsiderAdmissions(anchored, ['restricted'], [{ orgSlug: 'main', role: 'restricted' }])).toEqual([
             'a person of role restricted in main may read the audit list (Docket)',
+        ])
+    })
+
+    it('judges the home org with the role the source gives, so a staff-org home is no operator', () => {
+        // `steward` is the fixture's staff org. A fixed source handing out `none` there places nobody with the
+        // operators' power; a restricted person placed there would wield it, and admit every subject.
+        const trail = (user: AuthUser): AbilitySubject => ({ type: 'AuditEvent', orgId: user.orgSlug })
+        expect(outsiderAdmissions(trail, ['none', 'restricted'], [{ orgSlug: 'steward', role: 'none' }])).toEqual([])
+        expect(outsiderAdmissions(trail, [], [{ orgSlug: 'steward', role: 'restricted' }])).toEqual([
+            'a person of role restricted in steward may read the audit list (AuditEvent)',
         ])
     })
 

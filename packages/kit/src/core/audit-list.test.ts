@@ -238,7 +238,12 @@ describe('what a detail hook sees and gives', () => {
         // Percent-encoded, as a hook that encodes its path segments writes it, or in the query; or not decodable.
         expect(auditRowExtra({ href: `/people/${encodeURIComponent(PSEUDONYM)}` })).toEqual({})
         expect(auditRowExtra({ href: `/p?who=${encodeURIComponent(PSEUDONYM)}` })).toEqual({})
-        expect(auditRowExtra({ href: '/p?who=%E0%A4%A' })).toEqual({})
+        // Nested, as an already-encoded path in a query parameter is.
+        const nested = `/t/7?back=${encodeURIComponent(`/people/${encodeURIComponent(PSEUDONYM)}`)}`
+        expect(auditRowExtra({ href: nested })).toEqual({})
+        // A lone % or a non-UTF-8 escape is a link like any other.
+        expect(auditRowExtra({ href: '/search?q=100%' })).toEqual({ href: '/search?q=100%' })
+        expect(auditRowExtra({ href: '/p?name=%E9' })).toEqual({ href: '/p?name=%E9' })
     })
 })
 
@@ -283,6 +288,11 @@ describe('filterAuditRowsInMemory', () => {
         expect(() => filterAuditRowsInMemory(rows, { orgId: 'org-a' }, { from: '2026-12-02' })).toThrow(
             /not an ISO 8601/,
         )
+    })
+
+    it('bounds past year 9999 in UTC as SQL does: after every row', () => {
+        expect(ids({ to: '9999-12-31T23:59:59-05:00' })).toEqual(['r3', 'r2', 'r1'])
+        expect(ids({ from: '9999-12-31T23:59:59-05:00' })).toEqual([])
     })
 
     it('holds the server’s meaning of each filter', () => {
