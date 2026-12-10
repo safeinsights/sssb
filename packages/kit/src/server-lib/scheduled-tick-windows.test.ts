@@ -11,6 +11,14 @@ const seen = vi.hoisted(() => ({
     deadlines: {} as Record<string, number>,
     t: 0,
     wakeMs: 0,
+    /** Where the schedules drain leaves the clock, when a test has it run long (an in-process job run inline). */
+    schedulesEndAt: undefined as number | undefined,
+    /** Where the deliveries drain leaves the clock, when a test has it run long (a slow endpoint's POST). */
+    deliveriesEndAt: undefined as number | undefined,
+    /** The least time an export's run is told to keep for its copy. */
+    exportMinBudgetMs: undefined as number | undefined,
+    /** The erasures' deadline less the exports' copy deadline, both on the wall clock, as the tick hands them over. */
+    eraseLessExportDeadline: undefined as number | undefined,
     db: undefined as unknown,
 }))
 
@@ -34,6 +42,7 @@ vi.mock('../db/schedules', async (importOriginal) => ({
     ...(await importOriginal<typeof import('../db/schedules')>()),
     runDueSchedules: async (_db: unknown, _jobs: unknown, _now: unknown, budget: DrainBudget) => {
         seen.deadlines['schedules'] = budget.deadline
+        if (seen.schedulesEndAt !== undefined) seen.t = seen.schedulesEndAt
         return { spawned: 0, failed: 0, deferred: 0, stoppedBy: null }
     },
 }))
@@ -48,6 +57,7 @@ vi.mock('../db/webhooks', async (importOriginal) => ({
     ...(await importOriginal<typeof import('../db/webhooks')>()),
     runDueDeliveries: async (_db: unknown, _now: unknown, _dispatch: unknown, budget: DrainBudget) => {
         seen.deadlines['deliveries'] = budget.deadline
+        if (seen.deliveriesEndAt !== undefined) seen.t = seen.deliveriesEndAt
         return { delivered: 0, failed: 0, dead: 0, deferred: 0, stoppedBy: null }
     },
 }))
@@ -56,9 +66,11 @@ vi.mock('./personal-data-tick', () => ({
     runPersonalDataTick: async (
         _db: unknown,
         _now: unknown,
-        _deps: unknown,
+        deps: { eraseDeadline?: number; exportDeadline?: number; exportMinBudgetMs?: number },
         budgets: { erasures: DrainBudget; replay: DrainBudget; exports: DrainBudget },
     ) => {
+        seen.eraseLessExportDeadline = deps.eraseDeadline! - deps.exportDeadline!
+        seen.exportMinBudgetMs = deps.exportMinBudgetMs
         seen.deadlines['erasures'] = budgets.erasures.deadline
         seen.deadlines['replay'] = budgets.replay.deadline
         seen.deadlines['exports'] = budgets.exports.deadline
@@ -80,6 +92,7 @@ async function freshTick(): Promise<void> {
     const { fakeDb } = await import('../adapters/fake/db')
     seen.deadlines = {}
     seen.t = 0
+    seen.eraseLessExportDeadline = undefined
     let first = true
     const plugin: KyselyPlugin = {
         transformQuery: (args) => args.node,
@@ -99,15 +112,31 @@ const SERVER_LIMIT_MS = 30_000
 const DELIVERY_TAIL_MS = 14_000 // the POST's 10 seconds, and its claim, record and audit transactions
 const START_TAIL_MS = 12_000 // a spawn's or a retry's transactions, the runner's start call, a failed retry's notification
 /**
- * The personal-data work's windows (safeinsights/sssb#101, #388), counted from the request's start whatever the wake
- * took: what follows their starts is bounded from the start too (an erasure's run starts no step after 19 seconds, an
- * export's copy ends by 27), so it fits in the server's limit after any wake.
+ * The personal-data work's windows (safeinsights/sssb#101, #388), counted from the request's start: what follows their
+ * starts is bounded from the start too (an erasure's run starts no step after 19 seconds, an export's copy ends by 27),
+ * so it fits in the server's limit after any wake. When what ran before them (the wake, the drains) ran past the
+ * deliveries' window, they and the erasures' deadline move later by as much, 4 seconds at most (safeinsights/sssb#471).
  */
 const PERSONAL = { erasures: 18_000, replay: 20_000, exports: 21_000 }
+const ERASE_DEADLINE_MS = 19_000
+const EXPORT_DEADLINE_MS = 27_000
+const MAX_SHIFT_MS = 4_000
+/** What the personal-data work's windows are when what ran before it ended at `endedAt` (deliveries' window at 16). */
+const personalAfter = (endedAt: number) => {
+    const shift = Math.min(MAX_SHIFT_MS, Math.max(0, endedAt - 16_000))
+    return { erasures: 18_000 + shift, replay: 20_000 + shift, exports: 21_000 + shift }
+}
 
-async function tickAfterWake(wakeMs: number, budget?: Record<string, number>): Promise<Record<string, number>> {
+async function tickAfterWake(
+    wakeMs: number,
+    budget?: Record<string, number>,
+    schedulesEndAt?: number,
+    deliveriesEndAt?: number,
+): Promise<Record<string, number>> {
     const { runScheduledTick, ScheduledTickIncompleteError } = await import('./scheduled-tick')
     seen.wakeMs = wakeMs
+    seen.schedulesEndAt = schedulesEndAt
+    seen.deliveriesEndAt = deliveriesEndAt
     await freshTick()
     await runScheduledTick({ clock: () => seen.t, ...(budget && { budget }) }).catch((error: unknown) => {
         // A wake past every window starts nothing, and says so; the deadlines it handed out are still the ones to check.
@@ -155,12 +184,13 @@ describe("the tick's windows after its wake (#361)", () => {
             // Never shorter than on a database that answers at once.
             expect(deadlines[drain]!, drain).toBeGreaterThanOrEqual({ schedules: 6_000, retries: 10_000 }[drain])
         }
-        // The personal-data work keeps its windows from the request's start, in its order.
+        // The personal-data work keeps its windows from the request's start, in its order, moved later by as much as the
+        // wake ran past the deliveries' window, 4 seconds at most.
         expect({
             erasures: deadlines['erasures'],
             replay: deadlines['replay'],
             exports: deadlines['exports'],
-        }).toEqual(PERSONAL)
+        }).toEqual(personalAfter(wakeMs))
         // The sweep runs only while its window is open, and is handed it.
         if (deadlines['sweep'] !== undefined) {
             expect(deadlines['sweep'] + START_TAIL_MS).toBeLessThanOrEqual(SERVER_LIMIT_MS)
@@ -195,5 +225,65 @@ describe("the tick's windows after its wake (#361)", () => {
             deliveries: Number.POSITIVE_INFINITY,
             ...PERSONAL,
         })
+    })
+})
+
+describe("the personal-data work's windows after drains that ran long (#471)", () => {
+    test.each([0, 10_000, 16_000, 17_000, 19_500, 20_000, 21_000, 25_000, 29_000])(
+        'after a schedules drain that ran to %i ms, they move later by as much past 16 seconds, 4 seconds at most, and still fit',
+        async (endedAt) => {
+            const deadlines = await tickAfterWake(0, undefined, endedAt)
+            const windows = {
+                erasures: deadlines['erasures'],
+                replay: deadlines['replay'],
+                exports: deadlines['exports'],
+            }
+            expect(windows).toEqual(personalAfter(endedAt))
+            const shift = windows.erasures! - PERSONAL.erasures
+            // The erasures' deadline moves with them; the export's copy deadline, the server's limit less the copy's
+            // tail, never does.
+            expect(seen.eraseLessExportDeadline).toBe(ERASE_DEADLINE_MS + shift - EXPORT_DEADLINE_MS)
+            // So an erasure step starts by 23 seconds, and an export's run by 25, two before its copy must end (a run that
+            // would make a copy is held to 21 by its floor, below).
+            expect(ERASE_DEADLINE_MS + shift).toBeLessThanOrEqual(23_000)
+            expect(windows.exports! + 2_000).toBeLessThanOrEqual(EXPORT_DEADLINE_MS)
+            // The other drains' windows do not move.
+            expect(deadlines['deliveries']).toBe(16_000)
+            expect(deadlines['retries']).toBe(10_000)
+        },
+    )
+
+    test('a slow delivery moves them as an overrunning job does', async () => {
+        // A POST started at 15.9 seconds that answers at 20.
+        expect(await tickAfterWake(0, undefined, undefined, 20_000)).toMatchObject(personalAfter(20_000))
+        expect(await tickAfterWake(0, undefined, undefined, 12_000)).toMatchObject(PERSONAL)
+    })
+
+    test('a deliveries window that closes early does not move them for nothing: they count from 16 seconds', async () => {
+        // A delivery ending at 12 seconds, past an 8-second deliveries window, before 16.
+        expect(await tickAfterWake(0, { deliveriesWindowMs: 8_000 }, undefined, 12_000)).toMatchObject(PERSONAL)
+        expect(await tickAfterWake(0, { deliveriesWindowMs: 8_000 }, undefined, 17_000)).toMatchObject(
+            personalAfter(17_000),
+        )
+    })
+
+    test('an export run is told to claim a copy only with 6 seconds left where the windows moved, and nothing new where they did not', async () => {
+        for (const endedAt of [16_001, 19_500, 25_000]) {
+            await tickAfterWake(0, undefined, endedAt)
+            expect(seen.exportMinBudgetMs, String(endedAt)).toBe(6_000)
+        }
+        for (const endedAt of [0, 16_000]) {
+            await tickAfterWake(0, undefined, endedAt)
+            expect(seen.exportMinBudgetMs, String(endedAt)).toBeUndefined()
+        }
+    })
+
+    test('a job that ends by 20 seconds leaves the work the windows it has after deliveries that stopped on time', async () => {
+        for (const endedAt of [16_000, 18_000, 20_000]) {
+            const deadlines = await tickAfterWake(0, undefined, endedAt)
+            expect(deadlines['erasures']! - endedAt, String(endedAt)).toBe(2_000)
+            expect(deadlines['replay']! - endedAt, String(endedAt)).toBe(4_000)
+            expect(deadlines['exports']! - endedAt, String(endedAt)).toBe(5_000)
+        }
     })
 })

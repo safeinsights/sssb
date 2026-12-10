@@ -74,6 +74,15 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   in-process runner's invocation ended, or a CodeBuild build ended without posting its webhook) is failed by the
   runner's sweep on the scheduled tick, and retried like any failure. If the static demo starts the kind,
   pass the same map as `useDemoWorld`'s `jobRetry`.
+- Under the in-process jobs runner (`ports.jobs` `'in-process'`), a job that a schedule spawns or a retry starts runs
+  inside the scheduled tick, in the server's function, before the tick's later work. A long one starves that work: it
+  leaves the tick's job retries and webhook deliveries no time once it runs past their windows, and one that ends after
+  about 20 seconds leaves the tick's personal-data work less than its windows (after about 21 seconds it starts no copy of a
+  person's data, after 22 no erasure), so they wait for a later tick, for as long as that recurs: where every tick that would
+  run them also runs such a job, they are never carried out. Only a copy the tick reached with too little time left
+  to make it leaves a warning in the server's log (`export.deadline`); one it never reached leaves none. One that reaches the function's 30 seconds is cut
+  off, and a later tick's sweep fails it as lost once it has been running five minutes. Keep such a kind to a few seconds, or run the app's jobs on the CodeBuild runner
+  (`'codebuild'`, cutover row `job-runner`).
 - A route that submits a job for a person passes `requestedBy: user.id` to `submitJob` (`@sssb/kit/db/jobs`): when the
   team has no admin to tell (a fixed org source, `params.auth`, has none), the job's end reaches the person who started
   it, and a job submitted without one reaches no one. Under a fixed org source SSSB's `Job` rule admits no one (its
@@ -410,17 +419,19 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   The auth port enforces it on the server, from the session itself: a covered session that has not passed one is nobody
   to the app. `auth.getCurrentUser()` answers null and `auth.requireUser()` throws `SecondFactorRequiredError`, which
   `src/app/api/respond.ts` answers 401 `{ error: 'second-factor-required' }` (checked before `AuthRequiredError`, which
-  it extends), with which a client can send the person to the security page rather than to sign in. Nothing in SSSB's
-  clients reads that body yet: a session that becomes pending while a page is open sees its
-  calls fail until the next navigation, which the sign-in page routes to the security page.
+  it extends), with which a client can send the person to the security page rather than to sign in. In real mode a
+  browser's `fetch` from such a session has been seen to answer 401 `unauthorized` instead, while a navigation gets
+  `second-factor-required`: read either 401 as a refusal. Nothing in SSSB's clients reads that body yet: a session that
+  becomes pending while a page is open sees its calls fail until the next navigation, which the sign-in page routes to
+  the security page.
 - What such a session still reaches: sign-in, accept-invite, sign-out, the security page, the identity provider's own
   browser API and, in simulated mode, the Simulator's enrolment routes. The security page stays out of `(protected)`, reads `auth.pendingSecondFactor()` (which
   answers who the person is and what they have set up, nothing to authorize with), and sits under no layout that
   redirects: the conformance suite's `second-factor-page` check holds it there. The sign-in page sends a person whose
   `auth.refusal()` says `second-factor-required` to it, with `returnTo`. Once they have an authenticator app there, a
   code from it (the step-up's check, `SecondFactorClient.verify()`) lets them continue in the same session where the
-  identity provider then counts it (in real mode, unverified: cutover row `auth-second-factor`), with signing in again
-  as the fallback.
+  identity provider then counts it (Clerk does, with no new sign-in: cutover row `auth-second-factor`), with signing in
+  again as the fallback.
 - Before an action that outlives the session or reaches what a stolen session should not (minting a personal token,
   approving a command-line sign-in, granting someone a role, sending an invitation, creating a webhook endpoint), ask
   for a recent second factor on the route's own path, after `authorize(...)`, where the deployment requires one of the
