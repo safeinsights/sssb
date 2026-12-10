@@ -1,0 +1,106 @@
+import { expect, type Page, test } from '@playwright/test'
+import { pickOrg } from './support/org-switcher'
+import { signInAs } from './support/people'
+import { coldRoute } from './support/budgets'
+
+/** The page size the list asks for when the route is told none (`AUDIT_LIST_PAGE_SIZE`). */
+const AUDIT_LIST_PAGE_SIZE = 50
+
+/**
+ * The team's activity (@sssb/kit/server-lib/audit-list, safeinsights/sssb#473, #465), end to end through the real
+ * stack: a write through the product API, then the page, its filters and search, `GET /api/audit` and RLS on pglite.
+ *
+ * The world is shared and other specs write to the same team, so every assertion is about a ticket this spec made, by
+ * its own reference, or about properties.
+ */
+
+/** Opens a ticket in the current team and hands it to Sam, through the product's own routes. */
+async function assignedTicket(page: Page, subject: string): Promise<string> {
+    const created = await page.request.post('/api/tickets', { data: { subject, body: '' } })
+    expect(created.status()).toBe(201)
+    const { ticket } = (await created.json()) as { ticket: { id: string; ref: string } }
+    const assigned = await page.request.patch(`/api/tickets/${ticket.id}`, { data: { assigneeUserId: 'person-staff' } })
+    expect(assigned.ok()).toBe(true)
+    return ticket.ref
+}
+
+/** Each row on screen as its text, newest first. */
+const rows = (page: Page) => page.getByTestId('audit-list-row')
+
+test('an admin sees an assignment with the ticket and the assignee, and filters and searches for it', async ({
+    page,
+}) => {
+    await signInAs(page, 'person-admin')
+    await pickOrg(page, 'frontline')
+    const subject = `Activity audit ${Date.now()}`
+    const ref = await assignedTicket(page, subject)
+
+    await page.goto('/en/org')
+    await page.getByTestId('org-activity-link').click()
+    await page.waitForURL('**/org/activity')
+    const assignment = rows(page).filter({ hasText: ref }).filter({ hasText: 'assigned a ticket' })
+    await expect(assignment).toHaveCount(1, { timeout: coldRoute(30_000) })
+    // The line names who did it and the ticket's reference with whom it was handed to then.
+    await expect(assignment).toContainText('Dana Okoye')
+    await expect(assignment.getByTestId('audit-list-link')).toContainText(`${ref} · Sam Rivera`)
+
+    // The group filter narrows to the desk's tickets.
+    await page.getByTestId('audit-list-group').selectOption('tickets')
+    await page.getByTestId('audit-list-apply').click()
+    await page.waitForURL('**group=tickets')
+    await expect(assignment).toHaveCount(1, { timeout: coldRoute(30_000) })
+    for (const action of await rows(page).evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action'))))
+        expect(action?.startsWith('ticket.')).toBe(true)
+
+    // The search finds it by the ticket's own subject, which no audit row holds.
+    await page.getByTestId('audit-list-search').fill(subject)
+    await page.getByTestId('audit-list-apply').click()
+    await page.waitForURL('**q=**')
+    await expect(rows(page).filter({ hasText: ref })).toHaveCount(2, { timeout: coldRoute(30_000) })
+    await expect(rows(page)).toHaveCount(2)
+
+    // The filters live in the URL: a reload keeps them.
+    await page.reload()
+    await expect(page.getByTestId('audit-list-search')).toHaveValue(subject)
+    await expect(rows(page)).toHaveCount(2, { timeout: coldRoute(30_000) })
+})
+
+test('"show more" appends the next page without repeating a row, and search finds rows by a person', async ({
+    page,
+}) => {
+    test.slow()
+    await signInAs(page, 'person-admin')
+    // The platform team, whose queue no other spec walks to its end: more tickets than one page of the activity holds.
+    await pickOrg(page, 'platform')
+    const marker = `Paged activity ${Date.now()}`
+    for (let index = 0; index < 51; index++) {
+        const created = await page.request.post('/api/tickets', { data: { subject: `${marker} ${index}`, body: '' } })
+        expect(created.status()).toBe(201)
+    }
+    // Search resolves the person's name to their id: every row is theirs.
+    await page.goto('/en/org/activity?q=Dana%20Okoye')
+    await expect(rows(page).first()).toContainText('Dana Okoye', { timeout: coldRoute(30_000) })
+
+    await page.goto('/en/org/activity')
+    await expect(rows(page)).toHaveCount(AUDIT_LIST_PAGE_SIZE, { timeout: coldRoute(30_000) })
+    const refs = () => page.getByTestId('audit-list-link').allInnerTexts()
+    const before = await refs()
+    await page.getByTestId('audit-list-load-more').click()
+    await expect(rows(page)).not.toHaveCount(AUDIT_LIST_PAGE_SIZE, { timeout: coldRoute(30_000) })
+    const after = await refs()
+    expect(after.length).toBeGreaterThan(before.length)
+    expect(after.slice(0, before.length)).toEqual(before)
+    // Each ticket was opened once, so a repeated page would repeat a ticket's line.
+    expect(new Set(after).size).toBe(after.length)
+})
+
+test('the endpoint refuses a cursor and a query it cannot read, and a member', async ({ page }) => {
+    await signInAs(page, 'person-admin')
+    await pickOrg(page, 'frontline')
+    expect((await page.request.get('/api/audit?cursor=not-a-cursor')).status()).toBe(400)
+    expect((await page.request.get('/api/audit?actor=erased%3Aabc')).status()).toBe(400)
+    await signInAs(page, 'person-member')
+    expect((await page.request.get('/api/audit')).status()).toBe(403)
+    await page.goto('/en/org/activity')
+    await page.waitForURL('**/org')
+})
