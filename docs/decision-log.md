@@ -12388,8 +12388,8 @@ what the server does; and keeping 1035000, which any later change would exceed.
 The last slice of safeinsights/sssb#473.
 
 - **The guide gains new bullets rather than edits** to the audit-row and fixed-org-source bullets, which the people
-  directory's slices own on the same branch: the list's route, page and screen (UI), its hooks (UI), who may read it
-  (Authorization), and `keysetPage`'s `orderBy` (Data). The doc steward's suggestion to reword the audit-row bullet's
+  directory's slices own on the same branch: the list's route, page and screen (UI), what any other surface that reads
+  `audit_events` owes (UI), its hooks (UI), who may read it (Authorization), and `keysetPage`'s `orderBy` (Data). The doc steward's suggestion to reword the audit-row bullet's
   opening was left for that reason.
 - **The adopter reference's route is abridged from the showcase's**, and its older advice (read `audit_events` yourself)
   stays for a page that shows rows some other way.

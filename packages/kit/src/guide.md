@@ -398,8 +398,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `canReadAuditList(user)` refuses elsewhere, then authorizes the same. Under a fixed org source `AuditEvent` admits no
   one: export `auditListSubject` from `src/app-config/audit.ts`, returning a subject of your own that your rules grant
   to your admins (the rule above), never one of SSSB's. The conformance suite's `audit-seam` check fails one that
-  admits a stranger of role `none` (or `restricted`, unless the org source is `provider`) in an org of nobody's or in
-  your home org. Your `AppSubjectType` names no subject of SSSB's, or the kit does not compile. Under a fixed org source
+  admits a stranger: of role `none`, or `restricted` unless the org source is `provider`, in an org of nobody's, and of
+  the source's `defaultRole` in your home org. Your `AppSubjectType` names no subject of SSSB's, or the kit does not compile. Under a fixed org source
   the list names people only from your `appPeople` reader (passed to `loadAuditPage`) or a `peopleDirectoryRecords`
   rule: with neither, every actor is "Someone" and the actor filter is hidden. The list passes `authorizedByApp`
   itself.
