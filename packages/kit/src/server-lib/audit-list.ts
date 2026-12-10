@@ -318,9 +318,9 @@ function plainIds(ids: readonly string[]): string[] {
 /**
  * One page of a team's audit trail, for the session's own org, after authorizing the read (`authorizeAuditList`).
  *
- * - **Filters.** A group is the verbs the list offers under it; an actor must be one the list offers (an id the org's
- *   rows name, which the reader's people source names), so no pseudonym, machine or unnamed id is a filter; a day
- *   range is turned into instants in `request.timeZone` here, never in SQL.
+ * - **Filters.** A group is the verbs the list offers under it; an actor must be a person the reader's people source
+ *   names who acted in the org (`auditActorActsIn`), on every page, so no pseudonym, machine or unnamed id is a
+ *   filter; a day range is turned into instants in `request.timeZone` here, never in SQL.
  * - **Search** resolves the term to lists of values first, then filters the log by them: the verbs whose label (in
  *   the reader's language) or name holds it, the offered people whose shown label holds it, SSSB's writers whose label
  *   holds it, and the subjects the app's `subjectSearch` finds. It never reads a row's `detail` or a hook's line, and

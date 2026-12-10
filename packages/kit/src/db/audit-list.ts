@@ -146,8 +146,9 @@ export async function listAuditEvents(
  * pseudonym, a `system:` writer, a machine), and never someone whose only rows are their own copy of their data. These
  * are candidates only: the list offers one as a filter only once the reader's people source has named them.
  *
- * It reads the org's whole trail (a GROUP BY cannot stop early), so its cost grows with the trail: call it once when a
- * walk starts, for the filter's options, and never per page.
+ * It reads the org's whole trail (a GROUP BY cannot stop early), so its cost grows with the trail: `loadAuditPage`
+ * calls it on a walk's first page, for the filter's options, and on each page of a search, never on a later page of an
+ * unsearched walk.
  */
 export async function listAuditActorIds(
     db: DbPort,

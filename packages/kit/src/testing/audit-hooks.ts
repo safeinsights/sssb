@@ -44,10 +44,11 @@ export interface AuditHooksScopedOptions {
 }
 
 /**
- * Proves an app's audit-list hooks keep to the reader (safeinsights/sssb#473). Each detail hook is run on one batch
- * mixing the reader's own rows and rows naming subjects the reader may not see, as a page mixes them: it must give a
- * line or a link for an own row, and nothing for a foreign one. The subject search must find an own subject and no
- * foreign one for every term. A hook reads the app's own tables in the reader's tenant, so only the hook can keep to
+ * Proves an app's audit-list hooks keep to the reader (safeinsights/sssb#473). Each detail hook is run on a batch mixing
+ * the reader's own rows and rows naming subjects the reader may not see, on the foreign rows alone and on the own rows
+ * alone, as a page may hand them: it must give a line or a link for an own row, the same whatever else is in the batch,
+ * and nothing for a foreign one. The subject search must find an own subject and no foreign one for every term. Both
+ * are run once more for the same reader with a `can` that admits nothing, where neither may answer. A hook reads the app's own tables in the reader's tenant, so only the hook can keep to
  * the reader's team and to what the reader may open, through `context.scope.orgId` and `context.can`; this is the test
  * that it does. Call it from the app's tests with the hooks its route uses.
  */

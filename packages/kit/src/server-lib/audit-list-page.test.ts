@@ -270,7 +270,7 @@ describe('loadAuditPage', () => {
 })
 
 describe('the filters', () => {
-    it('filters by an offered actor, and refuses any other id', async () => {
+    it('filters by a named person who acted here, and refuses any other id alike', async () => {
         const { AuditListQueryError } = await import('./audit-list')
         const bo = await page(ADA, { actor: 'fixture-hand' })
         expect(bo.items.every((item) => item.actor.kind === 'person' && item.actor.label === 'Bo Deckhand')).toBe(true)

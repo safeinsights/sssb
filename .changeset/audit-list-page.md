@@ -19,8 +19,9 @@ the zone the reader's screen shows times in, and a translator in the reader's lo
 
 How it reads the page:
 
-- **Actor filter.** It accepts only people the list offers: the team's actors that the reader's people source names
-  (`loadAuditActors` by id, so the team's members, its people directory, then your `appPeople`).
+- **Actor filter.** It accepts only a person who acted in the team and whom the reader's people source names
+  (`loadAuditActors` by id, so the team's members, its people directory, then your `appPeople`), and refuses any
+  other id alike.
 - **Day range.** Read as days in that zone.
 - **Search.** Resolved to verbs (by their label in the reader's language), offered people (by the name shown),
   SSSB's writers, and the subjects your `subjectSearch` finds. It never reads a row's `detail`.

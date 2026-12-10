@@ -15,7 +15,7 @@ import { withPortErrors } from '../respond'
 
 /**
  * GET /api/audit?group=&actor=&from=&to=&q=&tz=&cursor=&limit= — one page of the team's audit trail
- * (safeinsights/sssb#473), for the org page's activity list.
+ * (safeinsights/sssb#473), for the team's activity page (`/org/activity`).
  *
  * Every parameter is untrusted. The filters are parsed for shape here (`parseAuditListQuery`) and judged by
  * `loadAuditPage` against what the reader is offered (a group, an actor); `tz` is the zone the reader's screen shows
