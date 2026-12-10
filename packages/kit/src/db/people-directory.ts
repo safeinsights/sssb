@@ -109,16 +109,34 @@ export async function readDirectory(
     scope: DirectoryScope,
     ids: readonly string[],
 ): Promise<Map<string, DirectoryEntry>> {
+    const rows = await rowsFor(db, scope, ids)
+    return new Map(rows.map((row) => [row.user_id, { id: row.user_id, name: row.name, email: row.email }]))
+}
+
+/**
+ * When each of `ids` was last recorded in the scope's team: the same rows {@link readDirectory} names from, so a
+ * sighting is answered only where a name would be. Kept apart from `DirectoryEntry`, which reaches app pages.
+ */
+export async function readSightings(
+    db: DbPort,
+    scope: DirectoryScope,
+    ids: readonly string[],
+): Promise<Map<string, Date>> {
+    const rows = await rowsFor(db, scope, ids)
+    return new Map(rows.map((row) => [row.user_id, new Date(row.last_seen_at)]))
+}
+
+/** The rows both reads answer from: the one filter on team, binding and id. */
+async function rowsFor(db: DbPort, scope: DirectoryScope, ids: readonly string[]) {
     if (ids.length > PEOPLE_DIRECTORY_MAX_IDS) {
         throw new Error(`a people directory lookup takes at most ${PEOPLE_DIRECTORY_MAX_IDS} ids (got ${ids.length})`)
     }
     const wanted = [...new Set(ids.filter((id) => id !== '' && !id.includes(':')))]
-    const found = new Map<string, DirectoryEntry>()
-    if (wanted.length === 0) return found
-    const rows = await db.withTenant(scope.tenantId, (trx) =>
+    if (wanted.length === 0) return []
+    return db.withTenant(scope.tenantId, (trx) =>
         trx
             .selectFrom('people_directory')
-            .select(['user_id', 'name', 'email'])
+            .select(['user_id', 'name', 'email', 'last_seen_at'])
             .where('tenant_id', '=', scope.tenantId)
             .where('org_id', '=', scope.orgId)
             .where('user_id', 'in', wanted)
@@ -129,6 +147,4 @@ export async function readDirectory(
             )
             .execute(),
     )
-    for (const row of rows) found.set(row.user_id, { id: row.user_id, name: row.name, email: row.email })
-    return found
 }

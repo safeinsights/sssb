@@ -1,0 +1,78 @@
+import { loadAppMessages } from '@sssb/app-config/messages'
+import { NextIntlClientProvider } from 'next-intl'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import enFramework from '../i18n/messages/en.json'
+import { mergeMessages } from '../i18n/messages'
+import type { DemoWorldOptions } from './contracts'
+import { useDemoWorld } from './world'
+
+/** The static demo marks a person seen in the team they act in, once it has signed them in. */
+
+type World = ReturnType<typeof useDemoWorld>
+
+const unmounts: Array<() => void> = []
+afterEach(() => {
+    for (const unmount of unmounts.splice(0)) act(unmount)
+    vi.useRealTimers()
+})
+
+async function renderWorld(options: DemoWorldOptions = {}): Promise<{ current: World }> {
+    const messages = mergeMessages(enFramework, await loadAppMessages('en'))
+    const result = {} as { current: World }
+    function Probe() {
+        result.current = useDemoWorld(options)
+        return null
+    }
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const root = createRoot(document.createElement('div'))
+    await act(async () => {
+        root.render(
+            <NextIntlClientProvider locale="en" messages={messages}>
+                <Probe />
+            </NextIntlClientProvider>,
+        )
+    })
+    unmounts.push(() => root.unmount())
+    return result
+}
+
+const seen = (world: { current: World }, id: string) =>
+    world.current.people.find((p) => p.key === `person:${id}`)?.lastSeen
+
+describe('the demo twin of the people directory', () => {
+    it('sees a person in the team they sign in to, then in each team they switch to', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-12-10T12:00:00.000Z'))
+        const world = await renderWorld()
+        expect(seen(world, 'fixture-lead')).toEqual([])
+
+        act(() => void world.current.signIn('fixture-lead'))
+        expect(seen(world, 'fixture-lead')).toEqual([{ orgSlug: 'depot', at: '2026-12-10T12:00:00.000Z' }])
+        expect(seen(world, 'fixture-hand')).toEqual([])
+
+        vi.setSystemTime(new Date('2026-12-10T13:00:00.000Z'))
+        act(() => world.current.setActiveOrgSlug('annex'))
+        expect(seen(world, 'fixture-lead')).toEqual([
+            { orgSlug: 'annex', at: '2026-12-10T13:00:00.000Z' },
+            { orgSlug: 'depot', at: '2026-12-10T12:00:00.000Z' },
+        ])
+    })
+
+    it('keeps what it has seen after a sign-out, and forgets it on a world reset', async () => {
+        const world = await renderWorld()
+        act(() => void world.current.signIn('fixture-crew'))
+        act(() => world.current.signOut())
+        expect(seen(world, 'fixture-crew')).toHaveLength(1)
+        act(() => world.current.resetWorld())
+        expect(seen(world, 'fixture-crew')).toEqual([])
+    })
+
+    it('does not see a session that still owes a second factor', async () => {
+        const world = await renderWorld({ secondFactor: 'all' })
+        act(() => void world.current.signIn('fixture-crew'))
+        expect(world.current.pendingSecondFactor).toBe(true)
+        expect(seen(world, 'fixture-crew')).toEqual([])
+    })
+})

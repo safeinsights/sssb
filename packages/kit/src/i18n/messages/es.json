@@ -207,6 +207,8 @@
         "peopleInvitedBadge": "invitado",
         "peopleOrgRole": "{org} · {role}",
         "peopleAuthenticatorCode": "Código {code}",
+        "peopleLastSeenHere": "Visto aquí por última vez: {when}",
+        "peopleLastSeenIn": "Visto por última vez en {org}: {when}",
         "peopleHint": "Haz clic en una persona para iniciar sesión como ella; elegir a una persona invitada solo cambia qué mundo ves.",
         "snapshotsTab": "Instantáneas",
         "snapshotsResetHeading": "Reiniciar el mundo",

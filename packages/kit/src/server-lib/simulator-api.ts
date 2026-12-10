@@ -1,4 +1,5 @@
 import { findOrg } from '@sssb/app-config/seed'
+import { authSettings } from '../adapters/auth-tenancy'
 import { publicOrigin } from '../adapters/edge-headers'
 import { auth, db, isSimulated, jobs } from '../adapters/index'
 import { bumpWorldAgreement, listWorldAgreements } from '../adapters/fake/agreements'
@@ -26,6 +27,7 @@ import {
 } from '../adapters/fake/simulator-admin'
 import { listCaughtWebhooks, readFailingEndpoints, setEndpointFailing } from '../adapters/fake/webhooks'
 import { signInAsWorldControl } from '../adapters/fake/world-sign-in'
+import { peopleDirectoryOf } from '../adapters/people-directory'
 import type { ScrubResult } from '../components/simulator/errors-app'
 import type { AnalyticsEvent, AuditEntry } from '../components/simulator/events-app'
 import type { HookDeliveryRow, HookEndpointRow } from '../components/simulator/hooks-app'
@@ -60,6 +62,7 @@ import {
 import { refuseCrossSite } from './cross-site'
 import { applyDemoPreset } from './demo-presets'
 import { SECOND_FACTOR_ROUTES } from './simulated-second-factor'
+import { peopleSightings } from './simulator-sightings'
 import { dispatchWebhook } from './webhook-dispatch'
 
 /**
@@ -278,7 +281,10 @@ async function summary(): Promise<Response> {
 
     // Seeded people and those who accepted an invite are accounts; a pending invite is a People row too, with no
     // account yet, read live from the invite store.
-    const accounts: Person[] = listAllPeople().map((person) => {
+    const everyone = listAllPeople()
+    // After `getCurrentUser` above, which records the signed-in person: they show as seen on this very answer.
+    const seen = await peopleSightings(db, peopleDirectoryOf(db), authSettings().orgSource, everyone)
+    const accounts: Person[] = everyone.map((person) => {
         const key: PersonKey = `person:${person.id}`
         return {
             key,
@@ -291,6 +297,7 @@ async function summary(): Promise<Response> {
             hasAccount: true,
             unreadMail: unreadFor(key, person.email),
             authenticator: secondFactorStateFor(person.id).factors.includes('authenticator'),
+            lastSeen: seen.get(person.id) ?? [],
         }
     })
     const invited: Person[] = readInvites().map((invite) => {

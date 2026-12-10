@@ -1,6 +1,7 @@
 import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { organizations, type SeedPerson } from '@sssb/app-config/seed'
 import { strToU8, zipSync, type Zippable } from 'fflate'
+import type { DemoSighting } from './directory-twin'
 import type { AuditEntry } from '../components/simulator/events-app'
 import type { InboundEmailRow } from '../components/simulator/inbound-app'
 import { defineAbilitiesFor } from '../core/abilities'
@@ -831,8 +832,7 @@ export function buildHeldNotice(
 /**
  * The sections of a copy, in order: the names the framework's own copy uses (`FRAMEWORK_EXPORT_SECTIONS`, a database
  * module the demo cannot import), labelled from the catalog's `personalData.sections`. The demo holds nothing for
- * `schedules` and `webhookEndpoints` (no row names a person), so those two sections are empty, and nothing yet for
- * `peopleDirectory`, which the demo's world does not record.
+ * `schedules` and `webhookEndpoints` (no row names a person), so those two sections are empty.
  */
 const SECTIONS = [
     'notifications',
@@ -869,6 +869,7 @@ export interface PersonalDataSources {
     audit: readonly AuditEntry[]
     jobs: readonly DemoJob[]
     inbound: readonly InboundEmailRow[]
+    directory: readonly DemoSighting[]
 }
 
 function rowsOf(sources: PersonalDataSources): Record<(typeof SECTIONS)[number], Row[]> {
@@ -927,7 +928,16 @@ function rowsOf(sources: PersonalDataSources): Record<(typeof SECTIONS)[number],
                 status: m.status,
                 created_at: m.createdAt,
             })),
-        peopleDirectory: [],
+        peopleDirectory: sources.directory
+            .filter((d) => d.personId === person.id)
+            .sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt))
+            .map((d) => ({
+                org_id: d.orgSlug,
+                name: d.name,
+                email: d.email,
+                first_seen_at: d.firstSeenAt,
+                last_seen_at: d.lastSeenAt,
+            })),
     }
 }
 
