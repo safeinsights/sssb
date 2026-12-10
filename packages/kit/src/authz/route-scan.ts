@@ -630,6 +630,20 @@ function walkFiles(
 }
 
 /** A path's real path, or undefined when it cannot be resolved (the walk reports such a directory itself). */
+/**
+ * A file's real path in the file system's own spelling (`realpathSync.native`: the case it has on disk, on a
+ * case-insensitive volume or a Windows drive letter too), or undefined where it does not exist. TypeScript's resolver
+ * answers a symbolic link's target this way, and JavaScript's `realpathSync` keeps the case it was handed, so two
+ * paths to one file compare equal only when both come from here (`RootScanner.sameModule`).
+ */
+function canonicalPath(file: string): string | undefined {
+    try {
+        return realpathSync.native(file)
+    } catch {
+        return undefined
+    }
+}
+
 function realpathOrUndefined(file: string): string | undefined {
     try {
         return realpathSync(file)
@@ -1269,14 +1283,18 @@ class RootScanner {
         const app = realpathOrUndefined(this.appDir) ?? this.appDir
         this.kitDir = kit !== undefined && (app === kit || app.startsWith(kit + path.sep)) ? undefined : kit
         this.appReal = app
-        this.kitSrc = kit === undefined ? undefined : path.join(kit, 'src')
+        // On the file system's own spelling (`canonicalPath`), as `sameModule` compares every path it is handed.
+        this.kitSrc = kit === undefined ? undefined : path.join(canonicalPath(kit) ?? kit, 'src')
     }
 
     /**
      * Whether `specifier`, imported by `from`, is the module `spelled` (`@sssb/kit/authz/authorize`): written so, or
      * the kit's own relative import of it (see the header, "THE KIT'S OWN HANDLERS"). Fails closed: a module Node
-     * cannot resolve from the app, a target outside the kit's `src`, an importer outside it, and a specifier that does
-     * not resolve to the same real file all answer false.
+     * cannot resolve from the app, a target outside the kit's `src`, an importer outside it, a specifier that does not
+     * resolve to the same real file, and one that could load more than one file (`moduleCandidates`: a bundler may pick
+     * an `authorize.js` beside the `authorize.ts` TypeScript reads) all answer false. Every path is compared on the
+     * file system's own spelling (`canonicalPath`), so an app directory written in another case, or a drive letter in
+     * another case, does not turn a linked kit's handler red.
      */
     sameModule(from: Source, specifier: string, spelled: string): boolean {
         if (specifier === spelled) return true
@@ -1284,10 +1302,11 @@ class RootScanner {
         const inKit = (file: string) => file.startsWith(this.kitSrc + path.sep)
         const target = this.kitFileOf(spelled)
         if (target === undefined || !inKit(target)) return false
-        const importer = realpathOrUndefined(from.fileName)
+        const importer = canonicalPath(from.fileName)
         if (importer === undefined || !inKit(importer)) return false
         const resolved = ts.resolveModuleName(specifier, from.fileName, this.resolution, ts.sys).resolvedModule
-        return resolved !== undefined && realpathOrUndefined(resolved.resolvedFileName) === target
+        if (resolved === undefined || moduleCandidates(resolved.resolvedFileName).length !== 1) return false
+        return canonicalPath(resolved.resolvedFileName) === target
     }
 
     /** The real path of the file Node resolves `spelled` to from the app's directory, or undefined (cached). */
@@ -1295,7 +1314,7 @@ class RootScanner {
         if (!this.kitFiles.has(spelled)) {
             let file: string | undefined
             try {
-                file = realpathOrUndefined(createRequire(path.join(this.appDir, 'package.json')).resolve(spelled))
+                file = canonicalPath(createRequire(path.join(this.appDir, 'package.json')).resolve(spelled))
             } catch {
                 file = undefined
             }

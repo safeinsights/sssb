@@ -1,5 +1,5 @@
 import { makeTestTmpDir } from '../testing/tmp-dir'
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
@@ -5752,32 +5752,40 @@ describe("the kit's own handlers, re-exported by a route (safeinsights/sssb#472)
         '        const user = await auth.requireUser()\n        authorize(user, "update", { type: "User" })'
     const REEXPORT = "export { kitPOST as POST } from '@sssb/kit/server-lib/handlers'\n"
 
-    /** The POST of the case's `route.ts`, over a kit installed at `node_modules/@sssb/kit` (or linked there). */
+    /**
+     * The POST of the case's `route.ts`, over a kit installed at `node_modules/@sssb/kit`, or linked there from a store
+     * as pnpm does (`linked`). The case is written under `App/` and scanned as `scanAs` spells it (`app/` reaches the
+     * same directory on a case-insensitive file system), with the root's other options from `root`.
+     */
     function kitCase(
         kit: Record<string, string>,
         app: Record<string, string> = { 'route.ts': REEXPORT },
-        linked = false,
+        options: { linked?: boolean; scanAs?: string; root?: (dir: string) => Partial<ScanRoot> } = {},
     ): { outcome: string; guard: boolean | undefined } {
-        const dir = path.join(SCRATCH, `case-${++caseNumber}`)
-        const kitDir = linked
+        const base = path.join(SCRATCH, `case-${++caseNumber}`)
+        const dir = path.join(base, 'App')
+        const kitDir = options.linked
             ? path.join(dir, 'store/@sssb+kit/node_modules/@sssb/kit')
             : path.join(dir, 'node_modules/@sssb/kit')
-        const write = (base: string, files: Record<string, string>) => {
+        const write = (at: string, files: Record<string, string>) => {
             for (const [rel, src] of Object.entries(files)) {
-                mkdirSync(path.dirname(path.join(base, rel)), { recursive: true })
-                writeFileSync(path.join(base, rel), src)
+                mkdirSync(path.dirname(path.join(at, rel)), { recursive: true })
+                writeFileSync(path.join(at, rel), src)
             }
         }
         write(kitDir, { ...KIT_BASE, ...kit })
         write(dir, app)
-        if (linked) {
+        if (options.linked) {
             mkdirSync(path.join(dir, 'node_modules/@sssb'), { recursive: true })
             symlinkSync(
                 path.relative(path.join(dir, 'node_modules/@sssb'), kitDir),
                 path.join(dir, 'node_modules/@sssb/kit'),
             )
         }
-        const route = scanRoutes([{ label: 'case', dir, exemptDir: dir }]).find((r) => r.rel === 'route.ts')
+        const scanned = path.join(base, options.scanAs ?? 'App')
+        const route = scanRoutes([
+            { label: 'case', dir: scanned, exemptDir: scanned, ...options.root?.(scanned) },
+        ]).find((r) => r.rel === 'route.ts')
         const handler = route?.handlers.find((h) => h.verb === 'POST')
         if (!handler) throw new Error('no POST in the case')
         return { outcome: outcome(handler), guard: handler.facts?.reachesCrossSiteGuard }
@@ -5796,9 +5804,65 @@ describe("the kit's own handlers, re-exported by a route (safeinsights/sssb#472)
     })
 
     it('holds for a kit linked in as pnpm installs it (a symbolic link into its store)', () => {
-        expect(kitCase({ 'src/server-lib/handlers.ts': handlers(AUTHORIZED) }, undefined, true).outcome).toBe(
-            'authorized',
+        const kit = { 'src/server-lib/handlers.ts': handlers(AUTHORIZED) }
+        expect(kitCase(kit, undefined, { linked: true }).outcome).toBe('authorized')
+    })
+
+    // TypeScript answers a linked package's files in the case they have on disk, Node's resolver in the case the app's
+    // directory was written in: compared as they come, a correct handler would read `open`.
+    const caseInsensitive = existsSync(SCRATCH.toUpperCase()) && existsSync(SCRATCH.toLowerCase())
+    it.skipIf(!caseInsensitive)('holds for a linked kit when the app directory is written in another case', () => {
+        const kit = { 'src/server-lib/handlers.ts': handlers(AUTHORIZED) }
+        expect(kitCase(kit, undefined, { linked: true, scanAs: 'app' }).outcome).toBe('authorized')
+    })
+
+    it("counts the namespace form of the kit's relative import too", () => {
+        const body =
+            '        const user = await auth.requireUser()\n        az.authorize(user, "update", { type: "User" })'
+        const kit = { 'src/server-lib/handlers.ts': handlers(body, "import * as az from '../authz/authorize'\n") }
+        expect(kitCase(kit).outcome).toBe('authorized')
+    })
+
+    it('does not count a non-relative specifier from a kit file, even one a tsconfig path sends to the real file', () => {
+        const root = (dir: string) => {
+            writeFileSync(
+                path.join(dir, 'tsconfig.json'),
+                JSON.stringify({
+                    compilerOptions: {
+                        module: 'esnext',
+                        moduleResolution: 'bundler',
+                        baseUrl: '.',
+                        paths: { '#authorize': ['node_modules/@sssb/kit/src/authz/authorize.ts'] },
+                    },
+                }),
+            )
+            return { tsconfig: path.join(dir, 'tsconfig.json') }
+        }
+        const kit = { 'src/server-lib/handlers.ts': handlers(AUTHORIZED, "import { authorize } from '#authorize'\n") }
+        expect(kitCase(kit, undefined, { root }).outcome).toBe('open')
+    })
+
+    it('does not count an import that could load another file beside the one TypeScript reads', () => {
+        // A bundler that prefers `.js` would load the sibling: the scan cannot know which runs.
+        const kit = {
+            'src/server-lib/handlers.ts': handlers(AUTHORIZED),
+            'src/authz/authorize.js': 'export function authorize() {}\n',
+        }
+        expect(kitCase(kit).outcome).toBe('open')
+    })
+
+    it('does not count a second copy of the kit, with an authorize of its own, beside the one the app resolves', () => {
+        const forged = Object.fromEntries(
+            Object.entries({ ...KIT_BASE, 'src/server-lib/handlers.ts': handlers(AUTHORIZED) }).map(([rel, src]) => [
+                `vendor/node_modules/@sssb/kit/${rel}`,
+                src,
+            ]),
         )
+        const route = {
+            'route.ts': "export { kitPOST as POST } from './vendor/node_modules/@sssb/kit/src/server-lib/handlers'\n",
+            ...forged,
+        }
+        expect(kitCase({}, route).outcome).toBe('open')
     })
 
     it('does not count a kit barrel that re-exports authorize: the import resolves to the barrel', () => {
