@@ -11,6 +11,7 @@ describe('the auth settings', () => {
             tenantMetadataKey: 'tenantSlug',
             accountErasure: 'keep',
             secondFactor: { kind: 'off' },
+            peopleDirectory: 'sign-in',
         })
         expect(authRequiredEnv({})).toEqual({})
     })
@@ -25,6 +26,16 @@ describe('the auth settings', () => {
         expect(authRequiredEnv({ AUTH_ACCOUNT_ERASURE: 'delete' })).toEqual({})
     })
 
+    it('record people at sign-in unless AUTH_PEOPLE_DIRECTORY says off', () => {
+        expect(authSettings({}).peopleDirectory).toBe('sign-in')
+        expect(authSettings({ AUTH_PEOPLE_DIRECTORY: 'off' }).peopleDirectory).toBe('off')
+        expect(() => authSettings({ AUTH_PEOPLE_DIRECTORY: 'snapshot' })).toThrow(
+            /AUTH_PEOPLE_DIRECTORY must be one of sign-in, off/,
+        )
+        // It needs nothing else, so the boot check asks for nothing more.
+        expect(authRequiredEnv({ AUTH_PEOPLE_DIRECTORY: 'off' })).toEqual({})
+    })
+
     it('read the tenant metadata key from AUTH_TENANT_METADATA_KEY', () => {
         expect(authSettings({ AUTH_TENANT_METADATA_KEY: 'siteSlug' }).tenantMetadataKey).toBe('siteSlug')
     })
@@ -37,6 +48,7 @@ describe('the auth settings', () => {
             tenantMetadataKey: 'tenantSlug',
             accountErasure: 'keep',
             secondFactor: { kind: 'off' },
+            peopleDirectory: 'sign-in',
         })
         expect(authRequiredEnv(env)).toEqual({ AUTH_TENANT_SLUG: 'auth-tenancy' })
     })
@@ -54,6 +66,7 @@ describe('the auth settings', () => {
             tenantMetadataKey: 'tenantSlug',
             accountErasure: 'keep',
             secondFactor: { kind: 'off' },
+            peopleDirectory: 'sign-in',
         })
         expect(authSettings({ ...env, AUTH_DEFAULT_ROLE: 'restricted' }).orgSource).toEqual({
             kind: 'fixed',

@@ -1,5 +1,6 @@
 import { sql } from 'kysely'
 import type { RlsProofContext, RlsProofSuite } from './rls-proofs'
+import { recordSighting } from './people-directory'
 import { runWithTenant } from './with-tenant'
 
 /**
@@ -165,6 +166,10 @@ export const peopleDirectoryProofs: RlsProofSuite = async (context) => {
     const cascaded = await db.selectFrom('people_directory').select('id').where('org_id', '=', goneOrg!.id).execute()
     expect(cascaded.length).toBe(0)
 
+    // the recording's own statement (./people-directory.ts), through the port as app_user: its casts, its erasure guard,
+    // and its deadline hold on this driver (the timeout it sets for its own transaction is not observable from here)
+    await proveRecordSighting(context, alphaOrg!.id, stamp)
+
     // the CHECKs, whoever writes
     await proveChecks(context, alphaOrg!.id, stamp)
 }
@@ -197,6 +202,48 @@ async function proveChecks({ db, expect, alphaTenantId }: RlsProofContext, orgId
     const twice = `dir-twice-${stamp}`
     expect(await insert({ user_id: twice })).toBe('')
     expect(/people_directory_person_unique/.test(await insert({ user_id: twice }))).toBe(true)
+}
+
+async function proveRecordSighting(
+    { db, dbPort, expect, alphaTenantId }: RlsProofContext,
+    orgId: string,
+    stamp: string,
+) {
+    const userId = `dir-recorded-${stamp}`
+    const sighting = (name: string) => ({
+        tenantId: alphaTenantId,
+        orgId,
+        userId,
+        providerOrgId: `org_bound_${stamp}`,
+        name,
+        email: `${userId}@example.test`,
+    })
+    const later = () => new Date(Date.now() + 60_000)
+    expect(await recordSighting(dbPort, sighting('First'), later())).toBe(true)
+    expect(await recordSighting(dbPort, sighting('Second'), later())).toBe(true)
+    // past its deadline: nothing
+    expect(await recordSighting(dbPort, sighting('Stale'), new Date(Date.now() - 1_000))).toBe(false)
+    // while an erasure of the person runs: nothing
+    const [erasure] = await db
+        .insertInto('personal_data_requests')
+        .values({
+            tenant_id: alphaTenantId,
+            kind: 'erase',
+            state: 'running',
+            subject_user_id: userId,
+            subject_emails: [`${userId}@example.test`],
+            requested_by: userId,
+        })
+        .returning('id')
+        .execute()
+    expect(await recordSighting(dbPort, sighting('During'), later())).toBe(false)
+    await db.updateTable('personal_data_requests').set({ state: 'cancelled' }).where('id', '=', erasure!.id).execute()
+    const recorded = await db
+        .selectFrom('people_directory')
+        .select(['name', 'provider_org_id'])
+        .where('user_id', '=', userId)
+        .execute()
+    expect(JSON.stringify(recorded)).toBe(JSON.stringify([{ name: 'Second', provider_org_id: `org_bound_${stamp}` }]))
 }
 
 async function thrown(work: () => Promise<unknown>): Promise<string> {
