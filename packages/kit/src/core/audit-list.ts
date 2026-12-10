@@ -81,11 +81,17 @@ export interface AuditGroup {
 }
 
 const GROUP_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
+/** The most verbs a group may list: what the list's query takes in one filter (`AUDIT_LIST_MAX_IDS`). */
+const GROUP_MAX_VERBS = 200
 const FRAMEWORK_GROUP_IDS: ReadonlySet<string> = new Set(Object.keys(FRAMEWORK_AUDIT_GROUPS))
 const PERSONAL_COPY: ReadonlySet<string> = new Set(PERSONAL_COPY_AUDIT_ACTIONS)
 
-/** What is wrong with an app's `auditVerbGroups`, one line per problem; empty when it is well formed or absent. */
-export function auditVerbGroupProblems(groups: unknown): string[] {
+/**
+ * What is wrong with an app's `auditVerbGroups`, one line per problem; empty when it is well formed or absent. With
+ * `sizes: false` a group's size is not judged: the `audit-seam` check judges it, while loading the list's groups leaves
+ * an oversized group to fail only the filter that names it.
+ */
+export function auditVerbGroupProblems(groups: unknown, { sizes = true }: { sizes?: boolean } = {}): string[] {
     if (groups === undefined) return []
     if (typeof groups !== 'object' || groups === null || Array.isArray(groups))
         return ['auditVerbGroups is not an object of group ids to lists of verbs']
@@ -99,6 +105,8 @@ export function auditVerbGroupProblems(groups: unknown): string[] {
             problems.push(`group "${id}" lists no verbs`)
             continue
         }
+        if (sizes && verbs.length > GROUP_MAX_VERBS)
+            problems.push(`group "${id}" lists ${verbs.length} verbs, over the ${GROUP_MAX_VERBS} a filter may hold`)
         for (const verb of verbs as unknown[]) {
             if (typeof verb !== 'string' || !isAuditVerb(verb))
                 problems.push(`group "${id}" lists ${JSON.stringify(verb)}, which is not an audit verb`)
@@ -122,7 +130,7 @@ export function seamAuditVerbGroups(): unknown {
  * `audit-seam` check fails the app first.
  */
 export function auditGroupsOf(appGroups: unknown): AuditGroup[] {
-    const problems = auditVerbGroupProblems(appGroups)
+    const problems = auditVerbGroupProblems(appGroups, { sizes: false })
     if (problems.length > 0)
         throw new Error(`SSSB: the audit seam's auditVerbGroups is malformed: ${problems.join('; ')}`)
     const app = Object.entries((appGroups ?? {}) as AuditVerbGroups).map(([id, verbs]): AuditGroup => ({

@@ -43,7 +43,9 @@ export interface PeopleNames {
  * Names for the people with these ids in the session's own team (safeinsights/sssb#474, #469), for anything that shows
  * a person: an audit row's actor, a member of a list the app keeps. The ids are ones the server read from that team's
  * own records (the actors of the audit rows it shows), never ids a request sends: asked about any id, the directory
- * would tell whoever asks whether that person ever acted in the team. By id only, at most
+ * would tell whoever asks whether that person ever acted in the team. The one caller that asks about a request's id,
+ * the audit list's actor filter (`loadAuditPage`), also asks the team's records whether that id acted there, always,
+ * and refuses alike unless both answer yes, so the answer says nothing the trail itself would not. By id only, at most
  * {@link PEOPLE_DIRECTORY_MAX_IDS}; there is no lookup by address or name, and nothing lists the team's people. An id
  * holding a `:` (an erased person's pseudonym, a machine, a `system:` writer) is never asked about.
  *

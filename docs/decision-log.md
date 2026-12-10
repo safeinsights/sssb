@@ -12238,6 +12238,79 @@ reader could already see the person; former members named on their own team's re
   asking every reader everything; the chain passing whole entries on; an unbound team reading the directory; the flag
   or `appPeople` accepted without `ids`; a `false` flag without `ids` refused.
 
+## A team's audit list, one page with its people, search and hooks (2026-12-10, `feat/audit-list-page`)
+
+The third slice of safeinsights/sssb#473: `loadAuditPage`, the people it names and offers, its search, the app's
+detail hooks and subject search, `expectAuditHooksScoped`, and the showcase's route and hooks.
+
+- **Names through #474's `loadAuditActors({ ids })`.** The people source dedupes the ids, drops any holding a `:`, and
+  caps them at the directory's 500. Under a fixed org source it passes `authorizedByApp: true` itself, and only after
+  `authorizeAuditList` passed on the seam's subject (never `AuditEvent` there, which admits no one); an app never sets
+  the flag for the list. Rejected: a people source the app passes in, which could be any reader at all.
+- **The offered actors are read on a walk's first page, and on each page of a search.** The response carries them on
+  the first page only. A search's people can change mid-walk when someone acts in between, which is accepted: it only
+  adds rows of a person who matches. Rejected: reading them on every page, which reads the whole trail per page.
+- **The actor filter takes a person the reader's source names who acted in the org** (`auditActorActsIn`, one indexed
+  row), on every page, not a member of the offered 200: a walk filtered by an actor who drops out of the most recent
+  200 mid-walk would otherwise end in a 400 (round 1 of review). An unnamed id, a `:` id and an id that never acted
+  here are refused alike, so the filter tells the reader nothing the trail does not.
+- **Search's verbs** are SSSB's (less a person's own copy), the app's verbs its catalog labels (`auditActions`, read
+  from the merged catalog), and the grouped verbs, matched on the label in the reader's language or the verb's name.
+  People match on the label the list shows, among the offered ones only. SSSB's writers match on their catalog label
+  and are named by the kit (`system:<name>`). Each list is cut to 200, so a term matching more verbs than that finds
+  the first 200. Rejected: refusing such a term, which a one-letter search would hit.
+- **`personLabels(ids)` is a batch, not the plan's `personLabel(id)`.** A hook finds whom to name in its rows (an
+  assignment's `detail.assignee`), after the page's names were read, so it asks for them in one call.
+- **The route passes a translator in the reader's locale** (`getTranslations({ locale: user.locale })`), rather than
+  the kit asking next-intl itself, so `loadAuditPage` needs no request context.
+- **A hook that throws** leaves its verb's rows without detail and logs the verb alone (`console.warn`), never a row's
+  data; an answer that is not a `Map`, or an entry for a row the hook was not handed, is ignored. Rejected: failing
+  the page, which would take the whole trail down for one verb's detail.
+- **`AuditListQueryError`** names the field (`group`, `actor`, `from`, `to`, `q`, `tz`) a route answers with a 400.
+- **`expectAuditHooksScoped` takes the app's own `seed`**, since the kit cannot seed an app's tables, of the reader's
+  own subjects and another team's. It runs each hook on one batch mixing both, as a page mixes them, and fails a hook
+  that answers for the other team's subject, a hook of no seeded row, a hook that answers nothing for the own rows, a
+  term that finds no own subject, and a search given no term or no subject on either side (round 1: a single
+  "something ran" counter let a hook, or the whole search, go unproven).
+- **The showcase** records whom a ticket was handed to (`detail.assignee`, an id the eraser rewrites), and its hooks
+  show a ticket's reference, with the assignee named through `personLabels`, for the created, updated and assigned
+  rows. They link to the queue (`/<locale>/dashboard`), since the showcase has no page per ticket. Its subject search
+  matches a ticket's subject or reference, escaped for `ilike`. Its route authorizes on `auditListSubjectFor(user)`
+  before it parses anything, and reads an absent `tz` as UTC.
+- **What round 1 of review changed** (an Opus code reviewer, and a Fable reviewer on re-identification and reads
+  across teams; neither found an erased person re-identified or another team's row read).
+    - The showcase's and the fixture's subject searches were unordered under their limit of 200, so each page of a
+      search could search another 200; they take the newest first.
+    - A page names its people through one cache, so the offered actors, the page's actors and the hooks' names ask the
+      member list and the directory once per id.
+    - A subject search that throws or answers no array is treated as finding nothing. Search folds Latin accents as
+      well as letter case.
+    - An app hook is never run for SSSB's own verbs, which keep SSSB's `which`.
+    - A group of more than 200 verbs fails `audit-seam`; loading the groups leaves it to fail only the filter that
+      names it.
+    - The hooks skip a subject id that is not a row id's shape, which would fail the whole verb's batch as a cast error.
+    - The showcase records no `detail.assignee` shaped like an address, which the audit detail's rules would refuse
+      after the ticket is written.
+    - Tests that could not fail were rewritten: the day range in zones where 10:00 UTC is another day, a walk past the
+      first page with an actor filter and with a search, and terms holding `%` and `_`.
+- **What round 2 changed** (a Fable reviewer, on round 1's fixes; it found no read across teams and no
+  re-identification).
+    - Round 1's ten-second timeout around a hook stopped waiting, but not the hook: its transaction kept its connection,
+      and on pglite, where one connection sits behind a lock, a hook that asked for names inside its own transaction held
+      the lock for good. The timeout is gone. `personLabels` now throws when called inside the context's own
+      `withTenant` (an `AsyncLocalStorage` flag), which is what deadlocked. Rejected: a statement timeout set inside the
+      hook's transaction, which is engine SQL outside the database family (`db-family-fence`).
+    - The actor filter asks the people source and the trail both, always, and refuses alike, so neither the answer nor
+      its timing tells "the source names this id" from "this id acted here". A test now pins the named half: someone
+      who acted and whom no source names is refused.
+    - A term of accents alone folds to nothing and is refused (`q`). Folding lower-cases first, in the reader's locale,
+      then drops Latin accents only (U+0300 to U+036F), so a Turkish `İ` still matches `i`, and other scripts' marks stay.
+    - The names cache records only ids it asked about, in the source's batches of 500.
+    - `expectAuditHooksScoped` also runs each hook on the foreign rows alone, on the own rows alone (whose answers must
+      match the mixed batch's), and for the same reader with a `can` that admits nothing, where neither a hook nor the
+      search may answer: a hook keeping to the team by its own org filter, never asking `can`, now fails.
+    - The code rounds stop here: round 2's findings were in round 1's fixes, and these are their fixes.
+
 ## The people directory's docs and params (2026-12-10, `docs/people-directory`)
 
 The last slice of safeinsights/sssb#474 and #469: the guide's sections ("Personal data", the fixed org source bullet

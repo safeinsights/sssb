@@ -50,6 +50,12 @@ describe('the groups', () => {
         expect(groups.some((g) => g.id === 'jobs')).toBe(false)
     })
 
+    it('fail a group too large for one filter in the check, and still load the others', () => {
+        const big = { big: Array.from({ length: 201 }, (_, index) => `ticket.verb-${index}`) }
+        expect(auditVerbGroupProblems(big)).toEqual(['group "big" lists 201 verbs, over the 200 a filter may hold'])
+        expect(auditGroupsOf(big)[0]?.verbs).toHaveLength(201)
+    })
+
     it('are SSSB’s alone when the app exports none', () => {
         expect(auditGroupsOf(undefined).every((g) => g.owner === 'framework')).toBe(true)
         expect(auditVerbGroupProblems(undefined)).toEqual([])
