@@ -12326,3 +12326,28 @@ cutover row `auth-tenancy`'s check, and the e2e that a person's copy carries wha
 - **The guide cites no issue of SSSB's.** It is copied into an adopter's workspace, where `create-generate`'s prose test
   refuses a survivor of this repository; retention and the operator limit are stated as facts, and their issues
   (safeinsights/sssb#495, #496) are cited here.
+
+## A team's audit list, the screen, the showcase page and the demo's twin (2026-12-10, `feat/audit-list-screen`)
+
+The fourth slice of safeinsights/sssb#473: `AuditListScreen`, the showcase's `/org/activity`, the static demo's twin
+and the specs. It closes safeinsights/sssb#465.
+
+- **The filters apply on submit**, all of them together, selects included, so changing a control never reloads the list
+  under the reader. Rejected: applying each select as it changes.
+- **`NativeSelect`, not `Select`**: a native `<select>` needs no accessible names for a clear button and a dropdown, and
+  the two cost the same bytes.
+- **The screen takes the groups as `{ id, owner }`** (what `loadAuditPage` returns) and labels them itself, where the
+  approved plan had the glue pass labels.
+- **`canReadAuditList(user)`**, a non-throwing check on `auditListSubjectFor(user)`, for the page's redirect and the
+  team page's link. The page still calls `authorize` on its own path, which the authorization scan requires. Rejected:
+  `canInActiveOrg(user, 'read', 'AuditEvent')`, which under a fixed org source admits no one and would turn away the
+  app's own admins.
+- **A URL the list cannot read redirects to the plain one**, so the address never claims filters it is not applying.
+- **The search resolution moved to `@sssb/kit/core/audit-list`** (`resolveAuditSearch`), so the server and the demo's
+  twin share one meaning; the server adds the app's subjects.
+- **The twin** shows the active tenant and team's rows only, names the team's members only, holds the same groups,
+  days, actor and search, and runs no hooks and no subject search. It pages by slicing the sorted rows (20 at a time),
+  not through `keysetPageInMemory`: the list is whole in memory and newest first already.
+- **The showcase's static demo** is 1,033,722 bytes of its 1,035,000 budget (1,278, or 0.1%, to spare; it was 18,362).
+  The cost is the list's own logic; the components cost nothing to swap. The budget is not raised, since this change
+  fits; the next feature that adds to the showcase's demo will need to raise it, deliberately, with its own record.
