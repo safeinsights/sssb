@@ -12081,3 +12081,74 @@ and the search are the next slice; the screen the one after.
     - The in-memory filter compares instants as microseconds since the epoch, so a bound whose offset carries it past
       year 9999 in UTC still sorts after every row.
     - The code rounds stop here: round 2 found defects only in round 1's fixes, each small and local.
+
+## Recording people in the directory from their own sessions (2026-12-10, `feat/people-directory-hook`)
+
+The second slice of safeinsights/sssb#474 (with #469): the strategy that fills `people_directory`, its reader, the
+deployment's switch, and the auth port's hook. The plan's decisions (a strategy behind one reader interface; recording
+from each person's own session, never a listing of the provider's users; per-team rows; under a fixed org source,
+nobody but whom the app's rule admits) are the maintainer's, 2026-12-06 and 2026-12-10.
+
+- **The hook is in `getCurrentUser` and `requireUser`, after the second-factor check.** `resolve()` also serves
+  `refusal`, `listMyOrgs`, `setActiveOrg`, `secondFactorCoversPerson` and `pendingSecondFactor`, so recording there
+  would record a session still owing a required factor. `placed()` and `bound()` now hand back the org row the binding
+  check already read, so a sighting under the provider's organizations costs no read of its own. Rejected: recording in
+  `resolve()`; reading the org row again in the strategy.
+- **The strategy is an adapter beside `org-rows.ts`, injected into the port.** `adapters/people-directory.ts` builds one
+  per database handle from the settings (`peopleDirectoryOf`), so every reader and the port share one memo; nothing of
+  it is published but the reader's types (`@sssb/kit/core/people-directory`). Rejected: a published strategy, which
+  would let any route record or list people.
+- **What the strategy decides, and what the port does.** The port hands over a resolved session of a person acting in
+  a team; the strategy applies the recording rules (standing in a bound team under the provider's organizations; the
+  app's `peopleDirectoryRecords` under a fixed org source, nobody without it), so a later strategy can apply its own.
+- **A bounded, best-effort write.** The port awaits the write (a write left unawaited may be frozen with the server
+  function) for at most a second; past it the request goes on, and the write may still land within its deadline. A
+  failure or an overrun is logged once and held off: five minutes for that person in that team, and thirty seconds for
+  the whole process when the database could not take the write at all (no answer in time, a connection, resource or
+  shutdown SQLSTATE, or no SQLSTATE: a socket's errno is not one). A write the database refused for its data holds off
+  that person alone. Rejected: an unbounded await, which would put a resuming Aurora's wake-up on every signed-in page;
+  `after()`, which ties an adapter to Next; pausing the process for any failure, which lets a few people whose rows can
+  never be written keep it paused.
+- **One statement, with a deadline.** The write is one `INSERT … SELECT … ON CONFLICT` that writes nothing while an
+  erasure of the person is running or settling, nor once the sighting's deadline (two minutes after the session was
+  read, by the server's clock) has passed by the database's clock, nor when that deadline is more than three minutes
+  ahead of it. The same statement sets `idle_in_transaction_session_timeout` for its own transaction. Together they keep
+  a write held up past its request (a function frozen mid-write) from landing after an erasure's settle pass (15
+  minutes), whatever the server's clock says. Four Data API calls per write, as the plan said. Rejected: a guard read
+  before the upsert (five calls, and a window between the two); no deadline (the round 1 privacy review: a thawed
+  function could restore a row after the erasure was done).
+- **What a process remembers.** A sighting is remembered for an hour per person per team, as an HMAC under a key of the
+  process's own of what it recorded (the cleaned name, the verified address, the role and the team's binding), never
+  the values, and only when it settled something: written, or the rules declined the person. A write the database
+  declined (an erasure under way, or stale by its clock), and a rule that threw, are asked again five minutes later.
+  One person's writes in a team run in order, and a sighting joins a write on its way only while that write is their
+  newest. Rejected: a plain hash (guessable from a name and an address); remembering every outcome, which hid a
+  person's first real sighting for an hour after a stale or declined one (round 2).
+- **What a name may be.** Trimmed, without control or format characters (bidirectional overrides, zero-width ones), at
+  most 200 characters, and null when it is the person's id or holds an `@`. Clerk's adapter puts the primary address,
+  verified or not, or the id, in place of a missing name (`adapters/real/auth.ts`), which would otherwise store an
+  unverified address as a name (round 1's code review, HIGH). An address the column's CHECK would refuse is stored as
+  null rather than fail the row.
+- **The reader is in this slice.** `lookup` reads by id in one team, only rows recorded under the team's binding now,
+  at most 500 ids (more throws), and never an id with a `:`. Who may call it, and with what authorization, is the
+  loader's (the next slice).
+- **No `peopleDirectoryRecords` in the fixture's seam.** The fixture runs the provider's organizations, where the rule
+  is never asked; its lookup is tested with the seam mocked, as `secondFactorRequiredFor`'s is. Rejected: a fixture
+  export no fixture world would exercise.
+- **The Simulator's reset and restore forget the memo of every strategy in the process** (`forgetSightings`, an epoch on
+  `globalThis`), since the rows it remembers writing went with the world. The dev server loads separate copies of these
+  modules for the pages, the Simulator's routes and each hot reload, so a reset in one copy must reach the others
+  (round 1's code review). A write on its way when the world was reset records nothing of itself afterwards.
+- **Left as they are, deliberately.** A row stays when its person stops being admitted (standing lost, a fixed-source
+  rule that no longer admits them, the setting switched off): a former member stays named on their team's trail by
+  the maintainer's choice, and the erasure and the copy still cover the row. Two writes from different server processes
+  for one person may land out of order, within the two-minute deadline; the person's next sighting corrects it. The
+  erasure guard matches the person's id, not an address another account holds: that account's own verified address is
+  its own. (Round 2's privacy review raised the three.)
+- **Probes, each seen red and then green**: recording in `resolve()` (the hook's tests: the other methods and the
+  pending session); no standing check; a fixed org source recording without a rule; an unverified address kept; no
+  erasure guard; no binding filter in `lookup`; `last_seen_at` without the floor; the log printing the error's message;
+  no one-second bound; the reset keeping the memo; no chain per person; a sighting joining any write on its way; no
+  epoch check (in `seen`, and in a failed write's report); no database deadline; no bound on how far ahead a deadline
+  may be; a declined write remembered; a rule's throw taken for a "no"; every failure pausing the process; an errno
+  read as a SQLSTATE; whole addresses only dropped from names; format characters kept; an unshaped address kept.

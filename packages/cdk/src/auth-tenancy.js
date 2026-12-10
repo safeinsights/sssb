@@ -20,6 +20,9 @@
  *   it, and removes only this app's footprint (its teams, invitations and remembered team); `'delete'` deletes it
  *   (unless it also belongs to an org outside the tenant's), for an app that owns its provider instance. Never
  *   `'delete'` on an instance shared with another product: the person would lose their account there too.
+ * - `peopleDirectory`, what fills the people directory (safeinsights/sssb#474): `'sign-in'` (the default) records each
+ *   person from their own session as they use the app (under `orgSource: 'fixed'`, only those the app's
+ *   `peopleDirectoryRecords` rule admits); `'off'` records nothing, for an app that names people from its own table.
  *
  * And whether a session must have passed a second factor (safeinsights/sssb#421):
  * - `secondFactor`: `'off'` (the default), `'all'`, or `{ some: { orgs?, roles?, people? } }`, which requires it when
@@ -36,6 +39,7 @@ export const AUTH_TENANCY_CHOICES = ['multi', 'single']
 export const AUTH_ORG_SOURCE_CHOICES = ['provider', 'fixed']
 export const FIXED_ORG_ROLES = ['none', 'restricted']
 export const AUTH_ACCOUNT_ERASURE_CHOICES = ['keep', 'delete']
+export const AUTH_PEOPLE_DIRECTORY_CHOICES = ['sign-in', 'off']
 export const AUTH_SECOND_FACTOR_CHOICES = ['off', 'all', 'some']
 /** The framework's roles (@sssb/kit's `core/roles.ts` `ROLES`; this package's test checks they agree). */
 export const ROLES = ['admin', 'staff', 'member', 'guest', 'restricted', 'none']
@@ -49,6 +53,7 @@ const KEYS = [
     'defaultRole',
     'accountErasure',
     'secondFactor',
+    'peopleDirectory',
 ]
 const SOME_KEYS = ['orgs', 'roles', 'people']
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -207,6 +212,10 @@ export function authEnvironment(auth) {
     // Set only when given, as the metadata key is: left out, the framework keeps the account.
     if (given['accountErasure'] !== undefined) {
         env['AUTH_ACCOUNT_ERASURE'] = choiceOf(given, 'accountErasure', AUTH_ACCOUNT_ERASURE_CHOICES)
+    }
+    // Set only when given: left out, the framework records people at sign-in.
+    if (given['peopleDirectory'] !== undefined) {
+        env['AUTH_PEOPLE_DIRECTORY'] = choiceOf(given, 'peopleDirectory', AUTH_PEOPLE_DIRECTORY_CHOICES)
     }
 
     if (tenancy === 'multi') refuseStrays(given, ['tenantSlug'], 'tenancy', 'single', 'multi')
