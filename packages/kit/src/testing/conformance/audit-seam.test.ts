@@ -16,15 +16,27 @@ describe('the audit-seam check', () => {
         // provider org source, where restricted is a member's role; the whole identity provider under a fixed one.
         const docket = (user: AuthUser): AbilitySubject => ({ type: 'Docket', orgId: user.orgSlug })
         expect(outsiderAdmissions(docket, ['none'])).toEqual([])
-        expect(outsiderAdmissions(docket)).toEqual(['a person of role restricted may read the audit list (Docket)'])
+        expect(outsiderAdmissions(docket)).toEqual([
+            'a person of role restricted in sssb-conformance-home may read the audit list (Docket)',
+        ])
+    })
+
+    it("judges outsiders in the app's home org too, where a subject the app anchors there admits them", () => {
+        // A subject the app anchors to its home org itself, not to the session: an outsider placed elsewhere is
+        // refused, and every person a fixed org source places in that home org is admitted.
+        const anchored = (): AbilitySubject => ({ type: 'Docket', orgId: 'main' })
+        expect(outsiderAdmissions(anchored, ['restricted'])).toEqual([])
+        expect(outsiderAdmissions(anchored, ['restricted'], ['main'])).toEqual([
+            'a person of role restricted in main may read the audit list (Docket)',
+        ])
     })
 
     it('fails a subject that admits a person of role none or restricted', () => {
         // Notification is self-only: its owner may read it, whoever they are, which is everyone here.
         const loose = (user: AuthUser): AbilitySubject => ({ type: 'Notification', ownerId: user.id })
         expect(outsiderAdmissions(loose)).toEqual([
-            'a person of role none may read the audit list (Notification)',
-            'a person of role restricted may read the audit list (Notification)',
+            'a person of role none in sssb-conformance-home may read the audit list (Notification)',
+            'a person of role restricted in sssb-conformance-home may read the audit list (Notification)',
         ])
     })
 

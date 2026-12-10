@@ -170,25 +170,57 @@ describe('what reaches a browser', () => {
         expect(auditActorWire({ kind: 'erased', pseudonym: PSEUDONYM })).toEqual({ kind: 'erased' })
     })
 
-    it('adds a hook’s answer to its own row only', () => {
-        const items = toAuditListItems(
-            [row({ id: 'a' }), row({ id: 'b' })],
-            null,
-            new Map([['a', { detail: 'to Bo' }]]),
-        )
-        expect(items[0]!.detail).toBe('to Bo')
+    it('adds a hook’s answer to its own row only, and nothing but its detail and link', () => {
+        const smuggled = { detail: 'to Bo', actor: { kind: 'person', label: 'Ada', id: 'user_ada' }, id: 'x' }
+        const items = toAuditListItems([row({ id: 'a' }), row({ id: 'b' })], null, new Map([['a', smuggled]]))
+        expect(items[0]).toEqual({
+            id: 'a',
+            at: '2026-12-10T09:00:00.000000Z',
+            action: 'ticket.created',
+            which: null,
+            actor: { kind: 'person', label: null },
+            detail: 'to Bo',
+        })
         expect(items[1]!.detail).toBeUndefined()
+    })
+
+    it('never repeats an erasure token through which thing a framework verb acted on', () => {
+        // An admin who typed the person's address as a pause's reason: the erasure rewrote it to the pseudonym.
+        const paused = row({
+            action: 'personal-data.erasure-paused',
+            subjectType: 'PersonalDataRequest',
+            detail: { reason: PSEUDONYM },
+        })
+        expect(toAuditListItems([paused], null)[0]!.which).toBeNull()
     })
 })
 
 describe('what a detail hook sees and gives', () => {
-    it('withholds a row whose subject or detail holds an erasure token, at any depth', () => {
+    it('withholds a row whose subject or detail holds an erasure token, in a key, any case, at any depth', () => {
+        let deep: unknown = 'plain'
+        for (let level = 0; level < 12; level++) deep = { next: deep }
         const rows = [
             row({ id: 'kept' }),
             row({ id: 'subject', subjectId: PSEUDONYM }),
             row({ id: 'detail', detail: { to: { who: [PSEUDONYM] } } }),
+            row({ id: 'key', detail: { [PSEUDONYM]: true } }),
+            row({ id: 'case', detail: { who: PSEUDONYM.toUpperCase() } }),
+            // Too deep to read through: withheld, never passed.
+            row({ id: 'deep', detail: deep }),
         ]
         expect(auditHookRows(rows).map((r) => r.id)).toEqual(['kept'])
+    })
+
+    it('hands a hook its row without the actor', () => {
+        const [hooked] = auditHookRows([row({ actorUserId: 'user_ada', detail: { assignee: 'user_bo' } })])
+        expect(hooked).toEqual({
+            id: 'row-1',
+            action: 'ticket.created',
+            at: '2026-12-10T09:00:00.000000Z',
+            subjectType: 'Ticket',
+            subjectId: 'ticket-1',
+            detail: { assignee: 'user_bo' },
+        })
     })
 
     it('keeps a string detail, cut to 120 code points, and a path on this origin, and drops the rest', () => {
@@ -203,6 +235,10 @@ describe('what a detail hook sees and gives', () => {
         expect(auditRowExtra({ detail: '  ' })).toEqual({})
         expect(auditRowExtra(null)).toEqual({})
         expect(auditRowExtra({ detail: `by ${PSEUDONYM}`, href: `/people/${PSEUDONYM}` })).toEqual({})
+        // Percent-encoded, as a hook that encodes its path segments writes it, or in the query; or not decodable.
+        expect(auditRowExtra({ href: `/people/${encodeURIComponent(PSEUDONYM)}` })).toEqual({})
+        expect(auditRowExtra({ href: `/p?who=${encodeURIComponent(PSEUDONYM)}` })).toEqual({})
+        expect(auditRowExtra({ href: '/p?who=%E0%A4%A' })).toEqual({})
     })
 })
 
@@ -231,6 +267,22 @@ describe('filterAuditRowsInMemory', () => {
 
     it("lists the org's rows newest first, the id breaking a tie, and never a person's own copy", () => {
         expect(ids({})).toEqual(['r3', 'r2', 'r1'])
+    })
+
+    it('orders and bounds to the microsecond, as SQL does, not to the millisecond', () => {
+        const micro = [
+            row({ id: 'a', at: '2026-12-10T09:00:00.123456Z' }),
+            row({ id: 'b', at: '2026-12-10T09:00:00.123999Z' }),
+        ]
+        expect(filterAuditRowsInMemory(micro, { orgId: 'org-a' }, {}).map((r) => r.id)).toEqual(['b', 'a'])
+        const bounded = filterAuditRowsInMemory(micro, { orgId: 'org-a' }, { to: '2026-12-10T09:00:00.123500Z' })
+        expect(bounded.map((r) => r.id)).toEqual(['a'])
+    })
+
+    it('refuses a bound that is not an instant naming its zone, as the query does', () => {
+        expect(() => filterAuditRowsInMemory(rows, { orgId: 'org-a' }, { from: '2026-12-02' })).toThrow(
+            /not an ISO 8601/,
+        )
     })
 
     it('holds the server’s meaning of each filter', () => {

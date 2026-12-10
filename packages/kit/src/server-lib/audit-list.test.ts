@@ -50,7 +50,8 @@ describe('authorizeAuditList', () => {
                 orgId,
                 orgSlug: 'depot',
             })
-            expect(scope.actor).toMatchObject({ userId: 'user-ada', role, activeOrgId: 'depot' })
+            // Anchored to the org's row id, which the rows the list asks about carry, never its slug.
+            expect(scope.actor).toMatchObject({ userId: 'user-ada', role, activeOrgId: orgId })
         }
     })
 

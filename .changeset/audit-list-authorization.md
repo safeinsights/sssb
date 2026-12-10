@@ -31,6 +31,8 @@ that exports neither needs no change. Two things now break an app's build:
 - `AppSubjectType` naming one of SSSB's subjects fails to compile in `@sssb/kit/core/abilities`. An `AuditEvent` of
   the app's own would otherwise be decided by SSSB's rule.
 - An app catalog namespace named `auditList` fails `i18n-partition`.
+- Code of the app's that is exhaustive over `SubjectType` (a `Record<SubjectType, …>`, or a `switch` checked with
+  `never`) needs a case for `AuditEvent`.
 
 **To adopt.** Nothing, unless one of these applies:
 

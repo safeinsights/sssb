@@ -88,13 +88,15 @@ type BaseSubjectType = (typeof BASE_SUBJECT_TYPES)[number]
 
 /**
  * An app subject named like a framework one would be decided by the framework's rule (the switch below reaches it
- * first), never by the app's: so the app's `AppSubjectType` shares no member with the framework's, and an app that
- * declares one (an `AuditEvent` of its own, say) fails to compile here, naming the clash.
+ * first), never by the app's: so the app's `AppSubjectType` is a set of named subjects sharing no member with the
+ * framework's, and an app that declares one (an `AuditEvent` of its own, say), or declares `string`, fails to compile
+ * here, naming the clash.
  */
-type AppSubjectTypeClashes = Extract<AppSubjectType, BaseSubjectType>
-const appSubjectTypesAreTheApps: [AppSubjectTypeClashes] extends [never]
-    ? true
-    : { appSubjectTypeNamesAFrameworkSubject: AppSubjectTypeClashes } = true
+const appSubjectTypesAreTheApps: Named<AppSubjectType> extends false
+    ? { appSubjectTypeIsNotASetOfNames: AppSubjectType }
+    : Disjoint<AppSubjectType, BaseSubjectType> extends true
+      ? true
+      : { appSubjectTypeNamesAFrameworkSubject: Extract<AppSubjectType, BaseSubjectType> } = true
 void appSubjectTypesAreTheApps
 
 /** The full subject union: framework base + the app's registered subjects (src/app-config/abilities.ts). */

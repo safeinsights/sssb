@@ -257,8 +257,42 @@ export interface AuditListRow {
 }
 
 /**
+ * An ISO 8601 instant that names its zone: a date, a time to the minute (seconds and up to six fraction digits
+ * optional), and `Z` or an offset. Without the zone Postgres would read the bound in the session's time zone, which no
+ * adapter pins.
+ */
+const INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?(?:Z|[+-](\d{2}):(\d{2}))$/
+
+/**
+ * Whether `text` is an instant {@link INSTANT} describes on a real calendar day, in a year `timestamptz` holds: what a
+ * filter's `from` and `to` must be, in SQL (`@sssb/kit/db/audit-list`) and in memory alike.
+ */
+export function isAuditInstant(text: string): boolean {
+    const match = INSTANT.exec(text)
+    if (match === null) return false
+    const [year, month, day, hour, minute, second = 0, offsetHour = 0, offsetMinute = 0] = match
+        .slice(1)
+        .map((part) => (part === undefined ? undefined : Number(part)))
+    if (year! < 1 || hour! > 23 || minute! > 59 || second > 59 || offsetHour > 15 || offsetMinute > 59) return false
+    // Round-trip the date, so a day the month does not have (`2021-02-30`) is refused rather than rolled over.
+    const date = new Date(Date.UTC(2000, month! - 1, day!))
+    date.setUTCFullYear(year!)
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month! - 1 && date.getUTCDate() === day
+}
+
+/** An instant as fixed-width UTC text to the microsecond, so instants compare as SQL compares them, as text. */
+function instantKey(at: string): string {
+    const ms = Date.parse(at)
+    if (Number.isNaN(ms)) throw new Error('SSSB: filterAuditRowsInMemory: a row or a bound holds no instant')
+    // `Date.parse` keeps milliseconds; the digits below them are taken from the text.
+    const belowMs = (/\.\d{3}(\d{1,3})/.exec(at)?.[1] ?? '').padEnd(3, '0')
+    return `${new Date(ms).toISOString().slice(0, 23)}${belowMs}Z`
+}
+
+/**
  * {@link AuditRowFilter} over rows in memory, as the static demo's twin holds them: the org's rows only, never a
- * person's own copy, newest first with the id breaking ties, as the server's query returns them. Page the result with
+ * person's own copy, newest first with the id breaking ties, as the server's query returns them. The tenant is the
+ * caller's to hold: hand it one tenant's rows (the server's query gets its tenant from `withTenant`). Page the result with
  * `keysetPageInMemory` (`@sssb/kit/core/keyset`).
  */
 export function filterAuditRowsInMemory<Row extends AuditListRow>(
@@ -267,8 +301,11 @@ export function filterAuditRowsInMemory<Row extends AuditListRow>(
     filter: AuditRowFilter,
 ): Row[] {
     const { verbs, actorIds, search, from, to } = filter
-    const fromAt = from === undefined ? undefined : Date.parse(from)
-    const toAt = to === undefined ? undefined : Date.parse(to)
+    for (const bound of [from, to])
+        if (bound !== undefined && !isAuditInstant(bound))
+            throw new Error('SSSB: filterAuditRowsInMemory: a bound is not an ISO 8601 instant with a zone')
+    const fromAt = from === undefined ? undefined : instantKey(from)
+    const toAt = to === undefined ? undefined : instantKey(to)
     const searched = (row: Row) =>
         search === undefined ||
         (search.verbs ?? []).includes(row.action) ||
@@ -281,11 +318,15 @@ export function filterAuditRowsInMemory<Row extends AuditListRow>(
                 !PERSONAL_COPY.has(row.action) &&
                 (verbs === undefined || verbs.includes(row.action)) &&
                 (actorIds === undefined || actorIds.includes(row.actorUserId)) &&
-                (fromAt === undefined || Date.parse(row.at) >= fromAt) &&
-                (toAt === undefined || Date.parse(row.at) < toAt) &&
+                (fromAt === undefined || instantKey(row.at) >= fromAt) &&
+                (toAt === undefined || instantKey(row.at) < toAt) &&
                 searched(row),
         )
-        .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+        .map((row) => ({ row, key: instantKey(row.at) }))
+        .sort((a, b) =>
+            a.key !== b.key ? (a.key < b.key ? 1 : -1) : a.row.id < b.row.id ? 1 : a.row.id > b.row.id ? -1 : 0,
+        )
+        .map(({ row }) => row)
 }
 
 /**
@@ -347,25 +388,59 @@ export interface AuditListItem {
 }
 
 /** Whether `value`, or any string inside it, holds an erasure token. */
+/**
+ * Whether `value`, or any key or string inside it, holds an erasure token, in any letter case. Past 8 levels an
+ * object counts as holding one: a check that gives up must withhold, never pass.
+ */
 function holdsErasureToken(value: unknown, depth = 0): boolean {
-    if (typeof value === 'string') return value.includes(ERASURE_TOKEN)
-    if (typeof value !== 'object' || value === null || depth > 8) return false
-    return Object.values(value).some((child) => holdsErasureToken(child, depth + 1))
+    if (typeof value === 'string') return value.toLowerCase().includes(ERASURE_TOKEN)
+    if (typeof value !== 'object' || value === null) return false
+    if (depth > 8) return true
+    return Object.entries(value).some(([key, child]) => holdsErasureToken(key) || holdsErasureToken(child, depth + 1))
+}
+
+/** Whether a path holds an erasure token as written or once percent-decoded; one that will not decode does too. */
+function pathHoldsErasureToken(path: string): boolean {
+    if (holdsErasureToken(path)) return true
+    try {
+        return holdsErasureToken(decodeURIComponent(path.replace(/\+/g, ' ')))
+    } catch {
+        return true
+    }
+}
+
+/** A row as a detail hook sees it: never its actor. */
+export interface AuditHookRow {
+    id: string
+    action: string
+    at: string
+    subjectType: string
+    subjectId: string | null
+    detail: unknown
 }
 
 /**
- * The rows an app's detail hook may see: never one whose subject, or any string of whose detail, an erasure replaced
- * with a token, so no hook can look a token up and no detail is shown for what an erased person was. The actor is
- * never passed to a hook at all (the caller hands over these fields only).
+ * The rows an app's detail hook may see, as {@link AuditHookRow}s: never one whose subject, or any key or string of
+ * whose detail, an erasure replaced with a token, so no hook can look a token up and no detail is shown for what an
+ * erased person was; and never a row's actor, which is not copied.
  */
-export function auditHookRows<Row extends Pick<AuditListRow, 'subjectId' | 'detail'>>(rows: readonly Row[]): Row[] {
-    return rows.filter((row) => !holdsErasureToken(row.subjectId) && !holdsErasureToken(row.detail))
+export function auditHookRows(rows: readonly AuditListRow[]): AuditHookRow[] {
+    return rows
+        .filter((row) => !holdsErasureToken(row.subjectId) && !holdsErasureToken(row.detail))
+        .map((row) => ({
+            id: row.id,
+            action: row.action,
+            at: row.at,
+            subjectType: row.subjectType,
+            subjectId: row.subjectId,
+            detail: row.detail ?? null,
+        }))
 }
 
 /**
  * What is kept of a hook's answer for one row: a `detail` that is a string, cut to 120 code points; an `href` that is a
  * path on this origin (`sameOriginPath`), so never a script or another site. Either is dropped when it holds an
- * erasure token, which would tie the rows of an erased person together.
+ * erasure token, an `href` percent-decoded too, which would tie the rows of an erased person together.
  */
 export function auditRowExtra(answer: unknown): AuditRowExtra {
     if (typeof answer !== 'object' || answer === null) return {}
@@ -374,7 +449,7 @@ export function auditRowExtra(answer: unknown): AuditRowExtra {
     if (typeof detail === 'string' && detail.trim() !== '' && !holdsErasureToken(detail))
         extra.detail = clipAuditText(detail)
     const path = sameOriginPath(href)
-    if (path !== null && !holdsErasureToken(path)) extra.href = path
+    if (path !== null && !pathHoldsErasureToken(path)) extra.href = path
     return extra
 }
 
@@ -387,14 +462,21 @@ export function toAuditListItems(
     actors: AuditActors | null,
     extras: ReadonlyMap<string, AuditRowExtra> = new Map(),
 ): AuditListItem[] {
-    return rows.map((row) => ({
-        id: row.id,
-        at: row.at,
-        action: row.action,
-        which: auditWhich(row),
-        actor: auditActorWire(resolveAuditActor(row, actors)),
-        ...extras.get(row.id),
-    }))
+    return rows.map((row) => {
+        const which = auditWhich(row)
+        const extra = extras.get(row.id)
+        return {
+            id: row.id,
+            at: row.at,
+            action: row.action,
+            // An erasure rewrites a detail string equal to the person's id or address, which `which` can repeat.
+            which: which === null || holdsErasureToken(which) ? null : which,
+            actor: auditActorWire(resolveAuditActor(row, actors)),
+            // By name, so nothing else an extra carries can stand in for the fields above.
+            ...(extra?.detail === undefined ? {} : { detail: extra.detail }),
+            ...(extra?.href === undefined ? {} : { href: extra.href }),
+        }
+    })
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { Transaction } from 'kysely'
 import { PERSONAL_COPY_AUDIT_ACTIONS } from '../core/audit'
-import type { AuditListRow, AuditRowFilter, AuditSubjectRef } from '../core/audit-list'
+import { type AuditListRow, type AuditRowFilter, type AuditSubjectRef, isAuditInstant } from '../core/audit-list'
 import type { KeysetPosition } from '../core/keyset'
 import type { DbPort } from '../ports/db'
 import { requireAuditListScope, type AuditListScope } from './audit-list-scope'
@@ -59,32 +59,11 @@ function bounded<T>(name: string, list: readonly T[] | undefined): readonly T[] 
 }
 
 /**
- * An ISO 8601 instant that names its zone: a date, a time to the minute (seconds and up to six fraction digits
- * optional), and `Z` or an offset. Without the zone Postgres would read the bound in the session's time zone, which no
- * adapter pins.
- */
-const INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?(?:Z|[+-](\d{2}):(\d{2}))$/
-
-/** Whether `text` is an instant {@link INSTANT} describes on a real calendar day, in a year `timestamptz` holds. */
-function isInstant(text: string): boolean {
-    const match = INSTANT.exec(text)
-    if (match === null) return false
-    const [year, month, day, hour, minute, second = 0, offsetHour = 0, offsetMinute = 0] = match
-        .slice(1)
-        .map((part) => (part === undefined ? undefined : Number(part)))
-    if (year! < 1 || hour! > 23 || minute! > 59 || second > 59 || offsetHour > 15 || offsetMinute > 59) return false
-    // Round-trip the date, so a day the month does not have (`2021-02-30`) is refused rather than rolled over.
-    const date = new Date(Date.UTC(2000, month! - 1, day!))
-    date.setUTCFullYear(year!)
-    return date.getUTCFullYear() === year && date.getUTCMonth() === month! - 1 && date.getUTCDate() === day
-}
-
-/**
  * A bound, checked so that a malformed one is refused here, never failing as a cast error inside the query (which the
  * Data API reports with no SQLSTATE) or read in a zone it does not name.
  */
 function instant(name: string, value: string | undefined): string | undefined {
-    if (value !== undefined && !isInstant(value))
+    if (value !== undefined && !isAuditInstant(value))
         throw new Error(
             `SSSB: listAuditEvents: ${name} is not an ISO 8601 instant with a zone (@sssb/kit, src/db/audit-list.ts)`,
         )

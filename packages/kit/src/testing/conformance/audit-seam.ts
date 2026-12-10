@@ -45,14 +45,18 @@ export const auditSeam: CheckImpl = {
         "the app's auditListSubject admits no one the app has not granted": async ({ appDir }) => {
             const file = path.join(appDir, 'config/params.ts')
             const loaded = existsSync(file) ? ((await import(/* @vite-ignore */ file)) as ParamsModule) : {}
-            const roles = loaded.params?.auth?.orgSource === 'provider' ? (['none'] as const) : OUTSIDER_ROLES
-            expect(outsiderAdmissions(auditListSubjectFor, roles)).toEqual([])
+            const auth = loaded.params?.auth
+            const roles = auth?.orgSource === 'provider' ? (['none'] as const) : OUTSIDER_ROLES
+            // Where a fixed org source places everyone, as well as an org of nobody's: a subject anchored to the home
+            // org by the app itself, rather than to the session, is judged where it would admit.
+            const homes = typeof auth?.homeOrgSlug === 'string' && auth.homeOrgSlug !== '' ? [auth.homeOrgSlug] : []
+            expect(outsiderAdmissions(auditListSubjectFor, roles, homes)).toEqual([])
         },
     },
 }
 
 interface ParamsModule {
-    params?: { auth?: { orgSource?: unknown } }
+    params?: { auth?: { orgSource?: unknown; homeOrgSlug?: unknown } }
 }
 
 /** The roles a fixed org source gives every person of the identity provider, granted nothing by the app. */
@@ -78,32 +82,42 @@ export function auditGroupLabelProblems(groups: unknown, catalogs: Readonly<Reco
 }
 
 /** A person of the identity provider whom the app has granted nothing, as a fixed org source places one. */
-function outsider(role: (typeof OUTSIDER_ROLES)[number]): AuthUser {
+/**
+ * A person of the identity provider whom the app has granted nothing, placed in `orgSlug`, as favourable as a stranger
+ * can be: a verified address, a second factor set up and passed just now.
+ */
+function outsider(role: (typeof OUTSIDER_ROLES)[number], orgSlug: string): AuthUser {
     return {
         id: `sssb-conformance-${role}`,
-        name: '',
-        email: '',
-        emailVerified: false,
+        name: 'A Stranger',
+        email: `sssb-conformance-${role}@example.test`,
+        emailVerified: true,
+        secondFactor: { factors: ['authenticator', 'phone'], backupCodes: true },
+        sessionSecondFactor: { ageMinutes: 0 },
         role,
         locale: 'en',
         tenantSlug: 'sssb-conformance-tenant',
-        orgSlug: 'sssb-conformance-home',
+        orgSlug,
         restricted: true,
     }
 }
 
+/** An org no app names, besides the app's home org. */
+const NOBODYS_ORG = 'sssb-conformance-home'
+
 /**
- * Who of `roles` (by default `none` and `restricted`), with no grant of the app's, the list's subject admits, one line
- * each; empty when it admits none. `subjectFor` is `auditListSubjectFor`, which refuses an app subject that names one
- * of SSSB's.
+ * Who of `roles` (by default `none` and `restricted`), with no grant of the app's, the list's subject admits, placed in
+ * an org of nobody's and in each of `homes` (the app's home org, under a fixed org source), one line each; empty when
+ * it admits none. `subjectFor` is `auditListSubjectFor`, which refuses an app subject that names one of SSSB's.
  */
 export function outsiderAdmissions(
     subjectFor: (user: AuthUser) => AbilitySubject,
     roles: readonly (typeof OUTSIDER_ROLES)[number][] = OUTSIDER_ROLES,
+    homes: readonly string[] = [],
 ): string[] {
     const admitted: string[] = []
-    for (const role of roles) {
-        const user = outsider(role)
+    for (const [role, orgSlug] of roles.flatMap((r) => [NOBODYS_ORG, ...homes].map((o) => [r, o] as const))) {
+        const user = outsider(role, orgSlug)
         let subject: AbilitySubject
         try {
             subject = subjectFor(user)
@@ -113,7 +127,7 @@ export function outsiderAdmissions(
         }
         try {
             authorize(user, user.orgSlug, 'read', subject)
-            admitted.push(`a person of role ${role} may read the audit list (${subject.type})`)
+            admitted.push(`a person of role ${role} in ${orgSlug} may read the audit list (${subject.type})`)
         } catch (error) {
             if (!(error instanceof ForbiddenError)) throw error
         }

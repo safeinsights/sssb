@@ -44,7 +44,8 @@ export function auditListSubjectFor(user: AuthUser): AbilitySubject {
         throw new Error(
             `SSSB: the audit seam's auditListSubject names ${type}, one of SSSB's own subjects: name one of the app's, which its appAbilityRules grant to its admins`,
         )
-    return subject as AbilitySubject
+    // A copy with the type just judged, so a getter cannot answer one type here and another to `authorize`.
+    return { ...(subject as AbilitySubject), type } as AbilitySubject
 }
 
 /**
@@ -64,6 +65,8 @@ export async function authorizeAuditList(deps: { db: DbPort }, user: AuthUser): 
         tenantId,
         orgId,
         orgSlug: user.orgSlug,
-        actor: abilityActorFromUser(user, user.orgSlug),
+        // Anchored to the org's row id, as `sessionCaller` anchors one: what the list later asks of the reader is asked
+        // about rows, whose `orgId` is that id, never the slug.
+        actor: abilityActorFromUser(user, orgId),
     })
 }

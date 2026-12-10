@@ -12045,3 +12045,25 @@ and the search are the next slice; the screen the one after.
   withholds more than the eraser writes, never less.
 - **One filter type in both halves.** `AuditRowFilter` lives in `@sssb/kit/core/audit-list`; the query's
   `AuditEventFilter` is that type, and `filterAuditRowsInMemory` holds its meaning in memory for the static demo.
+- **What round 1 of review changed.** An Opus code reviewer and a Fable reviewer on authorization found no read
+  through SSSB's rule or `authorizeAuditList` that should not be.
+    - Both found that `audit-seam` judged its outsiders in an invented org only, so a subject the app anchors to its home
+      org itself (`{ type: 'Desk', orgId: 'main' }`) passed while admitting everyone a fixed org source places there. The
+      check now also places them in the app's `params.auth.homeOrgSlug`, and makes them as favourable as a stranger can
+      be (a verified address, a second factor passed just now).
+    - A percent-encoded token in a hook's `href` passed; a path is now also checked decoded, and one that will not decode
+      is dropped. The token test reads keys and any letter case, and withholds past its depth limit rather than passing.
+    - `zonedDayStart` kept one formatter per spelling of a zone; it now takes only an IANA name and canonicalises it, so
+      the cache is bounded.
+    - The scope's actor is anchored to the org's row id (as `sessionCaller` anchors one), since what the list asks of the
+      reader is asked about rows. `auditListSubjectFor` returns a copy carrying the type it judged. A hook's rows are a
+      projection without the actor; an item copies a hook's `detail` and `href` by name, and drops a `which` holding a
+      token. The in-memory filter compares instants to the microsecond and refuses a malformed bound, as the query does.
+    - The clash check also refuses an `AppSubjectType` of `string`.
+- **Left as they are, with reasons.**
+    - The check reads `params.auth.orgSource`, while the auth adapter reads `AUTH_ORG_SOURCE`, which `SssbApp` sets from
+      the parameter. A deployment that sets the variable against its parameters is misconfigured in more than this, and
+      the kit's source may not read the environment. Anything but `provider` is judged strictly.
+    - `AuditEvent` read is not limited to a session. The kit's own entry, `authorizeAuditList`, takes a session's
+      `AuthUser`, and a personal token's holder who is an admin may read what the admin may. Refusing other credentials
+      is the app's to decide, per route.

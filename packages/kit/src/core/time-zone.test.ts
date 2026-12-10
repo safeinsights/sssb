@@ -159,9 +159,15 @@ describe('a day, as instants in a zone', () => {
         ['UTC', '9999-01-01'],
         ['UTC', '2026-12-1'],
         ['Not/AZone', '2026-12-10'],
+        // An offset is no IANA name (`isIanaTimeZone`), though Intl would take it.
+        ['+05:30', '2026-12-10'],
     ])('has no instants in %s for %s', (zone, day) => {
         expect(zonedDayStart(day, zone)).toBeNull()
         expect(zonedDayEnd(day, zone)).toBeNull()
+    })
+
+    it('reads a zone in any letter case as the zone it names', () => {
+        expect(zonedDayStart('2026-12-10', 'america/chicago')).toBe('2026-12-10T06:00:00.000Z')
     })
 
     it('admits a filter day only in the years it takes', () => {

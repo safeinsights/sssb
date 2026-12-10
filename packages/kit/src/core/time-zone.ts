@@ -165,9 +165,10 @@ export function isFilterDay(day: string): boolean {
     return utcDayStart(day) !== null
 }
 
+/** One formatter per CANONICAL zone name: a bounded set, however many spellings of a zone callers send. */
 const DAY_FORMATTERS = new Map<string, Intl.DateTimeFormat>()
 
-/** The calendar day `at` falls on in `timeZone`, as `YYYY-MM-DD`. Throws a RangeError for a zone the runtime lacks. */
+/** The calendar day `at` falls on in `timeZone`, a canonical IANA name, as `YYYY-MM-DD`. */
 function localDay(at: number, timeZone: string): string {
     let formatter = DAY_FORMATTERS.get(timeZone)
     if (formatter === undefined) {
@@ -205,18 +206,15 @@ function firstInstantFrom(dayStartUtc: number, day: string, timeZone: string): {
 /**
  * The instant `day` (`YYYY-MM-DD`) begins in `timeZone`, as an ISO string in UTC, for a day filter: the zone's midnight,
  * or its first instant where a clock change skips midnight. Null for a day that is no calendar day in 1970..9998, a
- * zone the runtime does not know, or a day the zone skipped whole (Pacific/Apia's 2011-12-30). Turning a day into
+ * zone that is not an IANA name the runtime knows (`canonicalTimeZone`), or a day the zone skipped whole (Pacific/Apia's 2011-12-30). Turning a day into
  * instants is done here, in Node or the browser, never in SQL, where the session's zone would decide it.
  */
 export function zonedDayStart(day: string, timeZone: string): string | null {
     const utc = utcDayStart(day)
-    if (utc === null) return null
-    try {
-        const first = firstInstantFrom(utc, day, timeZone)
-        return first.day === day ? new Date(first.at).toISOString() : null
-    } catch {
-        return null
-    }
+    const zone = canonicalTimeZone(timeZone)
+    if (utc === null || zone === undefined) return null
+    const first = firstInstantFrom(utc, day, zone)
+    return first.day === day ? new Date(first.at).toISOString() : null
 }
 
 /**
@@ -225,11 +223,8 @@ export function zonedDayStart(day: string, timeZone: string): string | null {
  */
 export function zonedDayEnd(day: string, timeZone: string): string | null {
     const utc = utcDayStart(day)
-    if (utc === null || zonedDayStart(day, timeZone) === null) return null
+    const zone = canonicalTimeZone(timeZone)
+    if (utc === null || zone === undefined || zonedDayStart(day, zone) === null) return null
     const next = new Date(utc + 24 * HOUR_MS).toISOString().slice(0, 10)
-    try {
-        return new Date(firstInstantFrom(utc + 24 * HOUR_MS, next, timeZone).at).toISOString()
-    } catch {
-        return null
-    }
+    return new Date(firstInstantFrom(utc + 24 * HOUR_MS, next, zone).at).toISOString()
 }
