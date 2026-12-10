@@ -303,7 +303,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const secondFactorClient = useMemo(() => secondFactors.client(() => signedInPerson.current), [secondFactors])
     const [inviteError, setInviteError] = useState<string | null>(null)
     const [activeOrgSlug, setActiveOrgSlug] = useState(DEFAULT_ACTIVE_ORG)
-    const [displayName, setDisplayName] = useState<string | null>(null)
+    // The names people saved on their profile, by person id: one person's is never another's.
+    const [displayNames, setDisplayNames] = useState<Readonly<Record<string, string>>>({})
     const [emails, setEmails] = useState<MailItem[]>(() => seededMail(options.initialMail))
     const [invites, setInvites] = useState<DemoInvite[]>([])
     // People created by accepting an invite (Bob's lifecycle) — merged with the seed list
@@ -384,7 +385,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     // The tenant (ambient site) is never user-switchable — it follows whoever's signed in, not the
     // active org (orgs never span tenants, so this always agrees with the active org's own site).
     const tenant = findTenant(person ? person.tenantSlug : org.tenantSlug) ?? tenants[0]!
-    const name = displayName ?? person?.name ?? ''
+    const name = person ? (displayNames[person.id] ?? person.name) : ''
     // The demo's session fact: a sign-in's code, a step-up or the Simulator's stand-in, forgotten with the factor.
     const pendingSecondFactor =
         person !== null &&
@@ -1615,7 +1616,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     }
 
     function saveProfile(values: { name: string }) {
-        setDisplayName(values.name)
+        if (!person) return
+        setDisplayNames((names) => ({ ...names, [person.id]: values.name }))
     }
 
     // ── The Simulator people, viewpoint and mail scoping ────────────────────────────────────────────
@@ -1745,7 +1747,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setPerson(null)
         secondFactors.reset()
         setActiveOrgSlug(DEFAULT_ACTIVE_ORG)
-        setDisplayName(null)
+        setDisplayNames({})
         // Back to the SEEDED outbox, not an empty one — reset restores the world the app described.
         setEmails(seededMail(options.initialMail))
         setInvites([])
@@ -2070,6 +2072,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         smsMessages,
         events,
         auditEntries,
+        directory,
         schedules,
         jobsHeld: flags['jobs-held'] ?? false,
         runPendingJobs,

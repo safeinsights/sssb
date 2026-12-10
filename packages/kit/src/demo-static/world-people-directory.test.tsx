@@ -69,6 +69,20 @@ describe('the demo twin of the people directory', () => {
         expect(seen(world, 'fixture-crew')).toEqual([])
     })
 
+    it("never records one person under another's saved name", async () => {
+        const world = await renderWorld()
+        act(() => void world.current.signIn('fixture-lead'))
+        act(() => world.current.saveProfile({ name: 'Renamed Lead' }))
+        act(() => world.current.signOut())
+        act(() => void world.current.signIn('fixture-crew'))
+        expect(world.current.name).toBe('Cy Rigger')
+        const names = world.current.directory.map((row) => [row.personId, row.name])
+        expect(names).toEqual([
+            ['fixture-lead', 'Renamed Lead'],
+            ['fixture-crew', 'Cy Rigger'],
+        ])
+    })
+
     it('does not see a session that still owes a second factor', async () => {
         const world = await renderWorld({ secondFactor: 'all' })
         act(() => void world.current.signIn('fixture-crew'))

@@ -35,7 +35,7 @@ import type { InboundEmailRow } from '../components/simulator/inbound-app'
 import type { WorldJobLike, ScheduleRowLike } from '../components/simulator/jobs-app'
 import type { MailItem } from '../components/simulator/mail-app'
 import type { SmsMessageRow } from '../components/simulator/messages-app'
-import type { Person } from '../components/simulator/people-app'
+import type { Person, PersonSighting } from '../components/simulator/people-app'
 import type { FeatureFlag, Snapshot, SnapshotAgreement } from '../components/simulator/snapshots-app'
 import { DEMO_INBOUND_DOMAIN, formatInboundRecipient, simulatedSenderVerdict } from '../core/inbound-email'
 import { LOCALES } from '../core/locale'
@@ -283,7 +283,13 @@ async function summary(): Promise<Response> {
     // account yet, read live from the invite store.
     const everyone = listAllPeople()
     // After `getCurrentUser` above, which records the signed-in person: they show as seen on this very answer.
-    const seen = await peopleSightings(db, peopleDirectoryOf(db), authSettings().orgSource, everyone)
+    // A readout beside the rows: a directory that cannot be read leaves them without it, never the panel without them.
+    const seen = await peopleSightings(db, peopleDirectoryOf(db), authSettings().orgSource, everyone).catch(
+        (error: unknown) => {
+            console.error('[simulator] the people directory could not be read', error)
+            return new Map<string, PersonSighting[]>()
+        },
+    )
     const accounts: Person[] = everyone.map((person) => {
         const key: PersonKey = `person:${person.id}`
         return {

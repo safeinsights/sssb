@@ -198,6 +198,25 @@ describe('where the people directory has seen someone', () => {
     })
 })
 
+describe('a people directory that cannot be read', () => {
+    test('leaves the summary its people, with no sightings', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { peopleDirectoryOf } = await import('../adapters/people-directory')
+        const read = vi.spyOn(peopleDirectoryOf(fakeDb), 'lastSeen').mockRejectedValue(new Error('unreadable'))
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            const response = await call('summary')
+            expect(response.status).toBe(200)
+            const { people } = (await response.json()) as SimulatorSummary
+            expect(people.find((p) => p.key === 'person:fixture-hand')?.lastSeen).toEqual([])
+            expect(log).toHaveBeenCalled()
+        } finally {
+            read.mockRestore()
+            log.mockRestore()
+        }
+    })
+})
+
 describe('people', () => {
     test('the summary lists every seeded person, signed out', async () => {
         const body = (await (await call('summary')).json()) as SimulatorSummary

@@ -310,6 +310,7 @@ describe('the run on the world clock', () => {
         act(() => world.current.signIn('fixture-crew'))
         act(() => world.current.toggleNotifPref('job.completed', 'email', false))
         expect(world.current.acceptances.some((a) => a.userId === 'fixture-crew')).toBe(true)
+        expect(world.current.directory.some((row) => row.personId === 'fixture-crew')).toBe(true)
 
         act(() => world.current.clock.advance(2 * DAY_MS))
         expect(world.current.allPeople.some((p) => p.id === 'fixture-crew')).toBe(true)
@@ -322,6 +323,7 @@ describe('the run on the world clock', () => {
         expect(world.current.person).toBeNull()
         expect(world.current.notifPrefs['fixture-crew:depot']).toBeUndefined()
         expect(world.current.notifications.some((n) => n.recipientPersonId === 'fixture-crew')).toBe(false)
+        expect(world.current.directory.some((row) => row.personId === 'fixture-crew')).toBe(false)
         act(() => world.current.signIn('fixture-crew'))
         expect(world.current.person).toBeNull()
 
