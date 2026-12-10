@@ -103,9 +103,11 @@ import { parentDomainProblem } from '../server-lib/cross-site'
  * relatively (`../authz/authorize`), so a module is also matched by IDENTITY (`RootScanner.sameModule`), in one case
  * only: a relative specifier, written in a file whose real path is inside the kit's own `src`, that resolves (by real
  * path) to the very file the spelled module resolves to from the app's directory by Node's resolver (never through a
- * tsconfig `paths` entry). An app's file is never inside the kit's `src`, so nothing an app writes is matched that
- * way: its imports count by their spelling alone, as they always have. A kit barrel that re-exports `authorize`
- * resolves to the barrel, not to the module, so it does not count either. The same identity holds for SSSB's
+ * tsconfig `paths` entry), and that could load no other file (`moduleCandidates`). An app's own file is outside the
+ * kit's `src`, so its imports count by their spelling alone, as they always have; an app that makes itself the kit
+ * (its package named `@sssb/kit`, or the kit linked into its tree) gains nothing by it, since the spelled import already
+ * counts whatever that name resolves to. A kit barrel that re-exports `authorize` resolves to the barrel, not to the
+ * module, so it does not count either. The same identity holds for SSSB's
  * `auth` (ADAPTERS_MODULE), so the tripwire on `auth[key]` fires inside the kit's handlers too.
  *
  * WHOSE ACTOR (safeinsights/sssb#364). An `authorize` call counts only when its actor, the first argument, is the

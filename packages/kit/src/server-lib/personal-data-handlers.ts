@@ -16,7 +16,7 @@ import { refuseOtherMethod, withPortErrors } from './route-respond'
  * `auth.requireUser()`, and calls `authorize(...)` on its own path with the subject fixed here. No exemption or gate
  * stands in for that, so a route of the same name that an app writes for itself is judged on its own body, as before.
  *
- * Each handler's name ends with the one verb to mount it as, and it refuses any other method first
+ * Each handler's name ends with the one verb to mount it as, and it refuses any other method first (a `GET` handler takes `HEAD` too)
  * (`refuseOtherMethod`): mounted under another verb it answers 405. The service functions behind them take an actor
  * the handler has already authorized (`./personal-data-routes.ts`).
  */

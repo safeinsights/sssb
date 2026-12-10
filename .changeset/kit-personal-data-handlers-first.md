@@ -29,7 +29,7 @@ export { ownDataGET as GET } from '@sssb/kit/server-lib/personal-data-handlers'
 export { askForOwnCopyPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'
 ```
 
-A kit handler answers any other method 405. It answers through the kit's `withPortErrors`, not your
+A kit handler answers any other method 405 (a `GET` handler also takes `HEAD`, which Next serves with it). It answers through the kit's `withPortErrors`, not your
 `src/app/api/respond.ts`: a mapping or log line you added to yours does not run on that route. A route whose body you
 changed (another answer, a check of your own) stays yours: keep it.
 

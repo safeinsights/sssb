@@ -39,7 +39,7 @@ export async function withPortErrors(request: Request, fn: () => Promise<Respons
 
 /**
  * The answer to a port error (`@sssb/kit/ports/errors`), or to a body `readJsonObject` refused, or undefined for
- * anything else, which the caller rethrows. An app's own `withPortErrors` maps its own errors first, then calls this.
+ * anything else, which the caller rethrows. An app's own `withPortErrors` can map its own errors first, then call this.
  *
  * Order matters where one class extends another: `SecondFactorRequiredError` is an `AuthRequiredError` (a session
  * that lacks the second factor the deployment requires: the client sends the person to the security page, not to sign
@@ -141,7 +141,7 @@ export function requireUuidParam(id: unknown): string {
  * (`export { askForOwnCopyPOST as POST } from …`), and the authorization scan judges it under the verb it is exported
  * as: a mutation mounted as `GET` would pass it and skip the cross-site guard, which lets every read through. So each
  * handler refuses any other method first. A `GET` handler also takes `HEAD`, which Next answers by calling the exported
- * `GET`.
+ * `GET` (`autoImplementMethods`, `next/dist/server/route-modules/app-route/helpers/auto-implement-methods.js`).
  */
 export function refuseOtherMethod(request: Request, verb: 'GET' | 'POST'): Response | null {
     const allowed = verb === 'GET' ? ['GET', 'HEAD'] : [verb]

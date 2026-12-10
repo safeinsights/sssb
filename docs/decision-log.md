@@ -11932,6 +11932,24 @@ decide, record the rejected alternative here, report it.
     7. The importer-inside-`src` condition removed: the cases for a kit file outside `src` and for an app's own relative
        import of the kit's real `authorize.ts` fail.
     8. The method check removed from `askForOwnCopyPOST`: its 405 test fails.
+    9. Paths compared in the case they were written (`realpathSync`, before the review's fix): the case for a linked kit
+       under an app directory written in another case fails.
+    10. The `moduleCandidates` check removed: the case for an `authorize.js` beside `authorize.ts` fails.
+    11. The relative-specifier condition removed: the case for a tsconfig path from a kit file to the real file fails.
+    12. The namespace form back to spelling alone: its case fails.
+    13. The target-inside-the-kit's-`src` condition removed: the case for a module a scan is told to trust, imported
+        relatively from a kit file, fails.
+- **Review.** A Fable reviewer on the scan change found no bypass. It found one false red, fixed: TypeScript answers a
+  linked package's files in the case they have on disk and Node's resolver in the case the app's directory was written
+  in, so a correct handler read `open`; paths are now compared through `realpathSync.native`. Also fixed from it: an
+  import that could load an `authorize.js` beside `authorize.ts` no longer matches, and tests pin a second copy of the
+  kit, the namespace form and a non-relative specifier. An Opus reviewer on the whole diff found nothing at MEDIUM or
+  above; of its four LOW findings, one became a test (identity only for a module inside the kit's `src`), and three are
+  left: the kit's `readJsonObject` throws a class of its own, so under an app's own `withPortErrors` a bad body is a 500
+  until slice 2 has the apps re-export it; a caller of `scanRoutes` with custom `authorizeModules` or `crossSiteGuard`
+  sees the kit's handlers red; and an app whose tsconfig resolves with `node16` or `nodenext` cannot resolve the kit's
+  extensionless relative imports, so its re-exported kit handlers read `open`. All three are false reds or a gap the next
+  slice closes, never a pass.
 - **Not yet proven:** the scan resolving into `@sssb/kit` installed from a tarball. Both SSSB apps map `@sssb/kit/*` to
   source through tsconfig `paths`, and no app re-exports a kit handler until slice 2, whose merge gate is
   pack-and-consume's `generated` shape plus a local red probe.

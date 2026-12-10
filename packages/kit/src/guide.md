@@ -230,7 +230,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - A route may instead be one line that re-exports a handler SSSB's kit declares,
   `export { askForOwnCopyPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'`: the check follows the
   re-export and judges the kit's own handler by these same rules, in the kit's source, with no exemption. Mount each
-  under the verb its name ends with (any other method answers 405). Such a route answers through the kit's
+  under the verb its name ends with (any other method answers 405, but `HEAD`, which a `GET` handler takes). Such a route answers through the kit's
   `withPortErrors` (`@sssb/kit/server-lib/route-respond`), not through your `respond.ts`. A re-export of a handler
   from a module of your own is followed the same way and judged there.
 - The actor `authorize(...)` is handed is the caller the handler resolved for its own request, or the call does not

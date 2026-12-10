@@ -1354,10 +1354,14 @@ re-export to the function that declares the handler and judged that body (the Si
 **Decision.** A module the scan matches by name (`authorizeModules`, and `@sssb/kit/adapters/index` for the tripwire on
 SSSB's `auth` read by a computed key) is also matched by IDENTITY in one case: a relative specifier, written in a file
 whose real path is inside the kit's own `src` as the app resolves the package with Node's resolver, that resolves by real
-path to the very file the spelled module resolves to (`RootScanner.sameModule`, `packages/kit/src/authz/route-scan.ts`).
+path to the very file the spelled module resolves to and could load no other file beside it (`RootScanner.sameModule`,
+`packages/kit/src/authz/route-scan.ts`). Paths are compared on the file system's own spelling (`realpathSync.native`),
+since TypeScript answers a linked package's files in the case they have on disk.
 Nothing else changes: the kit's handler is judged by every rule a route's handler is (reach, whose actor, the
 cross-site guard through its imported `withPortErrors`), and no exemption, path-keyed entry or gate kind is added. An
-app's file is never inside the kit's `src`, so an app's imports still count by their spelling alone.
+app's own file is outside the kit's `src`, so an app's imports still count by their spelling alone; an app that makes
+itself the kit (its package named `@sssb/kit`, or the kit linked into its tree) gains nothing, since the spelled import
+already counts whatever that name resolves to.
 
 **Rejected.** A handler factory with a `mustMatch` gate (`export const POST = personalDataRoutes.erase()`): a gate is
 matched by name, from any module, and an exemption by path in every root, so a function of the same name in an app's
