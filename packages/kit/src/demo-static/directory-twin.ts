@@ -4,8 +4,8 @@ import { hasStanding } from '../core/roles'
 /**
  * The static demo's twin of the `people_directory` table and of what records it from a session
  * (../adapters/people-directory.ts), in memory (ADR-0006): the demo signs a person in, and they are seen in the team
- * they act in. The demo runs the provider's organizations alone, so only a person with standing in a team of their own
- * is recorded there. The name rule is the server's in short: none that holds an `@`, and no address unless verified.
+ * they act in. The demo has no fixed org source, so only a person with standing in a team of their own is recorded
+ * there. It keeps part of the server's rules: no name that is blank or holds an `@`, and no address unless verified.
  */
 export interface DemoSighting {
     personId: string

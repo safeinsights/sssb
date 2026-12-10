@@ -393,7 +393,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         demoRequiresSecondFactor(requiredSecondFactor, person, staffOrgSlug)
 
     // Twin of the auth port's sighting: whoever is signed in, and not still owing a second factor, is seen in the team
-    // they act in, at sign-in and on each switch of team.
+    // they act in, at sign-in, on each switch of team and when they save a new name.
     useEffect(() => {
         if (!person || pendingSecondFactor) return
         const at = new Date().toISOString()

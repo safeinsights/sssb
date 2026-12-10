@@ -115,7 +115,8 @@ export async function readDirectory(
 
 /**
  * When each of `ids` was last recorded in the scope's team: the same rows {@link readDirectory} names from, so a
- * sighting is answered only where a name would be. Kept apart from `DirectoryEntry`, which reaches app pages.
+ * sighting is answered only where a name would be. Kept apart from `DirectoryEntry`, a published type for the names an
+ * app shows.
  */
 export async function readSightings(
     db: DbPort,

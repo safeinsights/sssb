@@ -282,7 +282,7 @@ async function summary(): Promise<Response> {
     // Seeded people and those who accepted an invite are accounts; a pending invite is a People row too, with no
     // account yet, read live from the invite store.
     const everyone = listAllPeople()
-    // After `getCurrentUser` above, which records the signed-in person: they show as seen on this very answer.
+    // After `getCurrentUser` above, which records the signed-in person, so a sighting it has just written shows here.
     // A readout beside the rows: a directory that cannot be read leaves them without it, never the panel without them.
     const seen = await peopleSightings(db, peopleDirectoryOf(db), authSettings().orgSource, everyone).catch(
         (error: unknown) => {

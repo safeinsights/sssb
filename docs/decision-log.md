@@ -12076,19 +12076,31 @@ and the static demo records the people it signs in.
 - **The time comes from a second read of the reader's own rows.** `lookup` answers a name and an address, and the tab
   wants "last seen". The strategy gains `lastSeen`, over the one query both reads share (team, binding, tenant, id), so
   a sighting is answered only where a name would be, and nothing with the directory off. Rejected: a `lastSeenAt` on
-  `DirectoryEntry`, a published type the name loaders hand to app pages, which would show every trail reader when a
+  `DirectoryEntry`, a published type for the names an app shows, which would hand every trail reader the time a
   former member was last in the app; a mark with no time.
 - **The Simulator asks as a reader would.** One team of the person's own tenant at a time (`peopleSightings`): under a
   fixed org source the home team alone; under the provider's organizations no unbound team. A former member of a team
-  still shows there, as the team's trail still names them.
-- **The tab's time is the last RECORDED one.** A process records a person once an hour per team, so the tab can be up
-  to an hour behind their last request. Rejected: recording every request in simulated mode, which would run the dev
-  world unlike a deployment.
-- **The demo records whoever is signed in, in the team they act in**, at sign-in and on each switch of team, never a
-  session still owing a second factor, and its copy of a person's data carries the rows. It runs the provider's
-  organizations alone, so it has no fixed-source rule, and it applies the name rule in short (no `@`, no unverified
-  address) rather than the server's character filtering, which its seeded names never need. Rejected: recording only
-  from the sign-in picker, which would miss the Simulator's "become this person", invitations and team switches.
+  still shows there: their row stays the team's.
+- **The tab's time is the last RECORDED one.** A process records an unchanged person once an hour per team, so the tab
+  can be up to an hour behind their last request. Rejected: recording every request in simulated mode, which would run
+  the dev world unlike a deployment.
+- **The demo records whoever is signed in, in the team they act in**, at sign-in, on each switch of team and on a new
+  name, never a session still owing a second factor, and its copy of a person's data carries the rows. It has no fixed
+  org source, so no fixed-source rule, and keeps only part of the name rule (not blank, no `@`, no unverified
+  address): not the server's character filtering or 200-character cap, for rows that live in one browser tab's memory.
+  Rejected: recording only from the sign-in picker, which would miss the Simulator's "become this person",
+  invitations and team switches.
+- **A saved profile name is the person's own.** The demo kept one saved name for the whole world, which the new rows
+  would have stored, and copied, under the next person signed in (round 1's two reviews). It is now kept by person id,
+  and a copy an operator asks for takes it too (round 2).
+- **A directory that cannot be read leaves the Simulator's summary without sightings**, never without its people: the
+  panel polls it for the viewpoint and the unread badge too.
+- **Left as they are, deliberately** (round 1's reviews). The Simulator reads one team at a time, which a dev world's
+  few teams afford. A hosted simulated build shows sighting times to a signed-out visitor, beside the audit trail and
+  mail it already shows. The demo moves a last sighting at every sign-in and team switch, where a server writes an
+  unchanged person at most hourly.
 - **Probes, each seen red and then green**: every tenant's people asked in every team; an unbound team asked; every
   team asked under a fixed org source; no binding filter; no team filter; the demo recording a pending session; the
-  demo's reset keeping the rows; the demo's copy taking everyone's rows; the tab saying "here" whatever the team.
+  demo's reset, and its erasure, keeping the rows; the demo's copy taking everyone's rows; one saved name for the
+  whole demo; an operator's copy taking the seed's name; the summary failing with the directory; the tab saying "here"
+  whatever the team.

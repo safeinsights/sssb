@@ -9,8 +9,8 @@ import type { DbPort } from '../ports/db'
  * Where the people directory has seen each of the simulated world's people, by their id, and when it last recorded
  * them (safeinsights/sssb#474), for the Simulator's People tab (./simulator-api.ts). Asked as a name would be: one team
  * of the person's own tenant at a time, under that team's binding now. Under a fixed org source that is the home team
- * alone; under the provider's organizations an unbound team is never asked, since nobody reads names there. A former
- * member of a team still shows there, as the team's trail still names them. Nothing from a strategy that keeps no
+ * alone; under the provider's organizations an unbound team is never asked, since the auth port places nobody there. A
+ * former member of a team still shows there: their row stays the team's. Nothing from a strategy that keeps no
  * sightings (the directory off).
  */
 export async function peopleSightings(

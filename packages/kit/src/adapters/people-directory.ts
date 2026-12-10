@@ -32,7 +32,7 @@ export interface PeopleDirectoryStrategy extends PeopleDirectoryReader {
     seen?(session: SeenSession): Promise<void>
     /**
      * When each of `ids` was last recorded in the team, by the same rows `lookup` names them from: for the Simulator's
-     * People tab alone (../server-lib/simulator-api.ts). A strategy that keeps no sightings omits it.
+     * People tab alone (../server-lib/simulator-sightings.ts). A strategy that keeps no sightings omits it.
      */
     lastSeen?(scope: DirectoryScope, ids: readonly string[]): Promise<ReadonlyMap<string, Date>>
     /** Forgets what this process remembers of past sightings (the Simulator's world reset and restore call it). */
