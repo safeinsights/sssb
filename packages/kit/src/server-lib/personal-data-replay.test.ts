@@ -771,6 +771,68 @@ describe('the replay after a backup restore', () => {
         expect(await staleEntries(restored.port, log, harbor)).toEqual([])
     })
 
+    it('finds a restored person by their directory row alone, and erases it again (safeinsights/sssb#474)', async () => {
+        const original = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        accounts.set('fixture-gone-dir', { id: 'fixture-gone-dir', name: 'Gone', emails: ['dir@example.test'] })
+        // The only framework row naming them: what their own session recorded in a team.
+        await original.db
+            .insertInto('people_directory')
+            .values({
+                tenant_id: harbor,
+                org_id: orgs['depot']!,
+                user_id: 'fixture-gone-dir',
+                name: 'Gone',
+                email: 'dir@example.test',
+            })
+            .execute()
+        const backup = await original.client.dumpDataDir('none')
+        const { request } = await eraseFully(depsOf(original, auth, log), 'fixture-gone-dir', 0)
+        await expectPersonErased(original.db, harbor, { id: 'fixture-gone-dir', emails: ['dir@example.test'] })
+
+        const restored = await restore(backup)
+        const { replay, outcomes } = await replayAndRun(restored, depsOf(restored, auth, log), log, at(DAY_MS))
+        expect(replay).toMatchObject({ reopened: 1, reconciled: 0 })
+        expect(outcomes).toEqual(['settling', 'done'])
+        await expectPersonErased(restored.db, harbor, { id: 'fixture-gone-dir', emails: ['dir@example.test'] })
+        expect(await getPersonalDataRequest(restored.port, harbor, request.id)).toMatchObject({ state: 'done' })
+    })
+
+    it('finds a restored person by their address in another account’s directory row, and clears it again', async () => {
+        const original = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        accounts.set('fixture-gone-addr', { id: 'fixture-gone-addr', name: 'Gone', emails: ['addr@example.test'] })
+        // The only trace of them: an earlier account's row in a team, holding their address.
+        await original.db
+            .insertInto('people_directory')
+            .values({
+                tenant_id: harbor,
+                org_id: orgs['depot']!,
+                user_id: 'fixture-earlier-addr',
+                name: 'Earlier',
+                email: 'ADDR@example.test',
+            })
+            .execute()
+        const backup = await original.client.dumpDataDir('none')
+        await eraseFully(depsOf(original, auth, log), 'fixture-gone-addr', 0)
+        await expectPersonErased(original.db, harbor, { id: 'fixture-gone-addr', emails: ['addr@example.test'] })
+
+        const restored = await restore(backup)
+        const { replay } = await replayAndRun(restored, depsOf(restored, auth, log), log, at(DAY_MS))
+        expect(replay).toMatchObject({ reopened: 1, reconciled: 0 })
+        await expectPersonErased(restored.db, harbor, { id: 'fixture-gone-addr', emails: ['addr@example.test'] })
+        const kept = await restored.db
+            .selectFrom('people_directory')
+            .select(['name', 'email'])
+            .where('user_id', '=', 'fixture-earlier-addr')
+            .execute()
+        expect(kept).toEqual([{ name: 'Earlier', email: null }])
+    })
+
     it('erases by the addresses alone when only they are left and the provider no longer has the account', async () => {
         const original = await restore(base)
         const store = memoryStore()
