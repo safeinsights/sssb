@@ -12246,12 +12246,30 @@ detail hooks and subject search, `expectAuditHooksScoped`, and the showcase's ro
       search could search another 200; they take the newest first.
     - A page names its people through one cache, so the offered actors, the page's actors and the hooks' names ask the
       member list and the directory once per id.
-    - A detail hook or a subject search gets ten seconds, then the page goes on without it; a subject search that throws
-      or answers no array is treated as finding nothing. Search folds accents as well as letter case.
+    - A subject search that throws or answers no array is treated as finding nothing. Search folds Latin accents as
+      well as letter case.
     - An app hook is never run for SSSB's own verbs, which keep SSSB's `which`.
-    - A group of more than 200 verbs fails `audit-seam`, not a page.
+    - A group of more than 200 verbs fails `audit-seam`; loading the groups leaves it to fail only the filter that
+      names it.
     - The hooks skip a subject id that is not a row id's shape, which would fail the whole verb's batch as a cast error.
     - The showcase records no `detail.assignee` shaped like an address, which the audit detail's rules would refuse
       after the ticket is written.
     - Tests that could not fail were rewritten: the day range in zones where 10:00 UTC is another day, a walk past the
       first page with an actor filter and with a search, and terms holding `%` and `_`.
+- **What round 2 changed** (a Fable reviewer, on round 1's fixes; it found no read across teams and no
+  re-identification).
+    - Round 1's ten-second timeout around a hook stopped waiting, but not the hook: its transaction kept its connection,
+      and on pglite, where one connection sits behind a lock, a hook that asked for names inside its own transaction held
+      the lock for good. The timeout is gone. `personLabels` now throws when called inside the context's own
+      `withTenant` (an `AsyncLocalStorage` flag), which is what deadlocked. Rejected: a statement timeout set inside the
+      hook's transaction, which is engine SQL outside the database family (`db-family-fence`).
+    - The actor filter asks the people source and the trail both, always, and refuses alike, so neither the answer nor
+      its timing tells "the source names this id" from "this id acted here". A test now pins the named half: someone
+      who acted and whom no source names is refused.
+    - A term of accents alone folds to nothing and is refused (`q`). Folding lower-cases first, in the reader's locale,
+      then drops Latin accents only (U+0300 to U+036F), so a Turkish `İ` still matches `i`, and other scripts' marks stay.
+    - The names cache records only ids it asked about, in the source's batches of 500.
+    - `expectAuditHooksScoped` also runs each hook on the foreign rows alone, on the own rows alone (whose answers must
+      match the mixed batch's), and for the same reader with a `can` that admits nothing, where neither a hook nor the
+      search may answer: a hook keeping to the team by its own org filter, never asking `can`, now fails.
+    - The code rounds stop here: round 2's findings were in round 1's fixes, and these are their fixes.
