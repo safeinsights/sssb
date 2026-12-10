@@ -12348,9 +12348,8 @@ and the specs. It closes safeinsights/sssb#465.
 - **The twin** shows the active tenant and team's rows only, names the team's members only, holds the same groups,
   days, actor and search, and runs no hooks and no subject search. It pages by slicing the sorted rows (20 at a time),
   not through `keysetPageInMemory`: the list is whole in memory and newest first already.
-- **The showcase's static demo** is 1,033,722 bytes of its 1,035,000 budget (1,278, or 0.1%, to spare; it was 18,362).
-  The cost is the list's own logic; the components cost nothing to swap. The budget is not raised, since this change
-  fits; the next feature that adds to the showcase's demo will need to raise it, deliberately, with its own record.
+- **The showcase's static demo** grew past what its budget could carry: the entry below, "The showcase's static-demo
+  budget, raised for the audit list", has the measurements and the new number.
 - **What round 1 of review changed** (two Opus reviewers: code, and accessibility with leaks across teams; neither
   found a leak or a disagreement between the page's check and the API's).
     - The filter form no longer remounts on a new query, so the control used keeps its focus; "Clear filters" is always
