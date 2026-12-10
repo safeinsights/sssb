@@ -524,6 +524,10 @@
             "inboundMail": {
                 "title": "Mail you sent in",
                 "description": "The email you sent to the app's addresses."
+            },
+            "peopleDirectory": {
+                "title": "Your name in each team",
+                "description": "The name and verified email address the app recorded from your own sessions, in each team you used, and when it first and last saw you there."
             }
         },
         "readme": {

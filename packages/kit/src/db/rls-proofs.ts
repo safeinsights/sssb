@@ -4,6 +4,7 @@ import { auditListProofs } from './audit-list-proofs'
 import type { DbPort } from '../ports/db'
 import { jsonb } from './jsonb'
 import { keysetPage, parseDbKeysetCursor } from './keyset'
+import { peopleDirectoryProofs } from './people-directory-proofs'
 import { personalDataProofs } from './personal-data-proofs'
 import type { DB } from './schema'
 import { runWithTenant } from './with-tenant'
@@ -1434,4 +1435,10 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // idempotence, and that app_user still may not rewrite the append-only tables it writes. In its own module for its
     // size (./personal-data-proofs.ts).
     await personalDataProofs(context)
+
+    // ---- the people directory: `people_directory` (0028, safeinsights/sssb#474) ----
+    //
+    // Tenant isolation, the recording's upsert as app_user, no DELETE, and the CHECKs. In its own module
+    // (./people-directory-proofs.ts); its erasure is proved with the eraser's, above.
+    await peopleDirectoryProofs(context)
 }

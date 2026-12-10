@@ -524,6 +524,10 @@
             "inboundMail": {
                 "title": "Correo que enviaste",
                 "description": "El correo que enviaste a las direcciones de la aplicación."
+            },
+            "peopleDirectory": {
+                "title": "Tu nombre en cada equipo",
+                "description": "El nombre y la dirección de correo verificada que la aplicación registró de tus propias sesiones, en cada equipo que usaste, y cuándo te vio allí por primera y última vez."
             }
         },
         "readme": {
