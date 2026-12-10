@@ -1,5 +1,6 @@
 import type { Transaction } from 'kysely'
 import { PERSONAL_COPY_AUDIT_ACTIONS } from '../core/audit'
+import { type AuditListRow, type AuditRowFilter, type AuditSubjectRef, isAuditInstant } from '../core/audit-list'
 import type { KeysetPosition } from '../core/keyset'
 import type { DbPort } from '../ports/db'
 import { requireAuditListScope, type AuditListScope } from './audit-list-scope'
@@ -30,46 +31,19 @@ import type { DB } from './schema'
 /** The most values one filter list, or one list of a search, may hold. */
 export const AUDIT_LIST_MAX_IDS = 200
 
-/** One audit subject a search resolved to: the row's `subject_type` and `subject_id`. */
-export interface AuditSubjectRef {
-    type: string
-    id: string
-}
+/**
+ * The filters of one walk, and the search a server resolved a term to: `AuditRowFilter` (`@sssb/kit/core/audit-list`),
+ * whose meaning this query holds in SQL as `filterAuditRowsInMemory` holds it in memory. Each filter given narrows the
+ * list; an empty `verbs` or `actorIds`, or a search with nothing in it, admits no row at all, so a filter that resolved
+ * to nothing never reads as "no filter".
+ */
+export type AuditEventFilter = AuditRowFilter
 
 /**
- * What a search resolved to before it reached the log: never the term. A row matches when ANY list holds its value
- * (its verb, its actor, or its subject). Every list left out or empty, the search matches nothing.
+ * One row of the list, camel-cased: an `AuditListRow`, its `at` as Postgres renders it, in UTC with microseconds
+ * (`2026-12-10T09:30:00.123456Z`). `detail` is the row's own, unchecked: render it as text or not at all.
  */
-export interface AuditEventSearch {
-    verbs?: readonly string[]
-    actorIds?: readonly string[]
-    subjects?: readonly AuditSubjectRef[]
-}
-
-/**
- * The filters of one walk. Each one given narrows the list; an empty `verbs` or `actorIds` admits no row at all, so a
- * filter that resolved to nothing never reads as "no filter".
- */
-export interface AuditEventFilter {
-    verbs?: readonly string[]
-    actorIds?: readonly string[]
-    search?: AuditEventSearch
-    /** An instant (ISO 8601): rows at or after it. */
-    from?: string
-    /** An instant (ISO 8601): rows strictly before it. */
-    to?: string
-}
-
-/** One row of the list, camel-cased. `detail` is the row's own, unchecked: render it as text or not at all. */
-export interface AuditEventRow {
-    id: string
-    /** The row's instant as Postgres renders it, in UTC with microseconds (`2026-12-10T09:30:00.123456Z`). */
-    at: string
-    orgId: string
-    actorUserId: string
-    action: string
-    subjectType: string
-    subjectId: string | null
+export interface AuditEventRow extends AuditListRow {
     detail: unknown
 }
 
@@ -85,32 +59,11 @@ function bounded<T>(name: string, list: readonly T[] | undefined): readonly T[] 
 }
 
 /**
- * An ISO 8601 instant that names its zone: a date, a time to the minute (seconds and up to six fraction digits
- * optional), and `Z` or an offset. Without the zone Postgres would read the bound in the session's time zone, which no
- * adapter pins.
- */
-const INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?(?:Z|[+-](\d{2}):(\d{2}))$/
-
-/** Whether `text` is an instant {@link INSTANT} describes on a real calendar day, in a year `timestamptz` holds. */
-function isInstant(text: string): boolean {
-    const match = INSTANT.exec(text)
-    if (match === null) return false
-    const [year, month, day, hour, minute, second = 0, offsetHour = 0, offsetMinute = 0] = match
-        .slice(1)
-        .map((part) => (part === undefined ? undefined : Number(part)))
-    if (year! < 1 || hour! > 23 || minute! > 59 || second > 59 || offsetHour > 15 || offsetMinute > 59) return false
-    // Round-trip the date, so a day the month does not have (`2021-02-30`) is refused rather than rolled over.
-    const date = new Date(Date.UTC(2000, month! - 1, day!))
-    date.setUTCFullYear(year!)
-    return date.getUTCFullYear() === year && date.getUTCMonth() === month! - 1 && date.getUTCDate() === day
-}
-
-/**
  * A bound, checked so that a malformed one is refused here, never failing as a cast error inside the query (which the
  * Data API reports with no SQLSTATE) or read in a zone it does not name.
  */
 function instant(name: string, value: string | undefined): string | undefined {
-    if (value !== undefined && !isInstant(value))
+    if (value !== undefined && !isAuditInstant(value))
         throw new Error(
             `SSSB: listAuditEvents: ${name} is not an ISO 8601 instant with a zone (@sssb/kit, src/db/audit-list.ts)`,
         )

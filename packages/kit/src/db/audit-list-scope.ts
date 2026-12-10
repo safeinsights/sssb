@@ -7,11 +7,13 @@
  * scope only by SSSB's own code, the list's authorization above all.
  * Two guards, one for each way round them:
  *
- * - the brand makes a plain `{ tenantId, orgId }`, such as one built from a request's parameters, a compile error
+ * - the brand makes a plain object of the same fields, such as one built from a request's parameters, a compile error
  *   where a scope is expected;
  * - a cast gets past the brand, so the query also checks, at run time, that the object it was handed is one this module
  *   minted ({@link requireAuditListScope}), and refuses any other.
  */
+
+import type { AbilityActor } from '../core/abilities'
 
 declare const AUDIT_LIST_SCOPE: unique symbol
 
@@ -20,6 +22,10 @@ export interface AuditListScope {
     readonly tenantId: string
     /** The org's row id (a uuid), never its slug. */
     readonly orgId: string
+    /** The same org's slug, as the session and the auth port name it. */
+    readonly orgSlug: string
+    /** Who reads: the session's person, whose read of the list was authorized, for what the list asks of them later. */
+    readonly actor: AbilityActor
     readonly [AUDIT_LIST_SCOPE]: true
 }
 
@@ -27,8 +33,18 @@ export interface AuditListScope {
 const minted = new WeakSet<object>()
 
 /** Mints a scope. Only code that has just authorized the reader's read of the org's trail calls it. */
-export function auditListScope(fields: { tenantId: string; orgId: string }): AuditListScope {
-    const scope = Object.freeze({ tenantId: fields.tenantId, orgId: fields.orgId }) as AuditListScope
+export function auditListScope(fields: {
+    tenantId: string
+    orgId: string
+    orgSlug: string
+    actor: AbilityActor
+}): AuditListScope {
+    const scope = Object.freeze({
+        tenantId: fields.tenantId,
+        orgId: fields.orgId,
+        orgSlug: fields.orgSlug,
+        actor: Object.freeze({ ...fields.actor }),
+    }) as AuditListScope
     minted.add(scope)
     return scope
 }

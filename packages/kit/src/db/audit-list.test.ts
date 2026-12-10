@@ -18,6 +18,16 @@ const untouched = new Proxy({} as DbPort, {
 const scope = auditListScope({
     tenantId: '00000000-0000-4000-8000-000000000001',
     orgId: '00000000-0000-4000-8000-000000000002',
+    orgSlug: 'depot',
+    actor: {
+        kind: 'person',
+        credential: { kind: 'session', id: null },
+        userId: 'user-ada',
+        role: 'admin',
+        restricted: false,
+        activeOrgId: 'depot',
+        manageAll: false,
+    },
 })
 const first = { after: null, limit: 20 }
 
@@ -88,7 +98,7 @@ describe('listAuditEvents, before any query', () => {
 
 describe('the scope', () => {
     it('refuses a scope its authorization did not mint, a cast to the type included', async () => {
-        const forged = { tenantId: scope.tenantId, orgId: scope.orgId } as unknown as AuditListScope
+        const forged = { ...scope } as unknown as AuditListScope
         await expect(listAuditEvents(untouched, forged, {}, first)).rejects.toThrow(/did not mint/)
         await expect(listAuditActorIds(untouched, forged)).rejects.toThrow(/did not mint/)
         // A copy of a minted one is not minted either.
