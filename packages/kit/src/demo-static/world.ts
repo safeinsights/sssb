@@ -1151,7 +1151,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         return buildDemoArchive({
             sources: {
                 person: subject,
-                name: subject.id === person?.id ? name : subject.name,
+                name: displayNames[subject.id] ?? subject.name,
                 notifications,
                 notifPrefs,
                 acceptances,
@@ -1537,7 +1537,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             throw new Error('role not assignable')
         }
         if (!person) return
-        // The display name honours an unsaved profile edit, like the rest of the signed-in header.
+        // The name they saved on their profile, like the rest of the signed-in header.
         if (!inviteInto({ ...person, name }, activeOrgSlug, email, role)) {
             setInviteError(tOrg('inviteDuplicate'))
             throw new Error('duplicate')

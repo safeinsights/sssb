@@ -518,6 +518,16 @@ describe("a copy of a person's data", () => {
         expect(noCopies.current.personalData.selfView?.offers.export).toBe(false)
     })
 
+    it('holds the name the person saved, when an operator asks for it too', async () => {
+        const world = await renderWorld()
+        act(() => world.current.signIn('fixture-crew'))
+        act(() => world.current.saveProfile({ name: 'Cy Renamed' }))
+        await as(world, 'fixture-steward', (data) => data.requestExportFor('fixture-crew'))
+        act(() => world.current.signIn('fixture-crew'))
+        act(() => world.current.personalData.downloadExport())
+        expect(JSON.parse((await savedCopy())['account.json'] ?? '')).toMatchObject({ name: 'Cy Renamed' })
+    })
+
     it('can be asked for by an operator, and is never downloaded by one', async () => {
         const world = await renderWorld()
         await as(world, 'fixture-steward', (data) => data.requestExportFor('fixture-crew'))
