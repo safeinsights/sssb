@@ -1376,3 +1376,11 @@ spelling is the weaker identity. Identity as the ONLY match (which would close t
 caller on some path. A handler mounted under another verb than its name's is judged under the verb it is exported as,
 so a mutation mounted as `GET` would pass the scan without the cross-site guard: each kit handler refuses any other
 method with a 405 (`refuseOtherMethod`, `@sssb/kit/server-lib/route-respond`), which its tests pin, not the scan.
+
+## Addendum (2026-12-10, later): what the identity match rests on
+
+From the release review of safeinsights/sssb#472. The addendum above says the kit is located "with Node's resolver".
+More exactly, it is `require.resolve` as the process running the scan answers it: the conformance suite runs under
+Vitest, which leaves Node's resolver alone, while a loader such as `tsx` rewrites it through a tsconfig's `paths`. The
+"separate change, filed as an issue" there is safeinsights/sssb#478, which now also holds that point and the case of an
+app that is itself the kit.

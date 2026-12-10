@@ -12023,3 +12023,28 @@ safeinsights/sssb#472, slice 3 of 3: the nine operators' handlers
   guide's line on the acceptance lookup (`findAcceptancesPOST` authorizes `read` on a `PersonalDataRequest`, not a bare
   `manageAll`) and gave each route its own comment in the changeset. Filed safeinsights/sssb#493: the operators' client
   glue is still copied from the demonstration app.
+
+## The kit's personal-data handlers: the release review's fixes (2026-12-10, `fix/pd-routes-release-review`)
+
+The whole-branch review of safeinsights/sssb#472 (a Fable reviewer) found nothing above LOW. Seven LOWs:
+
+- **S1, S4:** the scan header and an ADR-0012 addendum now say the kit is located by `require.resolve` in the process
+  that runs the scan. Where the entries above and that ADR say identity as the only match was "filed as an issue", it is
+  safeinsights/sssb#478.
+- **S2:** an app that is itself the kit gets a look-alike counted by a relative import; added to safeinsights/sssb#478
+  with S1's point (both reproduced).
+- **S3 was wrong, and so was slice 1's record of it.** An app whose tsconfig resolves with `node16` or `nodenext` does
+  **not** see its re-exported kit handlers read `open`: the scan passes TypeScript's resolver no resolution mode, so the
+  kit's extensionless imports resolve (probed with a linked and a copied kit; forced into ESM mode they do not).
+  Slice 1's entry took the claim from a reviewer's reasoning and recorded it without running it. No issue filed;
+  `route-scan.test.ts` now pins both modes (forcing ESM mode in `sameModule` fails them).
+- **S5:** a `restricted` person in the staff org would pass every operators' handler; the fixed-org refusal of that
+  case is `fixedOrgProblem`'s alone. The handlers' header says so, and a kit test holds both halves (the check
+  weakened, it fails).
+- **S6:** the guide says only a re-export is followed, and a scan case pins that a route calling a kit handler from its
+  own body reads `open`.
+- **S7:** the starter's `respond.ts` no longer re-exports `requireUuidParam` (no starter route uses it; the kit ships
+  and tests it), and its duplicate test is gone. **Rejected: keep it for an adopter's first `[id]` route**: an unused
+  re-export in the scaffold, one import away in the kit, and the comment says where.
+- **An empty changeset:** what changes for an adopter is described in the pending entries (the scaffold one is
+  corrected).

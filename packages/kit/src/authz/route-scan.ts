@@ -102,8 +102,10 @@ import { parentDomainProblem } from '../server-lib/cross-site'
  * followed and the kit's own body is judged by every rule here, as a route's is. The kit's source imports its modules
  * relatively (`../authz/authorize`), so a module is also matched by IDENTITY (`RootScanner.sameModule`), in one case
  * only: a relative specifier, written in a file whose real path is inside the kit's own `src`, that resolves (by real
- * path) to the very file the spelled module resolves to from the app's directory by Node's resolver (never through a
- * tsconfig `paths` entry), and that could load no other file (`moduleCandidates`). An app's own file is outside the
+ * path) to the very file the spelled module resolves to from the app's directory by `require.resolve` (as the process
+ * running the scan answers it: the conformance suite runs under Vitest, which leaves Node's resolver alone, so no
+ * tsconfig `paths` entry reaches it; a loader such as `tsx` rewrites it through `paths`, safeinsights/sssb#478), and
+ * that could load no other file (`moduleCandidates`). An app's own file is outside the
  * kit's `src`, so its imports count by their spelling alone, as they always have; an app that makes itself the kit
  * (its package named `@sssb/kit`, or the kit linked into its tree) gains nothing by it, since the spelled import already
  * counts whatever that name resolves to. A kit barrel that re-exports `authorize` resolves to the barrel, not to the

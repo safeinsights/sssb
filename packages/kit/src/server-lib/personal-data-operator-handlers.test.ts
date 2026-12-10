@@ -1,6 +1,8 @@
 // @vitest-environment node
 // happy-dom (the default here) drops the forbidden `sec-*` request headers the cross-site guard reads.
+import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fixedOrgProblem } from '../adapters/auth-tenancy'
 import type { AuthUser } from '../ports/auth'
 import {
     AmbiguousAccountError,
@@ -462,6 +464,18 @@ describe('nobody a fixed org source signs in passes an operators’ handler', ()
         ['`none`, placed in a team', user({ id: 'fixture-none', role: 'none', restricted: true })],
         ['`restricted`, placed in a team', user({ id: 'fixture-restricted', role: 'restricted', restricted: true })],
     ]
+
+    it('refuses the deployment that would put `restricted` in the staff org, since these handlers would let them through', async () => {
+        // A `restricted` person in the staff org has standing, so is an operator to every ability: what keeps that out of
+        // a fixed org source is the auth port's start-up check, not these handlers.
+        expect(fixedOrgProblem({ kind: 'fixed', homeOrgSlug: staffOrgSlug, role: 'restricted' }, staffOrgSlug)).toMatch(
+            /AUTH_HOME_ORG_SLUG is the staff org/,
+        )
+        h.requireUser.mockResolvedValue(
+            user({ id: 'fixture-restricted', role: 'restricted', restricted: true, orgSlug: staffOrgSlug }),
+        )
+        expect((await list()).status).toBe(200)
+    })
 
     it('lists every handler the module exports', () => {
         expect(ALL.map(([name]) => name).sort()).toEqual(Object.keys(handlers).sort())
