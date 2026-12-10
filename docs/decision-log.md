@@ -11895,9 +11895,9 @@ hooks and the screen are later slices on the same branch.
 - **`keysetPage` takes a table with no `created_at`, through two overloads.** One requires `orderBy` and accepts any
   table with an `id` (`KeysetPagedTableName`); the other is the old signature, `orderBy` optional, for a
   `KeysetTableName`. Rejected: one signature whose trailing argument is optional or required by a conditional type
-  on the table, the approved plan's first choice. Compiled, it broke every inline-arrow caller with no `orderBy`:
-  TypeScript checks the call's arity while the table is still at its constraint, and the union of all pageable tables
-  has no `created_at` in common. Also rejected: a sibling `keysetPageBy` (two functions whose contract must stay in
+  on the table, the approved plan's first choice. Compiled, it refused an inline-arrow caller that leaves `orderBy` out
+  ("Expected 4 arguments, but got 3", the jobs walk in `packages/kit/src/db/rls-proofs.ts`), as if the table were still
+  its constraint, the union of all pageable tables, which share no `created_at`. Also rejected: a sibling `keysetPageBy` (two functions whose contract must stay in
   step), loosening the bound alone (a table with no `created_at` and no `orderBy` would compile and fail in SQL), and a
   generated `created_at` column on `audit_events` (a rewrite of an append-only table).
 - **The index is `audit_events_org_at_id_idx`, migration 0029,** on `(tenant_id, org_id, at DESC, id DESC)`. Not
@@ -11922,17 +11922,19 @@ hooks and the screen are later slices on the same branch.
 - **Filters are lists of values, checked before any query.** A list over 200 values throws (a caller's bug, refused
   with its name and never its values), a bound that is not an instant throws rather than failing as a cast inside the
   query, and an empty `verbs`, `actorIds` or search admits nothing, so a filter that resolved to nothing never reads as
-  "no filter". The plan's top-level subject filter is left out: nothing offers one, and a search's subjects cover the
+  "no filter". The plan's "capped at 200 before SQL" is a refusal, not a cap. The plan's top-level subject filter is
+  left out: nothing offers one, and a search's subjects cover the
   use. Rejected: truncating a long list silently, which would change a walk's rows without saying so.
 - **A row's `at` is the pager's own rendering** (`keyset_at`: UTC, microseconds, the same text on every driver), not
-  the driver's `Date`, which loses the microseconds.
+  the column as a driver returns it (node-postgres gives a `Date`, which keeps milliseconds only). `keysetPage`'s rows
+  are now typed with the `keyset_at` they always carried, so reading it needs no cast.
 - **Actor candidates (`listAuditActorIds`)** are the org's distinct `actor_user_id`s with no `:`, most recently active
   first, at most 200, leaving out anyone whose only rows are their own copy. The list offers one only once the
   reader's people source names it (a later slice). It reads the org's whole trail, so it is called once when a walk
   starts, never per page. Rejected: candidates from a people source alone, which the people directory's ids-only
   reader cannot list; and a window over the org's newest 5000 rows, tried in review. Under RLS Postgres will not use
   column statistics for a non-leakproof operator such as `LIKE`, so the window's plan still read and sorted the whole
-  trail (measured at 136k rows), and the window narrowed the candidates: one bulk invite of 5000 people would leave
+  trail (the reviewer's EXPLAIN ANALYZE on pglite, as a role RLS applies to: 136k of an org's rows read), and the window narrowed the candidates: one bulk invite of 5000 people would leave
   everyone else unfilterable and unsearchable by name.
 - **What review left as it is.** A runtime check (a module-private `WeakSet`) refuses a scope the list's authorization
   did not mint, a cast included; a test refuses a published module that re-exports the minter directly. A transitive

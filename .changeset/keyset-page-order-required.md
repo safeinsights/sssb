@@ -18,7 +18,7 @@ carried: the ordering key as Postgres renders it, in UTC with microseconds.
 
 **To adopt.** Page such a table with its NOT NULL `timestamptz` column, and a `build` whose parameter is typed so
 TypeScript reads the table before it checks the column:
-`keysetPage(db, { tenantId, after, limit }, (trx: Transaction<DB>) => trx.selectFrom('audit_events').select([...]).where('org_id', '=', orgId), 'at')`.
+`keysetPage(db, { tenantId, after, limit }, (trx: Transaction<DB>) => trx.selectFrom('audit_events').select(['id', 'action']).where('org_id', '=', orgId), 'at')`.
 
 **Now deletable.** A cast of `keysetPage`'s `build` or table type, written to page a table whose time column is not
 `created_at`.

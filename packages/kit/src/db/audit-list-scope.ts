@@ -2,8 +2,9 @@
  * The scope a team's audit list reads in (safeinsights/sssb#473): one tenant, and one org inside it, both resolved
  * from the reader's own session after the list's read was authorized.
  *
- * Internal on purpose: this module has no subpath in `@sssb/kit`'s `exports`, so an app cannot import the minter, and
- * the list's query (./audit-list.ts) can be handed a scope only by SSSB's own code, the list's authorization above all.
+ * Internal on purpose: this module has no subpath in `@sssb/kit`'s `exports`, and `sssb/no-path-into-kit` refuses an
+ * app's path into the package, so an app cannot import the minter, and the list's query (./audit-list.ts) is handed a
+ * scope only by SSSB's own code, the list's authorization above all.
  * Two guards, one for each way round them:
  *
  * - the brand makes a plain `{ tenantId, orgId }`, such as one built from a request's parameters, a compile error
@@ -36,6 +37,6 @@ export function auditListScope(fields: { tenantId: string; orgId: string }): Aud
 export function requireAuditListScope(scope: AuditListScope): void {
     if (!minted.has(scope))
         throw new Error(
-            'SSSB: the audit list was handed a scope its authorization did not mint (@sssb/kit/db/audit-list)',
+            'SSSB: the audit list was handed a scope its authorization did not mint (@sssb/kit, src/db/audit-list.ts)',
         )
 }

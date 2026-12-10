@@ -8,8 +8,8 @@ import type { DB } from './schema'
 
 /**
  * A team's audit trail as a list (safeinsights/sssb#473): one org's `audit_events`, newest first, a page at a time,
- * narrowed by filters a server resolved. The query half; who may read it, what a filter or a search resolves to, and
- * how a row is shown are `@sssb/kit/server-lib/audit-list`'s.
+ * narrowed by filters a server resolved. The query half: who may read it, what a filter or a search resolves to, and
+ * how a row is shown are decided above this module, by the list's authorization (safeinsights/sssb#473).
  *
  * - **Scope.** It reads in an {@link AuditListScope}, which only SSSB's own authorization mints (./audit-list-scope.ts
  *   has no published subpath), never an org taken from a request. The tenant is `withTenant`'s, so RLS holds every
@@ -79,7 +79,7 @@ const EMPTY: KeysetPage<AuditEventRow> = { rows: [], nextCursor: null }
 function bounded<T>(name: string, list: readonly T[] | undefined): readonly T[] | undefined {
     if (list !== undefined && list.length > AUDIT_LIST_MAX_IDS)
         throw new Error(
-            `SSSB: listAuditEvents: ${name} holds ${list.length} values, over the ${AUDIT_LIST_MAX_IDS} a list may hold (@sssb/kit/db/audit-list)`,
+            `SSSB: listAuditEvents: ${name} holds ${list.length} values, over the ${AUDIT_LIST_MAX_IDS} a list may hold (@sssb/kit, src/db/audit-list.ts)`,
         )
     return list
 }
@@ -112,7 +112,7 @@ function isInstant(text: string): boolean {
 function instant(name: string, value: string | undefined): string | undefined {
     if (value !== undefined && !isInstant(value))
         throw new Error(
-            `SSSB: listAuditEvents: ${name} is not an ISO 8601 instant with a zone (@sssb/kit/db/audit-list)`,
+            `SSSB: listAuditEvents: ${name} is not an ISO 8601 instant with a zone (@sssb/kit, src/db/audit-list.ts)`,
         )
     return value
 }

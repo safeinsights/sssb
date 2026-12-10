@@ -162,8 +162,9 @@ export function keysetPage<TB extends KeysetPagedTableName, O extends { id: stri
  * {@link keysetPage} ordered by `created_at`, for a table that has one: `orderBy` may be left out.
  *
  * Two overloads rather than one signature whose trailing argument is optional or required by a
- * conditional type on `TB`: TypeScript checks a call's arity while `TB` is still at its constraint, so
- * that conditional made every inline-arrow caller with no `orderBy` fail to compile (safeinsights/sssb#473).
+ * conditional type on `TB`: compiled, that conditional refused an inline-arrow caller that leaves `orderBy`
+ * out ("Expected 4 arguments, but got 3", the jobs walk in ./rls-proofs.ts), as if `TB` were still its
+ * constraint, whose tables share no `created_at` (safeinsights/sssb#473).
  */
 export function keysetPage<TB extends KeysetTableName, O extends { id: string }>(
     db: DbPort,

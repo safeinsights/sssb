@@ -6,8 +6,8 @@ import { AUDIT_LIST_MAX_IDS, listAuditActorIds, listAuditEvents } from './audit-
 import { auditListScope, type AuditListScope } from './audit-list-scope'
 
 // What the list decides before it reaches a database. Its SQL behaviour (the scope, the filters held on every page,
-// the search's OR, the order, the person's own copy left out) is proved on pglite and on real Postgres, through both
-// drivers, in ./audit-list-proofs.ts.
+// the search's OR, the order, the person's own copy left out) is proved in ./audit-list-proofs.ts, which runs on
+// pglite, and on real Postgres through node-postgres and through the Data API driver (its emulator in the contract runs).
 
 /** A port that fails the test if anything reaches it. */
 const untouched = new Proxy({} as DbPort, {
@@ -49,7 +49,8 @@ describe('listAuditEvents, before any query', () => {
     })
 
     it('refuses a bound that is not an ISO instant naming its zone, rather than letting the query fail or shift', async () => {
-        // Each of these parses in V8 (`Date.parse`), and Postgres refuses it or reads it in the session's zone.
+        // All but the first two parse in V8 (`Date.parse`), which the check used to be. Postgres refuses each, reads it in
+        // the session's zone, or reads it otherwise than its text (`24:00` is the next day's midnight).
         for (const bound of [
             'yesterday',
             '',
