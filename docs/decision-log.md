@@ -12365,3 +12365,13 @@ and the specs. It closes safeinsights/sssb#465.
     - Left: the demo offers the page to a team's managers only, where the server also admits an operator in the staff
       org of any role (the demo's operator is an admin there). Under a fixed org source the team page, which links the
       activity, is closed to people of role `none`: an app there links it from its own header (the release note says so).
+
+## The showcase's static-demo budget, raised for the audit list (2026-12-10, `feat/audit-list-screen`)
+
+The activity page in the demo (the audit list's screen, the demo's twin of it, and the list's pure logic it shares with
+the server: verb groups, the URL query, filtering, the search's resolution, the wire, the day bounds) adds about 18 KB
+to the single-file build: showcase 1016638 bytes before, 1034589 after review round 1's fixes, leaving 411 bytes of 1035000. Tried before raising: `Table.ScrollContainer` swapped for a plain scrolling `div` (31 bytes), `Select` for
+`NativeSelect` (13 bytes more, not fewer). The cost is the logic itself, which the twin must run to hold the server's
+rules. The showcase's budget goes from 1035000 to 1065000, its 3% rule (30411 bytes of room). The starter's budget
+still holds. Rejected: a twin that shows rows with no filters or search, which would leave the demo showing little of
+what the server does; and keeping 1035000, which any later change would exceed.
