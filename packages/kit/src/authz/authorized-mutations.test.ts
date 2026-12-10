@@ -113,6 +113,9 @@ describe('every API route handler is authorized', () => {
             'simulator/sibling-gate/route.ts',
             'personal-data/route.ts',
             'personal-data/export/route.ts',
+            'personal-data/erase/route.ts',
+            'personal-data/export/[id]/download/route.ts',
+            'personal-data/requests/[id]/cancel/route.ts',
         ]) {
             expect([...fixtureRels], rel).toContain(rel)
         }
@@ -170,6 +173,9 @@ describe('every API route handler is authorized', () => {
         for (const [rel, verb] of [
             ['personal-data/route.ts', 'GET'],
             ['personal-data/export/route.ts', 'POST'],
+            ['personal-data/erase/route.ts', 'POST'],
+            ['personal-data/export/[id]/download/route.ts', 'GET'],
+            ['personal-data/requests/[id]/cancel/route.ts', 'POST'],
         ] as const) {
             const route = fixture.find((r) => r.rel === rel)
             const handler = route?.handlers.find((h) => h.verb === verb)
