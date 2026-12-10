@@ -831,7 +831,8 @@ export function buildHeldNotice(
 /**
  * The sections of a copy, in order: the names the framework's own copy uses (`FRAMEWORK_EXPORT_SECTIONS`, a database
  * module the demo cannot import), labelled from the catalog's `personalData.sections`. The demo holds nothing for
- * `schedules` and `webhookEndpoints` (no row names a person), so those two sections are empty.
+ * `schedules` and `webhookEndpoints` (no row names a person), so those two sections are empty, and nothing yet for
+ * `peopleDirectory`, which the demo's world does not record.
  */
 const SECTIONS = [
     'notifications',
@@ -842,6 +843,7 @@ const SECTIONS = [
     'schedules',
     'webhookEndpoints',
     'inboundMail',
+    'peopleDirectory',
 ] as const
 
 type Row = Record<string, unknown>
@@ -925,6 +927,7 @@ function rowsOf(sources: PersonalDataSources): Record<(typeof SECTIONS)[number],
                 status: m.status,
                 created_at: m.createdAt,
             })),
+        peopleDirectory: [],
     }
 }
 

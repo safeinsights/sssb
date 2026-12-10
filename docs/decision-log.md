@@ -11885,3 +11885,58 @@ done with each, and corrects one sentence of "A layered display time zone" above
 - **An empty changeset** (`.changeset/app-asks-release-review.md`): what this PR changes for an adopter is described in
   the pending time zone entries it corrects, which no release has carried yet, and the `changeset-required` gate counts
   only an added file.
+
+## The people directory's store (2026-12-10, `feat/people-directory-store`)
+
+The first slice of safeinsights/sssb#474 (with #469): the table every directory strategy that keeps rows shares, its
+erasure, its place in the person's copy and in the replay. Nothing writes it yet; the recording at sign-in and the
+reader come in later slices of the same plan. The plan's decisions (a strategy behind one reader interface, recording
+from each person's own session, per-team rows, former members named on their own team's rows) are the maintainer's,
+recorded with those slices.
+
+- **A surrogate `id`, and `(tenant_id, org_id, user_id)` unique.** The plan named the triple as the primary key. Every
+  framework table has an `id`, and the erasure proof, the conformance check and `expectPersonErased`'s callers key rows
+  by it; the unique constraint is what the recording's upsert converges on. Rejected: the triple as the primary key,
+  which every one of those would need special-casing for.
+- **No DELETE for `app_user`, and UPDATE of four columns alone.** Nothing on the request path removes a row: the
+  recording upserts, and the person's erasure deletes through `sssb_erase_person`, which the plan already required. A
+  later sighting changes the name, the address, the binding and the last sighting, so only those may be updated: a
+  request can never move a recorded name to another person, team or tenant, nor rewrite the first sighting. Rejected:
+  the full grant the plan listed, which would let any route delete anyone's row in its tenant, or rewrite whose it is.
+- **The team is held to the row's tenant.** `(tenant_id, org_id)` references `organizations (tenant_id, id)` (0018's
+  unique pair), cascading on the team's deletion. A foreign key checks no policy, so `org_id` alone would let a row of
+  one tenant name another tenant's team, and go when that team was deleted (both reviewers of this slice). Rejected:
+  `org_id` alone.
+- **An erasure also clears one of the person's addresses from another account's row.** Every other framework table
+  the eraser touches is scrubbed of the person's addresses as well as their id; a directory row of an earlier account
+  of theirs, in a team it no longer acts in, would otherwise keep the address for good. The row is kept with the
+  address null (an address CHECK refuses the unlinked token), and the replay's candidates include the address column
+  so a restored row is found by it. Rejected: the id alone as the person's identity here (the privacy reviewer's
+  alternative), which leaves exactly that row behind.
+- **The row keeps the team's binding (`provider_org_id`) it was written under.** A reader will be shown a row only
+  while that equals the team's binding now, so a team an operator rebinds to another provider organization never shows
+  its new members the old one's people. Rejected: a trigger on `organizations` that deletes the team's rows on a
+  rebind. An operator binds as the database owner, and a trigger runs as the owner with no tenant set, which the
+  forced policy shows no rows (`packages/kit/src/db/rls-coverage.ts`, on FORCE), so it would delete nothing (the plan's
+  second review).
+- **Its own CHECKs.** No empty id and none with a `:` (no machine, `system:` writer or erased pseudonym is ever a row),
+  a name of 1 to 200 characters, an address of the eraser's shape, and a last sighting no earlier than the first.
+- **The export section is `peopleDirectory`.** The conformance suite fails two sections whose names differ only by
+  case, so a generic `directory` was likelier to collide with a section an app already has.
+- **Seed rows for the conformance check only.** `seedPeopleDirectory` (`@sssb/kit/db/seed`, not published) records
+  every seed person in the teams they belong to, and the conformance suite's personal-data check calls it on its own
+  copy of the world, so every app's seed exercises the eraser's delete. A simulated world does not call it: it fills
+  the table from the sessions that sign in, as a deployment does. Rejected: directory rows in `packages/seed` and the
+  fixture's seed, which would name everyone in a fresh dev world before anyone signed in.
+- **Probes, each seen red and then green.** The eraser's `DELETE` removed (the RLS proof suite and the conformance
+  erasure check fail, on the kit's fixture and on the starter); the policy made tenant-blind (coverage fails; with
+  coverage skipped, the directory's own proof fails at its read isolation); FORCE removed (coverage fails); the
+  conformance map's `people_directory` entry removed (the starter's erasure check fails on every seed person); the
+  replay's id column removed, then its address column (each one's new replay test fails: the restored person is
+  reconciled instead of erased again); the foreign key on `org_id` alone (the cross-tenant team is accepted); the full
+  UPDATE grant (a request moves a row's tenant); the address clearing disabled (the erasure proof's counts and its
+  earlier-account row).
+- **For the recording (next slice).** Its upsert keeps the last sighting from moving back
+  (`GREATEST(people_directory.last_seen_at, excluded.last_seen_at)`, as the store's proof writes it), so a clock behind
+  the stored first sighting cannot fail the row's CHECK for good; and it logs a failed write by SQLSTATE and constraint
+  alone, since Postgres's error detail prints the whole row, name and address included (the privacy reviewer).

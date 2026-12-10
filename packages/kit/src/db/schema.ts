@@ -268,6 +268,26 @@ interface PersonalDataRequestsTable {
     step3_done: string[] | null
 }
 
+/**
+ * One person in one team, as their own session recorded them (migration 0028, safeinsights/sssb#474): the people
+ * directory's store. Unique per `(tenant_id, org_id, user_id)`.
+ */
+interface PeopleDirectoryTable {
+    id: Generated<string>
+    tenant_id: string
+    org_id: string
+    /** The identity provider's id of the person: never empty, never holding a `:` (CHECK). */
+    user_id: string
+    /** The team's provider binding when the row was written, or null under a fixed org source (0028 says why). */
+    provider_org_id: string | null
+    /** At most 200 characters (CHECK), or null. */
+    name: string | null
+    /** The primary address, only while the provider said it was verified; else null. */
+    email: string | null
+    first_seen_at: ColumnType<Date | string, Date | string | undefined, Date | string>
+    last_seen_at: ColumnType<Date | string, Date | string | undefined, Date | string>
+}
+
 interface ServiceKeysTable {
     id: Generated<string>
     tenant_id: string
@@ -296,4 +316,5 @@ export interface DB extends AppTables {
     agreements: AgreementsTable
     agreement_acceptances: AgreementAcceptancesTable
     personal_data_requests: PersonalDataRequestsTable
+    people_directory: PeopleDirectoryTable
 }

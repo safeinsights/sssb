@@ -475,6 +475,7 @@ describe("a copy of a person's data", () => {
             'sections/jobs.json',
             'sections/notificationPreferences.json',
             'sections/notifications.json',
+            'sections/peopleDirectory.json',
             'sections/schedules.json',
             'sections/webhookEndpoints.json',
         ])
