@@ -11989,6 +11989,10 @@ wording. Decisions made here:
   (`runPersonalDataTick`), with the count. Rejected: a warning in the run, as `export.replay`'s, which would say it
   once per export; and writing `last_error` on the row, which the floor exists to avoid (the run claims nothing and
   writes nothing). Reporting the tick's shift and the count in its result is filed with the "overdue" signal.
+- **The widened `reason` union stays in that entry, not a `seam` file of its own.** An app that switches on it
+  exhaustively fails its type check, which the README's `seam` covers, but the release review judged it additive (on a
+  published subpath, not on ADR-0014 part 10's breaking list) and no code reads it but the tick; the entry tells such
+  code to add the case. Rejected: a second, `seam`/`optional` changeset for one sentence.
 - **An empty changeset** (`.changeset/pd-tick-release-review.md`): what this PR changes for an adopter (the warning, the
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.

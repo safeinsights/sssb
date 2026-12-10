@@ -167,7 +167,7 @@ async function insertErasure(holdUntil: Date, announced = true, subject = 'fixtu
     return row.id
 }
 
-/** An export of harbor asked for a minute ago, of a person the identity provider does not know; returns its id. */
+/** How many attempts a personal-data request has spent. */
 async function attemptsOf(id: string): Promise<number> {
     const { fakeDb } = await import('../adapters/fake/db')
     const row = await fakeDb
@@ -179,6 +179,7 @@ async function attemptsOf(id: string): Promise<number> {
     return row.attempts
 }
 
+/** An export of harbor asked for a minute ago, of a person the identity provider does not know; returns its id. */
 async function insertExport(subject: string): Promise<string> {
     const { fakeDb } = await import('../adapters/fake/db')
     await fakeDb.ready()

@@ -149,34 +149,36 @@ export const DELIVERIES_WINDOW_MS = 16_000
 export const START_LEEWAY_MS = 2_000
 /**
  * How long after the tick's start the personal-data drain's erasure half may start an erasure's run
- * (safeinsights/sssb#101), later by the tick's shift after drains that overran (`PERSONAL_DATA_MAX_SHIFT_MS`). Until safeinsights/sssb#388 it bounded exports too; they have their own window now,
- * `PERSONAL_DATA_EXPORTS_WINDOW_MS`.
+ * (safeinsights/sssb#101), later by the tick's shift after drains that overran (`PERSONAL_DATA_MAX_SHIFT_MS`). Until
+ * safeinsights/sssb#388 it bounded exports too; they have their own window now, `PERSONAL_DATA_EXPORTS_WINDOW_MS`.
  */
 export const PERSONAL_DATA_WINDOW_MS = 18_000
 /**
  * How long after the tick's start, on the wall clock, an erasure's run may start its next step, or its next
  * identity-provider call within step 3 (safeinsights/sssb#101): 19 seconds, later by the tick's shift after drains that
- * overran (`PERSONAL_DATA_MAX_SHIFT_MS`), a second before the replay's window closes,
- * so a provider slower than the tick cannot take the replay's and the exports' windows, nor run the tick into the
- * server's 30 seconds (the tick passes it as the runs' `eraseDeadline`, ../server-lib/personal-data.ts). Past it the run
- * releases the request (`last_error` `erase.deadline`, no attempt spent, due at once; a release straight after a
- * release, with none of step 3's calls finished between them, keeps its attempt and backs off), and a later tick goes
- * on where it stopped, every step being idempotent. What it does not bound is the step or call already started when it passes.
+ * overran (`PERSONAL_DATA_MAX_SHIFT_MS`), a second before the replay's window closes, so a provider slower than the
+ * tick cannot take the replay's and the exports' windows, nor run the tick into the server's 30 seconds (the tick
+ * passes it as the runs' `eraseDeadline`, ../server-lib/personal-data.ts). Past it the run releases the request
+ * (`last_error` `erase.deadline`, no attempt spent, due at once; a release straight after a release, with none of step
+ * 3's calls finished between them, keeps its attempt and backs off), and a later tick goes on where it stopped, every
+ * step being idempotent. What it does not bound is the step or call already started when it passes.
  */
 export const PERSONAL_DATA_ERASE_DEADLINE_MS = 19_000
 /**
  * How long after the tick's start the replay after a backup restore may replay an erasure-log entry
  * (`runErasureReplay`, ../server-lib/personal-data-replay.ts), later by the tick's shift after drains that overran
- * (`PERSONAL_DATA_MAX_SHIFT_MS`): it runs after the erasures, in what they leave until 20 seconds, so its work (a listing of every tenant's log, which grows with the erasures ever made, and after a restore a
- * read of each tenant's distinct person values) never takes the erasures' window. It starts no erasure: a request it
- * reopens is run by the next tick's erasure half.
+ * (`PERSONAL_DATA_MAX_SHIFT_MS`): it runs after the erasures, in what they leave until 20 seconds, so its work (a
+ * listing of every tenant's log, which grows with the erasures ever made, and after a restore a read of each tenant's
+ * distinct person values) never takes the erasures' window. It starts no erasure: a request it reopens is run by the
+ * next tick's erasure half.
  */
 export const ERASURE_REPLAY_WINDOW_MS = 20_000
 /**
- * How long after the tick's start the personal-data drain's export half may start an export's run (safeinsights/sssb#388):
- * last, after the replay, in what it leaves until 21 seconds, later by the tick's shift after drains that overran
- * (`PERSONAL_DATA_MAX_SHIFT_MS`; a run that would make a copy then needs `PERSONAL_DATA_EXPORT_MIN_START_MS`). What a run started in it may spend making its copy is
- * bounded by `PERSONAL_DATA_EXPORT_DEADLINE_MS`.
+ * How long after the tick's start the personal-data drain's export half may start an export's run
+ * (safeinsights/sssb#388): last, after the replay, in what it leaves until 21 seconds, later by the tick's shift after
+ * drains that overran (`PERSONAL_DATA_MAX_SHIFT_MS`; a run that would make a copy then needs
+ * `PERSONAL_DATA_EXPORT_MIN_START_MS`). What a run started in it may spend making its copy is bounded by
+ * `PERSONAL_DATA_EXPORT_DEADLINE_MS`.
  */
 export const PERSONAL_DATA_EXPORTS_WINDOW_MS = 21_000
 

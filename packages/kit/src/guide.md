@@ -77,10 +77,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - Under the in-process jobs runner (`ports.jobs` `'in-process'`), a job that a schedule spawns or a retry starts runs
   inside the scheduled tick, in the server's function, before the tick's later work. A long one starves that work: it
   leaves the tick's job retries and webhook deliveries no time once it runs past their windows, and one that ends after
-  about 20 seconds leaves the tick's personal-data work less than its windows (after 21 seconds it starts no copy of a
+  about 20 seconds leaves the tick's personal-data work less than its windows (after about 21 seconds it starts no copy of a
   person's data, after 22 no erasure), so they wait for a later tick, for as long as that recurs: where every tick that would
-  run them also runs such a job, they are never carried out, and nothing says so but, for a copy the tick reached
-  too late to make, a warning in the server's log (`export.deadline`). One that reaches the function's 30 seconds is cut
+  run them also runs such a job, they are never carried out. Only a copy the tick reached with too little time left
+  to make it leaves a warning in the server's log (`export.deadline`); one it never reached leaves none. One that reaches the function's 30 seconds is cut
   off, and a later tick's sweep fails it as lost once it has been running five minutes. Keep such a kind to a few seconds, or run the app's jobs on the CodeBuild runner
   (`'codebuild'`, cutover row `job-runner`).
 - A route that submits a job for a person passes `requestedBy: user.id` to `submitJob` (`@sssb/kit/db/jobs`): when the

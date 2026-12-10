@@ -94,7 +94,7 @@ export async function runPersonalDataTick(
         // Nothing else records it: the run writes nothing to the row, and no attempt is spent, so an export left on
         // every tick that reaches it late waits for as long as that recurs (safeinsights/sssb#471).
         console.warn(
-            `SSSB personal data: ${leftForTime} export(s) left due on this tick with too little of it left to make a copy (export.deadline); a later tick makes them`,
+            `SSSB personal data: ${leftForTime} export(s) left due on this tick with too little of it left to make a copy (export.deadline); they stay due, and a tick that reaches them in time makes them`,
         )
     }
     return { erasures, erasureReplay, exports }

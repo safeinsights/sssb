@@ -2,7 +2,7 @@
 '@sssb/kit': patch
 ---
 
-### A long in-process job no longer keeps erasures from starting
+### An in-process job that overruns the deliveries' window by up to 4 seconds no longer keeps erasures from starting
 
 **Kind.** operator
 
