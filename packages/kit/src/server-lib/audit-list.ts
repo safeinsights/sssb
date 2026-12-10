@@ -91,6 +91,16 @@ export function auditListSubjectFor(user: AuthUser): AbilitySubject {
 }
 
 /**
+ * Whether the person may read their org's audit trail, without throwing: for a page that sends a person who may not
+ * elsewhere, and a link that is offered only to those who may. The same subject as {@link authorizeAuditList}
+ * (`auditListSubjectFor`, the app's own under a fixed org source), so the two never disagree. It authorizes nothing: a
+ * page that shows the trail calls `authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))` on its own path.
+ */
+export function canReadAuditList(user: AuthUser): boolean {
+    return defineAbilitiesFor(abilityActorFromUser(user, user.orgSlug)).can('read', auditListSubjectFor(user))
+}
+
+/**
  * Authorizes the person's read of their org's audit trail and returns the scope the list reads in: their own tenant and
  * org, resolved from the session, with the person as its actor. A refusal is `authorize`'s `ForbiddenError`; an org
  * with no row is a `NotFoundError`, after the refusal, so nobody learns whether an org exists that they may not read.
