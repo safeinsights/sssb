@@ -12375,3 +12375,11 @@ to the single-file build: showcase 1016638 bytes before, 1034589 after review ro
 rules. The showcase's budget goes from 1035000 to 1065000, its 3% rule (30411 bytes of room). The starter's budget
 still holds. Rejected: a twin that shows rows with no filters or search, which would leave the demo showing little of
 what the server does; and keeping 1035000, which any later change would exceed.
+
+- **What round 2 of review changed** (an Opus reviewer on round 1's fixes). "Show more" remembered it had been pressed
+  until the last page landed, so a later filter change could pull focus off "Apply filters"; it now forgets once its
+  page lands, and any filter action forgets it. "Clear filters" also clears what was typed and not applied. A re-read
+  of unchanged filters hides "Show more" while it runs (a page was appended to a list being replaced, skipping rows),
+  keeps the rows if it fails, and says it is loading; "Show more" says so too. A pasted control character in a search
+  is read as a space. The demo replaces (not pushes) its redirect for an unreadable query, and logs a page view per
+  path, not per filter change.

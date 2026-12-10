@@ -66,19 +66,28 @@ export function AuditListScreen({
     const [loadingMore, setLoadingMore] = useState(false)
     const filtered = auditListQueryString(query) !== ''
     const status = useRef<HTMLDivElement>(null)
-    // Set when "Show more" was pressed: once the last page lands the button goes, and focus moves to the status line.
+    // Set when "Show more" is pressed, and read once its page has landed: after the last page the button goes, and
+    // focus moves to the status line. A filter action forgets it, so focus never leaves a control the person used.
     const askedForMore = useRef(false)
     useEffect(() => {
-        if (!askedForMore.current || hasMore) return
+        if (loadingMore || !askedForMore.current) return
         askedForMore.current = false
-        status.current?.focus()
-    }, [hasMore])
+        if (!hasMore) status.current?.focus()
+    }, [loadingMore, hasMore])
 
     return (
         <Container component="main" size="lg" py="xl">
             <Stack gap="lg">
                 <Title order={1}>{t('title')}</Title>
-                <Filters query={query} groups={groups} actors={actors} onQueryChange={onQueryChange} />
+                <Filters
+                    query={query}
+                    groups={groups}
+                    actors={actors}
+                    onQueryChange={(next) => {
+                        askedForMore.current = false
+                        onQueryChange(next)
+                    }}
+                />
                 {failed ? (
                     <Text role="alert" c="red.8" size="sm" data-testid="audit-list-error">
                         {t('failed')}
@@ -88,7 +97,7 @@ export function AuditListScreen({
                 {/* Always there, so a screen reader hears what changes inside it. */}
                 <div role="status" tabIndex={-1} ref={status} data-testid="audit-list-status">
                     <Text size="sm" c="gray.7">
-                        {loading ? (
+                        {loading || loadingMore ? (
                             <span data-testid="audit-list-loading">{t('loading')}</span>
                         ) : failed ? null : rows.length === 0 ? (
                             <span data-testid="audit-list-empty">{filtered ? t('emptyFiltered') : t('empty')}</span>
@@ -150,7 +159,8 @@ function Filters({
         event.preventDefault()
         const next: AuditListQuery = {}
         for (const name of ['group', 'actor', 'from', 'to'] as const) if (draft[name]) next[name] = draft[name]
-        const q = draft.q?.trim()
+        // A pasted tab or other control character is a space: the URL's parser refuses it, at the cost of every filter.
+        const q = draft.q?.replace(/\p{Cc}+/gu, ' ').trim()
         // The URL's parser counts characters after trimming: a term it would refuse must not cost the other filters.
         if (q && Array.from(q).length < 2) return setTooShort(true)
         setTooShort(false)
@@ -229,7 +239,12 @@ function Filters({
                     variant="subtle"
                     color="gray"
                     data-testid="audit-list-clear"
-                    onClick={() => onQueryChange({})}
+                    onClick={() => {
+                        // What was typed and not applied goes too, even when the applied query is already empty.
+                        setDraft({})
+                        setTooShort(false)
+                        onQueryChange({})
+                    }}
                 >
                     {t('clear')}
                 </Button>

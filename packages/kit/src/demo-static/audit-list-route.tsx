@@ -53,9 +53,10 @@ export function AuditListRoute({
 
     const parsed = parseAuditListQuery(new URLSearchParams(search))
     const query = parsed.kind === 'query' ? parsed.query : {}
-    // A query that cannot be read is replaced by the plain route, as the server's page redirects.
+    // A query that cannot be read is replaced by the plain route, as the server's page redirects: replaced, not pushed,
+    // so Back leaves the page instead of returning to it.
     useEffect(() => {
-        if (parsed.kind === 'invalid') go(AUDIT_ROUTE)
+        if (parsed.kind === 'invalid') window.location.replace(`#/${AUDIT_ROUTE}`)
     }, [parsed.kind])
     const groups = auditGroupsOf(seamAuditVerbGroups())
     const actors = auditActorsOf(orgSlug, members)

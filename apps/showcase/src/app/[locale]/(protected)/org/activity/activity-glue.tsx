@@ -19,6 +19,14 @@ interface Page {
     actors?: Array<{ id: string; label: string }>
 }
 
+/** What the list shows: the rows of the query `key` names (its zone included), and whether reading it failed. */
+interface View {
+    key: string | null
+    rows: AuditListItem[]
+    cursor: string | null
+    failed: boolean
+}
+
 /** The team's activity: the query is the URL's (the page reads it), the fetching is here, the screen is SSSB's. */
 export function ActivityGlue({ query }: { query: AuditListQuery }) {
     const router = useRouter()
@@ -27,18 +35,20 @@ export function ActivityGlue({ query }: { query: AuditListQuery }) {
     const search = auditListQueryString(query)
     // What the rows on screen answer: the query and the zone its days are read in.
     const key = `${search}|${zone ?? ''}`
-    const [rows, setRows] = useState<AuditListItem[]>([])
-    const [cursor, setCursor] = useState<string | null>(null)
+    // The rows on screen and what they answer; a failure belongs to the query it answered.
+    const [view, setView] = useState<View>({ key: null, rows: [], cursor: null, failed: false })
+    // A first page is being read: "show more" waits for it, so a page is never appended to a list being replaced.
+    const [reading, setReading] = useState(false)
     const [groups, setGroups] = useState<Page['groups']>([])
     const [actors, setActors] = useState<NonNullable<Page['actors']>>([])
-    const [loadedFor, setLoadedFor] = useState<string | null>(null)
-    const [failedFor, setFailedFor] = useState<string | null>(null)
     // Bumped by every first-page load, so an answer for an older query is dropped, never appended to the newer one.
     const sequence = useRef(0)
 
     const load = useCallback(
         async (after: string | null) => {
-            const mine = after === null ? ++sequence.current : sequence.current
+            const first = after === null
+            const mine = first ? ++sequence.current : sequence.current
+            if (first) setReading(true)
             const params = new URLSearchParams(search)
             // Days are the days of the zone the screen shows times in: the display zone, else the browser's.
             params.set('tz', zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)
@@ -51,22 +61,25 @@ export function ActivityGlue({ query }: { query: AuditListQuery }) {
                 // Offline, or the server could not be reached: said as a refusal is.
             }
             if (mine !== sequence.current) return
+            if (first) setReading(false)
             if (page === null) {
-                setFailedFor(key)
-                if (after === null) {
-                    setRows([])
-                    setCursor(null)
-                    setLoadedFor(key)
-                }
+                // A failed read of the query already shown keeps its rows; a failed new query shows none.
+                setView((previous) =>
+                    previous.key === key
+                        ? { ...previous, failed: true }
+                        : { key, rows: [], cursor: null, failed: true },
+                )
                 return
             }
             const { items, nextCursor } = page
-            setRows((previous) => (after === null ? items : [...previous, ...items]))
-            setCursor(nextCursor)
             setGroups(page.groups)
             if (page.actors) setActors(page.actors)
-            setFailedFor(null)
-            setLoadedFor(key)
+            setView((previous) => ({
+                key,
+                rows: first ? items : [...previous.rows, ...items],
+                cursor: nextCursor,
+                failed: false,
+            }))
         },
         [key, search, zone],
     )
@@ -77,17 +90,17 @@ export function ActivityGlue({ query }: { query: AuditListQuery }) {
         void load(null)
     }, [load])
 
-    const current = loadedFor === key
+    const current = view.key === key
     return (
         <AuditListScreen
-            rows={current ? rows : []}
+            rows={current ? view.rows : []}
             query={query}
             groups={groups}
             actors={actors}
-            hasMore={current && cursor !== null}
-            loading={!current}
-            failed={failedFor === key}
-            onLoadMore={() => load(cursor)}
+            hasMore={current && !reading && view.cursor !== null}
+            loading={!current || reading}
+            failed={current && !reading && view.failed}
+            onLoadMore={() => load(view.cursor)}
             onQueryChange={(next) => {
                 const string = auditListQueryString(next)
                 // The same filters again: the URL does not change, so read it again here (a failed page can be retried).

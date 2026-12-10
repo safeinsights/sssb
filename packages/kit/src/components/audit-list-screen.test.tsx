@@ -192,15 +192,52 @@ describe('AuditListScreen', () => {
     })
 
     it('keeps the focus on “show more”, then moves it to the status line once there is no more', async () => {
-        const { one, rerender } = await mount({ hasMore: true, rows: [row({})] })
+        // As the glue and the demo do: the new rows are in before the promise resolves.
+        let landed = () => {}
+        const { one, rerender } = await mount({
+            hasMore: true,
+            rows: [row({})],
+            onLoadMore: () => new Promise<void>((resolve) => (landed = resolve)),
+        })
         const more = one('audit-list-load-more')!
         more.focus()
         await act(async () => {
             more.click()
         })
         expect(document.activeElement).toBe(more)
+        expect(more.getAttribute('aria-disabled')).toBe('true')
+        expect(one('audit-list-status')!.textContent).toContain('Loading')
         await rerender({ hasMore: false })
+        await act(async () => {
+            landed()
+        })
         expect(document.activeElement).toBe(one('audit-list-status'))
+    })
+
+    it('leaves focus on a filter control after “show more” when more remains', async () => {
+        const { one, rerender } = await mount({ hasMore: true, rows: [row({})] })
+        await act(async () => {
+            one('audit-list-load-more')!.click()
+        })
+        const apply = one('audit-list-apply')!
+        await submit(one('audit-list-filters')!)
+        apply.focus()
+        // The new query's page is not in yet: no button, and focus stays where the person put it.
+        await rerender({ hasMore: false, loading: true, query: { group: 'jobs' } })
+        expect(document.activeElement).toBe(apply)
+    })
+
+    it('clears what was typed and not applied, and reads a pasted tab as a space', async () => {
+        const { one, onQueryChange } = await mount()
+        await type(one('audit-list-search')!, 'x')
+        await submit(one('audit-list-filters')!)
+        await act(async () => {
+            one('audit-list-clear')!.click()
+        })
+        expect((one('audit-list-search') as HTMLInputElement).value).toBe('')
+        await type(one('audit-list-search')!, 'moor\tfee')
+        await submit(one('audit-list-filters')!)
+        expect(onQueryChange).toHaveBeenLastCalledWith({ q: 'moor fee' })
     })
 
     it('hides the actor filter when nobody is offered', async () => {
