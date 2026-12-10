@@ -99,7 +99,8 @@ unvalidated is the injection hole this design otherwise does not have.
 Free-text search is a separate capability, still on the recipe list (`docs/app-coverage-gaps.md`:
 Postgres `tsvector`) — do not smuggle it in as a filter. SSSB's audit list (`@sssb/kit/server-lib/audit-list`) has a
 search box without it: it resolves the term to lists of values first (verbs by their label, people by the name shown,
-the app's own subjects) and filters the rows by those, never matching a stored column's text. A list of your own that
+the app's own subjects) and filters the rows by those, never matching the audit rows' own text (`detail`); the app's
+`subjectSearch` may match its own subjects' text, bounded to 200 ids. A list of your own that
 can name what a term means this way needs no text search either.
 
 ### 3.2 Component layer — Mantine plus a headless table

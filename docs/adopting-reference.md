@@ -647,7 +647,7 @@ export async function GET(request: Request): Promise<Response> {
                     translator: await getTranslations({ locale: user.locale }),
                     locale: user.locale,
                 },
-                { details, subjectSearch }, // your hooks; leave either out
+                { details, subjectSearch }, // your parts: details, subjectSearch, appPeople; leave any out
             )
             return Response.json(page)
         } catch (error) {
@@ -664,8 +664,11 @@ The page and its glue are that app's `apps/showcase/src/app/[locale]/(protected)
 migration 0029 adds `audit_events_org_at_id_idx`. Each page of a search reads the team's whole trail for the people it
 may match, and a search that finds few rows walks most of it, so on a very long trail search is slow.
 
-To show rows some other way, a page reads its org's rows of `audit_events` itself, inside `db.withTenant()` after
-authorizing the read, and makes each one line, who did what to which, with `describeAuditEvent(t, row, actors)` from `@sssb/kit/core/audit`.
+To show rows some other way, a page reads its org's rows of `audit_events` itself, inside `db.withTenant()`, after
+`authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))` (or a narrower subject of your own), never
+`Membership` or `Org`, which every member may read. It leaves out `PERSONAL_COPY_AUDIT_ACTIONS`
+(`@sssb/kit/core/audit`), as the list does: a person's copy of their own data is theirs alone. It makes each row one
+line, who did what to which, with `describeAuditEvent(t, row, actors)` from `@sssb/kit/core/audit`.
 `t` is `getTranslations()` or `useTranslations()` with no namespace, over the merged catalog: the helpers throw when
 `auditTrail.line` is not in it (a namespaced translator, or a client provider handed only some namespaces). SSSB's own
 verbs are labelled in its catalog; label yours in your catalog's `auditActions` namespace
