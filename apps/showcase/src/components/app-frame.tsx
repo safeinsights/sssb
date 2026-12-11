@@ -1,6 +1,6 @@
 'use client'
 
-import { Box, Burger, Drawer, Group, useMatches } from '@mantine/core'
+import { Box, Burger, Drawer, Group, Stack, useMatches } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
 import type { AppFrameProps } from '@sssb/kit/components/app-frame'
@@ -50,17 +50,18 @@ export function AppFrame({ appName, tenantName, nav, bell, orgSwitcher, userMenu
                 }
             />
             <Box style={{ display: 'flex', alignItems: 'stretch' }}>
-                <Box
+                <Stack
                     component="nav"
                     aria-label={t('label')}
                     visibleFrom="md"
                     w={200}
                     p="xs"
+                    gap={4}
                     style={{ flexShrink: 0, borderInlineEnd: '1px solid var(--mantine-color-gray-3)' }}
                     data-testid="app-sidebar"
                 >
                     {nav}
-                </Box>
+                </Stack>
                 <Box style={{ flex: 1, minWidth: 0 }}>{children}</Box>
             </Box>
             {/*
@@ -76,14 +77,15 @@ export function AppFrame({ appName, tenantName, nav, bell, orgSwitcher, userMenu
                     </Group>
                     <Drawer.Body>
                         {/* Choosing a page closes the drawer. */}
-                        <Box
+                        <Stack
                             component="nav"
                             aria-label={t('label')}
+                            gap={4}
                             onClick={() => setOpened(false)}
                             data-testid="app-drawer-nav"
                         >
                             {nav}
-                        </Box>
+                        </Stack>
                     </Drawer.Body>
                 </Drawer.Content>
             </Drawer.Root>

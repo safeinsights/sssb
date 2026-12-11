@@ -54,17 +54,19 @@ going (safeinsights/sssb#543).
 ## 2. A sidebar
 
 **From the generated app's frame to a sidebar.** The generated app's frame puts its nav in a row in the header. To make
-it a sidebar, change `app-frame.tsx` along the lines below, and add the two catalog keys the burger and the drawer's
-close button name themselves with (`nav.menu` and `nav.close` in both locales). The nav's own component, its glue and
-the static demo stay as they are, and the page-frame specs find the nav's links wherever the frame puts them.
+it a sidebar, change `app-frame.tsx` along the lines below: the nav's links come as they are, and the frame's own
+`nav` elements, a `Stack` in the sidebar and in the drawer, lay them out as a column. Leave out `bell` while your server
+passes none (see "The bell" below). Add the two catalog keys the burger and the drawer's close button name themselves
+with (`nav.menu` and `nav.close`, in both locales). The nav's own component, its glue and the static demo stay as they
+are, and the page-frame specs find the nav's links wherever the frame puts them, at a width where it shows them.
 
 `apps/showcase/src/components/app-frame.tsx` is a sidebar frame:
 
 - `AppHeader` across the top. Its `nav` slot holds a `Burger`, shown below Mantine's `md` breakpoint
   (`hiddenFrom="md"`), whose accessible name comes from the catalog and which says whether the menu is open
   (`aria-expanded`).
-- From `md` up, the nav in a column beside the page: a `Box component="nav"` with its own accessible name, shown with
-  `visibleFrom="md"`.
+- From `md` up, the nav in a column beside the page: a `Stack component="nav"` with its own accessible name, shown with
+  `visibleFrom="md"`. The showcase's `AppNav` is its links alone, as the starter's is, so the frame decides the column.
 - Below `md`, the same nav in a `Drawer` the burger opens; choosing a page closes it. A closed drawer renders nothing,
   so a hidden menu leaves no links in the tab order. It is built from `Drawer`'s parts (`Drawer.Title`, and a
   `Drawer.CloseButton` with an accessible name from the catalog) rather than its own header, which is a `header`
@@ -91,7 +93,7 @@ sidebar added about 9 KB. If yours tips the budget, raise it for the feature, in
 ## 3. A nav written once
 
 The nav is a part, so it is wired per host, but it is written once. `apps/showcase/src/components/app-nav.tsx` is a
-router-agnostic column of links that names its pages (`dashboard`, `org`, `personal-data`) and takes each page's
+router-agnostic set of links (the frame lays them out) that names its pages (`dashboard`, `org`, `personal-data`) and takes each page's
 address from its host:
 
 ```tsx

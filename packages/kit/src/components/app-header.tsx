@@ -70,7 +70,6 @@ export function AppHeader({
     px,
     py,
 }: AppHeaderProps) {
-    // The app's root style props, those it actually set: `px={undefined}` forwarded by a wrapper is no prop at all.
     // Only the style props it declares, and only those the app set: anything else a caller spreads in stays off the
     // element, and `px={undefined}` forwarded by a wrapper is no prop at all.
     const rootStyleProps = Object.fromEntries(
