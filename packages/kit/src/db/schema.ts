@@ -266,6 +266,8 @@ interface PersonalDataRequestsTable {
     account_outcome: string | null
     /** The current pass's finished step-3 calls, `<team slug> <address>` (`text[]`, 0025); NULL outside a pass. */
     step3_done: string[] | null
+    /** When the run first left the request to the replay after a restore, while it waits (0030). */
+    replay_waiting_since: Date | string | null
 }
 
 /**
