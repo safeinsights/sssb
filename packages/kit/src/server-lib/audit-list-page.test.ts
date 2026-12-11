@@ -9,6 +9,7 @@ import enFramework from '../i18n/messages/en.json'
 import { mergeMessages, type MessageTree } from '../i18n/messages'
 import type { AuthPort, AuthUser, Membership } from '../ports/auth'
 import { ForbiddenError } from '../ports/errors'
+import type { AuditHooksScopedOptions } from '../testing/audit-hooks'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type { AuditDetailResolvers, AuditListRequest, AuditSubjectSearch } from './audit-list'
 
@@ -439,6 +440,24 @@ describe('expectAuditHooksScoped', () => {
             },
         }
         await expect(prove(orgOnly)).rejects.toThrow(/does not ask context.can/)
+    })
+
+    it('fails when handed nothing to prove, and on a detail entry that is not a function', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { expectAuditHooksScoped } = await import('../testing/audit-hooks')
+        const seed = async () => ({
+            foreign: { rows: [flagged('foreign-row', world.annexDocket)], subjects: [] },
+            own: { rows: [flagged('own-row', world.docket)], subjects: [] },
+            terms: [],
+        })
+        const handed = (parts: Pick<AuditHooksScopedOptions, 'details' | 'subjectSearch'>) =>
+            expectAuditHooksScoped({ deps: { db: fakeDb, auth }, reader: ADA, seed, ...parts })
+        await expect(handed({})).rejects.toThrow(/no detail hook and no subject search: it proves nothing/)
+        await expect(handed({ details: {} })).rejects.toThrow(/it proves nothing/)
+        const notAHook = { 'docket.flagged': 'a label' } as unknown as AuditDetailResolvers
+        await expect(handed({ details: notAHook })).rejects.toThrow(/details\["docket.flagged"\] is not a function/)
+        // A function beside it is no excuse.
+        await expect(handed({ details: { ...docketAuditDetails, ...notAHook } })).rejects.toThrow(/is not a function/)
     })
 
     it('fails a hook with no seeded row of its verb', async () => {

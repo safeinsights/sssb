@@ -83,8 +83,11 @@ export interface AuditGroup {
 }
 
 const GROUP_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
-/** The most values one filter or one list of a search holds: what the list's query takes (`AUDIT_LIST_MAX_IDS`). */
-const FILTER_MAX_VALUES = 200
+/**
+ * The most values one filter list, or one list of a search, may hold: what the list's query takes
+ * (`@sssb/kit/db/audit-list`, which publishes it too) and what a filter or a resolved search is cut to here.
+ */
+export const AUDIT_LIST_MAX_IDS = 200
 const FRAMEWORK_GROUP_IDS: ReadonlySet<string> = new Set(Object.keys(FRAMEWORK_AUDIT_GROUPS))
 const PERSONAL_COPY: ReadonlySet<string> = new Set(PERSONAL_COPY_AUDIT_ACTIONS)
 
@@ -107,8 +110,8 @@ export function auditVerbGroupProblems(groups: unknown, { sizes = true }: { size
             problems.push(`group "${id}" lists no verbs`)
             continue
         }
-        if (sizes && verbs.length > FILTER_MAX_VALUES)
-            problems.push(`group "${id}" lists ${verbs.length} verbs, over the ${FILTER_MAX_VALUES} a filter may hold`)
+        if (sizes && verbs.length > AUDIT_LIST_MAX_IDS)
+            problems.push(`group "${id}" lists ${verbs.length} verbs, over the ${AUDIT_LIST_MAX_IDS} a filter may hold`)
         for (const verb of verbs as unknown[]) {
             if (typeof verb !== 'string' || !isAuditVerb(verb))
                 problems.push(`group "${id}" lists ${JSON.stringify(verb)}, which is not an audit verb`)
@@ -582,12 +585,12 @@ export function resolveAuditSearch(
         .filter(
             (verb) => holds(verb, term, locale) || holds(auditActionLabel(translator, { action: verb }), term, locale),
         )
-        .slice(0, FILTER_MAX_VALUES)
+        .slice(0, AUDIT_LIST_MAX_IDS)
     const people = offered
         .filter((person) => !person.id.includes(':') && holds(person.label, term, locale))
         .map((person) => person.id)
     const writers = systemWriters(translator)
         .filter((name) => holds(auditActorLabel(translator, { kind: 'system', name }), term, locale))
         .map((name) => `system:${name}`)
-    return { verbs, actorIds: [...new Set([...people, ...writers])].slice(0, FILTER_MAX_VALUES) }
+    return { verbs, actorIds: [...new Set([...people, ...writers])].slice(0, AUDIT_LIST_MAX_IDS) }
 }

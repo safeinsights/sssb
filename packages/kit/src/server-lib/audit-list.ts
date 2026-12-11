@@ -31,6 +31,7 @@ import {
 } from '../core/audit-list'
 import type { KeysetPosition } from '../core/keyset'
 import { PEOPLE_DIRECTORY_MAX_IDS, type PeopleDirectoryReader } from '../core/people-directory'
+import { personIds } from '../core/person-ids'
 import { canonicalTimeZone, zonedDayEnd, zonedDayStart } from '../core/time-zone'
 import { AUDIT_LIST_MAX_IDS, auditActorActsIn, listAuditActorIds, listAuditEvents } from '../db/audit-list'
 import { auditListScope, type AuditListScope } from '../db/audit-list-scope'
@@ -257,10 +258,7 @@ function peopleSourceFor(
     return async (ids) => {
         // Never an id holding a `:` (an erasure token, a machine, a system writer), at most the reader's own source's
         // bound; an id the source does not name stays unnamed.
-        const wanted = [...new Set(ids.filter((id) => id !== '' && !id.includes(':')))].slice(
-            0,
-            PEOPLE_DIRECTORY_MAX_IDS,
-        )
+        const wanted = personIds(ids).slice(0, PEOPLE_DIRECTORY_MAX_IDS)
         if (wanted.length === 0) return auditActorsOf('', [])
         return loadAuditActors(deps, user, {
             ids: wanted,
@@ -272,7 +270,7 @@ function peopleSourceFor(
 
 /** Ids that are no erasure token, machine or system writer's, at most the list's bound. */
 function plainIds(ids: readonly string[]): string[] {
-    return [...new Set(ids.filter((id) => id !== '' && !id.includes(':')))].slice(0, AUDIT_LIST_MAX_IDS)
+    return personIds(ids).slice(0, AUDIT_LIST_MAX_IDS)
 }
 
 /**

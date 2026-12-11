@@ -1,6 +1,12 @@
 import type { Transaction } from 'kysely'
 import { PERSONAL_COPY_AUDIT_ACTIONS } from '../core/audit'
-import { type AuditListRow, type AuditRowFilter, type AuditSubjectRef, isAuditInstant } from '../core/audit-list'
+import {
+    AUDIT_LIST_MAX_IDS,
+    type AuditListRow,
+    type AuditRowFilter,
+    type AuditSubjectRef,
+    isAuditInstant,
+} from '../core/audit-list'
 import type { KeysetPosition } from '../core/keyset'
 import type { DbPort } from '../ports/db'
 import { requireAuditListScope, type AuditListScope } from './audit-list-scope'
@@ -14,8 +20,10 @@ import type { DB } from './schema'
  *
  * - **Scope.** It reads in an {@link AuditListScope}, which only SSSB's own authorization mints (./audit-list-scope.ts
  *   has no published subpath), never an org taken from a request. The tenant is `withTenant`'s, so RLS holds every
- *   page to it; the org is a conjunct of the one query `keysetPage` re-runs on every page, so a cursor can only narrow
- *   it.
+ *   page to it, and every query here names it too, as the people directory's do (./people-directory.ts): a pool role
+ *   that skips row-level security (a superuser owner skips even forced RLS, migration 0028) still reads one tenant,
+ *   and the page query still leads with 0029's index. The org is a conjunct of the one query `keysetPage` re-runs on
+ *   every page, so a cursor can only narrow it.
  * - **Order.** Newest first by `at`, the id breaking ties, fixed here and never chosen by a caller. The index is
  *   migration 0029's `audit_events_org_at_id_idx`.
  * - **Filters.** Lists of values, never text: verbs, actor ids, a window of instants, and a search already resolved to
@@ -28,8 +36,8 @@ import type { DB } from './schema'
  *   with, and starts again from the top when the filter changes.
  */
 
-/** The most values one filter list, or one list of a search, may hold. */
-export const AUDIT_LIST_MAX_IDS = 200
+/** The most values one filter list, or one list of a search, may hold: one definition, `@sssb/kit/core/audit-list`'s. */
+export { AUDIT_LIST_MAX_IDS }
 
 /**
  * The filters of one walk, and the search a server resolved a term to: `AuditRowFilter` (`@sssb/kit/core/audit-list`),
@@ -105,6 +113,7 @@ export async function listAuditEvents(
         let query = trx
             .selectFrom('audit_events')
             .select(['id', 'org_id', 'actor_user_id', 'action', 'subject_type', 'subject_id', 'detail'])
+            .where('tenant_id', '=', scope.tenantId)
             .where('org_id', '=', scope.orgId)
             .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
         if (verbs !== undefined) query = query.where('action', 'in', verbs)
@@ -162,6 +171,7 @@ export async function listAuditActorIds(
     const rows = await db.withTenant(scope.tenantId, (trx) =>
         trx
             .selectFrom('audit_events')
+            .where('tenant_id', '=', scope.tenantId)
             .where('org_id', '=', scope.orgId)
             .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
             .where('actor_user_id', 'not like', '%:%')
@@ -187,6 +197,7 @@ export async function auditActorActsIn(db: DbPort, scope: AuditListScope, actorI
         trx
             .selectFrom('audit_events')
             .select('id')
+            .where('tenant_id', '=', scope.tenantId)
             .where('org_id', '=', scope.orgId)
             .where('actor_user_id', '=', actorId)
             .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
