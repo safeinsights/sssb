@@ -1,5 +1,13 @@
 # @sssb/tools
 
+## 0.23.0
+
+### Minor Changes
+
+- CI's e2e runs every Playwright project of an app that has a destructive one
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.23.0/docs/releases/v0.23.0.md
+
 ## 0.22.1
 
 No changes in this release.

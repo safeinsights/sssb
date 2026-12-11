@@ -1,5 +1,6 @@
 import { type Kysely, sql } from 'kysely'
 import { type Migration, Migrator } from 'kysely/migration'
+import { refuseUnordinaryAppUser } from './app-roles'
 import { migrations } from './migrations/index'
 import type { DB } from './schema'
 
@@ -58,8 +59,12 @@ export async function migrateRegistryToLatest(db: Kysely<DB>, registry: Record<s
                 'migration of the same sequence already ran. Renumber them after the last one applied.',
         )
     }
+    // An app_user that bypasses row-level security, adopted or made so by a migration, is refused on every migrate,
+    // whether or not anything is pending (./app-roles.ts).
+    await refuseUnordinaryAppUser(db)
     const { error } = await migrator.migrateToLatest()
     if (error) throw error instanceof Error ? error : new Error(String(error))
+    await refuseUnordinaryAppUser(db)
 }
 
 /**

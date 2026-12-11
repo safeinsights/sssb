@@ -176,7 +176,8 @@ describe('the in-process runner sweep', () => {
 
             const swept = await jobs.sweep!(new Date(Date.now() + IN_PROCESS_LOST_AFTER_MS + 60_000))
 
-            expect(swept).toBeGreaterThanOrEqual(1)
+            expect(swept).toMatchObject({ failed: expect.any(Number) })
+            expect((swept as { failed: number }).failed).toBeGreaterThanOrEqual(1)
             await expectNotified(listMembers, id, expected(mode, 'failed'), 'failed')
         },
     )

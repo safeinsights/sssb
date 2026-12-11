@@ -27,6 +27,7 @@ import {
 import {
     cancelRequest,
     downloadExport,
+    ERASURE_STUCK_AFTER_MS,
     findErasedPseudonyms,
     PERSONAL_DATA_SETTLE_MS,
     type PersonalDataDeps,
@@ -1634,11 +1635,53 @@ describe('the replay after a backup restore', () => {
                 attempts: 0,
                 lastError: 'erase.replay',
                 nextRunAt: when.toISOString(),
+                // The wait's start, kept by a later run that leaves it to the replay (#379).
+                replayWaitingSince: now.toISOString(),
                 subjectEmails: ['first@example.test'],
                 accountOutcome: null,
             })
         }
         expect(await eventsOf()).toBe(events)
+        // Still waiting a day later: the operators are told, once, by the `-stuck` event's mark (#379).
+        const stuckEvents = () =>
+            restored.db
+                .selectFrom('audit_events')
+                .select('detail')
+                .where('action', '=', 'personal-data.erasure-stuck')
+                .where('subject_id', '=', request.id)
+                .execute()
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        for (const after of [ERASURE_STUCK_AFTER_MS - 1, ERASURE_STUCK_AFTER_MS, ERASURE_STUCK_AFTER_MS + 60_000]) {
+            const when = new Date(now.getTime() + after)
+            expect((await runPersonalDataRequest(restored.port, harbor, request.id, restoredDeps, when)).outcome).toBe(
+                'skipped',
+            )
+            expect(await stuckEvents(), `after ${after} ms`).toEqual(
+                after < ERASURE_STUCK_AFTER_MS
+                    ? []
+                    : [{ detail: expect.objectContaining({ code: 'erase.replay', attempts: 0 }) }],
+            )
+        }
+        // A warning on each run that finds it stuck, the one that reported it and the one after.
+        const stuckWarnings = warn.mock.calls
+            .map(([line]) => String(line))
+            .filter((line) => line.includes(request.id) && line.includes('It is still retried'))
+        expect(stuckWarnings).toHaveLength(2)
+        expect(stuckWarnings[1]).toContain('it was reported on an earlier run')
+        // A run with no time left to report still warns: a log line needs none.
+        const late = { ...restoredDeps, eraseDeadline: Date.now() - 1 }
+        await runPersonalDataRequest(
+            restored.port,
+            harbor,
+            request.id,
+            late,
+            new Date(now.getTime() + ERASURE_STUCK_AFTER_MS + 120_000),
+        )
+        expect(
+            warn.mock.calls.some(
+                ([line]) => String(line).includes(request.id) && String(line).includes('no time left in this tick'),
+            ),
+        ).toBe(true)
         expect(await restored.db.selectFrom('inbound_emails').select('from_email').execute()).toEqual([
             { from_email: 'FIRST@EXAMPLE.TEST' },
         ])
@@ -1646,7 +1689,7 @@ describe('the replay after a backup restore', () => {
             restored,
             restoredDeps,
             log,
-            new Date(now.getTime() + 2 * 60_000),
+            new Date(now.getTime() + ERASURE_STUCK_AFTER_MS + 2 * 60_000),
         )
         expect(replay).toMatchObject({ resumed: 1, failed: 0 })
         expect(outcomes).toEqual(['settling', 'done'])

@@ -1,5 +1,6 @@
 import { computeNextRunAt, parseScheduleSpec, type ScheduleSpec } from '../core/schedules'
 import type { DbPort } from '../ports/db'
+import { DatabaseUnavailableError } from '../ports/errors'
 import type { JobsPort } from '../ports/jobs'
 import { backoffDelayMs } from '../core/webhook-events'
 import { recordAuditEvent } from './audit'
@@ -48,7 +49,10 @@ const MAX_COALESCE = 100_000
  * a handler never observes a job — or a schedule state — that isn't durable yet.
  *
  * FAULT ISOLATION. One bad row must not stall every other schedule: each schedule drains inside its
- * own try/catch, counted in `failed`. What a failure leaves depends on where it happens. A failure
+ * own try/catch, counted in `failed`, but for the database being unavailable (`DatabaseUnavailableError`: a throttled
+ * statement, a resume that ended a transaction), which is no fault of the row and would be every other row's too: it
+ * stops the drain and is thrown, so the tick answers 503 and the scheduler tries again (safeinsights/sssb#394), and
+ * the schedule is not backed off for it. What any other failure leaves depends on where it happens. A failure
  * INSIDE the transaction (a malformed spec that parseScheduleSpec rejects, a failed insert) rolls it
  * back, so next_run_at never advanced; `recordSpawnFailure` then turns off a schedule whose spec does not parse and
  * backs off any other, so it is tried again later, ever less often (safeinsights/sssb#215). A failure AFTER it
@@ -98,7 +102,8 @@ export async function runDueSchedules(
         async (row, tenantId) => {
             try {
                 spawned += await drainOne(db, jobs, now, { id: row.id, tenant_id: tenantId })
-            } catch {
+            } catch (error) {
+                if (error instanceof DatabaseUnavailableError) throw error
                 failed += 1
             }
         },
@@ -115,8 +120,10 @@ async function drainOne(
     schedule: { id: string; tenant_id: string },
 ): Promise<number> {
     const result = await spawnInTransaction(db, jobs, now, schedule).catch(async (error: unknown) => {
-        // The spawn transaction rolled back, so the schedule is still due: back it off, or turn it off (#215).
-        await recordSpawnFailure(db, now, schedule, error)
+        // The spawn transaction rolled back, so the schedule is still due: back it off, or turn it off (#215). Not for
+        // the database being unavailable, which says nothing about the schedule (safeinsights/sssb#394): the tick stops
+        // and the schedule stays due for the scheduler's next try.
+        if (!(error instanceof DatabaseUnavailableError)) await recordSpawnFailure(db, now, schedule, error)
         throw error
     })
     if (!result) return 0

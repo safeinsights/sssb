@@ -1,5 +1,24 @@
 # @sssb/kit
 
+## 0.23.0
+
+### Minor Changes
+
+- Migrating refuses an `app_user` that bypasses row-level security
+- The authorization check knows `authorize` by the file it resolves to
+- `JobsPort.sweep` may answer a `SweepOutcome` instead of a count
+- The RLS coverage check refuses TRUNCATE and its kin, judges a policy by its predicate, and checks partitions
+
+### Patch Changes
+
+- Each package's changelog entry lists the release's changes and links its notes
+- A framework migration records how long an erasure has waited for the replay
+- The operators are told when a personal-data erasure keeps failing
+- The scheduled tick says what personal-data work stays due
+- A scheduled tick that meets the database unavailable, or whose sweep cannot list the tenants, answers 503
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.23.0/docs/releases/v0.23.0.md
+
 ## 0.22.1
 
 ### Patch Changes

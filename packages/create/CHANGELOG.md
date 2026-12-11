@@ -1,5 +1,11 @@
 # @sssb/create
 
+## 0.23.0
+
+No changes in this release.
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.23.0/docs/releases/v0.23.0.md
+
 ## 0.22.1
 
 ### Patch Changes

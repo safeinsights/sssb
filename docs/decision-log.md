@@ -12756,6 +12756,450 @@ building the shell's half:
 - **The frame is given no route.** A frame that marks the active page reads it from its nav, which each host wires; a
   route in `AppFrameProps` would be a hash in one host and a path in the other. The recipe says so.
 
+## The release commit's checks run before the tag is cut (2026-12-11, `ci/release-unit-at-bumped-version`)
+
+safeinsights/sssb#253: v0.9.0's release commit failed `sssb / lint-typecheck-unit` after its tag was pushed, so it
+never published, because no run before the release commit had the packages at the bumped version. CI's
+`release-dry-run` already cuts that commit in its own checkout. Decisions made here:
+
+- **The suite runs in `release-dry-run`, as a step between the rehearsed commit and the packing**, not in a job of its
+  own. A new job would repeat the checkout, the merge with `main`, the install and `prepare`, or take the commit as an
+  artifact from the rehearsal. In the job, a red suite also fails `checks` on the merge to `main`, which `plan` waits
+  for, so no release commit is cut. The job's timeout goes from 30 to 75 minutes, its ceiling; `plan`'s wait for
+  `checks` (`waitForChecks`) gives up after 60 minutes, so a rehearsal that ran past that would hold the release even
+  if it later passed. On this PR's run the whole job took 14 minutes. Rejected: a job of its own.
+- **It runs the whole of `sssb ci lint-typecheck-unit`, not only the unit tests.** The issue asked for "at least the
+  unit suite", but the release commit's own job also runs lint, which runs `prettier --check` over the changelogs and
+  notes that `prepare` writes, and typecheck. Running only the unit tests would leave those to the tag. It is the same
+  command as the job's, so the two cannot drift. Rejected: `pnpm test:unit` alone.
+- **A fresh install with scripts before the suite, and a clean tree after it.** The job installs with
+  `--ignore-scripts`, as `plan` does, and a second `pnpm install` on an up-to-date tree runs nothing (seen with pnpm
+  11.14.0: "Already up to date"). `pnpm rebuild` over that install looked equivalent and was not. esbuild's postinstall
+  replaces its `bin/esbuild` with the native binary after pnpm wrote a `.bin` shim that runs it with node. So every
+  bundling test failed on the rehearsed commit (15 of `packages/cdk/src/sssb-app.test.js`'s 119), a false red that would
+  have held a real release (found by running the step locally on a rehearsed 0.22.0; the same tests passed after a fresh install).
+  So the step runs `git clean -ffdX` and `pnpm install --frozen-lockfile`, as the suite's own job installs on a fresh
+  checkout. Afterwards `git reset --hard` and `git clean -ffdx` clear everything, so the packing installs with
+  `--ignore-scripts` as `pack` does. Rejected: installing with scripts from the start, which would make the
+  rehearsal's `prepare` run on a different install from `plan`'s.
+- **`release-dry-run` stays advisory on pull requests.** Making it required is a ruleset change, which is JP's call.
+  Until then the gate shows red on the PR, and it holds the release on `main` through `checks`' conclusion.
+
+## CI's first e2e shard runs every project but the destructive one (2026-12-11, `ci/e2e-shards-every-project`)
+
+safeinsights/sssb#445: `sssb ci e2e-shards` splits an app whose Playwright config declares a `destructive` project.
+The first shard ran `--project chromium` alone, so any further project (the starter's `second-factor-required`, once
+an app split) ran in no shard, and nothing said so. Decisions made here:
+
+- **The first shard is "every project but `destructive`", resolved when the shard runs.** The matrix entry's
+  `project` is `!destructive`. `sssb ci e2e` lists the config's projects with `playwright test --list` through a reporter
+  of SSSB's own (below), which loads the config and starts no web server, and runs `--project=<name>` for each of the others. The listing
+  happens there, not in `e2e-shards`, because only Playwright can read a TypeScript config's project list, and
+  `e2e-shards` and `matrix` import nothing outside Node, so they can run before an install. The matrix and the run
+  come from the same installed `@sssb/tools`, so the reusable workflow, which passes `--project "$PROJECT"` as
+  before, needs no change, and a workflow pinned at an older commit works with it.
+    - Rejected: reading the names out of the config's text, as `e2eShards` detects `destructive`. That is fine for one
+      literal name, but not for a list a config may build any way.
+    - Rejected: failing when a project would run in no shard. Running it is what the adopter wants.
+- **The shard is what a bare run runs, less `destructive`, and it is checked against a second listing** (both found
+  in review). The projects come from the tests of a bare `--list`, not from the config's whole list, so a
+  `default: false` project stays out, as it does in an app that does not split. Then the chosen `--project` flags are
+  listed again, and the shard refuses if they reach any of `destructive`'s tests. A dependency on it would reach them
+  (the JSON listing does not carry `dependencies`), and so would a name Playwright matches to it (it matches
+  case-insensitively, and treats `*` as a glob). Either would race the destructive shard.
+- **The listing comes from a reporter of SSSB's own, written to a file, never from stdout.** stdout carries whatever
+  the config's own code prints (a `console.log`, a dotenv banner). The reporter is a few lines written beside the listing
+  and run by the app's Playwright, and it records each project's `dependencies` and `teardown`, which the JSON reporter
+  leaves out.
+- **A teardown is left to its owner when the run reaches the owner, and the destructive project may declare none**
+  (rounds 2 and 3). Playwright runs a teardown after the project that names it, when that project runs. So a
+  teardown whose owner the bare run reaches is not named: named as a root it would run first, on its own. A teardown
+  whose owner the bare run does not reach (a `default: false` owner, or one with no tests) is run as a root by a bare
+  run, and is named like any other project. The destructive project's own teardown can run in neither shard: this one
+  runs beside the destructive tests, and the destructive shard's `--no-deps` drops teardowns too. So a destructive
+  project that declares a teardown fails the shard, naming it, rather than having its teardown run nowhere unseen.
+  Rejected: running it in the destructive shard by name, which `--no-deps` could not order after the destructive
+  tests. One test runs the listing's reporter on the workspace's own Playwright, since a stand-in cannot model what
+  Playwright does with teardowns.
+- **It fails rather than run a shard that leaves something out or races.** That covers a config with no `destructive`
+  project, one with nothing else to run, a project with no name (only an empty `--project=` would select it, which the shard does not rely on), the race above,
+  and a listing Playwright cannot produce.
+- **A project literally named `!x` can no longer be passed to `sssb ci e2e --project`.** `e2e-shards` never produces
+  such a value; accepted.
+- **Not changed: both shards still start every `webServer`.** Playwright starts them whatever the project filter. That
+  costs time, not coverage, and is left as the issue describes it.
+
+## The release's notes and changelogs are regenerated, not trusted (2026-12-11, `ci/verify-release-notes-changelogs`)
+
+safeinsights/sssb#337: `verify-release`, run in `push` before the release app's token exists, accepted any text as the
+release notes (if it began with the right heading) and as each package's `CHANGELOG.md`. `plan` writes both, with
+dependency code (`@changesets/*`, `@manypkg/*`, Prettier) running there. That text lands on `main` unreviewed, and
+`github-release` publishes the notes. Decisions made here:
+
+- **The notes are regenerated from HEAD's changesets and compared byte for byte.** `push` copies
+  `scripts/release-notes.mjs` beside the checker, from the same checkout and before it applies the patch. The module
+  is dependency-free, so the lone copy can assemble the notes itself. Without the module, `verify-release` accepts
+  nothing.
+- **Changesets writes no changelog any more; SSSB's own code does, and the check regenerates it exactly.** The
+  issue's open question was whether Changesets' changelog can be regenerated without dependencies. It cannot: the
+  changelog module and Prettier both run there, and Prettier's markdown output cannot be predicted from the input. So
+  `changelog` is `false` in `.changeset/config.json`. `prepare` writes each released package's entry with
+  `changelogEntry` and `withChangelogEntry` from `release-notes.mjs`: the version, the titles of the changesets that
+  name the package under the bump each gives it ("No changes in this release." for a group member none names), and a
+  link to the release's notes on its tag. `verify-release` builds the same text from HEAD's changelog and changesets,
+  and requires every released package's changelog to be exactly that. The entries carry no commit hashes and no bodies
+  any more. The bodies are in the notes, which are the adopter's document (ADR-0014 part 10), and the link leads there.
+    - Rejected: comparing the new entry's text, normalised, against the changesets. Any normalisation loose enough to
+      absorb Prettier's rewriting leaves room for text that is not in a changeset.
+    - Rejected: keeping Changesets' changelog and replicating its assembly. That ties the check to Changesets' internals
+      and still leaves Prettier.
+- **The changelogs already on `main` stay as Changesets wrote them.** A new entry goes above the newest `## x.y`
+  heading, so a release's changelog is HEAD's unchanged plus one entry.
+- **A changeset title starts with a letter, a digit that does not number a list, or inline code.** The title becomes
+  a list item (`- <title>`). There `### 1. Foo` would be a nested list, and `_ _ _` a rule, `[ref]: x` a link
+  definition, `[x] Foo` a task box. Prettier rewrites some of these, so the release commit's changelog would fail
+  `pnpm lint` after its tag exists; the rest render as something other than a title. The shape lint refuses such a
+  title on the PR that writes it. A list of forbidden markers was tried first, and each of two review rounds found a
+  marker it missed, so it is an allowlist. No title in the changesets' history or in `docs/releases/` falls outside it.
+  Rejected: escaping the marker in the changelog, which would need a rule for every marker that Prettier leaves alone
+  exactly as written.
+- **The comparison is byte for byte** (the staged blob against the expected text's UTF-8), and `git`'s output buffer
+  is 256 MiB, since a changelog grows with every release.
+
+## Every migrate refuses an `app_user` that is not ordinary (2026-12-11, `fix/app-user-ordinary`)
+
+Migration 0001 creates `app_user` only where it does not exist, and adopts an existing one as it is; with `BYPASSRLS`,
+every `withTenant` read another tenant's rows and every gate stayed green (safeinsights/sssb#345). Decisions made here:
+
+- **The check runs in `migrateRegistryToLatest`, before the migrations and after them, every time**, not as a
+  numbered migration, which Kysely runs once. Before: an adopted role is refused before anything is built on it.
+  After: a migration that widens the role fails the migrate. Rejected: a framework migration, which would never run
+  again on a database that had run it, so a role altered later would go unseen.
+- **The rule is `refusedOf`'s, for `app_user` and for the app's named roles** (the rule the conformance suite's
+  `app-roles` check and the owner pass hold them to), plus, for `app_user`, owning anything outside the system schemas
+  (a relation, a schema, a function or a type) or being a member, at any depth and whatever the membership's options,
+  of a role that does, or of the role migrating. Such a role need not be attributed (a NOLOGIN owner is ordinary in
+  shape), but its member is not held by a policy that is enabled and not forced (`organizations`), may `SET ROLE` to
+  it, and may drop and replace what it owns: a function a `SECURITY DEFINER` eraser calls, or every table of a schema.
+  Temporary schemas are a session's own and are skipped. A named role is checked because `app_user` may `SET ROLE` to
+  it, and a role's attributes are its own. Rejected: SUPERUSER and BYPASSRLS alone, the issue's minimum, which leaves
+  ownership and the `pg_*` memberships open (`pg_read_all_data` reads every table, the owner-only ones no grant names
+  included, where the coverage check, which reads grants, cannot see it); and, from the review's first round, an
+  earlier version that skipped `app_user`'s own ownership, any owned object but a relation, and the named roles. The
+  check is point-in-time: a role altered after a migrate is refused at the next one.
+- **The role's name stays `app_user`.** The issue's open question, a configurable name so two products on one server
+  need not share it, is a seam and deployment change with its own migration path; it is filed (safeinsights/sssb#539) rather than built. The
+  error message names the shared-server case.
+
+## Telling the operators when an erasure keeps failing (2026-12-11, `fix/erasure-stuck-alert`, safeinsights/sssb#379)
+
+safeinsights/sssb#379 left two questions open, and its comments added two cases. Decisions made here:
+
+- **A stuck request keeps retrying; there is no terminal `failed` state.** Keeping it open keeps the guarantee that it
+  finishes once the cause is fixed, and a request half erased (past step 2) cannot be cancelled anyway. Rejected: a
+  `failed` state past a longer threshold, which needs an operator's move to restart and a migration of the state set.
+- **The threshold is a constant, not the app's policy**: `ERASURE_STUCK_ATTEMPTS` (5) and, for a request waiting for
+  the replay, `ERASURE_STUCK_AFTER_MS` (a day), exported from `@sssb/kit/server-lib/personal-data`. The policy says what
+  the app promises people; when its operators hear of a fault is the framework's. Rejected: a policy field, which every
+  app would have to set (the policy has no defaults).
+- **"Five attempts" counts the attempts the request holds, not only failures.** A precheck's "not yet" and an erase
+  hook's `pending` keep their attempt, as a failure does, and moving on does not reset the count, so a request whose
+  hook answered `pending` four times and then failed once is reported: it has not finished, and the notice says
+  "tried five times without finishing", not "failed five times". Only a request whose last run failed is reported:
+  its `last_error` is a step's code (a statement past its limit included) or `erase.deadline.kept`.
+- **`last_error` codes no longer mean two things.** A release at the deadline straight after another with nothing done,
+  which keeps its attempt and backs off, is now `erase.deadline.kept`; `erase.deadline` is left only by a release that
+  gave its attempt back (progress). A precheck's "not yet" whose reason is not a code, or is one of the run's failure
+  codes, is stored as `precheck.not-yet` (it was `precheck`, the code of a precheck that throws). So a request that
+  never fits in a tick is reported, and one the precheck keeps blocking never is. Rejected: excluding `blocked`
+  requests by state, which hid a blocked request whose precheck throws; and excluding every deadline release, which
+  hid a request that never fits.
+- **The report is made at the start of the run after, with a second or more left before the run's erase deadline.**
+  A failing run is often late in its window, a release at the deadline is past it by definition, and listing the
+  operators is a call to the identity provider, which may be what is failing. At the start of a run the tick's erase
+  window has room, and a report that fails is tried by the next run, one backoff later (six hours by the fifth), so a
+  provider outage costs one call per stuck request per backoff. A statement that ran past its limit
+  (`DatabaseUnavailableError`, `timed-out`, safeinsights/sssb#394) is recorded as the step's failure before it is
+  thrown, so a request that always times out reaches the operators too. With the backoff, the operators hear about eight and a
+  half hours after the first failure. Rejected: reporting in the failing run (round 1 of the review: past the deadline,
+  and a provider call per failure while the provider is down); and collecting stuck requests for one report per tenant
+  after the tick's personal-data work, which would run after the exports' window, where the server's limit is closest.
+- **Once per request, marked by an audit event.** Notices first, then `personal-data.erasure-stuck`, the mark, as the
+  hold's notices and `-held` are; a failure to tell is logged and the next failing run tries again. The notice names
+  the request id and the step's code (with its own copy for `subject`, the address the provider could not place, and for
+  `erase.replay`), never an address, so it needs no erasure of its own. Rejected: a notice on every Nth failure, which
+  floods the operators' inboxes for a fault they already know of.
+- **Waiting for the replay is measured on a column of its own, `replay_waiting_since` (migration 0030).** That wait
+  spends no attempt and leaves the request due at once, so neither the attempts nor `next_run_at` can say how long it
+  has lasted. The first run that leaves a request to the replay sets it, every later such run keeps it, and a day after,
+  the operators are told. Rejected: keeping the first run's time in `next_run_at` (round 1 of the review: the drain lists
+  each tenant's rows oldest `next_run_at` first, up to its bound, so a hundred such rows after a restore would be listed
+  every tick and keep the tenant's other erasures from running); measuring from the hold's end, which a restore from
+  long ago would put past the day at once; and an audit event marking the wait's start, which costs a read of the trail
+  on every tick the request waits.
+- **Operators only.** The members of the tenant's operator org with standing, but the person being erased. Team admins
+  are not told: the fault is the deployment's, not the team's.
+
+## The RLS coverage check judges privileges, predicates and partitions (2026-12-11, `fix/rls-truncate-coverage`)
+
+safeinsights/sssb#343 and safeinsights/sssb#212 were three gaps in one function, `proveRlsCoverage`
+(`packages/kit/src/db/rls-coverage.ts`), each shown to open cross-tenant access with the check green. Decisions made here:
+
+- **One pull request for both issues.** Both change the same loop of the same function and the same test file; two
+  pull requests would have been stacked, or the second would have waited on the first's merge. Rejected: one each, in
+  the issues' order.
+- **A tenant table grants `app_user` SELECT, INSERT, UPDATE and DELETE, and no other table privilege.** TRUNCATE
+  ignores row-level security (a `GRANT ALL` let a `TRUNCATE` inside one tenant's `withTenant` empty every tenant's
+  rows), so it is refused, and so are the issue's open ones: REFERENCES (a foreign key that probes whether another
+  tenant's row exists; `app_user` creates no tables, so it needs none), TRIGGER (code attached to every tenant's
+  writes), and MAINTAIN on Postgres 17 and later (it may LOCK the table against every tenant). The check reads the
+  privileges the ACLs grant, directly, through a role or to PUBLIC, at table and column level. Rejected: refusing
+  TRUNCATE alone, which leaves `GRANT ALL` handing out three privileges nobody needs. `pg_maintain` membership is a role
+  grant, not an ACL: the conformance suite's `app-roles` check refuses `app_user`'s membership of any `pg_*` role, and
+  safeinsights/sssb#313 stays open for the owner-only tables' own checks.
+- **A permissive policy's expressions must each be the tenant predicate, or an AND that has it as a conjunct.** The
+  predicate is the one every SSSB table and both apps use, `tenant_id = NULLIF(current_setting('app.current_tenant',
+true), '')::uuid`, compared as `pg_get_expr` renders it (one rendering on pglite 18 and on Postgres 16 and 18; either
+  way round). The conjuncts are split with a reader that skips quoted literals and identifiers. Rejected: the old test,
+  that the expression mentions the setting, which passed `current_setting(...) IS NOT NULL`; and comparing the stored
+  node tree, whose text changes between Postgres versions.
+- **A policy that isolates another way is a named exception**, `rlsPolicyExceptions` (`RlsPolicyExceptions` from
+  `@sssb/kit/db/rls-proofs`), an optional export of the app's `src/app-config/db/rls-proofs.ts` read with `in`, as
+  `appRoles` is: relation, then policy, then the reason. An excepted policy is still held to reading the setting, and
+  an entry that excuses nothing fails as stale. Rejected: no exception at all, which would leave an adopter whose
+  policy scopes through a join (a table keyed on `org_id`, say) nothing but opting out of the whole `rls-pglite` and
+  `contract-rls` checks; and an exception inside the kit, which an app cannot edit.
+- **A partition `app_user` can query directly is held to everything a table is.** It is reachable only through a grant
+  on the partition itself, so its remedy is to revoke that grant or give it RLS, FORCE and the predicate. Rejected:
+  skipping partitions, as before, which let tenant A read tenant B's row through `p1`; and naming partitions in
+  `RLS_EXEMPT`, which the earlier skip was written to avoid.
+- **From the review's first round, which found ACL-reading blind spots that predate this change**: a relation is
+  reachable when `app_user` is a member of its OWNER, whatever its ACL (a table never granted has none, and its owner
+  holds everything), and that ownership alone fails the check, exempt relations included, since an owner may disable
+  row-level security. Membership is read as `MEMBER`, not `USAGE`, so a role `app_user` may only `SET ROLE` to counts.
+  The predicate's text is trusted only over a `tenant_id` column of type `uuid`: over a domain or another type, an `=`
+  of the app's own can render identically and compare nothing. The predicate read once through a subquery,
+  `tenant_id = (SELECT NULLIF(...)::uuid)`, is accepted as the same predicate. An app's exceptions never excuse a
+  policy on one of SSSB's own tables. Left as they were, both pre-existing: a tenant-blind permissive policy scoped `TO` a role `app_user` is
+  not a member of still fails (the check does not read `polroles`, which errs toward refusing), and `SECURITY DEFINER`
+  functions are outside the check (filed, safeinsights/sssb#538).
+
+## The authorization scan knows the kit by its file (2026-12-11, `fix/authz-scan-resolved-file`)
+
+safeinsights/sssb#478; ADR-0012's addendum of the same date. Decisions made here:
+
+- **Identity is the only match, for every importer.** A relative import of the kit's real file counts from anywhere,
+  an app's file included, since it is the real `authorize`. Rejected: keeping relative identity to files inside the
+  kit's `src` (2026-12-10), which bought nothing once spelling stopped counting.
+- **A bare specifier counts only under the module's own package name.** `#authorize` sent by `paths` to the kit's
+  real file does not count. Rejected: any specifier that lands on the file, which a package whose `types` names the
+  kit's file and whose `main` is its own would pass (ADR-0012's earlier objection).
+- **The kit is located with TypeScript's resolver under fixed options, not `require.resolve`.** It finds the same
+  installed file under Vitest and under `tsx`. Rejected: Node's resolver, which a loader rewrites through a tsconfig's
+  `paths` (the issue's second case); and walking `node_modules` by hand, which would reimplement `exports`.
+- **An app inside the package its `authorize` resolves into counts nothing**, unless its root sets `insideKit`, which
+  only the kit's own fixture scan does. Rejected: a containment check on the kit alone, which would miss the same
+  trick with an `authorizeModules` package.
+- **`requirePersonCaller` is matched by its file too; the page and inert allow-lists are not.** A look-alike resolver
+  could hand `authorize` any actor, the same hole as a look-alike `authorize`. The allow-lists (`INERT_IMPORTS`,
+  `PAGE_IMPORTS`, `PAGE_MEMBERS`, the port errors' module) mix SSSB's modules with Next's and next-intl's, so moving
+  them is a change of its own (safeinsights/sssb#529).
+- **The review's look-alikes are refused by the shape a bundler reads, not by the file TypeScript lands on.** A relative
+  directory with a `package.json` of its own, a nearer `node_modules/@sssb/kit` (one with an `exports` map, or one that
+  holds the subpath), a `paths` entry with a second substitution that loads something, and a kit file inside the app
+  outside its `node_modules`, all count nothing. Rejected: refusing every `paths` entry with two substitutions, which
+  failed a catch-all `"*"` of ambient types that falls through to `node_modules`.
+- **The scan's tests install a stand-in kit** (`packages/kit/test-fixture/scratch-kit.ts`) above their scratch apps,
+  holding only the three modules matched by file. Rejected: a test-only option that restores spelling, which would
+  leave the cases testing a rule no app runs; and linking the real kit, which would put its screens out of a page's
+  sight in every page case.
+
+## A tick that meets the database unavailable (2026-12-11, `fix/tick-reports-failure`, safeinsights/sssb#394)
+
+safeinsights/sssb#394 left two questions open. Decisions made here:
+
+- **A `DatabaseUnavailableError` on one row stops the whole tick, not only that tenant's turn.** Every drain's per-row
+  catch rethrows it (schedules, job retries, deliveries, and the personal-data drain's catch-all too), the tick throws
+  it, and `scheduledTickResponse` answers its existing `database-unavailable` 503, which `SssbApp`'s tick function
+  repeats once after `Retry-After`. The database is one cluster for every tenant: a throttle or a resume is the next
+  row's too, so going on would spend each remaining row on the same failure and back it off. What the tick did before
+  the row is not in that answer, as for a wake that fails. Rejected: skipping that tenant's turn and going on, which
+  under a cluster-wide throttle backs off or counts failed every row it reaches; and stopping only that drain and
+  reporting it in `ScheduledTickIncompleteError`, which keeps a wider answer for an outcome the retry handles the same
+  way. A schedule whose spawn met it is not backed off: the error says nothing about the schedule.
+- **`JobsPort.sweep` may return `number | SweepOutcome`** (`failed`, `tenantsRead`, `stoppedBy`), not a new required
+  shape: a jobs port of an app's own that returns a count still compiles, and the tick then cannot tell a sweep that
+  read no tenant for want of time, as before. SSSB's two runners return the outcome, and throw (rather than answer 0)
+  when they cannot list the tenants or meet the database unavailable, which the tick already reports as `sweepFailed`.
+  Rejected: a callback on the budget, which a port would have to know to call; and a `stoppedBy` without
+  `tenantsRead`, which cannot tell a sweep that judged some tenants and ran out of time (the bound working) from one
+  that judged none. A sweep's own per-tenant failures other than the database's (a tenant whose read fails for itself,
+  a CodeBuild call refused) still log and go on.
+- **A personal-data run that meets it after its claim releases the request and throws it.** The erasure's run and the
+  export's run each catch every step's failure and record it as the request's (a code, an attempt, a backoff); that
+  would count the database's outage against the request and answer 200. On `DatabaseUnavailableError` the run instead
+  writes the request back where it was, its attempt given back and due at once (a held one at its hold's end; a write
+  the database refuses too leaves the claim's lease), and throws; the replay after a backup restore rethrows it from its
+  listing, its entries and its revival. A statement past its limit (`timed-out`) is the exception: it may be the
+  request's own (a heavy erase hook), so the run keeps the claim's counted attempt and backoff and still throws, and a
+  request that times out every time backs off and shows rather than stopping every tick at once. A job retry's start
+  that meets it under a runner with a sweep (the in-process one) is left claimed for the sweep, as a start that may have
+  started already is, rather than recorded failed in a write the database would likely refuse; the sweep fails it as
+  lost later, which arms the next attempt. Rejected: leaving the runs' isolation as it was,
+  which keeps the issue's symptom in the personal-data work.
+- **The widened `sweep` answer is filed `patch`, Kind `operator`.** Code that awaits the registry's `jobs.sweep(...)`
+  and reads a number no longer compiles; no SSSB surface does, and no app should call the tick's sweep itself. It
+  follows the `int-pd-tick` release review's call on a widened `reason` union (above): additive on a published subpath,
+  not on ADR-0014 part 10's breaking list, with the changeset saying what such code reads instead. Rejected: a `minor`
+  `seam` changeset for a call no app is expected to make.
+- **The sweep's outcome is not added to the tick's JSON.** It is read only to judge `starved`; the failed jobs' own
+  errors say what it did, as before. Under the `pg` driver no error is a `DatabaseUnavailableError`, so there a lost
+  connection still counts as each row's failure; the issue's cases are the RDS Data API's.
+
+## A release's npm publish retries transient failures (2026-12-11, `ci/publish-retry`)
+
+safeinsights/sssb#537: v0.21.0's tag run published four packages, then failed on `@sssb/tools` with
+`TLOG_CREATE_ENTRY_ERROR` (Sigstore's transparency log answered 500). The release sat half-published until the failed
+job was re-run by hand. Decisions made here:
+
+- **The retry is `release.mjs publish`, a command in the file the `publish` job already checks out.** The job
+  sparse-checks-out three files and installs nothing. A script of its own would be a fourth file there, and so would
+  its dependency on the checker's `attestedCommit` and `packedManifest`. The npm command is `NPM_PUBLISH` and
+  `NPM_PUBLISH_FLAGS` in that file, pinned there and by `tests/tooling/release-reach.test.ts`, which now also counts a
+  `release.mjs publish` line as a publish wherever it appears: anywhere but `publish` it must carry `--dry-run`.
+  `release-dry-run` rehearses through the same command with `--dry-run`. `publishWithRetry` takes npm as a parameter
+  (`run`, by default the exported `runNpm`), so the tests script npm's answers, and one runs the real `runNpm` against
+  a stand-in that prints npm's codes on stderr, where npm prints them.
+- **Only a failure whose every npm error code is transient is retried:** `TLOG_CREATE_ENTRY_ERROR`, `E5xx`, `E429`,
+  `ETIMEDOUT`, `ERR_SOCKET_TIMEOUT`, `ECONNRESET`, `ECONNREFUSED` and `EAI_AGAIN`. There are four attempts, 30, 90 and 270 s apart. A failure with no code
+  or a mix of codes is not retried; nor is any other code (`E403`, `EOTP`, a validation error).
+- **Before each retry, npm's provenance is asked which commit the version on npm was built from.** This commit's means
+  an attempt landed though its answer was lost, so the tarball is done. Another commit's fails the job. A conflict
+  answer from npm (`EPUBLISHCONFLICT`, "cannot publish over the previously published versions") is read the same way,
+  after up to five looks 20 s apart. It counts as done only when the provenance names this commit, never on the
+  conflict alone.
+- **Provenance on every attempt; no fallback without it.** A retry signs again, which is a fresh signing.
+- **The `publish` job has `timeout-minutes: 120`.** One package's waits between attempts add up to 390 s, and a
+  conflict adds at most 80 s of looks. The limit leaves room for every package, and stops a hung npm well before
+  GitHub's 360-minute default.
+- **No `workflow_run` backstop that re-runs a failed tag run.** It would be a second workflow holding `actions: write`,
+  started by the release's own runs and never reviewed in one of them. The in-step retry covers the failure seen.
+  "Re-run failed jobs" stays the answer for anything else, and the preflight already makes it safe.
+
+## `sssb/no-raw-request-origin` follows the request's URL (2026-12-11, `fix/raw-request-origin-sinks`)
+
+safeinsights/sssb#242. The abandoned branch `fix/raw-request-origin-redirects` (`a851796`) was the base: its visitor
+(`packages/eslint-plugin/src/request-origin.js`), with the last review's findings fixed. It was gated on false
+positives before any review: its rule cases, every reviewer snippet among them, and a corpus with no crash (SSSB's two
+apps, the kit and its fixture; Next's own `dist/server`, `dist/client` and `dist/shared`). Its first review round
+found the false positives that had sunk the abandoned branch, in a new shape, and the rule was narrowed to what reaches
+a visitor. Decisions made here:
+
+- **Follow variables.** The issue's open question: flagging only `nextUrl.clone()` and redirects would miss the two
+  documented idioms (`const u = request.nextUrl.clone(); u.pathname = '/x'; return NextResponse.redirect(u)`, and the
+  same on `new URL(request.url)`), which hold the URL in a variable. Rejected: the narrower rule, which catches neither.
+- **A string of the URL is followed, never reported for existing.** The issue lists `String(new URL(request.url))`,
+  `.toString()`, a template and `+ ''` as misses; each is now reported where the string reaches a redirect, a base or
+  a `baseUrl`, as the string `request.url` always was. Rejected: reporting every string of the whole URL, which flagged
+  cache keys, a rebuilt `Request`, logger calls and checks (`u.toString().includes('/api/')`), all the server's own.
+- **A redirect is reported only in a route handler's file** (a `route.*` under `src/app`). Next keeps a proxy's
+  same-origin redirect on the visitor's host, and a redirect in another module may be a proxy's helper (a locale or an
+  auth middleware) the rule cannot tell from a route's. Rejected: every file but the proxy, which flagged Next's
+  documented redirect idiom in every helper the proxy calls.
+- **Every source needs the request**, by a parameter or free name like one, `.req`/`.request`, or, in a route
+  handler's file, an exported handler's first parameter (through a wrapper or an export specifier too). A local
+  variable named like the request is something else (`const request = await getRequest(id)`).
+- **A URL whose host is written over counts nothing**: `u.host = publicHost; NextResponse.redirect(u)` is the fix. A
+  protocol or a port written does not count, since the host is still the server's.
+- **What the shipped rule caught, it still catches**, but for the deliberate changes the changeset lists: an `href`
+  read off the source itself is the origin as before (an alias's `href` is a string, followed), a local taken from
+  the request (`const req = ctx.req`) is the request, and a wrapper's function's parameter is not (what a wrapper hands
+  its function is the wrapper's to say). A `Location` key counts only in a headers object, and a string that only
+  carries the URL later (`'/sign-in?next=' + url`) is another link.
+- **In the proxy only an origin and a `baseUrl` are reported.** A string of a URL built on the request's, which the
+  shipped rule flagged there, now passes.
+- **Rejected (the issue's comment): `origin` and `referer` among the visitor's headers.** Reading `Origin` to compare it
+  with an allow-list is a CORS or CSRF check, correct code, and the rule cannot tell that read from one that builds a
+  link. A header that names the visitor, read from a `const` (or a `let` never written again) bound to `headers()` or
+  to the request's `headers`, is reported.
+
+## The fences' edge: what src/ may import from beside it (2026-12-11, `fix/fence-laundering`)
+
+safeinsights/sssb#336. Decisions made here:
+
+- **One rule at the edge, not three fences widened over the whole app.** `sssb/no-unfenced-import` stops a module in
+  `src/` or `config/` (its tests and stories aside) from importing code of the app from outside the two, and the
+  tenancy and request-origin bans now hold in `config/`, as the `process.env` ban already did. The issue's open
+  question answered yes: this is simpler, and it closes the vendor carve-outs too (nothing on the module graph reaches
+  `infra/` or `tests/contract/`). Rejected: widening `no-raw-db-handle`, `no-process-env` and `no-raw-request-origin`
+  to every file of the app with carve-outs for tool configs, `instrumentation*`, tests and `infra/`. It would fail a
+  script or a tool config that reads the environment or the raw client off the request path, and it still needs this
+  rule for the carve-outs.
+- **What counts as code.** Every landing but a data file (`.json`, a stylesheet, an image, a font, a video, text,
+  YAML, CSV, XML, PDF) that no code file shadows (`raw.json` is code where `raw.json.ts` exists), so a catalog import
+  (`messages/en.json`) passes and an extensionless or unknown landing is code. Markdown is code, since an MDX loader
+  compiles it. Type-only imports (every specifier `type` included) and a `.d.ts` load nothing and pass. Rejected: an
+  allow-list of code extensions, which would let an extension nobody listed through.
+- **A path is judged beside the app too; a package is not.** A relative or absolute path that leaves the app (a
+  workspace-root `shared/`) is refused as code no fence lints. A bare specifier that resolves out of the app (a
+  workspace package of the adopter's own, `@sssb/kit` through SSSB's own `paths`) passes: the generated workspace gives
+  sibling packages no fences of their own, which is filed as safeinsights/sssb#560. Rejected: refusing every
+  workspace package by name, which would refuse SSSB's own apps' `@app/seed` and every adopter's shared package.
+- **Aliases are resolved with the app's own TypeScript and tsconfig** (`paths`, `baseUrl`, package.json `imports`),
+  loaded from the app's directory as `@sssb/tools` loads the app's tools; `@/` stays the fallback where that does not
+  resolve (a file not yet written). Rejected: following `@/` alone, which left `@lib/*`, `~/*` and `#lib/*` open.
+- **The app is the nearest directory with a `package.json` and a `src/`.** Rejected: climbing to an outer app whose
+  `src/` holds it, which a stray `package.json` with a `src/` above a workspace (`~/src/…`) turned into a silent pass
+  for everything; a nested package inside an app's `src/` is an app of its own here, and the app's code around it is
+  beside it, which a path is refused as. In a long-lived ESLint process (an editor) the app's tsconfig is read again
+  when it or the app's `package.json` changes, not when a base it `extends` does.
+- **A test, a story or an instrumentation hook under `src/` is refused as an import of a module that is none of
+  them**: the fences exempt them, so one would relay what they forbid. - **A load chosen when the code runs is refused**, unless it can load only data files: a template or glob of a data
+  extension over a directory a path names, with no code file answering to that extension and no link in it (the apps'
+  ``import(`../../messages/${locale}.json`)``). Specifiers a bundler folds (`+` and templates of strings, a `const`, a
+  TypeScript `as`) are judged as written out. Rejected, after three review rounds each found another gap in it:
+  judging a dynamic load by the directory its static start names, which never saw what the directory held (tests,
+  stories, hooks, links out) or what an alias, a ternary or `.concat` chose.
+- **How the app is found.** The nearest directory above the file with a `package.json` and a `src/`, as
+  `sssb/no-path-into-kit` finds it, so the rule takes no options and an app created after the config loaded is covered.
+  Rejected: passing the preset's `root` as an option, which `sssb check-fences` compares exactly and which differs
+  between a workspace config (`apps/*`) and the app's own.
+
+## Saying when personal-data requests stay due (2026-12-11, `fix/personal-data-overdue`, safeinsights/sssb#485)
+
+safeinsights/sssb#485 left two questions open. Decisions made here:
+
+- **"Overdue" is a request the drain lists whose `next_run_at` is a day or more past, one bound for both kinds**
+  (`PERSONAL_DATA_OVERDUE_MS` in `db/personal-data-drain.ts`). A run that moves a request on, or backs it off after a
+  failure, writes a later `next_run_at`, so what stays a day past it is a request no tick ran: windows always spent
+  before it, an export left for time (`export.deadline`, which writes nothing), or one waiting for its tenant's log
+  (`export.replay`). An erasure that keeps failing, or waits for the replay, is safeinsights/sssb#379's notice. A day
+  is past every backoff (six hours at most) and every hold's end is its own `next_run_at`. Rejected: a budget field or a
+  deployment parameter, which no deployment has asked to tune and every caller would have to thread through; and a bound
+  per kind, since nothing tells an erasure's urgency from an export's here.
+- **Counted from the drain's own listing, not by a query of its own.** The listing already reads each tenant's due rows
+  oldest `next_run_at` first, up to its bound, so the overdue ones are the first it reads; the count is a lower bound (a
+  tenant the listing did not reach, or past its bound, is not counted) and costs nothing more per tenant. Rejected: a
+  count query per tenant per tick, a transaction each on the RDS Data API, in a tick whose drains are already bounded by
+  how many tenants they can list.
+- **Said on every tick, in the answer and as one warning**, so an alarm can be put on either. Rejected: an audit event
+  or a notice, which would repeat for as long as the request waits.
+- **A half whose window had closed before it listed any tenant is warned of on every tick it happens** (review round
+  1), as the drain itself reports it (`closedBeforeListing`), not inferred from zero counts (review round 2: a drain
+  that spent its window listing tenants with nothing due reads the same, and would warn on every tick of a deployment
+  with more tenants than a window lists). It lists nothing, so it counts nothing overdue: on a deployment where every tick's drains before it run past the
+  personal-data windows (a long in-process job, the app guide's jobs rules), due requests would otherwise wait for good
+  in silence. The warning is the signal there. Rejected: listing (to count) past the window, which spends a transaction
+  per tenant in a tick that has already overrun.
+- **A request resumed after its hold ended is due from its resume** (`resumeRequest` writes `next_run_at` as the later
+  of the hold's end and now, the route's clock, which is the world clock in a simulated world), so a long pause is not counted as days overdue. Left as it is: a release on the database
+  being unavailable (safeinsights/sssb#394) writes `next_run_at` now, which restarts an overdue request's day; the
+  outage itself answers the tick with a 503.
+- **`sssb tick` prints nothing more.** It is the dev loop's command; the route's JSON, which it does not reformat,
+  already carries the counts. Rejected: printing the personal-data counts, which a dev world rarely has.
+- **The shift and the exports left for time are top-level fields of the answer** (`personalDataShiftMs`,
+  `exportsLeftForTime`), not inside `personalDataExports`, whose shape is the drain's own and shared with the erasures.
+
 ## One tour engine per page (2026-12-11, `fix/tour-remount`)
 
 safeinsights/sssb#516: an app that keyed a provider above `DemoShell` by person remounted the shell on every switch,
@@ -13094,3 +13538,38 @@ the Simulator panel. Decisions:
   is the address.
 - **The demo's size budget stays** at what main set: the frame without `AppShell` costs about 9 KB, not the 31 KB
   `AppShell` did.
+
+## The int-hardening release review's fixes (2026-12-11, `fix/hardening-release-review`)
+
+The whole-branch review of `int-hardening` before its release found no blocker and no security hole. Its fixes were
+three release-note corrections and the erasure-stuck alarm going quiet. Decisions made here:
+
+- **A change that turns some adopters' build, lint, tests or CI red when they do nothing is Action `required`**, even
+  when it reaches only apps of a certain shape; its "To adopt" says which apps, and what to do (the manager's rule for
+  this release). So the two lint changesets (`sssb/no-unfenced-import`, `sssb/no-raw-request-origin`), the
+  authorization scan's (an app whose `authorize` resolves elsewhere), the e2e shards' (an app with a `destructive`
+  Playwright project) and `JobsPort.sweep`'s new answer are `required`, beside the RLS coverage's and `app-user-ordinary-on-migrate`'s, which already were. The changeset lint makes a `required` entry a `minor`, so `@sssb/tools`' entry moves
+  from patch to minor; the group's bump was a minor already. Rejected: `optional` for a break that reaches few apps,
+  which left the notes counting two entries requiring action where seven could break.
+- **`JobsPort.sweep`'s type change is an entry of its own** (`jobs-sweep-outcome`), Kind `seam`, beside the tick's
+  `operator` entry, which now points to it. Rejected: one entry of two kinds, which the notes file under one section.
+- **The reserved `personal-data.erasure-stuck` is Action `optional`.** An app's audit verb or notification kind of the
+  same name loses its label and its `details` hook, as 0.22.0's four verbs did, but nothing turns red; the entry tells
+  such an app to rename.
+- **The stuck-erasure notice is not opt-out, and its warning is logged on every run after a stuck request's
+  failure.** `resolveEnabledChannels` ignores a person's rows for the kind, and `NOTIFICATION_KINDS_IN_USE` leaves it
+  out, so no grid offers it, nor `NotificationPrefsSection` given a caller's own list. The warning was logged once,
+  ever, when the operators were told, and the notice could be turned off by the very operator it was for. A log-based
+  alarm now sees the request on every such run for as long as it stays stuck, a run with no time left to report it
+  included (a log line needs none). A run whose last attempt left no failure's code (a precheck's "not yet", a release
+  that gave its attempt back) does not warn, as it never reports.
+- **The mark is that the request was reported, and it says how many were told** (the review's Fable pass). It was
+  written whether or not anyone was told (no operator org, a fixed org source, the person the only operator,
+  `notify: null`), and its label and later warnings said the operators were told. The event's detail now carries
+  `told`, the warnings say the count or "told nobody", and the label reads "…and reported it". A missing `notify`
+  throws, as `notifyHold` does, leaving the event unwritten. Rejected: leaving the mark unwritten when nobody was told,
+  which would list the operators again on every run of a request whose tenant has none. Left to
+  safeinsights/sssb#568: a deployment whose `notificationChannels` reach nobody (no `in_app`, an email whose failure
+  `deferAfterResponse` swallows, `sms` in real mode). Rejected: writing the mark only once a notice was delivered, which
+  needs delivery receipts no channel gives; and a second notice on each run, which repeats an alarm the log already
+  repeats.

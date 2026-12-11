@@ -284,5 +284,5 @@ export async function moveErasure(
     await stepUpForPersonalData(user)
     return move === 'approve'
         ? moved(await approveRequest(personalDataDeps(), { ...input, now: routeNow() }))
-        : moved(await resumeRequest(personalDataDeps(), input))
+        : moved(await resumeRequest(personalDataDeps(), { ...input, now: routeNow() }))
 }
