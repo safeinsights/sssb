@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import type { RlsProofContext, RlsProofSuite } from './rls-proofs'
 import { recordSighting } from './people-directory'
@@ -20,7 +21,7 @@ import { runWithTenant } from './with-tenant'
  */
 export const peopleDirectoryProofs: RlsProofSuite = async (context) => {
     const { db, appDb, expect, alphaTenantId, demoTenantId } = context
-    const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const stamp = `${Date.now()}-${randomUUID().slice(0, 8)}`
     const [alphaOrg] = await db
         .insertInto('organizations')
         .values({ tenant_id: alphaTenantId, slug: `dir-a-${stamp}`, name: 'Directory Org A' })
@@ -182,7 +183,7 @@ async function proveChecks({ db, expect, alphaTenantId }: RlsProofContext, orgId
                 .values({
                     tenant_id: alphaTenantId,
                     org_id: orgId,
-                    user_id: `dir-check-${stamp}-${Math.random().toString(36).slice(2, 8)}`,
+                    user_id: `dir-check-${stamp}-${randomUUID().slice(0, 8)}`,
                     ...values,
                 })
                 .execute(),
