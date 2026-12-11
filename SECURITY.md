@@ -30,8 +30,13 @@ the interesting reports are about that shape being wrong:
 
     **The word "every" above is enforced, not asserted.** `packages/kit/src/db/rls-coverage.ts` reads
     the database catalog after the registered migrations have run and fails if **anything `app_user`
-    can reach** — in any schema, of any relation kind — lacks RLS, lacks `FORCE`, has no policy, or
-    has a policy that never reads the tenant setting. It asks about reachability rather than about a
+    can reach** — in any schema, of any relation kind — lacks RLS, lacks `FORCE`, has no policy, has a
+    permissive policy that does not hold rows to the tenant predicate
+    (`tenant_id = NULLIF(current_setting('app.current_tenant', true), '')::uuid`, alone or ANDed with
+    more; an app names a policy that isolates another way, with its reason, and proves it), or grants
+    `app_user` any table privilege but `SELECT`, `INSERT`, `UPDATE` and `DELETE` (`TRUNCATE` ignores
+    row-level security). A partition granted to `app_user` directly is held to the same, since a
+    query naming it applies its own policies rather than its parent's. It asks about reachability rather than about a
     `tenant_id` column on purpose: a naming convention is not a mechanism, and a table keyed on
     `org_id`, a table in another schema, and a view over a protected table were each demonstrated to
     leak while a convention-based check stayed green. Reachability is the INHERITED kind: privileges

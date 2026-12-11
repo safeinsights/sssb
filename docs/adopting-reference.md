@@ -708,9 +708,14 @@ the tenant for the transaction; each tenant table's policy compares the row's `t
   suite's `rls-pglite` check) and on real Postgres in `pnpm test:contract` (`contract-rls`), each failing the run unless
   you opt it out by name. It does three things:
     - **Coverage** (`packages/kit/src/db/rls-coverage.ts`): every relation `app_user` can reach must be a table with
-      row-level security, `FORCE` and a policy that reads the tenant setting. A table of yours is held to that once a
-      migration grants `app_user` access to it, whether or not you wrote proofs for it. Coverage reads the policy's
-      text, not what it does: a policy that mentions the setting and filters nothing passes it.
+      row-level security, `FORCE` and policies whose every permissive expression is the tenant predicate,
+      `tenant_id = NULLIF(current_setting('app.current_tenant', true), '')::uuid`, alone or ANDed with more; it may
+      grant `app_user` SELECT, INSERT, UPDATE and DELETE and nothing else (never `GRANT ALL`: TRUNCATE ignores
+      row-level security); and a partition `app_user` is granted directly is held to the same, since a query naming it
+      applies its own policies. A table of yours is held to that once a migration grants `app_user` access to it,
+      whether or not you wrote proofs for it. A policy that isolates another way is named, with its reason, in
+      `rlsPolicyExceptions` beside `appRlsProofs` (`RlsPolicyExceptions` from `@sssb/kit/db/rls-proofs`), and is then
+      held only to reading the setting: its proof is yours.
     - **SSSB's proofs** show its own tables isolate, by reading and writing across two tenants.
     - **Your proofs** (`apps/<app>/src/app-config/db/rls-proofs.ts`, a section per table) are the only thing that shows
       your tables isolate. A table without one is covered, not proven.
