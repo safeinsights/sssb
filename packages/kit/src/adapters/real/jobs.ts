@@ -89,7 +89,9 @@ const ENDED = new Set(['SUCCEEDED', 'FAILED', 'FAULT', 'STOPPED', 'TIMED_OUT'])
  * the sweep's read and its write is already terminal, and the state machine refuses the failure. Without `failLost` (a
  * caller that builds the real ports itself) the runner has no sweep, as before. A job with no
  * `runner_ref` (written before the column existed, or held by another runner) is never judged. A sweep that cannot
- * reach CodeBuild (no permission, throttling) logs and fails nothing more; the tick carries on.
+ * reach CodeBuild (no permission, throttling) logs and fails nothing more; the tick carries on. One that cannot list the
+ * tenants, or meets the database unavailable, throws, and the tick reports it (`sweepFailed`, safeinsights/sssb#394); it
+ * answers how it ended (`SweepOutcome`), so the tick can tell one that read no tenant for want of time.
  *
  * THE BOUND (safeinsights/sssb#252). Given a budget, the sweep looks at the tenants, and at each tenant's builds, in a
  * fresh random order, and starts nothing (no tenant's listing, no BatchGetBuilds call, no failure) once it has failed
