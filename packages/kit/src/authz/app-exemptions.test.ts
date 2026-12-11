@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
+import { installScratchKit } from '../../test-fixture/scratch-kit'
 import { APP_EXEMPTIONS_FILE, appExemptionsFrom, scanApp } from './app-exemptions'
 
 /**
@@ -21,9 +22,16 @@ const AUTHORIZED_POST = `${AUTHORIZE}${GUARD}export async function POST(request:
 const PINGING_POST = `import { partner } from '../../../../partner'\n${GUARD}export async function POST(request: Request) { ${GUARDED} await partner.ping(); return Response.json({}) }\n`
 const OPEN_POST = `${GUARD}export async function POST(request: Request) { ${GUARDED} return Response.json({ open: true }) }\n`
 
+/** A scratch app's directory, `acme`, beside a stand-in kit it resolves `@sssb/kit` to (`installScratchKit`). */
+function scratchAppDir(): string {
+    const scratch = makeTestTmpDir('authz-app-')
+    installScratchKit(scratch)
+    return path.join(scratch, 'acme')
+}
+
 /** A scratch app: route files by path under `src/app`, and an optional exemptions module source. */
 function app(routes: Record<string, string>, exemptions?: string): string {
-    const dir = path.join(makeTestTmpDir('authz-app-'), 'acme')
+    const dir = scratchAppDir()
     for (const [rel, src] of Object.entries(routes)) {
         mkdirSync(path.dirname(path.join(dir, 'src/app', rel)), { recursive: true })
         writeFileSync(path.join(dir, 'src/app', rel), src)
@@ -75,8 +83,38 @@ describe('scanApp', () => {
         ])
     })
 
+    it('fails an app whose own file a tsconfig path makes @sssb/kit/authz/authorize (safeinsights/sssb#478)', async () => {
+        const dir = app({ 'api/dockets/route.ts': AUTHORIZED_POST })
+        expect((await scanApp(dir)).failures).toEqual([])
+        mkdirSync(path.join(dir, 'lib'), { recursive: true })
+        writeFileSync(path.join(dir, 'lib/authorize.ts'), 'export function authorize(..._a: unknown[]) {}\n')
+        writeFileSync(
+            path.join(dir, 'tsconfig.json'),
+            JSON.stringify({
+                compilerOptions: {
+                    module: 'esnext',
+                    moduleResolution: 'bundler',
+                    paths: { '@sssb/kit/authz/authorize': ['./lib/authorize.ts'] },
+                },
+            }),
+        )
+        expect((await scanApp(dir)).failures).toEqual([
+            expect.stringMatching(/^acme: dockets\/route\.ts POST exports a mutating handler that does not reach/),
+        ])
+    })
+
+    it('says once why nothing counts where the app does not resolve @sssb/kit', async () => {
+        const dir = path.join(makeTestTmpDir('authz-app-'), 'acme')
+        mkdirSync(path.join(dir, 'src/app/api/dockets'), { recursive: true })
+        writeFileSync(path.join(dir, 'src/app/api/dockets/route.ts'), AUTHORIZED_POST)
+        expect((await scanApp(dir)).failures).toEqual([
+            expect.stringMatching(/^acme: @sssb\/kit\/authz\/authorize does not resolve from the app's directory/),
+            expect.stringMatching(/^acme: dockets\/route\.ts POST exports a mutating handler that does not reach/),
+        ])
+    })
+
     it('finds nothing in an app without src/app (the check fails that by its walk guard)', async () => {
-        const scan = await scanApp(path.join(makeTestTmpDir('authz-app-'), 'acme'))
+        const scan = await scanApp(scratchAppDir())
         expect(scan.routes).toEqual([])
     })
 })
@@ -734,7 +772,7 @@ describe('reads-only entries: a way through for reads that touch no org data (sa
 describe('what the scan reaches beyond src/app route files (baseline review of 0.4.0)', () => {
     /** A scratch app with files by path under the app's directory itself (not src/app). */
     function appWith(files: Record<string, string>): string {
-        const dir = path.join(makeTestTmpDir('authz-app-'), 'acme')
+        const dir = scratchAppDir()
         mkdirSync(path.join(dir, 'src/app/api/dockets'), { recursive: true })
         writeFileSync(path.join(dir, 'src/app/api/dockets/route.ts'), AUTHORIZED_POST)
         for (const [rel, src] of Object.entries(files)) {
@@ -813,7 +851,7 @@ describe('what the scan reaches beyond src/app route files (baseline review of 0
 
 describe("the fix review's verdict (X3, X9, X10, X11)", () => {
     function appWith(files: Record<string, string>, links: Record<string, string> = {}): string {
-        const dir = path.join(makeTestTmpDir('authz-app-'), 'acme')
+        const dir = scratchAppDir()
         mkdirSync(path.join(dir, 'src/app/api/dockets'), { recursive: true })
         writeFileSync(path.join(dir, 'src/app/api/dockets/route.ts'), AUTHORIZED_POST)
         for (const [rel, src] of Object.entries(files)) {
@@ -881,7 +919,7 @@ describe("the fix review's verdict (X3, X9, X10, X11)", () => {
 
 describe("the fix review's second verdict (Y1, Y2, Y5)", () => {
     function appWith(files: Record<string, string>, links: Record<string, string> = {}): string {
-        const dir = path.join(makeTestTmpDir('authz-app-'), 'acme')
+        const dir = scratchAppDir()
         mkdirSync(path.join(dir, 'src/app/api/dockets'), { recursive: true })
         writeFileSync(path.join(dir, 'src/app/api/dockets/route.ts'), AUTHORIZED_POST)
         for (const [rel, src] of Object.entries(files)) {
@@ -941,7 +979,7 @@ describe("the fix review's second verdict (Y1, Y2, Y5)", () => {
 
 describe('the seam review (build output, unreadable directories)', () => {
     function appWith(files: Record<string, string>): string {
-        const dir = path.join(makeTestTmpDir('authz-app-'), 'acme')
+        const dir = scratchAppDir()
         mkdirSync(path.join(dir, 'src/app/api/dockets'), { recursive: true })
         writeFileSync(path.join(dir, 'src/app/api/dockets/route.ts'), AUTHORIZED_POST)
         for (const [rel, src] of Object.entries(files)) {
@@ -1188,7 +1226,7 @@ describe('round-1 review of the page scan (safeinsights/sssb#221)', () => {
 
     /** A scratch app with files beside src/app too (`src/components/…`, or `../shared/…` outside the app). */
     function appWith(files: Record<string, string>, exemptions?: string): string {
-        const dir = path.join(makeTestTmpDir('authz-app-'), 'acme')
+        const dir = scratchAppDir()
         mkdirSync(dir, { recursive: true })
         if (exemptions !== undefined) writeFileSync(path.join(dir, APP_EXEMPTIONS_FILE), exemptions)
         for (const [rel, src] of Object.entries(files)) {

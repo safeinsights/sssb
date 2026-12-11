@@ -1,5 +1,4 @@
 import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import path from 'node:path'
 import ts from 'typescript'
 import { parentDomainProblem } from '../server-lib/cross-site'
@@ -97,20 +96,23 @@ import { parentDomainProblem } from '../server-lib/cross-site'
  * value import (not `import type`, not a JSDoc `@import`). A local function that happens to be named
  * `authorize` is followed like any other, so it counts only if it calls the real one.
  *
- * THE KIT'S OWN HANDLERS (safeinsights/sssb#472). A route may re-export a handler SSSB's kit declares
- * (`export { askForOwnCopyPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'`); the re-export is
- * followed and the kit's own body is judged by every rule here, as a route's is. The kit's source imports its modules
- * relatively (`../authz/authorize`), so a module is also matched by IDENTITY (`RootScanner.sameModule`), in one case
- * only: a relative specifier, written in a file whose real path is inside the kit's own `src`, that resolves (by real
- * path) to the very file the spelled module resolves to from the app's directory by `require.resolve` (as the process
- * running the scan answers it: the conformance suite runs under Vitest, which leaves Node's resolver alone, so no
- * tsconfig `paths` entry reaches it; a loader such as `tsx` rewrites it through `paths`, safeinsights/sssb#478), and
- * that could load no other file (`moduleCandidates`). An app's own file is outside the
- * kit's `src`, so its imports count by their spelling alone, as they always have; an app that makes itself the kit
- * (its package named `@sssb/kit`, or the kit linked into its tree) gains nothing by it, since the spelled import already
- * counts whatever that name resolves to. A kit barrel that re-exports `authorize` resolves to the barrel, not to the
- * module, so it does not count either. The same identity holds for SSSB's
- * `auth` (ADAPTERS_MODULE), so the tripwire on `auth[key]` fires inside the kit's handlers too.
+ * A MODULE IS ITS FILE, NEVER ITS SPELLING (safeinsights/sssb#478; `RootScanner.sameModule`). An import counts as one
+ * of those modules (or as SSSB's `auth`, ADAPTERS_MODULE, or `requirePersonCaller`, PERSON_CALLER) only when its
+ * specifier, resolved from the importing file with the app's own resolution (its tsconfig's `paths` included, as its
+ * build reads them), lands by real path on the file the module resolves to from the app's directory through its
+ * installed packages (`pinnedResolve`: TypeScript's resolver with fixed options, so neither a tsconfig's `paths` nor
+ * the process running the scan, Vitest or a loader such as `tsx`, can move it), and could load no other file
+ * (`moduleCandidates`). So an app whose `paths` send `@sssb/kit/authz/authorize` to a file of its own gets no
+ * `authorize` at all, and SSSB's apps, whose `paths` send `@sssb/kit/*` to the kit's source, land on the same file as
+ * the workspace link. The kit's own source imports its modules relatively (`../authz/authorize`), which counts by the
+ * same rule, so a route that re-exports a handler SSSB's kit declares (safeinsights/sssb#472,
+ * `export { askForOwnCopyPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'`) has the kit's own body
+ * judged by every rule here, as a route's is. A barrel that re-exports `authorize` resolves to the barrel, not to the
+ * module, so it does not count. Nothing counts where the module does not resolve from the app (the conformance
+ * suite's `authz-mutations` check says so: `kitResolutionProblem`), or where the package it resolves into holds the
+ * app itself (an app whose own `package.json` is named `@sssb/kit`, or whose `node_modules/@sssb/kit` links back to
+ * it, would otherwise make its own look-alike the kit), unless the root says it is SSSB's own fixture
+ * (`ScanRoot.insideKit`).
  *
  * WHOSE ACTOR (safeinsights/sssb#364). An `authorize` call counts only when its actor, the first argument, is the
  * caller the handler resolved for THIS request (`Reach.actorRefusal`), traced through the handler's own locals (every
@@ -288,6 +290,12 @@ export interface ScanRoot {
      * what an installed package's `node_modules` must sit at or above (`isInstalled`). Default: `dir`.
      */
     appDir?: string | undefined
+    /**
+     * The app is SSSB's own fixture, inside the kit's package directory, so the kit's modules may resolve into the
+     * package that holds it (`RootScanner.sameModule`). Never set for an app: one inside the package its `authorize`
+     * resolves to could make its own file the kit.
+     */
+    insideKit?: true
 }
 
 /**
@@ -1261,14 +1269,12 @@ class RootScanner {
     private readonly kitDir: string | undefined
     /** The app directory's real path, which an installed package's `node_modules` sits at or above. */
     private readonly appReal: string
-    /**
-     * The real path of `@sssb/kit`'s own `src` as the app resolves the package (`kitPackageDir`), or undefined where it
-     * does not: the only files whose relative imports `sameModule` matches by identity. Set for an app inside the kit
-     * too (the fixture), unlike `kitDir`: it says where the kit's source is, not what is out of a page's sight.
-     */
-    private readonly kitSrc: string | undefined
-    /** Each spelled module's file as Node resolves it from the app's directory, by real path (`kitFileOf`). */
+    /** Whether the app may sit inside the package a spelled module resolves into (`ScanRoot.insideKit`). */
+    private readonly insideKit: boolean
+    /** Each spelled module's file as it resolves from the app's directory, by real path (`kitFileOf`). */
     private readonly kitFiles = new Map<string, string | undefined>()
+    /** Each import's file as the app resolves it, by importing file and specifier, by real path (`importedFile`). */
+    private readonly importedFiles = new Map<string, string | undefined>()
     /** Whether a component, by importing file, specifier and exported name, is one a page may render out of sight. */
     private readonly renderable = new Map<string, boolean>()
 
@@ -1287,44 +1293,55 @@ class RootScanner {
         const app = realpathOrUndefined(this.appDir) ?? this.appDir
         this.kitDir = kit !== undefined && (app === kit || app.startsWith(kit + path.sep)) ? undefined : kit
         this.appReal = app
-        // On the file system's own spelling (`canonicalPath`), as `sameModule` compares every path it is handed.
-        this.kitSrc = kit === undefined ? undefined : path.join(canonicalPath(kit) ?? kit, 'src')
+        this.insideKit = root.insideKit === true
     }
 
     /**
-     * Whether `specifier`, imported by `from`, is the module `spelled` (`@sssb/kit/authz/authorize`): written so, or
-     * the kit's own relative import of it (see the header, "THE KIT'S OWN HANDLERS"). Fails closed: a module Node
-     * cannot resolve from the app, a target outside the kit's `src`, an importer outside it, a specifier that does not
-     * resolve to the same real file, and one that could load more than one file (`moduleCandidates`: a bundler may pick
-     * an `authorize.js` beside the `authorize.ts` TypeScript reads) all answer false. Every path is compared on the
-     * file system's own spelling (`canonicalPath`), so an app directory written in another case, or a drive letter in
-     * another case, does not turn a linked kit's handler red.
+     * Whether `specifier`, imported by `from`, is the module `spelled` (`@sssb/kit/authz/authorize`), by the file it
+     * resolves to, never by its spelling (see the header, "A MODULE IS ITS FILE"). Fails closed: a module that does not
+     * resolve from the app, one that resolves into a package holding the app (unless `insideKit`), a specifier that
+     * does not resolve to the same real file, and one that could load more than one file (`moduleCandidates`: a bundler
+     * may pick an `authorize.js` beside the `authorize.ts` TypeScript reads) all answer false. Every path is compared on
+     * the file system's own spelling (`canonicalPath`), so an app directory written in another case, or a drive letter
+     * in another case, does not turn a linked kit's handler red.
      */
     sameModule(from: Source, specifier: string, spelled: string): boolean {
-        if (specifier === spelled) return true
-        if (!/^\.\.?\//.test(specifier) || this.kitSrc === undefined) return false
-        const inKit = (file: string) => file.startsWith(this.kitSrc + path.sep)
         const target = this.kitFileOf(spelled)
-        if (target === undefined || !inKit(target)) return false
-        const importer = canonicalPath(from.fileName)
-        if (importer === undefined || !inKit(importer)) return false
-        const resolved = ts.resolveModuleName(specifier, from.fileName, this.resolution, ts.sys).resolvedModule
-        if (resolved === undefined || moduleCandidates(resolved.resolvedFileName).length !== 1) return false
-        return canonicalPath(resolved.resolvedFileName) === target
+        return target !== undefined && this.importedFile(from.fileName, specifier) === target
     }
 
-    /** The real path of the file Node resolves `spelled` to from the app's directory, or undefined (cached). */
+    /**
+     * The real path of the file `spelled` resolves to from the app's directory (`pinnedResolve`), or undefined where it
+     * does not resolve, or resolves into a package whose directory holds the app and the root is not `insideKit`
+     * (cached).
+     */
     private kitFileOf(spelled: string): string | undefined {
         if (!this.kitFiles.has(spelled)) {
-            let file: string | undefined
-            try {
-                file = canonicalPath(createRequire(path.join(this.appDir, 'package.json')).resolve(spelled))
-            } catch {
-                file = undefined
-            }
-            this.kitFiles.set(spelled, file)
+            const file = pinnedResolve(this.appDir, spelled)
+            const owner = file === undefined ? undefined : packageDirOf(file)
+            const holdsApp = owner !== undefined && isWithin(canonicalPath(this.appDir) ?? this.appReal, owner)
+            this.kitFiles.set(spelled, holdsApp && !this.insideKit ? undefined : file)
         }
         return this.kitFiles.get(spelled)
+    }
+
+    /**
+     * The real path of the one file `specifier`, imported by `importer`, resolves to with the app's resolution (its
+     * tsconfig's `paths` included), or undefined where it does not resolve or could load another file
+     * (`moduleCandidates`) (cached).
+     */
+    private importedFile(importer: string, specifier: string): string | undefined {
+        const key = `${importer}\0${specifier}`
+        if (!this.importedFiles.has(key)) {
+            const resolved = ts.resolveModuleName(specifier, importer, this.resolution, ts.sys).resolvedModule
+            this.importedFiles.set(
+                key,
+                resolved === undefined || moduleCandidates(resolved.resolvedFileName).length !== 1
+                    ? undefined
+                    : canonicalPath(resolved.resolvedFileName),
+            )
+        }
+        return this.importedFiles.get(key)
     }
 
     /**
@@ -2659,7 +2676,7 @@ class Reach {
         ) {
             return `\`${this.snippet(callee)}(…)\` hands \`requirePersonCaller\` arguments the scan cannot read`
         }
-        if (imported === undefined || imported.module !== PERSON_CALLER.module) return null
+        if (imported === undefined || !this.sameModule(this.src, imported.module, PERSON_CALLER.module)) return null
         if (imported.kind === 'named' && imported.name !== PERSON_CALLER.name) return null
         const text = `\`${this.snippet(callee)}(…)\``
         if (this.kind !== 'route') return `${text} resolves a route's caller, not a page's or a Server Action's`
@@ -2683,7 +2700,7 @@ class Reach {
         const imported = valueImportOf(declarationOf(this.src, id))
         return (
             imported?.kind === 'named' &&
-            imported.module === PERSON_CALLER.module &&
+            this.sameModule(this.src, imported.module, PERSON_CALLER.module) &&
             imported.name === PERSON_CALLER.name
         )
     }
@@ -4101,15 +4118,74 @@ function isFile(file: string): boolean {
     }
 }
 
-/** `@sssb/kit`'s real package directory, resolved from `appDir` as the app's own imports resolve it, or undefined. */
+/** `@sssb/kit`'s real package directory, resolved from `appDir` through its installed packages, or undefined. */
 function kitPackageDir(appDir: string): string | undefined {
-    try {
-        return realpathSync(
-            path.dirname(createRequire(path.join(appDir, 'package.json')).resolve('@sssb/kit/package.json')),
-        )
-    } catch {
-        return undefined
+    const file = pinnedResolve(appDir, '@sssb/kit/package.json')
+    return file === undefined ? undefined : path.dirname(file)
+}
+
+/**
+ * How a spelled module is located from the app (safeinsights/sssb#478): TypeScript's resolver, from the app's
+ * `package.json`, with these options alone. No tsconfig is read, so no `paths` entry or `baseUrl` moves it, and it does
+ * not depend on the process running the scan, as `require.resolve` does (a loader such as `tsx` rewrites that through
+ * the working directory's tsconfig). It finds what the app has installed: a `node_modules` at the app or above it,
+ * and a package's `exports` map, and a package's own name from inside it.
+ */
+const PINNED_RESOLUTION: ts.CompilerOptions = {
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    allowJs: true,
+    resolveJsonModule: true,
+}
+
+/** The real path (`canonicalPath`) of the file `specifier` resolves to from `appDir` (PINNED_RESOLUTION), or undefined. */
+function pinnedResolve(appDir: string, specifier: string): string | undefined {
+    const resolved = ts.resolveModuleName(
+        specifier,
+        path.join(appDir, 'package.json'),
+        PINNED_RESOLUTION,
+        ts.sys,
+    ).resolvedModule
+    return resolved === undefined ? undefined : canonicalPath(resolved.resolvedFileName)
+}
+
+/** The directory of the nearest `package.json` at or above `file`'s directory: the package the file belongs to. */
+function packageDirOf(file: string): string | undefined {
+    for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
+        if (isFile(path.join(dir, 'package.json'))) return dir
+        if (path.dirname(dir) === dir) return undefined
     }
+}
+
+/** Whether `inner` is `outer` or inside it. */
+function isWithin(inner: string, outer: string): boolean {
+    return inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep)
+}
+
+/**
+ * Why `authorize` can count in no handler of the app at `appDir`, or undefined when it can (safeinsights/sssb#478):
+ * `@sssb/kit/authz/authorize` does not resolve from it through its installed packages (`pinnedResolve`), or resolves
+ * into a package whose directory holds the app. Every handler then fails for want of `authorize`; this says why once.
+ */
+export function kitResolutionProblem(appDir: string): string | undefined {
+    const spelled = '@sssb/kit/authz/authorize'
+    const file = pinnedResolve(appDir, spelled)
+    if (file === undefined) {
+        return (
+            `${spelled} does not resolve from the app's directory through its installed packages, so the ` +
+            `authorization scan finds no \`authorize\` anywhere: install @sssb/kit in the app (a tsconfig \`paths\` ` +
+            `entry does not count)`
+        )
+    }
+    const owner = packageDirOf(file)
+    const app = canonicalPath(appDir) ?? appDir
+    if (owner !== undefined && isWithin(app, owner)) {
+        return (
+            `${spelled} resolves into the package that holds the app itself (${owner}), so the authorization scan ` +
+            `counts no \`authorize\` in it: give the app a package name of its own and install @sssb/kit beside it`
+        )
+    }
+    return undefined
 }
 
 /** The extensions a page may default-import as a static asset (checked on the resolved file too: `isStaticAsset`). */

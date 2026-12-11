@@ -16,6 +16,7 @@ import {
     describeSource,
     judge,
     judgeServerAction,
+    kitResolutionProblem,
     scanPages,
     scanRoutes,
     scanServerActions,
@@ -504,7 +505,9 @@ export async function scanApp(appDir: string): Promise<AppScan> {
     const actions = existsSync(srcDir) ? scanServerActions({ ...root, dir: srcDir, exemptDir: srcDir }) : []
     const outsideUnreadable = new Map<string, string>()
     const outsideActionFiles = serverActionFilesOutsideSrc(appDir, outsideUnreadable)
+    const unresolvedKit = kitResolutionProblem(appDir)
     const failures = [
+        ...(unresolvedKit === undefined ? [] : [`${name}: ${unresolvedKit}`]),
         ...judged.flatMap((route) => route.handlers.flatMap((handler) => judge(route, handler, policy) ?? [])),
         ...actions.flatMap((action) => judgeServerAction(action) ?? []),
         ...(isDirectory(path.join(appDir, 'app'))
