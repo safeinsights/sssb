@@ -2,10 +2,11 @@ import { findOrg, findTenant, type SeedPerson } from '@sssb/app-config/seed'
 import { presets } from '@sssb/app-config/presets'
 import { Anchor, Badge, Button, Group } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ComponentType, type ReactNode, useEffect, useRef, useState } from 'react'
 import { AcceptancesSection } from '../components/agreements/acceptances-section'
 import { AgreementAdvisoryBanner } from '../components/agreements/agreement-advisory-banner'
 import { AgreementGate } from '../components/agreements/agreement-gate'
+import type { AppFrameProps } from '../components/app-frame'
 import { AppHeader } from '../components/app-header'
 import { AcceptInviteScreen, type AcceptInviteState } from '../components/auth/accept-invite-screen'
 import { OrgSwitcher } from '../components/auth/org-switcher'
@@ -18,7 +19,7 @@ import { SimulatorPanel, type SimulatorExtraTab } from '../components/simulator/
 import type { ScrubResult } from '../components/simulator/errors-app'
 import type { HookDeliveryRow, HookEndpointRow } from '../components/simulator/hooks-app'
 import { DemoBanner } from '../components/demo-banner'
-import { NotificationBell } from '../components/notifications/notification-bell'
+import { NotificationBell, type NotificationItem } from '../components/notifications/notification-bell'
 import { NotificationPrefsSection } from '../components/notifications/notification-prefs-section'
 import { OrgScreen, type OrgMember } from '../components/org-screen'
 import { YourDataSection } from '../components/personal-data/your-data-section'
@@ -31,7 +32,7 @@ import { canManageOrg, isAssignableRole, ROLES } from '../core/roles'
 import { WEBHOOK_EVENT_KINDS } from '../core/webhook-events'
 import { scrubEvent } from '../observability/scrub'
 import { AUDIT_ROUTE, AuditListRoute } from './audit-list-route'
-import { go } from './hash-route'
+import { go, matchHashRoute } from './hash-route'
 import { PersonalDataHeldNoticeRoute, PersonalDataOperatorsRoute } from './personal-data-screens'
 import { useTours } from './tour/use-tours'
 import type { DemoWorld } from './contracts'
@@ -85,7 +86,33 @@ export interface DemoShellProps {
     appName: ReactNode
     /** The app's legal links or text for the sign-in and accept-invite screens, as its server pages pass them. */
     legal?: ReactNode
+    /**
+     * The app's page frame, the same component its server's protected layout renders (`AppFrameProps`). Given one, the
+     * shell renders it around every page of a signed-in person, SSSB's own screens included, but the welcome route,
+     * `signin`, `security` and `accept-invite/…`, which the server serves outside its protected layout; and it adds nothing to
+     * `nav`, which is the app's alone, as on the server (the operators' personal-data entry included). Without one, the
+     * shell's own frame (`AppHeader`) is shown as it always was. Pass a component declared at module level: a new
+     * function each render remounts the page.
+     */
+    frame?: ComponentType<AppFrameProps>
+    /**
+     * The app's own pages: the screen for a route (the hash without its `#/`, query included; `matchHashRoute` reads
+     * one), or `null` for a route that is not the app's. Asked for a signed-in person no gate holds, after SSSB's own
+     * routes, so an app cannot shadow them. Answer a not-found screen, not `null`, for a page of yours whose record is
+     * missing. At sign-in it is also asked whether it renders the route the person signed in at, to land them there:
+     * keep it free of side effects.
+     */
+    appRoute?: (route: string, person: SeedPerson) => ReactNode
+    /**
+     * Where the bell leads for a notification of the app's own kinds: a hash link, `null` for none, or `undefined` to
+     * leave the kind to SSSB (a held erasure, a copy that is ready). The server's bell takes the same answer from the
+     * app's own glue.
+     */
+    notificationHref?: (item: NotificationItem) => string | null | undefined
 }
+
+/** SSSB's own routes, as `matchHashRoute` patterns: a person signing in at one lands on it. */
+const KIT_ROUTES = ['dashboard', 'profile', 'security', 'org', 'personal-data', AUDIT_ROUTE, 'personal-data/held/:id']
 
 /** The twin of the age the showcase's endpoint and invitation routes ask for. */
 const GRANT_STEP_UP_MINUTES = 10
@@ -100,6 +127,9 @@ export function DemoShell({
     extraTabs,
     appName,
     legal,
+    frame,
+    appRoute,
+    notificationHref,
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
@@ -142,7 +172,13 @@ export function DemoShell({
             if (wanted !== '') setAsked({ personId, route: wanted })
             go('security')
         }
-        if (elsewhere(requested())) go('security')
+        const first = requested()
+        if (elsewhere(first)) {
+            // Where they were going when the session turned out to be pending (a route they signed in at, say).
+            // eslint-disable-next-line react-hooks/set-state-in-effect -- read from the hash, which React does not hold
+            if (first !== '' && first !== 'dashboard') setAsked({ personId, route: first })
+            go('security')
+        }
         window.addEventListener('hashchange', keep)
         return () => window.removeEventListener('hashchange', keep)
     }, [pending, personId])
@@ -183,6 +219,17 @@ export function DemoShell({
         },
     })
 
+    /**
+     * The route a person signing in at this one lands on: the route itself when the shell renders it (one of SSSB's,
+     * or one the app's `appRoute` answers), the twin of the server's `signin?returnTo=`; otherwise the dashboard.
+     */
+    const returnTo = (personId: string): string | undefined => {
+        if (route === '' || route === 'dashboard') return undefined
+        if (KIT_ROUTES.some((pattern) => matchHashRoute(pattern, route))) return route
+        const picked = world.allPeople.find((p) => p.id === personId)
+        return picked && appRoute && (appRoute(route, picked) ?? null) !== null ? route : undefined
+    }
+
     const signInScreen = (
         <SignInScreen
             legal={legal}
@@ -194,8 +241,8 @@ export function DemoShell({
                         role: p.memberships[0]?.role ?? '',
                         tenantName: findTenant(p.tenantSlug)?.name ?? p.tenantSlug,
                     }))}
-                    onPick={(personId) => Promise.resolve(world.signIn(personId))}
-                    onVerify={world.verifySignIn}
+                    onPick={(personId) => Promise.resolve(world.signIn(personId, returnTo(personId)))}
+                    onVerify={(personId, kind, code) => world.verifySignIn(personId, kind, code, returnTo(personId))}
                 />
             }
         />
@@ -204,8 +251,9 @@ export function DemoShell({
     const screen = (() => {
         if (route === '') return welcome
 
-        if (route.startsWith('accept-invite/')) {
-            const inviteId = route.slice('accept-invite/'.length)
+        const accepting = matchHashRoute('accept-invite/:id', route)
+        if (accepting) {
+            const inviteId = accepting.params.id
             const invite = world.invites.find((i) => i.id === inviteId)
             const inviteOrg = invite ? findOrg(invite.orgSlug) : undefined
             const state: AcceptInviteState =
@@ -266,15 +314,15 @@ export function DemoShell({
             )
         }
         // The held notice's page: `personal-data/held/<id>`, for whoever may pause that erasure.
-        if (route.startsWith('personal-data/held/')) {
-            const requestId = route.slice('personal-data/held/'.length)
+        const held = matchHashRoute('personal-data/held/:id', route)
+        if (held) {
+            const requestId = held.params.id
             return <PersonalDataHeldNoticeRoute key={requestId} data={pd} requestId={requestId} />
         }
         // The team's activity (`org/activity?…`), for those who may manage the team; anyone else gets the team page,
         // as the server's page sends them.
-        const [path, search = ''] = route.split('?')
-        const isActivity = path === AUDIT_ROUTE
-        if (isActivity && canManageOrg(world.roleInOrg(person, activeOrgSlug))) {
+        const activity = matchHashRoute(AUDIT_ROUTE, route)
+        if (activity && canManageOrg(world.roleInOrg(person, activeOrgSlug))) {
             return (
                 <AuditListRoute
                     key={`${tenant.slug}/${activeOrgSlug}`}
@@ -287,11 +335,11 @@ export function DemoShell({
                         .map((p) => ({ id: p.id, name: p.name, email: p.email, status: 'active' }))}
                     tenantSlug={tenant.slug}
                     orgSlug={activeOrgSlug}
-                    search={search}
+                    search={activity.search.toString()}
                 />
             )
         }
-        switch (isActivity ? 'org' : route) {
+        switch (activity ? 'org' : route) {
             case 'signin':
                 return welcome
             case 'dashboard':
@@ -421,81 +469,139 @@ export function DemoShell({
                 )
             }
             default:
-                return welcome
+                return appRoute?.(route, person) ?? welcome
         }
     })()
+
+    // SSSB's own links on the bell, for the kinds it sends; the app's resolver is asked first.
+    const kitNotificationHref = (item: NotificationItem): string | null => {
+        if (item.kind === 'personal-data.erasure-held') {
+            return `#/personal-data/held/${(item.payload as { requestId: string }).requestId}`
+        }
+        // A copy that is ready is downloaded from the profile, as the app's own bell links it.
+        return item.kind === 'personal-data.export-ready' ? '#/profile' : null
+    }
+    // The pages a frame wraps: a signed-in person's. The app's frame leaves out what the server serves outside its
+    // protected layout (the welcome route, sign-in, accepting an invitation and security, which a session pending a
+    // second factor must reach, and which must not remount when that session passes one); the shell's own frame keeps
+    // the header it always showed there.
+    const outsideProtected =
+        route === '' ||
+        route === 'signin' ||
+        route === 'security' ||
+        matchHashRoute('accept-invite/:id', route) !== null
+    const framed = person !== null && !pending && (frame === undefined || !outsideProtected)
+    const demoBanner = world.demoBannerOn ? <DemoBanner /> : null
+    const advisory =
+        framed && !world.blockingAgreement && world.advisoryAgreements.length > 0 ? (
+            <AgreementAdvisoryBanner agreements={world.advisoryAgreements} />
+        ) : null
+    // The frame's parts, the same whichever frame shows them.
+    const parts =
+        framed && person !== null
+            ? {
+                  appName,
+                  tenantName: tenant.name,
+                  bell: (
+                      <NotificationBell
+                          items={world.notifications
+                              .filter((n) => n.recipientPersonId === person.id)
+                              .map((n) => ({
+                                  id: n.id,
+                                  kind: n.kind,
+                                  payload: n.payload,
+                                  readAt: n.readAt,
+                                  createdAt: n.createdAt,
+                              }))}
+                          unread={unreadCount(
+                              world.notifications
+                                  .filter((n) => n.recipientPersonId === person.id)
+                                  .map((n) => ({ readAt: n.readAt })),
+                          )}
+                          onOpen={world.markNotificationsRead}
+                          hrefFor={(item) => {
+                              const own = notificationHref?.(item)
+                              return own === undefined ? kitNotificationHref(item) : own
+                          }}
+                      />
+                  ),
+                  nav: frame ? (
+                      nav
+                  ) : (
+                      <>
+                          {nav}
+                          {pd.isOperator ? (
+                              <Button
+                                  variant="subtle"
+                                  size="xs"
+                                  data-testid="nav-personal-data"
+                                  onClick={() => go('personal-data')}
+                              >
+                                  {tRequests('title')}
+                              </Button>
+                          ) : null}
+                      </>
+                  ),
+                  orgSwitcher: (
+                      <OrgSwitcher
+                          orgs={world.orgsForActivePerson.map((o) => ({ slug: o.slug, name: o.name }))}
+                          activeSlug={activeOrgSlug}
+                          onSwitch={world.setActiveOrgSlug}
+                      />
+                  ),
+                  userMenu: (
+                      <UserMenu
+                          user={{ name, email: person.email }}
+                          onProfile={() => go('profile')}
+                          onSecurity={() => go('security')}
+                          onSignOut={world.signOut}
+                      />
+                  ),
+              }
+            : null
+    // Without an app frame the page keeps its place beside the header, as it always had: a pending person who passes
+    // their second factor on the security screen keeps the screen, which a wrapper appearing around it would remount.
+    const Frame = frame
+    const content = Frame ? (
+        parts ? (
+            <Frame {...parts}>
+                {demoBanner}
+                {advisory}
+                {screen}
+            </Frame>
+        ) : (
+            <>
+                {demoBanner}
+                {screen}
+            </>
+        )
+    ) : (
+        <>
+            {parts ? (
+                <AppHeader
+                    tenantName={parts.tenantName}
+                    appName={parts.appName}
+                    bell={parts.bell}
+                    nav={parts.nav}
+                    controls={
+                        <>
+                            {parts.orgSwitcher}
+                            {parts.userMenu}
+                        </>
+                    }
+                />
+            ) : null}
+            {demoBanner}
+            {advisory}
+            {screen}
+        </>
+    )
 
     return (
         <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'stretch' }}>
             {stepUp.dialog}
             <div style={{ flex: 1, minWidth: 0 }}>
-                {person && !pending ? (
-                    <AppHeader
-                        tenantName={tenant.name}
-                        appName={appName}
-                        bell={
-                            <NotificationBell
-                                items={world.notifications
-                                    .filter((n) => n.recipientPersonId === person.id)
-                                    .map((n) => ({
-                                        id: n.id,
-                                        kind: n.kind,
-                                        payload: n.payload,
-                                        readAt: n.readAt,
-                                        createdAt: n.createdAt,
-                                    }))}
-                                unread={unreadCount(
-                                    world.notifications
-                                        .filter((n) => n.recipientPersonId === person.id)
-                                        .map((n) => ({ readAt: n.readAt })),
-                                )}
-                                onOpen={world.markNotificationsRead}
-                                hrefFor={(item) => {
-                                    if (item.kind === 'personal-data.erasure-held') {
-                                        return `#/personal-data/held/${(item.payload as { requestId: string }).requestId}`
-                                    }
-                                    // A copy that is ready is downloaded from the profile, as the app's own bell links it.
-                                    return item.kind === 'personal-data.export-ready' ? '#/profile' : null
-                                }}
-                            />
-                        }
-                        nav={
-                            <>
-                                {nav}
-                                {pd.isOperator ? (
-                                    <Button
-                                        variant="subtle"
-                                        size="xs"
-                                        data-testid="nav-personal-data"
-                                        onClick={() => go('personal-data')}
-                                    >
-                                        {tRequests('title')}
-                                    </Button>
-                                ) : null}
-                            </>
-                        }
-                        controls={
-                            <>
-                                <OrgSwitcher
-                                    orgs={world.orgsForActivePerson.map((o) => ({ slug: o.slug, name: o.name }))}
-                                    activeSlug={activeOrgSlug}
-                                    onSwitch={world.setActiveOrgSlug}
-                                />
-                                <UserMenu
-                                    user={{ name, email: person.email }}
-                                    onProfile={() => go('profile')}
-                                    onSecurity={() => go('security')}
-                                    onSignOut={world.signOut}
-                                />
-                            </>
-                        }
-                    />
-                ) : null}
-                {world.demoBannerOn ? <DemoBanner /> : null}
-                {person && !pending && !world.blockingAgreement && world.advisoryAgreements.length > 0 ? (
-                    <AgreementAdvisoryBanner agreements={world.advisoryAgreements} />
-                ) : null}
-                {screen}
+                {content}
                 <Group justify="center" py="sm">
                     <Badge color="orange" variant="filled" radius="sm" data-testid="demo-badge">
                         {t('staticDemoBadge')}
