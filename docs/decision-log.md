@@ -12750,3 +12750,65 @@ ADR-0012's addendum of today records the rule; the choices made on the way:
 - **Each app's static demo builds its catalog in `src/demo-static/messages.ts`, with a test** that every message of the
   app's catalog is what the demo serves. Rejected: leaving the composition inline in `main.tsx`, which renders on
   import and so cannot be tested.
+## Team management on the auth port (2026-12-11, `feat/team-management`)
+
+safeinsights/sssb#123: an adopter could not change a member's role from its own team page, and an invitation could not
+grant admin. The maintainer approved the design; these are its decisions.
+
+- **Rank.** An admin grants any role with standing, admin included, and acts on anyone. Staff, the other manager role,
+  grants the assignable roles and acts only on members and invitations below admin. Nobody changes, removes or revokes
+  their own membership. The rules live in `Membership`'s ability rule, read from the target's `memberRole` and the
+  `grantRole`, so the server and the static demo share them (`grantableRoles`, `mayManageMemberWithRole` in
+  `core/roles.ts`). Rejected: staff acting on admins, which lets one staff member remove every admin.
+- **The last admin.** The configured port refuses a demotion or removal that would leave a team with no active admin
+  (`LastAdminError`, answered 409 `last-admin`). Under the rank rule only an operator or a race reaches it. The race,
+  two admins demoting each other at the same moment, stays open: Clerk offers no compare-and-set on membership metadata,
+  and the cutover row `auth-team` names it.
+- **One answer.** A handler that acts on one member or invitation refuses a non-manager (403) before reading anything.
+  It then reads the target from the session's active team's member list and authorizes against it. A missing target, another team's,
+  oneself, a rank the caller may not act on and a role they may not grant all get the same 404.
+- **Step-up.** Changing a role and removing a member ask for a recent second factor (ten minutes) where the deployment
+  requires one, as inviting already did. Withdrawing an invitation and renaming don't. Rejected: asking on all four,
+  since a withdrawal only takes access away.
+- **A team's name lives in two places**: the identity provider's organization (what the switcher shows) and the team's
+  row (what everything without a session reads). `renameTeam` writes the provider first and then the row, and repeating
+  it repairs a failure between the two. The non-member name lookup the issue asked about stays on the database
+  (`orgNameForSlugs`, `orgForId`): no new port method. Rejected: a port method answering from the provider, which a
+  digest or an email would then call once per team.
+- **The four port methods are required.** A stand-in `AuthPort` adds them, which the changeset says. Rejected: optional
+  methods with a 501 fallback, which would leave every handler a path that silently manages nothing.
+- **The self-refusal is in every adapter as well as the configured port**, from an explicit `actorUserId`. The port
+  authorizes nothing, but a call that acts on its own caller is refused wherever it arrives.
+- **Where it mounts.** The kit ships the handlers (`@sssb/kit/server-lib/team-handlers`), a client hook for the screen
+  (`@sssb/kit/components/team-actions`) and the page's data (`teamScreenProps`). The starter mounts the page and the
+  routes under `org`, the code's word, as the showcase already did; the copy still says "team". The showcase's invite
+  route moved from `api/org/invite` to `api/org/invites`, beside the invitation it can now revoke.
+- **Demo presets keep the assignable roles.** A preset's invitation is still checked against `ORG_ASSIGNABLE_ROLES` at
+  build time, since a preset has no inviter whose rank could allow admin.
+- **The static demo removes a person removed from their last team from every list.** The demo has no screen for a
+  signed-in person in no team, and every seed person has a membership.
+
+Decided during the review rounds:
+
+- **The target is read from the team's member list, not `getMember`.** `getMember` answers null for a banned account
+  and, under a single tenancy, for one claiming another tenant, yet the list shows both, so they could neither be
+  removed nor demoted. And only an admin for whom `getMember` answers counts toward the last-admin guard, since an admin
+  who can never act leaves no one to manage the team.
+- **A change carries the role it was decided on** (`expectedRole`), and the configured port refuses it (409 `conflict`)
+  when the member holds another by then. Otherwise a staff member's removal could land on someone an admin had just
+  promoted to admin. Only the configured port checks it; every composed port is one.
+- **`none` is refused** as an invitation's role, and as a new role, in the handlers and in the configured port.
+- **An accepted invitation joins the account that holds the address**, in the simulated world and the static demo as
+  in Clerk. With removal, re-inviting someone becomes ordinary, and a second account of one address would split their
+  mail and confuse a personal-data request by address. An invitee also no longer gets the person-level `restricted`
+  flag: the role says it, as a Clerk invitation writes only the role.
+- **Kept as they are, each a choice:**
+    - The operator org has no ranks: a member of it holds manage-all, which passes every rule, team management included,
+      as it passes everything else.
+    - A `Membership` create that names no `grantRole` keeps its old meaning, so an app's existing invite route that checks
+      the role itself keeps working. SSSB's handler always names it.
+    - A user-level `restricted` flag does not stop an admin or staff member from managing the team, as it never stopped
+      them inviting.
+    - The pending invitations a demoted admin sent are not withdrawn: `Membership` does not record who invited.
+    - The static demo asks for a recent second factor before its twin's rank checks, where the server checks first. No
+      screen reaches the difference.

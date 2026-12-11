@@ -1324,6 +1324,34 @@ to the app itself (`homeHref`).
   `auth.refusal()` says `second-factor-required`, and `apps/<app>/src/app/api/respond.ts` answers `SecondFactorRequiredError` with
   401 `{ error: 'second-factor-required' }`.
 
+### The team page: members, roles and invitations
+
+The generated app carries a team page, `apps/<app>/src/app/[locale]/(protected)/org/`. The starter's is
+`apps/starter/src/app/[locale]/(protected)/org/page.tsx`, with a client glue beside it. Its routes are under
+`apps/<app>/src/app/api/org/`, each one line that mounts a handler of `@sssb/kit/server-lib/team-handlers`
+(safeinsights/sssb#123).
+
+- **What the page does.** Every member of a team reads its member list. Its managers (admin, staff) also invite people,
+  change roles, remove members, withdraw pending invitations and rename the team.
+    - An admin may grant any role, admin included, by invitation too.
+    - Staff acts only on members and invitations below admin.
+    - Nobody acts on themselves, and the auth port refuses to take a team's last admin away.
+    - Inviting, changing a role and removing a member ask for a recent second factor where the deployment requires one
+      (the security page, above).
+- **Simulated mode** keeps the changes as the fake identity provider's own: under `.data/auth`, kept over a Snapshot's
+  restore and wiped by a reset. The static demo's team route offers the same controls over its in-memory world.
+- **Real mode** writes the role to the Clerk membership's `publicMetadata.role`, where SSSB reads it. Removing a member
+  deletes their Clerk membership, and a rename changes the Clerk organization's name and the team's row. All of it has
+  run only with Clerk faked; cutover row `auth-team` lists what to check live.
+- **A rename in Clerk's own dashboard is not seen** by anything that reads the team's row (emails, digests, a caller with
+  no membership in the team), so rename a team in the app.
+- **Under a fixed org source** there are no memberships to manage. The handlers refuse, and only an operator may
+  rename the home team: rename it through a route of your own that authorizes your own people.
+- **To adopt it in an app generated before it existed:**
+    - copy the starter's `(protected)/org/` directory and its routes, `apps/starter/src/app/api/org/`;
+    - link the page from your navigation;
+    - delete an invite route of your own, whose path the new one replaces (`/api/org/invites`).
+
 ### What `SssbApp`'s distribution decides for you
 
 The CloudFront distribution in front of your server makes four choices you deploy with. The reasons, and what was
