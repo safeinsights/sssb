@@ -12737,8 +12737,18 @@ an app split) ran in no shard, and nothing said so. Decisions made here:
     - Rejected: reading the names out of the config's text, as `e2eShards` detects `destructive`. That is fine for one
       literal name, but not for a list a config may build any way.
     - Rejected: failing when a project would run in no shard. Running it is what the adopter wants.
-- **It fails rather than run a shard that leaves something out.** That covers a config with no `destructive` project,
-  one with nothing else to run, a project with no name (no `--project` flag can select it), and a listing Playwright
-  cannot produce.
+- **The shard is what a bare run runs, less `destructive`, and it is checked against a second listing** (both found
+  in review). The projects come from the tests of a bare `--list`, not from the config's whole list, so a
+  `default: false` project stays out, as it does in an app that does not split. Then the chosen `--project` flags are
+  listed again, and the shard refuses if they reach any of `destructive`'s tests. A dependency on it would reach them
+  (the JSON listing does not carry `dependencies`), and so would a name Playwright matches to it (it matches
+  case-insensitively, and treats `*` as a glob). Either would race the destructive shard.
+- **The listing is read from a file** (`PLAYWRIGHT_JSON_OUTPUT_FILE`), never stdout, which the config's own code can
+  write to (a `console.log`, a dotenv banner).
+- **It fails rather than run a shard that leaves something out or races.** That covers a config with no `destructive`
+  project, one with nothing else to run, a project with no name (no `--project` flag can select it), the race above,
+  and a listing Playwright cannot produce.
+- **A project literally named `!x` can no longer be passed to `sssb ci e2e --project`.** `e2e-shards` never produces
+  such a value; accepted.
 - **Not changed: both shards still start every `webServer`.** Playwright starts them whatever the project filter. That
   costs time, not coverage, and is left as the issue describes it.

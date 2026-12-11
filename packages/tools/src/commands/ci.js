@@ -23,7 +23,8 @@
 // `e2e-shards` and `matrix` import nothing outside Node, so they can run before `pnpm install`, from the package's
 // source; app-checks.yml's `discover` installs first because it runs `pnpm exec`.
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
     appLabels,
@@ -155,39 +156,65 @@ export function e2eShards(root, apps = workspaceApps(root)) {
 }
 
 /**
- * The names of the projects an app's Playwright config declares, as Playwright reads the config: `playwright test
- * --list --reporter=json`, which loads it and starts no web server. Fails rather than guess when Playwright cannot
- * list them.
+ * What Playwright lists for an app with these flags (`playwright test --list --reporter=json`, which loads the config
+ * and the test files and starts no web server): the names of every project the config declares, and of those whose
+ * tests the run would reach, in the config's order. The report is read from a file of its own, never stdout, which the
+ * config's own code (a `console.log`, a dotenv banner) can write to. Fails rather than guess when Playwright cannot
+ * list them, or a project has no name, which no `--project` can select.
  * @param {string} appDir
- * @returns {string[]}
+ * @param {string[]} flags
+ * @returns {{ projects: string[], ran: string[] }}
  */
-function playwrightProjects(appDir) {
-    const listing = spawnSync('pnpm', ['exec', 'playwright', 'test', '--list', '--reporter=json'], {
-        cwd: appDir,
-        encoding: 'utf8',
-        maxBuffer: 256 * 1024 * 1024,
-    })
-    /** @type {{ config?: { projects?: { name?: unknown }[] } } | undefined} */
-    let report
+function playwrightListing(appDir, flags) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'sssb-ci-list-'))
+    const file = path.join(dir, 'list.json')
     try {
-        report = JSON.parse(listing.stdout)
-    } catch {
-        report = undefined
+        const env = { ...process.env, PLAYWRIGHT_JSON_OUTPUT_FILE: file }
+        delete env['PLAYWRIGHT_JSON_OUTPUT_NAME']
+        delete env['PLAYWRIGHT_JSON_OUTPUT_DIR']
+        const listing = spawnSync('pnpm', ['exec', 'playwright', 'test', '--list', '--reporter=json', ...flags], {
+            cwd: appDir,
+            encoding: 'utf8',
+            env,
+            maxBuffer: 256 * 1024 * 1024,
+        })
+        /** @type {{ config?: { projects?: { name?: unknown }[] }, suites?: unknown[] } | undefined} */
+        let report
+        try {
+            report = JSON.parse(readFileSync(file, 'utf8'))
+        } catch {
+            report = undefined
+        }
+        const projects = report?.config?.projects
+        if (listing.status !== 0 || !Array.isArray(projects)) {
+            throw new UsageError(
+                `sssb ci e2e: Playwright could not list ${appDir}'s projects (exit ${listing.status})\n${listing.stderr ?? ''}`,
+            )
+        }
+        const names = projects.map((p) => (typeof p.name === 'string' ? p.name : ''))
+        if (names.includes('')) {
+            throw new UsageError(
+                `sssb ci e2e: ${appDir} declares a Playwright project with no name, which no shard can select`,
+            )
+        }
+        /** @type {Set<string>} */
+        const reached = new Set()
+        /** @param {unknown} node */
+        const walk = (node) => {
+            if (!node || typeof node !== 'object') return
+            const n = /** @type {{ suites?: unknown[], specs?: { tests?: { projectName?: unknown }[] }[] }} */ (node)
+            for (const spec of n.specs ?? []) {
+                for (const test of spec.tests ?? []) {
+                    if (typeof test.projectName === 'string') reached.add(test.projectName)
+                }
+            }
+            for (const suite of n.suites ?? []) walk(suite)
+        }
+        walk(report)
+        return { projects: [...new Set(names)], ran: [...new Set(names)].filter((name) => reached.has(name)) }
+    } finally {
+        rmSync(dir, { recursive: true, force: true })
     }
-    const projects = report?.config?.projects
-    if (listing.status !== 0 || !Array.isArray(projects)) {
-        throw new UsageError(
-            `sssb ci e2e: Playwright could not list ${appDir}'s projects (exit ${listing.status})\n${listing.stderr ?? ''}`,
-        )
-    }
-    const names = projects.map((p) => (typeof p.name === 'string' ? p.name : ''))
-    // `--project` selects by name: a project without one could be run by no flag, and would be left out unseen
-    if (names.includes('')) {
-        throw new UsageError(
-            `sssb ci e2e: ${appDir} declares a Playwright project with no name, which no shard can select`,
-        )
-    }
-    return [...new Set(names)]
 }
 
 /**
@@ -369,21 +396,30 @@ export async function run(args) {
         if (rest.length > 0) throw new UsageError('usage: sssb ci e2e --app <dir> [--project <name>]')
         if (project === undefined) return sh(appDir, ['pnpm', 'run', 'test:e2e'])
         if (project.startsWith('!')) {
-            // Every project but one: the shard beside an app's destructive one. Read from Playwright's own listing of
-            // the config, so a project the config adds runs here with no edit anywhere (safeinsights/sssb#445).
+            // Every project but one: the shard beside an app's destructive one (safeinsights/sssb#445). Taken from
+            // Playwright's own listings, never the config's text: the projects a bare `playwright test` runs (its
+            // `default: false` ones stay out, as they do in an app that does not split), less the one; then listed
+            // again with exactly those flags, which must reach none of the excluded project's tests. A dependency on it,
+            // a name that matches it case-insensitively and a `*` in a name all would, and the shard refuses.
             const except = project.slice(1)
-            const names = playwrightProjects(appDir)
-            if (!names.includes(except)) {
+            const declared = playwrightListing(appDir, [])
+            if (!declared.projects.includes(except)) {
                 throw new UsageError(`sssb ci e2e: ${appDir} has no Playwright project named ${except}`)
             }
-            const rest = names.filter((name) => name !== except)
+            const rest = declared.ran.filter((name) => name !== except)
             if (rest.length === 0) {
                 throw new UsageError(
-                    `sssb ci e2e: ${appDir} declares no Playwright project but ${except}, so this shard would run nothing`,
+                    `sssb ci e2e: ${appDir} has no Playwright project but ${except} that a bare \`playwright test\` runs, so this shard would run nothing`,
                 )
             }
-            console.log(`sssb ci e2e: projects ${rest.join(', ')} (every one but ${except})`)
-            return sh(appDir, ['pnpm', 'exec', 'playwright', 'test', ...rest.map((name) => `--project=${name}`)])
+            const flags = rest.map((name) => `--project=${name}`)
+            if (playwrightListing(appDir, flags).ran.includes(except)) {
+                throw new UsageError(
+                    `sssb ci e2e: in ${appDir}, ${flags.join(' ')} would also run ${except}'s tests (a project depends on it, or a name matches it): this shard runs beside ${except}'s, so it would race it`,
+                )
+            }
+            console.log(`sssb ci e2e: projects ${rest.join(', ')} (every one a bare run runs, but ${except})`)
+            return sh(appDir, ['pnpm', 'exec', 'playwright', 'test', ...flags])
         }
         const extra = project === 'destructive' ? ['--workers=1', '--no-deps'] : []
         return sh(appDir, ['pnpm', 'exec', 'playwright', 'test', `--project=${project}`, ...extra])

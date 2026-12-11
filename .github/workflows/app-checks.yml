@@ -17,7 +17,7 @@
 # summary and all-checks' verdict. It takes no secrets, and a caller must not
 # pass `secrets: inherit`: nothing here needs one, and none of its jobs may write. It assumes only what its inputs and
 # the workspace say: a pnpm workspace at the repository's root whose root package.json depends on @sssb/tools and
-# defines `lint`, `typecheck`, `test:unit` (or `test:coverage`) and `test:contract`; and apps that each have a Playwright config and a `test:e2e` script (a project named `destructive`, if any, gets a shard of its own, and every other project runs in the first),
+# defines `lint`, `typecheck`, `test:unit` (or `test:coverage`) and `test:contract`; and apps that each have a Playwright config and a `test:e2e` script (a project named `destructive`, if any, gets a shard of its own, and every other project a bare `playwright test` runs goes in the first),
 # and the scripts `build:demo-static`, `check:demo-size` and `e2e:demo-static`. A job
 # that finds nothing to run fails, never passes empty, and so does one that would leave an app out.
 #

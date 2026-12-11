@@ -447,27 +447,37 @@ describe('sssb ci', () => {
 
     // safeinsights/sssb#445: the shard beside a destructive one ran `--project chromium` alone, so any other project
     // the config declared (the starter's `second-factor-required`) ran in no shard once an app split. It now runs every
-    // project Playwright lists but the destructive one. `pnpm` here is a stand-in on PATH that answers the listing and
-    // records the run.
+    // project a bare run runs but the destructive one. `pnpm` here is a stand-in on PATH that plays Playwright's
+    // listing (default projects, `--project` flags, dependencies; the report written to PLAYWRIGHT_JSON_OUTPUT_FILE,
+    // with noise on stdout as a config's own logging would leave) and records the run.
     describe('`ci e2e --project !<name>`: every project but one', () => {
-        function fakePnpm(projects: unknown[], listExit = 0) {
+        type Project = { name: string; default?: boolean; dependencies?: string[]; match?: string[] }
+        function fakePnpm(projects: Project[], listExit = 0) {
             const bin = makeTestTmpDir('sssb-cli-fake-pnpm-')
             const log = path.join(bin, 'calls.log')
-            const report = JSON.stringify({ config: { projects }, suites: [], errors: [] })
-            write(
-                path.join(bin, 'pnpm'),
-                [
-                    '#!/usr/bin/env node',
-                    "const fs = require('node:fs')",
-                    'const args = process.argv.slice(2)',
-                    `fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n')`,
-                    "if (args.includes('--list')) {",
-                    `    process.stdout.write(${JSON.stringify(report)})`,
-                    `    process.exit(${listExit})`,
-                    '}',
-                    'process.exit(0)',
-                ].join('\n'),
-            )
+            const script = `#!/usr/bin/env node
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n')
+if (!args.includes('--list')) process.exit(0)
+const projects = ${JSON.stringify(projects)}
+const wanted = args.filter((a) => a.startsWith('--project=')).map((a) => a.slice('--project='.length))
+// a flag selects every project it matches (\`match\` stands in for Playwright's case-insensitive, globbing match)
+let picked = wanted.length === 0
+    ? projects.filter((p) => p.default !== false)
+    : projects.filter((p) => wanted.some((w) => w === p.name || (p.match ?? []).includes(w)))
+const seen = new Set()
+const add = (p) => { if (seen.has(p.name)) return; seen.add(p.name); for (const d of p.dependencies ?? []) add(projects.find((q) => q.name === d)) }
+picked.forEach(add)
+const report = {
+    config: { projects: projects.map((p) => ({ name: p.name })) },
+    suites: [{ title: 'a.spec.ts', specs: [], suites: [{ title: 'x', specs: [{ title: 't', tests: [...seen].map((n) => ({ projectName: n })) }] }] }],
+}
+process.stdout.write('[dotenv] injecting env from .env\\n')
+if (process.env.PLAYWRIGHT_JSON_OUTPUT_FILE) fs.writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify(report))
+process.exit(${listExit})
+`
+            write(path.join(bin, 'pnpm'), script)
             chmodSync(path.join(bin, 'pnpm'), 0o755)
             const calls = () =>
                 readFileSync(log, 'utf8')
@@ -480,39 +490,67 @@ describe('sssb ci', () => {
             const root = workspace('ci-all-but')
             return app(root, 'apps/alpha', { name: 'alpha' })
         }
+        const LIST = ['exec', 'playwright', 'test', '--list', '--reporter=json']
+        const run = (dir: string, env: Record<string, string>) =>
+            sssb(dir, ['ci', 'e2e', '--app', dir, '--project', '!destructive'], env)
 
         it('runs a third project beside chromium, and leaves the destructive one to its own shard', () => {
             const dir = appWith()
-            const pnpm = fakePnpm([{ name: 'chromium' }, { name: 'second-factor-required' }, { name: 'destructive' }])
-            const result = sssb(dir, ['ci', 'e2e', '--app', dir, '--project', '!destructive'], pnpm.env)
-            expect(result.status, result.stderr).toBe(0)
-            expect(pnpm.calls()).toEqual([
-                ['exec', 'playwright', 'test', '--list', '--reporter=json'],
-                ['exec', 'playwright', 'test', '--project=chromium', '--project=second-factor-required'],
+            const pnpm = fakePnpm([
+                { name: 'chromium' },
+                { name: 'second-factor-required' },
+                { name: 'destructive', dependencies: ['chromium'] },
             ])
+            const result = run(dir, pnpm.env)
+            expect(result.status, result.stderr).toBe(0)
+            const flags = ['--project=chromium', '--project=second-factor-required']
+            expect(pnpm.calls()).toEqual([LIST, [...LIST, ...flags], ['exec', 'playwright', 'test', ...flags]])
         })
 
-        it.each([
-            [[{ name: 'chromium' }], /has no Playwright project named destructive/],
+        it('leaves out a project a bare run leaves out (`default: false`), as an app that does not split does', () => {
+            const dir = appWith()
+            const pnpm = fakePnpm([{ name: 'chromium' }, { name: 'slow', default: false }, { name: 'destructive' }])
+            const result = run(dir, pnpm.env)
+            expect(result.status, result.stderr).toBe(0)
+            expect(pnpm.calls().at(-1)).toEqual(['exec', 'playwright', 'test', '--project=chromium'])
+        })
+
+        it.each<[string, Project[], RegExp]>([
+            ['no destructive project', [{ name: 'chromium' }], /has no Playwright project named destructive/],
             [
-                [{ name: 'destructive' }],
-                /declares no Playwright project but destructive, so this shard would run nothing/,
+                'nothing else a bare run runs',
+                [{ name: 'chromium', default: false }, { name: 'destructive' }],
+                /has no Playwright project but destructive that a bare `playwright test` runs/,
             ],
-            [[{ name: 'chromium' }, { name: '' }, { name: 'destructive' }], /a Playwright project with no name/],
-        ])('fails rather than run a shard that leaves something out: %j', (projects, reason) => {
+            [
+                'a project with no name',
+                [{ name: 'chromium' }, { name: '' }, { name: 'destructive' }],
+                /a Playwright project with no name/,
+            ],
+            [
+                'a project that depends on the destructive one',
+                [{ name: 'chromium' }, { name: 'after', dependencies: ['destructive'] }, { name: 'destructive' }],
+                /--project=chromium --project=after would also run destructive's tests/,
+            ],
+            [
+                'a name that also matches it (case, or a `*`)',
+                [{ name: 'chromium' }, { name: 'Destructive' }, { name: 'destructive', match: ['Destructive'] }],
+                /would also run destructive's tests/,
+            ],
+        ])('fails rather than run a shard that leaves something out or races: %s', (_case, projects, reason) => {
             const dir = appWith()
             const pnpm = fakePnpm(projects)
-            const result = sssb(dir, ['ci', 'e2e', '--app', dir, '--project', '!destructive'], pnpm.env)
+            const result = run(dir, pnpm.env)
             expect(result.status).not.toBe(0)
             expect(result.stderr).toMatch(reason)
-            // nothing was run after the listing
-            expect(pnpm.calls()).toHaveLength(1)
+            // nothing but listings ran
+            expect(pnpm.calls().every((call) => call.includes('--list'))).toBe(true)
         })
 
         it('fails when Playwright cannot list the projects', () => {
             const dir = appWith()
             const pnpm = fakePnpm([{ name: 'chromium' }, { name: 'destructive' }], 1)
-            const result = sssb(dir, ['ci', 'e2e', '--app', dir, '--project', '!destructive'], pnpm.env)
+            const result = run(dir, pnpm.env)
             expect(result.status).not.toBe(0)
             expect(result.stderr).toMatch(/Playwright could not list .*'s projects \(exit 1\)/)
         })

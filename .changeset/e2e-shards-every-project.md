@@ -10,8 +10,16 @@
 
 **What changed.** In the reusable workflow's e2e job, an app whose Playwright config declares a `destructive` project
 is split into two shards. The first ran the `chromium` project alone, so any other project the config declared never
-ran on CI, and nothing said so. The first shard now runs every project but `destructive`: `sssb ci e2e --project
-'!destructive'` reads the project names from Playwright (`playwright test --list`) when the shard runs. It fails,
-naming the problem, when the config has no `destructive` project, has nothing else to run, or has a project with no
-name. An app without a `destructive` project is unchanged: its one shard runs its `test:e2e`. A project that never ran
-before now runs, and fails the shard if it fails.
+ran on CI, and nothing said so. The first shard now runs every project a bare `playwright test` runs (a
+`default: false` project stays out, as it does in an app that does not split), except `destructive`. `sssb ci e2e
+--project '!destructive'` reads them from Playwright's own listing when the shard runs. It refuses to run, naming the
+cause, when:
+
+- the config has no `destructive` project;
+- nothing else would run;
+- a project has no name;
+- those projects would also reach `destructive`'s tests, through a dependency on it or a name Playwright matches to
+  it (case-insensitively, or by a `*`). That would race the destructive shard.
+
+An app without a `destructive` project is unchanged: its one shard runs its `test:e2e`. A project that never ran before
+now runs, and fails the shard if it fails.
