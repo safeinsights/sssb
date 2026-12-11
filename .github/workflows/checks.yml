@@ -138,10 +138,11 @@ jobs:
     # THE RELEASE, REHEARSED (ADR-0014 P14): what a merge of this commit to `main` would publish, through release.yml's
     # own commands, in this job's own checkout and with nothing that can write anywhere. `plan`'s `release.mjs prepare`
     # versions the pending changesets; `push`'s `verify-release`, from a copy of the checker, judges the staged release,
-    # which is then committed and tagged HERE only (the checkout keeps no credentials, so nothing can be pushed);
+    # which is then committed and tagged HERE only (the checkout keeps no credentials, so nothing can be pushed); the
+    # release commit's own `lint-typecheck-unit` runs on it, at the bumped version (safeinsights/sssb#253);
     # `pack`'s frozen install, `publishable` and `pnpm pack` pack each package; `publish`'s `preflight` re-reads each
     # tarball and asks npm what it already holds; and the pinned npm runs `publish --provenance --dry-run`, which prints
-    # what it would publish. A candidate plan (`-rc.N`) ends the step before packing: out of pre mode none is planned.
+    # what it would publish. A candidate plan (`-rc.N`) ends the job after the suite, before packing: out of pre mode none is planned.
     # Left out: the CI gate (`wait-for-checks`, which this job is part of), and `pack`'s checks that the tag is a plain
     # version on `main` and is the commit that set the version (true by construction here). The job holds no id-token, no environment and no npm token: npm warns that
     # publishing needs a login even on the dry run, and its trusted publishers name release.yml's `npm-publish`
@@ -150,7 +151,8 @@ jobs:
     # the check on. With nothing pending (or only empty changesets) there is nothing to rehearse, and the job says so.
     release-dry-run:
         runs-on: ubuntu-latest
-        timeout-minutes: 30
+        # the rehearsal and, on the rehearsed release commit, the lint, typecheck and unit run (45 minutes in its own job)
+        timeout-minutes: 75
         permissions:
             contents: read
         env:
@@ -198,7 +200,8 @@ jobs:
                   cache: pnpm
             - run: pnpm install --frozen-lockfile --ignore-scripts
               if: ${{ steps.docs.outputs.docs-only != 'true' && steps.main.outputs.rehearse == 'true' }}
-            - name: rehearse plan, push, pack and publish
+            - name: rehearse plan and push
+              id: release
               if: ${{ steps.docs.outputs.docs-only != 'true' && steps.main.outputs.rehearse == 'true' }}
               run: |
                   set -euo pipefail
@@ -222,7 +225,47 @@ jobs:
                   git -c user.name=rehearsal -c user.email=rehearsal@example.invalid -c core.hooksPath=/dev/null \
                       commit -q --no-verify -m "chore: release v$version"
                   git tag "v$version"
-                  sha=$(git rev-parse HEAD)
+                  echo "version=$version" >> "$GITHUB_OUTPUT"
+                  echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            # THE RELEASE COMMIT'S OWN CI, BEFORE IT IS CUT (safeinsights/sssb#253). `checks` runs again on the real
+            # release commit, and its `lint-typecheck-unit` there is the first run at the bumped version: v0.9.0's
+            # failed on a test that named 0.9.0 as a version not the generator's own, after its tag was pushed, so
+            # nothing published. The same command runs here on the rehearsed commit, the packages at that version and
+            # the changelogs and notes in the tree, so a test, lint or type that depends on the version is red on the
+            # PR, and on the merge to main red in `checks`, which `plan` waits for before it versions anything. A
+            # candidate's release commit gets the same `checks` run before `candidate` packs it, so it runs for one too.
+            # The install above skips scripts, as `plan`'s does; the suite gets a fresh one with them, as its own job's
+            # checkout and `pnpm install` give it. Not `pnpm rebuild` over the first: esbuild's postinstall swaps its
+            # `bin/esbuild` for the native binary after pnpm wrote a shim that runs it with node, which fails every
+            # bundling test (seen with pnpm 11.14.0 and esbuild 0.28.2). Afterwards everything the suite and the install
+            # left is cleared, ignored files included, so `pack`'s own install below starts as on the tag.
+            - name: lint, typecheck and unit tests on the release commit
+              if: ${{ steps.docs.outputs.docs-only != 'true' && steps.release.outputs.version != '' }}
+              env:
+                  SHA: ${{ steps.release.outputs.sha }}
+              run: |
+                  set -euo pipefail
+                  git clean -ffdXq
+                  pnpm install --frozen-lockfile
+                  pnpm exec sssb ci lint-typecheck-unit
+                  # the packing below packs the release commit as the tag holds it, whatever the suite left in the tree
+                  # (the root `prepare` rewrites tracked generated files, for one)
+                  [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::the suite moved HEAD off the release commit"; exit 1; }
+                  if [ -n "$(git status --porcelain --untracked-files=all)" ]; then
+                      echo "::notice::the suite left changes in the tree; restored to the release commit before packing"
+                      git status --short --untracked-files=all
+                  fi
+                  git reset -q --hard HEAD
+                  git clean -ffdxq
+            - name: rehearse pack and publish
+              if: ${{ steps.docs.outputs.docs-only != 'true' && steps.release.outputs.version != '' }}
+              env:
+                  VERSION: ${{ steps.release.outputs.version }}
+                  SHA: ${{ steps.release.outputs.sha }}
+              run: |
+                  set -euo pipefail
+                  version="$VERSION"
+                  sha="$SHA"
                   if [[ "$version" == *-rc.* ]]; then
                       echo "v$version is a release candidate: its tag attaches tarballs to a GitHub prerelease and publishes nothing." >> "$GITHUB_STEP_SUMMARY"
                       exit 0
