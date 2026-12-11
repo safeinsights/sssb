@@ -166,9 +166,10 @@ jobs:
                   name: release-patch
                   path: ${{ runner.temp }}/release
 
-            # The checker is copied out of the commit first, so a patch that rewrote it would not be the code that
-            # judges it. verify-release works out from HEAD alone which changesets must go and what version they
-            # imply, and anything else in the patch fails here, before a token exists. Its `verified <version>` line
+            # The checker is copied out of the commit first, with the notes module it regenerates the notes and the
+            # changelogs with, so a patch that rewrote either would not be the code that judges it. verify-release works
+            # out from HEAD alone which changesets must go, what version they imply and what notes and changelogs they
+            # give, and anything else in the patch fails here, before a token exists. Its `verified <version>` line
             # is required, not just its exit code.
             - name: apply, check, commit and tag the release
               env:
@@ -177,6 +178,7 @@ jobs:
                   set -euo pipefail
                   [[ "$VERSION" =~ ^0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$ ]] || { echo "::error::not a 0.x release version: '$VERSION'"; exit 1; }
                   cp scripts/release.mjs "$RUNNER_TEMP/release.mjs"
+                  cp scripts/release-notes.mjs "$RUNNER_TEMP/release-notes.mjs"
                   git apply --index "$RUNNER_TEMP/release/release.patch"
                   out=$(node "$RUNNER_TEMP/release.mjs" verify-release "$VERSION")
                   [ "$out" = "verified $VERSION" ] || { echo "::error::verify-release did not report a pass"; exit 1; }
