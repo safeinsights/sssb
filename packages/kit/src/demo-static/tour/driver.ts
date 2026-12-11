@@ -283,16 +283,28 @@ async function moveTo(ctx: ScriptContext, action: string, selector: string): Pro
     return ctx.alive() ? el : null
 }
 
+/**
+ * An animation whose cancellation is expected. Cancelling an animation rejects its `finished` promise with an
+ * `AbortError`; the Web Animations spec marks that rejection handled, but not every implementation does (happy-dom
+ * leaves it unhandled), so every animation the tour starts says here that the rejection is expected.
+ */
+export function cancellable(animation: Animation | undefined): Animation | undefined {
+    animation?.finished.catch(() => undefined)
+    return animation
+}
+
 /** The click halo. Web Animations API rather than a stylesheet: SSSB components ship no global CSS. */
 async function ripple() {
     const ring = document.getElementById(CURSOR_RING_ID)
-    ring?.animate(
-        [
-            { opacity: 1, transform: 'scale(0.35)' },
-            { opacity: 0.8, transform: 'scale(1.45)', offset: 0.55 },
-            { opacity: 0, transform: 'scale(1.95)' },
-        ],
-        { duration: 700, easing: 'cubic-bezier(.15,.6,.25,1)' },
+    cancellable(
+        ring?.animate(
+            [
+                { opacity: 1, transform: 'scale(0.35)' },
+                { opacity: 0.8, transform: 'scale(1.45)', offset: 0.55 },
+                { opacity: 0, transform: 'scale(1.95)' },
+            ],
+            { duration: 700, easing: 'cubic-bezier(.15,.6,.25,1)' },
+        ),
     )
     await sleep(380)
 }

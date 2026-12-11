@@ -52,6 +52,13 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // A lit step, then another: moving on cancels the spotlight's halo animation.
+            id: 'lit',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [{ textKey: 'probe.one', spotlight: '[data-testid="app-go"]' }, { textKey: 'probe.two' }],
+        },
+        {
             // A step that waits, then clicks: the prompt must hold the click until the viewer continues.
             id: 'paused',
             titleKey: 'probe.title',
@@ -699,6 +706,27 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
         } finally {
             already.remove()
             frame.remove()
+        }
+    })
+
+    it("cancels a spotlight's halo, as the step moves on, without an unhandled rejection", async () => {
+        // Cancelling an animation rejects its `finished` promise; the tour must expect that, in every host.
+        const unhandled: unknown[] = []
+        const onUnhandled = (reason: unknown) => unhandled.push(reason)
+        process.on('unhandledRejection', onUnhandled)
+        try {
+            await mountGuarded({ tour: 'lit' })
+            for (let tries = 0; tries < 100 && !byTestId('tour-spotlight'); tries += 1) await act(() => sleep(20))
+            expect(byTestId('tour-spotlight')).not.toBeNull()
+            await act(async () => {
+                byTestId('tour-next')!.click()
+            })
+            for (let tries = 0; tries < 100 && step() !== '2'; tries += 1) await act(() => sleep(20))
+            await act(() => sleep(50))
+            expect(step()).toBe('2')
+            expect(unhandled).toEqual([])
+        } finally {
+            process.off('unhandledRejection', onUnhandled)
         }
     })
 
