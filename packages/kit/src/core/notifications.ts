@@ -36,6 +36,9 @@ export function isNotificationChannel(value: string): value is NotificationChann
  * - `personal-data.erasure-held` — a person's erasure is held before it runs (safeinsights/sssb#101); addressed, as
  *   the app's `notifyDuringHold` says, to the admins of each of the person's teams and the tenant's operators, or to
  *   the operators only. Its payload names the person by address only, which their erasure replaces.
+ * - `personal-data.erasure-stuck` — a person's erasure keeps failing, or has waited a day for the replay after a backup
+ *   restore (safeinsights/sssb#379); addressed to the tenant's operators, once per request. Its payload names the
+ *   request and the failing step's code, never the person.
  * - `personal-data.export-ready` — a person's copy of their data is ready (safeinsights/sssb#101); addressed to that
  *   person alone. Its email links to the page the person downloads it from (`personalDataPagePath`), never the copy.
  * App kinds register through the seam (src/app-config/notifications.ts).
@@ -44,6 +47,7 @@ export const FRAMEWORK_NOTIFICATION_KINDS = [
     'org.invited',
     'job.completed',
     'personal-data.erasure-held',
+    'personal-data.erasure-stuck',
     'personal-data.export-ready',
 ] as const
 type FrameworkNotificationKind = (typeof FRAMEWORK_NOTIFICATION_KINDS)[number]
@@ -72,6 +76,11 @@ interface FrameworkNotificationPayloadMap {
      * `YYYY-MM-DD` (UTC).
      */
     'personal-data.erasure-held': { requestId: string; email: string; holdUntil: string }
+    /**
+     * `code`: the failing step's (`subject`, `step-3.auth`, ...), or `erase.deadline` or `erase.replay`; `attempts`: the
+     * attempts spent so far. No address: the request id is what an operator looks it up by.
+     */
+    'personal-data.erasure-stuck': { requestId: string; code: string; attempts: number }
     /** `expiresAt`: the last day the copy can be downloaded, `YYYY-MM-DD` (UTC). */
     'personal-data.export-ready': { requestId: string; expiresAt: string }
 }
@@ -210,6 +219,19 @@ function copyKeys(kind: NotificationKind, payload: NotificationPayload): Notific
                 smsKey: 'smsPersonalDataErasureHeld',
                 subjectKey: 'subjectPersonalDataErasureHeld',
                 values: { email: p.email, holdUntil: p.holdUntil },
+            }
+        }
+        case 'personal-data.erasure-stuck': {
+            const p = payload as FrameworkNotificationPayloadMap['personal-data.erasure-stuck']
+            // Two causes read differently: the replay after a restore that has not reached it, and the person's
+            // address that the identity provider could not place (several accounts hold it, or it was unreachable).
+            const variant = p.code === 'erase.replay' ? 'Replay' : p.code === 'subject' ? 'Subject' : ''
+            return {
+                titleKey: 'titlePersonalDataErasureStuck',
+                bodyKey: `bodyPersonalDataErasureStuck${variant}`,
+                smsKey: 'smsPersonalDataErasureStuck',
+                subjectKey: 'subjectPersonalDataErasureStuck',
+                values: { requestId: p.requestId, code: p.code, attempts: String(p.attempts) },
             }
         }
         case 'personal-data.export-ready': {
