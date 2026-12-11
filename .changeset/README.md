@@ -106,8 +106,13 @@ adopter's tree.
 - **A release is a plain version on npm** (ADR-0014 P14): the packages are public and Changesets is out of pre mode.
   Before P14 every release was a candidate `0.x.y-rc.N`, shipped as tarballs on a GitHub prerelease ("Release
   candidates, until P14", below). CI's `release-dry-run` job rehearses, on every PR, what a merge would publish.
-- `format` is `prettier`: Changesets formats the changelogs a release writes with the repository's own Prettier,
-  which `pnpm lint` checks.
+- **Changesets writes no changelog** (`changelog` is `false` in `config.json`; safeinsights/sssb#337). The release's
+  `prepare` writes each package's `CHANGELOG.md` entry: the titles of the changesets that name it, under their bump,
+  and a link to the release's notes, which hold the entries in full. The release's `push` job regenerates the notes and
+  every changelog from the release's parent commit, and refuses any byte that differs, so nothing a dependency wrote
+  in `plan` reaches `main` or the GitHub release. `format` stays `prettier`, for the changeset files `pnpm changeset`
+  writes. Since the title becomes a list item there, CI requires it to start with a letter, a digit that does not number a
+  list (`2026 plans`, not `1. Plans`), or `inline code`: anything else could make it another markdown block.
 
 ## Release notes
 

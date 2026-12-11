@@ -12749,6 +12749,42 @@ never published, because no run before the release commit had the packages at th
   rehearsal's `prepare` run on a different install from `plan`'s.
 - **`release-dry-run` stays advisory on pull requests.** Making it required is a ruleset change, which is JP's call.
   Until then the gate shows red on the PR, and it holds the release on `main` through `checks`' conclusion.
+## The release's notes and changelogs are regenerated, not trusted (2026-12-11, `ci/verify-release-notes-changelogs`)
+
+safeinsights/sssb#337: `verify-release`, run in `push` before the release app's token exists, accepted any text as the
+release notes (if it began with the right heading) and as each package's `CHANGELOG.md`. `plan` writes both, with
+dependency code (`@changesets/*`, `@manypkg/*`, Prettier) running there. That text lands on `main` unreviewed, and
+`github-release` publishes the notes. Decisions made here:
+
+- **The notes are regenerated from HEAD's changesets and compared byte for byte.** `push` copies
+  `scripts/release-notes.mjs` beside the checker, from the same checkout and before it applies the patch. The module
+  is dependency-free, so the lone copy can assemble the notes itself. Without the module, `verify-release` accepts
+  nothing.
+- **Changesets writes no changelog any more; SSSB's own code does, and the check regenerates it exactly.** The
+  issue's open question was whether Changesets' changelog can be regenerated without dependencies. It cannot: the
+  changelog module and Prettier both run there, and Prettier's markdown output cannot be predicted from the input. So
+  `changelog` is `false` in `.changeset/config.json`. `prepare` writes each released package's entry with
+  `changelogEntry` and `withChangelogEntry` from `release-notes.mjs`: the version, the titles of the changesets that
+  name the package under the bump each gives it ("No changes in this release." for a group member none names), and a
+  link to the release's notes on its tag. `verify-release` builds the same text from HEAD's changelog and changesets,
+  and requires every released package's changelog to be exactly that. The entries carry no commit hashes and no bodies
+  any more. The bodies are in the notes, which are the adopter's document (ADR-0014 part 10), and the link leads there.
+    - Rejected: comparing the new entry's text, normalised, against the changesets. Any normalisation loose enough to
+      absorb Prettier's rewriting leaves room for text that is not in a changeset.
+    - Rejected: keeping Changesets' changelog and replicating its assembly. That ties the check to Changesets' internals
+      and still leaves Prettier.
+- **The changelogs already on `main` stay as Changesets wrote them.** A new entry goes above the newest `## x.y`
+  heading, so a release's changelog is HEAD's unchanged plus one entry.
+- **A changeset title starts with a letter, a digit that does not number a list, or inline code.** The title becomes
+  a list item (`- <title>`). There `### 1. Foo` would be a nested list, and `_ _ _` a rule, `[ref]: x` a link
+  definition, `[x] Foo` a task box. Prettier rewrites some of these, so the release commit's changelog would fail
+  `pnpm lint` after its tag exists; the rest render as something other than a title. The shape lint refuses such a
+  title on the PR that writes it. A list of forbidden markers was tried first, and each of two review rounds found a
+  marker it missed, so it is an allowlist. No title in the changesets' history or in `docs/releases/` falls outside it.
+  Rejected: escaping the marker in the changelog, which would need a rule for every marker that Prettier leaves alone
+  exactly as written.
+- **The comparison is byte for byte** (the staged blob against the expected text's UTF-8), and `git`'s output buffer
+  is 256 MiB, since a changelog grows with every release.
 
 ## Every migrate refuses an `app_user` that is not ordinary (2026-12-11, `fix/app-user-ordinary`)
 
@@ -12939,6 +12975,48 @@ safeinsights/sssb#394 left two questions open. Decisions made here:
 - **The sweep's outcome is not added to the tick's JSON.** It is read only to judge `starved`; the failed jobs' own
   errors say what it did, as before. Under the `pg` driver no error is a `DatabaseUnavailableError`, so there a lost
   connection still counts as each row's failure; the issue's cases are the RDS Data API's.
+
+## The fences' edge: what src/ may import from beside it (2026-12-11, `fix/fence-laundering`)
+
+safeinsights/sssb#336. Decisions made here:
+
+- **One rule at the edge, not three fences widened over the whole app.** `sssb/no-unfenced-import` stops a module in
+  `src/` or `config/` (its tests and stories aside) from importing code of the app from outside the two, and the
+  tenancy and request-origin bans now hold in `config/`, as the `process.env` ban already did. The issue's open
+  question answered yes: this is simpler, and it closes the vendor carve-outs too (nothing on the module graph reaches
+  `infra/` or `tests/contract/`). Rejected: widening `no-raw-db-handle`, `no-process-env` and `no-raw-request-origin`
+  to every file of the app with carve-outs for tool configs, `instrumentation*`, tests and `infra/`. It would fail a
+  script or a tool config that reads the environment or the raw client off the request path, and it still needs this
+  rule for the carve-outs.
+- **What counts as code.** Every landing but a data file (`.json`, a stylesheet, an image, a font, a video, text,
+  YAML, CSV, XML, PDF) that no code file shadows (`raw.json` is code where `raw.json.ts` exists), so a catalog import
+  (`messages/en.json`) passes and an extensionless or unknown landing is code. Markdown is code, since an MDX loader
+  compiles it. Type-only imports (every specifier `type` included) and a `.d.ts` load nothing and pass. Rejected: an
+  allow-list of code extensions, which would let an extension nobody listed through.
+- **A path is judged beside the app too; a package is not.** A relative or absolute path that leaves the app (a
+  workspace-root `shared/`) is refused as code no fence lints. A bare specifier that resolves out of the app (a
+  workspace package of the adopter's own, `@sssb/kit` through SSSB's own `paths`) passes: the generated workspace gives
+  sibling packages no fences of their own, which is filed as safeinsights/sssb#560. Rejected: refusing every
+  workspace package by name, which would refuse SSSB's own apps' `@app/seed` and every adopter's shared package.
+- **Aliases are resolved with the app's own TypeScript and tsconfig** (`paths`, `baseUrl`, package.json `imports`),
+  loaded from the app's directory as `@sssb/tools` loads the app's tools; `@/` stays the fallback where that does not
+  resolve (a file not yet written). Rejected: following `@/` alone, which left `@lib/*`, `~/*` and `#lib/*` open.
+- **The app is the nearest directory with a `package.json` and a `src/`.** Rejected: climbing to an outer app whose
+  `src/` holds it, which a stray `package.json` with a `src/` above a workspace (`~/src/…`) turned into a silent pass
+  for everything; a nested package inside an app's `src/` is an app of its own here, and the app's code around it is
+  beside it, which a path is refused as. In a long-lived ESLint process (an editor) the app's tsconfig is read again
+  when it or the app's `package.json` changes, not when a base it `extends` does.
+- **A test, a story or an instrumentation hook under `src/` is refused as an import of a module that is none of
+  them**: the fences exempt them, so one would relay what they forbid. - **A load chosen when the code runs is refused**, unless it can load only data files: a template or glob of a data
+  extension over a directory a path names, with no code file answering to that extension and no link in it (the apps'
+  ``import(`../../messages/${locale}.json`)``). Specifiers a bundler folds (`+` and templates of strings, a `const`, a
+  TypeScript `as`) are judged as written out. Rejected, after three review rounds each found another gap in it:
+  judging a dynamic load by the directory its static start names, which never saw what the directory held (tests,
+  stories, hooks, links out) or what an alias, a ternary or `.concat` chose.
+- **How the app is found.** The nearest directory above the file with a `package.json` and a `src/`, as
+  `sssb/no-path-into-kit` finds it, so the rule takes no options and an app created after the config loaded is covered.
+  Rejected: passing the preset's `root` as an option, which `sssb check-fences` compares exactly and which differs
+  between a workspace config (`apps/*`) and the app's own.
 
 ## Saying when personal-data requests stay due (2026-12-11, `fix/personal-data-overdue`, safeinsights/sssb#485)
 

@@ -205,8 +205,10 @@ jobs:
               if: ${{ steps.docs.outputs.docs-only != 'true' && steps.main.outputs.rehearse == 'true' }}
               run: |
                   set -euo pipefail
-                  # the checker, copied out before anything the release runs can touch it, as the push job copies it
+                  # the checker and its notes module, copied out before anything the release runs can touch them, as the push
+                  # job copies them
                   cp scripts/release.mjs "$RUNNER_TEMP/release.mjs"
+                  cp scripts/release-notes.mjs "$RUNNER_TEMP/release-notes.mjs"
                   # plan
                   result=$(node scripts/release.mjs prepare)
                   echo "$result"

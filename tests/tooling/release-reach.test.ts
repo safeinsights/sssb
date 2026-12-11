@@ -241,6 +241,16 @@ describe('the one way onto npm', () => {
         // checkout; and what is rehearsed is this commit with `main` in it, as a merge would release it
         expect(script.indexOf('cp scripts/release.mjs "$RUNNER_TEMP/release.mjs"')).toBeGreaterThanOrEqual(0)
         expect(script.indexOf('cp scripts/release.mjs')).toBeLessThan(script.indexOf('release.mjs prepare'))
+        // and so is the notes module it regenerates the notes and changelogs with (safeinsights/sssb#337)
+        const copyNotes = 'cp scripts/release-notes.mjs "$RUNNER_TEMP/release-notes.mjs"'
+        expect(script.indexOf(copyNotes)).toBeGreaterThanOrEqual(0)
+        expect(script.indexOf(copyNotes)).toBeLessThan(script.indexOf('release.mjs prepare'))
+        // as `push` copies both out of the commit before it applies the patch
+        const push = runs(release.jobs.push)
+        for (const copy of ['cp scripts/release.mjs "$RUNNER_TEMP/release.mjs"', copyNotes]) {
+            expect(push.indexOf(copy), copy).toBeGreaterThanOrEqual(0)
+            expect(push.indexOf(copy), copy).toBeLessThan(push.indexOf('git apply --index'))
+        }
         expect(job.steps?.find((s) => s.name === 'take in main, as a merge to main would')?.run).toContain(
             'merge -q --no-edit origin/main',
         )
