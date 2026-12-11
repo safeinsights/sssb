@@ -454,6 +454,9 @@ describe('expectAuditHooksScoped', () => {
             expectAuditHooksScoped({ deps: { db: fakeDb, auth }, reader: ADA, seed, ...parts })
         await expect(handed({})).rejects.toThrow(/no detail hook and no subject search: it proves nothing/)
         await expect(handed({ details: {} })).rejects.toThrow(/it proves nothing/)
+        // An entry left undefined is no hook (as the list reads it), so it neither fails nor counts.
+        const unset = { 'docket.flagged': undefined } as unknown as AuditDetailResolvers
+        await expect(handed({ details: unset })).rejects.toThrow(/it proves nothing/)
         const notAHook = { 'docket.flagged': 'a label' } as unknown as AuditDetailResolvers
         await expect(handed({ details: notAHook })).rejects.toThrow(/details\["docket.flagged"\] is not a function/)
         // A function beside it is no excuse.

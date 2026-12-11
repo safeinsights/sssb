@@ -262,7 +262,7 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
         bounded(failedUntil, key, at + FAILED_KEY_MS)
         if (error instanceof RuleThrew) {
             // The app's code, not the write: one person's broken rule never stops everyone else's sightings.
-            if (codedUnavailable(error.thrown)) pausedUntil = at + FAILED_PROCESS_MS
+            if (ruleSaysUnavailable(error.thrown)) pausedUntil = at + FAILED_PROCESS_MS
             if (!reported) log(`[people-directory] peopleDirectoryRecords threw: ${describeFailure(error.thrown)}`)
             return
         }
@@ -372,16 +372,26 @@ function unavailable(error: unknown): boolean {
     return typeof code !== 'string' || !SQLSTATE.test(code) || UNAVAILABLE.test(code)
 }
 
+/** A socket's errno (`ECONNRESET`, `EPIPE`, `EAI_AGAIN`), never Node's own `ERR_*` codes nor an app's. */
+const ERRNO = /^E(AI_)?[A-Z]+$/
+
 /**
- * Whether an error from the app's rule says, by its code, that the database could not answer: a SQLSTATE of a
- * connection, resource or operator class, or a socket's errno. An error with no code (a `TypeError`, a plain `Error`)
- * is the rule's own and says nothing of the database. ({@link unavailable} reads a write's error with no code the
- * other way: only the driver and the deadline throw there.)
+ * Whether an error from the app's rule says that the database could not answer: SSSB's own `DatabaseUnavailableError`
+ * (the Data API transport's resuming, throttled or timed-out call, which carries no code), or, on it or a `cause`
+ * under it, a SQLSTATE of a connection, resource or operator class, or a socket's errno. Anything else (a `TypeError`,
+ * a plain `Error`, Node's `ERR_INVALID_URL`, an app's own code) is the rule's own and says nothing of the database.
+ * ({@link unavailable} reads a write's error with no code the other way: only the driver and the deadline throw there.)
+ * Matched by name, not by class: the dev server loads several copies of the ports.
  */
-function codedUnavailable(error: unknown): boolean {
-    if (typeof error !== 'object' || error === null) return false
-    const code = (error as { code?: unknown }).code
-    return typeof code === 'string' && code !== '' && (!SQLSTATE.test(code) || UNAVAILABLE.test(code))
+function ruleSaysUnavailable(error: unknown): boolean {
+    let current: unknown = error
+    for (let depth = 0; depth < 5 && typeof current === 'object' && current !== null; depth++) {
+        const { name, code, cause } = current as { name?: unknown; code?: unknown; cause?: unknown }
+        if (name === 'DatabaseUnavailableError') return true
+        if (typeof code === 'string' && (SQLSTATE.test(code) ? UNAVAILABLE.test(code) : ERRNO.test(code))) return true
+        current = cause
+    }
+    return false
 }
 
 /**

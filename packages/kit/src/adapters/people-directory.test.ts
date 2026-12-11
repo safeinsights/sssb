@@ -401,6 +401,35 @@ describe('how it fails', () => {
         expect((await rows()).map((row) => row.user_id)).toEqual(['fixture-crew', 'fixture-other'])
     })
 
+    it('reads a rule’s error for the database by SSSB’s own error or a code under it, never a code of Node’s or the app’s', async () => {
+        const { DatabaseUnavailableError } = await import('../ports/errors')
+        const cases: Array<[string, unknown, boolean]> = [
+            ['the Data API resuming', new DatabaseUnavailableError('resuming'), true],
+            ['a socket reset under a wrapper', new Error('read failed', { cause: { code: 'ECONNRESET' } }), true],
+            ['a DNS lookup that will be retried', Object.assign(new Error('lookup'), { code: 'EAI_AGAIN' }), true],
+            ['Node’s bad URL', Object.assign(new TypeError('Invalid URL'), { code: 'ERR_INVALID_URL' }), false],
+            ['an app’s own code', Object.assign(new Error('not found'), { code: 'P2025' }), false],
+            ['a refused row', Object.assign(new Error('check'), { code: '23514' }), false],
+        ]
+        for (const [what, thrown, pauses] of cases) {
+            let at = 14_000_000
+            const strategy = signInDirectory(db, {
+                orgSource: { kind: 'fixed', homeOrgSlug: 'depot', role: 'none' },
+                rule: (person) => {
+                    if (person.userId === 'fixture-thrower') throw thrown
+                    return true
+                },
+                now: () => at,
+                log: () => {},
+            })
+            await db.getDb().deleteFrom('people_directory').execute()
+            await strategy.seen!({ user: { ...PERSON, id: 'fixture-thrower', role: 'none' }, org: null })
+            at += 1
+            await strategy.seen!({ user: { ...PERSON, id: 'fixture-crew', role: 'none' }, org: null })
+            expect(`${what}: ${(await rows()).length === 0}`).toBe(`${what}: ${pauses}`)
+        }
+    })
+
     it('holds a request at most a second, and logs the overrun once', async () => {
         const logged: string[] = []
         const strategy = provider({ log: (message) => logged.push(message) })
