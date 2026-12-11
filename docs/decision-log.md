@@ -13165,6 +13165,177 @@ safeinsights/sssb#485 left two questions open. Decisions made here:
 - **The shift and the exports left for time are top-level fields of the answer** (`personalDataShiftMs`,
   `exportsLeftForTime`), not inside `personalDataExports`, whose shape is the drain's own and shared with the erasures.
 
+## One tour engine per page (2026-12-11, `fix/tour-remount`)
+
+safeinsights/sssb#516: an app that keyed a provider above `DemoShell` by person remounted the shell on every switch,
+and a tour running through the remount was then driven by two engines: the unmounted one's pending Next went on to its
+next step and cancelled the new mount's script, which the driver's single cursor cannot tell apart.
+
+- **The latest mount owns the driver** (`claimDriver` and `releaseDriver` in
+  `packages/kit/src/demo-static/tour/driver.ts`, which already owns the one cursor and the one script token). An
+  unmounting engine bumps its run token, so no continuation of its scripts drives again, and if it still owns the
+  driver it cancels its script and hides the cursor. The new mount resumes from the resume marker, as after a reload;
+  a second engine mounted beside a live one stops the first. Rejected: the old engine handing its live state to the
+  new one, which would need a channel between hook instances for a case the reload path already covers; and refusing
+  the second mount, which would leave the visible, newer host without a tour.
+- **A remount mid-advance loses the rest of that advance script**, as a reload does: the marker already points at the
+  next step. The tours docs now say not to key `DemoShell` by person.
+- **A start the host is still building a world for survives the remount** (`trackStart` and `pendingStart` in the same
+  module). A tour whose start preset signs someone in can itself remount such a host; the new mount waits for the world
+  before it resumes the first step, and carries the snapshot's miss into its own run report, which the CI walkthrough
+  reads. Rejected: resuming at once, which ran the step in a half-built world and lost the miss.
+- **The latest start wins, and an idled engine reclaims the driver before it drives** (`reclaimDriver`). A second Start
+  while the first's world is building drops the first; an engine another mount idled, whose Tours tab is still on
+  screen, stops that other engine when the viewer starts a tour from it, so the page still shows one tour.
+
+## A running tour guards the page (2026-12-11, `feat/tour-stage`)
+
+safeinsights/sssb#520: a viewer's click mid-tour went through to the app, changed the world, and left the tour's next
+selector missing. The tour now puts a transparent **shield** over the page and the Simulator panel, under its bar
+(`packages/kit/src/demo-static/tour/tour-stage.tsx`), plus one capture-phase `keydown` listener in the engine.
+
+- **A shield, not capture listeners on `isTrusted`.** The driver clicks with `HTMLElement.click()`, which dispatches to
+  its element without hit-testing, so the ghost passes with no trust check, and a test can dispatch a real click on the
+  shield (every event a unit test dispatches is untrusted, so a listener keyed on `isTrusted` could not be tested). The
+  shield also stops the press from reaching the document, so a viewer's click cannot close a menu the ghost opened
+  through its click-outside. Rejected: window capture listeners that pass untrusted events, which also miss clicks
+  inside an iframe (the Mail tab's reading pane posts its links to the host).
+- **The Simulator panel is guarded too**: a People click or a reset breaks a tour as an app click does. The Fast switch
+  is therefore also in the bar. Rejected: leaving the panel live, which would let a viewer switch person mid-story.
+- **A click on the step's advance target is Next** (found through the shield with `document.elementsFromPoint`), so
+  the viewer's instinct to click the button the story is about does what they meant; the ghost then makes the click.
+  The spotlit target is no longer pokeable directly, which the vignette's comment used to promise.
+- **Keys.** Enter is Next (the ghost may leave focus in an app field, where Enter would submit it), Esc raises the
+  prompt and is Continue inside it, keys that move focus or scroll pass while focus is on the page, and keys that
+  would type or press are held. A modified key passes as a browser shortcut, with the exceptions below.
+- **This supersedes "clicking around mid-tour is allowed"** in the derail guard's comment. The derail guard stays for
+  what the shield cannot see: the browser's Back button and the address bar.
+- **The prompt pauses the ghost** (`setDriverPaused` in `driver.ts`): a script that went on typing would pull focus
+  out of the dialog, one that went on clicking would change the world while the viewer is asked. Waits and deadlines
+  stand still while it is paused.
+- **What the shield cannot cover is guarded on its own.** The keyup and keypress of a held key are held with it (a
+  browser presses a button on Space's keyup); `beforeinput`, paste, cut and drop are held outside the tour's controls
+  (what a modified key would write); an input method's composition, which cannot be cancelled, is ended by blurring
+  its field; every frame on the page is `inert` while a tour runs (a key inside a frame never reaches the window); the
+  ghost's focus is released when a step's script ends; the wheel is handed to the scroll box under the pointer; and
+  the shield is up while a start builds its world. A modified key passes as a browser shortcut unless it acts on a
+  control as its plain key would (Enter, Space, an arrow on a control). Left open: an HTML `accesskey`, which the
+  browser activates on its own chord; nothing in the kit or the apps sets one.
+- **Misses ride in the resume marker**, so a miss recorded before a reload (a server host reloads on a person switch)
+  reaches the run report; before, it was lost with the page.
+- **A patch, Kind none.** No API changes and nothing to do, but the changeset says plainly that a test of an
+  adopter's own that clicks the app mid-tour must leave the tour first. Rejected: a `minor`, which on 0.x is the
+  breaking channel.
+
+## A tour's cast, its switcher and its focus (2026-12-11, `feat/tour-cast`)
+
+safeinsights/sssb#521 and the switcher of #522. A tour declares `cast`, `tabs`, `focus.jobs` and `hideSimulator`
+(`packages/kit/src/demo-static/tour/contracts.ts`); `['switchTo', id]` shows the cast switcher and the cursor picks a
+tile.
+
+- **The switch is the host's own.** `useTours` takes a `stage` source from each host: the People tab's rows, its
+  viewpoint and its switch (`handleSelect` on the server host, now answering a promise; `world.selectPerson` in the
+  static shell). Once the cursor has picked a tile, the engine calls it, so a tour cannot show a switch the app did
+  not make. The server's answers false only when its request was refused or never arrived; once the server has
+  answered yes, it reloads whatever the answer says, and never settles, so the next step never runs on the document
+  being replaced. Rejected: a switcher that set the viewpoint itself, which is a second path to keep true; and a tile
+  whose click is the switch (the first build), which needed a pending-pick handshake for nothing the direct call lacks.
+- **A switch that did not happen holds the step.** Refused, outside the cast or the world, or a tile that never
+  showed: a miss, the rest of that `advance` does not run, and the tour stays on the step with the resume marker put
+  back, so Next tries again. The next step's story is about someone the viewer has not become. Leaving the tour while
+  the server's switch is in flight cancels the tour's wait, not the request: the server may still switch and reload,
+  which is accepted (the page then shows the person the server holds).
+- **`switchTo` only in `advance`.** A switch is a world change and, on the server host, a reload; in an entry script a
+  resume would switch again. In a `script` it is a miss, and nothing switches.
+- **The cast names seed ids** (`person-admin`), and the engine makes the Simulator key (`person:<id>`). An invited
+  person cannot be cast: their key is an invite's id, which differs per run.
+- **Entities are named by kind, never by row id** (#521's open question): job kinds in `focus.jobs`. Ids differ between
+  hosts and runs; a predicate would put code in a storyboard.
+- **Hidden, with a count, not collapsed under a toggle** (#521's other question): the panel sits under the click
+  guard's shield while a tour runs, so a toggle would be a control nobody can use. Two things a focus never hides: the
+  row of the person the app shows now, and the content of the tab that shows (a tab remembered from before the tour
+  gives way to the first tab the focus keeps on this host, and the host is told, so its polling follows).
+- **`tabs` needs no checker of its own.** A `panel` action to a tab the focus hides misses, because its button is not
+  rendered, so a list that drifted fails the walkthrough.
+- **`hideSimulator` hides only the pill.** The tour bar's Simulator button opens and closes the panel through
+  `SimulatorPanel`'s `expandRequest`, and the driver's `panel` action uses it when there is no pill. The panel opened
+  this way is still under the shield: a viewer can look, not touch.
+- **A patch, Kind seam, Action optional**: optional fields and props only.
+
+## Tour stage cards (2026-12-11, `feat/tour-cards`)
+
+The rest of safeinsights/sssb#522: `['showEmail', { to, subject? }]`, `['showJob', kind]` and
+`['showActor', { actor, titleKey, job? }]` put a card over the blurred app (`packages/kit/src/demo-static/tour/`), read
+from the host's own data: `useTours`' `stage` source gains `mail` (every caught email: the server's `mail?all=1`, the
+static world's new `DemoWorld.mail.all`) and `jobs` (the Jobs tab's list), both newest first.
+
+- **Each step has its own baseline, which makes a card the step's own row, not just a real one.** For a tour that uses
+  a show action, the engine records the id at the top of `mail()` and `jobs()` for step k+1 when Next is pressed on
+  step k, before its `advance` runs, and for the first step once it begins on its built world. They are kept by step in
+  the engine and in the resume marker (`null`, a list that was empty, included), and recording one drops the later
+  steps' (they will be reached again from this world). A step's `script` takes only rows above its own baseline and,
+  once its Next has recorded the next step's, at or below that one: so Back shows the step's own row again, never one a
+  later step made. An `advance` takes only rows above the baseline its own Next recorded. By list position, never by
+  time, which the world clock skews. Rejected: one shared baseline (the first build), which on Back compared a step
+  with its own Next's and missed, and on a held step kept the post-Next one; and "the newest matching row", which a
+  seeded email, a preset's mail or an earlier run's retry can satisfy. That is not hypothetical: the desk tour's step 6
+  had checked the Mail tab for any email to Sam, and passed on a seeded one, while its step 5 had never assigned the
+  ticket at all (below).
+- **Never guess.** A baseline that is unknown (its read failed or did not answer, or the marker has none for the step)
+  is a miss, "the step's baseline is unknown"; one whose row is no longer in the list (a reset or a restore since, a
+  cleared mailbox) is a miss, "the list changed under the step". The first build took the top row instead, which could
+  be anyone's. Static mail ids are a counter (`email-<n>`, never reused), so an id the baseline names cannot come back
+  as another email after a clear or an erasure.
+- **A read that never answers does not stop the tour.** Every read of the source, a baseline's and each look, is raced
+  against 5 s of real time, held while the guard's prompt asks (`withinDeadline` in the driver); a read past it is
+  unread. The first step's baseline also waits a commit before it reads: the static host's reset only sets its state,
+  and the engine reads the world through the source the next render hands it, so the read waits for that render's
+  effects (this `goto`'s own state updates make the render).
+- **A Mantine combobox keeps every closed dropdown mounted** (`display: none`), so a tour's bare
+  `[data-combobox-option][value=…]` resolves to the first such option in the document, often another row's closed
+  picker. The showcase's tour now scopes options to the open dropdown
+  (`:not([style*="display: none"] *)`). Rejected: unmounting closed dropdowns in the app's screens, which changes the
+  product to suit a tour. If Mantine changes how it hides them, the baseline turns the wrong click into a miss.
+- **Polling is the driver's**: 250 ms between looks (on the server every look is a request, and the mail one reads every
+  caught email), up to the `expect` deadline, holding while the guard's prompt asks, the deadline moved by the pause.
+  The engine answers one look at a time (`StageBridge.findCard`), so target resolution stays behind the driver.
+- **A job card pins its row.** The job is the OLDEST of the kind in the step's window (the one its Next started; a
+  retry or a later scheduled run is newer), then followed by id every 500 ms while the card is up. A read that no
+  longer finds it (a reset, a restore) takes the card down rather than keep a status that is gone.
+- **The actor log reaches the card on a bus** (`packages/kit/src/components/simulator/actor-log-bus.ts`, internal):
+  `ActorShell` publishes each entry it writes. Inline (the static demo), delivery is in-document; in a frame (the
+  server's actor pages), the shell also posts `{ type: 'sssb-actor-log', actor, entry }` to its parent at its own
+  origin, and the parent hears only a message from a frame it holds directly (`event.source`'s parent is this window),
+  of that same origin (never an opaque `null`), with exactly that shape, every field a string. The card subscribes
+  when it opens. Rejected: reading the actor's DOM, which the server's frame keeps out of reach; and a buffer of recent
+  entries, which would show a log from before the step's Next.
+- **Card lifetimes.** A card opened by an entry script stays until the step ends (Next, Back, Exit, the one-engine
+  claim's stop, all through `clearStage`); Next takes it down before the `advance` runs, and a card opened in an
+  `advance` closes when that script ends. One card at a time: a show card and the cast switcher each take the other
+  down. A card in a step's `script` with a `spotlight` on the step is a miss, since the halo lights after the script
+  and would sit under the blur; an `advance` may show one, since Next lifts the spotlight first. A host with no `mail`
+  or `jobs` misses the actions that need them, so a tour never skips a card silently.
+- **Known limits, accepted.** An actor card shows whatever the actor logs while it is up: its entries are not tied to
+  the job the card shows, and lines it logged before the card opened are not shown. Leaving or reloading the page
+  mid-step loses the card (a resumed step runs its script again, which shows it again only if its row is still in the
+  step's window).
+- **The email body** is the caught HTML in `<iframe srcDoc sandbox="" tabIndex={-1}>` with no pointer events: no
+  script, no click, no navigation. The Mail tab's own reading pane keeps its link bridge; the card does not need one.
+- **A patch, Kind seam, Action optional**, naming `@sssb/create` for the plugin's `/sssb:new-tour`.
+- **Found on the server host, and handled.** A `pnpm dev` walk of the showcase's ticket tour turned up three problems:
+    - **A Next lost to a reload.** A step whose script navigates (step 4 clicks the dashboard link) remounts the Simulator
+      host on this host, and every remount resumes the step. A Next whose `next()` was still reading the baseline then
+      died with the old engine. So a step with no `advance` now moves the resume marker before it reads: a reload lands
+      on the next beat with the Next kept. The remount loop itself is safeinsights/sssb#567's.
+    - **A repeated Next erased the step's own row.** Back then Next re-ran step 5's advance. Re-assigning a ticket to the
+      same person sends nothing, so a freshly recorded baseline left step 6's email below it, a miss. A repeated Next
+      now keeps the baseline its step's first Next recorded. Rejected: re-recording, which turns an honest Back into a
+      red miss.
+    - **Ids and order.** Static mail ids carry a per-mount nonce, because a reload must never hand out an id a kept
+      baseline names. The server's job list breaks a `created_at` tie by id, so the order a baseline is read in cannot
+      flip between reads. A job card closes on a missing row only when the read returned fewer rows than the list's
+      cap.
+
 ## SSSB's screens offer only what an app declares it uses (2026-12-11, `fix/unused-capabilities`)
 
 safeinsights/sssb#515: an adopter's app with no SMS and no outbound webhooks still showed SMS rows in its notification

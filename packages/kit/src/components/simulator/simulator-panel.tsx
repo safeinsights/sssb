@@ -79,6 +79,30 @@ function readCoachDismissed(): boolean {
     return window.localStorage.getItem(COACH_KEY) === 'true'
 }
 
+/**
+ * What a running tour narrows the panel to (safeinsights/sssb#521), from its definition: its cast's people, its tabs,
+ * the kinds of work it is about, and whether the pill shows. Everything else is hidden, with a count saying so, and
+ * shows again when the tour ends. Each field narrows only its own list; an absent one leaves it whole.
+ */
+export interface SimulatorFocus {
+    /** Person keys (`person:<id>`), in the order the People tab lists them (the person the app shows now stays too). */
+    people?: string[]
+    /** Tab ids the strip keeps (Tours always stays). */
+    tabs?: string[]
+    /** Job kinds the Jobs tab lists. */
+    jobKinds?: string[]
+    /** `hidden`: no pill while the panel is collapsed (the tour bar's Simulator button opens it). */
+    pill?: 'hidden'
+}
+
+/** A focused list and how many it left out. */
+function narrow<T>(items: T[], keep: readonly string[] | undefined, keyOf: (item: T) => string, ordered = false) {
+    if (!keep) return { shown: items, hidden: 0 }
+    const kept = items.filter((item) => keep.includes(keyOf(item)))
+    const shown = ordered ? [...kept].sort((a, b) => keep.indexOf(keyOf(a)) - keep.indexOf(keyOf(b))) : kept
+    return { shown, hidden: items.length - kept.length }
+}
+
 /** A transient, simulator-owned notification (never the app's real estate — see decision log). */
 export interface SimulatorNotice {
     id: number
@@ -172,6 +196,8 @@ export function SimulatorPanel({
     snapshots,
     tours,
     notices = [],
+    focus,
+    expandRequest,
 }: {
     people: Person[]
     viewpoint: string | null
@@ -206,6 +232,10 @@ export function SimulatorPanel({
      *  tours — the tab then doesn't exist at all, which is the off-switch an adopter gets for free. */
     tours?: ToursAppProps | undefined
     notices?: SimulatorNotice[]
+    /** A running tour's focus (`useTours`' `focus`): only its cast, tabs and work show while it runs. */
+    focus?: SimulatorFocus | undefined
+    /** Each change opens or closes the panel, as the pill or Hide would (the tour bar's Simulator button). */
+    expandRequest?: number | undefined
 }) {
     const t = useTranslations('simulator')
     const format = useFormatter()
@@ -238,16 +268,10 @@ export function SimulatorPanel({
         window.addEventListener('load', onLoad, { once: true })
         return () => window.removeEventListener('load', onLoad)
     }, [])
-    const mountState = { activeTab, collapsed, pageLoaded }
-    // A kept-mounted tab hidden behind the collapsed pill still needs its panel in the DOM, at the
-    // SAME tree position it had while expanded — an iframe that moves is an iframe that reloads.
-    const keepPanel = !collapsed || extraTabs.some((tab) => tabMount(tab, mountState) === 'hidden')
-    // A core tab's content shows only in an expanded panel (the hidden kept-alive panel holds nothing else).
-    const showing = (tab: string) => !collapsed && activeTab === tab
 
     // Host `extraTabs` slot in between Hooks and Errors — where Actors sat when it was hard-coded — so
     // visual order and the `simulator-tab-<id>` testids are preserved as app tabs register.
-    const tabs: { id: string; label: string }[] = [
+    const allTabs: { id: string; label: string }[] = [
         { id: 'people', label: t('peopleTab') },
         ...(mail ? [{ id: 'mail', label: t('mailTab') }] : []),
         ...(messages ? [{ id: 'messages', label: t('messagesTab') }] : []),
@@ -260,6 +284,32 @@ export function SimulatorPanel({
         // Tours sits beside Snapshots (state and narrative, in that order) and only when the app has any.
         ...(tours ? [{ id: 'tours', label: t('toursTab') }] : []),
     ]
+    // A running tour's focus: its tabs (and Tours), its cast, its kinds of work. Each counts what it left out.
+    const focusTabs = focus?.tabs ? [...focus.tabs, 'tours'] : undefined
+    const { shown: tabs, hidden: hiddenTabs } = narrow(allTabs, focusTabs, (tab) => tab.id)
+    // The tab the panel shows: the one chosen, unless a running tour's focus hides it (a tab remembered from before the
+    // tour, say). Then the first tab the focus leaves on this host, so the content never belongs to a tab whose button
+    // is gone, nor to a tab this host does not have.
+    const shownTab = tabs.some((tab) => tab.id === activeTab)
+        ? activeTab
+        : (tabs.find((tab) => tab.id !== 'tours')?.id ?? tabs[0]?.id ?? 'people')
+    const mountState = { activeTab: shownTab, collapsed, pageLoaded }
+    // A kept-mounted tab hidden behind the collapsed pill still needs its panel in the DOM, at the
+    // SAME tree position it had while expanded — an iframe that moves is an iframe that reloads.
+    const keepPanel = !collapsed || extraTabs.some((tab) => tabMount(tab, mountState) === 'hidden')
+    // A core tab's content shows only in an expanded panel (the hidden kept-alive panel holds nothing else).
+    const showing = (tab: string) => !collapsed && shownTab === tab
+    // The person the app shows now stays listed, cast or not: the People tab never hides who you are.
+    const focusPeople =
+        focus?.people && viewpoint && !focus.people.includes(viewpoint) ? [...focus.people, viewpoint] : focus?.people
+    const { shown: shownPeople, hidden: hiddenPeople } = narrow(people, focusPeople, (row) => row.key, true)
+    const { shown: shownJobs, hidden: hiddenJobs } = narrow(jobs?.jobs ?? [], focus?.jobKinds, (job) => job.kind)
+    const focusOthers = (count: number) =>
+        count > 0 ? (
+            <Text size="xs" c="gray.6" mt="xs" data-testid="simulator-focus-others">
+                {t('focusOthers', { count })}
+            </Text>
+        ) : null
 
     const totalUnread = people.reduce((sum, person) => sum + person.unreadMail, 0)
     const badgeRef = useRef<HTMLDivElement | null>(null)
@@ -277,7 +327,7 @@ export function SimulatorPanel({
         const storedCollapsed = readStoredCollapsed()
         // The tabs this host wires (core and extra): a persisted app tab survives a reload, and one this host
         // does not show falls back to People.
-        const storedTab = readStoredTab(tabs.map((tab) => tab.id))
+        const storedTab = readStoredTab(allTabs.map((tab) => tab.id))
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setCollapsed(storedCollapsed)
         setWidth(readStoredWidth())
@@ -286,6 +336,7 @@ export function SimulatorPanel({
         setHydrated(true)
         onExpandedChange?.(!storedCollapsed)
         onTabChange?.(storedTab)
+        reportedTab.current = storedTab
         // Intentionally mount-only: syncs the caller's poll loop with the persisted state once.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
@@ -316,14 +367,37 @@ export function SimulatorPanel({
         ;(collapsed ? pillRef : collapseRef).current?.focus()
     }, [collapsed])
 
+    // The tour bar's Simulator button: a new request opens a collapsed panel and closes an open one. The value it
+    // mounts with is not a request.
+    const seenRequest = useRef(expandRequest)
+    useEffect(() => {
+        if (expandRequest === seenRequest.current) return
+        seenRequest.current = expandRequest
+        toggle(false)
+        // Only a new request toggles; `toggle` reads the state it is called with.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [expandRequest])
+
+    // The host polls the tab it was last told about: tell it whenever the one the panel shows changes, a tour's focus
+    // moving it away and back included. Null until the mount effect has told it the first time.
+    const reportedTab = useRef<string | null>(null)
+    useEffect(() => {
+        if (reportedTab.current === null || reportedTab.current === shownTab) return
+        reportedTab.current = shownTab
+        onTabChange?.(shownTab)
+        // Only when what shows changes.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [shownTab])
+
     function dismissCoach() {
         setCoachDismissed(true)
         window.localStorage.setItem(COACH_KEY, 'true')
     }
 
-    function toggle() {
+    /** Open or close. `moveFocus` false for the tour bar's button: focus stays on the bar, never in the guarded panel. */
+    function toggle(moveFocus = true) {
         const next = !collapsed
-        focusAfterToggle.current = true
+        focusAfterToggle.current = moveFocus
         setCollapsed(next)
         window.localStorage.setItem(COLLAPSED_KEY, String(next))
         if (!coachDismissed) dismissCoach()
@@ -391,102 +465,105 @@ export function SimulatorPanel({
         setActiveTab(tab)
         window.localStorage.setItem(TAB_KEY, tab)
         onTabChange?.(tab)
+        reportedTab.current = tab
     }
 
-    const pill = collapsed ? (
-        <>
-            {hydrated && !coachDismissed ? (
-                <Box
-                    component="aside"
-                    aria-label={t('pillLabel')}
-                    data-testid="simulator-coachmark"
+    // A tour told through its own overlays hides the pill; the tour bar's Simulator button is then the way in.
+    const pill =
+        collapsed && focus?.pill !== 'hidden' ? (
+            <>
+                {hydrated && !coachDismissed ? (
+                    <Box
+                        component="aside"
+                        aria-label={t('pillLabel')}
+                        data-testid="simulator-coachmark"
+                        style={{
+                            position: 'fixed',
+                            bottom: 132,
+                            right: 16,
+                            zIndex: 1000,
+                            maxWidth: 250,
+                            background: '#1a1b1e',
+                            color: '#f8f9fa',
+                            border: '1px solid #373a40',
+                            borderRadius: 10,
+                            padding: '10px 12px',
+                            boxShadow: '0 2px 10px rgba(0,0,0,0.35)',
+                            // Visual-only: the bubble floats over app content, so it must never
+                            // swallow the app's clicks — only the dismiss button is interactive
+                            // (and opening the pill dismisses it too).
+                            pointerEvents: 'none',
+                        }}
+                    >
+                        <Group justify="space-between" wrap="nowrap" align="start" gap="xs">
+                            <Text size="xs" c="gray.2">
+                                {t('coachmark')}
+                            </Text>
+                            <UnstyledButton
+                                aria-label={t('coachmarkDismissAriaLabel')}
+                                data-testid="simulator-coachmark-dismiss"
+                                onClick={dismissCoach}
+                                style={{
+                                    color: '#f8f9fa',
+                                    fontSize: 12,
+                                    fontWeight: 700,
+                                    lineHeight: 1,
+                                    pointerEvents: 'auto',
+                                }}
+                            >
+                                {t('coachmarkDismiss')}
+                            </UnstyledButton>
+                        </Group>
+                    </Box>
+                ) : null}
+                <UnstyledButton
+                    ref={pillRef}
+                    data-testid="simulator-pill"
+                    data-hydrated={hydrated ? 'true' : undefined}
+                    onClick={() => toggle()}
                     style={{
                         position: 'fixed',
-                        bottom: 132,
+                        bottom: 76,
                         right: 16,
                         zIndex: 1000,
-                        maxWidth: 250,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
                         background: '#1a1b1e',
                         color: '#f8f9fa',
+                        borderRadius: 999,
+                        padding: '10px 18px',
                         border: '1px solid #373a40',
-                        borderRadius: 10,
-                        padding: '10px 12px',
                         boxShadow: '0 2px 10px rgba(0,0,0,0.35)',
-                        // Visual-only: the bubble floats over app content, so it must never
-                        // swallow the app's clicks — only the dismiss button is interactive
-                        // (and opening the pill dismisses it too).
-                        pointerEvents: 'none',
                     }}
                 >
-                    <Group justify="space-between" wrap="nowrap" align="start" gap="xs">
-                        <Text size="xs" c="gray.2">
-                            {t('coachmark')}
-                        </Text>
-                        <UnstyledButton
-                            aria-label={t('coachmarkDismissAriaLabel')}
-                            data-testid="simulator-coachmark-dismiss"
-                            onClick={dismissCoach}
-                            style={{
-                                color: '#f8f9fa',
-                                fontSize: 12,
-                                fontWeight: 700,
-                                lineHeight: 1,
-                                pointerEvents: 'auto',
-                            }}
-                        >
-                            {t('coachmarkDismiss')}
-                        </UnstyledButton>
-                    </Group>
-                </Box>
-            ) : null}
-            <UnstyledButton
-                ref={pillRef}
-                data-testid="simulator-pill"
-                data-hydrated={hydrated ? 'true' : undefined}
-                onClick={toggle}
-                style={{
-                    position: 'fixed',
-                    bottom: 76,
-                    right: 16,
-                    zIndex: 1000,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    background: '#1a1b1e',
-                    color: '#f8f9fa',
-                    borderRadius: 999,
-                    padding: '10px 18px',
-                    border: '1px solid #373a40',
-                    boxShadow: '0 2px 10px rgba(0,0,0,0.35)',
-                }}
-            >
-                {/* Named by its content, never an aria-label (WCAG 2.5.3 Label in Name): the visible
+                    {/* Named by its content, never an aria-label (WCAG 2.5.3 Label in Name): the visible
                     "Simulator", then a visually hidden ", 3 unread emails, open the panel" (Chromium
                     computes "Simulator , 3 unread…": the hidden text is absolutely positioned, which it
                     pads with a space). The badge is
                     aria-hidden because the hidden text says its count with a unit; both use the same
                     locale number format, so the digits a voice user sees are the ones in the name. axe
                     4.14 reads label and badge as one word ("Simulator3"), which no aria-label contains. */}
-                <Text size="sm" fw={600} c="gray.0">
-                    {t('pillLabel')}
-                    <VisuallyHidden>
-                        {totalUnread > 0 ? t('pillUnreadSuffix', { count: totalUnread }) : t('pillSuffix')}
-                    </VisuallyHidden>
-                </Text>
-                {totalUnread > 0 ? (
-                    <Text
-                        ref={badgeRef}
-                        aria-hidden
-                        size="xs"
-                        fw={700}
-                        style={{ background: '#c92a2a', color: '#fff', borderRadius: 999, padding: '1px 8px' }}
-                    >
-                        {format.number(totalUnread)}
+                    <Text size="sm" fw={600} c="gray.0">
+                        {t('pillLabel')}
+                        <VisuallyHidden>
+                            {totalUnread > 0 ? t('pillUnreadSuffix', { count: totalUnread }) : t('pillSuffix')}
+                        </VisuallyHidden>
                     </Text>
-                ) : null}
-            </UnstyledButton>
-        </>
-    ) : null
+                    {totalUnread > 0 ? (
+                        <Text
+                            ref={badgeRef}
+                            aria-hidden
+                            size="xs"
+                            fw={700}
+                            style={{ background: '#c92a2a', color: '#fff', borderRadius: 999, padding: '1px 8px' }}
+                        >
+                            {format.number(totalUnread)}
+                        </Text>
+                    ) : null}
+                </UnstyledButton>
+            </>
+        ) : null
 
     // The person the panel is currently "watching" — powers the header chip so it's always clear
     // whose world this is, even before switching tabs.
@@ -568,7 +645,7 @@ export function SimulatorPanel({
                             ref={collapseRef}
                             data-testid="simulator-collapse"
                             aria-label={t('collapseAriaLabel')}
-                            onClick={toggle}
+                            onClick={() => toggle()}
                             style={{
                                 fontSize: 12,
                                 fontWeight: 600,
@@ -612,7 +689,7 @@ export function SimulatorPanel({
                             fontSize: 12,
                             fontWeight: 700,
                             color: '#f8f9fa',
-                            background: activeTab === tab.id ? 'rgba(255,255,255,0.12)' : 'transparent',
+                            background: shownTab === tab.id ? 'rgba(255,255,255,0.12)' : 'transparent',
                             borderRadius: 6,
                             padding: '6px 8px',
                         }}
@@ -620,6 +697,7 @@ export function SimulatorPanel({
                         {tab.label}
                     </UnstyledButton>
                 ))}
+                {focusOthers(hiddenTabs)}
             </Group>
             {/* The sticky aside is viewport-height, so this box really scrolls — it needs to be
                 keyboard-focusable (scrollable-region-focusable) for arrow-key scrolling. While
@@ -641,11 +719,12 @@ export function SimulatorPanel({
                             {signedIn ? t('peopleHint') : t('signedOutHint')}
                         </Text>
                         <PeopleApp
-                            people={people}
+                            people={shownPeople}
                             viewpoint={viewpoint}
                             onSelect={onSelect}
                             authenticatorCode={authenticatorCode}
                         />
+                        {focusOthers(hiddenPeople)}
                     </>
                 ) : null}
                 {showing('mail') && mail ? (
@@ -655,7 +734,12 @@ export function SimulatorPanel({
                     </Stack>
                 ) : null}
                 {showing('events') && events ? <EventsApp events={events} audit={audit ?? []} /> : null}
-                {showing('jobs') && jobs ? <JobsApp {...jobs} /> : null}
+                {showing('jobs') && jobs ? (
+                    <>
+                        <JobsApp {...jobs} jobs={shownJobs} />
+                        {focusOthers(hiddenJobs)}
+                    </>
+                ) : null}
                 {showing('messages') && messages ? <MessagesApp messages={messages} /> : null}
                 {showing('hooks') && hooks ? <HooksApp {...hooks} /> : null}
                 {/* App tabs render their host-built content here (between Hooks and Errors). An ordinary

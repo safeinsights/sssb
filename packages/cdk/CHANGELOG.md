@@ -1,5 +1,11 @@
 # @sssb/cdk
 
+## 0.22.1
+
+### Patch Changes
+
+- @sssb/tools@0.22.1
+
 ## 0.22.0
 
 ### Patch Changes
