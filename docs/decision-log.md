@@ -12720,3 +12720,152 @@ wording. Decisions made here:
 - **An empty changeset** (`.changeset/pd-tick-release-review.md`): what this PR changes for an adopter (the warning, the
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
+
+## SSSB's screens offer only what an app declares it uses (2026-12-11, `fix/unused-capabilities`)
+
+safeinsights/sssb#515: an adopter's app with no SMS and no outbound webhooks still showed SMS rows in its notification
+preferences and a webhook endpoints card on its team page. The starter showed the same drift: its server mounts neither
+the preferences grid nor the card, while the kit's static demo shell rendered both.
+
+- **Channels come from the notifications seam's optional `notificationChannels` export** (absent: every channel, as
+  before). The shared resolver (`resolveEnabledChannels`) honours it, so the server's fan-out and the demo twin send on
+  no other channel and the grid offers no other. Rejected: deriving the email channel from `params.ports.email`, since
+  the deployment parameters never reach a client bundle (the grid and the static demo are client code); and hiding
+  SMS by run mode, which would make the demo show a channel production never uses, or the reverse.
+- **Kinds are derived where a client-safe seam module says so.** The held-erasure notice is left out under
+  `notifyDuringHold: 'none'` (the personal-data seam, client-safe by the guide's rule). `job.completed`, which only an
+  app job kind sends, stays: the jobs seam imports the server's handlers and must never reach a client bundle
+  (`packages/kit/src/demo-static/job-retry.ts` re-implements core/jobs for the same reason). A screen that knows
+  passes `kinds`. Rejected: importing the jobs seam into `core/notifications`, which would pull every job handler into
+  the static demo and into Next's client chunks.
+- **Webhook endpoints: an explicit seam export, `webhookEndpoints`** (absent: offered). Nothing can be derived: the
+  framework's own event, `job.status_changed`, exists in every app, and whether the app has job kinds is in the
+  server-only jobs seam. Only the static demo's shell reads it; on the server the app's own team page mounts the card.
+  Rejected: a `DemoShell` prop, which an app would have to keep in step with its server by hand; and refusing endpoint
+  creation in `db/webhooks.ts` when it is false, since an app that offers none mounts no route that creates one.
+- **`NotificationPrefsSection` takes `kinds`, `channels`, `title` and `hint`**, the adopter's ask, so an app renders
+  one section per group of its kinds. A channel passed that the app does not deliver on is left out, since the resolver
+  never enables it and its switch could only sit off. An empty `notificationChannels` counts as absent, as an untyped
+  value does: no app means to turn off the bell itself.
+- **The Simulator's SMS tab shows only for an app that delivers on SMS**, on the server host and in the static demo;
+  an app without it would see an empty tab. The webhook card and this tab are the only lines this change makes in
+  `packages/kit/src/demo-static/shell.tsx`.
+- **The starter declares `notificationChannels = ['in_app', 'email']` and `webhookEndpoints = false`.** SSSB's real-mode
+  SMS channel is a no-op, so no generated app can deliver SMS, and the starter mounts no endpoint routes. The showcase
+  declares neither: it uses everything.
+
+## An app overrides the framework's copy from its own catalog (2026-12-11, `fix/catalog-override`)
+
+safeinsights/sssb#517: an adopter could not change the framework's wording (the sign-in subtitle, written for SSSB's
+developers, and the team switcher's "Switch team"). The server's merge already put the app's catalog last; what
+refused it was the conformance suite's `i18n-partition` check, which held the app's catalog to its own namespaces.
+ADR-0012's addendum of today records the rule; the choices made on the way:
+
+- **An override lives in the app's own catalog, under the framework's namespace.** Rejected: an overrides file or
+  seam export, a second door to the same catalog; a prop per screen, which leaves the emails and every other screen
+  fixed. This reverses the audit-trail decision above that "an app cannot relabel SSSB's verbs": an app can now, by
+  overriding `auditTrail.actions.<verb>`.
+- **One helper with named halves, `composeMessages({ framework, app })`.** Rejected: keeping `mergeMessages(a, b)` at
+  each site, whose order a call site can swap unseen. `mergeMessages` stays published, for an app's own use. The
+  server's two load sites read through one internal module, `packages/kit/src/i18n/load.ts`.
+- **What the check holds an override to.** A key the framework's catalog has (a typo, or a key an upgrade renamed,
+  fails, naming it); the same keys in every locale (else a person reads the app's words in one language and the
+  framework's in the other); no argument or tag the framework does not pass, since next-intl prints a placeholder it
+  gets no value for as it is written (`Hi {who}`, measured with `createTranslator`); each argument formatted as a value
+  the framework passes can be (a number as `number`, `plural` or `selectordinal`, an instant as `date` or `time`, any
+  value as `select`, and anything but an instant as a plain `{name}`); no dot inside a key, which next-intl never finds;
+  and no value that is not a message (a number, or `{}` in a message's place), which it cannot render. An override may drop the framework's
+  arguments and tags. Rejected: requiring the framework's whole signature, which would forbid an override from leaving
+  out a value the framework's wording shows.
+- **The neutral subtitle is "Sign in to continue."** ("Inicia sesión para continuar."). The showcase keeps the old
+  developer-facing text as its own override, which is also the repository's working example. Rejected: removing the
+  subtitle, which changes the sign-in screen's layout for every app.
+- **Each app's static demo builds its catalog in `src/demo-static/messages.ts`, with a test** that every message of the
+  app's catalog is what the demo serves. Rejected: leaving the composition inline in `main.tsx`, which renders on
+  import and so cannot be tested.
+
+## Team management on the auth port (2026-12-11, `feat/team-management`)
+
+safeinsights/sssb#123: an adopter could not change a member's role from its own team page, and an invitation could not
+grant admin. The maintainer approved the design; these are its decisions.
+
+- **Rank.** An admin grants any role with standing, admin included, and acts on anyone. Staff, the other manager role,
+  grants the assignable roles and acts only on members and invitations below admin. Nobody changes, removes or revokes
+  their own membership. The rules live in `Membership`'s ability rule, read from the target's `memberRole` and the
+  `grantRole`, so the server and the static demo share them (`grantableRoles`, `mayManageMemberWithRole` in
+  `core/roles.ts`). Rejected: staff acting on admins, which lets one staff member remove every admin.
+- **The last admin.** The configured port refuses a demotion or removal that would leave a team with no active admin
+  (`LastAdminError`, answered 409 `last-admin`). Under the rank rule only an operator or a race reaches it. The race,
+  two admins demoting each other at the same moment, stays open: Clerk offers no compare-and-set on membership metadata,
+  and the cutover row `auth-team` names it.
+- **One answer.** A handler that acts on one member or invitation refuses a non-manager (403) before reading anything.
+  It then reads the target from the session's active team's member list and authorizes against it. A missing target, another team's,
+  oneself, a rank the caller may not act on and a role they may not grant all get the same 404.
+- **Step-up.** Changing a role and removing a member ask for a recent second factor (ten minutes) where the deployment
+  requires one, as inviting already did. Withdrawing an invitation and renaming don't. Rejected: asking on all four,
+  since a withdrawal only takes access away.
+- **A team's name lives in two places**: the identity provider's organization (what the switcher shows) and the team's
+  row (what everything without a session reads). `renameTeam` writes the provider first and then the row, and repeating
+  it repairs a failure between the two. The non-member name lookup the issue asked about stays on the database
+  (`orgNameForSlugs`, `orgForId`): no new port method. Rejected: a port method answering from the provider, which a
+  digest or an email would then call once per team.
+- **The four port methods are required.** A stand-in `AuthPort` adds them, which the changeset says. Rejected: optional
+  methods with a 501 fallback, which would leave every handler a path that silently manages nothing.
+- **The self-refusal is in every adapter as well as the configured port**, from an explicit `actorUserId`. The port
+  authorizes nothing, but a call that acts on its own caller is refused wherever it arrives.
+- **Where it mounts.** The kit ships the handlers (`@sssb/kit/server-lib/team-handlers`), a client hook for the screen
+  (`@sssb/kit/components/team-actions`) and the page's data (`teamScreenProps`). The starter mounts the page and the
+  routes under `org`, the code's word, as the showcase already did; the copy still says "team". The showcase's invite
+  route moved from `api/org/invite` to `api/org/invites`, beside the invitation it can now revoke.
+- **Demo presets keep the assignable roles.** A preset's invitation is still checked against `ORG_ASSIGNABLE_ROLES` at
+  build time, since a preset has no inviter whose rank could allow admin.
+- **The static demo removes a person removed from their last team from every list.** The demo has no screen for a
+  signed-in person in no team, and every seed person has a membership.
+
+Decided during the review rounds:
+
+- **The target is read from the team's member list, not `getMember`.** `getMember` answers null for a banned account
+  and, under a single tenancy, for one claiming another tenant, yet the list shows both, so they could neither be
+  removed nor demoted. And only an admin for whom `getMember` answers counts toward the last-admin guard, since an admin
+  who can never act leaves no one to manage the team.
+- **A change carries the role it was decided on** (`expectedRole`), and the configured port refuses it (409 `conflict`)
+  when the member holds another by then. Otherwise a staff member's removal could land on someone an admin had just
+  promoted to admin. Only the configured port checks it; every composed port is one.
+- **`none` is refused** as an invitation's role, and as a new role, in the handlers and in the configured port.
+- **An accepted invitation joins the account that holds the address**, in the simulated world and the static demo as
+  in Clerk. With removal, re-inviting someone becomes ordinary, and a second account of one address would split their
+  mail and confuse a personal-data request by address. An invitee also no longer gets the person-level `restricted`
+  flag: the role says it, as a Clerk invitation writes only the role.
+- **Kept as they are, each a choice:**
+    - The operator org has no ranks: a member of it holds manage-all, which passes every rule, team management included,
+      as it passes everything else.
+    - A `Membership` create that names no `grantRole` keeps its old meaning, so an app's existing invite route that checks
+      the role itself keeps working. SSSB's handler always names it.
+    - A user-level `restricted` flag does not stop an admin or staff member from managing the team, as it never stopped
+      them inviting.
+    - The pending invitations a demoted admin sent are not withdrawn: `Membership` does not record who invited.
+    - The static demo asks for a recent second factor before its twin's rank checks, where the server checks first. No
+      screen reaches the difference.
+
+## The int-kit-fit release review's fixes (2026-12-11, `fix/kit-fit-release-review`)
+
+The whole-branch review of `int-kit-fit` found that the generated app could send invitations it could not accept, and
+a few smaller things. Decisions made here:
+
+- **SSSB ships the accept-invitation page, as a server component an app renders** (`AcceptInvitationPage`,
+  `@sssb/kit/server-lib/accept-invite-page`).
+    - Like `DisplayTimeZone` (`@sssb/kit/server-lib/display-time-zone`), it is a kit server component an app renders that reads data before any `authorize` (the invitation, its
+      team's name).
+    - The page judged by the authorization scan reads nothing itself, so no app exemption records the reason. That reason
+      is the framework's own `auth/accept-invite/route.ts` entry: holding the invitation is what authorizes accepting it,
+      before any membership exists.
+    - Rejected: an app-side page with a `reads-only` exemption, which every app would have to copy and keep in step.
+- **The simulated accept route stays the app's own**, a few lines over `@sssb/kit/server-lib/accept-invite`.
+    - The framework's exemption for that path is a `calls acceptInvite` gate, and a re-exported kit handler is judged in
+      the kit's source with no exemption, where it could not pass.
+    - Rejected: widening the exemption to kit handlers.
+- **`real-auth-provider` counts the kit page as reaching the invite form** (`FORMS` in
+  `packages/kit/src/testing/conformance/auth-provider.ts`). The page loads the form in real mode, out of the check's
+  sight.
+- **`docs/adopting-reference.md`'s published-subpath count is gated**, as CLAUDE.md's is. It had drifted (186 stated,
+  190 real) while CLAUDE.md's was held.

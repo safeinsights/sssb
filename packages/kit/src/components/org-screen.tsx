@@ -4,7 +4,8 @@ import { Badge, Button, Card, Container, Group, Select, Stack, Table, Text, Text
 import { useForm } from '@mantine/form'
 import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { isRole, mayManageMemberWithRole } from '../core/roles'
 
 export interface OrgMember {
     id: string
@@ -35,6 +36,46 @@ function RoleBadge({ role }: { role: string }) {
     )
 }
 
+/** Inline "are you sure" for one row's destructive action. */
+function Confirm({
+    text,
+    busy,
+    onConfirm,
+    onCancel,
+}: {
+    text: string
+    busy: boolean
+    onConfirm: () => void
+    onCancel: () => void
+}) {
+    const t = useTranslations('org')
+    const confirmRef = useRef<HTMLButtonElement>(null)
+    useEffect(() => {
+        confirmRef.current?.focus()
+    }, [])
+    return (
+        <Group gap="xs" wrap="wrap">
+            <Text size="sm" role="status">
+                {text}
+            </Text>
+            {/* Focus moves here, so the button that opened it is not lost from under a keyboard and the prompt is read. */}
+            <Button
+                size="xs"
+                color="red"
+                loading={busy}
+                onClick={onConfirm}
+                ref={confirmRef}
+                data-testid="confirm-action"
+            >
+                {t('confirm')}
+            </Button>
+            <Button size="xs" variant="default" disabled={busy} onClick={onCancel} data-testid="cancel-action">
+                {t('cancel')}
+            </Button>
+        </Group>
+    )
+}
+
 /**
  * Lean take on Clerk's OrganizationProfile (ADR-0003): an active-members section and a separate
  * pending-invitations section, plus the invite flow (exercises auth + email + db ports together).
@@ -47,6 +88,13 @@ export function OrgScreen({
     onInvite,
     error,
     children,
+    viewer,
+    onChangeRole,
+    onRemove,
+    onRevoke,
+    onRename,
+    memberError,
+    renameError,
 }: {
     orgName: string
     members: OrgMember[]
@@ -57,6 +105,20 @@ export function OrgScreen({
     error?: string | null
     /** Admin-only extra cards rendered inside the same main landmark (e.g. webhook endpoints). */
     children?: ReactNode
+    /** Who is looking: their user id and role in this team. Row controls need it. */
+    viewer?: { id: string; role: string }
+    /** Change an active member's role. The screen offers `roles`, plus the member's current role so it still shows. */
+    onChangeRole?: (memberId: string, role: string) => Promise<void>
+    /** Remove an active member, after an inline confirmation. */
+    onRemove?: (memberId: string) => Promise<void>
+    /** Revoke a pending invitation, after an inline confirmation. */
+    onRevoke?: (inviteId: string) => Promise<void>
+    /** Rename the team. Shows a "Team name" card, prefilled with `orgName`, when given. */
+    onRename?: (name: string) => Promise<void>
+    /** Already-localized failure from the caller for the row actions (a 409 last-admin, say). */
+    memberError?: string | null
+    /** Already-localized failure from the caller for the rename. */
+    renameError?: string | null
 }) {
     const t = useTranslations('org')
     const [busy, setBusy] = useState(false)
@@ -66,8 +128,45 @@ export function OrgScreen({
         validate: { email: (value) => (/.+@.+\..+/.test(value) ? null : t('emailInvalid')) },
     })
 
+    // The row actions in flight (`<kind>:<id>`), each its own, and the row asking for confirmation.
+    const [working, setWorking] = useState<ReadonlySet<string>>(() => new Set())
+    const [confirming, setConfirming] = useState<string | null>(null)
+    const [newName, setNewName] = useState(orgName)
+    const [renaming, setRenaming] = useState(false)
+    const [renamed, setRenamed] = useState(false)
+
+    const run = (key: string, action: () => Promise<void>) => {
+        setWorking((prev) => new Set(prev).add(key))
+        action()
+            .catch(() => {
+                // the caller surfaced the failure through `memberError`
+            })
+            .finally(() => {
+                // Only this action's own marks: another row's action may still be running, or asking.
+                setWorking((prev) => {
+                    const next = new Set(prev)
+                    next.delete(key)
+                    return next
+                })
+                setConfirming((current) => (current === key ? null : current))
+            })
+    }
+
+    /** Whether the viewer may act on this row at all (never their own, never above their rank). */
+    const mayAct = (member: OrgMember) =>
+        viewer !== undefined &&
+        member.id !== viewer.id &&
+        isRole(viewer.role) &&
+        isRole(member.role) &&
+        mayManageMemberWithRole(viewer.role, member.role)
+    const activeControls = (member: OrgMember) =>
+        mayAct(member) && (onChangeRole !== undefined || onRemove !== undefined)
+    const pendingControls = (member: OrgMember) => mayAct(member) && onRevoke !== undefined
+
     const active = members.filter((m) => m.status === 'active')
     const pending = members.filter((m) => m.status === 'invited')
+    const activeHasActions = active.some(activeControls)
+    const pendingHasActions = pending.some(pendingControls)
 
     return (
         <Container component="main" size="md" py="xl">
@@ -89,20 +188,83 @@ export function OrgScreen({
                                 <Table.Th>{t('colName')}</Table.Th>
                                 <Table.Th>{t('colEmail')}</Table.Th>
                                 <Table.Th>{t('colRole')}</Table.Th>
+                                {activeHasActions && <Table.Th>{t('colActions')}</Table.Th>}
                             </Table.Tr>
                         </Table.Thead>
                         <Table.Tbody>
-                            {active.map((member) => (
-                                <Table.Tr key={member.id} data-testid={`member-${member.email}`}>
-                                    <Table.Td>{member.name ?? '—'}</Table.Td>
-                                    <Table.Td>{member.email}</Table.Td>
-                                    <Table.Td>
-                                        <RoleBadge role={member.role} />
-                                    </Table.Td>
-                                </Table.Tr>
-                            ))}
+                            {active.map((member) => {
+                                const who = member.name ?? member.email
+                                const key = `member:${member.id}`
+                                const controls = activeControls(member)
+                                const roleOptions = roles.includes(member.role) ? roles : [...roles, member.role]
+                                return (
+                                    <Table.Tr key={member.id} data-testid={`member-${member.email}`}>
+                                        <Table.Td>
+                                            {member.name ?? '—'}
+                                            {viewer?.id === member.id && (
+                                                <Text span size="sm" c="gray.7" ml={6}>
+                                                    {t('you')}
+                                                </Text>
+                                            )}
+                                        </Table.Td>
+                                        <Table.Td>{member.email}</Table.Td>
+                                        <Table.Td>
+                                            {controls && onChangeRole ? (
+                                                <Select
+                                                    aria-label={t('roleFor', { name: who })}
+                                                    data={roleOptions}
+                                                    value={member.role}
+                                                    w={140}
+                                                    size="xs"
+                                                    allowDeselect={false}
+                                                    disabled={working.has(`role:${member.id}`)}
+                                                    data-testid={`member-role-${member.email}`}
+                                                    onChange={(value) => {
+                                                        if (value && value !== member.role) {
+                                                            run(`role:${member.id}`, () =>
+                                                                onChangeRole(member.id, value),
+                                                            )
+                                                        }
+                                                    }}
+                                                />
+                                            ) : (
+                                                <RoleBadge role={member.role} />
+                                            )}
+                                        </Table.Td>
+                                        {activeHasActions && (
+                                            <Table.Td>
+                                                {controls && onRemove ? (
+                                                    confirming === key ? (
+                                                        <Confirm
+                                                            text={t('removeConfirm', { name: who })}
+                                                            busy={working.has(key)}
+                                                            onConfirm={() => run(key, () => onRemove(member.id))}
+                                                            onCancel={() => setConfirming(null)}
+                                                        />
+                                                    ) : (
+                                                        <Button
+                                                            size="xs"
+                                                            variant="default"
+                                                            aria-label={t('removeLabel', { name: who })}
+                                                            onClick={() => setConfirming(key)}
+                                                            data-testid={`member-remove-${member.email}`}
+                                                        >
+                                                            {t('remove')}
+                                                        </Button>
+                                                    )
+                                                ) : null}
+                                            </Table.Td>
+                                        )}
+                                    </Table.Tr>
+                                )
+                            })}
                         </Table.Tbody>
                     </Table>
+                    {memberError ? (
+                        <Text mt="sm" c="red.8" size="sm" role="alert" data-testid="member-error">
+                            {memberError}
+                        </Text>
+                    ) : null}
                 </Card>
 
                 {pending.length > 0 && (
@@ -116,22 +278,50 @@ export function OrgScreen({
                                     <Table.Th>{t('colEmail')}</Table.Th>
                                     <Table.Th>{t('colRole')}</Table.Th>
                                     <Table.Th>{t('colStatus')}</Table.Th>
+                                    {pendingHasActions && <Table.Th>{t('colActions')}</Table.Th>}
                                 </Table.Tr>
                             </Table.Thead>
                             <Table.Tbody>
-                                {pending.map((member) => (
-                                    <Table.Tr key={member.id} data-testid={`invite-${member.email}`}>
-                                        <Table.Td>{member.email}</Table.Td>
-                                        <Table.Td>
-                                            <RoleBadge role={member.role} />
-                                        </Table.Td>
-                                        <Table.Td>
-                                            <Badge variant="default" radius="sm">
-                                                {t('statusInvited')}
-                                            </Badge>
-                                        </Table.Td>
-                                    </Table.Tr>
-                                ))}
+                                {pending.map((member) => {
+                                    const key = `invite:${member.id}`
+                                    return (
+                                        <Table.Tr key={member.id} data-testid={`invite-${member.email}`}>
+                                            <Table.Td>{member.email}</Table.Td>
+                                            <Table.Td>
+                                                <RoleBadge role={member.role} />
+                                            </Table.Td>
+                                            <Table.Td>
+                                                <Badge variant="default" radius="sm">
+                                                    {t('statusInvited')}
+                                                </Badge>
+                                            </Table.Td>
+                                            {pendingHasActions && (
+                                                <Table.Td>
+                                                    {pendingControls(member) && onRevoke ? (
+                                                        confirming === key ? (
+                                                            <Confirm
+                                                                text={t('revokeConfirm', { email: member.email })}
+                                                                busy={working.has(key)}
+                                                                onConfirm={() => run(key, () => onRevoke(member.id))}
+                                                                onCancel={() => setConfirming(null)}
+                                                            />
+                                                        ) : (
+                                                            <Button
+                                                                size="xs"
+                                                                variant="default"
+                                                                aria-label={t('revokeLabel', { email: member.email })}
+                                                                onClick={() => setConfirming(key)}
+                                                                data-testid={`invite-revoke-${member.email}`}
+                                                            >
+                                                                {t('revoke')}
+                                                            </Button>
+                                                        )
+                                                    ) : null}
+                                                </Table.Td>
+                                            )}
+                                        </Table.Tr>
+                                    )
+                                })}
                             </Table.Tbody>
                         </Table>
                     </Card>
@@ -184,6 +374,52 @@ export function OrgScreen({
                             {error ? (
                                 <Text mt="sm" c="red.8" size="sm" data-testid="invite-error">
                                     {error}
+                                </Text>
+                            ) : null}
+                        </form>
+                    </Card>
+                )}
+
+                {onRename && (
+                    <Card withBorder padding="lg" radius="md">
+                        <Title order={2} size="h3" mb="sm">
+                            {t('renameHeading')}
+                        </Title>
+                        <form
+                            onSubmit={(event) => {
+                                event.preventDefault()
+                                const value = newName.trim()
+                                if (!value) return
+                                setRenaming(true)
+                                setRenamed(false)
+                                onRename(value)
+                                    .then(() => setRenamed(true))
+                                    .catch(() => {
+                                        // the caller surfaced the failure through `renameError`
+                                    })
+                                    .finally(() => setRenaming(false))
+                            }}
+                        >
+                            <Group align="end" gap="sm">
+                                <TextInput
+                                    label={t('renameLabel')}
+                                    flex={1}
+                                    value={newName}
+                                    onChange={(event) => setNewName(event.currentTarget.value)}
+                                    data-testid="rename-input"
+                                />
+                                <Button type="submit" loading={renaming} data-testid="rename-submit">
+                                    {t('renameButton')}
+                                </Button>
+                            </Group>
+                            {renamed && !renameError ? (
+                                <Text mt="sm" c="green.8" size="sm" data-testid="rename-saved">
+                                    {t('renameSaved')}
+                                </Text>
+                            ) : null}
+                            {renameError ? (
+                                <Text mt="sm" c="red.8" size="sm" role="alert" data-testid="rename-error">
+                                    {renameError}
                                 </Text>
                             ) : null}
                         </form>

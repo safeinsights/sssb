@@ -12,7 +12,7 @@ export interface InviteEmailProps {
     /** All copy arrives pre-localized from the caller's next-intl lookup (`email` namespace) —
      *  templates render outside a request context, so they never call next-intl themselves. */
     labels: InviteEmailLabels
-    /** Built by the caller (src/app/api/org/invite/route.ts) from the invite id and request origin. */
+    /** Built by the auth adapter (`createInvite`) for the caller, `sendOrgInvite` (@sssb/kit/server-lib/invite). */
     acceptUrl: string
 }
 

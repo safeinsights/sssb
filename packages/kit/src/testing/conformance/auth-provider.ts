@@ -32,6 +32,8 @@ import type { CheckImpl } from './types'
 const FORMS: ReadonlySet<string> = new Set([
     '@sssb/kit/adapters/real/sign-in-form',
     '@sssb/kit/adapters/real/accept-invite-form',
+    // SSSB's accept page, which loads the invite form in real mode: the page an app renders it from reaches the form.
+    '@sssb/kit/server-lib/accept-invite-page',
     '@sssb/kit/adapters/real/account-refused-form',
     '@sssb/kit/adapters/real/user-menu',
     '@sssb/kit/adapters/real/security-form',
