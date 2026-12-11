@@ -12755,13 +12755,3 @@ building the shell's half:
   as a page at sign-in (round 1 of the review).
 - **The frame is given no route.** A frame that marks the active page reads it from its nav, which each host wires; a
   route in `AppFrameProps` would be a hash in one host and a path in the other. The recipe says so.
-
-## The showcase's static-demo budget, raised for its sidebar frame (2026-12-11, `feat/showcase-sidebar-frame`)
-
-The showcase's page frame became a sidebar layout (safeinsights/sssb#514): Mantine's `AppShell` in `static` mode, with a
-`Burger` that folds the sidebar away below the `md` breakpoint. It is the layout the new recipe (`docs/recipes/app-layout.md`)
-teaches, and both hosts render it. It adds about 31 KB to the single-file build: 1036899 bytes before, 1068453 after,
-3453 over 1065000. The cost is `AppShell`'s and `Burger`'s code and styles, which the demo's Mantine CSS pruning keeps
-because they are now rendered. The showcase's budget goes from 1065000 to 1100000, its 3% rule (31547 bytes of room). The
-starter's budget still holds (its frame is `AppHeader`, as before). Rejected: a hand-written flex sidebar instead of
-`AppShell`, which would make the showcase's example of the recipe something other than what the recipe teaches.
