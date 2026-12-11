@@ -2516,3 +2516,14 @@ the decision log left open are settled:
 
 The real adapters that ran (`RealSecurityScreen`, `useRealSecondFactorClient`, the sign-in form, `RealPendingSecurityScreen`)
 now say so in their `AUTHORED — CUTOVER` headers. Their rows stay open.
+
+## The showcase demo budget after 0.22.0 met the tour stage (2026-12-11, `merge/main-0.22.0-into-int-tours`)
+
+- **What grew.** Merging main at v0.22.0 into `int-tours` built the showcase demo at 1,069,467 bytes, 4,467 over its
+  1,065,000 budget. Neither side was over alone: v0.22.0 added the team screen's role, removal, invitation and rename
+  controls, the kit's accept-invitation flow and the catalog composition; `int-tours` added the click guard, the cast
+  switcher, the Simulator focus and the stage cards. These are features the showcase exists to show, not regressions,
+  so the budget moves to 1,092,000 (about 2% headroom over this build, the level `check-demo-size` warns under).
+- **Next time, measure before raising.** This raise was not bisected. If the next branch to merge (int-layout's frame
+  and sidebar) pushes it past this budget again, bisect the merges as the 2026-11-16 entry describes before raising it
+  further.
