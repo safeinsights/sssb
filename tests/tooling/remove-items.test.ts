@@ -163,6 +163,7 @@ describe('sssb remove-items', () => {
             expect(existsSync(path.join(app, gone)), gone).toBe(false)
         // The e2e directory keeps a spec (an app with none fails `sssb check-e2e`): the Simulator's, which names no item.
         expect(readdirSync(path.join(app, 'tests/e2e'))).toEqual([
+            'page-frame.spec.ts',
             'profile.spec.ts',
             'second-factor-required.spec.ts',
             'security.spec.ts',
@@ -200,11 +201,13 @@ describe('sssb remove-items', () => {
         )
         expect(read(app, 'src/app-config/db/schema.ts')).toContain('export type AppTables = Record<never, never>')
         expect(read(app, 'src/app-config/personal-data.ts')).toContain('tables: [],')
-        expect(read(app, 'src/app-config/messages.ts')).toContain("APP_NAMESPACES = ['welcome', 'dashboard'] as const")
+        expect(read(app, 'src/app-config/messages.ts')).toContain(
+            "APP_NAMESPACES = ['welcome', 'nav', 'dashboard'] as const",
+        )
         // The catalogs stay key-identical, and hold exactly the namespaces the app registers.
         const en = JSON.parse(read(app, 'messages/en.json'))
         const es = JSON.parse(read(app, 'messages/es.json'))
-        expect(Object.keys(en)).toEqual(['welcome', 'dashboard'])
+        expect(Object.keys(en)).toEqual(['welcome', 'nav', 'dashboard'])
         expect(Object.keys(es)).toEqual(Object.keys(en))
         expect(out).toContain('delete the')
     })

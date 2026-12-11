@@ -5,6 +5,11 @@
         "subtitle": "A minimal app to grow from: one entity, one card, and everything else switched off.",
         "dashboardLink": "Go to the dashboard"
     },
+    "nav": {
+        "label": "Pages",
+        "dashboard": "Dashboard",
+        "team": "Team"
+    },
     "dashboard": {
         "title": "Dashboard",
         "signedInAs": "Signed in as {name} ({role})."

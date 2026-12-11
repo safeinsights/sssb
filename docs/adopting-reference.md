@@ -476,7 +476,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 192 subpaths your app may
+lists the 193 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
 other 160 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
@@ -624,9 +624,10 @@ re-set in `apps/<app>/package.json`, with the reason recorded in `apps/<app>/DEM
 source of `sssb check-demo-size` (`packages/tools/src/commands/check-demo-size.js`, SSSB's, never yours to edit) says what it guards and what to do when
 it goes red. The demo's build also drops every Mantine style rule no shipped component can
 match (`packages/tools/src/prune-mantine-css.js`, inside the `@sssb/tools/vite` preset), so a Mantine component you add needs no CSS import. The same file is
-the ONLY door for your shell, too: the `nav`, `welcome` and `dashboard` it passes `DemoShell` are what
-the demo shows, so a navigation you build for the real app is absent from the twin until you pass it
-there. Mount `DemoShell` once, and never key it (or a provider above it) by the signed-in person: switching person
+the ONLY door for your shell, too: the `nav`, `welcome` and `dashboard` it passes `DemoShell`, and its optional `frame`
+(the page frame your server's protected layout renders, `@sssb/kit/components/app-frame`) and `appRoute` (your own
+pages, by hash route, read with `matchHashRoute` from `@sssb/kit/demo-static/hash-route`), are what the demo shows, so a
+navigation or a page you build for the real app is absent from the twin until you pass it there. Mount `DemoShell` once, and never key it (or a provider above it) by the signed-in person: switching person
 would remount it, and with it every screen's state and the Simulator's tour engine. A tour running through such a
 remount resumes its step on the new mount, as after a reload, since only one engine drives the cursor on a page
 (safeinsights/sssb#516); the state the step's script had built on screen is gone.
@@ -1330,7 +1331,7 @@ The generated app carries a security page, `apps/<app>/src/app/[locale]/(account
 `apps/starter/src/app/[locale]/(account)/security/page.tsx`, with a client glue beside it): a person sets up an
 authenticator app (a QR code, its secret as text, a code that proves the app has it), is shown ten backup codes once,
 and can replace the codes or remove the app, proving it is them again first. The header's user menu links to it
-(`onSecurity` in `header-glue.tsx`, and `securityHref` on `RealUserMenu` in the protected layout). The page reads only
+(`onSecurity` in `frame-glue.tsx`, and `securityHref` on `RealUserMenu` in the protected layout). The page reads only
 the session: everything it changes is the signed-in person's own, and its client names no account. It lives in the
 `(account)` group, outside `(protected)`, whose minimal layout turns nobody away, so it carries no header and links back
 to the app itself (`homeHref`).

@@ -58,6 +58,7 @@
         "./components/agreements/acceptances-section": "./src/components/agreements/acceptances-section.tsx",
         "./components/agreements/agreement-advisory-banner": "./src/components/agreements/agreement-advisory-banner.tsx",
         "./components/agreements/agreement-gate": "./src/components/agreements/agreement-gate.tsx",
+        "./components/app-frame": "./src/components/app-frame.ts",
         "./components/app-header": "./src/components/app-header.tsx",
         "./components/audit-list-screen": "./src/components/audit-list-screen.tsx",
         "./components/auth/accept-invite-screen": "./src/components/auth/accept-invite-screen.tsx",

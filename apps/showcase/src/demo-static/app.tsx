@@ -24,7 +24,6 @@ import type { SimulatorExtraTab } from '@sssb/kit/components/simulator/simulator
 import { type AssistantFixture, replayAssistant } from '@sssb/kit/demo-static/assistant-replay'
 import { LlmUnavailableError } from '@sssb/kit/ports/errors'
 import type { DemoInboundHandler } from '@sssb/kit/demo-static/contracts'
-import { go } from '@sssb/kit/demo-static/hash-route'
 import { DemoShell } from '@sssb/kit/demo-static/shell'
 import { useDemoWorld } from '@sssb/kit/demo-static/world'
 import { defineAbilitiesFor } from '@sssb/kit/core/abilities'
@@ -32,6 +31,7 @@ import { hasStanding, isRestricted } from '@sssb/kit/core/roles'
 import { keysetPageInMemory, parseKeysetCursor } from '@sssb/kit/core/keyset'
 import type { Locale } from '@sssb/kit/core/locale'
 import { AttachmentsCard, type AttachmentItem } from '../components/attachments-card'
+import { AppFrame } from '../components/app-frame'
 import { AppNav } from '../components/app-nav'
 import { DashboardScreen } from '../components/dashboard-screen'
 import { EscalationsCard, type EscalationItem } from '../components/escalations-card'
@@ -666,7 +666,8 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
             onLocaleChange={onLocaleChange}
             appName={tWelcome('appName')}
             welcome={<WelcomeScreen dashboardHref="#/dashboard" />}
-            nav={<AppNav onNavigate={(target) => go(target === 'dashboard' ? 'dashboard' : 'org')} />}
+            frame={AppFrame}
+            nav={<AppNav showPersonalData={world.personalData.isOperator} hrefFor={(target) => `#/${target}`} />}
             dashboard={renderDashboard}
             extraTabs={extraTabs}
         />

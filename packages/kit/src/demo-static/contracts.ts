@@ -243,9 +243,18 @@ export interface DemoWorld {
      * Signs the person in, or, for one with an authenticator app, answers the second step the sign-in asks for
      * (`PeoplePicker`'s `onPick` takes that answer) and signs no one in until `verifySignIn` takes a code.
      */
-    signIn: (personId: string) => void | PickerChallenge
-    /** The code for a second step `signIn` asked for: signs the person in when taken (`PeoplePicker`'s `onVerify`). */
-    verifySignIn: (personId: string, kind: SecondFactorKind, code: string) => Promise<PickerVerifyResult>
+    signIn: (personId: string, returnTo?: string) => void | PickerChallenge
+    /**
+     * The code for a second step `signIn` asked for: signs the person in when taken (`PeoplePicker`'s `onVerify`).
+     * Either one signed in lands on `returnTo` (a route, as `go` takes it), the twin of the server's
+     * `signin?returnTo=`, and on the dashboard without one.
+     */
+    verifySignIn: (
+        personId: string,
+        kind: SecondFactorKind,
+        code: string,
+        returnTo?: string,
+    ) => Promise<PickerVerifyResult>
     /** The signed-in person's session lacks the second factor `DemoWorldOptions.secondFactor` requires of it. */
     pendingSecondFactor: boolean
     /** The signed-in person's own second factor, as the security screen and the profile's status line read it. */

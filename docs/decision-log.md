@@ -12721,6 +12721,41 @@ wording. Decisions made here:
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
 
+## An app's page frame in both hosts, and its pages in the static demo (2026-12-11, `feat/demo-shell-frame`)
+
+safeinsights/sssb#514's design, approved by the maintainer before the work began: the app owns one page frame,
+rendered by its server's protected layout and by the static demo's `DemoShell` (`frame`). Decisions made while
+building the shell's half:
+
+- **The frame's contract is a type-only subpath, `@sssb/kit/components/app-frame`** (`AppFrameProps`), with the org
+  switcher and the user menu as separate parts. Rejected: the type beside `AppHeader`, which ties the contract to the
+  component a frame may replace; and one `controls` node, which a sidebar frame cannot split to put the switcher in the
+  sidebar.
+- **An app frame leaves out `security`, in both hosts.** A session pending a second factor reaches the screen
+  unframed, and once it passes one there, a frame appearing around the screen remounts it, which drops the screen's
+  "continue to where you were going" link (the server's glue refreshes the page after a verify, so the server would do
+  the same). Rejected: framing security once the person is fully signed in, which an adopter asked for; it is filed with
+  this finding as safeinsights/sssb#543.
+- **Without a `frame`, the shell keeps the tree it had: `AppHeader` beside the page, not a frame around it.** The
+  pending person's security screen is the case: wrapping the page in a default frame remounted it, and the shell's
+  second-factor test went red. An app's own frame wraps only the protected pages, none of which a person reaches
+  pending.
+- **Signing in at a page lands on it** (`signIn`/`verifySignIn` take a `returnTo`, which the shell passes when it can
+  render the route: one of SSSB's, or one `appRoute` answers). It is the twin of the server's `signin?returnTo=`, and
+  the only way a page's address survives a reload of a demo whose world lives in memory. Rejected: keeping the session
+  in `sessionStorage`, which would sign a person into a world whose other state a reload reset. A route the shell
+  cannot render still lands on the dashboard, so an app without `appRoute` sees no change there. A pending session now
+  also remembers the route it was going to from the start, not only one asked for while pending.
+- **`matchHashRoute` is the shell's own reader too** (`accept-invite/:id`, `personal-data/held/:id`, the team's
+  activity with its query), so it is not a second router for apps alone.
+- **`appRoute` answers an element or `null`, for a signed-in person only, and its pages are framed.** `null` (a route
+  that is no page) shows the welcome screen outside the frame, as the server's not-found page is outside the protected
+  layout. A public page of the app, which the server serves outside `(protected)`, has no twin yet; a later optional
+  prop can add one without changing this one. Rejected: `ReactNode`, whose `false` rendered a blank page and counted
+  as a page at sign-in (round 1 of the review).
+- **The frame is given no route.** A frame that marks the active page reads it from its nav, which each host wires; a
+  route in `AppFrameProps` would be a hash in one host and a path in the other. The recipe says so.
+
 ## The release commit's checks run before the tag is cut (2026-12-11, `ci/release-unit-at-bumped-version`)
 
 safeinsights/sssb#253: v0.9.0's release commit failed `sssb / lint-typecheck-unit` after its tag was pushed, so it
@@ -13484,6 +13519,25 @@ a few smaller things. Decisions made here:
   sight.
 - **`docs/adopting-reference.md`'s published-subpath count is gated**, as CLAUDE.md's is. It had drifted (186 stated,
   190 real) while CLAUDE.md's was held.
+
+## The showcase's sidebar frame is not Mantine's `AppShell` (2026-12-11, `feat/showcase-sidebar-frame`)
+
+safeinsights/sssb#514's plan had the showcase's sidebar frame, and the recipe, use Mantine's `AppShell` in `static`
+mode. Built that way, review round 1 found it nests landmarks: `AppShell.Header`, `AppShell.Navbar` and `AppShell.Main`
+render `header`, `nav` and `main`, inside which sit `AppHeader`'s `header` and every screen's `main`. Axe failed the
+page five ways, so the server's accessibility spec would have failed. The sections have no typed way to render as a
+plain element. Below the breakpoint, `static` mode also positions the navbar `fixed` at full width, over the page and
+the Simulator panel. Decisions:
+
+- **The frame is `AppHeader`, a `Box component="nav"` column shown from `md` up, and a `Drawer` below it**, built from
+  the drawer's parts (its own header is a `header` element, a second banner). One landmark of each kind, which the
+  showcase's static-demo spec now checks with axe, with the drawer shut and open. Rejected: `AppShell` with its
+  sections forced to `div` by an untyped prop, which an adopter copying the recipe would have to repeat.
+- **The nav is links** (`Button component="a"`, the address from each host through `hrefFor`), not buttons that
+  navigate in a handler. The links open in a new tab, read as links, and the one line that differs between the hosts
+  is the address.
+- **The demo's size budget stays** at what main set: the frame without `AppShell` costs about 9 KB, not the 31 KB
+  `AppShell` did.
 
 ## The int-hardening release review's fixes (2026-12-11, `fix/hardening-release-review`)
 

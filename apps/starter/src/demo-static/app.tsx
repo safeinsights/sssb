@@ -7,6 +7,8 @@ import { DemoShell } from '@sssb/kit/demo-static/shell'
 import { useDemoWorld } from '@sssb/kit/demo-static/world'
 import type { SeedPerson } from '@/seed'
 import { staffOrgSlug } from '@/app-config/abilities'
+import { AppFrame } from '@/components/app-frame'
+import { AppNav } from '@/components/app-nav'
 import { DashboardScreen } from '@/components/dashboard-screen'
 import { ItemsCard, type Item } from '@/components/items-card'
 import { WelcomeScreen } from '@/components/welcome-screen'
@@ -72,7 +74,8 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
             onLocaleChange={onLocaleChange}
             appName={t('appName')}
             welcome={<WelcomeScreen dashboardHref="#/dashboard" />}
-            nav={null}
+            frame={AppFrame}
+            nav={<AppNav hrefFor={(target) => `#/${target}`} />}
             dashboard={renderDashboard}
             extraTabs={[]}
         />

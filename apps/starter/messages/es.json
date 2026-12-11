@@ -5,6 +5,11 @@
         "subtitle": "Una aplicación mínima desde la que crecer: una entidad, una tarjeta y todo lo demás apagado.",
         "dashboardLink": "Ir al panel"
     },
+    "nav": {
+        "label": "Páginas",
+        "dashboard": "Panel",
+        "team": "Equipo"
+    },
     "dashboard": {
         "title": "Panel",
         "signedInAs": "Sesión iniciada como {name} ({role})."
