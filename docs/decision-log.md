@@ -12860,7 +12860,13 @@ a visitor. Decisions made here:
 - **Every source needs the request**, by a parameter or free name like one, `.req`/`.request`, or, in a route
   handler's file, an exported handler's first parameter (through a wrapper or an export specifier too). A local
   variable named like the request is something else (`const request = await getRequest(id)`).
-- **A URL whose origin is written over counts nothing**: `u.host = publicHost; NextResponse.redirect(u)` is the fix.
+- **A URL whose host is written over counts nothing**: `u.host = publicHost; NextResponse.redirect(u)` is the fix. A
+  protocol or a port written does not count, since the host is still the server's.
+- **What the shipped rule caught, it still catches**, but for the deliberate changes the changeset lists: an `href`
+  read off the source itself is the origin as before (an alias's `href` is a string, followed), a local taken from
+  the request (`const req = ctx.req`) is the request, and a wrapper's function's parameter is not (what a wrapper hands
+  its function is the wrapper's to say). A `Location` key counts only in a headers object, and a string that only
+  carries the URL later (`'/sign-in?next=' + url`) is another link.
 - **In the proxy only an origin and a `baseUrl` are reported.** A string of a URL built on the request's, which the
   shipped rule flagged there, now passes.
 - **Rejected (the issue's comment): `origin` and `referer` among the visitor's headers.** Reading `Origin` to compare it

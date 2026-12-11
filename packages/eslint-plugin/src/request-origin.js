@@ -7,31 +7,35 @@
 // (safeinsights/sssb#242). It reports only where the URL reaches a visitor or a third party, never the URL's mere
 // existence as a string: a cache key, a rebuilt request, a log line or a check on it is the server's own business.
 // It starts from a SOURCE on the REQUEST: a parameter or a free name named like one (`req`, `request`, `nextRequest`,
-// `_req`), a `.req`/`.request` member (`ctx.request`), or, in a route handler's file, the first parameter of a handler
-// it exports (`export function POST(r)`, a wrapper's function, `export { handler as GET }`). A local named like the
-// request (`const request = await getRequest(id)`) and another object's `.url` or `.nextUrl` are someone else's URL.
+// `_req`), a `.req`/`.request` member (`ctx.request`), a local taken from one (`const req = ctx.req`,
+// `const { request } = ctx`), or, in a route handler's file, the first parameter of a function it exports under a
+// verb's name (`export function POST(r)`, `export { handler as GET }`; not a wrapper's function, whose parameters are
+// the wrapper's to say). Any other local named like the request (`const request = await getRequest(id)`) and another
+// object's `.url` or `.nextUrl` are someone else's URL.
 // - the request's whole URL: a one-argument `new URL(<req>.url)` or `new URL(<req>.nextUrl)`, `<req>.nextUrl` (or a
 //   `nextUrl` destructured from it), and a `clone()` of any of these, Next's idiom for a redirect with a new path;
 // - `<req>.url`, the same URL as a string;
 // - `new URL(path, <the request's URL>)`, an absolute URL on the server's own host.
 // It follows each through `!`, `as`, `satisfies`, `<T>`, `?.` and parentheses, a chain of `const` aliases (or a `let`/
-// `var` never written again), a `clone()`, and a string made of it (`String(u)`, `u.toString()`, `${u}`, `u + ''`), and
+// `var` never written again), a `clone()`, and a string that starts with it (`String(u)`, `u.toString()`, `${u}/x`,
+// `u + '/x'`, an alias's `u.href`; one that only carries it later, `'/sign-in?next=' + u`, is another link), and
 // reports (a SINK):
 // - a redirect, in a route handler's file (a `route.*` under `src/app`): a `redirect`, `rewrite` or
 //   `permanentRedirect` handed it as its first argument, or a `Location` header (`headers: { Location: it }`,
-//   `headers.set('Location', it)`). A route handler's sends the visitor to the server's bind address. Not in the
-//   proxy, where Next relativizes a same-origin Location (`next/dist/server/web/adapter.js`), nor in another module,
-//   which may be a proxy's helper the rule cannot tell from a route's;
-// - its `origin`, `host`, `hostname`, `protocol` or `port` read, by member or destructuring, and its `href` read for
-//   anything but a redirect, anywhere;
+//   `new Headers({ Location: it })`, `headers.set('Location', it)`). A route handler's sends the visitor to the
+//   server's bind address. Not in the proxy, where Next relativizes a same-origin Location
+//   (`next/dist/server/web/adapter.js`), nor in another module, which may be a proxy's helper the rule cannot tell
+//   from a route's;
+// - its `origin`, `host`, `hostname`, `protocol` or `port` read, by member or destructuring, anywhere, and its `href`
+//   read off the source itself (`request.nextUrl.href`) for anything but a redirect in a route's file or the proxy;
 // - `baseUrl: it`, the argument SSSB's `sendOrgInvite` and `applyDemoPreset` take, anywhere;
 // - `new URL(path, it)`, reported where it is made, but in the proxy, where only its origin or a `baseUrl` of it is.
-// Nothing at all once its origin, host, protocol, port or `href` is written over (`u.host = publicHost`). Not reported:
-// a whole URL's path and search parameters, read or written; a string of it handed to `console.*` or anything but a
-// sink above; the URL handed to a function of the app's own. Still uncaught, as any alias the rule cannot see: a URL
-// returned, stored in an object, an array or a class field, a default parameter, a variable reassigned or first
-// assigned outside its declaration, a copy (`new URL(u)`), a computed member (`u['origin']`), and a request under
-// another name outside a route handler's parameters.
+// Nothing at all once its host, hostname or `href` is written over (`u.host = publicHost`); a protocol or a port written
+// leaves the server's host in it. Not reported: a whole URL's path and search parameters, read or written; a string of
+// it handed to `console.*` or anything but a sink above; the URL handed to a function of the app's own. Still uncaught,
+// as any alias the rule cannot see: a URL returned, stored in an object, an array or a class field, a default
+// parameter, a variable reassigned or first assigned outside its declaration, a copy (`new URL(u)`), a computed member
+// (`u['origin']`), and a request under another name outside a route handler's parameters.
 import { PROXY_FILE, visitorHeaderPattern } from './patterns.js'
 
 const REQUEST_NAMED = /^_?(req|request|nextRequest)$/i

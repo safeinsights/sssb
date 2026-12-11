@@ -21,7 +21,7 @@ u.pathname = '/x'` (Next's documented idiom) or after `const u = new URL(request
 - anywhere, the URL's `protocol` and `port` read, as its `origin`, `host` and `hostname` already were;
 - anywhere, `new URL(path, base)` where `base` holds the request's URL or its string (`const base = request.url`);
 - in a route handler's file, the request under any name as an exported handler's first parameter (`export function
-POST(r)`, through a wrapper, or `export { handler as GET }`), and a `nextUrl` destructured from the request;
+POST(r)` or `export { handler as GET }`), and a `nextUrl` destructured from the request;
 - a header that names the visitor, read from headers held under any name (`const h = await headers(); h.get('host')`,
   `const hdrs = request.headers; hdrs.get('x-forwarded-for')`).
 
@@ -30,11 +30,12 @@ No longer flagged:
 - in the app's proxy, a URL built on the request's and used for anything but its origin or a `baseUrl` (a redirect
   through a helper, a ternary or a reassigned variable; a string of it), since Next keeps a proxy's same-origin
   redirect on the visitor's host;
-- a URL whose origin is written over before it is used (`u.host = new URL(publicOrigin(request)).host`);
+- a URL whose host is written over before it is used (`u.host = new URL(publicOrigin(request)).host`);
 - a local variable named like the request that is something else (`const request = await getRequest(id)`).
 
-A string of the URL for the server's own use (a cache key, a rebuilt `Request`, a log line, a check) is not flagged.
-Neither is a path or query of the URL, nor the URL handed to a function of your own.
+A string of the URL for the server's own use (a cache key, a rebuilt `Request`, a log line, a check) is not flagged,
+nor a link that only carries it in its query (`'/sign-in?next=' + request.url`). Neither is a path or query of the
+URL, nor the URL handed to a function of your own.
 
 **To adopt.** Your lint fails on this release only where a route handler sends a visitor to the request's own URL, or
 code reads its protocol or port or builds on its string. Build it on `publicOrigin(request)` from
