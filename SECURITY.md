@@ -58,6 +58,14 @@ the interesting reports are about that shape being wrong:
     bypassable by a superuser connection is a known non-finding; a report that SSSB encourages
     deploying as one is very much in scope.
 
+    `app_user`, the role every `withTenant` transaction runs as, is checked for you: migration 0001
+    adopts an `app_user` that already exists on the server, so every migrate refuses one that is
+    not ordinary (`SUPERUSER`, `BYPASSRLS` or another attribute, a member of a predefined or
+    attributed role, the owner of a relation, schema, function or type outside the system schemas, or a
+    member of a role that owns one or migrates; `packages/kit/src/db/app-roles.ts`), and an app's named role that
+    is not, before the migrations and after them. It is a check at each migrate: a role altered
+    between deploys is refused at the next one.
+
     **Three framework tables are deliberately exempt from tenant isolation on READS**, and a report
     that any tenant can read them is a known non-finding. All are INFRA tables read while resolving who
     is calling — before a tenant context exists — so `app_user` holds a cross-tenant `SELECT` on each

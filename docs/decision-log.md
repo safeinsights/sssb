@@ -12757,6 +12757,30 @@ dependency code (`@changesets/*`, `@manypkg/*`, Prettier) running there. That te
   exactly as written.
 - **The comparison is byte for byte** (the staged blob against the expected text's UTF-8), and `git`'s output buffer
   is 256 MiB, since a changelog grows with every release.
+## Every migrate refuses an `app_user` that is not ordinary (2026-12-11, `fix/app-user-ordinary`)
+
+Migration 0001 creates `app_user` only where it does not exist, and adopts an existing one as it is; with `BYPASSRLS`,
+every `withTenant` read another tenant's rows and every gate stayed green (safeinsights/sssb#345). Decisions made here:
+
+- **The check runs in `migrateRegistryToLatest`, before the migrations and after them, every time**, not as a
+  numbered migration, which Kysely runs once. Before: an adopted role is refused before anything is built on it.
+  After: a migration that widens the role fails the migrate. Rejected: a framework migration, which would never run
+  again on a database that had run it, so a role altered later would go unseen.
+- **The rule is `refusedOf`'s, for `app_user` and for the app's named roles** (the rule the conformance suite's
+  `app-roles` check and the owner pass hold them to), plus, for `app_user`, owning anything outside the system schemas
+  (a relation, a schema, a function or a type) or being a member, at any depth and whatever the membership's options,
+  of a role that does, or of the role migrating. Such a role need not be attributed (a NOLOGIN owner is ordinary in
+  shape), but its member is not held by a policy that is enabled and not forced (`organizations`), may `SET ROLE` to
+  it, and may drop and replace what it owns: a function a `SECURITY DEFINER` eraser calls, or every table of a schema.
+  Temporary schemas are a session's own and are skipped. A named role is checked because `app_user` may `SET ROLE` to
+  it, and a role's attributes are its own. Rejected: SUPERUSER and BYPASSRLS alone, the issue's minimum, which leaves
+  ownership and the `pg_*` memberships open (`pg_read_all_data` reads every table, the owner-only ones no grant names
+  included, where the coverage check, which reads grants, cannot see it); and, from the review's first round, an
+  earlier version that skipped `app_user`'s own ownership, any owned object but a relation, and the named roles. The
+  check is point-in-time: a role altered after a migrate is refused at the next one.
+- **The role's name stays `app_user`.** The issue's open question, a configurable name so two products on one server
+  need not share it, is a seam and deployment change with its own migration path; it is filed (safeinsights/sssb#539) rather than built. The
+  error message names the shared-server case.
 
 ## Telling the operators when an erasure keeps failing (2026-12-11, `fix/erasure-stuck-alert`, safeinsights/sssb#379)
 
