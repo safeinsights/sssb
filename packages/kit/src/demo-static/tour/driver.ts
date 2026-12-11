@@ -208,8 +208,9 @@ export interface StageBridge {
     /** A switch in this step's advance did not happen: the engine keeps the story on the step (Next tries again). */
     holdStep: () => void
     /**
-     * Look once for what a show action asks for (`showEmail`, `showJob`, `showActor`), above the step's baseline: `open`
-     * puts its card up, null means it is not there yet (look again), and `miss` says why the tour can never show it.
+     * Look once for what a show action asks for (`showEmail`, `showJob`, `showActor`) among the rows its step's own Next
+     * made: `open` puts its card up, null means it is not there yet (look again), and `miss` says why the tour can never
+     * show it (its baseline is unknown, or the list changed under it). The driver races each look against a deadline.
      */
     findCard: (request: StageCardRequest) => Promise<{ open: () => void } | { miss: string } | null>
 }

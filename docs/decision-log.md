@@ -12825,14 +12825,28 @@ The rest of safeinsights/sssb#522: `['showEmail', { to, subject? }]`, `['showJob
 from the host's own data: `useTours`' `stage` source gains `mail` (every caught email: the server's `mail?all=1`, the
 static world's new `DemoWorld.mail.all`) and `jobs` (the Jobs tab's list), both newest first.
 
-- **A baseline makes a card the step's own row, not just a real one.** For a tour that uses a show action, the engine
-  records the id at the top of `mail()` and `jobs()` when Next is pressed, before the `advance` runs, and once when the
-  first step begins, after its world is built. A show action takes only a row ABOVE it, by list position: never by
-  time, which the world clock skews. With no baseline, or one no longer in the list (a reset, a cleared mailbox), it
-  takes the top row only, never an older one. The baseline is in the resume marker, so the server's reload after a Next
-  keeps it. Rejected: "the newest matching row", which a seeded email, a preset's mail or an earlier run's retry can
-  satisfy. That is not hypothetical: the desk tour's step 6 had checked the Mail tab for any email to Sam, and passed on
-  a seeded one, while its step 5 had never assigned the ticket at all (next bullet).
+- **Each step has its own baseline, which makes a card the step's own row, not just a real one.** For a tour that uses
+  a show action, the engine records the id at the top of `mail()` and `jobs()` for step k+1 when Next is pressed on
+  step k, before its `advance` runs, and for the first step once it begins on its built world. They are kept by step in
+  the engine and in the resume marker (`null`, a list that was empty, included), and recording one drops the later
+  steps' (they will be reached again from this world). A step's `script` takes only rows above its own baseline and,
+  once its Next has recorded the next step's, at or below that one: so Back shows the step's own row again, never one a
+  later step made. An `advance` takes only rows above the baseline its own Next recorded. By list position, never by
+  time, which the world clock skews. Rejected: one shared baseline (the first build), which on Back compared a step
+  with its own Next's and missed, and on a held step kept the post-Next one; and "the newest matching row", which a
+  seeded email, a preset's mail or an earlier run's retry can satisfy. That is not hypothetical: the desk tour's step 6
+  had checked the Mail tab for any email to Sam, and passed on a seeded one, while its step 5 had never assigned the
+  ticket at all (below).
+- **Never guess.** A baseline that is unknown (its read failed or did not answer, or the marker has none for the step)
+  is a miss, "the step's baseline is unknown"; one whose row is no longer in the list (a reset or a restore since, a
+  cleared mailbox) is a miss, "the list changed under the step". The first build took the top row instead, which could
+  be anyone's. Static mail ids are a counter (`email-<n>`, never reused), so an id the baseline names cannot come back
+  as another email after a clear or an erasure.
+- **A read that never answers does not stop the tour.** Every read of the source, a baseline's and each look, is raced
+  against 5 s of real time, held while the guard's prompt asks (`withinDeadline` in the driver); a read past it is
+  unread. The first step's baseline also waits a commit before it reads: the static host's reset only sets its state,
+  and the engine reads the world through the source the next render hands it, so the read waits for that render's
+  effects (this `goto`'s own state updates make the render).
 - **A Mantine combobox keeps every closed dropdown mounted** (`display: none`), so a tour's bare
   `[data-combobox-option][value=…]` resolves to the first such option in the document, often another row's closed
   picker. The showcase's tour now scopes options to the open dropdown
@@ -12841,19 +12855,26 @@ static world's new `DemoWorld.mail.all`) and `jobs` (the Jobs tab's list), both 
 - **Polling is the driver's**: 250 ms between looks (on the server every look is a request, and the mail one reads every
   caught email), up to the `expect` deadline, holding while the guard's prompt asks, the deadline moved by the pause.
   The engine answers one look at a time (`StageBridge.findCard`), so target resolution stays behind the driver.
-- **A job card pins its row.** Found by kind once, then followed by id every 500 ms while it is up, so a newer job of
-  the kind (a retry, another run) never takes its place.
+- **A job card pins its row.** The job is the OLDEST of the kind in the step's window (the one its Next started; a
+  retry or a later scheduled run is newer), then followed by id every 500 ms while the card is up. A read that no
+  longer finds it (a reset, a restore) takes the card down rather than keep a status that is gone.
 - **The actor log reaches the card on a bus** (`packages/kit/src/components/simulator/actor-log-bus.ts`, internal):
   `ActorShell` publishes each entry it writes. Inline (the static demo), delivery is in-document; in a frame (the
   server's actor pages), the shell also posts `{ type: 'sssb-actor-log', actor, entry }` to its parent at its own
-  origin, and the parent hears only a message from that same origin (never an opaque `null`) with exactly that shape,
-  every field a string. The card subscribes when it opens, so it shows only entries written after. Rejected: reading
-  the actor's DOM, which the server's frame keeps out of reach; and a buffer of recent entries, which would show a log
-  from before the step's Next.
+  origin, and the parent hears only a message from a frame it holds directly (`event.source`'s parent is this window),
+  of that same origin (never an opaque `null`), with exactly that shape, every field a string. The card subscribes
+  when it opens. Rejected: reading the actor's DOM, which the server's frame keeps out of reach; and a buffer of recent
+  entries, which would show a log from before the step's Next.
 - **Card lifetimes.** A card opened by an entry script stays until the step ends (Next, Back, Exit, the one-engine
   claim's stop, all through `clearStage`); Next takes it down before the `advance` runs, and a card opened in an
-  `advance` closes when that script ends. A step with a card and a `spotlight` is a miss: the halo would sit under
-  the blur. A host with no `mail` or `jobs` misses the actions that need them, so a tour never skips a card silently.
+  `advance` closes when that script ends. One card at a time: a show card and the cast switcher each take the other
+  down. A card in a step's `script` with a `spotlight` on the step is a miss, since the halo lights after the script
+  and would sit under the blur; an `advance` may show one, since Next lifts the spotlight first. A host with no `mail`
+  or `jobs` misses the actions that need them, so a tour never skips a card silently.
+- **Known limits, accepted.** An actor card shows whatever the actor logs while it is up: its entries are not tied to
+  the job the card shows, and lines it logged before the card opened are not shown. Leaving or reloading the page
+  mid-step loses the card (a resumed step runs its script again, which shows it again only if its row is still in the
+  step's window).
 - **The email body** is the caught HTML in `<iframe srcDoc sandbox="" tabIndex={-1}>` with no pointer events: no
   script, no click, no navigation. The Mail tab's own reading pane keeps its link bridge; the card does not need one.
 - **A patch, Kind seam, Action optional**, naming `@sssb/create` for the plugin's `/sssb:new-tour`.

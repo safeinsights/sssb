@@ -573,9 +573,9 @@ blurred app, its **stage**, showing what the world did: `['switchTo', personId]`
 tour's `cast`), `['showEmail', { to, subject? }]` (an email the world sent: `to` a seed person id or an address,
 `subject` a piece of the subject), `['showJob', kind]` (a job of that kind, followed live) and
 `['showActor', { actor, titleKey, job? }]` (one of your `actors.ts` actors, its log from the moment the card opens, and
-with `job` the job it works). A show action takes only a row made since the viewer last pressed Next (by its place in
-the list, never its time), so show a thing in the step right after the Next that caused it; one that never arrives is
-a miss. A card stays until the step ends (in an `advance`, until that script ends), and a step with a card has no
+with `job` the job it works). A show action takes only a row its step's own Next made (by its place in the list, never its
+time; Back shows the same one again), so show a thing in the step right after the Next that caused it; one that never
+arrives, or that the engine cannot tell apart (a Next that reset the world), is a miss. A card stays until the step ends (in an `advance`, until that script ends), and a step with a card has no
 `spotlight`. Both of SSSB's hosts give the engine the world it reads (`useTours`' `stage`: `people`, `viewpoint`,
 `select`, `mail` and `jobs`, the Simulator's own data and paths), so there is nothing to wire.
 

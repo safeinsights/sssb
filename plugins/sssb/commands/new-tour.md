@@ -57,8 +57,9 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
       (`src/app-config/actors.ts`, titled from the app catalog) with its log from the moment the card opens, and the
       job it works.
 
-    A show action takes only a row made since the viewer last pressed Next, so put it in the step right AFTER the Next
-    that caused it; one that never arrives is a miss. Its card stays up until the step ends (Next takes it down before
+    A show action takes only a row its step's own Next made (Back shows the same one again), so put it in the step
+    right AFTER the Next that caused it; one that never arrives is a miss, and so is one the engine cannot tell apart
+    (a step whose Next reset the world). Its card stays up until the step ends (Next takes it down before
     the step's `advance` runs), and a step with a card has no `spotlight` (that is a miss too).
 
 7. **Reload safety** (the server host only, the Simulator on `pnpm dev`): a snapshot restore, a feature-flag flip and a

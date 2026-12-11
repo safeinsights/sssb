@@ -60,16 +60,19 @@ export type TourAction =
     | ['switchTo', string]
     /**
      * Show an email the world sent as a card over the blurred app: who it went to, its subject and time, and its body.
-     * Only mail sent since the viewer last pressed Next counts (by its place in the list, never its time), so a seeded
-     * email or one from an earlier step is never shown: show it in the step right after the Next that sent it. The
-     * action waits for it like `expect`; if none arrives, it is a miss and no card shows. The card stays up until the
-     * step ends (in an `advance`, until that script ends), and a step that also has a `spotlight` is a miss.
+     * In a step's `script`, only mail the Next that led to the step sent counts (by its place in the list, never its
+     * time), so show it in the step right after the Next that sent it; in an `advance`, only mail that advance sends.
+     * The action waits for it like `expect`; if none arrives, or the engine cannot tell which mail is the step's (its
+     * baseline could not be read, or the list changed under it, as a reset does), it is a miss and no card shows. The
+     * card stays up until the step ends (in an `advance`, until that script ends), and a step whose `script` shows a
+     * card cannot also have a `spotlight` (that is a miss).
      */
     | ['showEmail', TourEmailMatch]
     /**
      * Show a background job of this KIND as a live card: its team, its status and its timeline, followed until the card
-     * comes down. The job is the newest of the kind started since the viewer last pressed Next (as `showEmail` finds
-     * its email); `['expect', '[data-testid="tour-stage-job"][data-status="completed"]']` then waits for it to finish.
+     * comes down, or until the world no longer has it. The job is the OLDEST of the kind among the ones the step's Next
+     * started (as `showEmail` finds its email; a retry or a later run is newer);
+     * `['expect', '[data-testid="tour-stage-job"][data-status="completed"]']` then waits for it to finish.
      */
     | ['showJob', string]
     /**
@@ -92,7 +95,7 @@ export interface TourActorCard {
     actor: string
     /** A fully-qualified key into the APP's catalog (see TourStep.textKey): the card's title. */
     titleKey: string
-    /** A job kind: the card also shows the newest job of the kind started since the last Next, live. */
+    /** A job kind: the card also shows the job of the kind the step's Next started, found as `showJob` finds it, live. */
     job?: string
 }
 
