@@ -12757,6 +12757,7 @@ dependency code (`@changesets/*`, `@manypkg/*`, Prettier) running there. That te
   exactly as written.
 - **The comparison is byte for byte** (the staged blob against the expected text's UTF-8), and `git`'s output buffer
   is 256 MiB, since a changelog grows with every release.
+
 ## Every migrate refuses an `app_user` that is not ordinary (2026-12-11, `fix/app-user-ordinary`)
 
 Migration 0001 creates `app_user` only where it does not exist, and adopts an existing one as it is; with `BYPASSRLS`,
