@@ -22,6 +22,7 @@ import {
     kitResolutionProblem,
     scanPages,
     scanRoutes,
+    substitutePathsStar,
     scanServerActions,
 } from './route-scan'
 import { FRAMEWORK_POLICY } from './route-policy'
@@ -6264,5 +6265,19 @@ describe("the kit's own handlers, re-exported by a route (safeinsights/sssb#472)
         writeFileSync(path.join(dir, 'route.ts'), REEXPORT)
         const route = scanRoutes([{ label: 'case', dir, exemptDir: dir }]).find((r) => r.rel === 'route.ts')
         expect(route?.handlers.map((h) => h.refusal)).toEqual([expect.stringMatching(/does not resolve/)])
+    })
+})
+
+describe('a tsconfig paths substitution (substitutePathsStar)', () => {
+    it('puts the wildcard part in for the *, as String.replace does it in TypeScript and webpack', () => {
+        expect(substitutePathsStar('./lib/*', 'authz/authorize')).toBe('./lib/authz/authorize')
+        // A replacement pattern in the captured part is read as one, as TypeScript and webpack read it.
+        expect(substitutePathsStar('./lib/*', 'one$&two')).toBe('./lib/one*two')
+        expect(substitutePathsStar('./lib/*', 'a$$b')).toBe('./lib/a$b')
+        expect(substitutePathsStar('./fixed.ts', 'x')).toBe('./fixed.ts')
+    })
+
+    it('gives no substitution for one with more than one *, which TypeScript refuses', () => {
+        expect(substitutePathsStar('./a/*/b/*.ts', 'x')).toBeUndefined()
     })
 })

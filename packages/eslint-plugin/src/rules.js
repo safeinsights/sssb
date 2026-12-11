@@ -43,6 +43,7 @@ import {
     vendorSdkPattern,
 } from './patterns.js'
 import { requestUrlVisitors } from './request-origin.js'
+import { cutQueryOrHash } from './specifier-text.js'
 
 // ---------------------------------------------------------------------------------------------------------------
 // THE APP-SIDE FENCES. Each was a no-restricted-imports pattern or a no-restricted-syntax selector until
@@ -963,7 +964,7 @@ const unfencedImport = {
         // A landing that is not code: a data file no code file shadows. A landing a probed extension was taken off
         // (`lib/raw` for `lib/raw.ts`), a directory, and a data name a code file answers to (`raw.json.ts`) are code.
         const isCode = (landing) => {
-            const bare = landing.replace(/[?#].*$/, '')
+            const bare = cutQueryOrHash(landing)
             return !NOT_CODE.test(bare) || RESOLVED_EXTENSIONS.some((ext) => isFileAt(`${bare}${ext}`))
         }
         /** The finding for one landing (a real path), or undefined. `outOfApp`: a path, judged outside the app too. */
@@ -972,7 +973,7 @@ const unfencedImport = {
             const inApp = isUnderDir(at, app.real)
             const rel = relative(inApp ? app.real : dirname(app.real), at).replaceAll('\\', '/') || '.'
             if (NODE_MODULES_SEGMENT.test(rel)) return undefined
-            const bare = at.replace(/[?#].*$/, '')
+            const bare = cutQueryOrHash(at)
             // Next's instrumentation hooks may read process.env, so they relay it as a test or a story would.
             const hook = dirname(bare) === join(app.real, 'src') && INSTRUMENTATION.test(basename(bare))
             if ((RELAY.test(bare) || hook) && !importerIsRelay) return { messageId: 'relay', landing: rel }
@@ -1104,7 +1105,7 @@ const unfencedImport = {
             const { text, whole, tail } = staticOf(node)
             if (whole) return { specifier: text.trim() }
             const dir = text.includes('/') ? text.slice(0, text.lastIndexOf('/') + 1).trim() : ''
-            const end = /\.[^./]+$/.exec(tail.replace(/[?#].*$/, ''))?.[0] ?? ''
+            const end = /\.[^./]+$/.exec(cutQueryOrHash(tail))?.[0] ?? ''
             const target = dir ? pathTarget(filename, dir) : undefined
             if (NOT_CODE.test(end) && target && onlyDataUnder(target, end)) return { data: true }
             return { dynamic: true }
@@ -1152,7 +1153,7 @@ const unfencedImport = {
                 const patterns = first?.type === 'ArrayExpression' ? first.elements : [first]
                 for (const pattern of patterns) {
                     const text = literalSpecifier(pattern)
-                    const glob = typeof text === 'string' ? text.trim().replace(/[?#].*$/, '') : ''
+                    const glob = typeof text === 'string' ? cutQueryOrHash(text.trim()) : ''
                     const dir = glob && !glob.startsWith('!') ? globDirectory(glob) : undefined
                     const end = /\.[^./*}]+$/.exec(glob)?.[0] ?? ''
                     const target = dir === undefined ? undefined : pathTarget(filename, dir)

@@ -37,6 +37,7 @@
 // parameter, a variable reassigned or first assigned outside its declaration, a copy (`new URL(u)`), a computed member
 // (`u['origin']`), and a request under another name outside a route handler's parameters.
 import { PROXY_FILE, visitorHeaderPattern } from './patterns.js'
+import { isRouteFile } from './specifier-text.js'
 
 const REQUEST_NAMED = /^_?(req|request|nextRequest)$/i
 const REQUEST_MEMBER = /^(req|request)$/
@@ -44,8 +45,6 @@ const ROUTE_VERB = /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/
 const REDIRECT_NAME = /^(redirect|rewrite|permanentRedirect)$/
 const ORIGIN_PART = /^(origin|host|hostname|protocol|port)$/
 const PATH_PART = /^(pathname|search|searchParams|hash)$/
-/** A route handler's file, where a redirect goes to the visitor as it is written (a `route.*` under `src/app`). */
-const ROUTE_FILE = /(^|[\\/])src[\\/]app[\\/](.*[\\/])?route\.[cm]?[jt]sx?$/
 const WRAPPERS = new Set([
     'TSNonNullExpression',
     'TSAsExpression',
@@ -128,7 +127,8 @@ const isExportedRouteHandler = (fn) => {
  */
 export function requestUrlVisitors(context) {
     const inProxy = PROXY_FILE.test(context.filename)
-    const inRoute = ROUTE_FILE.test(context.filename)
+    // A route handler's file, where a redirect goes to the visitor as it is written (a `route.*` under `src/app`).
+    const inRoute = isRouteFile(context.filename)
     const { sourceCode } = context
 
     /** Whether `node` is the request: named like it, or by any name a route handler's one parameter it was handed. */

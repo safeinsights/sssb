@@ -1580,9 +1580,8 @@ class RootScanner {
                 return []
             }
             const captured = specifier.slice(head.length, specifier.length - tail.length)
-            // `String.replace`, as TypeScript's `paths` and Next's webpack do it: a `$&` or `$$` in the captured text is
-            // read as a pattern there too, so the scan names the file they load.
-            return targets.map((target) => target.replace('*', captured))
+            // `String.replace`, as TypeScript's `paths` and Next's webpack do it (`substitutePathsStar`).
+            return targets.flatMap((target) => substitutePathsStar(target, captured) ?? [])
         })
         return mapped.length === 0 ? undefined : mapped.map((target) => path.resolve(this.pathsBase, target))
     }
@@ -4299,7 +4298,10 @@ function loadablePathsSubstitutions(options: ts.CompilerOptions, base: string, s
         }
     }
     return substitutions.filter((substitution) => {
-        const at = path.resolve(base, substitution.replace('*', matched))
+        const substituted = substitutePathsStar(substitution, matched)
+        // One TypeScript refuses is counted as loadable: the scan cannot say what a bundler would make of it.
+        if (substituted === undefined) return true
+        const at = path.resolve(base, substituted)
         return isFile(at) || isDirectory(at) || [...SOURCE_EXTENSIONS, '.json'].some((ext) => isFile(at + ext))
     }).length
 }
@@ -4313,6 +4315,19 @@ function hasExportsMap(file: string): boolean {
     } catch {
         return true
     }
+}
+
+/**
+ * A tsconfig `paths` substitution with the specifier's wildcard part put in for its `*`, as TypeScript and Next's
+ * webpack do it: by `String.replace`, so a `$&` or `$$` in the captured part is read as a replacement pattern there
+ * too, and the scan names the file they load. TypeScript refuses a substitution with more than one `*` (TS5062), so
+ * one is no substitution at all: undefined.
+ */
+export function substitutePathsStar(substitution: string, captured: string): string | undefined {
+    const stars = substitution.split('*').length - 1
+    if (stars > 1) return undefined
+    // Global, though there is at most one: the same replacement, and plainly every `*`.
+    return substitution.replace(/\*/g, captured)
 }
 
 /** Whether `inner` is `outer` or inside it. */
