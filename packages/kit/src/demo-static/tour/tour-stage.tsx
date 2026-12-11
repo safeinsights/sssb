@@ -21,7 +21,7 @@ import { driverSpeed } from './driver'
  * guard prompt 1250, cursor 1300. The bar sits above the shield, so Next always works; the cursor travels over a card.
  */
 
-export const SHIELD_Z = 1190
+const SHIELD_Z = 1190
 export const PROMPT_Z = 1250
 
 /** Marks the tour's own controls (the bar, the report, a dialog): the keyboard guard leaves keys aimed at them alone. */
@@ -30,7 +30,7 @@ export const TOUR_CONTROL_ATTR = 'data-tour-control'
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
 
 /** Whether the viewer asked for less motion. Read from the media query, and followed when it changes. */
-export function usePrefersReducedMotion(): boolean {
+function usePrefersReducedMotion(): boolean {
     const [reduced, setReduced] = useState(false)
     useEffect(() => {
         if (typeof window.matchMedia !== 'function') return
