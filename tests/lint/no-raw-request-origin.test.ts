@@ -1,4 +1,5 @@
 import { RuleTester } from 'eslint'
+import tseslint from 'typescript-eslint'
 import { describe, expect, it } from 'vitest'
 import sssb from '@sssb/eslint-plugin'
 import { APP, lint } from './lint-text'
@@ -7,7 +8,8 @@ import { APP, lint } from './lint-text'
  * Pins what `sssb/no-raw-request-origin` (@sssb/eslint-plugin) does and does not match, and where the repo's config
  * runs it. The visitor's origin and address come from @sssb/kit/adapters/edge-headers (safeinsights/sssb#131, #132):
  * behind SssbApp, `request.url`'s origin names the server's bind address and the first X-Forwarded-For entry is the
- * visitor's to write.
+ * visitor's to write. Redirects, clones and strings of the request's own URL, and the URL through an alias, are
+ * followed to where they go (safeinsights/sssb#242).
  */
 RuleTester.describe = describe
 RuleTester.it = it
@@ -158,4 +160,161 @@ describe("where the repo's config runs sssb/no-raw-request-origin", () => {
     ])('does not fire in %s', async (path) => {
         expect(await fired(path)).toBe(false)
     })
+
+    // Through the repo's TypeScript parser and its scope analysis, as an app's route handler is linted.
+    const CLONED =
+        "import type { NextRequest } from 'next/server'\n" +
+        'export function GET(request: NextRequest): Response {\n' +
+        '    const url = request.nextUrl.clone()\n' +
+        "    url.pathname = '/en/dashboard'\n" +
+        '    return Response.redirect(url)\n' +
+        '}\n'
+    const REBUILT = CLONED.replace('request.nextUrl.clone()', 'new URL(request.url)')
+    it.each([
+        ['a clone', `${APP}/src/app/api/things/route.ts`, CLONED, 1],
+        ['a new URL', `${APP}/src/app/api/things/route.ts`, REBUILT, 1],
+        ['a clone', `${APP}/src/proxy.ts`, CLONED, 0],
+        ['a new URL', `${APP}/src/proxy.ts`, REBUILT, 0],
+    ])('counts a redirect to %s of the request URL in %s', async (_, path, code, times) => {
+        expect((await lint(path, code)).filter((f) => f.rule === rule)).toHaveLength(times)
+    })
+})
+
+// The review of the first cut of the redirect forms (each snippet one it reported or missed), and TypeScript's
+// wrappers, which need typescript-eslint's parser.
+const tsRuleTester = new RuleTester({
+    languageOptions: { parser: tseslint.parser, ecmaVersion: 'latest', sourceType: 'module' },
+})
+const ROUTE = 'apps/any-app/src/app/api/callback/route.ts'
+const PROXY = 'apps/any-app/src/proxy.ts'
+const inFunction = (code: string) => `async function f(request, req, ctx) { ${code} }`
+
+tsRuleTester.run('sssb/no-raw-request-origin, followed', sssb.rules['no-raw-request-origin'], {
+    valid: [
+        // A URL that is not the request's, whatever its object is called: `new URL(<x>.url)` is the request's only
+        // when <x> is named like a request.
+        ...[
+            "const url = new URL(row.url); url.searchParams.set('utm', 'x'); return url.toString()",
+            "const u = new URL(webhook.url); await fetch(u.toString(), { method: 'POST' })",
+            "const url = new URL(body.url); if (url.hostname !== 'ok.example') throw 1",
+            'const loc = new URL(response.url); if (loc.origin !== expected) throw 1',
+            'const h = new URL(body.url).hostname',
+            "const loc = new URL(res.headers.get('location'), upstream.url)",
+            'NextResponse.redirect(new URL(session.url))',
+            'const u = new URL(session.url); return NextResponse.redirect(u)',
+            'String(new URL(cfg.url))',
+            'new URL(link.url).toString()',
+            'sendOrgInvite({ baseUrl: config.url })',
+            // A domain object whose name ends in "request" is not one.
+            'redirect(accessRequest.url)',
+            'redirect(pullRequest.url)',
+            'const dataRequest = await load(id); return NextResponse.redirect(dataRequest.url)',
+            // A nextUrl that is not a request's, handed to a redirect.
+            'router.redirect(state.nextUrl)',
+            // A clone used for its query alone.
+            "const u = request.nextUrl.clone(); u.searchParams.delete('x'); const qs = u.searchParams.toString()",
+            // The visitor's origin, the path and the query.
+            "NextResponse.redirect(new URL('/en/dashboard' + request.nextUrl.search, publicOrigin(request)))",
+            'const u = new URL(request.url); return Response.json({ next: u.pathname + u.search })',
+            "const u = (new URL(request.url) as URL)!; if (u!.pathname === '/x') g((u as URL).searchParams)",
+        ].map((code) => ({ code: inFunction(code), filename: ROUTE })),
+        // In the proxy Next relativizes the Location however it was built: a string of the request's URL, and a URL
+        // on it whose every use is a redirect's argument or its path and query.
+        ...[
+            'const u = request.nextUrl.clone(); return NextResponse.redirect(u.toString())',
+            'const u = request.nextUrl; return NextResponse.redirect(u.href)',
+            "return NextResponse.redirect(new URL('/x', request.url).toString())",
+            'return NextResponse.redirect(request.nextUrl.clone().toString())',
+            "const login = new URL('/login', request.url); login.searchParams.set('from', request.nextUrl.pathname); " +
+                'return NextResponse.redirect(login)',
+            "const u = new URL('/x', request.url) as URL; return NextResponse.redirect(u!)",
+        ].map((code) => ({ code: inFunction(code), filename: PROXY })),
+        // safeinsights/sssb#242's review of the abandoned branch: a `nextUrl` on anything but the request is someone
+        // else's, a clone used for its path or query, or handed to a function of the app's own, is fine.
+        ...[
+            'const o = new URL(data.nextUrl).origin',
+            'const s = page.nextUrl.toString()',
+            'const c = state.nextUrl.clone(); return NextResponse.redirect(c)',
+            "const q = request.nextUrl.clone().searchParams.get('q')",
+            'const { searchParams } = request.nextUrl.clone()',
+            'return parseFilters(request.nextUrl.clone())',
+            // A log line is not a link a visitor follows.
+            'console.log(request.url)',
+            'console.warn(`bad redirect from ${request.nextUrl}`)',
+            "console.error('at', String(new URL(request.url)))",
+            // The string request.url used as a string, not as a base.
+            'return Response.json({ at: request.url })',
+            "if (request.url.endsWith('/x')) return null",
+            // The visitor's origin as the base, the request's path on it.
+            "const base = publicOrigin(request); return NextResponse.redirect(new URL('/dash', base))",
+        ].map((code) => ({ code: inFunction(code), filename: ROUTE })),
+        // A route handler's first parameter is the request, by any name, but only a handler Next calls with it.
+        { code: 'export function helper(r) { return new URL(r.url).origin }', filename: ROUTE },
+        { code: 'function POST(r) { return new URL(r.url).origin }', filename: ROUTE },
+        { code: 'export function POST(r, { params }) { return new URL(params.url).origin }', filename: ROUTE },
+        // The proxy builds its redirects on the request's URL however it likes: reassigned on a branch, chosen by a
+        // ternary, handed to a helper of its own.
+        ...[
+            "let target = new URL('/sign-in', req.url); if (a) target = new URL('/admin', req.url); return NextResponse.redirect(target)",
+            "return NextResponse.redirect(a ? new URL('/x', req.url) : new URL('/y', req.url))",
+            "return redirectWithCookies(new URL('/x', request.url), res)",
+            "const base = request.url; return NextResponse.redirect(new URL('/dash', base))",
+            "return NextResponse.rewrite(new URL('/x', request.url), { headers })",
+        ].map((code) => ({ code: inFunction(code), filename: PROXY })),
+        // Headers held under a name that does not say so, read for a header that names nothing of the visitor.
+        { code: "const h = await headers(); h.get('content-type')", filename: ROUTE },
+        { code: "const m = new Map(); m.get('host')", filename: ROUTE },
+        { code: "let h = await headers(); h = other; h.get('host')", filename: ROUTE },
+    ],
+    invalid: [
+        ...[
+            // Through TypeScript's wrappers, on the use and on the initial value.
+            'const url = new URL(request.url); return Response.redirect(url!)',
+            'const url = new URL(request.url); return Response.redirect(url as unknown as string)',
+            'const u = request.nextUrl!; return NextResponse.redirect(u)',
+            'const u = new URL(request.url) as URL; return String(u)',
+            'const u = new URL(request.url) satisfies URL; return u.toString()',
+            'const u = request.nextUrl; return (u as URL).href',
+            'const u = request.nextUrl; return u?.origin',
+            // Concatenated with a string.
+            "const url = new URL(request.url); return Response.redirect(url + '')",
+            "const url = new URL(request.url); return new Response(null, { status: 302, headers: { Location: '' + url } })",
+            // A clone handed straight to a redirect.
+            'return Response.redirect(request.nextUrl.clone())',
+            // An alias of an alias.
+            'const u = request.nextUrl; const v = u; return Response.redirect(v)',
+            // The string request.url, into a redirect as a string of itself.
+            'redirect(`${request.url}`)',
+            'redirect(String(request.url))',
+        ].map((code) => ({ code: inFunction(code), filename: ROUTE, errors: [{ messageId: 'origin' as const }] })),
+        // In the proxy, a URL on the request with a use that is not a redirect's, and a string of one sent elsewhere.
+        ...[
+            "const login = new URL('/login', request.url); res.headers.set('x-next', login.href)",
+            "const u = request.nextUrl.clone(); res.headers.set('x-url', u.href)",
+        ].map((code) => ({ code: inFunction(code), filename: PROXY, errors: [{ messageId: 'origin' as const }] })),
+
+        // safeinsights/sssb#242: the request's URL through an alias of its string, into a base.
+        ...[
+            "const base = request.url; return NextResponse.redirect(new URL('/dash', base))",
+            "const base = request.nextUrl; const l = new URL('/x', base); return Response.json({ l })",
+            'const { nextUrl } = request; return NextResponse.redirect(nextUrl.clone())',
+            'const u = new globalThis.URL(request.url); return u.origin',
+            'const p = request.nextUrl.protocol',
+            'const { port } = new URL(request.url)',
+            "return NextResponse.redirect(new URL('/x', request.url))",
+        ].map((code) => ({ code: inFunction(code), filename: ROUTE, errors: [{ messageId: 'origin' as const }] })),
+        // A route handler's first parameter is the request, by any name.
+        ...[
+            'export function POST(r) { return new URL(r.url).origin }',
+            'export async function GET(incoming) { return Response.redirect(incoming.nextUrl.clone()) }',
+            'export const PUT = async (r) => NextResponse.redirect(new URL("/x", r.url))',
+        ].map((code) => ({ code, filename: ROUTE, errors: [{ messageId: 'origin' as const }] })),
+        // Headers held under a name that does not say so.
+        ...[
+            "const h = await headers(); return h.get('host')",
+            "const hdrs = request.headers; return hdrs.get('x-forwarded-for')",
+            "const h = headers(); return h.has('x-real-ip')",
+            "const raw = req.headers; return raw['x-forwarded-for']",
+        ].map((code) => ({ code: inFunction(code), filename: ROUTE, errors: [{ messageId: 'header' as const }] })),
+    ],
 })

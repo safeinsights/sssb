@@ -16,7 +16,8 @@ const READS_ENV = 'export const region = process.env.AWS_REGION\n'
 const TAKES_RAW_DB = 'export const load = (db) => db.getDb()\n'
 const READS_ORIGIN =
     "export const from = (request) => request.headers.get('X-Forwarded-For')\n" +
-    'export const origin = (request) => new URL(request.url).origin\n'
+    'export const origin = (request) => new URL(request.url).origin\n' +
+    "export const back = (request) => { const u = request.nextUrl.clone(); u.pathname = '/x'; return Response.redirect(u) }\n"
 const IMPORTS_KIT_REAL =
     "import { createS3Storage } from '@sssb/kit/adapters/real/s3-storage'\nexport const s3 = createS3Storage\n"
 const SCREEN =

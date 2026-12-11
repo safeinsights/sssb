@@ -12792,3 +12792,29 @@ safeinsights/sssb#394 left two questions open. Decisions made here:
 - **The sweep's outcome is not added to the tick's JSON.** It is read only to judge `starved`; the failed jobs' own
   errors say what it did, as before. Under the `pg` driver no error is a `DatabaseUnavailableError`, so there a lost
   connection still counts as each row's failure; the issue's cases are the RDS Data API's.
+
+## `sssb/no-raw-request-origin` follows the request's URL (2026-12-11, `fix/raw-request-origin-sinks`)
+
+safeinsights/sssb#242. The abandoned branch `fix/raw-request-origin-redirects` (`a851796`) was the base: its visitor
+(`packages/eslint-plugin/src/request-origin.js`), with the last review's findings fixed. It was gated on false
+positives before any review: its own 152 rule cases, every reviewer snippet among them, and a corpus with no crash and
+no new finding (SSSB's two apps, the kit and its fixture; Next's own `dist/server`, `dist/client` and `dist/shared`,
+where 3 new findings, all a string or origin of a `new URL(request.url)`, are the rule's forms). Decisions made here:
+
+- **Follow variables.** The issue's open question: flagging only `nextUrl.clone()` and redirects would miss the two
+  documented idioms (`const u = request.nextUrl.clone(); u.pathname = '/x'; return NextResponse.redirect(u)`, and the
+  same on `new URL(request.url)`), which hold the URL in a variable. Rejected: the narrower rule, which catches neither.
+- **Every source needs the request.** `<x>.nextUrl` counts only on an object named like the request, or on a route
+  handler's first parameter; `state.nextUrl.clone()` and `new URL(data.nextUrl).origin` pass. The sinks decide for a
+  clone, so `request.nextUrl.clone().searchParams.get('q')` passes.
+- **In the proxy only a string, an origin and a `baseUrl` are reported.** Next relativizes a proxy's same-origin
+  redirect however it was built, so a redirect through a helper, a ternary or a reassigned `let` passes there.
+  Rejected: allowing only a URL every use of which is a redirect's, which failed on all three.
+- **A log line is not a link.** A string of the whole URL handed straight to `console.*` is not reported, and the
+  string `request.url` never is except into a redirect, a base or a `baseUrl`. Rejected: exempting any call's
+  argument, which would pass `sendMail(`${u}`)`.
+- **A route handler's first parameter is the request**, by any name, in a function the file exports under an HTTP
+  verb. A header that names the visitor, read from a `const` bound to `headers()` or to the request's `headers`, is
+  reported too. Rejected (the issue's comment): adding `origin` and `referer` to the visitor's headers. Reading
+  `Origin` to compare it with an allow-list is a CORS or CSRF check, correct code, and the rule cannot tell that read
+  from one that builds a link.
