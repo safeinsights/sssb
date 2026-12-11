@@ -12748,3 +12748,10 @@ building the shell's half:
   also remembers the route it was going to from the start, not only one asked for while pending.
 - **`matchHashRoute` is the shell's own reader too** (`accept-invite/:id`, `personal-data/held/:id`, the team's
   activity with its query), so it is not a second router for apps alone.
+- **`appRoute` answers an element or `null`, for a signed-in person only, and its pages are framed.** `null` (a route
+  that is no page) shows the welcome screen outside the frame, as the server's not-found page is outside the protected
+  layout. A public page of the app, which the server serves outside `(protected)`, has no twin yet; a later optional
+  prop can add one without changing this one. Rejected: `ReactNode`, whose `false` rendered a blank page and counted
+  as a page at sign-in (round 1 of the review).
+- **The frame is given no route.** A frame that marks the active page reads it from its nav, which each host wires; a
+  route in `AppFrameProps` would be a hash in one host and a path in the other. The recipe says so.
