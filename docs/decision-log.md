@@ -12720,3 +12720,28 @@ wording. Decisions made here:
 - **An empty changeset** (`.changeset/pd-tick-release-review.md`): what this PR changes for an adopter (the warning, the
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
+
+## The authorization scan knows the kit by its file (2026-12-11, `fix/authz-scan-resolved-file`)
+
+safeinsights/sssb#478; ADR-0012's addendum of the same date. Decisions made here:
+
+- **Identity is the only match, for every importer.** A relative import of the kit's real file counts from anywhere,
+  an app's file included, since it is the real `authorize`. Rejected: keeping relative identity to files inside the
+  kit's `src` (2026-12-10), which bought nothing once spelling stopped counting.
+- **A bare specifier counts only under the module's own package name.** `#authorize` sent by `paths` to the kit's
+  real file does not count. Rejected: any specifier that lands on the file, which a package whose `types` names the
+  kit's file and whose `main` is its own would pass (ADR-0012's earlier objection).
+- **The kit is located with TypeScript's resolver under fixed options, not `require.resolve`.** It finds the same
+  installed file under Vitest and under `tsx`. Rejected: Node's resolver, which a loader rewrites through a tsconfig's
+  `paths` (the issue's second case); and walking `node_modules` by hand, which would reimplement `exports`.
+- **An app inside the package its `authorize` resolves into counts nothing**, unless its root sets `insideKit`, which
+  only the kit's own fixture scan does. Rejected: a containment check on the kit alone, which would miss the same
+  trick with an `authorizeModules` package.
+- **`requirePersonCaller` is matched by its file too; the page and inert allow-lists are not.** A look-alike resolver
+  could hand `authorize` any actor, the same hole as a look-alike `authorize`. The allow-lists (`INERT_IMPORTS`,
+  `PAGE_IMPORTS`, `PAGE_MEMBERS`, the port errors' module) mix SSSB's modules with Next's and next-intl's, so moving
+  them is a change of its own, filed as an issue.
+- **The scan's tests install a stand-in kit** (`packages/kit/test-fixture/scratch-kit.ts`) above their scratch apps,
+  holding only the three modules matched by file. Rejected: a test-only option that restores spelling, which would
+  leave the cases testing a rule no app runs; and linking the real kit, which would put its screens out of a page's
+  sight in every page case.

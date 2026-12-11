@@ -5870,7 +5870,7 @@ describe("the kit's own handlers, re-exported by a route (safeinsights/sssb#472)
         expect(kitCase(kit).outcome).toBe('authorized')
     })
 
-    it('counts a specifier a tsconfig path sends to the real file: the file is the module, not its spelling', () => {
+    it("does not count a specifier of another package's name, even one a tsconfig path sends to the real file", () => {
         const root = (dir: string) => {
             writeFileSync(
                 path.join(dir, 'tsconfig.json'),
@@ -5886,7 +5886,7 @@ describe("the kit's own handlers, re-exported by a route (safeinsights/sssb#472)
             return { tsconfig: path.join(dir, 'tsconfig.json') }
         }
         const kit = { 'src/server-lib/handlers.ts': handlers(AUTHORIZED, "import { authorize } from '#authorize'\n") }
-        expect(kitCase(kit, undefined, { root }).outcome).toBe('authorized')
+        expect(kitCase(kit, undefined, { root }).outcome).toBe('open')
     })
 
     it('does not count an import that could load another file beside the one TypeScript reads', () => {
@@ -6055,6 +6055,34 @@ describe("the kit's own handlers, re-exported by a route (safeinsights/sssb#472)
             }
             expect(postOf(files, root)).toBe('open')
             expect(postOf({ ...files, 'route.ts': body('./lib/look') }, root)).toBe('open')
+        })
+
+        it("counts no package.json whose types name the kit's file while its main is the app's own", () => {
+            // TypeScript reads `types`; a bundler loads `main`. A relative directory, and a package of another name.
+            const own = 'export function authorize(..._a: unknown[]) {}\n'
+            const kitFile = (from: string) =>
+                path.relative(from, path.join(SCRATCH, 'node_modules/@sssb/kit/src/authz/authorize.ts'))
+            const root = (dir: string) => {
+                for (const [at, name] of [
+                    ['lib/fake', 'fake'],
+                    ['node_modules/evil', 'evil'],
+                ] as const) {
+                    mkdirSync(path.join(dir, at), { recursive: true })
+                    writeFileSync(path.join(dir, at, 'own.js'), own)
+                    writeFileSync(
+                        path.join(dir, at, 'package.json'),
+                        JSON.stringify({
+                            name,
+                            version: '1.0.0',
+                            types: kitFile(path.join(dir, at)),
+                            main: './own.js',
+                        }),
+                    )
+                }
+                return {}
+            }
+            expect(postOf({ 'route.ts': body('./lib/fake') }, root)).toBe('open')
+            expect(postOf({ 'route.ts': body('evil') }, root)).toBe('open')
         })
 
         it('says why once where the kit does not resolve from the app, or resolves into the app itself', () => {
