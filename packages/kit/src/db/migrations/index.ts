@@ -25,6 +25,7 @@ import * as m0026 from './0026_org_provider_binding'
 import * as m0027 from './0027_org_time_zone'
 import * as m0028 from './0028_people_directory'
 import * as m0029 from './0029_audit_events_org_at_id_index'
+import * as m0030 from './0030_personal_data_replay_wait'
 
 /**
  * Static migration registry (no filesystem scanning — bundles cleanly into the Lambda migrator and
@@ -68,6 +69,7 @@ export const frameworkMigrations: Record<string, Migration> = {
     '0027_org_time_zone': m0027,
     '0028_people_directory': m0028,
     '0029_audit_events_org_at_id_index': m0029,
+    '0030_personal_data_replay_wait': m0030,
 }
 
 export const migrations: Record<string, Migration> = { ...frameworkMigrations, ...appMigrations }
