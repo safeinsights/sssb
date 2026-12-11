@@ -141,8 +141,9 @@ jobs:
     # which is then committed and tagged HERE only (the checkout keeps no credentials, so nothing can be pushed); the
     # release commit's own `lint-typecheck-unit` runs on it, at the bumped version (safeinsights/sssb#253);
     # `pack`'s frozen install, `publishable` and `pnpm pack` pack each package; `publish`'s `preflight` re-reads each
-    # tarball and asks npm what it already holds; and the pinned npm runs `publish --provenance --dry-run`, which prints
-    # what it would publish. A candidate plan (`-rc.N`) ends the job after the suite, before packing: out of pre mode none is planned.
+    # tarball and asks npm what it already holds; and `release.mjs publish … --dry-run`, the command release.yml's
+    # `publish` job runs, runs the pinned npm's `publish --provenance --dry-run`, which prints what it would publish. A
+    # candidate plan (`-rc.N`) ends the job after the suite, before packing: out of pre mode none is planned.
     # Left out: the CI gate (`wait-for-checks`, which this job is part of), and `pack`'s checks that the tag is a plain
     # version on `main` and is the commit that set the version (true by construction here). The job holds no id-token, no environment and no npm token: npm warns that
     # publishing needs a login even on the dry run, and its trusted publishers name release.yml's `npm-publish`
@@ -282,7 +283,7 @@ jobs:
                   todo=$(node scripts/release.mjs preflight "$version" "$sha" "$RUNNER_TEMP"/tarballs/*.tgz)
                   [ "$(jq length <<<"$todo")" -gt 0 ] || { echo "::error::preflight left nothing to publish"; exit 1; }
                   for file in $(jq -r '.[].file' <<<"$todo"); do
-                      npx --yes npm@11.21.2 publish "$file" --access public --provenance --dry-run
+                      node scripts/release.mjs publish "$version" "$sha" "$file" --dry-run
                   done
                   echo "A merge of this commit to main would publish v$version: $(jq -r '[.[].name] | join(", ")' <<<"$todo")" >> "$GITHUB_STEP_SUMMARY"
 

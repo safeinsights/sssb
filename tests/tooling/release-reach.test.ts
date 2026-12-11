@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
+import { NPM_PUBLISH, NPM_PUBLISH_FLAGS } from '../../scripts/release.mjs'
 
 /**
  * WHAT CAN REACH NPM (ADR-0014 P14). From P14 the fixed group is public, so a plain `vX.Y.Z` tag publishes it. This
@@ -45,7 +46,12 @@ const publishCommands = (script: string) =>
         .replace(/\\\n\s*/g, ' ')
         .split('\n')
         .map((line) => line.trim())
-        .filter((line) => /\b(npm|pnpm|yarn)\b.*\bpublish\b|changeset\s+publish/.test(line) && !/^\s*#/.test(line))
+        .filter(
+            (line) =>
+                /\b(npm|pnpm|yarn)\b.*\bpublish\b|changeset\s+publish|release\.mjs\S*\s+['"]?publish\b|publishWithRetry/.test(
+                    line,
+                ) && !/^\s*#/.test(line),
+        )
 
 describe('the one way onto npm', () => {
     it('release.yml starts only on a push to main or a release tag: never on a PR, another branch, or by hand', () => {
@@ -63,8 +69,9 @@ describe('the one way onto npm', () => {
         expect(publish.if).toBe("needs.pack.outputs.count != '0'")
         expect(environment(publish)).toBe('npm-publish')
         expect(publish.permissions).toEqual({ contents: 'read', 'id-token': 'write' })
+        // through release.mjs, which runs the pinned npm with provenance and retries a transient failure (#537)
         expect(publishCommands(runs(publish))).toEqual([
-            'npx --yes npm@11.21.2 publish "$file" --access public --provenance',
+            'node scripts/release.mjs publish "$VERSION" "$GITHUB_SHA" "$file"',
         ])
         expect(runs(publish)).toMatch(/release\.mjs preflight "\$VERSION" "\$GITHUB_SHA"/)
 
@@ -235,7 +242,7 @@ describe('the one way onto npm', () => {
             expect(script).toMatch(command)
         }
         expect(publishCommands(script)).toEqual([
-            'npx --yes npm@11.21.2 publish "$file" --access public --provenance --dry-run',
+            'node scripts/release.mjs publish "$version" "$sha" "$file" --dry-run',
         ])
         // the checker is copied before `prepare` runs anything that could rewrite it, as `push` copies it from a fresh
         // checkout; and what is rehearsed is this commit with `main` in it, as a merge would release it
@@ -254,10 +261,12 @@ describe('the one way onto npm', () => {
         expect(job.steps?.find((s) => s.name === 'take in main, as a merge to main would')?.run).toContain(
             'merge -q --no-edit origin/main',
         )
-        // the npm it rehearses with is the one `publish` publishes with
+        // it rehearses through the command `publish` publishes with, and that runs the pinned npm with provenance
         expect(runs(release.jobs.publish)).toContain(
-            'npx --yes npm@11.21.2 publish "$file" --access public --provenance',
+            'node scripts/release.mjs publish "$VERSION" "$GITHUB_SHA" "$file"',
         )
+        expect(NPM_PUBLISH).toEqual(['npx', '--yes', 'npm@11.21.2', 'publish'])
+        expect(NPM_PUBLISH_FLAGS).toEqual(['--access', 'public', '--provenance'])
         expect(script).not.toMatch(/git push|gh release|gh api/)
     })
 

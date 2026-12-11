@@ -13021,6 +13021,36 @@ safeinsights/sssb#394 left two questions open. Decisions made here:
   errors say what it did, as before. Under the `pg` driver no error is a `DatabaseUnavailableError`, so there a lost
   connection still counts as each row's failure; the issue's cases are the RDS Data API's.
 
+## A release's npm publish retries transient failures (2026-12-11, `ci/publish-retry`)
+
+safeinsights/sssb#537: v0.21.0's tag run published four packages, then failed on `@sssb/tools` with
+`TLOG_CREATE_ENTRY_ERROR` (Sigstore's transparency log answered 500). The release sat half-published until the failed
+job was re-run by hand. Decisions made here:
+
+- **The retry is `release.mjs publish`, a command in the file the `publish` job already checks out.** The job
+  sparse-checks-out three files and installs nothing. A script of its own would be a fourth file there, and so would
+  its dependency on the checker's `attestedCommit` and `packedManifest`. The npm command is `NPM_PUBLISH` and
+  `NPM_PUBLISH_FLAGS` in that file, pinned there and by `tests/tooling/release-reach.test.ts`, which now also counts a
+  `release.mjs publish` line as a publish wherever it appears: anywhere but `publish` it must carry `--dry-run`.
+  `release-dry-run` rehearses through the same command with `--dry-run`. `publishWithRetry` takes npm as a parameter
+  (`run`, by default the exported `runNpm`), so the tests script npm's answers, and one runs the real `runNpm` against
+  a stand-in that prints npm's codes on stderr, where npm prints them.
+- **Only a failure whose every npm error code is transient is retried:** `TLOG_CREATE_ENTRY_ERROR`, `E5xx`, `E429`,
+  `ETIMEDOUT`, `ERR_SOCKET_TIMEOUT`, `ECONNRESET`, `ECONNREFUSED` and `EAI_AGAIN`. There are four attempts, 30, 90 and 270 s apart. A failure with no code
+  or a mix of codes is not retried; nor is any other code (`E403`, `EOTP`, a validation error).
+- **Before each retry, npm's provenance is asked which commit the version on npm was built from.** This commit's means
+  an attempt landed though its answer was lost, so the tarball is done. Another commit's fails the job. A conflict
+  answer from npm (`EPUBLISHCONFLICT`, "cannot publish over the previously published versions") is read the same way,
+  after up to five looks 20 s apart. It counts as done only when the provenance names this commit, never on the
+  conflict alone.
+- **Provenance on every attempt; no fallback without it.** A retry signs again, which is a fresh signing.
+- **The `publish` job has `timeout-minutes: 120`.** One package's waits between attempts add up to 390 s, and a
+  conflict adds at most 80 s of looks. The limit leaves room for every package, and stops a hung npm well before
+  GitHub's 360-minute default.
+- **No `workflow_run` backstop that re-runs a failed tag run.** It would be a second workflow holding `actions: write`,
+  started by the release's own runs and never reviewed in one of them. The in-step retry covers the failure seen.
+  "Re-run failed jobs" stays the answer for anything else, and the preflight already makes it safe.
+
 ## `sssb/no-raw-request-origin` follows the request's URL (2026-12-11, `fix/raw-request-origin-sinks`)
 
 safeinsights/sssb#242. The abandoned branch `fix/raw-request-origin-redirects` (`a851796`) was the base: its visitor
