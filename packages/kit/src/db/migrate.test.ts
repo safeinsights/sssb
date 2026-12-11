@@ -165,25 +165,29 @@ describe('migrateToLatest refuses an app_user that is not ordinary', () => {
         await db.destroy()
     })
 
-    test("an app_user that owns anything, or is a member of a schema's owner", { timeout: 60_000 }, async () => {
-        const owner = await migratedThen(async (db) => {
-            await migrateToLatest(db)
-            await sql`ALTER TABLE jobs OWNER TO app_user`.execute(db)
-        })
-        await expect(migrateToLatest(owner)).rejects.toThrow(/"app_user" owner of relation public\.jobs/)
-        await owner.destroy()
+    test(
+        "an app_user that owns a relation itself, or is a member of a schema's owner",
+        { timeout: 60_000 },
+        async () => {
+            const owner = await migratedThen(async (db) => {
+                await migrateToLatest(db)
+                await sql`ALTER TABLE jobs OWNER TO app_user`.execute(db)
+            })
+            await expect(migrateToLatest(owner)).rejects.toThrow(/"app_user" owner of relation public\.jobs/)
+            await owner.destroy()
 
-        const schema = await migratedThen(async (db) => {
-            await migrateToLatest(db)
-            await sql`CREATE ROLE probe_schema_owner NOLOGIN`.execute(db)
-            await sql`CREATE SCHEMA probe_side AUTHORIZATION probe_schema_owner`.execute(db)
-            await sql`GRANT probe_schema_owner TO app_user`.execute(db)
-        })
-        await expect(migrateToLatest(schema)).rejects.toThrow(
-            /"app_user" member of "probe_schema_owner", which owns schema probe_side/,
-        )
-        await schema.destroy()
-    })
+            const schema = await migratedThen(async (db) => {
+                await migrateToLatest(db)
+                await sql`CREATE ROLE probe_schema_owner NOLOGIN`.execute(db)
+                await sql`CREATE SCHEMA probe_side AUTHORIZATION probe_schema_owner`.execute(db)
+                await sql`GRANT probe_schema_owner TO app_user`.execute(db)
+            })
+            await expect(migrateToLatest(schema)).rejects.toThrow(
+                /"app_user" member of "probe_schema_owner", which owns schema probe_side/,
+            )
+            await schema.destroy()
+        },
+    )
 
     test(
         'an app_user that owns a function or a type, or is a member of the role migrating',
