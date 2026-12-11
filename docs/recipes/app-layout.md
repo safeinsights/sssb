@@ -19,8 +19,8 @@ The signed-in frame is one component of your app, `apps/<app>/src/components/app
 | ------------- | ------------------------------------- |
 | `appName`     | the product's name, from your catalog |
 | `tenantName`  | the signed-in person's tenant         |
-| `nav`         | your primary nav                      |
-| `bell`        | the notification bell                 |
+| `nav`         | your primary nav (optional)           |
+| `bell`        | the notification bell (optional)      |
 | `orgSwitcher` | the switch between the person's teams |
 | `userMenu`    | profile, security, sign out           |
 | `children`    | the page, with any banners at its top |
@@ -28,9 +28,11 @@ The signed-in frame is one component of your app, `apps/<app>/src/components/app
 The frame lays the parts out. It does not build them: each host builds them, and hands them over.
 
 - **On the server**, the protected layout renders the frame through its client glue,
-  `apps/starter/src/app/[locale]/(protected)/frame-glue.tsx`. The glue builds the parts: the org switcher posts to your
+  `apps/<app>/src/app/[locale]/(protected)/frame-glue.tsx`. The glue builds the parts: the org switcher posts to your
   route, the menu loads pages or, in real mode, signs out through the provider's client (`RealUserMenu`, which the
-  layout builds), and the bell polls your notifications route. It passes the page as `children`. The layout already
+  layout builds), and, where the app has one, the bell polls its notifications route
+  (`apps/showcase/src/app/[locale]/(protected)/frame-glue.tsx`; the starter's glue has no bell). It passes the page as
+  `children`. The layout already
   hands JSX to a `'use client'` glue, so the authorization scan's page rules see nothing new.
 - **In the static demo**, your composition root passes the same component to `DemoShell` as `frame`
   (`apps/starter/src/demo-static/app.tsx`). The shell builds the same parts from its simulated world.
@@ -51,38 +53,45 @@ going (safeinsights/sssb#543).
 
 ## 2. A sidebar
 
-`apps/showcase/src/components/app-frame.tsx` is a sidebar frame in about forty lines:
+`apps/showcase/src/components/app-frame.tsx` is a sidebar frame:
 
-- Mantine's `AppShell`, with the header across the top, the nav in `AppShell.Navbar` and the page in `AppShell.Main`.
-- **`mode="static"`**. `AppShell`'s default, `fixed`, pins the header and the sidebar to the viewport. Both hosts put
-  the Simulator panel beside your page, and a fixed header or sidebar would sit over it. In `static` mode the sections
-  flow with the page.
-- Below a breakpoint (`navbar={{ breakpoint: 'md', collapsed: { mobile: !opened } }}`) the sidebar folds away. A
-  `Burger` in the header opens it (`hiddenFrom="md"`, its accessible name from your catalog), and choosing a page folds
-  it again.
-- `AppHeader` still draws the header row, given `bg="transparent"` so the shell's header shows through; its `nav` slot
-  holds the burger. The section on restyling `AppHeader` below covers what else it takes.
+- `AppHeader` across the top. Its `nav` slot holds a `Burger`, shown below Mantine's `md` breakpoint
+  (`hiddenFrom="md"`), whose accessible name comes from the catalog and which says whether the menu is open
+  (`aria-expanded`).
+- From `md` up, the nav in a column beside the page: a `Box component="nav"` with its own accessible name, shown with
+  `visibleFrom="md"`.
+- Below `md`, the same nav in a `Drawer` the burger opens; choosing a page closes it. A closed drawer renders nothing,
+  so a hidden menu leaves no links in the tab order.
 
-For a responsive top nav instead of a sidebar, the same pieces apply. Show the full nav from a breakpoint up
-(`visibleFrom`), and below it a `Burger` that opens the nav in a `Drawer` (`hiddenFrom`). Mantine's breakpoints and its
-`visibleFrom`/`hiddenFrom` props work the same in both hosts, since the demo is the same React app.
+Keep one landmark of each kind. `AppHeader` renders a `header`, and every screen of SSSB's and of the starter renders a
+`main`, so the frame adds only the `nav`. That rules out Mantine's `AppShell` here: its sections render `header`, `nav`
+and `main` elements of their own, which nest with those, and an accessibility check fails a page with two mains. Its
+default `fixed` mode also pins the header and sidebar to the viewport, over the Simulator panel that both hosts put
+beside your page.
+
+On a phone, `AppHeader`'s two groups wrap, so a crowded header grows a second line rather than overflow. To keep it to
+one, show less below a breakpoint: a frame that builds its own header row from the parts can hide the tenant's name, or
+fold the team switcher into the drawer, with `visibleFrom` and `hiddenFrom`. Those props, and Mantine's breakpoints,
+work the same in both hosts, since the demo is the same React app. A top nav instead of a sidebar uses the same
+pieces: the links in the header from a breakpoint up, and a burger and a drawer below it.
 
 A layout adds code to the single-file demo, which has a byte budget per app (`pnpm check:demo-size`). The showcase's
-sidebar cost about 31 KB. Raise your budget for a feature, in a commit of its own, with the reason where your app
-records its budget.
+sidebar added about 9 KB. If yours tips the budget, raise it for the feature, in a commit of its own, with the reason in
+`apps/<app>/DEMO-SIZE.md`.
 
 ## 3. A nav written once
 
 The nav is a part, so it is wired per host, but it is written once. `apps/showcase/src/components/app-nav.tsx` is a
-router-agnostic component that names pages by path and navigates through one callback:
+router-agnostic column of links that names its pages (`dashboard`, `org`, `personal-data`) and takes each page's
+address from its host:
 
 ```tsx
-<AppNav onNavigate={(target) => window.location.assign(`/${locale}/${target}`)} />   // the server's glue
-<AppNav onNavigate={go} />                                                             // the static demo
+<AppNav hrefFor={(target) => `/${locale}/${target}`} />   // the server's glue
+<AppNav hrefFor={(target) => `#/${target}`} />            // the static demo
 ```
 
-`go` is `@sssb/kit/demo-static/hash-route`'s. The paths are the same strings in both hosts (`dashboard`, `org`,
-`personal-data`), so the one line above is all that differs.
+That one line is all that differs. They are real links (`Button component="a"`), so a page opens in a new tab and reads
+as a link to a screen reader, in both hosts.
 
 With a `frame`, `DemoShell` adds nothing to your nav. It adds the operators' "Personal data requests" entry only to a
 shell with no frame. If your app has that page, offer the entry in your nav, as the server's does; the demo's world
@@ -106,6 +115,9 @@ appRoute={(route) => {
     return ticket ? <TicketScreen ticket={ticket} /> : <NotFoundScreen />
 }}
 ```
+
+Here `tickets`, `TicketScreen` and `NotFoundScreen` stand for your own rows and screens. SSSB's tests of the contract
+are in `packages/kit/src/demo-static/shell-frame.test.tsx`.
 
 `DemoShell` calls `appRoute` in two places:
 

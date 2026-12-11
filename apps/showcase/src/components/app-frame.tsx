@@ -33,6 +33,7 @@ export function AppFrame({ appName, tenantName, nav, bell, orgSwitcher, userMenu
                         size="sm"
                         aria-label={t('menu')}
                         aria-expanded={opened}
+                        data-testid="app-menu-burger"
                     />
                 }
                 bell={bell}
