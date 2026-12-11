@@ -6133,6 +6133,8 @@ describe("the kit's own handlers, re-exported by a route (safeinsights/sssb#472)
                     pathsTo({ '@sssb/kit/*': ['./shim/*', '../node_modules/@sssb/kit/src/*'] }),
                 ),
             ).toBe('open')
+            // A substitution with two `*` (TS5062) counts as loadable beside the real one: the scan cannot say what loads.
+            expect(postOf(route, pathsTo({ '@sssb/kit/authz/authorize': ['./a/*/b/*', real] }))).toBe('open')
             // The control: the one substitution alone counts.
             expect(postOf(route, pathsTo({ '@sssb/kit/authz/authorize': [real] }))).toBe('authorized')
             // A catch-all of ambient types none of whose substitutions loads anything falls through to node_modules.

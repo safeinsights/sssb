@@ -4299,7 +4299,7 @@ function loadablePathsSubstitutions(options: ts.CompilerOptions, base: string, s
     }
     return substitutions.filter((substitution) => {
         const substituted = substitutePathsStar(substitution, matched)
-        // One TypeScript refuses is counted as loadable: the scan cannot say what a bundler would make of it.
+        // One TypeScript reports as an error is counted as loadable: the scan cannot say what a bundler would make of it.
         if (substituted === undefined) return true
         const at = path.resolve(base, substituted)
         return isFile(at) || isDirectory(at) || [...SOURCE_EXTENSIONS, '.json'].some((ext) => isFile(at + ext))
@@ -4320,8 +4320,8 @@ function hasExportsMap(file: string): boolean {
 /**
  * A tsconfig `paths` substitution with the specifier's wildcard part put in for its `*`, as TypeScript and Next's
  * webpack do it: by `String.replace`, so a `$&` or `$$` in the captured part is read as a replacement pattern there
- * too, and the scan names the file they load. TypeScript refuses a substitution with more than one `*` (TS5062), so
- * one is no substitution at all: undefined.
+ * too, and the scan names the file they load. A substitution with more than one `*` is an error to TypeScript (TS5062,
+ * though it still resolves with the first), so the scan takes it as no substitution at all: undefined.
  */
 export function substitutePathsStar(substitution: string, captured: string): string | undefined {
     const stars = substitution.split('*').length - 1
