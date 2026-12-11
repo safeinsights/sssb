@@ -12754,3 +12754,12 @@ true), '')::uuid`, compared as `pg_get_expr` renders it (one rendering on pglite
   on the partition itself, so its remedy is to revoke that grant or give it RLS, FORCE and the predicate. Rejected:
   skipping partitions, as before, which let tenant A read tenant B's row through `p1`; and naming partitions in
   `RLS_EXEMPT`, which the earlier skip was written to avoid.
+- **From the review's first round, which found ACL-reading blind spots that predate this change**: a relation is
+  reachable when `app_user` is a member of its OWNER, whatever its ACL (a table never granted has none, and its owner
+  holds everything), and that ownership alone fails the check, exempt relations included, since an owner may disable
+  row-level security. Membership is read as `MEMBER`, not `USAGE`, so a role `app_user` may only `SET ROLE` to counts.
+  The predicate's text is trusted only over a `tenant_id` column of type `uuid`: over a domain or another type, an `=`
+  of the app's own can render identically and compare nothing. The predicate read once through a subquery,
+  `tenant_id = (SELECT NULLIF(...)::uuid)`, is accepted as the same predicate. An app's exceptions never excuse a
+  policy on one of SSSB's own tables. Rejected: refusing `polroles`-scoped policies' false positives, and holding
+  `SECURITY DEFINER` functions, both pre-existing and filed (safeinsights/sssb#538 for the functions).

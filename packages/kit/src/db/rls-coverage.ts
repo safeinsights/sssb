@@ -157,7 +157,35 @@ const TENANT_PREDICATE = "tenant_id = NULLIF(current_setting('app.current_tenant
 const RENDERED_TENANT_PREDICATES = new Set([
     "(tenant_id = (NULLIF(current_setting('app.current_tenant'::text, true), ''::text))::uuid)",
     "((NULLIF(current_setting('app.current_tenant'::text, true), ''::text))::uuid = tenant_id)",
+    // The same value read once per statement, `tenant_id = (SELECT NULLIF(...)::uuid)`, a common idiom for speed.
+    "(tenant_id = ( SELECT (NULLIF(current_setting('app.current_tenant'::text, true), ''::text))::uuid AS \"nullif\"))",
+    "(( SELECT (NULLIF(current_setting('app.current_tenant'::text, true), ''::text))::uuid AS \"nullif\") = tenant_id)",
 ])
+
+/**
+ * The relations SSSB's own migrations create. An app's `rlsPolicyExceptions` never excuses a policy on one: a
+ * framework table is held to the predicate whatever an app's migration did to its policies.
+ */
+const FRAMEWORK_RELATIONS = new Set(
+    [
+        'agreement_acceptances',
+        'agreements',
+        'audit_events',
+        'inbound_emails',
+        'job_schedules',
+        'job_status_changes',
+        'jobs',
+        'notification_prefs',
+        'notifications',
+        'organizations',
+        'people_directory',
+        'personal_data_requests',
+        'service_keys',
+        'tenants',
+        'webhook_deliveries',
+        'webhook_endpoints',
+    ].map((table) => `public.${table}`),
+)
 
 /** The table privileges a reachable relation may grant `app_user`, each one row-level security narrows. */
 const ROW_PRIVILEGES = new Set(['SELECT', 'INSERT', 'UPDATE', 'DELETE'])
@@ -179,6 +207,7 @@ const KIND_NAMES: Record<string, string> = {
     v: 'view',
     m: 'materialized view',
     f: 'foreign table',
+    S: 'sequence',
 }
 
 interface RelationRow {
@@ -188,8 +217,14 @@ interface RelationRow {
     enabled: boolean
     forced: boolean
     is_partition: boolean
-    /** `app_user` has its OWNER's privileges (a member of the owning role), so ENABLE-only RLS does not hold it. */
+    /**
+     * `app_user` is a member of its OWNER (the owner itself, or a role it belongs to at any depth, whatever the
+     * membership's INHERIT and SET options), so it may act as the owner: ENABLE-only RLS does not hold it, and the owner
+     * may TRUNCATE, ALTER (DISABLE ROW LEVEL SECURITY included) and DROP the relation, whatever its ACL says.
+     */
     app_user_owns: boolean
+    /** It has a `tenant_id` column of type `uuid` itself, not a domain or another type that may carry its own `=`. */
+    tenant_uuid: boolean
 }
 
 interface PolicyRow {
@@ -206,6 +241,7 @@ interface PolicyRow {
 interface PrivilegeRow {
     schema_name: string
     table_name: string
+    kind: string
     privilege_type: string
     scope: string
 }
@@ -231,13 +267,15 @@ export async function proveRlsCoverage(
         SELECT c.oid
         FROM pg_class c
         CROSS JOIN LATERAL aclexplode(c.relacl) a
-        WHERE a.grantee = 0 OR pg_has_role('app_user', a.grantee, 'USAGE')
+        WHERE a.grantee = 0 OR pg_has_role('app_user', a.grantee, 'MEMBER')
         UNION
         SELECT c.oid
         FROM pg_class c
         JOIN pg_attribute att ON att.attrelid = c.oid AND att.attacl IS NOT NULL
         CROSS JOIN LATERAL aclexplode(att.attacl) a
-        WHERE a.grantee = 0 OR pg_has_role('app_user', a.grantee, 'USAGE')
+        WHERE a.grantee = 0 OR pg_has_role('app_user', a.grantee, 'MEMBER')
+        UNION
+        SELECT c.oid FROM pg_class c WHERE pg_has_role('app_user', c.relowner, 'MEMBER')
     `
 
     const { rows } = await sql<RelationRow>`
@@ -248,7 +286,10 @@ export async function proveRlsCoverage(
                c.relrowsecurity                                                   AS enabled,
                c.relforcerowsecurity                                              AS forced,
                c.relispartition                                                   AS is_partition,
-               pg_has_role('app_user', c.relowner, 'USAGE')                       AS app_user_owns
+               pg_has_role('app_user', c.relowner, 'MEMBER')                      AS app_user_owns,
+               EXISTS (SELECT FROM pg_attribute att
+                       WHERE att.attrelid = c.oid AND att.attname = 'tenant_id' AND NOT att.attisdropped
+                         AND att.atttypid = 'uuid'::regtype)                      AS tenant_uuid
         FROM reachable r
         JOIN pg_class c ON c.oid = r.oid
         JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -307,6 +348,14 @@ export async function proveRlsCoverage(
 
     for (const row of rows) {
         const key = name(row)
+        // Ownership is beyond every grant and every policy that is not forced: the owner may DISABLE ROW LEVEL SECURITY.
+        // An exempt relation's owner is the privileged seeding path; app_user is never it either.
+        if (row.app_user_owns) {
+            failures.push(
+                `app_user is a member of the owner of ${key}, so it may act as the owner (TRUNCATE, ALTER ... DISABLE ` +
+                    `ROW LEVEL SECURITY, DROP); let a role app_user is not a member of own it`,
+            )
+        }
         if (RLS_EXEMPT[key] !== undefined) continue
 
         // A partition is here only when app_user holds a grant on the partition ITSELF: a query through the parent
@@ -344,7 +393,7 @@ export async function proveRlsCoverage(
             for (const policy of policies) {
                 if (!policy.permissive) continue
                 const blind = judge(
-                    key,
+                    row,
                     policy,
                     [policy.using_src, policy.check_src].filter((expression) => expression !== null),
                 )
@@ -363,20 +412,21 @@ export async function proveRlsCoverage(
     // promise — including the column-level and TRUNCATE/REFERENCES forms that has_table_privilege does not
     // report — and holds every other relation to the privileges row-level security narrows.
     const { rows: privileges } = await sql<PrivilegeRow>`
-        SELECT n.nspname AS schema_name, c.relname AS table_name, a.privilege_type AS privilege_type, 'table' AS scope
+        SELECT n.nspname AS schema_name, c.relname AS table_name, c.relkind::text AS kind,
+               a.privilege_type AS privilege_type, 'table' AS scope
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         CROSS JOIN LATERAL aclexplode(c.relacl) a
-        WHERE (a.grantee = 0 OR pg_has_role('app_user', a.grantee, 'USAGE'))
+        WHERE (a.grantee = 0 OR pg_has_role('app_user', a.grantee, 'MEMBER'))
           AND a.privilege_type <> 'SELECT'
           AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
         UNION ALL
-        SELECT n.nspname, c.relname, a.privilege_type, 'column'
+        SELECT n.nspname, c.relname, c.relkind::text, a.privilege_type, 'column'
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         JOIN pg_attribute att ON att.attrelid = c.oid AND att.attacl IS NOT NULL
         CROSS JOIN LATERAL aclexplode(att.attacl) a
-        WHERE (a.grantee = 0 OR pg_has_role('app_user', a.grantee, 'USAGE'))
+        WHERE (a.grantee = 0 OR pg_has_role('app_user', a.grantee, 'MEMBER'))
           AND a.privilege_type <> 'SELECT'
           AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
     `.execute(db)
@@ -386,7 +436,8 @@ export async function proveRlsCoverage(
         const key = `${privilege.schema_name}.${privilege.table_name}`
         const exemption = RLS_EXEMPT[key]
         if (exemption === undefined) {
-            if (ROW_PRIVILEGES.has(privilege.privilege_type)) continue
+            // Only a table carries row-level security; any other kind app_user reaches already fails above.
+            if (ROW_PRIVILEGES.has(privilege.privilege_type) || !CAN_CARRY_RLS.has(privilege.kind)) continue
             const why = BEYOND_ROWS[privilege.privilege_type] ?? 'row-level security does not narrow it'
             failures.push(
                 `app_user holds ${privilege.privilege_type} (${privilege.scope}-level) on ${key}: ${why}. Grant ` +
@@ -473,7 +524,7 @@ function provenWrite(
         const check = policy.check_src ?? policy.using_src
         const evaluated =
             write === 'INSERT' ? [check] : write === 'UPDATE' ? [policy.using_src, check] : [policy.using_src]
-        const blind = judge(key, policy, evaluated)
+        const blind = judge(relation, policy, evaluated)
         if (blind.length > 0) {
             failures.push(
                 `${key} declares ${write}, and its permissive policy \`${policy.policy_name}\` admits ${write} ` +
@@ -487,7 +538,7 @@ function provenWrite(
 
 /** Judges a policy's expressions: {@link predicateJudge}. */
 interface PredicateJudge {
-    (key: string, policy: PolicyRow, expressions: readonly (string | null)[]): string[]
+    (relation: RelationRow, policy: PolicyRow, expressions: readonly (string | null)[]): string[]
     /** One failure line for each exception no policy needed: it names nothing, or a policy that isolates already. */
     stale(): string[]
 }
@@ -500,13 +551,17 @@ interface PredicateJudge {
  */
 function predicateJudge(exceptions: RlsPolicyExceptions): PredicateJudge {
     const used = new Set<string>()
-    const judge = (key: string, policy: PolicyRow, expressions: readonly (string | null)[]): string[] => {
-        const excepted = Object.hasOwn(exceptions, key) && Object.hasOwn(exceptions[key]!, policy.policy_name)
+    const judge = (relation: RelationRow, policy: PolicyRow, expressions: readonly (string | null)[]): string[] => {
+        const key = `${relation.schema_name}.${relation.table_name}`
+        const excepted =
+            !FRAMEWORK_RELATIONS.has(key) &&
+            Object.hasOwn(exceptions, key) &&
+            Object.hasOwn(exceptions[key]!, policy.policy_name)
         const blind: string[] = []
         for (const expression of expressions) {
             if (expression === null) {
                 blind.push('(no expression: every row)')
-            } else if (!isolatesTenant(expression)) {
+            } else if (!relation.tenant_uuid || !isolatesTenant(expression)) {
                 if (excepted && expression.includes(TENANT_SETTING)) used.add(`${key} ${policy.policy_name}`)
                 else blind.push(expression)
             }
@@ -520,8 +575,8 @@ function predicateJudge(exceptions: RlsPolicyExceptions): PredicateJudge {
                 .map(
                     (policy) =>
                         `rlsPolicyExceptions names the policy \`${policy}\` on ${key}, which excuses nothing here: ` +
-                        'no such permissive policy on a relation app_user reaches, or it holds rows to the tenant ' +
-                        'predicate already — stale exception',
+                        'no such permissive policy on a relation app_user reaches, it holds rows to the tenant ' +
+                        "predicate already, or the relation is SSSB's own, whose policies no app excuses — stale exception",
                 ),
         )
     return judge

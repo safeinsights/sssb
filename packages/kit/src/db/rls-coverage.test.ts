@@ -399,3 +399,87 @@ describe('the RLS coverage check, on partitions', () => {
         expect(failures).toBe('')
     }, 60_000)
 })
+
+/** Round one of the review of safeinsights/sssb#343 and #212: what the ACL alone does not show. */
+describe('the RLS coverage check, on ownership and membership', () => {
+    it('fails a table app_user owns, or a role it belongs to owns, though nothing was ever granted on it', async () => {
+        const owned = await coverageFailures(async (db) => {
+            await sql`CREATE TABLE probe_owned (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)`.execute(db)
+            await sql`ALTER TABLE probe_owned OWNER TO app_user`.execute(db)
+        })
+        expect(owned).toContain('app_user is a member of the owner of public.probe_owned')
+        expect(owned).toContain('public.probe_owned is reachable by app_user but has no ROW LEVEL SECURITY')
+
+        const throughRole = await coverageFailures(async (db) => {
+            await isolatedTable(db)
+            await sql`REVOKE ALL ON probe_notes FROM app_user`.execute(db)
+            await sql`CREATE ROLE probe_reviewer NOLOGIN`.execute(db)
+            await sql`GRANT probe_reviewer TO app_user`.execute(db)
+            await sql`ALTER TABLE probe_notes OWNER TO probe_reviewer`.execute(db)
+        })
+        expect(throughRole).toContain('app_user is a member of the owner of public.probe_notes')
+    }, 120_000)
+
+    it('fails a privilege held through a membership that only lets app_user SET ROLE', async () => {
+        const failures = await coverageFailures(async (db) => {
+            await sql`CREATE ROLE probe_trunc NOLOGIN`.execute(db)
+            await sql`GRANT probe_trunc TO app_user WITH INHERIT FALSE, SET TRUE`.execute(db)
+            await sql`GRANT TRUNCATE ON jobs TO probe_trunc`.execute(db)
+        })
+        expect(failures).toContain('app_user holds TRUNCATE (table-level) on public.jobs')
+    }, 60_000)
+
+    it('names a reachable sequence once, by its kind', async () => {
+        const failures = await coverageFailures(async (db) => {
+            await sql`CREATE SEQUENCE probe_seq`.execute(db)
+            await sql`GRANT USAGE, UPDATE ON probe_seq TO app_user`.execute(db)
+        })
+        expect(failures).toContain('public.probe_seq is a sequence reachable by app_user')
+        expect(failures).not.toContain('holds USAGE')
+    }, 60_000)
+})
+
+describe('the RLS coverage check, on what the predicate compares', () => {
+    it("fails the predicate's text over a tenant_id that is not a uuid, whose = may be anything", async () => {
+        const failures = await coverageFailures(async (db) => {
+            await sql`CREATE DOMAIN probe_tenant_ref AS uuid`.execute(db)
+            await sql`CREATE FUNCTION probe_any(probe_tenant_ref, uuid) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT true'`.execute(
+                db,
+            )
+            await sql`CREATE OPERATOR = (LEFTARG = probe_tenant_ref, RIGHTARG = uuid, FUNCTION = probe_any)`.execute(db)
+            await sql`CREATE TABLE probe_loose (id uuid PRIMARY KEY, tenant_id probe_tenant_ref NOT NULL)`.execute(db)
+            await sql`GRANT SELECT ON probe_loose TO app_user`.execute(db)
+            await sql`ALTER TABLE probe_loose ENABLE ROW LEVEL SECURITY`.execute(db)
+            await sql`ALTER TABLE probe_loose FORCE ROW LEVEL SECURITY`.execute(db)
+            await sql.raw(`CREATE POLICY tenant_isolation ON probe_loose USING (tenant_id = ${TENANT})`).execute(db)
+        })
+        expect(failures).toContain('public.probe_loose has a permissive policy `tenant_isolation`')
+    }, 60_000)
+
+    it('passes the predicate read once per statement, through a subquery', async () => {
+        const failures = await coverageFailures(async (db) => {
+            await isolatedTable(db)
+            await sql
+                .raw(`CREATE POLICY read_once ON probe_notes FOR SELECT USING (tenant_id = (SELECT ${TENANT}))`)
+                .execute(db)
+            await sql
+                .raw(`CREATE POLICY read_once_back ON probe_notes FOR SELECT USING ((SELECT ${TENANT}) = tenant_id)`)
+                .execute(db)
+        })
+        expect(failures).toBe('')
+    }, 60_000)
+
+    it("never excuses a policy on SSSB's own tables", async () => {
+        const failures = await coverageFailuresExcepting(
+            { 'public.jobs': { tenant_isolation: 'an app says so' } },
+            async (db) => {
+                await sql`DROP POLICY tenant_isolation ON jobs`.execute(db)
+                await sql`CREATE POLICY tenant_isolation ON jobs USING (current_setting('app.current_tenant', true) IS NOT NULL)`.execute(
+                    db,
+                )
+            },
+        )
+        expect(failures).toContain('public.jobs has a permissive policy `tenant_isolation` that does not hold rows')
+        expect(failures).toContain('names the policy `tenant_isolation` on public.jobs, which excuses nothing here')
+    }, 60_000)
+})
