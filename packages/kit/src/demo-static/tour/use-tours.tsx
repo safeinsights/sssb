@@ -249,8 +249,8 @@ export function useTours(
     const [castStage, setCastStage] = useState<CastStage | null>(null)
     // A switch under way answers `cancelled` through this when the stage comes down first.
     const cancelSwitchRef = useRef<(() => void) | null>(null)
-    // Set when the step's own switch was refused: the story must not move on as someone it is not.
-    const switchRefusedRef = useRef(false)
+    // Set when a switch in the step's advance did not happen: the story must not move on as someone it is not.
+    const holdStepRef = useRef(false)
     // Read by the driver's stage actions, which run after the render that started them.
     const sourceRef = useRef(source)
     useEffect(() => {
@@ -333,14 +333,14 @@ export function useTours(
                 .then(() => world.select(`person:${person}`))
                 .catch(() => false)
                 .then((made) => (made ? ('made' as const) : ('refused' as const)))
-            return Promise.race([switched, cancelled]).then((outcome) => {
-                if (outcome === 'refused') switchRefusedRef.current = true
-                return outcome
-            })
+            return Promise.race([switched, cancelled])
         },
         closeStage: () => {
             cancelSwitchRef.current = null
             setCastStage(null)
+        },
+        holdStep: () => {
+            holdStepRef.current = true
         },
     }
 
@@ -447,18 +447,20 @@ export function useTours(
         writeResumeMarker(
             idx + 1 < tour.steps.length ? { tourId: tour.id, idx: idx + 1, misses: missesRef.current } : null,
         )
-        switchRefusedRef.current = false
+        holdStepRef.current = false
         if (step?.advance) {
             setSpotlight(null) // the vignette lifts before the cursor clicks through it
             await runScript(step.advance, addMiss, { phase: 'advance', stage: bridge })
         }
         // Exit (or anything else that moved the tour) while this awaited: that already settled the tour.
         if (runTokenRef.current !== token) return
-        // The step's switch was refused: the next step's story is about someone the viewer has not become, so stay
+        // The step's switch did not happen: the next step's story is about someone the viewer has not become, so stay
         // here (the miss says why) and put the resume marker back, so Next tries again.
-        if (switchRefusedRef.current) {
+        if (holdStepRef.current) {
             writeResumeMarker({ tourId: tour.id, idx, misses: missesRef.current })
             setAdvancing(false)
+            hideCursor()
+            setSpotlight(step?.spotlight ?? null)
             return
         }
         setAdvancing(false)

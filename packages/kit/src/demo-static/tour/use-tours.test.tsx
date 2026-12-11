@@ -854,9 +854,12 @@ describe('useTours, the cast switcher (safeinsights/sssb#522) and the focus (#52
         await act(async () => {
             byTestId('tour-next')!.click()
         })
-        await until(() => step() === '3')
+        await until(() => missTargets().length > 1)
+        await until(() => byTestId('tour-next')?.getAttribute('data-loading') !== 'true')
         expect(missTargets()).toContainEqual(expect.stringContaining('person-z (not in the cast)'))
         expect(select).not.toHaveBeenCalled()
+        // A switch that did not happen holds the step, whatever the reason.
+        expect(step()).toBe('2')
     })
 
     it('stays on the step when the host refuses the switch, records the miss, and takes the stage down', async () => {

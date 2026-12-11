@@ -174,6 +174,8 @@ export interface StageBridge {
     switchPerson: (person: string) => Promise<'made' | 'refused' | 'cancelled'>
     /** Take the stage down. */
     closeStage: () => void
+    /** A switch in this step's advance did not happen: the engine keeps the story on the step (Next tries again). */
+    holdStep: () => void
 }
 
 /** Where a script runs: on a step's entry (`script`), or when the viewer presses Next (`advance`). */
@@ -184,6 +186,8 @@ interface ScriptContext {
     miss: (action: string, target: string) => void
     phase: ScriptPhase
     stage: StageBridge | undefined
+    /** Set by an action after which the rest of the script must not run (a switch that did not happen). */
+    halted: boolean
 }
 
 /** Poll for a selector until the deadline. Returns null (and stays silent) — callers decide whether a
@@ -296,25 +300,37 @@ async function switchToAction(ctx: ScriptContext, person: string) {
         ctx.miss('switchTo', `${person} (only in advance)`)
         return
     }
+    // From here on, a switch that did not happen stops the script and holds the step: what follows it, and the next
+    // step's story, are about someone the viewer has not become.
+    const failed = (why: string) => {
+        if (!ctx.alive()) return
+        ctx.miss('switchTo', `${person} (${why})`)
+        ctx.halted = true
+        ctx.stage?.holdStep()
+    }
     if (!ctx.stage) {
-        ctx.miss('switchTo', `${person} (this host has no stage)`)
+        failed('this host has no stage')
         return
     }
     const opened = ctx.stage.openCast(person)
     if ('miss' in opened) {
-        ctx.miss('switchTo', `${person} (${opened.miss})`)
+        failed(opened.miss)
         return
     }
     try {
         await sleep(700) // the viewer sees who is on stage before the cursor arrives
         // The cursor picks the tile (glide and ripple), and the pick is the host's own switch.
         const tile = await moveTo(ctx, 'switchTo', opened.tile)
-        if (!tile) return
+        if (!tile) {
+            if (ctx.alive()) ctx.halted = true
+            ctx.stage.holdStep()
+            return
+        }
         await ripple()
         await sleep(500)
         if (!ctx.alive()) return
         const outcome = await ctx.stage.switchPerson(person)
-        if (outcome === 'refused' && ctx.alive()) ctx.miss('switchTo', `${person} (the switch was refused)`)
+        if (outcome === 'refused') failed('the switch was refused')
         if (outcome === 'made') await sleep(700) // the new person's world shows behind the stage before it lifts
     } finally {
         ctx.stage.closeStage()
@@ -462,12 +478,13 @@ export async function runScript(
         miss: (action, target) => onMiss({ action, target }),
         phase: options.phase ?? 'script',
         stage: options.stage,
+        halted: false,
     }
     driving += 1
     try {
         await sleep(350) // let the step's screen render before the cursor arrives
         for (const action of script) {
-            if (!ctx.alive()) return
+            if (!ctx.alive() || ctx.halted) return
             try {
                 await runAction(ctx, action)
             } catch (error) {

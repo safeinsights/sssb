@@ -268,16 +268,6 @@ export function SimulatorPanel({
         window.addEventListener('load', onLoad, { once: true })
         return () => window.removeEventListener('load', onLoad)
     }, [])
-    // The tab the panel shows: the one chosen, unless a running tour's focus hides it (a tab remembered from before the
-    // tour, say). Then its first tab, so the content never belongs to a tab whose button is gone.
-    const tabInFocus = (id: string) => !focus?.tabs || id === 'tours' || focus.tabs.includes(id)
-    const shownTab = tabInFocus(activeTab) ? activeTab : (focus?.tabs?.[0] ?? 'people')
-    const mountState = { activeTab: shownTab, collapsed, pageLoaded }
-    // A kept-mounted tab hidden behind the collapsed pill still needs its panel in the DOM, at the
-    // SAME tree position it had while expanded — an iframe that moves is an iframe that reloads.
-    const keepPanel = !collapsed || extraTabs.some((tab) => tabMount(tab, mountState) === 'hidden')
-    // A core tab's content shows only in an expanded panel (the hidden kept-alive panel holds nothing else).
-    const showing = (tab: string) => !collapsed && shownTab === tab
 
     // Host `extraTabs` slot in between Hooks and Errors — where Actors sat when it was hard-coded — so
     // visual order and the `simulator-tab-<id>` testids are preserved as app tabs register.
@@ -297,6 +287,18 @@ export function SimulatorPanel({
     // A running tour's focus: its tabs (and Tours), its cast, its kinds of work. Each counts what it left out.
     const focusTabs = focus?.tabs ? [...focus.tabs, 'tours'] : undefined
     const { shown: tabs, hidden: hiddenTabs } = narrow(allTabs, focusTabs, (tab) => tab.id)
+    // The tab the panel shows: the one chosen, unless a running tour's focus hides it (a tab remembered from before the
+    // tour, say). Then the first tab the focus leaves on this host, so the content never belongs to a tab whose button
+    // is gone, nor to a tab this host does not have.
+    const shownTab = tabs.some((tab) => tab.id === activeTab)
+        ? activeTab
+        : (tabs.find((tab) => tab.id !== 'tours')?.id ?? tabs[0]?.id ?? 'people')
+    const mountState = { activeTab: shownTab, collapsed, pageLoaded }
+    // A kept-mounted tab hidden behind the collapsed pill still needs its panel in the DOM, at the
+    // SAME tree position it had while expanded — an iframe that moves is an iframe that reloads.
+    const keepPanel = !collapsed || extraTabs.some((tab) => tabMount(tab, mountState) === 'hidden')
+    // A core tab's content shows only in an expanded panel (the hidden kept-alive panel holds nothing else).
+    const showing = (tab: string) => !collapsed && shownTab === tab
     // The person the app shows now stays listed, cast or not: the People tab never hides who you are.
     const focusPeople =
         focus?.people && viewpoint && !focus.people.includes(viewpoint) ? [...focus.people, viewpoint] : focus?.people
@@ -334,6 +336,7 @@ export function SimulatorPanel({
         setHydrated(true)
         onExpandedChange?.(!storedCollapsed)
         onTabChange?.(storedTab)
+        reportedTab.current = storedTab
         // Intentionally mount-only: syncs the caller's poll loop with the persisted state once.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
@@ -375,9 +378,13 @@ export function SimulatorPanel({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [expandRequest])
 
-    // The host polls the tab it was told about: tell it about the one the panel shows.
+    // The host polls the tab it was last told about: tell it whenever the one the panel shows changes, a tour's focus
+    // moving it away and back included. Null until the mount effect has told it the first time.
+    const reportedTab = useRef<string | null>(null)
     useEffect(() => {
-        if (shownTab !== activeTab) onTabChange?.(shownTab)
+        if (reportedTab.current === null || reportedTab.current === shownTab) return
+        reportedTab.current = shownTab
+        onTabChange?.(shownTab)
         // Only when what shows changes.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [shownTab])
@@ -458,6 +465,7 @@ export function SimulatorPanel({
         setActiveTab(tab)
         window.localStorage.setItem(TAB_KEY, tab)
         onTabChange?.(tab)
+        reportedTab.current = tab
     }
 
     // A tour told through its own overlays hides the pill; the tour bar's Simulator button is then the way in.
