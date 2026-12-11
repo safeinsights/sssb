@@ -1186,6 +1186,24 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         expect(byTestId('tour-stage-job-card')).toBeNull()
     })
 
+    it("keeps a job's card up when a full page of newer jobs pushes it off the host's list", async () => {
+        const world = { jobs: [job('j-old', 'completed')], onSend: () => world.jobs.unshift(job('j-mine', 'running')) }
+        await mountCards('card-job', world)
+        await next()
+        const card = () => byTestId('tour-stage-job')
+        await until(() => card() !== null)
+        // Fifty newer jobs arrive, and the host lists only the newest fifty: the read says nothing about the job.
+        await act(async () => {
+            world.jobs.splice(
+                0,
+                world.jobs.length,
+                ...Array.from({ length: 50 }, (_, index) => ({ ...job(`j-other-${index}`, 'queued'), kind: 'other' })),
+            )
+        })
+        await act(() => sleep(1_500))
+        expect(card()!.getAttribute('data-status')).toBe('running')
+    })
+
     it('shows only the entries its actor logs after the card opens, with the title from the app', async () => {
         await mountCards('card-actor', {})
         publishActorLog('fixture-actor', { at: '2026-12-11T10:00:00.000Z', line: 'GET /before' })
