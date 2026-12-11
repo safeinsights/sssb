@@ -4,8 +4,10 @@ import type { MessageTree } from '@sssb/kit/i18n/messages'
  * The APP's i18n registration (the seam side of @sssb/kit/i18n/namespaces.ts, ADR-0012). The catalogs are
  * PHYSICALLY split along the namespace partition: the framework owns FRAMEWORK_NAMESPACES in
  * `packages/kit/src/i18n/messages/*.json`; this app owns APP_NAMESPACES in `apps/showcase/messages/*.json`.
- * Together they partition the merged catalog (DISJOINT + exhaustive), enforced by
- * the conformance suite's `i18n-partition` check (src/sssb.conformance.test.ts).
+ * Together they partition the composed catalog (DISJOINT + exhaustive), enforced by
+ * the conformance suite's `i18n-partition` check (src/sssb.conformance.test.ts). The catalog also overrides a framework
+ * message under its framework namespace (not listed here): `auth.signInSubtitle`, the developer-facing subtitle this
+ * demonstration app keeps on its sign-in screen.
  *
  * `actors`, `appNotifications`, `tours` and `presets` are here because the copy for an app-registered
  * Simulator actor, notification kind, walkthrough and demo preset belongs to the app that

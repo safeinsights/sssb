@@ -1384,3 +1384,20 @@ More exactly, it is `require.resolve` as the process running the scan answers it
 Vitest, which leaves Node's resolver alone, while a loader such as `tsx` rewrites it through a tsconfig's `paths`. The
 "separate change, filed as an issue" there is safeinsights/sssb#478, which now also holds that point and the case of an
 app that is itself the kit.
+
+## Addendum (2026-12-11): an app's catalog may override a framework message
+
+The namespace partition stays as "Composed unions" states it: FRAMEWORK and APP namespaces are disjoint, and the
+composed catalog's top-level keys are exactly their union. What changes is what an app's catalog may hold: besides
+its own namespaces, a framework namespace with keys the framework's catalog already has, each an override of the
+framework's message (safeinsights/sssb#517). Every load site composes the two halves with one helper,
+`composeMessages({ framework, app })` in `packages/kit/src/i18n/messages.ts`, so the app's message wins at each: the
+request config and a person's copy of their data on the server (both through `packages/kit/src/i18n/load.ts`), and
+each app's static demo. The conformance suite's `i18n-partition` check holds an override to a message that exists, in
+every locale, with no argument or tag the framework does not pass (`overrideProblems`). The framework's copy is
+written for any app; the demonstration app's developer-facing sign-in subtitle is its own override.
+
+**Rejected.** A separate overrides file or seam export (`loadAppOverrides`): a second door for the same catalog, which
+every app would have to wire and every load site to read, where the app's catalog already reaches each one. Copy as
+screen props (a `subtitle` prop on `SignInScreen`): it reaches one screen and leaves every other framework string,
+the emails' included, fixed.

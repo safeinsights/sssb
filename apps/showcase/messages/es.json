@@ -179,5 +179,8 @@
             "rejected": "rechazó una escalación",
             "cancelled": "retiró una escalación"
         }
+    },
+    "auth": {
+        "signInSubtitle": "Una sola interfaz de acceso en todos los modos: personas locales en desarrollo y demo, Clerk en producción."
     }
 }

@@ -482,8 +482,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 
 - No hard-coded UI strings: all copy goes through next-intl, accessible names, placeholders, titles and alt text
   included (`sssb/no-jsx-literals`, `sssb/no-literal-a11y-copy`). The app's namespaces live in `messages/en.json` and
-  `messages/es.json`; the framework ships its own catalog, and the two are deep-merged wherever messages load. The
-  merged catalogs stay key- and placeholder-identical.
+  `messages/es.json`; the framework ships its own catalog, and the two are composed wherever messages load, with
+  `composeMessages` from `@sssb/kit/i18n/messages` (the static demo's `src/demo-static/messages.ts`): the app's over the
+  framework's. The composed catalogs stay key- and placeholder-identical.
+- To change the framework's copy (the sign-in screen's subtitle, the team switcher's label), put the key in your own
+  catalog under its framework namespace, `"auth": { "signInSubtitle": "…" }`, in every locale: your message wins on the
+  server, in emails, in a person's copy of their data and in the static demo. An override names a message the
+  framework's catalog has, and may leave out the framework's arguments and tags but use no other; the conformance
+  suite's `i18n-partition` check holds it there, and names an override whose key an upgrade renamed or removed.
 - The deployment's theme tokens (primary color, radius) are `config/theme.ts`, held in `params.ui.theme` and exported
   by the identity seam as `themeTokens`. A tenant whose seed record sets its own keeps them. Never fork `getTenantTheme`
   to change either.

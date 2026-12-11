@@ -13,7 +13,7 @@ import {
 import { expect } from 'vitest'
 import enFramework from '../../i18n/messages/en.json'
 import esFramework from '../../i18n/messages/es.json'
-import { mergeMessages, type MessageTree } from '../../i18n/messages'
+import { composeMessages, type MessageTree } from '../../i18n/messages'
 import { FRAMEWORK_NAMESPACES } from '../../i18n/namespaces'
 import type { CheckImpl } from './types'
 
@@ -21,9 +21,24 @@ import type { CheckImpl } from './types'
 // collected, so a seam that fails to load fails its checks by name instead of the whole file.
 const seamMessages = () => import('@sssb/app-config/messages')
 
+/** The app catalog's top-level keys, sorted: its own namespaces, and the framework namespaces it overrides keys in. */
+const appCatalogProblems = (app: MessageTree, appNamespaces: readonly string[], locale: string): string[] => {
+    const framework: readonly string[] = FRAMEWORK_NAMESPACES
+    const problems: string[] = []
+    for (const ns of appNamespaces)
+        if (!(ns in app)) problems.push(`${locale}: ${ns} is in APP_NAMESPACES, not in the catalog`)
+    for (const key of Object.keys(app)) {
+        if (!appNamespaces.includes(key) && !framework.includes(key)) {
+            problems.push(`${locale}: ${key} is neither in APP_NAMESPACES nor a framework namespace`)
+        }
+    }
+    return problems
+}
+
 /**
- * `i18n-partition`: the framework/app namespace partition (ADR-0012), and it is PHYSICAL: each side's catalog must
- * hold exactly its own namespaces, the two lists must be DISJOINT, and the merged catalog's top-level keys must be
+ * `i18n-partition`: the framework/app namespace partition (ADR-0012), and it is PHYSICAL: the framework's catalog holds
+ * exactly its own namespaces, the app's holds its own (APP_NAMESPACES) and may hold a framework namespace only to
+ * override keys in it (`overrideProblems`), the two lists are DISJOINT, and the composed catalog's top-level keys are
  * exactly their union — so no namespace is orphaned or served twice. (en/es parity is `i18n-parity`.)
  */
 export const i18nPartition: CheckImpl = {
@@ -36,14 +51,29 @@ export const i18nPartition: CheckImpl = {
         "the framework catalog's top-level keys are exactly FRAMEWORK_NAMESPACES": () => {
             expect(Object.keys(enFramework).sort()).toEqual([...FRAMEWORK_NAMESPACES].sort())
         },
-        "the app catalog's top-level keys are exactly APP_NAMESPACES": async () => {
+        "the app catalog's top-level keys are APP_NAMESPACES, and framework namespaces it overrides": async () => {
             const { APP_NAMESPACES, loadAppMessages } = await seamMessages()
-            expect(Object.keys(await loadAppMessages('en')).sort()).toEqual([...APP_NAMESPACES].sort())
+            const problems = [
+                ...appCatalogProblems(await loadAppMessages('en'), APP_NAMESPACES, 'en'),
+                ...appCatalogProblems(await loadAppMessages('es'), APP_NAMESPACES, 'es'),
+            ]
+            expect(problems).toEqual([])
         },
-        "the MERGED catalog's top-level keys are exactly FRAMEWORK ∪ APP": async () => {
+        "the app's overrides replace framework messages, in every locale, with no argument or tag the framework lacks":
+            async () => {
+                const { loadAppMessages } = await seamMessages()
+                expect(
+                    overrideProblems(
+                        { en: enFramework, es: esFramework },
+                        { en: await loadAppMessages('en'), es: await loadAppMessages('es') },
+                    ),
+                ).toEqual([])
+            },
+        "the COMPOSED catalog's top-level keys are exactly FRAMEWORK ∪ APP": async () => {
             const { APP_NAMESPACES, loadAppMessages } = await seamMessages()
             const union = [...FRAMEWORK_NAMESPACES, ...APP_NAMESPACES].sort()
-            expect(Object.keys(mergeMessages(enFramework, await loadAppMessages('en'))).sort()).toEqual(union)
+            const composed = composeMessages({ framework: enFramework, app: await loadAppMessages('en') })
+            expect(Object.keys(composed).sort()).toEqual(union)
         },
     },
 }
@@ -147,12 +177,79 @@ export function parityProblems(en: MessageTree, es: MessageTree): string[] {
     return problems
 }
 
+/**
+ * Every way an app's override of the framework's copy would not work (safeinsights/sssb#517). An override is a key,
+ * under a framework namespace in the app's catalog, that replaces the framework's message of that key. It must:
+ * - name a message the framework's catalog has (a key the framework never reads would be dead copy, and a typo);
+ * - be overridden in every locale, so no person reads the app's wording in one language and the framework's in another;
+ * - use no argument or tag the framework does not pass: each `name:type` of its ICU signature is the framework's, or a
+ *   plain `{name}` of an argument the framework passes (an override may drop the framework's arguments). A framework
+ *   message that is not ICU (read with `t.raw()`) is compared by its `{name}` placeholders the same way.
+ * `framework` and `app` are each one catalog per locale; the app's own namespaces are not looked at.
+ */
+export function overrideProblems(
+    framework: Readonly<Record<string, MessageTree>>,
+    app: Readonly<Record<string, MessageTree>>,
+): string[] {
+    const namespaces: readonly string[] = FRAMEWORK_NAMESPACES
+    const overridesOf = (tree: MessageTree): Map<string, string> => {
+        const out = new Map<string, string>()
+        for (const [ns, value] of Object.entries(tree)) {
+            if (!namespaces.includes(ns)) continue
+            if (typeof value === 'string') out.set(ns, value)
+            else for (const [key, message] of flatten(value, ns)) out.set(key, message)
+        }
+        return out
+    }
+    const locales = Object.keys(app)
+    const byLocale = new Map(locales.map((locale) => [locale, overridesOf(app[locale]!)]))
+    const problems: string[] = []
+    const every = new Set([...byLocale.values()].flatMap((overrides) => [...overrides.keys()]))
+    for (const key of [...every].sort()) {
+        const missing = locales.filter((locale) => !byLocale.get(locale)!.has(key))
+        if (missing.length > 0) problems.push(`${key}: overridden in some locales, not in ${missing.join(', ')}`)
+    }
+    for (const locale of locales) {
+        const kit = flatten(framework[locale] ?? {})
+        for (const [key, message] of byLocale.get(locale)!) {
+            const original = kit.get(key)
+            if (original === undefined) {
+                problems.push(`${locale} ${key}: the framework's catalog has no such message to override`)
+                continue
+            }
+            const originalSig = signatureOrError(original)
+            if (typeof originalSig === 'string') {
+                const passed = new Set(rawPlaceholderNames(original))
+                const extra = rawPlaceholderNames(message).filter((name) => !passed.has(name))
+                if (extra.length > 0) {
+                    problems.push(`${locale} ${key}: {${extra.join(', ')}} is not a placeholder the framework fills`)
+                }
+                continue
+            }
+            const sig = signatureOrError(message)
+            if (typeof sig === 'string') {
+                problems.push(`${locale} ${key}: the override ${sig}, while the framework's message parses`)
+                continue
+            }
+            const passed = new Set(originalSig)
+            const names = new Set(originalSig.filter((entry) => !entry.startsWith('<')).map((e) => e.split(':')[0]))
+            const extra = sig.filter(
+                (entry) => !passed.has(entry) && !(entry.endsWith(':argument') && names.has(entry.split(':')[0])),
+            )
+            if (extra.length > 0) {
+                problems.push(`${locale} ${key}: [${extra.join(', ')}] is not passed by the framework`)
+            }
+        }
+    }
+    return problems
+}
+
 function expectParity(en: MessageTree, es: MessageTree): void {
     expect(parityProblems(en, es)).toEqual([])
 }
 
 /**
- * `i18n-parity`: en/es parity over the MERGED catalog (the framework half + the app half, which arrives through the
+ * `i18n-parity`: en/es parity over the COMPOSED catalog (the framework half + the app half, which arrives through the
  * ADR-0012 seam). The catalogs are physically split, but what ships to the user is the merge — so that is what must
  * stay key- and placeholder-identical: the same arguments, each of the same type (inside plural and select
  * branches too), and the same tags (`icuSignature`). A raw value, ICU on neither side, keeps its `{name}` placeholders. The framework half is checked on its own too, so the package carries a
@@ -163,11 +260,11 @@ export const i18nParity: CheckImpl = {
         'the framework catalog has identical key sets and ICU placeholders': () => {
             expectParity(enFramework, esFramework)
         },
-        'the MERGED catalog (framework + app) has identical key sets and ICU placeholders': async () => {
+        'the COMPOSED catalog (framework + app) has identical key sets and ICU placeholders': async () => {
             const { loadAppMessages } = await seamMessages()
             expectParity(
-                mergeMessages(enFramework, await loadAppMessages('en')),
-                mergeMessages(esFramework, await loadAppMessages('es')),
+                composeMessages({ framework: enFramework, app: await loadAppMessages('en') }),
+                composeMessages({ framework: esFramework, app: await loadAppMessages('es') }),
             )
         },
     },

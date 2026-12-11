@@ -12163,3 +12163,30 @@ wording. Decisions made here:
 - **An empty changeset** (`.changeset/pd-tick-release-review.md`): what this PR changes for an adopter (the warning, the
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
+
+## An app overrides the framework's copy from its own catalog (2026-12-11, `fix/catalog-override`)
+
+safeinsights/sssb#517: an adopter could not change the framework's wording (the sign-in subtitle, written for SSSB's
+developers, and the team switcher's "Switch team"). The server's merge already put the app's catalog last; what
+refused it was the conformance suite's `i18n-partition` check, which held the app's catalog to its own namespaces.
+ADR-0012's addendum of today records the rule; the choices made on the way:
+
+- **An override lives in the app's own catalog, under the framework's namespace.** Rejected: an overrides file or
+  seam export, a second door to the same catalog; a prop per screen, which leaves the emails and every other screen
+  fixed. This reverses the audit-trail decision above that "an app cannot relabel SSSB's verbs": an app can now, by
+  overriding `auditTrail.actions.<verb>`.
+- **One helper with named halves, `composeMessages({ framework, app })`.** Rejected: keeping `mergeMessages(a, b)` at
+  each site, whose order a call site can swap unseen. `mergeMessages` stays published, for an app's own use. The
+  server's two load sites read through one internal module, `packages/kit/src/i18n/load.ts`.
+- **What the check holds an override to.** A key the framework's catalog has (a typo, or a key an upgrade renamed,
+  fails, naming it); the same keys in every locale (else a person reads the app's words in one language and the
+  framework's in the other); and no argument or tag the framework does not pass, since next-intl throws on a missing
+  value. An override may drop the framework's arguments, and may print a passed one as a plain `{name}` whatever type
+  the framework formats it as. Rejected: requiring the framework's whole signature, which would make "Sign in to
+  {appName}" impossible to shorten.
+- **The neutral subtitle is "Sign in to continue."** ("Inicia sesión para continuar."). The showcase keeps the old
+  developer-facing text as its own override, which is also the repository's working example. Rejected: removing the
+  subtitle, which changes the sign-in screen's layout for every app.
+- **Each app's static demo builds its catalog in `src/demo-static/messages.ts`, with a test** that every message of the
+  app's catalog is what the demo serves. Rejected: leaving the composition inline in `main.tsx`, which renders on
+  import and so cannot be tested.

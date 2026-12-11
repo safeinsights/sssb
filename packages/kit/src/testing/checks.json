@@ -43,8 +43,9 @@
             "tests": [
                 "FRAMEWORK and APP namespaces are disjoint",
                 "the framework catalog's top-level keys are exactly FRAMEWORK_NAMESPACES",
-                "the app catalog's top-level keys are exactly APP_NAMESPACES",
-                "the MERGED catalog's top-level keys are exactly FRAMEWORK ∪ APP"
+                "the app catalog's top-level keys are APP_NAMESPACES, and framework namespaces it overrides",
+                "the app's overrides replace framework messages, in every locale, with no argument or tag the framework lacks",
+                "the COMPOSED catalog's top-level keys are exactly FRAMEWORK ∪ APP"
             ]
         },
         {
@@ -53,7 +54,7 @@
             "title": "message catalogs: en vs es",
             "tests": [
                 "the framework catalog has identical key sets and ICU placeholders",
-                "the MERGED catalog (framework + app) has identical key sets and ICU placeholders"
+                "the COMPOSED catalog (framework + app) has identical key sets and ICU placeholders"
             ]
         },
         {

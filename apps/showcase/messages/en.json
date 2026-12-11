@@ -179,5 +179,8 @@
             "rejected": "turned down an escalation",
             "cancelled": "withdrew an escalation"
         }
+    },
+    "auth": {
+        "signInSubtitle": "One auth surface in every mode — local people in dev and demo, Clerk in production."
     }
 }

@@ -5,7 +5,7 @@
     },
     "auth": {
         "signInTitle": "Iniciar sesión",
-        "signInSubtitle": "Una sola interfaz de acceso en todos los modos: personas locales en desarrollo y demo, Clerk en producción.",
+        "signInSubtitle": "Inicia sesión para continuar.",
         "personHint": "Elige una persona sembrada para iniciar sesión:",
         "personMeta": "{role} · {tenant}",
         "pickerTooManyAttempts": "Demasiados códigos incorrectos. Espera unos minutos y vuelve a elegir a la persona.",

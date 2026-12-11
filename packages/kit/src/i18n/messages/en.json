@@ -5,7 +5,7 @@
     },
     "auth": {
         "signInTitle": "Sign in",
-        "signInSubtitle": "One auth surface in every mode — local people in dev and demo, Clerk in production.",
+        "signInSubtitle": "Sign in to continue.",
         "personHint": "Pick a seeded person to sign in as:",
         "personMeta": "{role} · {tenant}",
         "pickerTooManyAttempts": "Too many wrong codes. Wait a few minutes, then pick the person again.",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { icuSignature, parityProblems } from './i18n'
+import { icuSignature, overrideProblems, parityProblems } from './i18n'
 
 /** `i18n-parity` compares what a translation must keep: its arguments, each argument's type, and its tags. */
 
@@ -70,5 +70,57 @@ describe('parityProblems', () => {
 
     it('still holds a raw pair to the same {placeholder} names', () => {
         expect(check('Use {{name}} in templates', 'Usa {{nombre}} en plantillas')).not.toEqual([])
+    })
+})
+
+describe('overrideProblems', () => {
+    const framework = {
+        en: {
+            auth: {
+                greet: 'Hello {name}',
+                count: '{n, plural, one {# item} other {# items}}',
+                rich: 'Read <b>this</b>',
+            },
+        },
+        es: {
+            auth: { greet: 'Hola {name}', count: '{n, plural, one {# cosa} other {# cosas}}', rich: 'Lee <b>esto</b>' },
+        },
+    }
+    const check = (en: Record<string, unknown>, es: Record<string, unknown>) =>
+        overrideProblems(framework, { en: { auth: en }, es: { auth: es } } as never)
+
+    it('passes an override in every locale that uses what the framework passes, or less', () => {
+        expect(check({ greet: 'Welcome' }, { greet: 'Bienvenido' })).toEqual([])
+        expect(check({ greet: 'Hi, {name}' }, { greet: 'Hola, {name}' })).toEqual([])
+        expect(check({ count: '{n, plural, one {# thing} other {# things}}' }, { count: '{n} cosas' })).toEqual([])
+        expect(check({ rich: 'See <b>here</b>' }, { rich: 'Mira aquí' })).toEqual([])
+    })
+
+    it("ignores the app's own namespaces", () => {
+        expect(overrideProblems(framework, { en: { welcome: { x: '{y}' } }, es: {} })).toEqual([])
+    })
+
+    it('fails an override of a message the framework does not have', () => {
+        expect(check({ gret: 'Hi' }, { gret: 'Hola' })).toEqual([
+            "en auth.gret: the framework's catalog has no such message to override",
+            "es auth.gret: the framework's catalog has no such message to override",
+        ])
+        expect(check({ greet: { nested: 'Hi' } }, { greet: { nested: 'Hola' } })).toHaveLength(2)
+    })
+
+    it('fails an override in one locale only', () => {
+        expect(check({ greet: 'Hi' }, {})).toEqual(['auth.greet: overridden in some locales, not in es'])
+    })
+
+    it('fails an argument or tag the framework does not pass, or a type it does not format', () => {
+        expect(check({ greet: 'Hi {who}' }, { greet: 'Hola {name}' })).toEqual([
+            'en auth.greet: [who:argument] is not passed by the framework',
+        ])
+        expect(check({ rich: 'See <i>here</i>' }, { rich: 'Lee <b>esto</b>' })).toEqual([
+            'en auth.rich: [<i>] is not passed by the framework',
+        ])
+        expect(check({ greet: '{name, plural, other {x}}' }, { greet: 'Hola {name}' })).toEqual([
+            'en auth.greet: [name:plural] is not passed by the framework',
+        ])
     })
 })

@@ -1,25 +1,24 @@
-import { loadAppMessages } from '@sssb/app-config/messages'
 import { hasLocale } from 'next-intl'
 import { getRequestConfig } from 'next-intl/server'
-import { loadFrameworkMessages, mergeMessages } from './messages'
+import { loadMessages } from './load'
+import type { MessageTree } from './messages'
 import { routing } from './routing'
 import { requestDisplayTimeZone } from '../server-lib/display-time-zone'
 
 /**
  * next-intl's request config — registered from next.config.ts, which points the plugin at this file's
- * path inside the package. The catalog is COMPOSED at load: the framework's namespaces merged with the
- * app's, which arrive through the ADR-0012 seam (`@sssb/app-config/messages`) — the framework never reaches
- * the host's `messages/*.json` directly.
+ * path inside the package. The catalog is COMPOSED at load (`./load.ts`): the framework's, with the app's over it,
+ * which arrives through the ADR-0012 seam (`@sssb/app-config/messages`) — the framework never reaches the host's
+ * `messages/*.json` directly.
  */
 // The merged tree is a pure function of the locale and the underlying JSON is static per build, so
 // merge once per locale per process instead of re-walking the whole catalog on every request.
-const mergedByLocale = new Map<string, ReturnType<typeof mergeMessages>>()
+const mergedByLocale = new Map<string, MessageTree>()
 
-async function messagesFor(locale: string): Promise<ReturnType<typeof mergeMessages>> {
+async function messagesFor(locale: string): Promise<MessageTree> {
     const cached = mergedByLocale.get(locale)
     if (cached) return cached
-    const [framework, app] = await Promise.all([loadFrameworkMessages(locale), loadAppMessages(locale)])
-    const merged = mergeMessages(framework, app)
+    const merged = await loadMessages(locale)
     mergedByLocale.set(locale, merged)
     return merged
 }
