@@ -22,6 +22,9 @@
         "assistantSourcesHeading": "Tickets it read"
     },
     "nav": {
+        "close": "Close",
+        "label": "Pages",
+        "menu": "Menu",
         "dashboard": "Desk",
         "org": "Team",
         "personalData": "Personal data"
