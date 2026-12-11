@@ -12878,3 +12878,16 @@ static world's new `DemoWorld.mail.all`) and `jobs` (the Jobs tab's list), both 
 - **The email body** is the caught HTML in `<iframe srcDoc sandbox="" tabIndex={-1}>` with no pointer events: no
   script, no click, no navigation. The Mail tab's own reading pane keeps its link bridge; the card does not need one.
 - **A patch, Kind seam, Action optional**, naming `@sssb/create` for the plugin's `/sssb:new-tour`.
+- **Found on the server host, and handled.** A `pnpm dev` walk of the showcase's ticket tour turned up three problems:
+    - **A Next lost to a reload.** A step whose script navigates (step 4 clicks the dashboard link) remounts the Simulator
+      host on this host, and every remount resumes the step. A Next whose `next()` was still reading the baseline then
+      died with the old engine. So a step with no `advance` now moves the resume marker before it reads: a reload lands
+      on the next beat with the Next kept. The remount loop itself is safeinsights/sssb#567's.
+    - **A repeated Next erased the step's own row.** Back then Next re-ran step 5's advance. Re-assigning a ticket to the
+      same person sends nothing, so a freshly recorded baseline left step 6's email below it, a miss. A repeated Next
+      now keeps the baseline its step's first Next recorded. Rejected: re-recording, which turns an honest Back into a
+      red miss.
+    - **Ids and order.** Static mail ids carry a per-mount nonce, because a reload must never hand out an id a kept
+      baseline names. The server's job list breaks a `created_at` tie by id, so the order a baseline is read in cannot
+      flip between reads. A job card closes on a missing row only when the read returned fewer rows than the list's
+      cap.
