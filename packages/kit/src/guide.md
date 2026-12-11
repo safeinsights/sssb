@@ -412,7 +412,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
     - `route.ts`: `renameTeamPUT` as PUT.
 
     The generated app's team page, `src/app/[locale]/(protected)/org/`, shows them through `OrgScreen` and
-    `useTeamActions` (`@sssb/kit/components/team-actions`). Who may do what is `Membership`'s and `Org`'s rule:
+    `useTeamActions` (`@sssb/kit/components/team-actions`). An invitation's link lands on `src/app/[locale]/accept-invite/page.tsx`,
+    which renders `AcceptInvitationPage` (`@sssb/kit/server-lib/accept-invite-page`), and in simulated mode posts to
+    `src/app/api/auth/accept-invite/route.ts`, which opens with the simulated-mode 404 and calls `acceptInvite`
+    (`@sssb/kit/adapters/fake/auth`): an app that invites mounts both. Who may do what is `Membership`'s and `Org`'s rule:
     - a team's managers act;
     - an admin acts on anyone and grants any role but `none`, admin included;
     - staff never acts on an admin and never grants admin;
@@ -599,14 +602,18 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - SSSB's screens offer only what the app uses. The notification preferences grid (`NotificationPrefsSection`) offers
   the channels the app delivers on, which the notifications seam's optional `notificationChannels` export declares
   (`export const notificationChannels: readonly NotificationChannel[] = ['in_app', 'email']`; every channel without
-  it), and the fan-out sends on no other; the Simulator shows its SMS tab only to an app that delivers on SMS. The grid
+  it), and the fan-out sends on no other: the declaration governs the delivery of every kind, SSSB's own included (a
+  held erasure's notice, a job's end, a copy of a person's data being ready), not only what the grid offers. Keep
+  `in_app` in it while `personalData.policy.notifyDuringHold` is not `'none'`: a team admin pauses a held erasure from
+  the notice in the bell, which an email of it does not link to. A channel you add (SMS through a provider, say) is
+  delivered on only once it is listed. The Simulator shows its SMS tab only to an app that delivers on SMS. The grid
   offers every registered kind, less the held-erasure notice under `notifyDuringHold: 'none'`; pass `kinds` to offer
   fewer (`job.completed`, say, in an app with no job kinds) and `channels` to offer fewer channels, and `title` and
   `hint` to render one section per group of your kinds. The static demo's team page shows the webhook endpoints card
   unless the webhooks seam exports `webhookEndpoints = false`; on the server, your team page mounts the card or not.
 - Terms, privacy notice and copyright are yours: their text, any pages or settings for them, and the footer, in your own
   layout. SSSB's sign-in and invitation screens take them as an optional `legal` node, shown below the card: pass it
-  wherever you render `SignInScreen`, `AcceptInviteScreen` or `AcceptInviteShell`, in every branch of the page, and to
+  wherever you render `SignInScreen`, `AcceptInviteScreen`, `AcceptInviteShell` or `AcceptInvitationPage`, in every branch of the page, and to
   `DemoShell` in your static demo. Make it a `'use client'` component, since a page
   may render one without authorizing, with its copy and accessible names from your catalog. Nothing renders without it.
 

@@ -188,6 +188,8 @@
         "./server-lib/people-names": "./src/server-lib/people-names.ts",
         "./server-lib/person-caller": "./src/server-lib/person-caller.ts",
         "./server-lib/personal-data": "./src/server-lib/personal-data.ts",
+        "./server-lib/accept-invite": "./src/server-lib/accept-invite.ts",
+        "./server-lib/accept-invite-page": "./src/server-lib/accept-invite-page.tsx",
         "./server-lib/personal-data-handlers": "./src/server-lib/personal-data-handlers.ts",
         "./server-lib/team": "./src/server-lib/team.ts",
         "./server-lib/team-handlers": "./src/server-lib/team-handlers.ts",

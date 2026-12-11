@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import enFramework from '../i18n/messages/en.json'
 import { mergeMessages } from '../i18n/messages'
+import { go } from './hash-route'
 import { useDemoWorld } from './world'
 
 /**
@@ -48,6 +49,14 @@ async function attempt(run: () => Promise<void>): Promise<unknown> {
         await run().catch((error: unknown) => (rejection = error))
     })
     return rejection
+}
+
+/** Runs `step`, then lets the `hashchange` a navigation fires reach the world before anything is read. */
+async function settle(step: () => void): Promise<void> {
+    await act(async () => {
+        step()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+    })
 }
 
 const depotRole = (world: { current: World }, personId: string) =>
@@ -113,11 +122,42 @@ describe('demo team management', () => {
         await act(() => world.current.removeMember('fixture-crew'))
         await act(() => world.current.sendInvite({ email: 'cy.rigger@example.test', role: 'guest' }))
         const id = world.current.invites[0]!.id
-        act(() => world.current.acceptInvite(id, 'Someone Else'))
+        // Accepted from the invitation's own route, as the mail link opens it.
+        await settle(() => go(`accept-invite/${id}`))
+        expect(world.current.route).toBe(`accept-invite/${id}`)
+        await settle(() => world.current.acceptInvite(id, 'Someone Else'))
         expect(world.current.allPeople.filter((p) => p.email === 'cy.rigger@example.test').map((p) => p.id)).toEqual([
             'fixture-crew',
         ])
         expect(depotRole(world, 'fixture-crew')).toBe('guest')
+        // The signed-in person is the re-joined one, in the team, on the dashboard: never a person of the overlay before.
+        expect(world.current.person?.id).toBe('fixture-crew')
+        expect(world.current.person?.memberships).toEqual([{ orgSlug: 'depot', role: 'guest' }])
+        expect(world.current.activeOrgSlug).toBe('depot')
+        expect(world.current.route).toBe('dashboard')
+        expect(world.current.roleInOrg(world.current.person!, 'depot')).toBe('guest')
+    })
+
+    it('a re-joined added membership has the role its new invitation offers, not one a change left on it', async () => {
+        const world = await renderWorld()
+        const annexRole = () =>
+            world.current.allPeople.find((p) => p.id === 'fixture-crew')?.memberships.find((m) => m.orgSlug === 'annex')
+                ?.role
+        const inviteCrewAsGuest = async () => {
+            act(() => world.current.setActiveOrgSlug('annex'))
+            await act(() => world.current.sendInvite({ email: 'cy.rigger@example.test', role: 'guest' }))
+            const id = world.current.invites.find((i) => i.orgSlug === 'annex')!.id
+            await settle(() => world.current.acceptInvite(id, 'Cy Rigger'))
+            act(() => world.current.selectPerson('person:fixture-lead'))
+            act(() => world.current.setActiveOrgSlug('annex'))
+        }
+        act(() => world.current.signIn('fixture-lead'))
+        await inviteCrewAsGuest()
+        await act(() => world.current.changeMemberRole('fixture-crew', 'admin'))
+        expect(annexRole()).toBe('admin')
+        await act(() => world.current.removeMember('fixture-crew'))
+        await inviteCrewAsGuest()
+        expect(annexRole()).toBe('guest')
     })
 
     it('revokes a pending invitation and renames the team', async () => {

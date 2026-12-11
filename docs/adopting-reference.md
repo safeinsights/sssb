@@ -476,9 +476,9 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 186 subpaths your app may
+lists the 192 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 156 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 157 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -1349,6 +1349,9 @@ The generated app carries a team page, `apps/<app>/src/app/[locale]/(protected)/
   rename the home team: rename it through a route of your own that authorizes your own people.
 - **To adopt it in an app generated before it existed:**
     - copy the starter's `(protected)/org/` directory and its routes, `apps/starter/src/app/api/org/`;
+    - copy its accept page and accept route too, unless your app already accepts invitations
+      (`apps/starter/src/app/[locale]/accept-invite/page.tsx`, `apps/starter/src/app/api/auth/accept-invite/route.ts`):
+      without them an invitation's link lands on a 404;
     - link the page from your navigation;
     - delete an invite route of your own, whose path the new one replaces (`/api/org/invites`).
 

@@ -36,6 +36,9 @@
     (`@sssb/kit/components/team-actions`) to `OrgScreen`.
 
 - Rename a team with `renameTeam` (`@sssb/kit/server-lib/team`), never by writing its row alone.
+- SSSB now owns four more audit verbs: `membership.role-changed`, `membership.removed`, `membership.invite-revoked`
+  and `org.renamed`. If your app's `AppAuditAction` already uses one, rename yours: a row with a framework verb is
+  labelled with SSSB's text, and your `details` hook is not asked about it.
 
 **Now deletable.** A hand-written invite route that checks the role and the address, mails the link and audits the
 invitation itself; a team page that reads its name from the seed.

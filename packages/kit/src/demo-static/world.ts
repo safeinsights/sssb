@@ -1713,26 +1713,40 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         if (own) {
             const role = invite.role as PersonRole
             const ownsTeam = own.memberships.some((m) => m.orgSlug === invite.orgSlug)
-            setTeam((prev) => ({
+            // The overlay as it will be, computed once: the signed-in person is set from it, never from this render's
+            // `team`, which still lacks the membership just re-joined (and may still hold its removal).
+            const next: DemoTeamOverlay = {
                 removed: {
-                    ...prev.removed,
-                    [own.id]: (prev.removed[own.id] ?? []).filter((s) => s !== invite.orgSlug),
+                    ...team.removed,
+                    [own.id]: (team.removed[own.id] ?? []).filter((s) => s !== invite.orgSlug),
                 },
-                roles: ownsTeam
-                    ? { ...prev.roles, [own.id]: { ...(prev.roles[own.id] ?? {}), [invite.orgSlug]: role } }
-                    : prev.roles,
+                // The role the invitation offers, never one a change left on a membership since removed (the fake drops it
+                // the same): a membership of their own record by the override, an added one by its own role.
+                roles: {
+                    ...team.roles,
+                    [own.id]: ownsTeam
+                        ? { ...(team.roles[own.id] ?? {}), [invite.orgSlug]: role }
+                        : Object.fromEntries(
+                              Object.entries(team.roles[own.id] ?? {}).filter(([slug]) => slug !== invite.orgSlug),
+                          ),
+                },
                 added: {
-                    ...prev.added,
+                    ...team.added,
                     [own.id]: [
-                        ...(prev.added[own.id] ?? []).filter((m) => m.orgSlug !== invite.orgSlug),
+                        ...(team.added[own.id] ?? []).filter((m) => m.orgSlug !== invite.orgSlug),
                         { orgSlug: invite.orgSlug, role },
                     ],
                 },
-            }))
+            }
+            setTeam(next)
             setInvites((prev) => prev.filter((i) => i.id !== invite.id))
             setInvitedViewpoint(null)
-            setPerson(withTeamOverlay(own, team))
+            setPerson(withTeamOverlay(own, next))
             setActiveOrgSlug(invite.orgSlug)
+            // The clickwrap on join, as the server's accept route records it for an existing account too.
+            recordJoinAcceptances(own.id, joinTenant)
+            // As the new-person path does: the accept route is used up, so the screen leaves it.
+            go('dashboard')
             return
         }
         const newPerson: SeedPerson = {
@@ -1750,18 +1764,23 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setInvitedViewpoint(null)
         setPerson(newPerson)
         setActiveOrgSlug(invite.orgSlug)
+        recordJoinAcceptances(newPerson.id, joinTenant)
+        go('dashboard')
+    }
+
+    /** Twin of `recordJoinAcceptances` (../server-lib/accept-invite.ts): joining accepts the tenant's current agreements. */
+    function recordJoinAcceptances(userId: string, tenantSlug: string) {
         setAcceptances((prev) => [
             ...prev,
             ...agreements
-                .filter((a) => a.tenantSlug === joinTenant)
+                .filter((a) => a.tenantSlug === tenantSlug)
                 .map((a) => ({
                     agreementId: a.id,
-                    userId: newPerson.id,
+                    userId,
                     version: a.version,
                     acceptedAt: new Date().toISOString(),
                 })),
         ])
-        go('dashboard')
     }
 
     function completeSignIn(picked: SeedPerson) {
