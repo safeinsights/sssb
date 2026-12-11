@@ -1400,5 +1400,8 @@ SSSB's own fixture (`ScanRoot.insideKit`).
 This replaces the first addendum of 2026-12-10's narrow identity match (a relative import from inside the kit's
 `src`) and its "an app's own file … counts by its spelling alone". The rejected "identity through the app's own
 resolver" there is taken up with its objection met: a package whose `types` names the kit's file and whose `main` is
-its own is never read, by either rule. One case is left, by a route written to fool the scan: a `paths` entry that
-sends the kit's own spelling to a directory whose `package.json` names the kit's file as its `types`.
+its own is never read, by either rule. Nor is a directory's `package.json`, a `paths` entry with a fallback
+substitution, a nearer `node_modules` copy of the kit, or a module inside the app outside its `node_modules`. Left, by
+a route written to fool the scan: a `paths` entry that sends the kit's own spelling to a directory whose `package.json`
+names the kit's file as its `types`, and an alias the scan never reads (a bundler's own `resolve.alias`). The
+`authz-mutations` check also says in one line when the app's tsconfig sends `@sssb/kit/authz/authorize` elsewhere.

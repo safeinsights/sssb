@@ -6095,11 +6095,115 @@ describe("the kit's own handlers, re-exported by a route (safeinsights/sssb#472)
                 JSON.stringify({ name: '@sssb/kit', exports: { './authz/authorize': './look.ts' } }),
             )
             writeFileSync(path.join(bare, 'look.ts'), LOOK_ALIKE)
-            expect(kitResolutionProblem(bare)).toMatch(/resolves into the package that holds the app itself/)
+            expect(kitResolutionProblem(bare)).toMatch(/resolves to the app's own code/)
             // Below the scratch directory's own stand-in kit: no problem.
             const installed = path.join(SCRATCH, `case-${++caseNumber}`)
             mkdirSync(installed, { recursive: true })
             expect(kitResolutionProblem(installed)).toBeUndefined()
+            // A tsconfig whose `paths` send the spelled module to a copy of the app's own: said once, by name.
+            mkdirSync(path.join(installed, 'lib'), { recursive: true })
+            writeFileSync(path.join(installed, 'lib/authorize.ts'), LOOK_ALIKE)
+            const tsconfig = path.join(installed, 'tsconfig.json')
+            writeFileSync(
+                tsconfig,
+                JSON.stringify({
+                    compilerOptions: {
+                        module: 'esnext',
+                        moduleResolution: 'bundler',
+                        baseUrl: '.',
+                        paths: { '@sssb/kit/*': ['lib/*'] },
+                    },
+                }),
+            )
+            mkdirSync(path.join(installed, 'lib/authz'), { recursive: true })
+            writeFileSync(path.join(installed, 'lib/authz/authorize.ts'), LOOK_ALIKE)
+            expect(kitResolutionProblem(installed, tsconfig)).toMatch(
+                /tsconfig\.json sends @sssb\/kit\/authz\/authorize to .*lib\/authz\/authorize\.ts, not to the installed kit's/,
+            )
+        })
+
+        it('counts no paths entry with a fallback, where a bundler may take a substitution TypeScript skips', () => {
+            const route = { 'route.ts': body('@sssb/kit/authz/authorize'), 'shim/authorize.mjs': LOOK_ALIKE }
+            const real = '../node_modules/@sssb/kit/src/authz/authorize.ts'
+            expect(postOf(route, pathsTo({ '@sssb/kit/authz/authorize': ['./shim/authorize', real] }))).toBe('open')
+            expect(postOf(route, pathsTo({ '@sssb/kit/*': ['./shim/*', '../node_modules/@sssb/kit/src/*'] }))).toBe(
+                'open',
+            )
+            // The control: the one substitution alone counts.
+            expect(postOf(route, pathsTo({ '@sssb/kit/authz/authorize': [real] }))).toBe('authorized')
+        })
+
+        it('counts no look-alike the app keeps inside itself, whatever package.json or link stands in front of it', () => {
+            // The app names itself @sssb/kit, with an empty package.json beside the look-alike.
+            const named = {
+                'package.json': JSON.stringify({
+                    name: '@sssb/kit',
+                    exports: { './authz/authorize': './src/fake/look.ts' },
+                }),
+                'src/fake/package.json': '{}',
+                'src/fake/look.ts': LOOK_ALIKE,
+                'route.ts': body('@sssb/kit/authz/authorize'),
+            }
+            expect(postOf(named)).toBe('open')
+            // node_modules/@sssb/kit links to a directory of the app's own with a package of that name.
+            const linked = {
+                'fakekit/package.json': JSON.stringify({
+                    name: '@sssb/kit',
+                    exports: { './authz/authorize': './look.ts' },
+                }),
+                'fakekit/look.ts': LOOK_ALIKE,
+                'route.ts': body('@sssb/kit/authz/authorize'),
+            }
+            const link = (dir: string) => {
+                mkdirSync(path.join(dir, 'node_modules/@sssb'), { recursive: true })
+                symlinkSync('../../fakekit', path.join(dir, 'node_modules/@sssb/kit'))
+                return {}
+            }
+            expect(postOf(linked, link)).toBe('open')
+        })
+
+        it('counts no nested node_modules/@sssb/kit of the app own, nor a directory whose package.json picks its main', () => {
+            const kitFile = (from: string) =>
+                path.relative(from, path.join(SCRATCH, 'node_modules/@sssb/kit/src/authz/authorize.ts'))
+            // A nested node_modules under the route: TypeScript follows `types` to the kit's file, a bundler loads `main`.
+            const nested = (dir: string) => {
+                const at = path.join(dir, 'api/node_modules/@sssb/kit/authz/authorize')
+                mkdirSync(at, { recursive: true })
+                writeFileSync(path.join(at, 'package.json'), JSON.stringify({ types: kitFile(at), main: './own.js' }))
+                writeFileSync(path.join(at, 'own.js'), LOOK_ALIKE)
+                return {}
+            }
+            const handler = scanTree({ 'api/route.ts': body('@sssb/kit/authz/authorize') }, nested)
+                .find((r) => r.rel === 'api/route.ts')
+                ?.handlers.find((h) => h.verb === 'POST')
+            expect(handler && outcome(handler)).toBe('open')
+            // A relative directory whose index is a link to the kit's file, and whose package.json's main is its own.
+            const indexed = (dir: string) => {
+                mkdirSync(path.join(dir, 'lib/x'), { recursive: true })
+                symlinkSync(kitFile(path.join(dir, 'lib/x')), path.join(dir, 'lib/x/index.ts'))
+                writeFileSync(path.join(dir, 'lib/x/package.json'), JSON.stringify({ main: './own.js' }))
+                writeFileSync(path.join(dir, 'lib/x/own.js'), LOOK_ALIKE)
+                return {}
+            }
+            expect(postOf({ 'route.ts': body('./lib/x') }, indexed)).toBe('open')
+            // The control: the same link without the package.json counts.
+            const plain = (dir: string) => {
+                mkdirSync(path.join(dir, 'lib/x'), { recursive: true })
+                symlinkSync(kitFile(path.join(dir, 'lib/x')), path.join(dir, 'lib/x/index.ts'))
+                return {}
+            }
+            expect(postOf({ 'route.ts': body('./lib/x') }, plain)).toBe('authorized')
+        })
+
+        it('finds the kit from the app real directory, wherever the path it is handed runs through', () => {
+            const real = path.join(SCRATCH, `case-${++caseNumber}`)
+            mkdirSync(real, { recursive: true })
+            writeFileSync(path.join(real, 'route.ts'), body('@sssb/kit/authz/authorize'))
+            const elsewhere = makeTestTmpDir('route-scan-link-')
+            const linked = path.join(elsewhere, 'app')
+            symlinkSync(real, linked)
+            const [route] = scanRoutes([{ label: 'case', dir: linked, exemptDir: linked }])
+            expect(outcome(route!.handlers[0]!)).toBe('authorized')
         })
     })
 

@@ -99,6 +99,9 @@ describe('scanApp', () => {
             }),
         )
         expect((await scanApp(dir)).failures).toEqual([
+            expect.stringMatching(
+                /^acme: the app's tsconfig\.json sends @sssb\/kit\/authz\/authorize to .*lib\/authorize\.ts/,
+            ),
             expect.stringMatching(/^acme: dockets\/route\.ts POST exports a mutating handler that does not reach/),
         ])
     })
