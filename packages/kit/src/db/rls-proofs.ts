@@ -1,8 +1,10 @@
 import { sql, type Kysely } from 'kysely'
 import { KEYSET_MAX_LIMIT, encodeKeysetCursor } from '../core/keyset'
+import { auditListProofs } from './audit-list-proofs'
 import type { DbPort } from '../ports/db'
 import { jsonb } from './jsonb'
 import { keysetPage, parseDbKeysetCursor } from './keyset'
+import { peopleDirectoryProofs } from './people-directory-proofs'
 import { personalDataProofs } from './personal-data-proofs'
 import type { DB } from './schema'
 import { runWithTenant } from './with-tenant'
@@ -1419,6 +1421,13 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
         expect(parseDbKeysetCursor(hostile).kind).toBe('invalid')
     }
 
+    // ---- a team's audit list: `listAuditEvents` and `listAuditActorIds` (0029, safeinsights/sssb#473) ----
+    //
+    // The list a team's admins page with a cursor from the browser: scoped to one org of one tenant on every page,
+    // whatever cursor arrives, with its filters held on every page and a person's own copy of their data never listed.
+    // In its own module (./audit-list-proofs.ts).
+    await auditListProofs(context)
+
     // ---- personal data: `personal_data_requests` and `sssb_erase_person` (0023, safeinsights/sssb#101) ----
     //
     // The request table's isolation, grants and CHECKs, and the framework's SECURITY DEFINER eraser: its definition,
@@ -1426,4 +1435,10 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // idempotence, and that app_user still may not rewrite the append-only tables it writes. In its own module for its
     // size (./personal-data-proofs.ts).
     await personalDataProofs(context)
+
+    // ---- the people directory: `people_directory` (0028, safeinsights/sssb#474) ----
+    //
+    // Tenant isolation, the recording's upsert as app_user, no DELETE, and the CHECKs. In its own module
+    // (./people-directory-proofs.ts); its erasure is proved with the eraser's, above.
+    await peopleDirectoryProofs(context)
 }

@@ -41,6 +41,12 @@ import { isRole, ROLES, type Role } from '../core/roles'
  *   manage-all reaches every team, always requires one under `some`. Under a fixed org source everyone shares one
  *   org and one role, so only `AUTH_SECOND_FACTOR_PEOPLE` means anything there, and the other two are refused.
  *
+ * **What fills the people directory, `AUTH_PEOPLE_DIRECTORY`** (safeinsights/sssb#474, ./people-directory.ts):
+ * - `sign-in` (the default): a person is recorded from their own session, in the team it acts in, as they use the app:
+ *   under the provider's organizations a person with standing in a bound team, under a fixed org source only a person
+ *   the app's `peopleDirectoryRecords` rule admits (nobody without one). Never from a listing of the provider's users.
+ * - `off`: nothing is recorded, and the directory names nobody. For an app that names people from a table of its own.
+ *
  * One pairing is refused: a fixed org source needs a single tenancy. It reads nothing from the provider about orgs or
  * roles, so with a multi tenancy the tenant claim in the provider's metadata would be the only thing deciding whose
  * data a person reaches, and a credential (`getMember`) could not be checked against the tenant its org belongs to.
@@ -59,10 +65,13 @@ export const FIXED_ORG_ROLES = ['none', 'restricted'] as const
 export type FixedOrgRole = (typeof FIXED_ORG_ROLES)[number]
 /** Whether a session must have passed a second factor; the first is the default. */
 export const AUTH_SECOND_FACTOR_CHOICES = ['off', 'all', 'some'] as const
+/** What fills the people directory (safeinsights/sssb#474); the first is the default. */
+export const AUTH_PEOPLE_DIRECTORY_CHOICES = ['sign-in', 'off'] as const
 
 export type AuthTenancy = { kind: 'multi' } | { kind: 'single'; tenantSlug: string }
 export type AuthOrgSource = { kind: 'provider' } | { kind: 'fixed'; homeOrgSlug: string; role: FixedOrgRole }
 export type AuthAccountErasure = (typeof AUTH_ACCOUNT_ERASURE_CHOICES)[number]
+export type AuthPeopleDirectory = (typeof AUTH_PEOPLE_DIRECTORY_CHOICES)[number]
 /**
  * Which sessions must have passed a second factor: none, all, or those a scope of `some` matches (any of them). `orgs`
  * and `roles` are read against every team of the person's; `people` asks the app's own rule about each.
@@ -81,6 +90,11 @@ export interface AuthSettings {
     accountErasure: AuthAccountErasure
     /** Which sessions must have passed a second factor (`off`, the default, for none). */
     secondFactor: AuthSecondFactor
+    /**
+     * What fills the people directory: `sign-in` (the default), each person from their own session, or `off`. Optional,
+     * so settings a caller builds itself (a test) still type-check; absent reads as `sign-in`.
+     */
+    peopleDirectory?: AuthPeopleDirectory
 }
 
 const DEFAULT_TENANT_METADATA_KEY = 'tenantSlug'
@@ -172,6 +186,7 @@ export function authSettings(env: Env = process.env): AuthSettings {
     const tenancyKind = choice(env, 'AUTH_TENANCY', AUTH_TENANCY_CHOICES)
     const orgSourceKind = choice(env, 'AUTH_ORG_SOURCE', AUTH_ORG_SOURCE_CHOICES)
     const accountErasure = choice(env, 'AUTH_ACCOUNT_ERASURE', AUTH_ACCOUNT_ERASURE_CHOICES)
+    const peopleDirectory = choice(env, 'AUTH_PEOPLE_DIRECTORY', AUTH_PEOPLE_DIRECTORY_CHOICES)
     const tenantMetadataKey = env['AUTH_TENANT_METADATA_KEY'] || DEFAULT_TENANT_METADATA_KEY
     if (!METADATA_KEY.test(tenantMetadataKey)) {
         throw new Error(`AUTH_TENANT_METADATA_KEY must be a plain identifier (got "${tenantMetadataKey}")`)
@@ -211,7 +226,14 @@ export function authSettings(env: Env = process.env): AuthSettings {
             )
         }
     }
-    return { tenancy, orgSource, tenantMetadataKey, accountErasure, secondFactor: secondFactorSettings(env, orgSource) }
+    return {
+        tenancy,
+        orgSource,
+        tenantMetadataKey,
+        accountErasure,
+        secondFactor: secondFactorSettings(env, orgSource),
+        peopleDirectory,
+    }
 }
 
 /**

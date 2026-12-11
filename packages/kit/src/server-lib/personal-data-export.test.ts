@@ -536,6 +536,20 @@ async function seedRows(person: string, email: string) {
             body_text: 'Mail body',
         })
         .execute()
+    // What the directory recorded of them in one team, under a provider binding the copy leaves out.
+    await db
+        .insertInto('people_directory')
+        .values({
+            tenant_id: harbor,
+            org_id: depot,
+            user_id: person,
+            provider_org_id: 'org_provider_depot',
+            name: 'Seen Person',
+            email,
+            first_seen_at: '2026-12-01T09:00:00.000Z',
+            last_seen_at: '2026-12-02T09:00:00.000Z',
+        })
+        .execute()
 }
 
 type SectionFile = {
@@ -596,6 +610,7 @@ describe('the export run', () => {
                     'jobs',
                     'notificationPreferences',
                     'notifications',
+                    'peopleDirectory',
                     'schedules',
                     'webhookEndpoints',
                 ].map((section) => `sections/${section}.json`),
@@ -651,6 +666,21 @@ describe('the export run', () => {
         const notice = section('notifications').teams[0]!.rows[0]!
         expect(Object.keys(notice).sort()).toEqual(['created_at', 'kind', 'org_id', 'read_at'])
         expect(typeof notice['created_at']).toBe('string')
+        // The directory's row, by team: their name and address and when they were seen, never the team's binding.
+        expect(section('peopleDirectory').teams).toEqual([
+            {
+                team: { slug: 'depot', name: 'Depot' },
+                rows: [
+                    {
+                        org_id: expect.any(String),
+                        name: 'Seen Person',
+                        email,
+                        first_seen_at: '2026-12-01T09:00:00.000Z',
+                        last_seen_at: '2026-12-02T09:00:00.000Z',
+                    },
+                ],
+            },
+        ])
 
         // In the person's locale, escaped, naming every section; nothing anywhere names the product or holds a secret.
         expect(files['README.html']).toContain('<html lang="es">')

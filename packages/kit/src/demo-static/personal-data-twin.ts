@@ -1,6 +1,7 @@
 import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { organizations, type SeedPerson } from '@sssb/app-config/seed'
 import { strToU8, zipSync, type Zippable } from 'fflate'
+import type { DemoSighting } from './directory-twin'
 import type { AuditEntry } from '../components/simulator/events-app'
 import type { InboundEmailRow } from '../components/simulator/inbound-app'
 import { defineAbilitiesFor } from '../core/abilities'
@@ -842,6 +843,7 @@ const SECTIONS = [
     'schedules',
     'webhookEndpoints',
     'inboundMail',
+    'peopleDirectory',
 ] as const
 
 type Row = Record<string, unknown>
@@ -867,6 +869,7 @@ export interface PersonalDataSources {
     audit: readonly AuditEntry[]
     jobs: readonly DemoJob[]
     inbound: readonly InboundEmailRow[]
+    directory: readonly DemoSighting[]
 }
 
 function rowsOf(sources: PersonalDataSources): Record<(typeof SECTIONS)[number], Row[]> {
@@ -924,6 +927,16 @@ function rowsOf(sources: PersonalDataSources): Record<(typeof SECTIONS)[number],
                 subject: m.subject,
                 status: m.status,
                 created_at: m.createdAt,
+            })),
+        peopleDirectory: sources.directory
+            .filter((d) => d.personId === person.id)
+            .sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt))
+            .map((d) => ({
+                org_id: d.orgSlug,
+                name: d.name,
+                email: d.email,
+                first_seen_at: d.firstSeenAt,
+                last_seen_at: d.lastSeenAt,
             })),
     }
 }

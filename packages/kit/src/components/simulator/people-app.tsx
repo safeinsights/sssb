@@ -1,9 +1,17 @@
 'use client'
 
 import { Group, Stack, Text, UnstyledButton } from '@mantine/core'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
+import { useDisplayTimeZone } from '../time-zone'
+import { formatWhen } from './format-when'
 import { peopleDimensions } from './people-dimensions'
+
+/** A team the people directory has seen a person in, and when it last recorded them there (an ISO instant). */
+export interface PersonSighting {
+    orgSlug: string
+    at: string
+}
 
 export interface Person {
     key: string
@@ -23,6 +31,8 @@ export interface Person {
     unreadMail: number
     /** Whether the person has set up an authenticator app: the row then shows its current code (`authenticatorCode`). */
     authenticator?: boolean
+    /** Where the people directory has seen them: one line each on the row. Absent or empty shows nothing. */
+    lastSeen?: PersonSighting[]
 }
 
 /** The panel-wide pill look for tiny metadata chips (org·role/tenant here, the header's invited
@@ -98,6 +108,8 @@ export function PeopleApp({
     authenticatorCode?: ((key: string) => Promise<string | null>) | undefined
 }) {
     const t = useTranslations('simulator')
+    const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
     // Rows carry a persistent border + faint fill so they read as buttons at rest; hover lifts the
     // non-active fill (local state — no global CSS), the active row stays brightest.
     const [hoveredKey, setHoveredKey] = useState<string | null>(null)
@@ -138,6 +150,23 @@ export function PeopleApp({
                                         {person.email}
                                     </Text>
                                 ) : null}
+                                {person.lastSeen?.map((sighting) => {
+                                    const when = formatWhen(sighting.at, locale, timeZone)
+                                    // "Here" only where the row's one team is the one meant.
+                                    const here = !showOrg && person.orgs?.some((o) => o.orgSlug === sighting.orgSlug)
+                                    return (
+                                        <Text
+                                            key={sighting.orgSlug}
+                                            size="xs"
+                                            c="gray.5"
+                                            data-testid={`last-seen-${idPart}-${sighting.orgSlug}`}
+                                        >
+                                            {here
+                                                ? t('peopleLastSeenHere', { when })
+                                                : t('peopleLastSeenIn', { org: sighting.orgSlug, when })}
+                                        </Text>
+                                    )
+                                })}
                             </Stack>
                             {/* Wraps: a multi-org person carries one chip per membership, which at the
                                 panel's 300px minimum would otherwise squeeze the name column. */}
