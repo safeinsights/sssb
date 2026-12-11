@@ -79,6 +79,46 @@ export async function seedDb(db: Kysely<DB>, deps: SeedDeps): Promise<void> {
 }
 
 /**
+ * Records every seed person in the people directory (migration 0028) of each team they belong to, as their own session
+ * would: the seed's name, and the address unless the seed says it is unverified, under the team's binding. NOT part of
+ * `seedDb`, so a fresh simulated world names nobody: its directory is for the sessions that sign in to fill, as a
+ * deployment's is (safeinsights/sssb#474). The conformance suite calls it on its own copy of the world, so the
+ * erasure's delete of directory rows is exercised on every app's seed. Idempotent: a person already recorded in a
+ * team is left as they are.
+ */
+export async function seedPeopleDirectory(db: Kysely<DB>): Promise<void> {
+    for (const person of seedPeople) {
+        const tenant = await db
+            .selectFrom('tenants')
+            .select('id')
+            .where('slug', '=', person.tenantSlug)
+            .executeTakeFirst()
+        if (!tenant) continue
+        for (const membership of person.memberships) {
+            const org = await db
+                .selectFrom('organizations')
+                .select(['id', 'provider_org_id'])
+                .where('tenant_id', '=', tenant.id)
+                .where('slug', '=', membership.orgSlug)
+                .executeTakeFirst()
+            if (!org) continue
+            await db
+                .insertInto('people_directory')
+                .values({
+                    tenant_id: tenant.id,
+                    org_id: org.id,
+                    user_id: person.id,
+                    provider_org_id: org.provider_org_id,
+                    name: person.name.trim().slice(0, 200) || null,
+                    email: person.emailVerified === false ? null : person.email,
+                })
+                .onConflict((oc) => oc.columns(['tenant_id', 'org_id', 'user_id']).doNothing())
+                .execute()
+        }
+    }
+}
+
+/**
  * Seed the access-gate worked example: one agreement per tenant that has one, plus the
  * pre-acceptances that keep every existing flow green. Idempotent by check-then-insert — the agreement
  * row is created ONCE (its version is thereafter owned by the world: a Simulator bump must survive a

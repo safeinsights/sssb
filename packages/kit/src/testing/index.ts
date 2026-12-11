@@ -4,5 +4,6 @@
  * `@sssb/kit/testing/checks.json`. Beside it, `expectPersonErased`, which an app's own test uses to assert that an erasure
  * left nothing of a person in the tenant (./person-erased.ts).
  */
+export { expectAuditHooksScoped } from './audit-hooks'
 export { conformanceSuite } from './conformance/suite'
 export { type ErasedAccount, expectPersonErased } from './person-erased'

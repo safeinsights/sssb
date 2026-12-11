@@ -1,5 +1,6 @@
 'use client'
 
+import { Anchor } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -16,6 +17,7 @@ export function OrgGlue({
     canManage,
     simulated,
     locale,
+    activityHref,
 }: {
     orgName: string
     members: OrgMember[]
@@ -23,9 +25,12 @@ export function OrgGlue({
     canManage: boolean
     simulated: boolean
     locale: string
+    /** The team's activity page, for those who may read it. */
+    activityHref: string | null
 }) {
     const { run, dialog } = useStepUp({ simulated, locale })
     const t = useTranslations('org')
+    const tActivity = useTranslations('auditList')
     const router = useRouter()
     const [error, setError] = useState<string | null>(null)
     const [endpoints, setEndpoints] = useState<WebhookEndpointItem[]>([])
@@ -85,6 +90,11 @@ export function OrgGlue({
             }}
         >
             {dialog}
+            {activityHref ? (
+                <Anchor href={activityHref} data-testid="org-activity-link">
+                    {tActivity('title')}
+                </Anchor>
+            ) : null}
             {canManage && orgTimeZone !== undefined ? (
                 <OrgTimeZoneCard
                     initial={orgTimeZone}

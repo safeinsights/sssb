@@ -310,6 +310,7 @@ describe('the run on the world clock', () => {
         act(() => world.current.signIn('fixture-crew'))
         act(() => world.current.toggleNotifPref('job.completed', 'email', false))
         expect(world.current.acceptances.some((a) => a.userId === 'fixture-crew')).toBe(true)
+        expect(world.current.directory.some((row) => row.personId === 'fixture-crew')).toBe(true)
 
         act(() => world.current.clock.advance(2 * DAY_MS))
         expect(world.current.allPeople.some((p) => p.id === 'fixture-crew')).toBe(true)
@@ -322,6 +323,7 @@ describe('the run on the world clock', () => {
         expect(world.current.person).toBeNull()
         expect(world.current.notifPrefs['fixture-crew:depot']).toBeUndefined()
         expect(world.current.notifications.some((n) => n.recipientPersonId === 'fixture-crew')).toBe(false)
+        expect(world.current.directory.some((row) => row.personId === 'fixture-crew')).toBe(false)
         act(() => world.current.signIn('fixture-crew'))
         expect(world.current.person).toBeNull()
 
@@ -475,6 +477,7 @@ describe("a copy of a person's data", () => {
             'sections/jobs.json',
             'sections/notificationPreferences.json',
             'sections/notifications.json',
+            'sections/peopleDirectory.json',
             'sections/schedules.json',
             'sections/webhookEndpoints.json',
         ])
@@ -513,6 +516,16 @@ describe("a copy of a person's data", () => {
         const noCopies = await renderWorld()
         await refused(noCopies, 'fixture-lead', (data) => data.requestExport())
         expect(noCopies.current.personalData.selfView?.offers.export).toBe(false)
+    })
+
+    it('holds the name the person saved, when an operator asks for it too', async () => {
+        const world = await renderWorld()
+        act(() => world.current.signIn('fixture-crew'))
+        act(() => world.current.saveProfile({ name: 'Cy Renamed' }))
+        await as(world, 'fixture-steward', (data) => data.requestExportFor('fixture-crew'))
+        act(() => world.current.signIn('fixture-crew'))
+        act(() => world.current.personalData.downloadExport())
+        expect(JSON.parse((await savedCopy())['account.json'] ?? '')).toMatchObject({ name: 'Cy Renamed' })
     })
 
     it('can be asked for by an operator, and is never downloaded by one', async () => {
