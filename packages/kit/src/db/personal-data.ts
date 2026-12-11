@@ -49,6 +49,7 @@ export const OPEN_PERSONAL_DATA_REQUEST_STATES = [
 export const FRAMEWORK_ERASURE_COUNTS = [
     'notifications',
     'notification_prefs',
+    'people_directory',
     'agreement_acceptances',
     'audit_events',
     'jobs',
@@ -73,9 +74,9 @@ export function newErasureToken(): string {
 }
 
 /**
- * Cuts the person out of the FRAMEWORK's tables in `tenantId`, through `sssb_erase_person` (migration 0023, which lists
- * what it does per table), and returns how many rows each table had changed. Idempotent: a second call with the same
- * input changes nothing and returns zeros.
+ * Cuts the person out of the FRAMEWORK's tables in `tenantId`, through `sssb_erase_person` (migration 0023, replaced
+ * by 0024 and 0028; 0023 lists what it does per table), and returns how many rows each table had changed.
+ * Idempotent: a second call with the same input changes nothing and returns zeros.
  *
  * It runs only for an erase request of the tenant in `running` or `settling` whose subject, addresses (a superset of
  * `input.emails`), pseudonym and unlinked token are the input's: open one (`openPersonalDataRequest` with

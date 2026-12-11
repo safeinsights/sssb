@@ -55,8 +55,8 @@ import { keysetPage, parseDbKeysetCursor } from '@sssb/kit/db/keyset'
 - `keysetPage(db, { tenantId, after, limit }, build)` — opens the `withTenant` transaction itself and
   runs your `build` callback (the table, the columns, the org filter) on **every** page, so page two
   cannot be scoped differently from page one. It adds the total order (`created_at DESC, id DESC`, or
-  the same with an optional trailing `orderBy` column — see §3.1), the cursor predicate, the capped
-  limit, and the next cursor.
+  the same with a trailing `orderBy` column, required for a table with no `created_at` — see §3.1), the
+  cursor predicate, the capped limit, and the next cursor.
 - `parseDbKeysetCursor(raw)` — total; returns `start` / `after` / `invalid`. A route turns `invalid`
   into a 400.
 - `clampKeysetLimit(raw, fallback)` — the server decides the page size; the query string may ask.
@@ -80,8 +80,9 @@ becomes incoherent (a filter applied after the page is read silently produces sh
 applied after it produces a list whose order does not match the cursor's).
 
 **Sorting on a column other than `created_at` is the one real extension, and the pager has half of it.**
-`keysetPage`'s optional trailing `orderBy` argument swaps `created_at` for another NOT NULL
-`timestamptz` column of the paged table, in the comparison, the cursor and the `ORDER BY` together
+`keysetPage`'s trailing `orderBy` argument swaps `created_at` for another NOT NULL
+`timestamptz` column of the paged table (optional where the table has a `created_at`, required where
+it has none), in the comparison, the cursor and the `ORDER BY` together
 (still with the primary-key tiebreak, still rendered by Postgres via `to_char`). Its type
 (`KeysetOrderColumn`) refuses nullable and non-existent columns. Two things are still yours. First, the
 ordering is **fixed per route, never client-chosen**: the cursor names no column, so a cursor minted
@@ -96,7 +97,11 @@ unvalidated is the injection hole this design otherwise does not have.
 
 **Filtering** is ordinary `where` clauses in the callback, built from validated query parameters.
 Free-text search is a separate capability, still on the recipe list (`docs/app-coverage-gaps.md`:
-Postgres `tsvector`) — do not smuggle it in as a filter.
+Postgres `tsvector`) — do not smuggle it in as a filter. SSSB's audit list (`@sssb/kit/server-lib/audit-list`) has a
+search box without it: it resolves the term to lists of values first (verbs by label or name, people by the name shown,
+the app's own subjects) and filters the rows by those, never matching the audit rows' own text (`detail`); the app's
+`subjectSearch` may match its own subjects' text, bounded to 200 ids. A list of your own that
+can name what a term means this way needs no text search either.
 
 ### 3.2 Component layer — Mantine plus a headless table
 

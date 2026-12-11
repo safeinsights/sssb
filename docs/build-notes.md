@@ -2479,6 +2479,14 @@ ended. Run alone with coverage, the file's node processes peaked at about 17 GB;
 `db.destroy()`, at about 4 GB. Capping CI at two workers did not help, and was reverted. A test that opens a pglite
 world per test closes the client itself; the conformance check's copies already did.
 
+## A database read inside `withTenant` waits forever on pglite (2026-12-10, `feat/audit-list-page`)
+
+pglite has one connection, so a call that reads the database (`personLabels`, `loadAuditActors`) made inside a
+`withTenant` callback queues behind the transaction it sits in and never returns; node-postgres would hand it a second
+connection and hide the bug. The audit list's `AuditHookContext.personLabels` throws when called inside, rather than
+hang. A timeout around the caller does not help: it stops waiting, and the transaction keeps the connection. Read what
+you need before or after the transaction, never inside it.
+
 ## A required second factor, run live against Clerk (2026-12-06, SSSB 0.19.0, `fix/pd-tick-order`)
 
 The maintainer ran cutover row `auth-second-factor` on an app's sandbox: SSSB 0.19.0, `params.auth.secondFactor`

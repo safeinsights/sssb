@@ -12,6 +12,7 @@ import { absentEmail, absentJobs, absentLlm, absentStorage } from './absent'
 import { authRequiredEnv, authSettings, fixedOrgProblem } from '../auth-tenancy'
 import { configuredAuth } from '../configured-auth'
 import { orgRowsOf } from '../org-rows'
+import { peopleDirectoryOf } from '../people-directory'
 import { secondFactorRuleOver } from '../second-factor-rule'
 import { clerkIdentitySource, realAuth } from './auth'
 import { assertEdgeSettings } from '../edge-headers'
@@ -273,6 +274,7 @@ export async function createRealPorts(hooks: RealPortsHooks = {}): Promise<RealP
         staffOrgSlug,
         orgRowsOf(db),
         secondFactorRuleOver(db),
+        peopleDirectoryOf(db),
     )
     const storageChoice = portChoice('storage')
     const storage =
