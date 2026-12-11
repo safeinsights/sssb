@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type { ScheduleSpec } from '../core/schedules'
 import type { DbPort } from '../ports/db'
+import { DatabaseUnavailableError } from '../ports/errors'
 import type { JobsPort, SubmittedJob } from '../ports/jobs'
 
 // Point all fake-adapter state at a throwaway dir BEFORE importing anything that touches pglite.
@@ -281,7 +282,7 @@ describe('a schedule whose spawn keeps failing (safeinsights/sssb#215)', () => {
      * The fake database, but an insert into `jobs` for one of `failing.ids`' schedules (or any, with `failing.all`)
      * throws: a spawn that fails inside its transaction.
      */
-    const failing = { all: false, ids: new Set<string>() }
+    const failing: { all: boolean; ids: Set<string>; error?: Error } = { all: false, ids: new Set<string>() }
     async function failingInserts(): Promise<DbPort> {
         const { fakeDb } = await import('../adapters/fake/db')
         const fails = (values: unknown) => {
@@ -304,7 +305,10 @@ describe('a schedule whose spawn keeps failing (safeinsights/sssb#215)', () => {
                                                     if (p === 'values') {
                                                         return (values: unknown) => {
                                                             if (fails(values))
-                                                                throw new Error('fixture: the jobs insert failed')
+                                                                throw (
+                                                                    failing.error ??
+                                                                    new Error('fixture: the jobs insert failed')
+                                                                )
                                                             return b.values(values as never)
                                                         }
                                                     }
@@ -480,6 +484,41 @@ describe('a schedule whose spawn keeps failing (safeinsights/sssb#215)', () => {
             for (const id of stuck) expect((await scheduleRow(id)).failure_count).toBeLessThanOrEqual(1)
         },
     )
+
+    test('the database being unavailable stops the drain and is thrown, and backs no schedule off (#394)', async () => {
+        const { runDueSchedules } = await import('./schedules')
+        const db = await failingInserts()
+        const now = new Date('2016-03-01T00:00:00.000Z')
+        const due = new Date('2016-02-01T00:00:00.000Z')
+        const first = await insertSchedule({ nextRunAt: due })
+        const second = await insertSchedule({ nextRunAt: due })
+        const jobs = stubJobs()
+
+        failing.all = true
+        failing.error = new DatabaseUnavailableError('throttled', 'fixture: throttled')
+        try {
+            await expect(runDueSchedules(db, jobs.port, now)).rejects.toBeInstanceOf(DatabaseUnavailableError)
+        } finally {
+            failing.all = false
+            delete failing.error
+        }
+        // Neither is backed off or marked: both are still due, for the scheduler's next try.
+        for (const id of [first, second]) {
+            const row = await scheduleRow(id)
+            expect(row).toMatchObject({ enabled: true, failure_count: 0, last_error: null })
+            expect(new Date(row.next_run_at).getTime()).toBe(due.getTime())
+        }
+        expect(await runDueSchedules(db, jobs.port, now)).toMatchObject({ failed: 0 })
+        expect(firedFor(jobs.calls, first) + firedFor(jobs.calls, second)).toBe(2)
+        // Off again, so the later tests' drains, whose clocks are further on, never meet them.
+        const { fakeDb } = await import('../adapters/fake/db')
+        await fakeDb
+            .getDb()
+            .updateTable('job_schedules')
+            .set({ enabled: false })
+            .where('id', 'in', [first, second])
+            .execute()
+    })
 
     test('a failure after the spawn committed (the runner refused the job) is not a spawn failure', async () => {
         const { runDueSchedules } = await import('./schedules')

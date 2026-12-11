@@ -280,7 +280,8 @@ export function shuffled<T>(items: readonly T[], budget: DrainBudget, idOf: (ite
  * it listed; when that is done with time to spare, the next pass lists on from where the last stopped, in the same
  * order. So a drain over more tenants than it can list starts work in every tick, and one over fewer that runs out of
  * listed rows early goes back for the rest. `run` isolates its own failures (each drain counts them); one that throws
- * anyway stops the drain, as an unhandled error did before.
+ * anyway stops the drain, as an unhandled error did before. Every drain's `run` throws `DatabaseUnavailableError` on
+ * purpose (safeinsights/sssb#394): the database is one for every tenant, so the rows after it would fail the same way.
  */
 export async function drainFairly<T>(
     tenants: readonly { id: string }[],
