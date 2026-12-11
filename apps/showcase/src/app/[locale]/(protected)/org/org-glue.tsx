@@ -1,9 +1,9 @@
 'use client'
 
-import { useTranslations } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { OrgScreen, type OrgMember } from '@sssb/kit/components/org-screen'
+import { useTeamActions } from '@sssb/kit/components/team-actions'
 import { OrgTimeZoneCard } from '@sssb/kit/components/time-zone'
 import { WebhookEndpointsCard, type WebhookEndpointItem } from '@sssb/kit/components/webhook-endpoints-card'
 import { WEBHOOK_EVENT_KINDS } from '@sssb/kit/core/webhook-events'
@@ -13,6 +13,7 @@ export function OrgGlue({
     orgName,
     members,
     roles,
+    viewer,
     canManage,
     simulated,
     locale,
@@ -20,14 +21,16 @@ export function OrgGlue({
     orgName: string
     members: OrgMember[]
     roles: string[]
+    viewer: { id: string; role: string }
     canManage: boolean
     simulated: boolean
     locale: string
 }) {
     const { run, dialog } = useStepUp({ simulated, locale })
-    const t = useTranslations('org')
     const router = useRouter()
-    const [error, setError] = useState<string | null>(null)
+    // Inviting, changing a role, removing, revoking and renaming (safeinsights/sssb#123): the server-rendered member list
+    // is read again after each.
+    const { onRename, renameError, ...team } = useTeamActions({ run, onChanged: () => router.refresh() })
     const [endpoints, setEndpoints] = useState<WebhookEndpointItem[]>([])
     const [newSecret, setNewSecret] = useState<string | null>(null)
 
@@ -62,27 +65,11 @@ export function OrgGlue({
             orgName={orgName}
             members={members}
             roles={roles}
+            viewer={viewer}
             canManage={canManage}
-            error={error}
-            onInvite={async (invite) => {
-                setError(null)
-                // An invitation grants a role that outlives the session: the server may ask for a recent second factor.
-                const response = await run(() =>
-                    fetch('/api/org/invite', {
-                        method: 'POST',
-                        headers: { 'content-type': 'application/json' },
-                        body: JSON.stringify(invite),
-                    }),
-                )
-                if (!response.ok) {
-                    const body = (await response.json().catch(() => ({}))) as { error?: string }
-                    setError(body.error === 'duplicate' ? t('inviteDuplicate') : t('inviteFailed'))
-                    throw new Error(body.error ?? 'invite failed')
-                }
-                // The member table is server-rendered; refresh so the new invited row shows up
-                // without a manual reload.
-                router.refresh()
-            }}
+            {...team}
+            // Renaming is the team's managers' (the `Org` update rule), as inviting is.
+            {...(canManage && { onRename, renameError })}
         >
             {dialog}
             {canManage && orgTimeZone !== undefined ? (

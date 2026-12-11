@@ -1,8 +1,9 @@
 import { auth, db } from '../adapters/index'
-import type { Role } from '../core/roles'
+import { canManageOrg, grantableRoles, type Role } from '../core/roles'
 import { recordAuditEvent } from '../db/audit'
+import { orgNameForSlugs } from '../db/org-lookup'
 import { setOrgName } from '../db/org-name'
-import type { Membership } from '../ports/auth'
+import type { AuthUser, Membership } from '../ports/auth'
 import { NotFoundError } from '../ports/errors'
 
 /**
@@ -94,6 +95,32 @@ export async function revokeTeamInvite(
         detail: { role: revoked.role },
     })
     return revoked
+}
+
+/**
+ * What `OrgScreen` shows of the session's active team, for a team page to hand its glue: the team's name (its row,
+ * which a rename updates), its members and pending invitations, the roles the viewer may offer, who the viewer is, and
+ * whether they manage it. It reads org-scoped data: the page authorizes first,
+ * `authorize(user, user.orgSlug, 'read', { type: 'Membership', orgId: user.orgSlug })`.
+ */
+export async function teamScreenProps(user: AuthUser): Promise<{
+    orgName: string
+    members: Membership[]
+    roles: Role[]
+    viewer: { id: string; role: Role }
+    canManage: boolean
+}> {
+    const [members, name] = await Promise.all([
+        auth.listMembers(user.orgSlug),
+        orgNameForSlugs(db, user.tenantSlug, user.orgSlug),
+    ])
+    return {
+        orgName: name ?? user.orgSlug,
+        members,
+        roles: [...grantableRoles(user.role)],
+        viewer: { id: user.id, role: user.role },
+        canManage: canManageOrg(user.role),
+    }
 }
 
 /** The longest team name SSSB accepts. */
