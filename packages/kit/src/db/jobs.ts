@@ -2,7 +2,7 @@ import type { Kysely, Transaction } from 'kysely'
 import { exportKeyPrefix, jobRetryFor, type JobStatus, jobStatusMachine, retryDelayMs } from '../core/jobs'
 import { InvalidTransitionError } from '../core/state-machine'
 import type { DbPort } from '../ports/db'
-import { NotFoundError } from '../ports/errors'
+import { DatabaseUnavailableError, NotFoundError } from '../ports/errors'
 import { type JobsPort, mayHaveStarted } from '../ports/jobs'
 import {
     beforeDeadline,
@@ -220,7 +220,8 @@ export async function recordJobStatus(
  *
  * BOUND (./drain-budget.ts): with a budget, at most `budget.maxItems` starts, none after its deadline, one tenant's
  * retry at a time in turn; a due retry left over is not claimed and the next tick lists it again. Without a budget it
- * starts every due retry. Returns how many it started, how many failed to start, and what it left.
+ * starts every due retry. Returns how many it started, how many failed to start, and what it left. A
+ * `DatabaseUnavailableError` is not counted: it stops the drain and is thrown (safeinsights/sssb#394).
  */
 export async function runDueRetries(
     db: DbPort,
@@ -256,8 +257,10 @@ export async function runDueRetries(
         async (row, tenantId) => {
             try {
                 if (await startRetry(db, jobs, now, tenantId, row.id, onFailed)) started += 1
-            } catch {
-                // A bad row must not stall the rest (the runDueSchedules fault-isolation precedent).
+            } catch (error) {
+                // A bad row must not stall the rest (the runDueSchedules fault-isolation precedent). The database being
+                // unavailable is not a bad row: it stops the drain, for the tick to answer 503 (safeinsights/sssb#394).
+                if (error instanceof DatabaseUnavailableError) throw error
                 failed += 1
             }
         },

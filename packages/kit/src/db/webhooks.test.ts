@@ -3,6 +3,7 @@ import { makeTestTmpDir } from '../testing/tmp-dir'
 import { orgIdForSlug } from './org-lookup'
 import { tenantIdForSlug } from './tenant-lookup'
 import { backoffDelayMs } from '../core/webhook-events'
+import { DatabaseUnavailableError } from '../ports/errors'
 import { verifyWebhookSignature, WEBHOOK_REPLAY_TOLERANCE_MS, WEBHOOK_SIGNATURE_HEADER } from '../core/webhook-signing'
 
 // Point all fake-adapter state at a throwaway dir BEFORE importing anything that touches pglite / the
@@ -372,5 +373,38 @@ describe('the delivery drain is bounded per tick and fair across tenants (safein
         )
         expect(result).toEqual({ delivered: 0, failed: 0, dead: 0, deferred: 0, stoppedBy: 'time' })
         expect(sent).toEqual([])
+    })
+})
+
+describe('the delivery drain and the database (safeinsights/sssb#394)', () => {
+    test('stops at a delivery that meets the database unavailable, and throws it, rather than count it failed', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { createEndpoint, enqueueWebhookEvent, runDueDeliveries } = await import('./webhooks')
+        const { tenantId, orgId } = await ids('harbor', 'depot')
+        const { id: endpointId } = await createEndpoint(fakeDb, {
+            tenantId,
+            orgId,
+            url: 'https://throttled.example.test/hook',
+            eventKinds: ['docket.filed'],
+            secret: 'whsec_throttled',
+            createdBy: 'test',
+        })
+        const at = new Date('2031-01-01T00:00:00.000Z')
+        for (const docketId of ['d1', 'd2']) {
+            await enqueueWebhookEvent(
+                fakeDb,
+                { tenantId, orgId, kind: 'docket.filed', payload: { docketId, label: 'l', orgId } },
+                at,
+            )
+        }
+        let dispatched = 0
+        // The dispatch stands in for any database call of a delivery's run that meets the database unavailable.
+        const throttled = () => {
+            dispatched += 1
+            throw new DatabaseUnavailableError('throttled', 'fixture: throttled')
+        }
+        await expect(runDueDeliveries(fakeDb, at, throttled)).rejects.toBeInstanceOf(DatabaseUnavailableError)
+        expect(dispatched, 'the deliveries after it are not attempted').toBe(1)
+        expect(endpointId).toBeTruthy()
     })
 })

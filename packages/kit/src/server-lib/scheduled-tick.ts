@@ -23,6 +23,7 @@ import type { PersonalDataDrainResult } from '../db/personal-data-drain'
 import { runDueSchedules } from '../db/schedules'
 import { runDueDeliveries } from '../db/webhooks'
 import type { DbPort } from '../ports/db'
+import type { SweepOutcome } from '../ports/jobs'
 import { DatabaseUnavailableError } from '../ports/errors'
 import type { PersonalDataRunDeps } from './personal-data'
 import type { ErasureReplayResult } from './personal-data-replay'
@@ -73,9 +74,12 @@ import { dispatchWebhook } from './webhook-dispatch'
  * the deliveries' window (a long wake, a slow delivery, or a job the in-process jobs runner ran inline from a schedule or
  * a retry), its windows move later by as much, at most 4 seconds (safeinsights/sssb#471). On a database that answers at
  * once the tick is the one it was before. A wake that fails, or does not answer before the last start, throws `DatabaseUnavailableError`
- * before anything runs, and a tick that ran but cannot say it did its work (a drain the wake left no time to start
- * anything, or a sweep that threw) throws `ScheduledTickIncompleteError` after it, so the scheduler is told and tries
- * again: `scheduledTickResponse` answers both with a 503.
+ * before anything runs, and so does a drain that meets the database unavailable on a row (safeinsights/sssb#394: each
+ * drain isolates a row's own failure, but not that one, which every row after it would meet too), stopping the tick
+ * there. A tick that ran but cannot say it did its work (a drain or a sweep the wake left no time to start anything, a
+ * sweep that ran out of time before it read any tenant's jobs, or a sweep that threw, which SSSB's runners do when they
+ * cannot list the tenants or meet the database unavailable) throws `ScheduledTickIncompleteError` after it. Either way
+ * the scheduler is told and tries again: `scheduledTickResponse` answers both with a 503.
  */
 export interface ScheduledTickResult {
     /** Jobs spawned from due schedules. */
@@ -119,8 +123,9 @@ export type TickDrain = 'sweep' | 'schedules' | 'retries' | 'deliveries'
 
 /**
  * A tick that ran, and must not be reported as done (safeinsights/sssb#361): the wake took long enough
- * (`COLD_WAKE_MS` or more) that some drain started nothing because its window had closed (`starved`), or the jobs port's
- * sweep threw (`sweepFailed`). What it did is in `result`. Running the tick again is safe (each drain re-checks what it
+ * (`COLD_WAKE_MS` or more) that some drain started nothing because its window had closed, or the sweep judged nothing
+ * because its window closed before it read any tenant's jobs (`starved`), or the jobs port's sweep threw
+ * (`sweepFailed`; SSSB's runners throw when they cannot list the tenants: safeinsights/sssb#394). What it did is in `result`. Running the tick again is safe (each drain re-checks what it
  * claims, so two ticks never run one row twice), and the database the wake woke is up for the next one, so the
  * scheduler should try again: `scheduledTickResponse` answers it with a 503 and `Retry-After: retryAfterSeconds`.
  */
@@ -320,10 +325,13 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         ...random,
     })
     let sweepFailed = false
+    // How the sweep ended, when it says (a `SweepOutcome`: SSSB's runners do; a port's own may answer a count alone).
+    let swept: SweepOutcome | null = null
     const sweepRan = beforeDeadline(sweepBudget)
     if (sweepRan) {
         try {
-            await jobs.sweep?.(now, sweepBudget)
+            const outcome = await jobs.sweep?.(now, sweepBudget)
+            if (typeof outcome === 'object' && outcome !== null) swept = outcome
         } catch (error) {
             // A sweep that fails must not stop the schedules and deliveries behind it; the tick reports it when they are done.
             sweepFailed = true
@@ -408,7 +416,9 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
     if (wakeMs >= COLD_WAKE_MS) {
         const startedNothing = (left: { stoppedBy: string | null }, startedCount: number) =>
             left.stoppedBy === 'time' && startedCount === 0
-        if (!sweepRan && jobs.sweep) starved.push('sweep')
+        // A sweep the wake left no time to start, or one that started and ran out of time before it read any tenant's
+        // jobs (listing the tenants took its window: safeinsights/sssb#394), judged nothing.
+        if ((!sweepRan && jobs.sweep) || (swept?.stoppedBy === 'time' && swept.tenantsRead === 0)) starved.push('sweep')
         if (startedNothing(result, spawned + failed)) starved.push('schedules')
         if (startedNothing(retries, retries.started + retries.failed)) starved.push('retries')
         if (startedNothing(deliveries, deliveries.delivered + deliveries.failed + deliveries.dead)) {
