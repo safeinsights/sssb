@@ -606,14 +606,17 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
 
     it('pauses the ghost while the prompt asks, and lets it go on after Continue', async () => {
         const { appClicks } = await mountGuarded({ tour: 'paused' })
-        // Fast scales the 30 s pause to 600 ms: the prompt opens during it, and the click waits for the viewer.
+        // Fast scales the pause to 3 s. The prompt opens at once, and is still up well past the pause's end: only the
+        // pause can be holding the click then.
         await viewerClick()
-        await act(() => sleep(1_200))
+        expect(driver.isDriverPaused()).toBe(true)
+        await act(() => sleep(4_500))
         expect(appClicks).not.toHaveBeenCalled()
         await act(async () => {
             byTestId('tour-guard-continue')!.click()
         })
-        await act(() => sleep(600))
+        expect(driver.isDriverPaused()).toBe(false)
+        await act(() => sleep(1_500))
         expect(appClicks).toHaveBeenCalledTimes(1)
     })
 
