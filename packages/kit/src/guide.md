@@ -177,7 +177,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   own erasure) and the person's cancel of a request they started, while it is `requested` or `held`. The service
   refuses anyone pausing their own erasure, and checks a team admin's pause itself; who may cancel is the ability
   check's alone. The scheduled tick does the erasing, so a request moves on only where something ticks. Once an erasure
-  runs, it deletes the notices its hold sent (`personal-data.erasure-held`), from every inbox.
+  runs, it deletes the notices its hold sent (`personal-data.erasure-held`), from every inbox. An erasure that has been
+  tried five times without finishing, its last run failing at a step, or that has waited a day for the replay after a
+  backup restore, is still retried, and its next run tells the tenant's operators once (`personal-data.erasure-stuck`, naming the
+  request and the failing step's code), records `personal-data.erasure-stuck` and logs a warning; under a fixed org
+  source there are no operators, so only the event and the warning say it.
 - Copies of people's data are stored under `personal-data/` in the app's bucket. `SssbApp` gives its bucket a lifecycle
   rule that expires them after 8 days, which removes a copy a database restore left without its row; a bucket you bring
   yourself needs the same rule on that prefix, and none on `personal-data-log/`, the erasure log.
