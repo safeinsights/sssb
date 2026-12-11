@@ -12891,6 +12891,7 @@ static world's new `DemoWorld.mail.all`) and `jobs` (the Jobs tab's list), both 
       baseline names. The server's job list breaks a `created_at` tie by id, so the order a baseline is read in cannot
       flip between reads. A job card closes on a missing row only when the read returned fewer rows than the list's
       cap.
+
 ## SSSB's screens offer only what an app declares it uses (2026-12-11, `fix/unused-capabilities`)
 
 safeinsights/sssb#515: an adopter's app with no SMS and no outbound webhooks still showed SMS rows in its notification
