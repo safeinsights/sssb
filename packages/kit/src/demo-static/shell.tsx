@@ -88,8 +88,9 @@ export interface DemoShellProps {
     legal?: ReactNode
     /**
      * The app's page frame, the same component its server's protected layout renders (`AppFrameProps`). Given one, the
-     * shell renders it around every page of a signed-in person, SSSB's own screens included, but the welcome route,
-     * `signin`, `security` and `accept-invite/…`, which the server serves outside its protected layout; and it adds nothing to
+     * shell renders it around every page of a signed-in person, SSSB's own screens included, but what the server serves
+     * outside its protected layout: the welcome screen (the welcome route, `signin`, and a route that is no page),
+     * `security` and `accept-invite/…`; and it adds nothing to
      * `nav`, which is the app's alone, as on the server (the operators' personal-data entry included). Without one, the
      * shell's own frame (`AppHeader`) is shown as it always was. Pass a component declared at module level: a new
      * function each render remounts the page.
@@ -114,8 +115,8 @@ export interface DemoShellProps {
 }
 
 /**
- * SSSB's own routes, as `matchHashRoute` patterns: a person signing in at one lands on it. Every route the shell's
- * screen switch renders is here; a route added there is added here too.
+ * SSSB's own pages, as `matchHashRoute` patterns: a person signing in at one lands on it. Every page of SSSB's that
+ * the shell renders for a signed-in person is here; a page added to the shell is added here too.
  */
 const KIT_ROUTES = ['dashboard', 'profile', 'security', 'org', 'personal-data', AUDIT_ROUTE, 'personal-data/held/:id']
 

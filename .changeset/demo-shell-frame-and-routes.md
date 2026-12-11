@@ -14,7 +14,8 @@
   the new type `AppFrameProps`, from the new subpath `@sssb/kit/components/app-frame`: `appName`, `tenantName`, `nav`,
   `bell`, `orgSwitcher`, `userMenu` and `children` (the page, with any banners above it). The shell renders it around
   every page of a signed-in person, SSSB's own screens included (team, profile, personal data). It leaves out what
-  the server serves outside its protected layout: the welcome route, `signin`, `security` and `accept-invite/…`.
+  the server serves outside its protected layout: the welcome screen (the welcome route, `signin`, and a route that is
+  no page), `security` and `accept-invite/…`.
   **With a `frame`, the shell adds nothing to `nav`: the operators' "Personal data requests" entry, which it adds to
   the nav of a shell with no frame, is then yours to put in your nav, as on the server.** With no `frame`, the shell
   shows its own header as before.
