@@ -155,6 +155,34 @@ async function holdWhilePaused(): Promise<number> {
     return Date.now() - from
 }
 
+/** How long one read of the host's world may take (real time, held while the prompt asks) before it counts as unread. */
+const SOURCE_TIMEOUT_MS = 5_000
+
+/**
+ * Wait for a read of the host's world, but never for ever: a request that never answers must not stop the tour. Answers
+ * `{ value }`, or null when it failed or did not answer by the deadline (which moves by any pause the prompt makes).
+ */
+export async function withinDeadline<T>(
+    read: Promise<T>,
+    timeoutMs: number = SOURCE_TIMEOUT_MS,
+): Promise<{ value: T } | null> {
+    let outcome: { value: T } | null | undefined
+    read.then(
+        (value) => {
+            outcome = { value }
+        },
+        () => {
+            outcome = null
+        },
+    )
+    let deadline = Date.now() + timeoutMs
+    while (outcome === undefined && Date.now() <= deadline) {
+        await realSleep(POLL_MS)
+        deadline += await holdWhilePaused()
+    }
+    return outcome ?? null
+}
+
 const sleep = async (ms: number) => {
     await new Promise((resolve) => setTimeout(resolve, Math.max(1, ms * (fastForwarding ? 0.01 : speedScale))))
     await holdWhilePaused()
@@ -361,10 +389,13 @@ async function showCardAction(ctx: ScriptContext, action: string, target: string
         return
     }
     let deadline = Date.now() + EXPECT_TIMEOUT_MS
+    let answered = false
     for (;;) {
-        // A look that failed (a request that did not answer) is a look that found nothing yet.
-        const found = await ctx.stage.findCard(request).catch(() => null)
+        // A look that failed, or did not answer in time, is a look that found nothing yet.
+        const look = await withinDeadline(ctx.stage.findCard(request))
         if (!ctx.alive()) return
+        answered ||= look !== null
+        const found = look?.value ?? null
         if (found && 'miss' in found) {
             ctx.miss(action, `${target} (${found.miss})`)
             return
@@ -374,7 +405,7 @@ async function showCardAction(ctx: ScriptContext, action: string, target: string
             break
         }
         if (Date.now() > deadline) {
-            ctx.miss(action, `${target} (never arrived)`)
+            ctx.miss(action, `${target} (${answered ? 'never arrived' : 'the host never answered'})`)
             return
         }
         await realSleep(CARD_POLL_MS)

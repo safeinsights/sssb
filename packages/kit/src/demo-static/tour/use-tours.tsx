@@ -25,8 +25,10 @@ import {
     runScript,
     setDriverSpeed,
     type StageBridge,
+    type ScriptPhase,
     type StageCardRequest,
     trackStart,
+    withinDeadline,
 } from './driver'
 import { TourOverlay } from './tour-overlay'
 import { type StageCardView, TOUR_CONTROL_ATTR } from './tour-stage'
@@ -82,41 +84,53 @@ interface ResumeMarker {
     tourId: string
     idx: number
     misses?: TourMiss[]
-    baseline?: StageBaseline
+    /** Each step's baseline, by step index. */
+    baselines?: StageBaselines
 }
 
 /**
- * The top row of each list the stage reads (the world's mail and its jobs) when the viewer last pressed Next, or when
- * the tour's first step began. A show action takes only a row ABOVE it, by its place in the list (never its time,
- * which the world clock skews), so what it shows is what this step's own Next made, never a seeded row or an earlier
- * step's. `null` is a list that was empty then (every row is newer); absent, one that could not be read.
+ * A step's BASELINE: the top row of each list the stage reads (the world's mail and its jobs) when the viewer pressed
+ * the Next that led to the step, or, for the first step, when it began on its built world. A show action in the step's
+ * script takes only a row above it and, once the step has been left by Next, at or below the next step's baseline (so
+ * on Back it shows what the step's own Next made, never what came after). By place in the list, never by time, which
+ * the world clock skews. `null` is a list that was empty then (every row is newer); absent, one that could not be read,
+ * which makes a show action a miss rather than a guess.
  */
 interface StageBaseline {
     mail?: string | null
     jobs?: string | null
 }
 
+/** The baselines of a run, by step index. */
+type StageBaselines = Record<string, StageBaseline>
+
 function isMiss(value: unknown): value is TourMiss {
     const miss = value as { action?: unknown; target?: unknown } | null
     return typeof miss?.action === 'string' && typeof miss.target === 'string'
 }
 
-function readBaseline(value: unknown): StageBaseline | undefined {
-    if (typeof value !== 'object' || value === null) return undefined
-    const { mail, jobs } = value as { mail?: unknown; jobs?: unknown }
-    const row = (id: unknown): id is string | null => typeof id === 'string' || id === null
-    return { ...(row(mail) ? { mail } : {}), ...(row(jobs) ? { jobs } : {}) }
+/** A row id, or `null` for a list that was empty: both are kept across the marker's round trip. */
+const isMark = (id: unknown): id is string | null => typeof id === 'string' || id === null
+
+function readBaselines(value: unknown): StageBaselines {
+    const baselines: StageBaselines = {}
+    if (typeof value !== 'object' || value === null) return baselines
+    for (const [step, entry] of Object.entries(value)) {
+        if (!/^\d+$/.test(step) || typeof entry !== 'object' || entry === null) continue
+        const { mail, jobs } = entry as { mail?: unknown; jobs?: unknown }
+        baselines[step] = { ...(isMark(mail) ? { mail } : {}), ...(isMark(jobs) ? { jobs } : {}) }
+    }
+    return baselines
 }
 
 function readResumeMarker(): ResumeMarker | null {
     try {
         const raw = window.sessionStorage.getItem(RESUME_KEY)
         if (!raw) return null
-        const parsed = JSON.parse(raw) as { tourId?: unknown; idx?: unknown; misses?: unknown; baseline?: unknown }
+        const parsed = JSON.parse(raw) as { tourId?: unknown; idx?: unknown; misses?: unknown; baselines?: unknown }
         if (typeof parsed.tourId !== 'string' || typeof parsed.idx !== 'number') return null
         const misses = Array.isArray(parsed.misses) ? parsed.misses.filter(isMiss) : []
-        const baseline = readBaseline(parsed.baseline)
-        return { tourId: parsed.tourId, idx: parsed.idx, misses, ...(baseline ? { baseline } : {}) }
+        return { tourId: parsed.tourId, idx: parsed.idx, misses, baselines: readBaselines(parsed.baselines) }
     } catch {
         return null
     }
@@ -150,13 +164,26 @@ function keepsBaseline(tour: TourDefinition): boolean {
 }
 
 /**
- * The rows a show action may take: those above the baseline, newest first. With no baseline, or one no longer in the
- * list (a reset, a cleared mailbox), only the top row: never an older one that could be anyone's.
+ * The rows a show action may take, newest first: above `from` (the step's baseline) and, unless `until` is `open`, at
+ * or below `until` (the baseline the step's own Next took, before its advance). A mark that is unknown, or a row no
+ * longer in the list (a reset or a restore since, a cleared mailbox), is a miss with its reason: never a guess.
  */
-function rowsAbove<Row extends { id: string }>(rows: Row[], baseline: string | null | undefined): Row[] {
-    if (baseline === null) return rows
-    const at = baseline === undefined ? -1 : rows.findIndex((row) => row.id === baseline)
-    return rows.slice(0, at >= 0 ? at : 1)
+function rowsWithin<Row extends { id: string }>(
+    rows: Row[],
+    from: string | null | undefined,
+    until: string | null | undefined | 'open',
+): Row[] | { miss: string } {
+    const unknown = { miss: "the step's baseline is unknown" }
+    const changed = { miss: 'the list changed under the step' }
+    if (from === undefined || until === undefined) return unknown
+    const end = from === null ? rows.length : rows.findIndex((row) => row.id === from)
+    if (end < 0) return changed
+    if (until === 'open') return rows.slice(0, end)
+    // The list was empty before the step's own advance: nothing in it is the step's.
+    if (until === null) return []
+    const start = rows.findIndex((row) => row.id === until)
+    if (start < 0) return changed
+    return rows.slice(start, end)
 }
 
 /** Whether a point in the viewport lies on an element `selector` matches, through the shield above it. */
@@ -324,13 +351,19 @@ export function useTours(
     // A show action's card (`showEmail`, `showJob`, `showActor`), and the actor-log subscription an actor card holds.
     const [card, setCard] = useState<StageCard | null>(null)
     const actorLogOffRef = useRef<(() => void) | null>(null)
-    // The step's baseline (see StageBaseline), and its first read while the first step waits on it.
-    const baselineRef = useRef<StageBaseline | null>(null)
+    // Each step's baseline (see StageBaseline), and the first step's read while its script waits on it.
+    const baselinesRef = useRef<StageBaselines>({})
     const baselinePendingRef = useRef<Promise<void> | null>(null)
     // Read by the driver's stage actions, which run after the render that started them.
     const sourceRef = useRef(source)
     useEffect(() => {
         sourceRef.current = source
+    })
+    // Resolved after the next commit, once the effect above has handed the engine that render's source: a world a host
+    // has just rebuilt (the static host's reset only sets its state) is read as built, never as it was.
+    const commitWaitersRef = useRef<Array<() => void>>([])
+    useEffect(() => {
+        for (const resolve of commitWaitersRef.current.splice(0)) resolve()
     })
     // The tour bar's Simulator button: each press asks the panel to open or close.
     const [expandRequest, setExpandRequest] = useState(0)
@@ -371,36 +404,38 @@ export function useTours(
         if (marker) writeResumeMarker({ ...marker, misses: missesRef.current })
     }, [])
 
-    /** Restore the misses and the baseline a reload or a remount carried over in the resume marker. */
+    /** Restore the misses and the baselines a reload or a remount carried over in the resume marker. */
     function carryMarker(marker: ResumeMarker) {
         missesRef.current = marker.misses ?? []
         setMisses(missesRef.current)
-        baselineRef.current = marker.baseline ?? null
+        baselinesRef.current = marker.baselines ?? {}
     }
 
-    /** The resume marker for a step of a tour: where it stands, the misses so far, and the baseline. */
+    /** The resume marker for a step of a tour: where it stands, the misses so far, and the baselines. */
     function markerFor(tourId: string, stepIndex: number): ResumeMarker {
-        return {
-            tourId,
-            idx: stepIndex,
-            misses: missesRef.current,
-            ...(baselineRef.current ? { baseline: baselineRef.current } : {}),
-        }
+        return { tourId, idx: stepIndex, misses: missesRef.current, baselines: baselinesRef.current }
     }
 
-    /** Read the top row of each list the stage reads, now (see StageBaseline). */
+    /** Read the top row of each list the stage reads, now (see StageBaseline). A read that fails or never answers is
+     *  left out: the step's baseline is then unknown, and its show actions miss rather than guess. */
     async function readStageBaseline(): Promise<StageBaseline> {
         const world = sourceRef.current
         const top = async (list: (() => Promise<Array<{ id: string }>>) | undefined) => {
             if (!list) return undefined
-            try {
-                return (await list())[0]?.id ?? null
-            } catch {
-                return undefined // unread: a show action then takes only the top row
-            }
+            const read = await withinDeadline(Promise.resolve().then(list))
+            return read ? (read.value[0]?.id ?? null) : undefined
         }
         const [mail, jobs] = await Promise.all([top(world?.mail), top(world?.jobs)])
         return { ...(mail === undefined ? {} : { mail }), ...(jobs === undefined ? {} : { jobs }) }
+    }
+
+    /** Keep a step's baseline. The steps after it lose theirs: they will be reached again, from this world. */
+    function keepBaseline(stepIndex: number, baseline: StageBaseline) {
+        const kept: StageBaselines = {}
+        for (const [step, entry] of Object.entries(baselinesRef.current))
+            if (Number(step) < stepIndex) kept[step] = entry
+        kept[String(stepIndex)] = baseline
+        baselinesRef.current = kept
     }
 
     // The controls below are deliberately PLAIN FUNCTIONS, not useCallbacks: they are event handlers,
@@ -418,6 +453,8 @@ export function useTours(
     /** Put a show action's card up; an actor card hears its actor's log from this moment on (./actor-log-bus.ts). */
     function openCard(next: StageCard) {
         closeCard()
+        // One card at a time: the cast switcher gives way.
+        setCastStage(null)
         if (next.variant === 'actor') {
             actorLogOffRef.current = subscribeActorLog((actor, entry) => {
                 if (actor !== next.actor) return
@@ -439,21 +476,46 @@ export function useTours(
         closeCard()
     }
 
-    /** The newest job of a kind above the step's baseline, or why the tour can never show one. */
-    async function findJob(kind: string): Promise<WorldJobLike | { miss: string } | null> {
+    /**
+     * Where a show action may look in one list: a script's, between its step's baseline and the next step's (once its
+     * Next has taken one); an advance's, above the baseline its own Next took, before it ran.
+     */
+    function marksFor(
+        stepIndex: number,
+        phase: ScriptPhase,
+        list: keyof StageBaseline,
+    ): { from: string | null | undefined; until: string | null | undefined | 'open' } {
+        const baselines = baselinesRef.current
+        if (phase === 'advance') return { from: baselines[String(stepIndex + 1)]?.[list], until: 'open' }
+        const after = baselines[String(stepIndex + 1)]
+        return { from: baselines[String(stepIndex)]?.[list], until: after ? after[list] : 'open' }
+    }
+
+    /** The job a step's own Next started: the OLDEST of the kind in the step's window (a retry or a later run is
+     *  newer), or why the tour can never show one. */
+    async function findJob(
+        kind: string,
+        stepIndex: number,
+        phase: ScriptPhase,
+    ): Promise<WorldJobLike | { miss: string } | null> {
         const world = sourceRef.current
         if (!world?.jobs) return { miss: 'this host lists no jobs' }
-        const rows = rowsAbove(await world.jobs(), baselineRef.current?.jobs)
-        return rows.find((row) => row.kind === kind) ?? null
+        const { from, until } = marksFor(stepIndex, phase, 'jobs')
+        if (from === undefined) return { miss: "the step's baseline is unknown" }
+        const rows = rowsWithin(await world.jobs(), from, until)
+        if ('miss' in rows) return rows
+        return [...rows].reverse().find((row) => row.kind === kind) ?? null
     }
 
     /** One look for what a show action asks for (./driver.ts `StageBridge.findCard`). */
     async function findCard(
         step: TourStep | undefined,
+        stepIndex: number,
+        phase: ScriptPhase,
         request: StageCardRequest,
     ): Promise<{ open: () => void } | { miss: string } | null> {
-        // The card's blur would sit over the halo: a step lights one or the other.
-        if (step?.spotlight) return { miss: 'the step also has a spotlight' }
+        // The card's blur would sit over the halo, which lights after the step's script (Next lifts it before an advance).
+        if (phase === 'script' && step?.spotlight) return { miss: 'the step also has a spotlight' }
         const world = sourceRef.current
         if (!world) return { miss: 'this host has no stage' }
         if (request.variant === 'email') {
@@ -461,7 +523,11 @@ export function useTours(
             const { to, subject } = request.match
             const address = to.includes('@') ? to : world.people().find((row) => row.key === `person:${to}`)?.email
             if (!address) return { miss: 'not in the world' }
-            const email = rowsAbove(await world.mail(), baselineRef.current?.mail).find(
+            const { from, until } = marksFor(stepIndex, phase, 'mail')
+            if (from === undefined) return { miss: "the step's baseline is unknown" }
+            const rows = rowsWithin(await world.mail(), from, until)
+            if ('miss' in rows) return rows
+            const email = rows.find(
                 (row) =>
                     row.to.toLowerCase() === address.toLowerCase() &&
                     (subject === undefined || row.subject.includes(subject)),
@@ -469,26 +535,28 @@ export function useTours(
             return email ? { open: () => openCard({ variant: 'email', email }) } : null
         }
         if (request.variant === 'job') {
-            const job = await findJob(request.kind)
+            const job = await findJob(request.kind, stepIndex, phase)
             if (job === null || 'miss' in job) return job
             return { open: () => openCard({ variant: 'job', job }) }
         }
         const { actor, titleKey, job: kind } = request.card
         if (kind === undefined)
             return { open: () => openCard({ variant: 'actor', actor, titleKey, entries: [], job: null }) }
-        const job = await findJob(kind)
+        const job = await findJob(kind, stepIndex, phase)
         if (job === null || 'miss' in job) return job
         return { open: () => openCard({ variant: 'actor', actor, titleKey, entries: [], job }) }
     }
 
-    // What the driver's stage actions (./driver.ts `StageBridge`) reach through, for one step of a tour: the tour's
-    // cast, the host's world, and the cards.
-    const bridgeFor = (target: TourDefinition, step: TourStep | undefined): StageBridge => ({
+    // What the driver's stage actions (./driver.ts `StageBridge`) reach through, for one step of a tour and one of its
+    // scripts: the tour's cast, the host's world, and the cards.
+    const bridgeFor = (target: TourDefinition, stepIndex: number, phase: ScriptPhase): StageBridge => ({
         openCast: (person) => {
             const world = sourceRef.current
             if (!target.cast?.some((member) => member.person === person)) return { miss: 'not in the cast' }
             if (!world) return { miss: 'this host has no stage' }
             if (!world.people().some((row) => row.key === `person:${person}`)) return { miss: 'not in the world' }
+            // One card at a time: a show action's card gives way.
+            closeCard()
             setCastStage({ target: person })
             return { tile: `[data-testid="tour-cast-${person}"]` }
         },
@@ -511,7 +579,7 @@ export function useTours(
         holdStep: () => {
             holdStepRef.current = true
         },
-        findCard: (request) => findCard(step, request),
+        findCard: (request) => findCard(target.steps[stepIndex], stepIndex, phase, request),
     })
 
     function goto(tourId: string, next: number) {
@@ -536,20 +604,29 @@ export function useTours(
         setSpotlight(null)
         writeResumeMarker(markerFor(tourId, next))
         stepLocationRef.current = window.location.href
-        // The first step of a tour that keeps a baseline takes it now, its world built, and its script waits for it.
+        // The first step of a tour that keeps a baseline takes it now, and its script waits for it. It waits a commit first
+        // (this goto's own state updates make one): a host that has just rebuilt its world, as the static host's reset
+        // does, has only set its state, and the engine reads the world that render hands it.
         let ready: Promise<void> = Promise.resolve()
-        if (next === 0 && baselineRef.current === null && keepsBaseline(target)) {
-            ready = readStageBaseline().then((baseline) => {
-                if (runTokenRef.current !== token) return
-                baselineRef.current = baseline
-                writeResumeMarker(markerFor(tourId, next))
-            })
-            baselinePendingRef.current = ready
+        if (next === 0 && baselinesRef.current['0'] === undefined && keepsBaseline(target)) {
+            const committed = new Promise<void>((resolve) => commitWaitersRef.current.push(resolve))
+            const pending = withinDeadline(committed)
+                .then(() => (runTokenRef.current === token ? readStageBaseline() : null))
+                .then((baseline) => {
+                    if (!baseline || runTokenRef.current !== token) return
+                    keepBaseline(0, baseline)
+                    writeResumeMarker(markerFor(tourId, next))
+                })
+                .finally(() => {
+                    if (baselinePendingRef.current === pending) baselinePendingRef.current = null
+                })
+            baselinePendingRef.current = pending
+            ready = pending
         }
         void ready
             .then(() =>
                 runTokenRef.current === token
-                    ? runScript(step.script, addMiss, { phase: 'script', stage: bridgeFor(target, step) })
+                    ? runScript(step.script, addMiss, { phase: 'script', stage: bridgeFor(target, next, 'script') })
                     : undefined,
             )
             .then(() => {
@@ -566,6 +643,7 @@ export function useTours(
 
     function end(stepsRun: number) {
         runTokenRef.current += 1
+        baselinePendingRef.current = null
         cancelScript()
         hideCursor()
         writeResumeMarker(null)
@@ -590,8 +668,9 @@ export function useTours(
         missesRef.current = []
         setMisses([])
         setReport(null)
-        // A new run keeps its own baseline, taken when its first step begins.
-        baselineRef.current = null
+        // A new run keeps its own baselines, the first taken when its first step begins.
+        baselinesRef.current = {}
+        baselinePendingRef.current = null
         // Snapshot first: a tour begins from a world it can describe, not from wherever the last person
         // clicked. On a server host this reloads, and the resume marker takes over.
         writeResumeMarker({ tourId, idx: 0 })
@@ -632,11 +711,11 @@ export function useTours(
         if (runTokenRef.current !== token) return
         // The step's card comes down on Next, before the advance changes the world under it.
         closeCard()
-        // The baseline for the next step's show actions: what the lists hold before this advance changes the world.
+        // The next step's baseline: what the lists hold before this advance changes the world.
         if (keepsBaseline(tour)) {
             const baseline = await readStageBaseline()
             if (runTokenRef.current !== token) return
-            baselineRef.current = baseline
+            keepBaseline(idx + 1, baseline)
         }
         // Move the resume marker BEFORE the advance script runs. Every submission lives in `advance`,
         // and on a server host some of them reload the page (a feature flag, a person switch) — writing
@@ -646,7 +725,7 @@ export function useTours(
         holdStepRef.current = false
         if (step?.advance) {
             setSpotlight(null) // the vignette lifts before the cursor clicks through it
-            await runScript(step.advance, addMiss, { phase: 'advance', stage: bridgeFor(tour, step) })
+            await runScript(step.advance, addMiss, { phase: 'advance', stage: bridgeFor(tour, idx, 'advance') })
         }
         // Exit (or anything else that moved the tour) while this awaited: that already settled the tour.
         if (runTokenRef.current !== token) return
@@ -944,7 +1023,8 @@ export function useTours(
         }
     }, [guarding])
 
-    // A job card follows its job: the row it pinned when it opened, read again while the card is up.
+    // A job card follows its job: the row it pinned when it opened, read again while the card is up, and taken down
+    // once a read no longer finds it.
     const followedJob = cardJob(card)?.id ?? null
     useEffect(() => {
         if (!followedJob) return
@@ -957,8 +1037,13 @@ export function useTours(
             void list()
                 .then(
                     (rows) => {
+                        if (!live) return
                         const row = rows.find((candidate) => candidate.id === followedJob)
-                        if (!live || !row) return
+                        // The world no longer has it (a reset, a restore): the card would show a status that is gone.
+                        if (!row) {
+                            closeCard()
+                            return
+                        }
                         setCard((current) => {
                             const shown = cardJob(current)
                             if (!current || shown?.id !== followedJob) return current

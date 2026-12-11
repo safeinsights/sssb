@@ -101,6 +101,17 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // The first step's baseline is read from the world the start built, not the one before it.
+            id: 'card-staged',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            steps: [
+                { textKey: 'probe.one', advance: [['pause', 100]] },
+                { textKey: 'probe.two', script: [['showEmail', { to: 'person-a' }]] },
+            ],
+        },
+        {
             id: 'card-job',
             titleKey: 'probe.title',
             summaryKey: 'probe.summary',
@@ -992,7 +1003,16 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
      */
     async function mountCards(
         tourId: string,
-        world: { mail?: MailItem[]; jobs?: WorldJobLike[]; onSend?: () => void; onCheck?: () => void },
+        world: {
+            mail?: MailItem[]
+            jobs?: WorldJobLike[]
+            onSend?: () => void
+            onCheck?: () => void
+            /** The host's mail read, in place of the list (a host that never answers). */
+            readMail?: () => Promise<MailItem[]>
+            /** Resume from the marker already in storage, as after a reload, rather than start the tour. */
+            resume?: boolean
+        },
     ) {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
         window.localStorage.setItem('app-simulator-tour-fast', 'true')
@@ -1005,7 +1025,7 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
                     people: () => [person],
                     viewpoint: () => person.key,
                     select: async () => true,
-                    mail: async () => [...mail],
+                    mail: world.readMail ?? (async () => [...mail]),
                     jobs: async () => jobs.map((row) => ({ ...row })),
                 },
             })
@@ -1035,6 +1055,7 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
             window.localStorage.removeItem('app-simulator-tour-fast')
             driver.setDriverSpeed(1)
         })
+        if (world.resume) return { mail, jobs, handle }
         await act(async () => {
             handle.current.tab!.onStart(tourId)
         })
@@ -1072,7 +1093,7 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         // The baseline the Next took is in the resume marker, so a reload keeps it.
         expect(JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!)).toMatchObject({
             idx: 1,
-            baseline: { mail: 'm-seed' },
+            baselines: { 1: { mail: 'm-seed' } },
         })
 
         // The card's Continue is Next: the card is down before the advance presses the app's button.
@@ -1108,9 +1129,10 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
     }, 30_000)
 
     it('follows the job it pinned: its status as it changes, never a newer job of the kind', async () => {
+        // The Next starts the job, and a retry of the kind lands above it at once: the card is the Next's own job.
         const world = {
             jobs: [job('j-old', 'completed')],
-            onSend: () => world.jobs.unshift(job('j-mine', 'queued')),
+            onSend: () => world.jobs.unshift(job('j-retry', 'running'), job('j-mine', 'queued')),
         }
         await mountCards('card-job', world)
         await next()
@@ -1119,7 +1141,7 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         expect(card()!.getAttribute('data-status')).toBe('queued')
         // The job runs on, and a newer one of the kind starts above it: the card stays with its own.
         await act(async () => {
-            world.jobs[0] = { ...job('j-mine', 'completed') }
+            world.jobs[1] = { ...job('j-mine', 'completed') }
             world.jobs.unshift(job('j-newer', 'failed'))
         })
         await until(() => card()?.getAttribute('data-status') === 'completed')
@@ -1127,6 +1149,12 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         expect(card()!.getAttribute('data-status')).toBe('completed')
         expect(byTestId('job-timeline-entry-completed')).not.toBeNull()
         expect(missTargets()).toEqual([])
+        // The world loses the job (a reset): the card comes down rather than show a status that is gone.
+        await act(async () => {
+            world.jobs.splice(0, world.jobs.length, job('j-old', 'completed'))
+        })
+        await until(() => card() === null)
+        expect(byTestId('tour-stage-job-card')).toBeNull()
     })
 
     it('shows only the entries its actor logs after the card opens, with the title from the app', async () => {
@@ -1154,5 +1182,103 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
             byTestId('tour-exit')!.click()
         })
         expect(byTestId('tour-stage-actor')).toBeNull()
+    })
+
+    it("shows a step's own card again on Back, never a row a later step made", async () => {
+        const world = {
+            mail: [email('m-seed', 'someone@example.test', 'Welcome')],
+            onSend: () => world.mail.unshift(email('m-sent', 'ada@example.test', 'REF-7 assigned to you')),
+            // The step's own advance sends another email that matches as well.
+            onCheck: () => world.mail.unshift(email('m-later', 'ada@example.test', 'REF-7 reopened')),
+        }
+        await mountCards('card-email', world)
+        await next()
+        await until(() => byTestId('tour-stage-email') !== null)
+        await act(async () => {
+            byTestId('tour-stage-continue')!.click()
+        })
+        await until(() => step() === '3' && !driver.isDriving())
+        await act(async () => {
+            byTestId('tour-back')!.click()
+        })
+        await until(() => step() === '2' && byTestId('tour-stage-email') !== null)
+        expect(byTestId('tour-stage-email')!.textContent).toContain('REF-7 assigned to you')
+        expect(byTestId('tour-stage-email')!.textContent).not.toContain('REF-7 reopened')
+        expect(missTargets()).toEqual([])
+    })
+
+    it("resumes with the step's baseline from the marker, an empty list's included", async () => {
+        // As after a server reload on step 2: the list was empty when its Next was pressed, so every row is new.
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({ tourId: 'card-email', idx: 1, misses: [], baselines: { 1: { mail: null, jobs: null } } }),
+        )
+        await mountCards('card-email', {
+            mail: [email('m-sent', 'ada@example.test', 'REF-7 assigned to you')],
+            resume: true,
+        })
+        await until(() => byTestId('tour-stage-email') !== null || missTargets().length > 0)
+        expect(missTargets()).toEqual([])
+        expect(byTestId('tour-stage-email')!.textContent).toContain('REF-7 assigned to you')
+    })
+
+    it('misses, rather than hangs or guesses, when the host never answers a read', async () => {
+        await mountCards('card-email', { readMail: () => new Promise<MailItem[]>(() => {}) })
+        await next()
+        await until(() => missTargets().length > 0, 25_000)
+        expect(step()).toBe('2')
+        expect(missTargets()).toEqual([expect.stringContaining("person-a — REF-7 (the step's baseline is unknown)")])
+        expect(byTestId('tour-stage-email')).toBeNull()
+    }, 40_000)
+
+    it("reads the first step's baseline from the world the start built, not the one before it", async () => {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        window.localStorage.setItem('app-simulator-tour-fast', 'true')
+        const handle = {} as { current: ToursHandle }
+        // A host like the static one: its world is React state, and a reset only sets it.
+        function Probe() {
+            const [mail, setMail] = useState([email('m-before', 'someone@example.test', 'Old')])
+            handle.current = useTours({
+                onSnapshot: () => {
+                    setMail([email('m-reset', 'someone@example.test', 'Seeded')])
+                    return true
+                },
+                stage: {
+                    people: () => [person],
+                    viewpoint: () => person.key,
+                    select: async () => true,
+                    mail: async () => mail,
+                    jobs: async () => [],
+                },
+            })
+            return <>{handle.current.overlay}</>
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={messages}>
+                    <MantineProvider>
+                        <Probe />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => {
+            root.unmount()
+            container.remove()
+            window.localStorage.removeItem('app-simulator-tour-fast')
+            driver.setDriverSpeed(1)
+        })
+        await act(async () => {
+            handle.current.tab!.onStart('card-staged')
+        })
+        const marker = () =>
+            JSON.parse(window.sessionStorage.getItem('app-simulator-tour') ?? '{}') as {
+                baselines?: Record<string, { mail?: string | null }>
+            }
+        await until(() => marker().baselines?.['0'] !== undefined)
+        expect(marker().baselines?.['0']).toEqual({ mail: 'm-reset', jobs: null })
     })
 })

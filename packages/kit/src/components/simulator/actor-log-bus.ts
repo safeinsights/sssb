@@ -8,8 +8,9 @@ import type { ActorLogEntry } from './actor-runtime'
  * - On a host that mounts an actor inline (the static demo), shell and card share a document: a published entry goes
  *   straight to the subscribers.
  * - On a host that mounts each actor in a same-origin frame (the server's actor pages), the shell also posts each
- *   entry to its parent, addressed to its own origin. The parent hears only a message from that same origin (never an
- *   opaque `null` one) whose data has exactly the bus's shape, every field a string.
+ *   entry to its parent, addressed to its own origin. The parent hears only a message from a frame of its own (a window
+ *   whose parent is this one), of that same origin (never an opaque `null` one), whose data has exactly the bus's shape,
+ *   every field a string.
  *
  * Internal: the shell publishes and the tour engine subscribes; nothing else needs it.
  */
@@ -56,11 +57,22 @@ function readMessage(data: unknown): { actor: string; entry: ActorLogEntry } | n
     return { actor: message.actor, entry: note === undefined ? { at, line } : { at, line, note } }
 }
 
+/** Whether a message came from a frame this window holds directly: never this window itself, nor anyone else's. */
+function fromChildFrame(source: MessageEventSource | null): boolean {
+    if (source === null || source === window || typeof source !== 'object' || !('parent' in source)) return false
+    try {
+        return source.parent === window
+    } catch {
+        return false
+    }
+}
+
 /** Hear every entry an actor logs from now on, in this document or a same-origin frame. Returns the unsubscribe. */
 export function subscribeActorLog(listener: ActorLogListener): () => void {
     listeners.add(listener)
     const onMessage = (event: MessageEvent) => {
         if (event.origin === 'null' || event.origin !== window.location.origin) return
+        if (!fromChildFrame(event.source)) return
         const message = readMessage(event.data)
         if (message) listener(message.actor, message.entry)
     }

@@ -17,9 +17,12 @@ function listen() {
     return heard
 }
 
+/** A frame this window holds: what a child frame's `window` looks like from here. */
+const childFrame = { parent: window } as unknown as Window
+
 /** A message as a frame's `postMessage` delivers it to this window. */
-function post(data: unknown, origin = window.location.origin) {
-    window.dispatchEvent(new MessageEvent('message', { data, origin }))
+function post(data: unknown, origin = window.location.origin, source: MessageEventSource | null = childFrame) {
+    window.dispatchEvent(new MessageEvent('message', { data, origin, source }))
 }
 
 const entry = { at: '2026-12-11T10:00:00.000Z', line: 'POST /api/service/jobs/claim → 200', note: 'Claimed a job' }
@@ -43,6 +46,32 @@ describe('the actor-log bus', () => {
             ['fixture-actor', entry],
             ['fixture-actor', { at: entry.at, line: entry.line }],
         ])
+    })
+
+    it('refuses a message that is not from a frame of its own: none, this window itself, or a frame elsewhere', () => {
+        const heard = listen()
+        const message = { type: 'sssb-actor-log', actor: 'fixture-actor', entry }
+        post(message, window.location.origin, null)
+        post(message, window.location.origin, window)
+        post(message, window.location.origin, { parent: {} } as unknown as Window)
+        expect(heard).not.toHaveBeenCalled()
+    })
+
+    it('posts each entry to its parent, at its own origin, when it runs in a frame', () => {
+        const parent = { postMessage: vi.fn() }
+        const own = Object.getOwnPropertyDescriptor(window, 'parent')
+        Object.defineProperty(window, 'parent', { value: parent, configurable: true })
+        try {
+            publishActorLog('fixture-actor', entry)
+        } finally {
+            if (own) Object.defineProperty(window, 'parent', own)
+            else delete (window as { parent?: unknown }).parent
+        }
+        expect(window.parent).toBe(window)
+        expect(parent.postMessage).toHaveBeenCalledExactlyOnceWith(
+            { type: 'sssb-actor-log', actor: 'fixture-actor', entry },
+            window.location.origin,
+        )
     })
 
     it('refuses a message from another origin, or from an opaque one', () => {
