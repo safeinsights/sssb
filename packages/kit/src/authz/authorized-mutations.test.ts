@@ -1,4 +1,5 @@
 import { makeTestTmpDir } from '../testing/tmp-dir'
+import { installScratchKit } from '../../test-fixture/scratch-kit'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -69,6 +70,8 @@ const ROOTS: ScanRoot[] = [
         dir: FIXTURE_API_DIR,
         exemptDir: FIXTURE_API_DIR,
         tsconfig: path.join(REPO_DIR, 'tsconfig.json'),
+        // The fixture sits inside the kit's own package directory, where `@sssb/kit` resolves to the package itself.
+        insideKit: true,
     },
 ]
 
@@ -555,7 +558,9 @@ describe('the shapes the text-matching scan passed now fail', () => {
     ]
 
     it.each(cases)('$name', ({ rel, src, fails }) => {
-        const dir = makeTestTmpDir('authz-repro-')
+        const scratch = makeTestTmpDir('authz-repro-')
+        installScratchKit(scratch)
+        const dir = path.join(scratch, 'app')
         mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true })
         writeFileSync(path.join(dir, rel), src)
         const [route] = scanRoutes([{ label: 'repro', dir, exemptDir: dir }])
