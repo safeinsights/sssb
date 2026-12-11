@@ -406,11 +406,14 @@ describe('the RLS coverage check, on ownership and membership', () => {
         const owned = await coverageFailures(async (db) => {
             await sql`CREATE TABLE probe_owned (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)`.execute(db)
             await sql`ALTER TABLE probe_owned OWNER TO app_user`.execute(db)
+            // An ACL of any kind lists the owner's own privileges (TRUNCATE among them), which are not reported again.
+            await sql`GRANT SELECT ON probe_owned TO PUBLIC`.execute(db)
         })
         expect(owned).toContain('app_user is a member of the owner of public.probe_owned')
         // Ownership is the one line: no RLS, grant or kind would make it safe.
         expect(owned).not.toContain('public.probe_owned is reachable by app_user but has no ROW LEVEL SECURITY')
-        expect(owned).not.toContain('probe_owned_pkey is a')
+        expect(owned).not.toContain('probe_owned_pkey')
+        expect(owned).not.toContain('holds TRUNCATE')
 
         const throughRole = await coverageFailures(async (db) => {
             await isolatedTable(db)

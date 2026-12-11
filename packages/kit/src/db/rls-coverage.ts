@@ -72,7 +72,7 @@ import type { DB } from './schema'
  * `app_user` holds a cross-tenant `SELECT` on them that no policy narrows.
  *
  * An exempt relation is SELECT-only unless its entry declares `writes`. A declared write is held to
- * row-level security that reads the tenant setting, as a tenant table's is, though not to FORCE
+ * row-level security that holds rows to the tenant predicate, as a tenant table's is, though not to FORCE
  * (`provenWrite` below says why), so the exemption stays one of READING across tenants. TRUNCATE is not declarable, because it
  * ignores row-level security altogether.
  *
@@ -151,8 +151,9 @@ const TENANT_SETTING = 'app.current_tenant'
 const TENANT_PREDICATE = "tenant_id = NULLIF(current_setting('app.current_tenant', true), '')::uuid"
 
 /**
- * {@link TENANT_PREDICATE} as `pg_get_expr` renders it, either way round: one rendering on pglite and on Postgres 16
- * to 18, so a policy is compared with these exactly.
+ * {@link TENANT_PREDICATE} as `pg_get_expr` renders it, either way round, and read through a subquery. The plain form
+ * renders alike on pglite 18, on Postgres 16 (CI's contract job) and on Postgres 18 (local contract runs), which every
+ * shipped policy uses; the subquery form was seen on pglite only. A policy is compared with these exactly.
  */
 const RENDERED_TENANT_PREDICATES = new Set([
     "(tenant_id = (NULLIF(current_setting('app.current_tenant'::text, true), ''::text))::uuid)",
@@ -218,9 +219,9 @@ interface RelationRow {
     forced: boolean
     is_partition: boolean
     /**
-     * `app_user` is a member of its OWNER (the owner itself, or a role it belongs to at any depth, whatever the
-     * membership's INHERIT and SET options), so it may act as the owner: ENABLE-only RLS does not hold it, and the owner
-     * may TRUNCATE, ALTER (DISABLE ROW LEVEL SECURITY included) and DROP the relation, whatever its ACL says.
+     * `app_user` is a member of its OWNER (the owner itself, or a role it belongs to at any depth). Counted whatever
+     * the membership's options; with INHERIT or SET it may act as the owner: ENABLE-only RLS does not hold it, and the
+     * owner may TRUNCATE, ALTER (DISABLE ROW LEVEL SECURITY included) and DROP the relation, whatever its ACL says.
      */
     app_user_owns: boolean
     /** `app_user` is a member of the owner of its SCHEMA, who may drop it, and replace it, whoever owns it. */
@@ -361,9 +362,10 @@ export async function proveRlsCoverage(
         }
         // Ownership is beyond every grant and every policy that is not forced: the owner may DISABLE ROW LEVEL SECURITY.
         // An exempt relation's owner is the privileged seeding path; app_user is never it either. Ownership is the one
-        // line for such a relation (an index or a sequence the role owns would add one about its kind), since no
-        // policy, grant or kind makes it safe.
+        // line for such a relation, since no policy, grant or kind makes it safe: its kind, its policies and the
+        // privileges its owner's ACL entry lists are not reported, and an index is left to its table's line.
         if (row.app_user_owns) {
+            if (row.kind === 'i' || row.kind === 'I') continue
             failures.push(
                 `app_user is a member of the owner of ${key}, so it may act as the owner (TRUNCATE, ALTER ... DISABLE ` +
                     `ROW LEVEL SECURITY, DROP); let a role app_user is not a member of own it`,
@@ -423,8 +425,8 @@ export async function proveRlsCoverage(
     }
 
     // Makes SECURITY.md's "the grants are SELECT-only, but for the writes declared" a proof rather than a
-    // promise — including the column-level and TRUNCATE/REFERENCES forms that has_table_privilege does not
-    // report — and holds every other relation to the privileges row-level security narrows.
+    // promise — including the column-level forms that has_table_privilege does not report — and holds every other
+    // relation to the privileges row-level security narrows. A relation app_user's role owns is reported once, above.
     const { rows: privileges } = await sql<PrivilegeRow>`
         SELECT n.nspname AS schema_name, c.relname AS table_name, c.relkind::text AS kind,
                a.privilege_type AS privilege_type, 'table' AS scope
@@ -446,12 +448,14 @@ export async function proveRlsCoverage(
     `.execute(db)
 
     const held = new Set<string>()
+    const owned = new Set(rows.filter((row) => row.app_user_owns).map(name))
     for (const privilege of privileges) {
         const key = `${privilege.schema_name}.${privilege.table_name}`
         const exemption = RLS_EXEMPT[key]
         if (exemption === undefined) {
             // Only a table carries row-level security; any other kind app_user reaches already fails above.
             if (ROW_PRIVILEGES.has(privilege.privilege_type) || !CAN_CARRY_RLS.has(privilege.kind)) continue
+            if (owned.has(key)) continue
             const why = BEYOND_ROWS[privilege.privilege_type] ?? 'row-level security does not narrow it'
             failures.push(
                 `app_user holds ${privilege.privilege_type} (${privilege.scope}-level) on ${key}: ${why}. Grant ` +
@@ -460,7 +464,7 @@ export async function proveRlsCoverage(
             continue
         }
         held.add(`${key} ${privilege.privilege_type}`)
-        if (declares(exemption, privilege.privilege_type)) continue
+        if (declares(exemption, privilege.privilege_type) || owned.has(key)) continue
         failures.push(
             `app_user holds ${privilege.privilege_type} (${privilege.scope}-level) on the exempt relation ${key}, ` +
                 `which SECURITY.md promises is SELECT-only unless RLS_EXEMPT declares the write`,

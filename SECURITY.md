@@ -84,8 +84,8 @@ the interesting reports are about that shape being wrong:
     The coverage check proves all of this from the catalog. An exempt table may hold no privilege but
     `SELECT` unless its entry declares the write, and each declared write must be held, on a table with
     row-level security enabled and an owner whose privileges `app_user` does not hold, admitted by some
-    permissive policy, and every permissive policy that admits it must read the tenant setting in each
-    expression that write evaluates. It reads the ACLs —
+    permissive policy, and every permissive policy that admits it must hold rows to the tenant
+    predicate in each expression that write evaluates. It reads the ACLs —
     table grants **and column grants**, every privilege other than `SELECT` — rather than
     `has_table_privilege`, because that function reports table-level privileges only, and a
     column-level `GRANT UPDATE (name)` was demonstrated to let `app_user` rewrite every row of the

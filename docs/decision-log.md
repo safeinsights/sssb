@@ -12761,8 +12761,10 @@ true), '')::uuid`, compared as `pg_get_expr` renders it (one rendering on pglite
   The predicate's text is trusted only over a `tenant_id` column of type `uuid`: over a domain or another type, an `=`
   of the app's own can render identically and compare nothing. The predicate read once through a subquery,
   `tenant_id = (SELECT NULLIF(...)::uuid)`, is accepted as the same predicate. An app's exceptions never excuse a
-  policy on one of SSSB's own tables. Rejected: refusing `polroles`-scoped policies' false positives, and holding
-  `SECURITY DEFINER` functions, both pre-existing and filed (safeinsights/sssb#538 for the functions).
+  policy on one of SSSB's own tables. Left as they were, both pre-existing: a tenant-blind permissive policy scoped `TO` a role `app_user` is
+  not a member of still fails (the check does not read `polroles`, which errs toward refusing), and `SECURITY DEFINER`
+  functions are outside the check (filed, safeinsights/sssb#538).
+
 ## A tick that meets the database unavailable (2026-12-11, `fix/tick-reports-failure`, safeinsights/sssb#394)
 
 safeinsights/sssb#394 left two questions open. Decisions made here:
