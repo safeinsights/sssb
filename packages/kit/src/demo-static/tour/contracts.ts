@@ -48,6 +48,56 @@ export type TourAction =
     | ['scrollTop']
     /** Wait, in milliseconds (scaled by the speed control). */
     | ['pause', number]
+    /**
+     * Become someone in the tour's `cast` (a seed person id), as a beat the viewer watches: the cast switcher shows a
+     * tile for each cast member over the blurred app, the cursor picks this one, and the pick makes the real switch
+     * through the Simulator's own path (the People tab's). `advance` only: the switch is a world change, and on a server
+     * host it reloads the page. In a `script`, or for anyone not in the cast or not in the world, it is a miss and nothing
+     * switches; in an `advance`, a switch that did not happen (that, or the host refusing it) also stops the rest of the
+     * script and keeps the tour on the step, so Next tries again. A quick switch with no tiles stays a `click` on the
+     * People tab's row.
+     */
+    | ['switchTo', string]
+    /**
+     * Show an email the world sent as a card over the blurred app: who it went to, its subject and time, and its body.
+     * In a step's `script`, only mail the Next that led to the step sent counts (by its place in the list, never its
+     * time), so show it in the step right after the Next that sent it; in an `advance`, only mail that advance sends.
+     * The action waits for it like `expect`; if none arrives, or the engine cannot tell which mail is the step's (its
+     * baseline could not be read, or the list changed under it, as a reset does), it is a miss and no card shows. The
+     * card stays up until the step ends (in an `advance`, until that script ends), and a step whose `script` shows a
+     * card cannot also have a `spotlight` (that is a miss).
+     */
+    | ['showEmail', TourEmailMatch]
+    /**
+     * Show a background job of this KIND as a live card: its team, its status and its timeline, followed until the card
+     * comes down, or until the world no longer has it. The job is the OLDEST of the kind among the ones the step's Next
+     * started (as `showEmail` finds its email; a retry or a later run is newer);
+     * `['expect', '[data-testid="tour-stage-job"][data-status="completed"]']` then waits for it to finish.
+     */
+    | ['showJob', string]
+    /**
+     * Show one of the app's Simulator actors at work: its log, from the moment the card opens, and with `job`, the job
+     * it is working (found and followed as `showJob` finds it; a job that never starts is a miss, a quiet actor is not).
+     */
+    | ['showActor', TourActorCard]
+
+/** Which email `showEmail` shows. */
+export interface TourEmailMatch {
+    /** Who it went to: a seed person id (resolved to their address through the world's people), or an address. */
+    to: string
+    /** A piece of its subject. Simulated content the tour's own world wrote (a ticket's reference), never UI copy. */
+    subject?: string
+}
+
+/** Which actor `showActor` shows. */
+export interface TourActorCard {
+    /** The actor's id in the app's actor registry (`@sssb/app-config/actors`). */
+    actor: string
+    /** A fully-qualified key into the APP's catalog (see TourStep.textKey): the card's title. */
+    titleKey: string
+    /** A job kind: the card also shows the job of the kind the step's Next started, found as `showJob` finds it, live. */
+    job?: string
+}
 
 /** One beat of the story: what the viewer reads, and what the cursor does while they read it. */
 export interface TourStep {
@@ -70,6 +120,14 @@ export interface TourStep {
     spotlight?: string
 }
 
+/** One person a tour uses: the cast switcher's tile, and a row the People tab keeps while the tour runs. */
+export interface TourCastMember {
+    /** A seed person id (`person-admin`). An invited person cannot be cast: their Simulator key is an invite's id. */
+    person: string
+    /** A fully-qualified key into the APP's catalog (see TourStep.textKey): one line on their part in this tour. */
+    roleKey: string
+}
+
 /** A registered tour — what the Simulator Tours tab lists, and what Start runs. */
 export interface TourDefinition {
     /** Stable id: the tab's testids and the resume marker are built from it. */
@@ -84,6 +142,24 @@ export interface TourDefinition {
      * records it as a miss. Omit for a tour that runs from wherever the viewer happens to be.
      */
     snapshot?: string
+    /**
+     * The people the tour uses, in the order the cast switcher shows them (`switchTo`). While the tour runs, the
+     * Simulator's People tab shows only them. Omit it and every person shows, as before.
+     */
+    cast?: TourCastMember[]
+    /**
+     * The Simulator tabs the tour needs (`people`, `mail`, `jobs`, an app tab's id …). While it runs, the panel shows only
+     * these and Tours; a `panel` action naming another one misses, so a list that drifted fails the walkthrough.
+     */
+    tabs?: string[]
+    /** The background work the tour is about, by job KIND (never a row's id, which differs between hosts and runs). While
+     *  it runs, the Jobs tab lists only jobs of these kinds. */
+    focus?: { jobs?: string[] }
+    /**
+     * Hide the Simulator's pill while the tour runs: a tour told through its own overlays has no use for it. The tour
+     * bar's Simulator button stays as the way in, and a `panel` action opens the panel through it.
+     */
+    hideSimulator?: boolean
     steps: TourStep[]
 }
 

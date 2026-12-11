@@ -36,9 +36,16 @@ describe('registered tours', () => {
         }
     })
 
-    it('resolves every title, summary and narration key in BOTH catalogs', () => {
+    it('resolves every title, summary, narration and cast role key in BOTH catalogs', () => {
         for (const tour of tours) {
-            for (const key of [tour.titleKey, tour.summaryKey, ...tour.steps.map((step) => step.textKey)]) {
+            const keys = [
+                tour.titleKey,
+                tour.summaryKey,
+                ...tour.steps.map((step) => step.textKey),
+                // The cast switcher's role lines are copy too.
+                ...(tour.cast ?? []).map((member) => member.roleKey),
+            ]
+            for (const key of keys) {
                 expect(resolve(en as Catalog, key), `en is missing ${key}`).toBeTruthy()
                 expect(resolve(es as Catalog, key), `es is missing ${key}`).toBeTruthy()
             }

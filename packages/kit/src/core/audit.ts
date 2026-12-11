@@ -21,6 +21,12 @@
  */
 export const FRAMEWORK_AUDIT_ACTIONS = [
     'membership.invited',
+    // Team management (safeinsights/sssb#123, ../server-lib/team.ts), each with the subject `Membership`: a member's role
+    // changed (the member's user id; detail `from` and `to`), a member removed (their user id; detail `role`), a pending
+    // invitation revoked (its id; detail `role`, the role it offered).
+    'membership.role-changed',
+    'membership.removed',
+    'membership.invite-revoked',
     'job.submitted',
     'agreement.accepted',
     'schedule.fired',
@@ -39,6 +45,9 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
     // An org admin set or cleared the org's display time zone (safeinsights/sssb#454, ../db/org-time-zone.ts): subject
     // `Org`, the row's id; detail `timeZone`, the IANA name, or null when cleared.
     'org.time-zone-set',
+    // A team's manager renamed it (safeinsights/sssb#123, ../db/org-name.ts): subject `Org`, the row's id; no detail,
+    // since the row holds the name and an audit row is never rewritten.
+    'org.renamed',
     // A personal-data erasure's life (safeinsights/sssb#101, `@sssb/kit/server-lib/personal-data`), each with the
     // subject `PersonalDataRequest` and the request's id.
     'personal-data.erasure-requested',
@@ -93,6 +102,9 @@ export function isFrameworkAuditAction(action: string): action is FrameworkAudit
  */
 const WHICH_KEY: Partial<Record<FrameworkAuditAction, string>> = {
     'membership.invited': 'role',
+    'membership.role-changed': 'to',
+    'membership.removed': 'role',
+    'membership.invite-revoked': 'role',
     'job.submitted': 'jobKind',
     'agreement.accepted': 'version',
     'schedule.fired': 'jobKind',

@@ -315,6 +315,17 @@ export interface DemoWorld {
     inviteError: string | null
     sendInvite: (input: { email: string; role: string }) => Promise<void>
     acceptInvite: (inviteId: string, acceptedName: string) => void
+    // Team management (safeinsights/sssb#123): the twins of the team handlers, each refusing what the server refuses
+    // (rank, oneself, the last admin) with a localized `teamError` before it rejects.
+    teamError: string | null
+    /** A refused rename, said apart from the member actions' `teamError`. */
+    renameError: string | null
+    changeMemberRole: (memberId: string, role: string) => Promise<void>
+    removeMember: (memberId: string) => Promise<void>
+    revokeInvite: (inviteId: string) => Promise<void>
+    renameTeam: (name: string) => Promise<void>
+    /** A team's name as a rename left it, else the seed's. */
+    orgName: (slug: string) => string
 
     // Notifications.
     notifications: DemoNotification[]
@@ -343,6 +354,8 @@ export interface DemoWorld {
     selectPerson: (key: string) => void
     mail: {
         scoped: MailItem[]
+        /** Every caught email, whoever it went to, newest first: what a tour's email card looks in (`showEmail`). */
+        all: MailItem[]
         scope: 'person' | 'all'
         setScope: Dispatch<SetStateAction<'person' | 'all'>>
         allCount: number

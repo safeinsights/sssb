@@ -12,6 +12,9 @@ import type {
     AuthUser,
     CreatedInvite,
     InviteInput,
+    InviteRevocation,
+    MemberRemoval,
+    MemberRoleChange,
     Membership,
     MemberStanding,
     OrgRef,
@@ -21,6 +24,7 @@ import { AuthRequiredError, ForbiddenError } from '../../ports/errors'
 import { authSettings } from '../auth-tenancy'
 import {
     accountMethods,
+    refuseTeamChange,
     type ProviderAccountRecord,
     type ProviderAccounts,
     type ProviderIdentitySource,
@@ -122,19 +126,67 @@ function readErasure(): ErasureOverlay {
     return { deleted: stored.deleted ?? [], leftOrgs: stored.leftOrgs ?? {} }
 }
 
+/**
+ * What team management has done to the simulated world's memberships (safeinsights/sssb#123), as an overlay, since a
+ * seed person is static: `roles`, a member's role in an org as an admin changed it; `removed`, the orgs a member was
+ * taken out of; `added`, the orgs an existing account joined by accepting an invitation. Under `auth/` with the people, so a world reset wipes it, and kept over a Snapshot's restore, as the
+ * identity provider's own record would be (`RESTORE_KEPT_AUTH_FILES`, ./simulator-admin.ts). Read on every lookup, as
+ * the provider is asked afresh, so a change reaches the member's next request.
+ */
+interface TeamOverlay {
+    roles: Record<string, Record<string, Role>>
+    removed: Record<string, string[]>
+    /**
+     * Memberships an existing account gained by accepting an invitation (the account kept, as Clerk adds a membership
+     * to the account that holds the invited address rather than making another).
+     */
+    added: Record<string, { orgSlug: string; role: Role }[]>
+}
+
+function teamFile(): string {
+    return path.join(dataDir('auth'), 'team.json')
+}
+
+function readTeam(): TeamOverlay {
+    const file = teamFile()
+    if (!existsSync(file)) return { roles: {}, removed: {}, added: {} }
+    const stored = JSON.parse(readFileSync(file, 'utf8')) as Partial<TeamOverlay>
+    return { roles: stored.roles ?? {}, removed: stored.removed ?? {}, added: stored.added ?? {} }
+}
+
+/** The simulated provider's org names as a rename left them (`updateOrgName`), over the seed's. Kept as `team.json` is. */
+function orgNamesFile(): string {
+    return path.join(dataDir('auth'), 'org-names.json')
+}
+
+function readOrgNames(): Record<string, string> {
+    const file = orgNamesFile()
+    return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>) : {}
+}
+
+/** A person's memberships as the overlays leave them: an erasure's and team management's removals, and changed roles. */
+function overlaidMemberships(
+    person: SeedPerson,
+    left: readonly string[] | undefined,
+    team: TeamOverlay,
+): SeedPerson['memberships'] {
+    const removed = team.removed[person.id] ?? []
+    const roles = team.roles[person.id] ?? {}
+    const own = person.memberships.map((m) => m.orgSlug)
+    return [...person.memberships, ...(team.added[person.id] ?? []).filter((m) => !own.includes(m.orgSlug))]
+        .filter((m) => !left?.includes(m.orgSlug) && !removed.includes(m.orgSlug))
+        .map((m) => (roles[m.orgSlug] ? { ...m, role: roles[m.orgSlug]! } : m))
+}
+
 /** Seed + dynamic people as one list — the sign-in picker, Simulator People, and every person
  *  lookup below all need "everyone who can sign in", not just the static seed. A deleted account is in no list, and an
  *  account an erasure removed from an org has no membership of it. */
 export function listAllPeople(): SeedPerson[] {
     const { deleted, leftOrgs } = readErasure()
+    const team = readTeam()
     return [...people, ...listDynamicPeople()]
         .filter((person) => !deleted.includes(person.id))
-        .map((person) => {
-            const left = leftOrgs[person.id]
-            return left
-                ? { ...person, memberships: person.memberships.filter((m) => !left.includes(m.orgSlug)) }
-                : person
-        })
+        .map((person) => ({ ...person, memberships: overlaidMemberships(person, leftOrgs[person.id], team) }))
 }
 
 function findPerson(id: string | undefined): SeedPerson | undefined {
@@ -203,7 +255,8 @@ function seededEmailVerified(person: SeedPerson): boolean {
 function orgsForPerson(person: SeedPerson): OrgRef[] {
     return person.memberships.flatMap((m) => {
         const org = findOrg(m.orgSlug)
-        return org ? [{ slug: org.slug, name: org.name, role: m.role, ...providerOrgIdFor(org.slug) }] : []
+        const name = readOrgNames()[m.orgSlug] ?? org?.name
+        return org && name ? [{ slug: org.slug, name, role: m.role, ...providerOrgIdFor(org.slug) }] : []
     })
 }
 
@@ -306,6 +359,36 @@ export async function acceptInvite(
     // The same bound updateProfile keeps, so a person cannot get a name at sign-up that they could not set later.
     if (!isProfileName(name)) throw new ForbiddenError('invalid name')
 
+    // An account that already holds the address in the team's tenant (a member removed and invited back, or one of
+    // another team) gains the membership, as Clerk adds it to the account rather than making another: two accounts of
+    // one address would share an inbox and confuse a personal-data request by address.
+    const tenantSlug = findOrg(invite.orgSlug)?.tenantSlug ?? ''
+    const existing = listAllPeople().find(
+        (p) => p.tenantSlug === tenantSlug && p.email.toLowerCase() === invite.email.toLowerCase(),
+    )
+    if (existing) {
+        const team = readTeam()
+        team.removed[existing.id] = (team.removed[existing.id] ?? []).filter((slug) => slug !== invite.orgSlug)
+        if (team.roles[existing.id]) delete team.roles[existing.id]![invite.orgSlug]
+        team.added[existing.id] = [
+            ...(team.added[existing.id] ?? []).filter((m) => m.orgSlug !== invite.orgSlug),
+            { orgSlug: invite.orgSlug, role: invite.role },
+        ]
+        // A membership of their own record (one they were removed from) comes back with the role the invitation offers.
+        const own = [...people, ...listDynamicPeople()].find((p) => p.id === existing.id)
+        if (own?.memberships.some((m) => m.orgSlug === invite.orgSlug)) {
+            team.roles[existing.id] = { ...(team.roles[existing.id] ?? {}), [invite.orgSlug]: invite.role }
+        }
+        writeJsonAtomicSync(teamFile(), team)
+        await writeJsonAtomic(
+            invitesFile(),
+            readInvites().filter((i) => i.id !== inviteId),
+        )
+        await writeSession(existing.id, invite.orgSlug)
+        await writeViewpointCookie(`person:${existing.id}`)
+        return { id: existing.id, tenantSlug: existing.tenantSlug }
+    }
+
     const person: SeedPerson = {
         id: `person-invited-${inviteId.slice(0, 8)}`,
         name,
@@ -313,9 +396,11 @@ export async function acceptInvite(
         // The new person starts life in the language they accepted the invite in.
         locale: LOCALES.includes(profile.locale as Locale) ? (profile.locale as Locale) : 'en',
         // Ambient site is the tenant that owns the org they were invited into.
-        tenantSlug: findOrg(invite.orgSlug)?.tenantSlug ?? '',
+        tenantSlug,
         memberships: [{ orgSlug: invite.orgSlug, role: invite.role }],
-        restricted: invite.role === 'restricted',
+        // The role says it (`isRestricted` reads it), as a Clerk invitation writes only the role: a person-level flag here
+        // would keep a promoted member restricted in every team, which no deployment does.
+        restricted: false,
     }
     await writeJsonAtomic(peopleFile(), [...listDynamicPeople(), person])
     await writeJsonAtomic(
@@ -435,6 +520,48 @@ export const fakeAuth: AuthPort = {
             status: 'invited',
             acceptUrl: acceptUrl.toString(),
         }
+    },
+
+    async updateMemberRole(change: MemberRoleChange): Promise<Membership | null> {
+        refuseTeamChange(change)
+        const person = findPerson(change.userId)
+        if (!person?.memberships.some((m) => m.orgSlug === change.orgSlug)) return null
+        // Read and written with no await between, as `revokeInvites` is: two changes at once must not lose either.
+        const team = readTeam()
+        team.roles[change.userId] = { ...(team.roles[change.userId] ?? {}), [change.orgSlug]: change.role }
+        writeJsonAtomicSync(teamFile(), team)
+        const user = toUser(findPerson(change.userId)!, change.orgSlug)
+        return { id: person.id, name: user.name, email: person.email, role: user.role, status: 'active' }
+    },
+
+    async removeMember(removal: MemberRemoval): Promise<boolean> {
+        refuseTeamChange(removal)
+        const person = findPerson(removal.userId)
+        if (!person?.memberships.some((m) => m.orgSlug === removal.orgSlug)) return false
+        const team = readTeam()
+        team.removed[removal.userId] = [...new Set([...(team.removed[removal.userId] ?? []), removal.orgSlug])]
+        // A later invitation and acceptance is a new membership: it starts from the role it offers, not this one.
+        if (team.roles[removal.userId]) delete team.roles[removal.userId]![removal.orgSlug]
+        writeJsonAtomicSync(teamFile(), team)
+        forgetActiveOrg(`person:${removal.userId}`, [removal.orgSlug])
+        return true
+    },
+
+    async revokeInvite(revocation: InviteRevocation): Promise<Membership | null> {
+        const all = readInvites()
+        const invite = all.find((i) => i.id === revocation.inviteId && i.orgSlug === revocation.orgSlug)
+        if (!invite) return null
+        writeJsonAtomicSync(
+            invitesFile(),
+            all.filter((i) => i !== invite),
+        )
+        return { id: invite.id, name: null, email: invite.email, role: invite.role, status: 'invited' }
+    },
+
+    async updateOrgName(orgSlug: string, name: string): Promise<void> {
+        // An org the seed does not hold has no provider organization in the simulated world: nothing to rename.
+        if (!findOrg(orgSlug)) return
+        writeJsonAtomicSync(orgNamesFile(), { ...readOrgNames(), [orgSlug]: name })
     },
 
     async listMyOrgs(): Promise<OrgRef[]> {

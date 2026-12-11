@@ -1,4 +1,4 @@
-import type { TourAction, TourMiss } from './contracts'
+import type { TourAction, TourActorCard, TourEmailMatch, TourMiss } from './contracts'
 
 /**
  * The tour DRIVER: a ghost cursor that works on any screen. Scripts (./contracts.ts) are declarative;
@@ -50,6 +50,63 @@ export function setDriverSpeed(scale: number) {
     speedScale = scale
 }
 
+/** The current speed scale: the tour stage scales its own transitions by it, so Fast is fast everywhere. */
+export function driverSpeed(): number {
+    return speedScale
+}
+
+/**
+ * The engine that drives the page's cursor: one per page (safeinsights/sssb#516). The latest `useTours` mount claims
+ * it, and `stop` idles the engine that held it before, without touching the resume marker. An engine that was idled
+ * but is still mounted claims it back before it drives again (`reclaimDriver`).
+ */
+interface DriverClaim {
+    stop: () => void
+}
+let engine: DriverClaim | null = null
+
+/** Claim the driver for a mounting engine; the engine that held it is stopped. Returns the claim. */
+export function claimDriver(stop: () => void): DriverClaim {
+    const claim = { stop }
+    reclaimDriver(claim)
+    return claim
+}
+
+/** Make `claim` the engine that drives, stopping the one that held the driver, if another did. */
+export function reclaimDriver(claim: DriverClaim) {
+    if (engine === claim) return
+    engine?.stop()
+    engine = claim
+}
+
+/** An engine unmounts: if it still holds the driver, its script is cancelled and the cursor hidden. */
+export function releaseDriver(claim: DriverClaim) {
+    if (engine !== claim) return
+    engine = null
+    cancelScript()
+    hideCursor()
+}
+
+/**
+ * A tour's start in flight: the host is producing its world (`onSnapshot`), and the step has not begun. It settles to
+ * the snapshot's miss, or null. An engine that mounts meanwhile (the host remounted, as a preset that signs someone
+ * in can make it) waits for it before resuming the step, and carries the miss, so the step never runs in a world the
+ * host is still building and the run report still names a world it could not build.
+ */
+let startInFlight: Promise<TourMiss | null> | null = null
+
+export function trackStart(start: Promise<TourMiss | null>): Promise<TourMiss | null> {
+    startInFlight = start
+    void start.finally(() => {
+        if (startInFlight === start) startInFlight = null
+    })
+    return start
+}
+
+export function pendingStart(): Promise<TourMiss | null> | null {
+    return startInFlight
+}
+
 export function cancelScript() {
     token += 1
 }
@@ -70,29 +127,122 @@ export function requestFastForward() {
 const FIND_TIMEOUT_MS = 2_500
 const EXPECT_TIMEOUT_MS = 8_000
 const POLL_MS = 60
+// A show action reads the host's world, not the DOM: on a server host every look is a request (the mail one reads
+// every caught email), so it looks four times a second rather than at the DOM's pace.
+const CARD_POLL_MS = 250
 
-const sleep = (ms: number) =>
-    new Promise((resolve) => setTimeout(resolve, Math.max(1, ms * (fastForwarding ? 0.01 : speedScale))))
 /** A real-time wait, immune to the speed control — used only for polling the DOM. */
 const realSleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// The click guard's prompt is up ("You're in a guided tour"): the script holds where it is, so the ghost neither
+// clicks nor pulls focus out of the prompt while the viewer is being asked.
+let paused = false
+
+/** Hold every running script at its next wait (true), or let it go on (false). The engine pauses for its prompt. */
+export function setDriverPaused(value: boolean) {
+    paused = value
+}
+
+/** Whether the prompt holds the scripts: a held script still counts as driving, but moves nothing. */
+export function isDriverPaused(): boolean {
+    return paused
+}
+
+/** Wait out a pause; answers how long it lasted, so a deadline can move by it rather than expire during it. */
+async function holdWhilePaused(): Promise<number> {
+    const from = Date.now()
+    while (paused) await realSleep(POLL_MS)
+    return Date.now() - from
+}
+
+/** How long one read of the host's world may take (real time, held while the prompt asks) before it counts as unread. */
+const SOURCE_TIMEOUT_MS = 5_000
+
+/**
+ * Wait for a read of the host's world, but never for ever: a request that never answers must not stop the tour. Answers
+ * `{ value }`, or null when it failed or did not answer by the deadline (which moves by any pause the prompt makes).
+ */
+export async function withinDeadline<T>(
+    read: Promise<T>,
+    timeoutMs: number = SOURCE_TIMEOUT_MS,
+): Promise<{ value: T } | null> {
+    let outcome: { value: T } | null | undefined
+    read.then(
+        (value) => {
+            outcome = { value }
+        },
+        () => {
+            outcome = null
+        },
+    )
+    let deadline = Date.now() + timeoutMs
+    while (outcome === undefined && Date.now() <= deadline) {
+        await realSleep(POLL_MS)
+        deadline += await holdWhilePaused()
+    }
+    return outcome ?? null
+}
+
+const sleep = async (ms: number) => {
+    await new Promise((resolve) => setTimeout(resolve, Math.max(1, ms * (fastForwarding ? 0.01 : speedScale))))
+    await holdWhilePaused()
+}
 
 const query = (selector: string): HTMLElement | null => document.querySelector<HTMLElement>(selector)
 const cursor = () => document.getElementById(CURSOR_ID)
 
+/**
+ * What the engine lends the driver for the stage's actions, which need more than the page: the tour's cast, the
+ * host's world, and the overlay that shows them (./tour-stage.tsx).
+ */
+export interface StageBridge {
+    /** Open the cast switcher with `person` as the pick: the selector of their tile, or why the tour cannot. */
+    openCast: (person: string) => { tile: string } | { miss: string }
+    /**
+     * Switch to `person` through the host's own path (the People tab's). `made`, `refused`, or `cancelled` when the
+     * stage came down first (Exit, Back, another engine). Never settles while the host reloads the page for it.
+     */
+    switchPerson: (person: string) => Promise<'made' | 'refused' | 'cancelled'>
+    /** Take the stage down. */
+    closeStage: () => void
+    /** A switch in this step's advance did not happen: the engine keeps the story on the step (Next tries again). */
+    holdStep: () => void
+    /**
+     * Look once for what a show action asks for (`showEmail`, `showJob`, `showActor`) among the rows its step's own Next
+     * made: `open` puts its card up, null means it is not there yet (look again), and `miss` says why the tour can never
+     * show it (its baseline is unknown, or the list changed under it). The driver races each look against a deadline.
+     */
+    findCard: (request: StageCardRequest) => Promise<{ open: () => void } | { miss: string } | null>
+}
+
+/** What a show action asks the stage for. */
+export type StageCardRequest =
+    | { variant: 'email'; match: TourEmailMatch }
+    | { variant: 'job'; kind: string }
+    | { variant: 'actor'; card: TourActorCard }
+
+/** Where a script runs: on a step's entry (`script`), or when the viewer presses Next (`advance`). */
+export type ScriptPhase = 'script' | 'advance'
+
 interface ScriptContext {
     alive: () => boolean
     miss: (action: string, target: string) => void
+    phase: ScriptPhase
+    stage: StageBridge | undefined
+    /** Set by an action after which the rest of the script must not run (a switch that did not happen). */
+    halted: boolean
 }
 
 /** Poll for a selector until the deadline. Returns null (and stays silent) — callers decide whether a
  *  missing element is a miss, because `panel` legitimately probes for an element that may not be there. */
 async function waitFor(ctx: ScriptContext, selector: string, timeoutMs: number): Promise<HTMLElement | null> {
-    const deadline = Date.now() + timeoutMs
+    let deadline = Date.now() + timeoutMs
     for (;;) {
         const el = query(selector)
         if (el) return el
         if (!ctx.alive() || Date.now() > deadline) return null
         await realSleep(POLL_MS)
+        deadline += await holdWhilePaused()
     }
 }
 
@@ -133,16 +283,28 @@ async function moveTo(ctx: ScriptContext, action: string, selector: string): Pro
     return ctx.alive() ? el : null
 }
 
+/**
+ * An animation whose cancellation is expected. Cancelling an animation rejects its `finished` promise with an
+ * `AbortError`; the Web Animations spec marks that rejection handled, but not every implementation does (happy-dom
+ * leaves it unhandled), so every animation the tour starts says here that the rejection is expected.
+ */
+export function cancellable(animation: Animation | undefined): Animation | undefined {
+    animation?.finished.catch(() => undefined)
+    return animation
+}
+
 /** The click halo. Web Animations API rather than a stylesheet: SSSB components ship no global CSS. */
 async function ripple() {
     const ring = document.getElementById(CURSOR_RING_ID)
-    ring?.animate(
-        [
-            { opacity: 1, transform: 'scale(0.35)' },
-            { opacity: 0.8, transform: 'scale(1.45)', offset: 0.55 },
-            { opacity: 0, transform: 'scale(1.95)' },
-        ],
-        { duration: 700, easing: 'cubic-bezier(.15,.6,.25,1)' },
+    cancellable(
+        ring?.animate(
+            [
+                { opacity: 1, transform: 'scale(0.35)' },
+                { opacity: 0.8, transform: 'scale(1.45)', offset: 0.55 },
+                { opacity: 0, transform: 'scale(1.95)' },
+            ],
+            { duration: 700, easing: 'cubic-bezier(.15,.6,.25,1)' },
+        ),
     )
     await sleep(380)
 }
@@ -161,14 +323,108 @@ function setNativeValue(el: HTMLElement, value: string) {
     else (el as HTMLInputElement).value = value
 }
 
-async function clickAction(ctx: ScriptContext, selector: string) {
-    const el = await moveTo(ctx, 'click', selector)
-    if (!el) return
+/**
+ * THE dispatch seam: every click the ghost makes goes through here, after `resolve` (the one place a selector becomes
+ * an element). A target the page cannot reach directly (a frame's, safeinsights/sssb#536) slots in at these two.
+ */
+function press(el: HTMLElement) {
+    el.click()
+}
+
+/** Glide to a target, ripple, and press it. Answers whether the press landed. */
+async function pressAt(ctx: ScriptContext, action: string, selector: string): Promise<boolean> {
+    const el = await moveTo(ctx, action, selector)
+    if (!el) return false
     await ripple()
     await sleep(500) // let the viewer register the click before anything on screen changes
-    if (!ctx.alive()) return // Back/Exit was pressed: this click must not land
-    el.click()
-    await sleep(720) // breathing room after the change
+    if (!ctx.alive()) return false // Back/Exit was pressed: this click must not land
+    press(el)
+    return true
+}
+
+async function clickAction(ctx: ScriptContext, selector: string) {
+    if (await pressAt(ctx, 'click', selector)) await sleep(720) // breathing room after the change
+}
+
+/**
+ * The cast switcher (`switchTo`): tiles over the blurred app, the cursor picks one, and the pick switches person
+ * through the host's own path. The engine owns the tiles and the switch; this drives the pick and waits for it.
+ */
+async function switchToAction(ctx: ScriptContext, person: string) {
+    if (ctx.phase !== 'advance') {
+        ctx.miss('switchTo', `${person} (only in advance)`)
+        return
+    }
+    // From here on, a switch that did not happen stops the script and holds the step: what follows it, and the next
+    // step's story, are about someone the viewer has not become.
+    const failed = (why: string) => {
+        if (!ctx.alive()) return
+        ctx.miss('switchTo', `${person} (${why})`)
+        ctx.halted = true
+        ctx.stage?.holdStep()
+    }
+    if (!ctx.stage) {
+        failed('this host has no stage')
+        return
+    }
+    const opened = ctx.stage.openCast(person)
+    if ('miss' in opened) {
+        failed(opened.miss)
+        return
+    }
+    try {
+        await sleep(700) // the viewer sees who is on stage before the cursor arrives
+        // The cursor picks the tile (glide and ripple), and the pick is the host's own switch.
+        const tile = await moveTo(ctx, 'switchTo', opened.tile)
+        if (!tile) {
+            if (ctx.alive()) ctx.halted = true
+            ctx.stage.holdStep()
+            return
+        }
+        await ripple()
+        await sleep(500)
+        if (!ctx.alive()) return
+        const outcome = await ctx.stage.switchPerson(person)
+        if (outcome === 'refused') failed('the switch was refused')
+        if (outcome === 'made') await sleep(700) // the new person's world shows behind the stage before it lifts
+    } finally {
+        ctx.stage.closeStage()
+    }
+}
+
+/**
+ * A stage card (`showEmail`, `showJob`, `showActor`): wait, like `expect`, for the world to hold what the card shows,
+ * then put it up. Nothing that arrives by the deadline is a miss, and no card shows.
+ */
+async function showCardAction(ctx: ScriptContext, action: string, target: string, request: StageCardRequest) {
+    if (!ctx.stage) {
+        ctx.miss(action, `${target} (this host has no stage)`)
+        return
+    }
+    let deadline = Date.now() + EXPECT_TIMEOUT_MS
+    let answered = false
+    for (;;) {
+        // A look that failed, or did not answer in time, is a look that found nothing yet.
+        const look = await withinDeadline(ctx.stage.findCard(request))
+        if (!ctx.alive()) return
+        answered ||= look !== null
+        const found = look?.value ?? null
+        if (found && 'miss' in found) {
+            ctx.miss(action, `${target} (${found.miss})`)
+            return
+        }
+        if (found) {
+            found.open()
+            break
+        }
+        if (Date.now() > deadline) {
+            ctx.miss(action, `${target} (${answered ? 'never arrived' : 'the host never answered'})`)
+            return
+        }
+        await realSleep(CARD_POLL_MS)
+        deadline += await holdWhilePaused()
+    }
+    await sleep(600) // the viewer sees the card arrive before the script goes on
 }
 
 async function typeAction(ctx: ScriptContext, selector: string, text: string) {
@@ -208,7 +464,13 @@ async function panelAction(ctx: ScriptContext, tab?: string) {
         return
     }
     if (!expanded()) {
-        await clickAction(ctx, '[data-testid="simulator-pill"]')
+        // A tour that hides the pill opens the panel through the tour bar's Simulator button instead.
+        await clickAction(
+            ctx,
+            query('[data-testid="simulator-pill"]')
+                ? '[data-testid="simulator-pill"]'
+                : '[data-testid="tour-simulator"]',
+        )
         // The panel mounts on click; wait for it rather than racing the render.
         await waitFor(ctx, '[data-testid="simulator-panel"]', FIND_TIMEOUT_MS)
     }
@@ -226,7 +488,7 @@ async function expectAction(ctx: ScriptContext, selector: string) {
 }
 
 async function expectTextAction(ctx: ScriptContext, selector: string, needle: string) {
-    const deadline = Date.now() + EXPECT_TIMEOUT_MS
+    let deadline = Date.now() + EXPECT_TIMEOUT_MS
     for (;;) {
         const el = query(selector)
         if (el?.textContent?.includes(needle)) {
@@ -240,6 +502,7 @@ async function expectTextAction(ctx: ScriptContext, selector: string, needle: st
             return
         }
         await realSleep(POLL_MS)
+        deadline += await holdWhilePaused()
     }
 }
 
@@ -280,6 +543,21 @@ async function runAction(ctx: ScriptContext, action: TourAction) {
         }
         case 'pause':
             await sleep(action[1])
+            return
+        case 'switchTo':
+            return switchToAction(ctx, action[1])
+        case 'showEmail': {
+            const { to, subject } = action[1]
+            const target = subject === undefined ? to : `${to} — ${subject}`
+            return showCardAction(ctx, 'showEmail', target, { variant: 'email', match: action[1] })
+        }
+        case 'showJob':
+            return showCardAction(ctx, 'showJob', action[1], { variant: 'job', kind: action[1] })
+        case 'showActor': {
+            const { actor, job } = action[1]
+            const target = job === undefined ? actor : `${actor} — ${job}`
+            return showCardAction(ctx, 'showActor', target, { variant: 'actor', card: action[1] })
+        }
     }
 }
 
@@ -287,7 +565,11 @@ async function runAction(ctx: ScriptContext, action: TourAction) {
  * Run one script to completion. Never throws: a tour that dies mid-step strands the viewer, so an
  * action that blows up is reported through `onMiss` and the story carries on.
  */
-export async function runScript(script: readonly TourAction[] | undefined, onMiss: (miss: TourMiss) => void) {
+export async function runScript(
+    script: readonly TourAction[] | undefined,
+    onMiss: (miss: TourMiss) => void,
+    options: { phase?: ScriptPhase; stage?: StageBridge | undefined } = {},
+) {
     if (!script || script.length === 0) {
         hideCursor()
         return
@@ -296,12 +578,15 @@ export async function runScript(script: readonly TourAction[] | undefined, onMis
     const ctx: ScriptContext = {
         alive: () => mine === token,
         miss: (action, target) => onMiss({ action, target }),
+        phase: options.phase ?? 'script',
+        stage: options.stage,
+        halted: false,
     }
     driving += 1
     try {
         await sleep(350) // let the step's screen render before the cursor arrives
         for (const action of script) {
-            if (!ctx.alive()) return
+            if (!ctx.alive() || ctx.halted) return
             try {
                 await runAction(ctx, action)
             } catch (error) {
