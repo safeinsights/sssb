@@ -12764,6 +12764,7 @@ an app split) ran in no shard, and nothing said so. Decisions made here:
   such a value; accepted.
 - **Not changed: both shards still start every `webServer`.** Playwright starts them whatever the project filter. That
   costs time, not coverage, and is left as the issue describes it.
+
 ## Telling the operators when an erasure keeps failing (2026-12-11, `fix/erasure-stuck-alert`, safeinsights/sssb#379)
 
 safeinsights/sssb#379 left two questions open, and its comments added two cases. Decisions made here:
