@@ -1,8 +1,8 @@
 diff --git a/messages/en.json b/messages/en.json
-index ebbdf48a..15cd515d 100644
+index 8f41ddff..7b7e85d0 100644
 --- a/messages/en.json
 +++ b/messages/en.json
-@@ -8,21 +8,5 @@
+@@ -13,21 +13,5 @@
      "dashboard": {
          "title": "Dashboard",
          "signedInAs": "Signed in as {name} ({role})."
@@ -25,10 +25,10 @@ index ebbdf48a..15cd515d 100644
      }
  }
 diff --git a/messages/es.json b/messages/es.json
-index bc0af3b1..7a7ecf84 100644
+index b06b9421..beb90bcf 100644
 --- a/messages/es.json
 +++ b/messages/es.json
-@@ -8,21 +8,5 @@
+@@ -13,21 +13,5 @@
      "dashboard": {
          "title": "Panel",
          "signedInAs": "Sesión iniciada como {name} ({role})."
@@ -247,15 +247,15 @@ index 3f6db15b..153b3457 100644
 -    expect(crafted.items.every((item) => item.title.startsWith(`KP-${stamp}-`))).toBe(true)
  }
 diff --git a/src/app-config/messages.ts b/src/app-config/messages.ts
-index 7ddafd00..6539ae57 100644
+index 4be74939..956be7b3 100644
 --- a/src/app-config/messages.ts
 +++ b/src/app-config/messages.ts
 @@ -7,7 +7,7 @@ import type { MessageTree } from '@sssb/kit/i18n/messages'
   * (disjoint + exhaustive), enforced by the conformance suite's `i18n-partition` check (@sssb/kit/testing), which
   * this app runs against these registrations from src/sssb.conformance.test.ts.
   */
--export const APP_NAMESPACES = ['welcome', 'dashboard', 'items', 'personalDataSections'] as const
-+export const APP_NAMESPACES = ['welcome', 'dashboard'] as const
+-export const APP_NAMESPACES = ['welcome', 'nav', 'dashboard', 'items', 'personalDataSections'] as const
++export const APP_NAMESPACES = ['welcome', 'nav', 'dashboard'] as const
  
  /**
   * The app's catalog for one locale. Framework code (the next-intl request config, the parity tests)
@@ -733,10 +733,10 @@ index a36ed540..00000000
 -    )
 -}
 diff --git a/src/demo-static/app.tsx b/src/demo-static/app.tsx
-index 9fca3fc3..a9c47e54 100644
+index c8cb9ed4..5d047edc 100644
 --- a/src/demo-static/app.tsx
 +++ b/src/demo-static/app.tsx
-@@ -1,15 +1,10 @@
+@@ -1,16 +1,11 @@
 -import { useState } from 'react'
  import { useTranslations } from 'next-intl'
 -import { defineAbilitiesFor } from '@sssb/kit/core/abilities'
@@ -747,12 +747,13 @@ index 9fca3fc3..a9c47e54 100644
  import type { SeedPerson } from '@/seed'
 -import { staffOrgSlug } from '@/app-config/abilities'
  import { AppFrame } from '@/components/app-frame'
+ import { AppNav } from '@/components/app-nav'
  import { DashboardScreen } from '@/components/dashboard-screen'
 -import { ItemsCard, type Item } from '@/components/items-card'
  import { WelcomeScreen } from '@/components/welcome-screen'
  
  /**
-@@ -17,53 +12,22 @@ import { WelcomeScreen } from '@/components/welcome-screen'
+@@ -18,53 +13,22 @@ import { WelcomeScreen } from '@/components/welcome-screen'
   * take the framework's simulated world (@sssb/kit/demo-static/world), add THIS app's own rows, hand the
   * shell its screens, and get out of the way (ADR-0006, ADR-0012).
   *

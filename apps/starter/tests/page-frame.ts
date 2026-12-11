@@ -13,7 +13,15 @@ export async function expectPageFrame(page: Page) {
     await expect(header.locator('[data-part="appName"]')).toHaveText(appName ?? '')
     await expect(header.getByTestId('active-tenant')).toBeVisible()
     await expect(header.getByTestId('user-menu')).toBeVisible()
+    await expect(header.getByTestId('nav-dashboard')).toBeVisible()
+    await expect(header.getByTestId('nav-org')).toBeVisible()
     // No bell: this app's server shows no notifications yet.
     await expect(page.getByTestId('notification-bell')).toHaveCount(0)
     await expect(page.getByTestId('signed-in-as')).toBeVisible()
+}
+
+/** The nav's Team link leads to the team page, in whichever host the page is. */
+export async function expectTeamLink(page: Page) {
+    await page.getByTestId('nav-org').click()
+    await expect(page.getByTestId('member-table')).toBeVisible()
 }
