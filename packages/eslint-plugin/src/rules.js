@@ -842,6 +842,91 @@ const pathIntoKit = {
     },
 }
 
+// THE FENCES' EDGE (safeinsights/sssb#336). The app's fences on the raw db handle, process.env and the request's own
+// origin hold in src/ and config/, and the vendor and real-adapter bans spare the infra/ and tests/contract/
+// carve-outs. None of that holds if a module in src/ imports code of the app from outside them: a `lib/` beside src/,
+// a file under infra/ or tests/, or a root tool config could do any of those things and export the result into a
+// route with every fence green. So a module in src/ or config/ (its tests and stories aside, which no request runs)
+// imports no CODE of the app from outside src/ and config/, by a declaration, a re-export, import(), require() or
+// `import m = require(…)`. A type-only import loads nothing and is left alone; so is a file that is not code (a
+// catalog's `.json`, a stylesheet, an image), and anything installed under node_modules or outside the app. Resolved as
+// the path rules resolve: both readings of the specifier (readingsOf), every file a resolver could load (landingsOf),
+// and the app's `@/` alias as its src/. Another alias of the app's own is not followed. The app is the nearest
+// directory above the file with a package.json and a src/.
+const FENCED_APP_DIRS = ['src', 'config']
+const NOT_CODE = /\.(?:json|css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|md|txt|ya?ml)$/i
+/** @type {import('eslint').Rule.RuleModule} */
+const unfencedImport = {
+    meta: {
+        type: 'problem',
+        docs: {
+            description:
+                "A module in an app's src/ or config/ imports no code of the app from outside them, where its fences " +
+                'do not hold.',
+        },
+        schema: [],
+        messages: {
+            outside:
+                "`{{specifier}}` loads {{landing}}, code of the app outside src/ and config/. The app's fences (the raw " +
+                "db handle, process.env, the request's own origin, vendor SDKs and SSSB's real adapters) do not hold " +
+                'there, so what it does reaches this module unchecked. Move it under src/ (or config/).',
+        },
+    },
+    create(context) {
+        const filename = resolve(context.filename)
+        const real = (file) => realPathThroughAncestors(file).toLowerCase()
+        const isUnderDir = (file, dir) => file === dir || file.startsWith(`${dir}/`) || file.startsWith(`${dir}\\`)
+        // The app the file is in: the nearest directory above it with a package.json and a src/ beside it, as
+        // sssb/no-path-into-kit finds it (the preset applies this rule only under an app's src/ and config/).
+        const app = (() => {
+            for (let dir = dirname(filename); ; dir = dirname(dir)) {
+                if (existsSync(join(dir, 'package.json')) && isDirectoryAt(join(dir, 'src'))) {
+                    return { dir, real: real(dir) }
+                }
+                if (dirname(dir) === dir) return undefined
+            }
+        })()
+        if (app === undefined) return {}
+        const fenced = FENCED_APP_DIRS.map((dir) => join(app.real, dir))
+        /** @param {string} reading */
+        const targetOf = (reading) =>
+            reading.startsWith('@/') ? resolve(app.dir, 'src', reading.slice(2)) : pathTarget(filename, reading)
+        // A landing that is not code: a catalog, a stylesheet, an image, a font (`messages/en.json`). Anything else is
+        // code: a source file, a landing a probed extension was taken off (`lib/raw` for `lib/raw.ts`, `playwright.config`
+        // for `playwright.config.ts`), a directory.
+        const isCode = (landing) => !NOT_CODE.test(landing)
+        const landingOutside = (specifier) => {
+            if (NODE_MODULES_SEGMENT.test(specifier)) return undefined
+            for (const reading of readingsOf(specifier)) {
+                const target = targetOf(reading)
+                if (!target) continue
+                for (const landing of landingsOf(target)) {
+                    const lower = landing.toLowerCase()
+                    if (!isUnderDir(lower, app.real) || fenced.some((dir) => isUnderDir(lower, dir))) continue
+                    if (NODE_MODULES_SEGMENT.test(relative(app.real, lower)) || !isCode(landing)) continue
+                    return relative(app.real, lower).replaceAll('\\', '/') || '.'
+                }
+            }
+            return undefined
+        }
+        const check = (node, source) => {
+            const raw = literalSpecifier(source)
+            if (typeof raw !== 'string') return
+            const specifier = raw.trim()
+            const landing = landingOutside(specifier)
+            if (landing !== undefined) context.report({ node, messageId: 'outside', data: { specifier, landing } })
+        }
+        const typeOnly = (node) => node.importKind === 'type' || node.exportKind === 'type'
+        // A type-position `import('…')` loads nothing, like `import type`.
+        const loads = declarationlessVisitors((source) => check(source, source))
+        delete loads.TSImportType
+        return {
+            ...declarationVisitors((declaration, source) => typeOnly(declaration) || check(declaration, source)),
+            ...loads,
+        }
+    },
+}
+
 /** Every sssb/* rule, by its id without the prefix. */
 export const rules = {
     // app-side: the preset enables these (./app-config.js)
@@ -860,6 +945,7 @@ export const rules = {
     'no-raw-db-handle': rawDbHandle,
     'no-direct-mkdtemp': directMkdtemp,
     'no-path-into-kit': pathIntoKit,
+    'no-unfenced-import': unfencedImport,
     // SSSB-internal: SSSB's own repository enables these over packages/kit
     'no-app-import': appImport,
     'no-dynamic-app-import': appImportDynamic,

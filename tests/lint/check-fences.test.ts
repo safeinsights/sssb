@@ -46,6 +46,7 @@ describe("this repo's apps keep every fence through the repo's config", () => {
 const PLUGIN = pathToFileURL(path.join(repoRoot, 'packages/eslint-plugin/src/index.js')).href
 const TS_ESLINT = pathToFileURL(createRequire(path.join(repoRoot, 'package.json')).resolve('typescript-eslint')).href
 const SOURCES: Record<string, string> = {
+    'package.json': JSON.stringify({ name: 'scratch', private: true }),
     'src/domain/tickets.ts': 'export const ticket = 1\n',
     'src/lib/format.ts': 'export const format = (n: number) => String(n)\n',
     'src/domain/maintenance.ts': 'export const purge = 1\n',
@@ -232,6 +233,47 @@ describe('an app config that composes the preset with blocks of its own', () => 
         expect(problems).toContain(
             'src/shared: a symlinked directory, which ESLint does not enter, so no fence sees its files',
         )
+    })
+})
+
+// safeinsights/sssb#336: code of the app outside src/ and config/ is not fenced, so a module in src/ that imported it
+// would launder a raw db handle, process.env, the request's origin or a vendor SDK into a route.
+describe('a module beside src/ that would launder what the fences forbid', () => {
+    const LAUNDERS =
+        "import { S3Client } from '@aws-sdk/client-s3'\nexport const client = S3Client\n" +
+        'export const region = process.env.AWS_REGION\n' +
+        'export const load = (db: { getDb(): unknown }) => db.getDb()\n' +
+        'export const origin = (request: Request) => new URL(request.url).origin\n'
+    const ROUTE = (from: string) =>
+        `import { region } from '${from}'\nexport async function GET() { return Response.json({ region }) }\n`
+
+    it.each([
+        ['lib/', 'lib/raw.ts', '../../../../lib/raw'],
+        ['infra/', 'infra/bad.ts', '../../../../infra/bad'],
+        ['tests/contract/', 'tests/contract/bad.ts', '../../../../tests/contract/bad'],
+    ])('fails a route that imports one from %s', async (_case, file, from) => {
+        const appDir = scratchApp('', { [file]: LAUNDERS, 'src/app/api/zz/route.ts': ROUTE(from) })
+        const problems = await problemsOf(appDir)
+        expect(problems).toContainEqual(
+            expect.stringMatching(/^src\/app\/api\/zz\/route\.ts:1: sssb\/no-unfenced-import reports it/),
+        )
+        // The control: the same module, moved under src/, is fenced where it is.
+        const fenced = await problemsOf(scratchApp('', { 'src/domain/raw.ts': LAUNDERS }))
+        for (const rule of ['no-vendor-import', 'no-process-env', 'no-raw-db-handle', 'no-raw-request-origin']) {
+            expect(fenced).toContainEqual(expect.stringMatching(new RegExp(`^src/domain/raw\\.ts:\\d+: sssb/${rule} `)))
+        }
+    })
+
+    it('fails the same lines in config/, which src/ imports', async () => {
+        const problems = await problemsOf(scratchApp('', { 'config/raw.ts': LAUNDERS }))
+        for (const rule of ['no-vendor-import', 'no-process-env', 'no-raw-db-handle', 'no-raw-request-origin']) {
+            expect(problems).toContainEqual(expect.stringMatching(new RegExp(`^config/raw\\.ts:\\d+: sssb/${rule} `)))
+        }
+    })
+
+    it('fails when a later block turns the new fence off', async () => {
+        const problems = await problemsOf(scratchApp("{ rules: { 'sssb/no-unfenced-import': 'off' } }"))
+        expect(problems.join('\n')).toMatch(/sssb\/no-unfenced-import is switched off or down/)
     })
 })
 
