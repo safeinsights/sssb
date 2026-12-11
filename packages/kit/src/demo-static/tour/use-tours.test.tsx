@@ -57,7 +57,7 @@ vi.mock('@sssb/app-config/tours', () => ({
                 {
                     textKey: 'probe.one',
                     script: [
-                        ['pause', 3000],
+                        ['pause', 150_000],
                         ['click', '[data-testid="app-go"]'],
                     ],
                 },
