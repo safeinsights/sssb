@@ -12750,6 +12750,7 @@ ADR-0012's addendum of today records the rule; the choices made on the way:
 - **Each app's static demo builds its catalog in `src/demo-static/messages.ts`, with a test** that every message of the
   app's catalog is what the demo serves. Rejected: leaving the composition inline in `main.tsx`, which renders on
   import and so cannot be tested.
+
 ## Team management on the auth port (2026-12-11, `feat/team-management`)
 
 safeinsights/sssb#123: an adopter could not change a member's role from its own team page, and an invitation could not
