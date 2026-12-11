@@ -1,5 +1,123 @@
 # @sssb/kit
 
+## 0.22.0
+
+### Minor Changes
+
+- b20aee3: ### Team management: change roles, remove members, withdraw invitations, rename a team
+
+    **Kind.** seam
+
+    **Action.** required
+
+    **What changed.**
+
+    - `AuthPort` has four new methods, `updateMemberRole`, `removeMember`, `revokeInvite` and `updateOrgName`, with fake
+      and Clerk adapters.
+    - `@sssb/kit/server-lib/team-handlers` mounts them as routes, and `OrgScreen` shows controls for them.
+    - An admin may now invite an admin.
+    - Staff may not grant admin, nor change, remove or withdraw the invitation of an admin. Nobody acts on themselves, and
+      the auth port refuses to take a team's last admin away (a 409 `last-admin`).
+    - No invitation offers the role `none` any more.
+    - In the simulated world, accepting an invitation to an address an account of the tenant already holds adds the
+      membership to that account, as Clerk does, rather than making a second person. An invitee no longer gets the
+      person-level `restricted` flag: the `restricted` role still restricts them.
+
+    **To adopt.**
+
+    - A stand-in `AuthPort` of your own (a test double, an adapter you wrote) must implement the four methods.
+    - To give your app the controls, mount the handlers as the guide's "Team management" rule lists, one line each:
+
+        ```ts
+        // src/app/api/org/members/[id]/route.ts
+        export { changeMemberRolePUT as PUT, removeMemberDELETE as DELETE } from '@sssb/kit/server-lib/team-handlers'
+        ```
+
+        Then render a page as the generated app's `src/app/[locale]/(protected)/org/` does: it authorizes the read, then
+        hands `teamScreenProps(user)` (`@sssb/kit/server-lib/team`) and the spread of `useTeamActions(...)`
+        (`@sssb/kit/components/team-actions`) to `OrgScreen`.
+
+    - Rename a team with `renameTeam` (`@sssb/kit/server-lib/team`), never by writing its row alone.
+    - SSSB now owns four more audit verbs: `membership.role-changed`, `membership.removed`, `membership.invite-revoked`
+      and `org.renamed`. If your app's `AppAuditAction` already uses one, rename yours: a row with a framework verb is
+      labelled with SSSB's text, and your `details` hook is not asked about it.
+
+    **Now deletable.** A hand-written invite route that checks the role and the address, mails the link and audits the
+    invitation itself; a team page that reads its name from the seed.
+
+### Patch Changes
+
+- 38f0301: ### SSSB's accept-invitation page and the simulated accept route's helpers
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.**
+
+    - `@sssb/kit/server-lib/accept-invite-page` exports `AcceptInvitationPage`, the page an invitation's link lands on.
+        - In simulated mode it shows the invitation with its team's current name, and posts the name to the app's accept
+          route.
+        - In real mode it shows the identity provider's ticket sign-up.
+    - `@sssb/kit/server-lib/accept-invite` exports `acceptInviteRequest` and `recordJoinAcceptances`. A simulated accept
+      route reads its body with the first and records the clickwrap on join with the second.
+
+    **To adopt.**
+
+    - Render it from `src/app/[locale]/accept-invite/page.tsx`:
+      `return <AcceptInvitationPage locale={locale} search={await searchParams} />`.
+    - Add a simulated accept route if your app has none, or keep yours (`src/app/api/auth/accept-invite/route.ts`): it
+      opens with the simulated-mode 404 and calls `acceptInvite` from `@sssb/kit/adapters/fake/auth`, as the generated
+      app's does.
+    - Pass `legal` to it, as to SSSB's other auth screens.
+
+    **Now deletable.** A hand-written accept page and its client glue that read the invitation, post the name and record
+    the tenant's agreements.
+
+- 6b1f199: ### An app's catalog can override a framework message
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** An app can change any framework wording by putting the key in its own catalog under the framework's
+    namespace; its message wins on the server, in emails, in a person's copy of their data and in the static demo.
+    Every load site composes the catalogs with `composeMessages({ framework, app })` from `@sssb/kit/i18n/messages`. The
+    conformance suite's `i18n-partition` check now accepts such an override, holding it to a key the framework's catalog
+    has, present in every locale, with no argument or tag the framework does not pass, each argument formatted as a value
+    the framework passes can be. The sign-in screen's subtitle is
+    now neutral ("Sign in to continue.").
+
+    **To adopt.** To change a framework message, add it to `messages/en.json` and `messages/es.json` under its namespace,
+    for example `"auth": { "signInSubtitle": "Sign in with your work account." }`. Where your app composes catalogs itself
+    (a component workshop, a static demo), call `composeMessages({ framework, app })` in place of
+    `mergeMessages(framework, app)`.
+
+    **Now deletable.** A wrapper or prop that replaces a framework screen's copy, or a copy of a framework screen kept only
+    to change its words.
+
+- 3be51fb: ### Notification channels and webhook endpoints an app does not use are hidden
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** Two optional seam exports say what an app uses. `notificationChannels` in
+    `src/app-config/notifications.ts` lists the channels it delivers notifications on: the preferences grid offers no
+    other, the fan-out sends on no other, and the Simulator shows its SMS tab only when SMS is listed. `webhookEndpoints` in `src/app-config/webhooks.ts`, when `false`, hides the
+    webhook endpoints card on the static demo's team page. Without either export nothing changes. The preferences grid also
+    leaves out the held-erasure notice when the personal-data policy's `notifyDuringHold` is `'none'`, and
+    `NotificationPrefsSection` takes optional `kinds`, `channels`, `title` and `hint` props.
+
+    **To adopt.** If the app sends no SMS, add
+    `export const notificationChannels: readonly NotificationChannel[] = ['in_app', 'email']` to
+    `src/app-config/notifications.ts` (`NotificationChannel` from `@sssb/kit/core/notifications`). If it offers no webhook
+    endpoints, add `export const webhookEndpoints = false` to `src/app-config/webhooks.ts`. To group the preferences, render
+    one `NotificationPrefsSection` per group with its `kinds`, `title` and `hint`.
+
+    **Now deletable.** A copy of the notification preferences grid kept only to drop a channel or a kind, and CSS or code
+    that hides the SMS column or the webhook endpoints card.
+
 ## 0.21.0
 
 ### Minor Changes
