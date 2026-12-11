@@ -36,5 +36,12 @@
     },
     "auditGroups": {
         "dockets": "Expedientes"
+    },
+    "personalData": {
+        "sections": {
+            "notifications": {
+                "title": "Avisos del puerto"
+            }
+        }
     }
 }
