@@ -12817,3 +12817,43 @@ tile.
   `SimulatorPanel`'s `expandRequest`, and the driver's `panel` action uses it when there is no pill. The panel opened
   this way is still under the shield: a viewer can look, not touch.
 - **A patch, Kind seam, Action optional**: optional fields and props only.
+
+## Tour stage cards (2026-12-11, `feat/tour-cards`)
+
+The rest of safeinsights/sssb#522: `['showEmail', { to, subject? }]`, `['showJob', kind]` and
+`['showActor', { actor, titleKey, job? }]` put a card over the blurred app (`packages/kit/src/demo-static/tour/`), read
+from the host's own data: `useTours`' `stage` source gains `mail` (every caught email: the server's `mail?all=1`, the
+static world's new `DemoWorld.mail.all`) and `jobs` (the Jobs tab's list), both newest first.
+
+- **A baseline makes a card the step's own row, not just a real one.** For a tour that uses a show action, the engine
+  records the id at the top of `mail()` and `jobs()` when Next is pressed, before the `advance` runs, and once when the
+  first step begins, after its world is built. A show action takes only a row ABOVE it, by list position: never by
+  time, which the world clock skews. With no baseline, or one no longer in the list (a reset, a cleared mailbox), it
+  takes the top row only, never an older one. The baseline is in the resume marker, so the server's reload after a Next
+  keeps it. Rejected: "the newest matching row", which a seeded email, a preset's mail or an earlier run's retry can
+  satisfy. That is not hypothetical: the desk tour's step 6 had checked the Mail tab for any email to Sam, and passed on
+  a seeded one, while its step 5 had never assigned the ticket at all (next bullet).
+- **A Mantine combobox keeps every closed dropdown mounted** (`display: none`), so a tour's bare
+  `[data-combobox-option][value=…]` resolves to the first such option in the document, often another row's closed
+  picker. The showcase's tour now scopes options to the open dropdown
+  (`:not([style*="display: none"] *)`). Rejected: unmounting closed dropdowns in the app's screens, which changes the
+  product to suit a tour. If Mantine changes how it hides them, the baseline turns the wrong click into a miss.
+- **Polling is the driver's**: 250 ms between looks (on the server every look is a request, and the mail one reads every
+  caught email), up to the `expect` deadline, holding while the guard's prompt asks, the deadline moved by the pause.
+  The engine answers one look at a time (`StageBridge.findCard`), so target resolution stays behind the driver.
+- **A job card pins its row.** Found by kind once, then followed by id every 500 ms while it is up, so a newer job of
+  the kind (a retry, another run) never takes its place.
+- **The actor log reaches the card on a bus** (`packages/kit/src/components/simulator/actor-log-bus.ts`, internal):
+  `ActorShell` publishes each entry it writes. Inline (the static demo), delivery is in-document; in a frame (the
+  server's actor pages), the shell also posts `{ type: 'sssb-actor-log', actor, entry }` to its parent at its own
+  origin, and the parent hears only a message from that same origin (never an opaque `null`) with exactly that shape,
+  every field a string. The card subscribes when it opens, so it shows only entries written after. Rejected: reading
+  the actor's DOM, which the server's frame keeps out of reach; and a buffer of recent entries, which would show a log
+  from before the step's Next.
+- **Card lifetimes.** A card opened by an entry script stays until the step ends (Next, Back, Exit, the one-engine
+  claim's stop, all through `clearStage`); Next takes it down before the `advance` runs, and a card opened in an
+  `advance` closes when that script ends. A step with a card and a `spotlight` is a miss: the halo would sit under
+  the blur. A host with no `mail` or `jobs` misses the actions that need them, so a tour never skips a card silently.
+- **The email body** is the caught HTML in `<iframe srcDoc sandbox="" tabIndex={-1}>` with no pointer events: no
+  script, no click, no navigation. The Mail tab's own reading pane keeps its link bridge; the card does not need one.
+- **A patch, Kind seam, Action optional**, naming `@sssb/create` for the plugin's `/sssb:new-tour`.

@@ -39,20 +39,39 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
 4. **Drive targets**: reuse the `data-testid` already on the element; those are role-named and stable. Add
    `data-tour="…"` ONLY where nothing stable exists, naming the ROLE, not the styling (a testid that carries a row
    id differs between the server and the static twin). The Simulator's own controls are driven with
-   `['panel', tab]`, which expands the panel if collapsed and is idempotent.
+   `['panel', tab]`, which expands the panel if collapsed and is idempotent. A Mantine combobox keeps its closed
+   dropdowns mounted (hidden), so scope an option to the open one:
+   `'[data-combobox-option][value="x"]:not([style*="display: none"] *)'`.
 5. **Assert as you go**: `['expect', sel]` and `['expectText', sel, text]` turn the tour into a test. Put one after
    every beat that produced something.
-6. **Reload safety** (the server host only, the Simulator on `pnpm dev`): a snapshot restore, a feature-flag flip and a
+6. **Show what the world did, over the app**, rather than sending the viewer into the Simulator panel. A tour may
+   declare a `cast` (seed person ids, each with a `roleKey`), the `tabs` it uses and the job kinds it is about
+   (`focus: { jobs }`); then:
+    - `['switchTo', 'person-…']` (in `advance` only) shows the cast as tiles and switches person through the
+      Simulator's own path.
+    - `['showEmail', { to: 'person-…', subject: '…' }]` shows an email the world sent: `to` a seed person id or an
+      address, `subject` a piece of its subject (simulated data, like typed content).
+    - `['showJob', 'kind']` shows a job of that kind, live; follow it with
+      `['expect', '[data-testid="tour-stage-job"][data-status="completed"]']` to wait for its end.
+    - `['showActor', { actor: 'id', titleKey: 'namespace.key', job: 'kind' }]` shows one of the app's actors
+      (`src/app-config/actors.ts`, titled from the app catalog) with its log from the moment the card opens, and the
+      job it works.
+
+    A show action takes only a row made since the viewer last pressed Next, so put it in the step right AFTER the Next
+    that caused it; one that never arrives is a miss. Its card stays up until the step ends (Next takes it down before
+    the step's `advance` runs), and a step with a card has no `spotlight` (that is a miss too).
+
+7. **Reload safety** (the server host only, the Simulator on `pnpm dev`): a snapshot restore, a feature-flag flip and a
    person switch all reload the page there. The engine resumes from a
    sessionStorage marker written at the `advance` boundary, so anything that reloads belongs in `advance`, and
    anything in a `script` must be safe to re-run. Writing tours this way from the start costs nothing in the static
    demo.
-7. **The gate**: a static-demo spec that runs EVERY registered tour to its last step from `file://` and fails unless
+8. **The gate**: a static-demo spec that runs EVERY registered tour to its last step from `file://` and fails unless
    the end-of-run report is `data-misses="0"`. The app was generated without one, because it had no tours: with
    your first, create `tests/demo-static/tours.spec.ts` from the reference app's
    (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/tests/demo-static/tours.spec.ts`). It iterates the
    registry, so it needs no editing for later tours. Run it with `pnpm build:demo-static && pnpm e2e:demo-static`.
-8. **Watch it yourself** at presentation speed (in the static demo, Simulator → Tours → Start, Fast off) before
+9. **Watch it yourself** at presentation speed (in the static demo, Simulator → Tours → Start, Fast off) before
    calling it done. A tour
    that passes CI can still be unreadable; the fast run proves the selectors, your eyes prove the story. Then check
    the demo size budget (`pnpm check:demo-size`) and finish with `pnpm verify`.
