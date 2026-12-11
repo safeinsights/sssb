@@ -608,9 +608,10 @@ re-set in `apps/<app>/package.json`, with the reason recorded in `apps/<app>/DEM
 source of `sssb check-demo-size` (`packages/tools/src/commands/check-demo-size.js`, SSSB's, never yours to edit) says what it guards and what to do when
 it goes red. The demo's build also drops every Mantine style rule no shipped component can
 match (`packages/tools/src/prune-mantine-css.js`, inside the `@sssb/tools/vite` preset), so a Mantine component you add needs no CSS import. The same file is
-the ONLY door for your shell, too: the `nav`, `welcome` and `dashboard` it passes `DemoShell` are what
-the demo shows, so a navigation you build for the real app is absent from the twin until you pass it
-there.
+the ONLY door for your shell, too: the `nav`, `welcome` and `dashboard` it passes `DemoShell`, and its optional `frame`
+(the page frame your server's protected layout renders, `@sssb/kit/components/app-frame`) and `appRoute` (your own
+pages, by hash route, read with `matchHashRoute` from `@sssb/kit/demo-static/hash-route`), are what the demo shows, so a
+navigation or a page you build for the real app is absent from the twin until you pass it there.
 
 **Why the seam holds for an app SSSB has never seen**: in SSSB's repository, `apps/starter/tsconfig.json` includes
 the whole of `packages/kit/src` (minus tests and stories), so `pnpm typecheck` there compiles the ENTIRE framework

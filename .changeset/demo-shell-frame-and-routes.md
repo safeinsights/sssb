@@ -1,0 +1,41 @@
+---
+'@sssb/kit': patch
+---
+
+### The static demo renders your page frame and your pages
+
+**Kind.** seam
+
+**Action.** optional
+
+**What changed.** `DemoShell` (`@sssb/kit/demo-static/shell`) takes three new optional props.
+
+- `frame` is your page frame, the component your server's protected layout renders around every page. Its props are
+  the new type `AppFrameProps`, from the new subpath `@sssb/kit/components/app-frame`: `appName`, `tenantName`, `nav`,
+  `bell`, `orgSwitcher`, `userMenu` and `children` (the page, with any banners above it). The shell renders it around
+  every page of a signed-in person, SSSB's own screens included (team, profile, personal data). It leaves out what
+  the server serves outside its protected layout: the welcome route, `signin`, `security` and `accept-invite/…`.
+  **With a `frame`, the shell adds nothing to `nav`: the operators' "Personal data requests" entry, which it adds to
+  the nav of a shell with no frame, is then yours to put in your nav, as on the server.** With no `frame`, the shell
+  shows its own header as before.
+- `appRoute(route, person)` returns the screen for one of your own pages, or `null` for a route that is not yours. It
+  is asked after SSSB's own routes, for a signed-in person no gate holds. `matchHashRoute(pattern, route)`, new in
+  `@sssb/kit/demo-static/hash-route`, reads a route: `matchHashRoute('tickets/:id', route)` gives
+  `{ params: { id }, search }` or `null`.
+- `notificationHref(item)` gives the bell's link for a notification of your own kinds: a hash link, `null` for none,
+  or `undefined` to leave the kind to SSSB.
+
+**Signing in at a page now lands on that page,** as the server's `signin?returnTo=` does. That works when the page is
+one of SSSB's routes, or one your `appRoute` renders; anywhere else, signing in still lands on the dashboard. A
+reloaded demo starts signed out, so this is how a page's address survives a reload. `DemoWorld`'s `signIn` and
+`verifySignIn` take the route to land on as an optional last argument.
+
+**To adopt.** To show your own layout in the static demo, give `DemoShell` the frame your server renders:
+`<DemoShell frame={AppFrame} … />`, where `AppFrame` is your component taking `AppFrameProps`, declared at module
+level. If an operator should reach the personal-data requests page, add that entry to your nav. To give your pages
+deep links, pass `appRoute`:
+`appRoute={(route, person) => { const m = matchHashRoute('tickets/:id', route); return m ? <TicketScreen id={m.params.id} /> : null }}`.
+A static-demo test that signs in at a page's address and expects the dashboard now finds that page.
+
+**Now deletable.** A copy or fork of `DemoShell` kept to change the layout, and app pages kept inside the dashboard
+slot with in-memory navigation.
