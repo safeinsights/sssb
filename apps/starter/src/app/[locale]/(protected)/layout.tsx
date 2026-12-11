@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation'
 import type { ReactNode } from 'react'
 import { auth, isSimulated } from '@sssb/kit/adapters/index'
 import { findTenant } from '@/seed'
-import { HeaderGlue } from './header-glue'
+import { FrameGlue } from './frame-glue'
 
 /**
  * Everything in this group requires a signed-in user; signed-out visitors go to /signin.
@@ -43,17 +43,17 @@ export default async function ProtectedLayout({
         )
     }
 
+    // The app's page frame around the page, the same one the static demo renders (`src/components/app-frame.tsx`).
     return (
-        <>
-            <HeaderGlue
-                user={menuUser}
-                userMenu={userMenu}
-                orgs={orgs}
-                activeSlug={user.orgSlug}
-                tenantName={tenantName}
-                locale={locale}
-            />
+        <FrameGlue
+            user={menuUser}
+            userMenu={userMenu}
+            orgs={orgs}
+            activeSlug={user.orgSlug}
+            tenantName={tenantName}
+            locale={locale}
+        >
             {children}
-        </>
+        </FrameGlue>
     )
 }
