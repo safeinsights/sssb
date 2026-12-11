@@ -12734,8 +12734,8 @@ building the shell's half:
 - **An app frame leaves out `security`, in both hosts.** A session pending a second factor reaches the screen
   unframed, and once it passes one there, a frame appearing around the screen remounts it, which drops the screen's
   "continue to where you were going" link (the server's glue refreshes the page after a verify, so the server would do
-  the same). Rejected: framing security once the person is fully signed in, which an adopter asked for; it is filed as
-  an issue with this finding.
+  the same). Rejected: framing security once the person is fully signed in, which an adopter asked for; it is filed with
+  this finding as safeinsights/sssb#543.
 - **Without a `frame`, the shell keeps the tree it had: `AppHeader` beside the page, not a frame around it.** The
   pending person's security screen is the case: wrapping the page in a default frame remounted it, and the shell's
   second-factor test went red. An app's own frame wraps only the protected pages, none of which a person reaches
