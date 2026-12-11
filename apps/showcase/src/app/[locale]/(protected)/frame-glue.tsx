@@ -3,7 +3,7 @@
 import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { AppHeader } from '@sssb/kit/components/app-header'
+import { AppFrame } from '@/components/app-frame'
 import { AppNav } from '@/components/app-nav'
 import { OrgSwitcher, type SwitcherOrg } from '@sssb/kit/components/auth/org-switcher'
 import { UserMenu, type MenuUser } from '@sssb/kit/components/auth/user-menu'
@@ -26,10 +26,12 @@ function notificationHref(item: NotificationItem, locale: string): string | null
 }
 
 /**
- * The framework header, wired to this app. `userMenu` is the layout's real-mode menu, which signs out through the auth
- * provider's client; without one, the menu here signs out through the app's sign-out route.
+ * The page frame (`src/components/app-frame.tsx`), wired to this app's server: the bell polls the notifications route,
+ * the nav and the menus load pages, and the org switcher posts to the app's route. `userMenu` is the layout's real-mode
+ * menu, which signs out through the auth provider's client; without one, the menu here signs out through the app's
+ * sign-out route. The static demo wires the same parts to its simulated world and renders the same frame.
  */
-export function HeaderGlue({
+export function FrameGlue({
     user,
     userMenu,
     orgs,
@@ -37,6 +39,7 @@ export function HeaderGlue({
     tenantName,
     locale,
     operator,
+    children,
 }: {
     user: MenuUser
     userMenu?: ReactNode
@@ -46,6 +49,8 @@ export function HeaderGlue({
     locale: string
     /** Whether this person acts for the tenant's operators (they see the personal-data page in the nav). */
     operator: boolean
+    /** The page, with any banners above it. */
+    children: ReactNode
 }) {
     // The product's name comes from THIS app's catalog — the framework's has no default (app-header.tsx).
     const t = useTranslations('welcome')
@@ -83,18 +88,11 @@ export function HeaderGlue({
     }, [refresh])
 
     const nav = (
-        <AppNav
-            showPersonalData={operator}
-            onNavigate={(target) =>
-                window.location.assign(
-                    `/${locale}/${target === 'dashboard' ? 'dashboard' : target === 'org' ? 'org' : 'personal-data'}`,
-                )
-            }
-        />
+        <AppNav showPersonalData={operator} onNavigate={(target) => window.location.assign(`/${locale}/${target}`)} />
     )
 
     return (
-        <AppHeader
+        <AppFrame
             appName={t('appName')}
             tenantName={tenantName}
             nav={nav}
@@ -106,38 +104,40 @@ export function HeaderGlue({
                     hrefFor={(item) => notificationHref(item, locale)}
                 />
             }
-            controls={
-                <>
-                    <OrgSwitcher
-                        orgs={orgs}
-                        activeSlug={activeSlug}
-                        onSwitch={(orgSlug) => {
-                            void fetch('/api/auth/org', {
+            orgSwitcher={
+                <OrgSwitcher
+                    orgs={orgs}
+                    activeSlug={activeSlug}
+                    onSwitch={(orgSlug) => {
+                        void fetch('/api/auth/org', {
+                            method: 'POST',
+                            headers: { 'content-type': 'application/json' },
+                            body: JSON.stringify({ orgSlug }),
+                        }).then((response) => {
+                            if (response.ok) window.location.reload()
+                        })
+                    }}
+                />
+            }
+            userMenu={
+                userMenu ?? (
+                    <UserMenu
+                        user={user}
+                        onProfile={() => window.location.assign(`/${locale}/profile`)}
+                        onSecurity={() => window.location.assign(`/${locale}/security`)}
+                        onSignOut={() => {
+                            void fetch('/api/auth/signout', {
                                 method: 'POST',
                                 headers: { 'content-type': 'application/json' },
-                                body: JSON.stringify({ orgSlug }),
                             }).then((response) => {
-                                if (response.ok) window.location.reload()
+                                if (response.ok) window.location.assign(`/${locale}`)
                             })
                         }}
                     />
-                    {userMenu ?? (
-                        <UserMenu
-                            user={user}
-                            onProfile={() => window.location.assign(`/${locale}/profile`)}
-                            onSecurity={() => window.location.assign(`/${locale}/security`)}
-                            onSignOut={() => {
-                                void fetch('/api/auth/signout', {
-                                    method: 'POST',
-                                    headers: { 'content-type': 'application/json' },
-                                }).then((response) => {
-                                    if (response.ok) window.location.assign(`/${locale}`)
-                                })
-                            }}
-                        />
-                    )}
-                </>
+                )
             }
-        />
+        >
+            {children}
+        </AppFrame>
     )
 }

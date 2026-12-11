@@ -22,6 +22,8 @@
         "assistantSourcesHeading": "Tickets consultados"
     },
     "nav": {
+        "label": "Principal",
+        "menu": "Menú",
         "dashboard": "Mesa",
         "org": "Equipo",
         "personalData": "Datos personales"

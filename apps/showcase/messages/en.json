@@ -22,6 +22,8 @@
         "assistantSourcesHeading": "Tickets it read"
     },
     "nav": {
+        "label": "Main",
+        "menu": "Menu",
         "dashboard": "Desk",
         "org": "Team",
         "personalData": "Personal data"

@@ -32,6 +32,7 @@ import { hasStanding, isRestricted } from '@sssb/kit/core/roles'
 import { keysetPageInMemory, parseKeysetCursor } from '@sssb/kit/core/keyset'
 import type { Locale } from '@sssb/kit/core/locale'
 import { AttachmentsCard, type AttachmentItem } from '../components/attachments-card'
+import { AppFrame } from '../components/app-frame'
 import { AppNav } from '../components/app-nav'
 import { DashboardScreen } from '../components/dashboard-screen'
 import { EscalationsCard, type EscalationItem } from '../components/escalations-card'
@@ -666,7 +667,8 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
             onLocaleChange={onLocaleChange}
             appName={tWelcome('appName')}
             welcome={<WelcomeScreen dashboardHref="#/dashboard" />}
-            nav={<AppNav onNavigate={(target) => go(target === 'dashboard' ? 'dashboard' : 'org')} />}
+            frame={AppFrame}
+            nav={<AppNav showPersonalData={world.personalData.isOperator} onNavigate={go} />}
             dashboard={renderDashboard}
             extraTabs={extraTabs}
         />
