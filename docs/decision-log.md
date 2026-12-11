@@ -12184,7 +12184,7 @@ ADR-0012's addendum of today records the rule; the choices made on the way:
   gets no value for as it is written (`Hi {who}`, measured with `createTranslator`); each argument formatted as a value
   the framework passes can be (a number as `number`, `plural` or `selectordinal`, an instant as `date` or `time`, any
   value as `select`, and anything but an instant as a plain `{name}`); no dot inside a key, which next-intl never finds;
-  and no value that is not a message (`{}`, a number), which it cannot render. An override may drop the framework's
+  and no value that is not a message (a number, or `{}` in a message's place), which it cannot render. An override may drop the framework's
   arguments and tags. Rejected: requiring the framework's whole signature, which would forbid an override from leaving
   out a value the framework's wording shows.
 - **The neutral subtitle is "Sign in to continue."** ("Inicia sesión para continuar."). The showcase keeps the old
