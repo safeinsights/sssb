@@ -13,6 +13,9 @@ Add `'web_push'` to the registry:
 export const NOTIFICATION_CHANNELS = ['in_app', 'email', 'sms', 'web_push'] as const
 ```
 
+An app that declares the channels it delivers on (the notifications seam's `notificationChannels`, which the generated
+app does) lists `'web_push'` there too: the fan-out sends on no channel outside that list.
+
 Nothing downstream in `packages/kit/src/core/notifications.ts` needs touching: `resolveEnabledChannels`
 and `isChannelEnabled` iterate this array generically, so the opt-out resolver and the profile prefs grid both
 pick up the new channel automatically. `notificationCopy` does need a case added if the copy differs per

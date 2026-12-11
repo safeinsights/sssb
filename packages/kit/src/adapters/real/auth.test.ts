@@ -39,6 +39,13 @@ const h = vi.hoisted(() => ({
     orgIds: {} as Record<string, string>,
     listedOrgIds: [] as string[],
     deletedOrgIds: new Set<string>(),
+    // Team management (safeinsights/sssb#123): each write Clerk was asked for, the invitation Clerk serves by id, and the
+    // calls Clerk answers 404 for.
+    teamCalls: [] as { name: string; args: unknown }[],
+    /** The user filters an org's membership list was read with. */
+    memberListFilters: [] as unknown[],
+    invitation: null as unknown,
+    notFoundCalls: new Set<string>(),
 }))
 
 /**
@@ -92,12 +99,36 @@ vi.mock('@clerk/nextjs/server', () => {
                     },
                     getOrganizationMembershipList: async (params: {
                         organizationId?: string
+                        userId?: string[]
                         limit?: number
                         offset?: number
                     }) => {
+                        h.memberListFilters.push(params.userId)
                         if (params.organizationId && h.deletedOrgIds.has(params.organizationId))
                             throw { clerkError: true, status: 404 }
                         return paged(h.orgMembers, params)
+                    },
+                    updateOrganizationMembershipMetadata: async (args: Record<string, unknown>) => {
+                        h.teamCalls.push({ name: 'updateOrganizationMembershipMetadata', args })
+                        return { ...member(7, 'x'), publicMetadata: (args['publicMetadata'] as object) ?? {} }
+                    },
+                    deleteOrganizationMembership: async (args: Record<string, unknown>) => {
+                        h.teamCalls.push({ name: 'deleteOrganizationMembership', args })
+                        if (h.notFoundCalls.has('deleteOrganizationMembership')) throw { clerkError: true, status: 404 }
+                        return {}
+                    },
+                    getOrganizationInvitation: async (args: Record<string, unknown>) => {
+                        h.teamCalls.push({ name: 'getOrganizationInvitation', args })
+                        if (h.notFoundCalls.has('getOrganizationInvitation')) throw { clerkError: true, status: 404 }
+                        return h.invitation
+                    },
+                    revokeOrganizationInvitation: async (args: Record<string, unknown>) => {
+                        h.teamCalls.push({ name: 'revokeOrganizationInvitation', args })
+                        return {}
+                    },
+                    updateOrganization: async (id: string, args: Record<string, unknown>) => {
+                        h.teamCalls.push({ name: 'updateOrganization', args: [id, args] })
+                        return {}
                     },
                     getOrganizationInvitationList: async (params: {
                         organizationId?: string
@@ -175,6 +206,10 @@ beforeEach(() => {
     h.orgIds = {}
     h.listedOrgIds = []
     h.deletedOrgIds = new Set()
+    h.teamCalls = []
+    h.memberListFilters = []
+    h.invitation = null
+    h.notFoundCalls = new Set()
     render.scope = null
     // What the adapter requires before it reads a session under next dev, and in any process without a secret key
     // (./clerk-keyless.ts).
@@ -634,4 +669,183 @@ describe('the Clerk adapter, reading the person once per server render', () => {
             expect(await realAuth.listMembers('depot')).toHaveLength(1)
         },
     )
+})
+
+describe('team management (safeinsights/sssb#123)', () => {
+    const names = () => h.teamCalls.map((c) => c.name)
+    const change = { orgSlug: 'depot', userId: 'user_1', role: 'staff' as const, actorUserId: 'user_9' }
+    const removal = { orgSlug: 'depot', userId: 'user_1', actorUserId: 'user_9' }
+    const invitation = (over: Record<string, unknown> = {}) => ({
+        id: 'orginv_5',
+        organizationId: 'org_depot',
+        status: 'pending',
+        emailAddress: 'pending@example.test',
+        publicMetadata: { role: 'guest' },
+        ...over,
+    })
+
+    describe('updateMemberRole', () => {
+        it("writes the role into the member's metadata when the filtered list holds their row", async () => {
+            h.orgMembers = [member(1, 'member')]
+            const { realAuth } = await import('./auth')
+            const result = await realAuth.updateMemberRole(change)
+            expect(h.teamCalls).toEqual([
+                {
+                    name: 'updateOrganizationMembershipMetadata',
+                    args: { organizationId: 'org_depot', userId: 'user_1', publicMetadata: { role: 'staff' } },
+                },
+            ])
+            expect(result).toMatchObject({ role: 'staff', status: 'active' })
+            // Asked of Clerk filtered to the member, as `getMember` asks: never a whole team's list read for one write.
+            expect(h.memberListFilters).toEqual([['user_1']])
+        })
+
+        it.each([
+            ['an empty list', []],
+            ["only another user's row", [member(2, 'admin')]],
+        ])('is null, and writes nothing, for %s', async (_label, rows) => {
+            h.orgMembers = rows
+            const { realAuth } = await import('./auth')
+            expect(await realAuth.updateMemberRole(change)).toBeNull()
+            expect(names()).toEqual([])
+        })
+
+        it.each([
+            ['self', { ...change, actorUserId: 'user_1' }],
+            ['the role none', { ...change, role: 'none' as const }],
+        ])('refuses %s before any Clerk call', async (_label, bad) => {
+            const { realAuth } = await import('./auth')
+            const { ForbiddenError } = await import('../../ports/errors')
+            h.orgMembers = [member(1, 'member')]
+            const before = [h.orgLookups, h.clientCalls]
+            await expect(realAuth.updateMemberRole(bad)).rejects.toBeInstanceOf(ForbiddenError)
+            expect([h.orgLookups, h.clientCalls]).toEqual(before)
+            expect(names()).toEqual([])
+        })
+
+        it('is null for a team Clerk does not have', async () => {
+            h.missingOrgs.add('vanished-a')
+            h.orgMembers = [member(1, 'member')]
+            const { realAuth } = await import('./auth')
+            expect(await realAuth.updateMemberRole({ ...change, orgSlug: 'vanished-a' })).toBeNull()
+            expect(names()).toEqual([])
+        })
+    })
+
+    describe('removeMember', () => {
+        it('deletes the membership once a matching row is found', async () => {
+            h.orgMembers = [member(1, 'member')]
+            const { realAuth } = await import('./auth')
+            expect(await realAuth.removeMember(removal)).toBe(true)
+            expect(h.teamCalls).toEqual([
+                { name: 'deleteOrganizationMembership', args: { organizationId: 'org_depot', userId: 'user_1' } },
+            ])
+        })
+
+        it.each([
+            ['an empty list', []],
+            ["only another user's row", [member(2, 'admin')]],
+        ])('is false, and deletes nothing, for %s', async (_label, rows) => {
+            h.orgMembers = rows
+            const { realAuth } = await import('./auth')
+            expect(await realAuth.removeMember(removal)).toBe(false)
+            expect(names()).toEqual([])
+        })
+
+        it('is false when Clerk answers the delete with a 404', async () => {
+            h.orgMembers = [member(1, 'member')]
+            h.notFoundCalls.add('deleteOrganizationMembership')
+            const { realAuth } = await import('./auth')
+            expect(await realAuth.removeMember(removal)).toBe(false)
+            expect(names()).toEqual(['deleteOrganizationMembership'])
+        })
+
+        it('refuses self before any Clerk call', async () => {
+            const { realAuth } = await import('./auth')
+            const { ForbiddenError } = await import('../../ports/errors')
+            const lookups = h.orgLookups
+            await expect(realAuth.removeMember({ ...removal, actorUserId: 'user_1' })).rejects.toBeInstanceOf(
+                ForbiddenError,
+            )
+            expect(names()).toEqual([])
+            expect(h.orgLookups).toBe(lookups)
+        })
+
+        it('is false for a team Clerk does not have', async () => {
+            h.missingOrgs.add('vanished-b')
+            h.orgMembers = [member(1, 'member')]
+            const { realAuth } = await import('./auth')
+            expect(await realAuth.removeMember({ ...removal, orgSlug: 'vanished-b' })).toBe(false)
+            expect(names()).toEqual([])
+        })
+    })
+
+    describe('revokeInvite', () => {
+        const revocation = { orgSlug: 'depot', inviteId: 'orginv_5' }
+
+        it('revokes a pending invitation of the org and returns it as it was listed', async () => {
+            h.invitation = invitation()
+            const { realAuth } = await import('./auth')
+            expect(await realAuth.revokeInvite(revocation)).toEqual({
+                id: 'orginv_5',
+                name: null,
+                email: 'pending@example.test',
+                role: 'guest',
+                status: 'invited',
+            })
+            expect(h.teamCalls).toEqual([
+                {
+                    name: 'getOrganizationInvitation',
+                    args: { organizationId: 'org_depot', invitationId: 'orginv_5' },
+                },
+                {
+                    name: 'revokeOrganizationInvitation',
+                    args: { organizationId: 'org_depot', invitationId: 'orginv_5' },
+                },
+            ])
+        })
+
+        it.each([
+            ["another org's invitation", { organizationId: 'org_annex' }],
+            ['an accepted invitation', { status: 'accepted' }],
+            ['a revoked invitation', { status: 'revoked' }],
+        ])('is null, and revokes nothing, for %s', async (_label, over) => {
+            h.invitation = invitation(over)
+            const { realAuth } = await import('./auth')
+            expect(await realAuth.revokeInvite(revocation)).toBeNull()
+            expect(names()).toEqual(['getOrganizationInvitation'])
+        })
+
+        it('is null when Clerk answers the read with a 404', async () => {
+            h.notFoundCalls.add('getOrganizationInvitation')
+            const { realAuth } = await import('./auth')
+            expect(await realAuth.revokeInvite(revocation)).toBeNull()
+            expect(names()).toEqual(['getOrganizationInvitation'])
+        })
+
+        it('is null for a team Clerk does not have', async () => {
+            h.missingOrgs.add('vanished-c')
+            h.invitation = invitation()
+            const { realAuth } = await import('./auth')
+            expect(await realAuth.revokeInvite({ ...revocation, orgSlug: 'vanished-c' })).toBeNull()
+            expect(names()).toEqual([])
+        })
+    })
+
+    describe('updateOrgName', () => {
+        it('renames the org at Clerk by its id', async () => {
+            const { realAuth } = await import('./auth')
+            await realAuth.updateOrgName('depot', 'Depot Renamed')
+            expect(h.teamCalls).toEqual([
+                { name: 'updateOrganization', args: ['org_depot', { name: 'Depot Renamed' }] },
+            ])
+        })
+
+        it('does nothing for a team Clerk does not have', async () => {
+            h.missingOrgs.add('vanished-d')
+            const { realAuth } = await import('./auth')
+            await expect(realAuth.updateOrgName('vanished-d', 'Nope')).resolves.toBeUndefined()
+            expect(names()).toEqual([])
+        })
+    })
 })

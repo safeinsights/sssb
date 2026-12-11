@@ -42,6 +42,13 @@ const INBOUND_BODY =
  *  the correct outcome — the narration says NW-1042 out loud. */
 const NEW_TICKET_REF = 'NW-1042'
 
+/**
+ * An option of the combobox that is OPEN. Mantine keeps every closed dropdown mounted, hidden with `display: none`, so a
+ * bare `[data-combobox-option][value=…]` can land on another row's closed picker (every ticket's assignee picker
+ * offers the same people), where the click assigns nothing the tour is about.
+ */
+const openOption = (value: string) => `[data-combobox-option][value="${value}"]:not([style*="display: none"] *)`
+
 /** The teammate the `mid-demo` preset invites (src/app-config/presets/mid-demo.ts). Simulated data, like the
  *  ticket subjects above: the tour types their name and then looks for it. */
 const INVITEE_NAME = 'Jordan Ellis'
@@ -53,14 +60,25 @@ export const tours: TourDefinition[] = [
         summaryKey: 'tours.ticketSummary',
         // Restore the seeded desk first, so the story always starts from the same shift.
         snapshot: 'reset',
+        // Who the story is about: the cast switcher's tiles, and the only rows the People tab keeps while it runs.
+        cast: [
+            { person: 'person-admin', roleKey: 'tours.ticketCastAdmin' },
+            { person: 'person-staff', roleKey: 'tours.ticketCastStaff' },
+        ],
+        // The Simulator tabs the story visits (Tours always stays); the rest wait until it ends. The assignment email and
+        // the analyzer at work show as cards over the app instead (`showEmail`, `showActor`), so Actors is not one.
+        tabs: ['people', 'mail', 'jobs', 'hooks', 'snapshots'],
+        // The background work it is about: the bundle analysis the partner service runs.
+        focus: { jobs: ['analyze-bundle'] },
         steps: [
             {
                 textKey: 'tours.ticketStep1',
                 script: [['panel', 'people']],
                 // Becoming someone is a world change, so it waits for Next like every other one — and
                 // on the server host it is also a reload (the viewpoint POST redirects), which is the
-                // other reason it cannot sit in an entry script: the resume would click it again.
-                advance: [['click', '[data-testid="people-person-admin"]']],
+                // other reason it cannot sit in an entry script: the resume would switch again. The
+                // cast switcher makes it a beat the viewer watches, through the People tab's own switch.
+                advance: [['switchTo', 'person-admin']],
             },
             {
                 textKey: 'tours.ticketStep2',
@@ -95,16 +113,14 @@ export const tours: TourDefinition[] = [
                 advance: [
                     ['click', `[data-testid="ticket-assignee-${NEW_TICKET_REF}"]`],
                     ['pause', 400],
-                    ['click', '[data-combobox-option][value="person-staff"]'],
+                    ['click', openOption('person-staff')],
                 ],
             },
             {
+                // The email the assignment sent Sam, over the app: only one sent since step 5's Next counts, so a seeded
+                // email never stands in for it. Its subject names the ticket in every locale (`subjectTicketAssigned`).
                 textKey: 'tours.ticketStep6',
-                script: [
-                    ['panel', 'mail'],
-                    ['click', '[data-testid="mail-scope-all"]'],
-                    ['expectText', '[data-testid="mail-list"]', 'sam.rivera@example.test'],
-                ],
+                script: [['showEmail', { to: 'person-staff', subject: NEW_TICKET_REF }]],
             },
             {
                 textKey: 'tours.ticketStep7',
@@ -123,12 +139,13 @@ export const tours: TourDefinition[] = [
             {
                 textKey: 'tours.ticketStep9',
                 script: [
-                    ['panel', 'actors'],
-                    ['expect', '[data-testid="actor-card-bundle-analyzer"]'],
-                    // The analyzer's own log, then the job it finished on the desk's side. Both are
-                    // waits, not clicks: this step is watching an autonomous process do its work.
-                    ['expect', '[data-testid="actor-log-entry"]'],
-                    ['expect', '[data-testid="job-timeline-entry-completed"]'],
+                    // The analyzer's own log as it writes it, and the job step 8's Next started, followed live. A
+                    // wait, not a click: this step is watching an autonomous process do its work.
+                    [
+                        'showActor',
+                        { actor: 'bundle-analyzer', titleKey: 'actors.analyzerTitle', job: 'analyze-bundle' },
+                    ],
+                    ['expect', '[data-testid="tour-stage-job"][data-status="completed"]'],
                 ],
             },
             {
@@ -156,7 +173,7 @@ export const tours: TourDefinition[] = [
                     // list floating over the Create button the next press has to reach.
                     ['click', '[data-testid="webhook-event-kinds"]'],
                     ['pause', 400],
-                    ['click', '[data-combobox-option][value="escalation.decided"]'],
+                    ['click', openOption('escalation.decided')],
                     ['type', '[data-testid="webhook-url"]', 'https://partner.example.test/hooks/desk'],
                 ],
                 advance: [['click', '[data-testid="webhook-create"]']],

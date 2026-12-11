@@ -20,17 +20,6 @@ export default {
                     names: { findTenant: '@app/seed', listAllPeople: '@sssb/kit/adapters/fake/auth' },
                 },
             },
-            '[locale]/accept-invite/page.tsx': {
-                reason:
-                    'Accepting an invite is authorized by possession of its token, before any membership exists (as the ' +
-                    "framework's auth/accept-invite/route.ts exemption says). In simulated mode the page resolves the " +
-                    "invite the link names (findInvite) and the inviting org's display name (findOrg, the seed), to show " +
-                    "what is being accepted; in real mode the provider's ticket form renders instead.",
-                mustMatch: {
-                    kind: 'reads-only',
-                    names: { findInvite: '@sssb/kit/adapters/fake/auth', findOrg: '@app/seed' },
-                },
-            },
             '[locale]/simulator/actors/[actor]/page.tsx': {
                 reason:
                     "The Simulator's actor frame, simulated mode only (its first line is notFound() in real mode). " +

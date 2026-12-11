@@ -1,0 +1,513 @@
+'use client'
+
+import { Avatar, Box, Button, FocusTrap, Group, SimpleGrid, Stack, Text } from '@mantine/core'
+import { useLocale, useTranslations } from 'next-intl'
+import { type KeyboardEvent, type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState } from 'react'
+import { JobTimeline } from '../../components/job-timeline'
+import type { ActorLogEntry } from '../../components/simulator/actor-runtime'
+import { formatWhen } from '../../components/simulator/format-when'
+import type { WorldJobLike } from '../../components/simulator/jobs-app'
+import type { MailItem } from '../../components/simulator/mail-app'
+import { useDisplayTimeZone } from '../../components/time-zone'
+import { cancellable, driverSpeed } from './driver'
+
+/**
+ * The TOUR STAGE: the one layer a running tour puts between the viewer and the app (safeinsights/sssb#520, #522).
+ *
+ * - The **shield** (`TourShield`) is a transparent fixed layer over the whole page, the Simulator panel included, just
+ *   under the tour bar. It is the click guard: a viewer's click lands on it, never on the app, so it cannot change the
+ *   world under the story. The driver's clicks pass untouched, because `HTMLElement.click()` dispatches straight to
+ *   its element with no hit-testing; the shield only ever sees a real pointer.
+ * - The **dialog** (`TourDialog`) is the card the tour shows over it: the guard's "you're in a guided tour" prompt, and
+ *   the stage's cards (safeinsights/sssb#522; the cast switcher, `TourCastStage`), so every card has the same
+ *   semantics: a labelled `role="dialog"`, focus held inside it, and Esc as the caller says.
+ *
+ * Nothing here renders outside a tour: the Simulator's own feedback stays inside its panel, as it always has.
+ *
+ * Z-INDEX BUDGET (extends ./tour-overlay.tsx's): spotlight 1100, spotlit target 1150, shield and stage 1190, bar 1200,
+ * guard prompt 1250, cursor 1300. The bar sits above the shield, so Next always works; the cursor travels over a card.
+ */
+
+const SHIELD_Z = 1190
+/** A stage card sits on the shield's layer, after it in the page, so above it. */
+const STAGE_Z = SHIELD_Z
+export const PROMPT_Z = 1250
+
+/** Marks the tour's own controls (the bar, the report, a dialog): the keyboard guard leaves keys aimed at them alone. */
+export const TOUR_CONTROL_ATTR = 'data-tour-control'
+
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
+
+function readReducedMotion(): boolean {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia(REDUCED_MOTION).matches
+        : false
+}
+
+/**
+ * Whether the viewer asked for less motion. Read when the component first renders (a dialog only ever mounts on the
+ * client, so its first frame already knows), and followed when it changes.
+ */
+function usePrefersReducedMotion(): boolean {
+    const [reduced, setReduced] = useState(readReducedMotion)
+    useEffect(() => {
+        if (typeof window.matchMedia !== 'function') return
+        const query = window.matchMedia(REDUCED_MOTION)
+        const onChange = (event: MediaQueryListEvent) => setReduced(event.matches)
+        query.addEventListener('change', onChange)
+        return () => query.removeEventListener('change', onChange)
+    }, [])
+    return reduced
+}
+
+/**
+ * Stops a pointer event here: nothing under the shield sees it, and no document listener added after React's own (a
+ * menu's click-outside) does. Immediate, because React may listen on the document itself (Next hydrates `document`),
+ * where a plain `stopPropagation` would still let the document's later listeners run.
+ */
+function swallow(event: SyntheticEvent) {
+    event.preventDefault()
+    event.stopPropagation()
+    event.nativeEvent.stopImmediatePropagation()
+}
+
+/**
+ * Stops a press (and a touch, which React listens to passively, so it cannot be cancelled) from reaching the document,
+ * WITHOUT cancelling it: for the tour's own controls, whose buttons still need their focus and their click. A menu the
+ * ghost opened closes on a press its click-outside hears; a press on the bar or a dialog must not close it.
+ */
+export function stopPress(event: SyntheticEvent) {
+    event.stopPropagation()
+    event.nativeEvent.stopImmediatePropagation()
+}
+
+/** Whether a box scrolls along one axis, the way the wheel turned (`delta`'s sign). */
+function canScroll(node: Element, axis: 'x' | 'y', delta: number): boolean {
+    const style = getComputedStyle(node)
+    const overflow = axis === 'y' ? style.overflowY : style.overflowX
+    if (overflow !== 'auto' && overflow !== 'scroll') return false
+    const [position, size, extent] =
+        axis === 'y'
+            ? [node.scrollTop, node.clientHeight, node.scrollHeight]
+            : [node.scrollLeft, node.clientWidth, node.scrollWidth]
+    if (extent <= size) return false
+    return delta > 0 ? position + size < extent : position > 0
+}
+
+/**
+ * The scroll box under a point, below the shield: the nearest ancestor of what is there that can scroll the way the
+ * wheel turned. Null when there is none, and the page itself scrolls, as it would without the shield.
+ */
+function scrollerAt(x: number, y: number, axis: 'x' | 'y', delta: number, shield: Element): Element | null {
+    if (typeof document.elementsFromPoint !== 'function') return null
+    const below = document.elementsFromPoint(x, y).find((element) => element !== shield)
+    for (let node = below ?? null; node && node !== document.body && node !== document.documentElement;) {
+        if (canScroll(node, axis, delta)) return node
+        node = node.parentElement
+    }
+    return null
+}
+
+/**
+ * The shield. `onPoint` hears where a viewer clicked, in viewport coordinates, so the engine can tell a click on the
+ * step's own advance target (it counts as Next) from a stray one (it opens the prompt).
+ */
+export function TourShield({ onPoint }: { onPoint: (x: number, y: number) => void }) {
+    const ref = useRef<HTMLDivElement | null>(null)
+    useEffect(() => {
+        // The wheel still reads: a scroll box under the shield (the Simulator panel's list, an app's own) scrolls as
+        // it would, and the page scrolls when there is none. Non-passive, so a scroll the shield hands on is not
+        // also the page's.
+        const shield = ref.current
+        if (!shield) return
+        const onWheel = (event: WheelEvent) => {
+            // Ctrl+wheel (and a trackpad pinch) is the browser's zoom, never a scroll.
+            if (event.ctrlKey) return
+            const axis = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? 'x' : 'y'
+            const delta = axis === 'x' ? event.deltaX : event.deltaY
+            const scroller = scrollerAt(event.clientX, event.clientY, axis, delta, shield)
+            if (!scroller) return
+            event.preventDefault()
+            scroller.scrollBy(axis === 'x' ? { left: delta } : { top: delta })
+        }
+        shield.addEventListener('wheel', onWheel, { passive: false })
+        return () => shield.removeEventListener('wheel', onWheel)
+    }, [])
+    return (
+        <Box
+            ref={ref}
+            aria-hidden
+            data-testid="tour-shield"
+            onPointerDown={swallow}
+            onMouseDown={swallow}
+            onTouchStart={stopPress}
+            onClick={(event) => {
+                swallow(event)
+                onPoint(event.clientX, event.clientY)
+            }}
+            onDoubleClick={swallow}
+            onContextMenu={swallow}
+            style={{ position: 'fixed', inset: 0, zIndex: SHIELD_Z, background: 'transparent' }}
+        />
+    )
+}
+
+export interface TourDialogProps {
+    /** The card's heading; it also names the dialog. */
+    heading: ReactNode
+    children?: ReactNode
+    /** The card's buttons, rendered right-aligned under the content. A card the tour drives may have none. */
+    actions?: ReactNode
+    /** What Esc does inside the card. */
+    onEscape: () => void
+    zIndex: number
+    testId: string
+}
+
+/** The base duration of the card's entrance, scaled by the driver's speed (Fast is fast here too). */
+const ENTER_MS = 220
+
+/**
+ * A card over a dimmed, blurred page. Reduced motion keeps the dim and drops the blur and the entrance. Focus moves
+ * into the card when it opens and goes back where it was when it closes.
+ */
+export function TourDialog({ heading, children, actions, onEscape, zIndex, testId }: TourDialogProps) {
+    const headingId = useId()
+    const reduced = usePrefersReducedMotion()
+    const cardRef = useRef<HTMLDivElement | null>(null)
+
+    useEffect(() => {
+        // Hand focus back to whatever held it once the card closes: the viewer's place, not the top of the page.
+        const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        return () => previous?.focus({ preventScroll: true })
+    }, [])
+
+    useEffect(() => {
+        if (reduced) return
+        cancellable(
+            cardRef.current?.animate?.(
+                [
+                    { opacity: 0, transform: 'translateY(8px) scale(0.98)' },
+                    { opacity: 1, transform: 'none' },
+                ],
+                { duration: Math.max(1, ENTER_MS * Math.min(1, driverSpeed())), easing: 'cubic-bezier(.2,.7,.3,1)' },
+            ),
+        )
+    }, [reduced])
+
+    function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+        if (event.key !== 'Escape') return
+        event.preventDefault()
+        event.stopPropagation()
+        onEscape()
+    }
+
+    return (
+        <Box
+            data-testid={`${testId}-backdrop`}
+            data-reduced-motion={reduced ? 'true' : undefined}
+            {...{ [TOUR_CONTROL_ATTR]: '' }}
+            onPointerDown={swallow}
+            onMouseDown={swallow}
+            onTouchStart={stopPress}
+            onClick={swallow}
+            style={{
+                position: 'fixed',
+                inset: 0,
+                zIndex,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 16,
+                background: 'rgba(16,30,42,0.45)',
+                backdropFilter: reduced ? undefined : 'blur(6px)',
+                WebkitBackdropFilter: reduced ? undefined : 'blur(6px)',
+            }}
+        >
+            <FocusTrap active>
+                <Box
+                    ref={cardRef}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby={headingId}
+                    data-testid={testId}
+                    // Focusable itself, so a card with nothing to press (the cast switcher) still takes the focus the
+                    // trap holds: it then rests on the dialog, which its heading names.
+                    tabIndex={-1}
+                    data-autofocus={actions ? undefined : true}
+                    onKeyDown={onKeyDown}
+                    // The backdrop swallows clicks; the card's own buttons must still get theirs, and no press reaches
+                    // the document.
+                    onClick={(event) => event.stopPropagation()}
+                    onPointerDown={stopPress}
+                    onMouseDown={stopPress}
+                    onTouchStart={stopPress}
+                    style={{
+                        width: 'min(560px, 100%)',
+                        maxHeight: 'calc(100vh - 32px)',
+                        overflowY: 'auto',
+                        background: '#1a1b1e',
+                        color: '#f8f9fa',
+                        border: '1px solid #373a40',
+                        borderRadius: 12,
+                        boxShadow: '0 18px 60px rgba(0,0,0,0.45)',
+                        padding: 20,
+                    }}
+                >
+                    <Stack gap="md">
+                        <Text id={headingId} fw={700} size="lg" c="gray.0">
+                            {heading}
+                        </Text>
+                        {children}
+                        {actions ? (
+                            <Group justify="flex-end" gap="xs">
+                                {actions}
+                            </Group>
+                        ) : null}
+                    </Stack>
+                </Box>
+            </FocusTrap>
+        </Box>
+    )
+}
+
+/** One cast member's tile: who they are in the world, and their part in this tour. */
+export interface CastTile {
+    person: string
+    name: string
+    email: string
+    role: ReactNode
+    /** The person whose world the app shows now (the Simulator's viewpoint). */
+    current: boolean
+}
+
+/**
+ * The cast switcher (`switchTo`): one big tile per cast member over the blurred app. The cursor picks the tile, and
+ * the engine then makes the host's own switch, so the app's state matches what the viewer watched. The tiles are
+ * presentational, never focusable or clickable: the tour drives them, and the guard's prompt is the viewer's way out
+ * (Esc).
+ */
+export function TourCastStage({
+    tiles,
+    target,
+    onEscape,
+}: {
+    tiles: CastTile[]
+    target: string
+    onEscape: () => void
+}) {
+    const t = useTranslations('simulator')
+    const next = tiles.find((tile) => tile.person === target)
+    return (
+        <TourDialog testId="tour-stage-cast" heading={t('tourCastTitle')} zIndex={STAGE_Z} onEscape={onEscape}>
+            {next ? (
+                <Text size="sm" c="gray.4" aria-live="polite" data-testid="tour-cast-switching">
+                    {t('tourCastSwitching', { name: next.name })}
+                </Text>
+            ) : null}
+            <SimpleGrid cols={Math.min(Math.max(tiles.length, 1), 3)} spacing="sm">
+                {tiles.map((tile) => (
+                    <Stack
+                        key={tile.person}
+                        align="center"
+                        gap={6}
+                        data-testid={`tour-cast-${tile.person}`}
+                        data-current={tile.current ? 'true' : undefined}
+                        style={{
+                            border: `1px solid ${tile.current ? '#4dabf7' : '#373a40'}`,
+                            borderRadius: 12,
+                            padding: '18px 12px',
+                            background: 'rgba(255,255,255,0.04)',
+                            textAlign: 'center',
+                            cursor: 'default',
+                        }}
+                    >
+                        {/* Initials and a colour from the name, drawn here: no image, no network. */}
+                        <Avatar name={tile.name} color="initials" size={64} radius="xl" />
+                        <Text fw={700} c="gray.0">
+                            {tile.name}
+                        </Text>
+                        <Text size="xs" c="gray.5" style={{ wordBreak: 'break-all' }}>
+                            {tile.email}
+                        </Text>
+                        <Text size="sm" c="gray.3">
+                            {tile.role}
+                        </Text>
+                        {tile.current ? (
+                            <Text size="xs" fw={700} c="blue.3">
+                                {t('tourCastCurrent')}
+                            </Text>
+                        ) : null}
+                    </Stack>
+                ))}
+            </SimpleGrid>
+        </TourDialog>
+    )
+}
+
+/** A card a show action put on stage (`showEmail`, `showJob`, `showActor`): what the world did, as the world has it. */
+export type StageCardView =
+    | { variant: 'email'; email: MailItem }
+    | { variant: 'job'; job: WorldJobLike }
+    | { variant: 'actor'; title: ReactNode; entries: ActorLogEntry[]; job: WorldJobLike | null }
+
+/** One labelled line of a card: a field's name, and its value. */
+function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
+    return (
+        <Group gap={8} wrap="nowrap" align="baseline">
+            <Text size="xs" fw={700} c="gray.5" tt="uppercase" style={{ flexShrink: 0, width: 72, letterSpacing: 0.4 }}>
+                {label}
+            </Text>
+            <Text size="sm" c="gray.1" style={{ minWidth: 0, wordBreak: 'break-word' }}>
+                {children}
+            </Text>
+        </Group>
+    )
+}
+
+/** A job as the job card shows it, and the actor card under its log: its kind, team, status and timeline. */
+function StageJob({ job }: { job: WorldJobLike }) {
+    const t = useTranslations('simulator')
+    return (
+        <Stack gap={6} data-testid="tour-stage-job" data-status={job.status}>
+            <Field label={t('tourJobKind')}>{job.kind}</Field>
+            <Field label={t('tourJobTeam')}>{job.orgSlug ?? job.tenantSlug}</Field>
+            <Field label={t('tourJobStatus')}>{job.status}</Field>
+            <Box c="gray.2" style={{ borderTop: '1px solid #373a40', paddingTop: 8 }}>
+                <JobTimeline timeline={job.timeline} />
+            </Box>
+        </Stack>
+    )
+}
+
+/**
+ * A show action's card, on the shield's layer like the cast switcher. Continue is the bar's Next; Esc is the guard's
+ * prompt. Everything on it is the world's own data: the email's body is the caught email itself, in a frame that runs
+ * no script and takes no pointer or focus, so the card can be read and never used.
+ */
+export function TourStageCard({
+    card,
+    onContinue,
+    continueDisabled,
+    onEscape,
+}: {
+    card: StageCardView
+    onContinue: () => void
+    continueDisabled: boolean
+    onEscape: () => void
+}) {
+    const t = useTranslations('simulator')
+    const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
+    const actions = (
+        <Button
+            size="xs"
+            data-testid="tour-stage-continue"
+            data-autofocus
+            disabled={continueDisabled}
+            onClick={onContinue}
+        >
+            {t('tourStageContinue')}
+        </Button>
+    )
+    if (card.variant === 'email') {
+        const { email } = card
+        return (
+            <TourDialog
+                testId="tour-stage-email"
+                heading={t('tourEmailTitle')}
+                zIndex={STAGE_Z}
+                onEscape={onEscape}
+                actions={actions}
+            >
+                <Text
+                    size="xs"
+                    fw={700}
+                    c="yellow.3"
+                    style={{ background: 'rgba(252,196,25,0.12)', borderRadius: 6, padding: '4px 8px' }}
+                >
+                    {t('tourEmailBanner')}
+                </Text>
+                <Stack gap={4}>
+                    <Field label={t('tourEmailTo')}>{email.to}</Field>
+                    <Field label={t('tourEmailSubject')}>{email.subject}</Field>
+                    <Field label={t('tourEmailSent')}>{formatWhen(email.at, locale, timeZone)}</Field>
+                </Stack>
+                <iframe
+                    srcDoc={email.html}
+                    sandbox=""
+                    tabIndex={-1}
+                    // Out of reach entirely, as every other frame is while a tour runs: no focus, no pointer, no keys.
+                    inert
+                    title={t('tourEmailFrameTitle')}
+                    data-testid="tour-stage-email-body"
+                    style={{
+                        pointerEvents: 'none',
+                        width: '100%',
+                        height: 280,
+                        border: 0,
+                        borderRadius: 8,
+                        background: '#fff',
+                    }}
+                />
+            </TourDialog>
+        )
+    }
+    if (card.variant === 'job') {
+        return (
+            <TourDialog
+                testId="tour-stage-job-card"
+                heading={t('tourJobTitle')}
+                zIndex={STAGE_Z}
+                onEscape={onEscape}
+                actions={actions}
+            >
+                <StageJob job={card.job} />
+            </TourDialog>
+        )
+    }
+    return (
+        <TourDialog
+            testId="tour-stage-actor"
+            heading={card.title}
+            zIndex={STAGE_Z}
+            onEscape={onEscape}
+            actions={actions}
+        >
+            <Text size="xs" fw={700} c="gray.4" tt="uppercase" style={{ letterSpacing: 0.4 }}>
+                {t('tourActorLog')}
+            </Text>
+            {/* One live region from the start, so the first entry is announced as it arrives. */}
+            <Box aria-live="polite">
+                {card.entries.length === 0 ? (
+                    <Text size="sm" c="gray.5" data-testid="tour-stage-actor-waiting">
+                        {t('tourActorWaiting')}
+                    </Text>
+                ) : (
+                    <Stack gap={2} style={{ maxHeight: 200, overflowY: 'auto' }}>
+                        {card.entries.map((entry, index) => (
+                            <Text
+                                // Entries only ever append, so the index is a stable key.
+                                key={`${entry.at}-${index}`}
+                                size="xs"
+                                c="gray.2"
+                                data-testid="tour-stage-actor-entry"
+                                style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', padding: '4px 0' }}
+                            >
+                                {entry.note ?? entry.line}
+                            </Text>
+                        ))}
+                    </Stack>
+                )}
+            </Box>
+            {card.job ? (
+                <Stack gap={6}>
+                    <Text size="xs" fw={700} c="gray.4" tt="uppercase" style={{ letterSpacing: 0.4 }}>
+                        {t('tourActorJob')}
+                    </Text>
+                    <StageJob job={card.job} />
+                </Stack>
+            ) : null}
+        </TourDialog>
+    )
+}

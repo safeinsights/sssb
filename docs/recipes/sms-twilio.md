@@ -24,6 +24,10 @@ replacing that real-mode branch — either inline or by dispatching to a small a
 `dispatchWebhook` uses for `fakeDispatchWebhook`. `packages/kit/src/server-lib/notify.ts` (the fan-out)
 depends only on the `SmsChannel` type, so it needs no change at all.
 
+List `'sms'` in your app's `notificationChannels` (`apps/<app>/src/app-config/notifications.ts`), if it declares one, as the
+generated app does (`['in_app', 'email']`). The fan-out sends on no channel outside that list, so an app that wires
+Twilio and leaves the declaration as it was sends no text message at all.
+
 ## 2. Where the vendor SDK goes
 
 A new `packages/kit/src/adapters/real/sms.ts` is the only file allowed to `import 'twilio'` —
