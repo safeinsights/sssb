@@ -5,7 +5,16 @@ import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ToursAppProps } from '../../components/simulator/tours-app'
 import type { TourMiss } from './contracts'
-import { cancelScript, hideCursor, isDriving, requestFastForward, runScript, setDriverSpeed } from './driver'
+import {
+    cancelScript,
+    claimDriver,
+    hideCursor,
+    isDriving,
+    releaseDriver,
+    requestFastForward,
+    runScript,
+    setDriverSpeed,
+} from './driver'
 import { TourOverlay } from './tour-overlay'
 
 /**
@@ -21,6 +30,12 @@ import { TourOverlay } from './tour-overlay'
  * person and flipping a feature flag all reload the page, and a walkthrough that died on its own second
  * step would be useless there. The current tour + step is written to sessionStorage on every step and
  * resumed on mount; ending the tour clears it.
+ *
+ * ONE ENGINE PER PAGE (safeinsights/sssb#516). The driver and its cursor are the page's, one of each, so only one
+ * mounted engine may drive them: the latest to mount. A host remounted mid-tour (a provider keyed by person above
+ * `DemoShell`) unmounts the old engine, which then drives nothing more, and mounts a new one, which resumes the step
+ * from the resume marker as after a reload. A second engine mounted beside a live one takes the page over and stops
+ * the first. Every continuation of an engine's scripts checks that it is still the one driving.
  */
 
 /** How long the spotlight effect waits for its target before calling it a miss. */
@@ -171,6 +186,7 @@ export function useTours(
     async function start(tourId: string) {
         const target = appTours.find((candidate) => candidate.id === tourId)
         if (!target) return
+        const token = runTokenRef.current
         missesRef.current = []
         setMisses([])
         setReport(null)
@@ -185,6 +201,8 @@ export function useTours(
                 .then(() => onSnapshot(target.snapshot!))
                 .catch(() => false as const)
             if (produced === false) addMiss({ action: 'snapshot', target: target.snapshot })
+            // Unmounted (or taken over) while the host produced the world: the engine now driving resumes the tour.
+            if (runTokenRef.current !== token) return
         }
         goto(tourId, 0)
     }
@@ -232,6 +250,16 @@ export function useTours(
     }
 
     useEffect(() => {
+        // One engine per page: this mount takes the driver over, and an engine still mounted is idled, so its
+        // pending scripts and continuations (each checks the run token) drive nothing more.
+        const engine = claimDriver(() => {
+            runTokenRef.current += 1
+            setActiveId(null)
+            setIdx(-1)
+            setAdvancing(false)
+            setSpotlight(null)
+            setDerailed(false)
+        })
         // Mount-only external-system reads: the persisted Fast preference, and a tour interrupted by a
         // reload (a snapshot restore, a person switch, a flag flip — all of which reload a server host).
         const storedFast = readStoredFast()
@@ -241,6 +269,12 @@ export function useTours(
         const marker = readResumeMarker()
         const resumable = marker && appTours.some((candidate) => candidate.id === marker.tourId)
         if (marker && resumable) goto(marker.tourId, marker.idx)
+        return () => {
+            // Unmounted: nothing this engine started may drive again. The resume marker stays, so the engine that
+            // mounts next (a remounted host) resumes the step.
+            runTokenRef.current += 1
+            releaseDriver(engine)
+        }
         // Intentionally mount-only.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])

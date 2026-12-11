@@ -50,6 +50,28 @@ export function setDriverSpeed(scale: number) {
     speedScale = scale
 }
 
+/**
+ * The engine that drives the page's cursor: one per page (safeinsights/sssb#516). The latest `useTours` mount claims
+ * it, and `stop` idles the engine that held it before, without touching the resume marker.
+ */
+let engine: { stop: () => void } | null = null
+
+/** Claim the driver for a mounting engine; the engine that held it is stopped. Returns the claim, for `releaseDriver`. */
+export function claimDriver(stop: () => void): object {
+    engine?.stop()
+    const claim = { stop }
+    engine = claim
+    return claim
+}
+
+/** An engine unmounts: if it still holds the driver, its script is cancelled and the cursor hidden. */
+export function releaseDriver(claim: object) {
+    if (engine !== claim) return
+    engine = null
+    cancelScript()
+    hideCursor()
+}
+
 export function cancelScript() {
     token += 1
 }
