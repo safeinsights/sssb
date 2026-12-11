@@ -185,6 +185,42 @@ describe('migrateToLatest refuses an app_user that is not ordinary', () => {
         await schema.destroy()
     })
 
+    test(
+        'an app_user that owns a function or a type, or is a member of the role migrating',
+        { timeout: 60_000 },
+        async () => {
+            const owns = await migratedThen(async (db) => {
+                await migrateToLatest(db)
+                await sql`CREATE ROLE probe_function_owner NOLOGIN`.execute(db)
+                await sql`CREATE FUNCTION probe_fn() RETURNS int LANGUAGE sql AS 'SELECT 1'`.execute(db)
+                await sql`ALTER FUNCTION probe_fn() OWNER TO probe_function_owner`.execute(db)
+                await sql`GRANT probe_function_owner TO app_user`.execute(db)
+            })
+            await expect(migrateToLatest(owns)).rejects.toThrow(
+                /"app_user" member of "probe_function_owner", which owns function probe_fn\(\)/,
+            )
+            await owns.destroy()
+
+            const type = await migratedThen(async (db) => {
+                await migrateToLatest(db)
+                await sql`CREATE TYPE probe_mood AS ENUM ('calm')`.execute(db)
+                await sql`ALTER TYPE probe_mood OWNER TO app_user`.execute(db)
+            })
+            await expect(migrateToLatest(type)).rejects.toThrow(/"app_user" owner of type probe_mood/)
+            await type.destroy()
+
+            // A member of the role migrating. pglite migrates as a superuser that owns every table, so the owner scan (and
+            // refusedOf, for a superuser) refuse this too: the migrating-role arm is not pinned on its own here. It is for a
+            // database where that role owns nothing yet.
+            const migrator = await migratedThen(async (db) => {
+                await migrateToLatest(db)
+                await sql`GRANT postgres TO app_user`.execute(db)
+            })
+            await expect(migrateToLatest(migrator)).rejects.toThrow(/"app_user" member of "postgres"/)
+            await migrator.destroy()
+        },
+    )
+
     test('a role the app names that is not ordinary, which app_user may SET ROLE to', { timeout: 30_000 }, async () => {
         const named = (await appRoles())[0]
         expect(named).toBeDefined()

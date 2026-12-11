@@ -56,8 +56,8 @@ the interesting reports are about that shape being wrong:
     `app_user`, the role every `withTenant` transaction runs as, is checked for you: migration 0001
     adopts an `app_user` that already exists on the server, so every migrate refuses one that is
     not ordinary (`SUPERUSER`, `BYPASSRLS` or another attribute, a member of a predefined or
-    attributed role, the owner of anything outside the system schemas, or a member of a role that
-    owns something or migrates; `packages/kit/src/db/app-roles.ts`), and an app's named role that
+    attributed role, the owner of a relation, schema, function or type outside the system schemas, or a
+    member of a role that owns one or migrates; `packages/kit/src/db/app-roles.ts`), and an app's named role that
     is not, before the migrations and after them. It is a check at each migrate: a role altered
     between deploys is refused at the next one.
 

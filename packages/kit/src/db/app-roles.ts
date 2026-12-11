@@ -188,11 +188,12 @@ export async function refusedOf(db: Kysely<DB>, named: readonly string[]): Promi
  * transaction runs as that role: one that bypasses row-level security (SUPERUSER, BYPASSRLS), or holds the tables'
  * owner's privileges, turns tenant isolation off with every test green, since the tests' servers never see it.
  *
- * It holds `app_user` to `refusedOf`'s rule (named roles: the app's `appRoles`), and refuses besides its membership, at
- * any depth, of any role that owns a relation outside the system schemas, or of the role migrating: a member of the
- * owner is not held by a policy that is enabled and not forced, and may `SET ROLE` to the owner. A role it is a member of
- * but cannot reach that way still counts, as `refusedOf`'s walk does. Nothing is checked before 0001 has created the
- * role. `migrateRegistryToLatest` calls it before the migrations, so an adopted role is refused before anything is
+ * It holds `app_user`, and each of the app's named roles (`appRoles`), to `refusedOf`'s rule, and refuses besides an
+ * `app_user` that owns a relation, schema, function or type outside `information_schema` and the `pg_` schemas, or is a
+ * member, at any depth, of a role that owns one, or of the role migrating: a member of the owner is not held by a policy
+ * that is enabled and not forced, may `SET ROLE` to the owner, and may drop and replace what it owns. A membership whose
+ * options do not let it reach the owner still counts, as `refusedOf`'s walk does. Operators, collations, text search
+ * objects and other kinds are not scanned. Nothing is checked before 0001 has created the role. `migrateRegistryToLatest` calls it before the migrations, so an adopted role is refused before anything is
  * built on it, and after them, so a migration that makes it more than ordinary fails the migrate.
  */
 export async function refuseUnordinaryAppUser(db: Kysely<DB>): Promise<void> {
@@ -247,7 +248,8 @@ export async function refuseUnordinaryAppUser(db: Kysely<DB>): Promise<void> {
             `would not keep tenants apart. ${FRAMEWORK_ROLE} must be ${ORDINARY_APP_USER}, own nothing, and be a member ` +
             `of no role that owns anything outside the system schemas; a named role must be ${ORDINARY_NAMED}. Correct ` +
             `it (ALTER ROLE ... NOSUPERUSER NOBYPASSRLS ...; REVOKE <role> FROM ${FRAMEWORK_ROLE} GRANTED BY <the ` +
-            `grantor pg_auth_members names>, since a membership is revoked only by its grantor; ALTER ... OWNER TO the ` +
+            `grantor pg_auth_members names> for the direct membership that leads to it, since a membership is revoked ` +
+            `only by its grantor; ALTER ... OWNER TO the ` +
             `migrating role), or migrate on a server where no other product already uses a role of that name; then ` +
             `migrate again.`,
     )
