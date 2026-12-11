@@ -724,8 +724,11 @@ export function useTours(
         if (!step?.advance) {
             writeResumeMarker(idx + 1 < tour.steps.length ? markerFor(tour.id, idx + 1) : null)
         }
-        // The next step's baseline: what the lists hold before this advance changes the world.
-        if (keepsBaseline(tour)) {
+        // The next step's baseline: what the lists hold before this advance changes the world. A Next pressed again on a
+        // step (after Back) keeps the one its first Next recorded: the advance already changed the world once, and doing
+        // it again may change nothing (re-assigning a ticket to the same person sends no second email), so a fresh
+        // baseline would hide the row this step really made.
+        if (keepsBaseline(tour) && !(String(idx + 1) in baselinesRef.current)) {
             const baseline = await readStageBaseline()
             if (runTokenRef.current !== token) return
             keepBaseline(idx + 1, baseline)

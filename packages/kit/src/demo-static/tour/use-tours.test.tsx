@@ -1272,6 +1272,30 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         expect(JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!)).toMatchObject({ idx: 1 })
     })
 
+    it("shows a step's card again after Back and Next, when the repeated advance sends nothing new", async () => {
+        // The world sends the email once: pressing the first step's Next again (after Back) changes nothing.
+        const mail: MailItem[] = []
+        let sent = false
+        await mountCards('card-email', {
+            mail,
+            onSend: () => {
+                if (sent) return
+                sent = true
+                mail.unshift(email('m-1', 'ada@example.test', 'REF-7 assigned to you'))
+            },
+        })
+        await next()
+        await until(() => byTestId('tour-stage-email') !== null)
+        await act(async () => {
+            byTestId('tour-back')!.click()
+        })
+        await until(() => step() === '1')
+        await next()
+        await until(() => byTestId('tour-stage-email') !== null)
+        expect(byTestId('tour-stage-email')!.textContent).toContain('REF-7')
+        expect(missTargets()).toEqual([])
+    })
+
     it("reads the first step's baseline from the world the start built, not the one before it", async () => {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
         window.localStorage.setItem('app-simulator-tour-fast', 'true')
