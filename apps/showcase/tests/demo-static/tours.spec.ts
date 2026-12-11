@@ -62,7 +62,11 @@ for (const tour of tours.slice(0, 1)) {
         await page.getByTestId('tour-next').click()
         await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2')
 
-        // The Team link would navigate; under the shield it must not.
+        // The Team link would navigate; under the shield it must not. Step 2's spotlight scrolls its card to the middle
+        // of the screen, so wait for it to light, then scroll back up to the header (the wheel and scrolling still work).
+        await expect(page.getByTestId('tour-spotlight')).toBeVisible()
+        await page.evaluate(() => window.scrollTo(0, 0))
+        await expect(page.getByTestId('nav-org')).toBeInViewport()
         const before = page.url()
         const teamLink = await page.getByTestId('nav-org').boundingBox()
         expect(teamLink).not.toBeNull()
