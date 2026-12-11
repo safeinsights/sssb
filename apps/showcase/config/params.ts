@@ -75,6 +75,12 @@ export const params = {
         // 'off', or 'all' (every signed-in session), or `{ some: { orgs?, roles?, people? } }`: a person is covered in
         // every team of theirs once any scope matches any of their teams (`people: true` asks the app's own rule).
         secondFactor: 'off' as const,
+        // What fills the people directory, which names people on audit rows; SssbApp sets AUTH_PEOPLE_DIRECTORY from
+        // it. cutover: auth-tenancy
+        // 'sign-in': each person is recorded from their own session as they use the app, their name and verified
+        // address per team (under a fixed org source, only those your abilities seam's `peopleDirectoryRecords`
+        // admits); 'off': nobody is, for an app that names people from a table of its own.
+        peopleDirectory: 'sign-in' as const,
     },
     ui: {
         // The deployment's display time zone, an IANA name such as 'America/Chicago'; SssbApp sets DISPLAY_TIME_ZONE

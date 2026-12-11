@@ -57,6 +57,7 @@ const MIGRATIONS = [
     '0025_erasure_account_outcome',
     '0026_org_provider_binding',
     '0027_org_time_zone',
+    '0028_people_directory',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */
@@ -72,6 +73,7 @@ const POSTGRES_FAMILY: Readonly<Record<string, string>> = {
     ),
     'db/rls-proofs.ts': "the framework's half of the family's isolation proofs",
     'db/personal-data-proofs.ts': "the framework's half of the family's isolation proofs: its personal-data section",
+    'db/people-directory-proofs.ts': "the framework's half of the family's isolation proofs: the people directory's",
     'db/person-eraser.ts':
         "a migration helper: writes an app table's person eraser, a Postgres SECURITY DEFINER function",
     'db/person-eraser-proofs.ts': "the family's eraser proofs: reads pg_proc and calls the eraser as app_user",

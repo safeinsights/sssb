@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { expect } from 'vitest'
+import { auditSeam } from './audit-seam'
 import { realAuthProvider } from './auth-provider'
 import { secondFactorPage } from './second-factor-page'
 import { authzMutations } from './authz'
@@ -47,6 +48,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, CheckImpl>> = {
     'seam-map': seamMap,
     'llm-stream-failure': llmStreamFailure,
     'personal-data': personalDataCheck,
+    'audit-seam': auditSeam,
 }
 
 export interface ConformanceOptions {
