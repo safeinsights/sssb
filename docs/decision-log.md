@@ -12757,6 +12757,7 @@ dependency code (`@changesets/*`, `@manypkg/*`, Prettier) running there. That te
   exactly as written.
 - **The comparison is byte for byte** (the staged blob against the expected text's UTF-8), and `git`'s output buffer
   is 256 MiB, since a changelog grows with every release.
+
 ## The authorization scan knows the kit by its file (2026-12-11, `fix/authz-scan-resolved-file`)
 
 safeinsights/sssb#478; ADR-0012's addendum of the same date. Decisions made here:
