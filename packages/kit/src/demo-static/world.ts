@@ -1578,33 +1578,38 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         go('dashboard')
     }
 
-    function completeSignIn(picked: SeedPerson) {
+    function completeSignIn(picked: SeedPerson, returnTo: string | undefined) {
         setPerson(picked)
         setInvitedViewpoint(null)
         setActiveOrgSlug(firstMembership(picked).orgSlug)
-        go('dashboard')
+        go(returnTo ?? 'dashboard')
     }
 
     /** The sign-in's first step: a person with an authenticator app is not signed in but asked for a code, and one without is signed in. */
-    function signIn(personId: string): void | PickerChallenge {
+    function signIn(personId: string, returnTo?: string): void | PickerChallenge {
         const picked = allPeople.find((p) => p.id === personId)
         if (!picked) return
         // A new sign-in is a new session: it has passed no second factor until this one's code is taken.
         secondFactors.endSession(personId)
         const challenge = secondFactors.signInChallenge(personId)
         if (challenge) return { secondFactor: challenge.factors.map((kind) => ({ kind })) }
-        completeSignIn(picked)
+        completeSignIn(picked, returnTo)
     }
 
     /** The second step: signs the person in only for a person who was asked for one, and only when the code is taken. */
-    async function verifySignIn(personId: string, kind: SecondFactorKind, code: string): Promise<PickerVerifyResult> {
+    async function verifySignIn(
+        personId: string,
+        kind: SecondFactorKind,
+        code: string,
+        returnTo?: string,
+    ): Promise<PickerVerifyResult> {
         const picked = allPeople.find((p) => p.id === personId)
         if (!picked || !secondFactors.signInChallenge(personId)) return false
         if (kind !== 'authenticator' && kind !== 'backup') return false
         const result = secondFactors.verifySignIn(personId, kind, code)
         if (result === 'too-many-attempts') return 'too-many-attempts'
         if (result !== 'ok') return false
-        completeSignIn(picked)
+        completeSignIn(picked, returnTo)
         return true
     }
 
