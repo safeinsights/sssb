@@ -12755,6 +12755,7 @@ building the shell's half:
   as a page at sign-in (round 1 of the review).
 - **The frame is given no route.** A frame that marks the active page reads it from its nav, which each host wires; a
   route in `AppFrameProps` would be a hash in one host and a path in the other. The recipe says so.
+
 ## The release commit's checks run before the tag is cut (2026-12-11, `ci/release-unit-at-bumped-version`)
 
 safeinsights/sssb#253: v0.9.0's release commit failed `sssb / lint-typecheck-unit` after its tag was pushed, so it
@@ -13537,6 +13538,7 @@ the Simulator panel. Decisions:
   is the address.
 - **The demo's size budget stays** at what main set: the frame without `AppShell` costs about 9 KB, not the 31 KB
   `AppShell` did.
+
 ## The int-hardening release review's fixes (2026-12-11, `fix/hardening-release-review`)
 
 The whole-branch review of `int-hardening` before its release found no blocker and no security hole. Its fixes were
