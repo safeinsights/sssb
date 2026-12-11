@@ -12734,18 +12734,29 @@ safeinsights/sssb#379 left two questions open, and its comments added two cases.
   app would have to set (the policy has no defaults).
 - **"Five attempts" counts the attempts the request holds, not only failures.** A precheck's "not yet" and an erase
   hook's `pending` keep their attempt, as a failure does, so a request blocked four times that then fails tells the
-  operators. Only a run that ends in a failure (or a release straight after a release at the tick's deadline with nothing
-  done, which keeps its attempt) tells them: a blocked or pending run alone never does. Rejected: a new column counting
-  failures in a row, which needs a migration for a count the attempts already approximate.
+  operators. Only a request whose last run failed (a step's code, or `erase.deadline` from a release straight after a
+  release with nothing done, which keeps its attempt) is reported: a blocked or pending one never is. Rejected: a new
+  column counting failures in a row, for a count the attempts already approximate.
+- **The report is made at the start of the run after, while the tick has time, never past the run's erase deadline.**
+  A failing run is often late in its window, a release at the deadline is past it by definition, and listing the
+  operators is a call to the identity provider, which may be what is failing. At the start of a run the tick's erase
+  window has room, and a report that fails is tried by the next run, one backoff later (six hours by the fifth), so a
+  provider outage costs one call per stuck request per backoff. With the backoff, the operators hear about eight and a
+  half hours after the first failure. Rejected: reporting in the failing run (round 1 of the review: past the deadline,
+  and a provider call per failure while the provider is down); and collecting stuck requests for one report per tenant
+  after the tick's personal-data work, which would run after the exports' window, where the server's limit is closest.
 - **Once per request, marked by an audit event.** Notices first, then `personal-data.erasure-stuck`, the mark, as the
   hold's notices and `-held` are; a failure to tell is logged and the next failing run tries again. The notice names
   the request id and the step's code (with its own copy for `subject`, the address the provider could not place, and for
   `erase.replay`), never an address, so it needs no erasure of its own. Rejected: a notice on every Nth failure, which
   floods the operators' inboxes for a fault they already know of.
-- **Waiting for the replay is measured on `next_run_at`.** That wait spends no attempt, so the attempts cannot say it.
-  The first run that leaves a request to the replay sets `next_run_at` to its own time, as before, and every later such
-  run keeps it, so the row says since when it has waited; a day after, the operators are told. The request is still due
-  on every tick. Rejected: a new column, and measuring from the hold's end, which a restore from long ago would put past
-  the day at once.
+- **Waiting for the replay is measured on a column of its own, `replay_waiting_since` (migration 0030).** That wait
+  spends no attempt and leaves the request due at once, so neither the attempts nor `next_run_at` can say how long it
+  has lasted. The first run that leaves a request to the replay sets it, every later such run keeps it, and a day after,
+  the operators are told. Rejected: keeping the first run's time in `next_run_at` (round 1 of the review: the drain lists
+  each tenant's rows oldest `next_run_at` first, up to its bound, so a hundred such rows after a restore would be listed
+  every tick and keep the tenant's other erasures from running); measuring from the hold's end, which a restore from
+  long ago would put past the day at once; and an audit event marking the wait's start, which costs a read of the trail
+  on every tick the request waits.
 - **Operators only.** The members of the tenant's operator org with standing, but the person being erased. Team admins
   are not told: the fault is the deployment's, not the team's.

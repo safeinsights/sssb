@@ -1506,7 +1506,8 @@ describe('an erasure that has started is finished', () => {
                 .where('subject_id', '=', request.id)
                 .execute()
         let when = T0
-        for (let attempt = 1; attempt <= ERASURE_STUCK_ATTEMPTS + 1; attempt++) {
+        // Five runs fail; the sixth tells the operators at its start, and fails too; the seventh tells nobody again.
+        for (let attempt = 1; attempt <= ERASURE_STUCK_ATTEMPTS + 2; attempt++) {
             expect(await runPersonalDataRequest(port, harbor, request.id, deps(inventory), when)).toMatchObject({
                 outcome: 'failed',
                 code: 'step-4.hook',
@@ -1514,7 +1515,7 @@ describe('an erasure that has started is finished', () => {
             const row = await reread(request.id)
             expect(row).toMatchObject({ state: 'running', attempts: attempt })
             const told = await stuckNotices()
-            if (attempt < ERASURE_STUCK_ATTEMPTS) expect(told, `attempt ${attempt}`).toEqual([])
+            if (attempt <= ERASURE_STUCK_ATTEMPTS) expect(told, `attempt ${attempt}`).toEqual([])
             else {
                 // The steward org's active members with standing, once; the payload names the request and the step only.
                 expect(told.map((n) => n.recipient_user_id).sort(), `attempt ${attempt}`).toEqual([

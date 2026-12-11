@@ -1634,8 +1634,9 @@ describe('the replay after a backup restore', () => {
                 state: 'held',
                 attempts: 0,
                 lastError: 'erase.replay',
-                // Due since the first run that left it to the replay: a later one keeps that time (#379).
-                nextRunAt: now.toISOString(),
+                nextRunAt: when.toISOString(),
+                // The wait's start, kept by a later run that leaves it to the replay (#379).
+                replayWaitingSince: now.toISOString(),
                 subjectEmails: ['first@example.test'],
                 accountOutcome: null,
             })

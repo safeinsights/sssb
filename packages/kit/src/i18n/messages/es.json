@@ -480,7 +480,7 @@
         "titlePersonalDataErasureStuck": "Un borrado sigue fallando",
         "bodyPersonalDataErasureStuck": "El borrado {requestId} ha fallado {attempts} veces, la última en el paso {code}. Se sigue reintentando; busca la causa en el registro del servidor.",
         "bodyPersonalDataErasureStuckReplay": "El borrado {requestId} lleva un día esperando a que se reproduzca el registro de borrados tras restaurar una copia de seguridad. Comprueba que el registro se puede leer; se sigue reintentando.",
-        "bodyPersonalDataErasureStuckSubject": "El borrado {requestId} ha fallado {attempts} veces porque una de las direcciones de la persona no se pudo asignar: varias cuentas la tienen, o no se pudo contactar con el proveedor de identidad. Se sigue reintentando.",
+        "bodyPersonalDataErasureStuckSubject": "El borrado {requestId} ha fallado {attempts} veces porque no se pudo determinar quién es la persona: varias cuentas tienen una de sus direcciones, o no se pudo contactar con el proveedor de identidad o con el registro de borrados. Se sigue reintentando.",
         "subjectPersonalDataErasureStuck": "Un borrado sigue fallando",
         "smsPersonalDataErasureStuck": "El borrado {requestId} sigue fallando ({code}).",
         "titlePersonalDataExportReady": "Tu copia de tus datos está lista",

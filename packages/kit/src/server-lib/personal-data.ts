@@ -240,10 +240,11 @@ export const PERSONAL_DATA_SETTLE_MS = 15 * 60_000
 export const PERSONAL_DATA_ANNOUNCE_GRACE_MS = 60_000
 
 /**
- * How many attempts an erasure's run may spend before a failure tells the tenant's operators (safeinsights/sssb#379):
- * at the deliveries' backoff (1 minute, 5, 30, then 2 hours), the fifth failure comes about two and a half hours after
- * the first. A run that ends otherwise gives its attempt back, but a precheck's "not yet" and an erase hook's `pending`
- * keep theirs, so the count is the runs since the request last moved on, not only the failures among them.
+ * How many attempts an erasure's runs may spend without moving it on, the last of them a failure, before the next run
+ * tells the tenant's operators (safeinsights/sssb#379). At the deliveries' backoff (1 minute, 5, 30, 2 hours, then 6),
+ * that run comes about eight and a half hours after the first failure. A run that ends otherwise gives its attempt
+ * back, but a precheck's "not yet" and an erase hook's `pending` keep theirs, so the count is the runs since the request
+ * last moved on, not only the failures among them.
  */
 export const ERASURE_STUCK_ATTEMPTS = 5
 
@@ -512,10 +513,10 @@ async function notifyHold(
  * `-stuck` event, the mark that they went out, so a later failure of the same request tells nobody again. The request
  * keeps being retried: nothing here moves it.
  *
- * Best-effort, and never thrown: it runs after the run's own outcome is written, and a failure here (listing the
- * operators, a notice not delivered, the event) is logged and leaves the event unwritten, so the next failing run
- * tries again. A warning is logged each time it reports, whether or not anyone could be told: under a fixed org source
- * there are no operators, and under `notify: null` nobody is told, but the event is still written.
+ * Best-effort, and never thrown: a failure here (listing the operators, a notice not delivered, the event) is logged
+ * and leaves the event unwritten, so the next run of the request tries again. A warning is logged each time it
+ * reports, whether or not anyone could be told: under a fixed org source there are no operators and under
+ * `notify: null` no notice is sent, and the event is written all the same.
  */
 async function reportStuckErasure(
     db: DbPort,
@@ -1080,19 +1081,22 @@ async function dropExports(
 }
 
 /** A step's error code, recorded in `last_error`: never the error's own message, which may name the person. */
-type StepCode =
-    | 'storage'
-    | 'announce'
-    | 'subject'
-    | 'precheck'
-    | 'step-2.exports'
-    | 'step-3.auth'
-    | 'step-4.inventory'
-    | 'step-4.hook'
-    | 'step-5.framework'
-    | 'step-6.account'
-    | 'log'
-    | 'finish'
+const STEP_CODES = [
+    'storage',
+    'announce',
+    'subject',
+    'precheck',
+    'step-2.exports',
+    'step-3.auth',
+    'step-4.inventory',
+    'step-4.hook',
+    'step-5.framework',
+    'step-6.account',
+    'log',
+    'finish',
+] as const
+type StepCode = (typeof STEP_CODES)[number]
+const STEP_CODE_SET: ReadonlySet<string> = new Set(STEP_CODES)
 
 /**
  * The person's addresses for a run: those the request holds, less any another account now holds (the provider finds a
@@ -1313,6 +1317,8 @@ export async function runPersonalDataRequest(
     const failure = { attempts: claimed.attempts, nextRunAt: backoff(now, claimed.attempts) }
     const spared = { attempts: Math.max(0, claimed.attempts - 1) }
     const deadline = deps.eraseDeadline
+    /** Whether `eraseDeadline` has not passed: for work the run may leave to a later run (the stuck report). */
+    const timeLeft = (): boolean => deadline === undefined || Date.now() < deadline
     /** Throws `EraseDeadlinePassed` once `eraseDeadline` has passed: checked before steps 2 to 6, and within step 3. */
     const beforeDeadline = (): void => {
         if (deadline !== undefined && Date.now() >= deadline) throw new EraseDeadlinePassed()
@@ -1346,6 +1352,20 @@ export async function runPersonalDataRequest(
         if (deps.erasureLog === undefined) {
             throw new Error('SSSB personal data: `erasureLog` is required (null: no log)')
         }
+        // An erasure whose runs have spent `ERASURE_STUCK_ATTEMPTS` attempts without moving it on, the last of them a
+        // failure, is told to the tenant's operators, once, at the start of the run after, while the tick has time for
+        // it (safeinsights/sssb#379): a failing run is often late in its window, past the deadline, or failing for the
+        // identity provider the notice's recipients are listed from. It is still retried.
+        const before = claimed.attempts - 1
+        const lastFailure = claimed.lastError
+        if (
+            lastFailure !== null &&
+            (STEP_CODE_SET.has(lastFailure) || lastFailure === ERASE_DEADLINE) &&
+            before >= ERASURE_STUCK_ATTEMPTS &&
+            timeLeft()
+        ) {
+            await reportStuckErasure(db, deps, tenantId, request, { code: lastFailure, attempts: before })
+        }
         step = 'subject'
         // A replay after a backup restore of an erasure that finished once (./personal-data-replay.ts): the provider was
         // not restored, so its half (step 3, step 6, the present addresses) was done then and is not done again.
@@ -1354,21 +1374,20 @@ export async function runPersonalDataRequest(
             // Restored from before its first pass, its own entry stored: the replay resumes it (the addresses the entry
             // matched, the same-person check, its `-replayed` event), and it runs as the replay's from then on. Until
             // then it waits, untouched, as an export waits for its tenant's log.
-            // Due at once, from the first run that left it to the replay: a later one keeps that time, so `next_run_at`
-            // says how long it has waited, and once that is `ERASURE_STUCK_AFTER_MS` the operators are told
-            // (safeinsights/sssb#379). It spends no attempt, so the attempts cannot say it.
+            // The wait spends no attempt and leaves it due at once, so its start is kept apart (`replay_waiting_since`,
+            // 0030): set by the first run that leaves it to the replay, kept by every later one, and once the wait is
+            // `ERASURE_STUCK_AFTER_MS` long the operators are told, while the tick has time (safeinsights/sssb#379).
             const waitingSince =
-                claimed.lastError === ERASE_REPLAY &&
-                found.nextRunAt !== null &&
-                Date.parse(found.nextRunAt) <= now.getTime()
-                    ? new Date(found.nextRunAt)
+                claimed.lastError === ERASE_REPLAY && claimed.replayWaitingSince !== null
+                    ? new Date(claimed.replayWaitingSince)
                     : now
             const released = await update(request.state, {
                 ...spared,
-                nextRunAt: waitingSince,
+                nextRunAt: now,
                 lastError: ERASE_REPLAY,
+                replayWaitingSince: waitingSince,
             })
-            if (released && now.getTime() - waitingSince.getTime() >= ERASURE_STUCK_AFTER_MS) {
+            if (released && now.getTime() - waitingSince.getTime() >= ERASURE_STUCK_AFTER_MS && timeLeft()) {
                 await reportStuckErasure(db, deps, tenantId, released, {
                     code: ERASE_REPLAY,
                     attempts: released.attempts,
@@ -1583,14 +1602,6 @@ export async function runPersonalDataRequest(
                         ? { ...failure, lastError: ERASE_DEADLINE, ...unsavedStep3() }
                         : { ...spared, nextRunAt: now, lastError: ERASE_DEADLINE, ...unsavedStep3() },
                 )
-                // Released again with nothing done keeps its attempt, as a failure does, and counts toward telling the
-                // operators (safeinsights/sssb#379).
-                if (released && again && claimed.attempts >= ERASURE_STUCK_ATTEMPTS) {
-                    await reportStuckErasure(db, deps, tenantId, released, {
-                        code: ERASE_DEADLINE,
-                        attempts: claimed.attempts,
-                    })
-                }
                 return released
                     ? { outcome: 'skipped', state: request.state, reason: ERASE_DEADLINE }
                     : { outcome: 'skipped', state: request.state }
@@ -1611,11 +1622,6 @@ export async function runPersonalDataRequest(
             })
         } catch {
             // The claim already put the next run at the backoff: the request runs again then.
-        }
-        // The attempts the claim counted, this one's included (safeinsights/sssb#379): at `ERASURE_STUCK_ATTEMPTS`, the
-        // operators are told, once. It is still retried.
-        if (claimed.attempts >= ERASURE_STUCK_ATTEMPTS) {
-            await reportStuckErasure(db, deps, tenantId, request, { code: step, attempts: claimed.attempts })
         }
         return { outcome: 'failed', state: request.state, code: step }
     }
