@@ -12747,3 +12747,10 @@ dependency code (`@changesets/*`, `@manypkg/*`, Prettier) running there. That te
       and still leaves Prettier.
 - **The changelogs already on `main` stay as Changesets wrote them.** A new entry goes above the newest `## x.y`
   heading, so a release's changelog is HEAD's unchanged plus one entry.
+- **A changeset title may not start with a markdown block marker.** The title becomes a list item (`- <title>`), so
+  `### 1. Foo` would be a nested list there. Prettier rewrites that, and the release commit's changelog would then fail
+  `pnpm lint` after its tag exists. The shape lint refuses such a title on the PR that writes it (found in review).
+  Rejected: escaping the marker in the changelog. That would need a rule for every marker that Prettier leaves alone
+  exactly as written.
+- **The comparison is byte for byte** (the staged blob against the expected text's UTF-8), and `git`'s output buffer
+  is 256 MiB, since a changelog grows with every release.

@@ -49,6 +49,11 @@ const KINDS = SECTIONS.map((s) => s.kind)
 const ACTIONS = ['required', 'optional', 'none']
 const BUMPS = ['patch', 'minor']
 const PACKAGE = /^@sssb\/[a-z0-9-]+$/
+/**
+ * What, at the start of a line, opens a markdown block other than a paragraph: a bullet or ordered list item, a block
+ * quote, a heading, a code fence, a thematic break, an HTML block or a table row.
+ */
+const BLOCK_START = /^(?:[-+*>#<|=~]|\d{1,9}[.)](?:\s|$)|`{3}|_{3})/
 
 /** The heading of the standing upgrade section: every release's notes carry it, so `withUpgradeSection` finds it by it. */
 export const UPGRADE_HEADING = 'Upgrading to this release'
@@ -307,6 +312,14 @@ export function lintChangeset(text, { judgePackages = true } = {}) {
     // The title is the body's first line, a fence included: the notes cut the entry from there.
     const first = lines.find((line) => line.trim() !== '')
     if (!first || !/^### \S/.test(first)) problems.push('the body starts with a `### title` line')
+    // The title is also a changelog's list item (`- <title>`, `changelogEntry`), where a leading block marker would make
+    // it a nested list, a quote, a heading, a fence or HTML, which Prettier then rewrites: the release commit's
+    // changelog would fail `pnpm lint` after its tag exists (safeinsights/sssb#337).
+    else if (BLOCK_START.test(first.slice(4))) {
+        problems.push(
+            'the title starts with a markdown block marker (a list bullet or number, a quote, a heading, a fence, a rule, HTML or a table): start it with a word',
+        )
+    }
     if (/^#{1,2} /m.test(body)) {
         problems.push('the body has no `#` or `##` heading outside a code block: the title is `###`')
     }

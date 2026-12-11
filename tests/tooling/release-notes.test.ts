@@ -741,6 +741,37 @@ describe('the changelogs, from the same changesets as the notes', () => {
         )
     })
 
+    it('refuses a title that would open a markdown block as a list item, so no release commit fails `pnpm lint`', () => {
+        // Each is a heading Prettier leaves alone, and a list item it rewrites (`- 1. Foo` is a nested list).
+        for (const title of [
+            '1. Foo',
+            '2) Foo',
+            '- foo',
+            '* foo',
+            '+ foo',
+            '> quoted',
+            '# deeper',
+            '```js',
+            '~~~',
+            '___',
+            '<b>x</b>',
+            '| a | b |',
+        ]) {
+            expect(lintChangeset(changeset({ kind: 'none', action: 'none', title })), title).toContain(
+                'the title starts with a markdown block marker (a list bullet or number, a quote, a heading, a fence, a rule, HTML or a table): start it with a word',
+            )
+        }
+        for (const title of [
+            '`code` first',
+            '_Emphasis_ first',
+            '2026 plans',
+            '1.5 times faster',
+            'A [link](https://example.invalid)',
+        ]) {
+            expect(lintChangeset(changeset({ kind: 'none', action: 'none', title })), title).toEqual([])
+        }
+    })
+
     it("are prettier-clean, the repository's own changelogs and changesets included (`pnpm lint` checks them)", async () => {
         const target = path.join(ROOT, 'packages/kit/CHANGELOG.md')
         const clean = async (markdown: string) =>
@@ -748,6 +779,23 @@ describe('the changelogs, from the same changesets as the notes', () => {
         for (const name of ['@sssb/kit', '@sssb/tools', '@sssb/cdk']) {
             const entry = changelogEntry(asList(files), { name, version: '0.3.0' })
             expect(await clean(withChangelogEntry(null, { name, entry })), name).toBe(true)
+        }
+        // the titles the lint lets through that look most like markup
+        for (const title of [
+            '`code` first',
+            '_Emphasis_ first',
+            '2026 plans',
+            '1.5 times faster',
+            'A [link](https://example.invalid)',
+        ]) {
+            const entry = changelogEntry(
+                asList({ '.changeset/t.md': changeset({ kind: 'none', action: 'none', title }) }),
+                {
+                    name: '@sssb/kit',
+                    version: '0.3.0',
+                },
+            )
+            expect(await clean(withChangelogEntry(null, { name: '@sssb/kit', entry })), title).toBe(true)
         }
         const own = changelogEntry(readChangesets(ROOT), { name: '@sssb/kit', version: '0.99.0' })
         expect(await clean(withChangelogEntry(readFileSync(target, 'utf8'), { name: '@sssb/kit', entry: own }))).toBe(

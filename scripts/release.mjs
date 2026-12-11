@@ -360,7 +360,13 @@ async function npmLatest(name, fetchImpl) {
 }
 
 function git(root, args) {
-    return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 2] })
+    // A changelog is hundreds of KB and grows with every release; the default 1 MiB would fail a release one day.
+    return execFileSync('git', args, {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 2],
+        maxBuffer: 256 * 1024 * 1024,
+    })
 }
 
 /** The newest plain `vX.Y.Z` tag in the repository, or null. */
@@ -1059,7 +1065,15 @@ export function verifyRelease(root, version) {
             problems.push(error instanceof Error ? error.message : String(error))
         }
     }
-    const stagedText = (/** @type {string} */ file) => git(root, ['show', `:${file}`])
+    // Compared as bytes: decoded as UTF-8, an invalid sequence would read as U+FFFD and could equal one in the text.
+    const stagedIs = (/** @type {string} */ file, /** @type {string} */ expected) =>
+        Buffer.from(expected, 'utf8').equals(
+            execFileSync('git', ['show', `:${file}`], {
+                cwd: root,
+                stdio: ['ignore', 'pipe', 2],
+                maxBuffer: 256 * 1024 * 1024,
+            }),
+        )
     const plain = (mode) => mode === '100644'
     const raw = git(root, ['diff', '--cached', '--raw', '--no-renames', '-z', 'HEAD']).split('\0').filter(Boolean)
     for (let i = 0; i < raw.length; i += 2) {
@@ -1091,7 +1105,7 @@ export function verifyRelease(root, version) {
                 } catch (error) {
                     problems.push(error instanceof Error ? error.message : String(error))
                 }
-                if (expected !== null && stagedText(file) !== expected) {
+                if (expected !== null && !stagedIs(file, expected)) {
                     problems.push(`${file} must be exactly the release notes HEAD's changesets give v${version}`)
                 }
             }
@@ -1115,7 +1129,7 @@ export function verifyRelease(root, version) {
                 } catch (error) {
                     problems.push(error instanceof Error ? error.message : String(error))
                 }
-                if (expected !== null && stagedText(file) !== expected) {
+                if (expected !== null && !stagedIs(file, expected)) {
                     problems.push(
                         `${file} must be exactly ${name}'s changelog with the entry HEAD's changesets give v${version}`,
                     )
