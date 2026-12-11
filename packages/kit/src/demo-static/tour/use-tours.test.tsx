@@ -112,6 +112,24 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // An advance shows the email its own click sent, on a step that also lights a spotlight (lifted by Next).
+            id: 'card-advance',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    spotlight: '[data-testid="app-send"]',
+                    advance: [
+                        ['click', '[data-testid="app-send"]'],
+                        ['showEmail', { to: 'person-a' }],
+                        ['pause', 5_000],
+                    ],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
             id: 'card-job',
             titleKey: 'probe.title',
             summaryKey: 'probe.summary',
@@ -1286,5 +1304,19 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
             }
         await until(() => marker().baselines?.['0'] !== undefined)
         expect(marker().baselines?.['0']).toEqual({ mail: 'm-reset', jobs: null })
+    })
+
+    it("shows an advance's own card on a step with a spotlight, and takes it down when the advance ends", async () => {
+        const world = {
+            mail: [] as MailItem[],
+            onSend: () => world.mail.unshift(email('m-sent', 'ada@example.test', 'REF-7 assigned to you')),
+        }
+        await mountCards('card-advance', world)
+        await next()
+        await until(() => byTestId('tour-stage-email') !== null || missTargets().length > 0)
+        expect(missTargets()).toEqual([])
+        expect(byTestId('tour-stage-email')).not.toBeNull()
+        await until(() => step() === '2')
+        expect(byTestId('tour-stage-email')).toBeNull()
     })
 })
