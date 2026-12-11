@@ -12720,3 +12720,32 @@ wording. Decisions made here:
 - **An empty changeset** (`.changeset/pd-tick-release-review.md`): what this PR changes for an adopter (the warning, the
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
+
+## Telling the operators when an erasure keeps failing (2026-12-11, `fix/erasure-stuck-alert`, safeinsights/sssb#379)
+
+safeinsights/sssb#379 left two questions open, and its comments added two cases. Decisions made here:
+
+- **A stuck request keeps retrying; there is no terminal `failed` state.** Keeping it open keeps the guarantee that it
+  finishes once the cause is fixed, and a request half erased (past step 2) cannot be cancelled anyway. Rejected: a
+  `failed` state past a longer threshold, which needs an operator's move to restart and a migration of the state set.
+- **The threshold is a constant, not the app's policy**: `ERASURE_STUCK_ATTEMPTS` (5) and, for a request waiting for
+  the replay, `ERASURE_STUCK_AFTER_MS` (a day), exported from `@sssb/kit/server-lib/personal-data`. The policy says what
+  the app promises people; when its operators hear of a fault is the framework's. Rejected: a policy field, which every
+  app would have to set (the policy has no defaults).
+- **"Five attempts" counts the attempts the request holds, not only failures.** A precheck's "not yet" and an erase
+  hook's `pending` keep their attempt, as a failure does, so a request blocked four times that then fails tells the
+  operators. Only a run that ends in a failure (or a release straight after a release at the tick's deadline with nothing
+  done, which keeps its attempt) tells them: a blocked or pending run alone never does. Rejected: a new column counting
+  failures in a row, which needs a migration for a count the attempts already approximate.
+- **Once per request, marked by an audit event.** Notices first, then `personal-data.erasure-stuck`, the mark, as the
+  hold's notices and `-held` are; a failure to tell is logged and the next failing run tries again. The notice names
+  the request id and the step's code (with its own copy for `subject`, the address the provider could not place, and for
+  `erase.replay`), never an address, so it needs no erasure of its own. Rejected: a notice on every Nth failure, which
+  floods the operators' inboxes for a fault they already know of.
+- **Waiting for the replay is measured on `next_run_at`.** That wait spends no attempt, so the attempts cannot say it.
+  The first run that leaves a request to the replay sets `next_run_at` to its own time, as before, and every later such
+  run keeps it, so the row says since when it has waited; a day after, the operators are told. The request is still due
+  on every tick. Rejected: a new column, and measuring from the hold's end, which a restore from long ago would put past
+  the day at once.
+- **Operators only.** The members of the tenant's operator org with standing, but the person being erased. Team admins
+  are not told: the fault is the deployment's, not the team's.

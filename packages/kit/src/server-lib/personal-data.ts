@@ -210,6 +210,7 @@ const VERB = {
     erased: 'personal-data.erased',
     cancelled: 'personal-data.erasure-cancelled',
     replayed: 'personal-data.erasure-replayed',
+    stuck: 'personal-data.erasure-stuck',
 } as const
 
 /** The audit verbs of an export's life. */
@@ -237,6 +238,21 @@ export const PERSONAL_DATA_SETTLE_MS = 15 * 60_000
  * is the only repairer (`runPersonalDataRequest`); a request function never repairs.
  */
 export const PERSONAL_DATA_ANNOUNCE_GRACE_MS = 60_000
+
+/**
+ * How many attempts an erasure's run may spend before a failure tells the tenant's operators (safeinsights/sssb#379):
+ * at the deliveries' backoff (1 minute, 5, 30, then 2 hours), the fifth failure comes about two and a half hours after
+ * the first. A run that ends otherwise gives its attempt back, but a precheck's "not yet" and an erase hook's `pending`
+ * keep theirs, so the count is the runs since the request last moved on, not only the failures among them.
+ */
+export const ERASURE_STUCK_ATTEMPTS = 5
+
+/**
+ * How long an erasure may wait for the replay after a backup restore (`last_error` `erase.replay`, which spends no
+ * attempt) before its run tells the tenant's operators (safeinsights/sssb#379): a day, counted from the first run that
+ * left it to the replay.
+ */
+export const ERASURE_STUCK_AFTER_MS = 24 * 60 * 60_000
 
 /** Whether `since` (epoch milliseconds) is no more than `PERSONAL_DATA_ANNOUNCE_GRACE_MS` before `now`. */
 const inGrace = (since: number, now: Date): boolean => since >= now.getTime() - PERSONAL_DATA_ANNOUNCE_GRACE_MS
@@ -486,6 +502,63 @@ async function notifyHold(
         if (!reached) throw new Error('SSSB personal data: a notice of the hold could not be sent')
     }
     return recipients.size
+}
+
+/**
+ * Tells the tenant's operators, once, that an erasure keeps failing (safeinsights/sssb#379): a notice to each active
+ * member of the operator org (`staffOrgSlug`) with standing, but the person being erased, naming the request and the
+ * step's code (`code`: the failing step's, `erase.deadline` for a run that never fits in a tick, `erase.replay` for one
+ * the replay after a backup restore has not reached in `ERASURE_STUCK_AFTER_MS`), never the person; THEN the
+ * `-stuck` event, the mark that they went out, so a later failure of the same request tells nobody again. The request
+ * keeps being retried: nothing here moves it.
+ *
+ * Best-effort, and never thrown: it runs after the run's own outcome is written, and a failure here (listing the
+ * operators, a notice not delivered, the event) is logged and leaves the event unwritten, so the next failing run
+ * tries again. A warning is logged each time it reports, whether or not anyone could be told: under a fixed org source
+ * there are no operators, and under `notify: null` nobody is told, but the event is still written.
+ */
+async function reportStuckErasure(
+    db: DbPort,
+    deps: PersonalDataRunDeps,
+    tenantId: string,
+    request: PersonalDataRequest,
+    stuck: { code: string; attempts: number },
+): Promise<void> {
+    try {
+        if (await recorded(db, tenantId, request.id, VERB.stuck)) return
+        console.warn(
+            `SSSB personal data: erasure ${request.id} keeps failing (${stuck.code}, ${stuck.attempts} attempt(s)); telling the tenant's operators. It is still retried.`,
+        )
+        const operators = (await tenantOrgs(db, tenantId)).find((org) => org.slug === staffOrgSlug)
+        const members = operators && deps.notify ? await deps.auth.listMembers(operators.slug) : ([] as Membership[])
+        const chosen = members.filter(
+            (m) => m.status === 'active' && hasStanding(m.role) && m.id !== request.subjectUserId,
+        )
+        if (operators && deps.notify && chosen.length > 0) {
+            const notifyDeps = typeof deps.notify === 'function' ? await deps.notify() : deps.notify
+            const { notifyMember } = await import('./notify')
+            for (const member of chosen) {
+                const reached = await notifyMember(notifyDeps, {
+                    members: [member],
+                    tenantId,
+                    orgId: operators.id,
+                    recipientUserId: member.id,
+                    kind: 'personal-data.erasure-stuck',
+                    payload: { requestId: request.id, code: stuck.code, attempts: stuck.attempts },
+                })
+                if (!reached) throw new Error('a notice could not be sent')
+            }
+        }
+        await audit(db, tenantId, request, VERB.stuck, null, {
+            detail: { code: stuck.code, attempts: stuck.attempts },
+        })
+    } catch (error) {
+        console.warn(
+            `SSSB personal data: erasure ${request.id} keeps failing, and telling the operators failed (a later failure tries again): ${
+                error instanceof Error ? error.message : String(error)
+            }`,
+        )
+    }
 }
 
 /**
@@ -1281,7 +1354,26 @@ export async function runPersonalDataRequest(
             // Restored from before its first pass, its own entry stored: the replay resumes it (the addresses the entry
             // matched, the same-person check, its `-replayed` event), and it runs as the replay's from then on. Until
             // then it waits, untouched, as an export waits for its tenant's log.
-            const released = await update(request.state, { ...spared, nextRunAt: now, lastError: ERASE_REPLAY })
+            // Due at once, from the first run that left it to the replay: a later one keeps that time, so `next_run_at`
+            // says how long it has waited, and once that is `ERASURE_STUCK_AFTER_MS` the operators are told
+            // (safeinsights/sssb#379). It spends no attempt, so the attempts cannot say it.
+            const waitingSince =
+                claimed.lastError === ERASE_REPLAY &&
+                found.nextRunAt !== null &&
+                Date.parse(found.nextRunAt) <= now.getTime()
+                    ? new Date(found.nextRunAt)
+                    : now
+            const released = await update(request.state, {
+                ...spared,
+                nextRunAt: waitingSince,
+                lastError: ERASE_REPLAY,
+            })
+            if (released && now.getTime() - waitingSince.getTime() >= ERASURE_STUCK_AFTER_MS) {
+                await reportStuckErasure(db, deps, tenantId, released, {
+                    code: ERASE_REPLAY,
+                    attempts: released.attempts,
+                })
+            }
             return released
                 ? { outcome: 'skipped', state: request.state, reason: ERASE_REPLAY }
                 : { outcome: 'skipped', state: request.state }
@@ -1491,6 +1583,14 @@ export async function runPersonalDataRequest(
                         ? { ...failure, lastError: ERASE_DEADLINE, ...unsavedStep3() }
                         : { ...spared, nextRunAt: now, lastError: ERASE_DEADLINE, ...unsavedStep3() },
                 )
+                // Released again with nothing done keeps its attempt, as a failure does, and counts toward telling the
+                // operators (safeinsights/sssb#379).
+                if (released && again && claimed.attempts >= ERASURE_STUCK_ATTEMPTS) {
+                    await reportStuckErasure(db, deps, tenantId, released, {
+                        code: ERASE_DEADLINE,
+                        attempts: claimed.attempts,
+                    })
+                }
                 return released
                     ? { outcome: 'skipped', state: request.state, reason: ERASE_DEADLINE }
                     : { outcome: 'skipped', state: request.state }
@@ -1511,6 +1611,11 @@ export async function runPersonalDataRequest(
             })
         } catch {
             // The claim already put the next run at the backoff: the request runs again then.
+        }
+        // The attempts the claim counted, this one's included (safeinsights/sssb#379): at `ERASURE_STUCK_ATTEMPTS`, the
+        // operators are told, once. It is still retried.
+        if (claimed.attempts >= ERASURE_STUCK_ATTEMPTS) {
+            await reportStuckErasure(db, deps, tenantId, request, { code: step, attempts: claimed.attempts })
         }
         return { outcome: 'failed', state: request.state, code: step }
     }

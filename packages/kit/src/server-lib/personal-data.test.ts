@@ -20,6 +20,7 @@ import type { StoragePort } from '../ports/storage'
 import {
     approveRequest,
     cancelRequest,
+    ERASURE_STUCK_ATTEMPTS,
     PERSONAL_DATA_ANNOUNCE_GRACE_MS,
     PERSONAL_DATA_SETTLE_MS,
     type PersonalDataActor,
@@ -1477,6 +1478,65 @@ describe('an erasure that has started is finished', () => {
     const zero = withPolicy({ holdDays: 0 })
     const dockets = (userId: string) =>
         db.selectFrom('dockets').select('created_by_user_id').where('created_by_user_id', '=', userId).execute()
+
+    it('tells the operators once when an erasure keeps failing, never naming the person, and keeps retrying it (#379)', async () => {
+        const inventory = withPolicy(
+            { holdDays: 0 },
+            {
+                erase: async () => {
+                    throw new Error('outside tool down')
+                },
+            },
+        )
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const { request } = await operatorRequest(person, inventory)
+        const stuckNotices = async () =>
+            (
+                await db
+                    .selectFrom('notifications')
+                    .select(['recipient_user_id', 'org_id', 'payload'])
+                    .where('kind', '=', 'personal-data.erasure-stuck')
+                    .execute()
+            ).filter((row) => (row.payload as { requestId?: string }).requestId === request.id)
+        const stuckEvents = () =>
+            db
+                .selectFrom('audit_events')
+                .select(['detail', 'org_id'])
+                .where('action', '=', 'personal-data.erasure-stuck')
+                .where('subject_id', '=', request.id)
+                .execute()
+        let when = T0
+        for (let attempt = 1; attempt <= ERASURE_STUCK_ATTEMPTS + 1; attempt++) {
+            expect(await runPersonalDataRequest(port, harbor, request.id, deps(inventory), when)).toMatchObject({
+                outcome: 'failed',
+                code: 'step-4.hook',
+            })
+            const row = await reread(request.id)
+            expect(row).toMatchObject({ state: 'running', attempts: attempt })
+            const told = await stuckNotices()
+            if (attempt < ERASURE_STUCK_ATTEMPTS) expect(told, `attempt ${attempt}`).toEqual([])
+            else {
+                // The steward org's active members with standing, once; the payload names the request and the step only.
+                expect(told.map((n) => n.recipient_user_id).sort(), `attempt ${attempt}`).toEqual([
+                    'fixture-desk',
+                    'fixture-steward',
+                ])
+                for (const notice of told) {
+                    expect(notice.org_id).toBe(orgs['steward'])
+                    expect(notice.payload).toEqual({
+                        requestId: request.id,
+                        code: 'step-4.hook',
+                        attempts: ERASURE_STUCK_ATTEMPTS,
+                    })
+                }
+                expect(await stuckEvents()).toEqual([
+                    { detail: { code: 'step-4.hook', attempts: ERASURE_STUCK_ATTEMPTS }, org_id: orgs['steward'] },
+                ])
+            }
+            when = new Date(row.nextRunAt!)
+        }
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('keeps failing'))
+    })
 
     it('a run that failed after erasing goes on without the precheck: it never blocks, and cannot be cancelled', async () => {
         let precheckOk = true
