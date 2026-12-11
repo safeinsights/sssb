@@ -63,7 +63,8 @@ export const FAILED_KEY_MS = 5 * 60 * 1_000
 /**
  * After a write the database could not take (no answer in time, a connection or resource error), how long nothing is
  * tried in this process at all: a database that is down or resuming is not asked on every request. A write the
- * database refused for its data holds off that person alone.
+ * database refused for its data holds off that person alone, and so does the app's rule throwing, unless its error's
+ * code says the database could not answer.
  */
 export const FAILED_PROCESS_MS = 30 * 1_000
 /** How many sightings, and failures, a process remembers; the oldest is forgotten first. */
@@ -192,15 +193,21 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
 
     /**
      * Whether the rules admit the person, and where to record them, or null. A rule that throws records nobody, and is
-     * not taken for a "no": the throw goes to the caller, which holds the person off a while and asks again.
+     * not taken for a "no": the throw goes to the caller as a {@link RuleThrew}, which holds that person off a while
+     * and asks again, and holds off the process only when the rule's own error says the database could not answer.
      */
     const admitted = async ({ user, org }: SeenSession): Promise<SeenSession['org']> => {
         if (!fixed) return org !== null && hasStanding(user.role) ? org : null
         if (!options.rule) return null
-        const answer: unknown = await options.rule(
-            { userId: user.id, tenantSlug: user.tenantSlug, orgSlug: user.orgSlug, role: user.role },
-            { db },
-        )
+        let answer: unknown
+        try {
+            answer = await options.rule(
+                { userId: user.id, tenantSlug: user.tenantSlug, orgSlug: user.orgSlug, role: user.role },
+                { db },
+            )
+        } catch (error) {
+            throw new RuleThrew(error)
+        }
         return answer === true ? homeOrg(user) : null
     }
 
@@ -253,6 +260,12 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
         // A write that ran over and then failed is one failure: reported once.
         const reported = (failedUntil.get(key) ?? 0) > at
         bounded(failedUntil, key, at + FAILED_KEY_MS)
+        if (error instanceof RuleThrew) {
+            // The app's code, not the write: one person's broken rule never stops everyone else's sightings.
+            if (codedUnavailable(error.thrown)) pausedUntil = at + FAILED_PROCESS_MS
+            if (!reported) log(`[people-directory] peopleDirectoryRecords threw: ${describeFailure(error.thrown)}`)
+            return
+        }
         if (unavailable(error)) pausedUntil = at + FAILED_PROCESS_MS
         if (!reported) log(`[people-directory] a sighting was not recorded: ${describeFailure(error)}`)
     }
@@ -339,11 +352,34 @@ function sightingHash(key: Buffer, session: SeenSession): string {
         .digest('base64url')
 }
 
+/**
+ * The app's `peopleDirectoryRecords` threw: its error, wrapped so that the failure is told from the write's. Never
+ * logged whole (the message is the app's, and may name the person).
+ */
+class RuleThrew extends Error {
+    constructor(readonly thrown: unknown) {
+        super('peopleDirectoryRecords threw')
+        this.name = 'RuleThrew'
+    }
+}
+
 /** Whether the database could not take the write at all (no answer in time, a connection or resource error). */
 function unavailable(error: unknown): boolean {
     if (typeof error !== 'object' || error === null) return true
     const code = (error as { code?: unknown }).code
     return typeof code !== 'string' || !SQLSTATE.test(code) || UNAVAILABLE.test(code)
+}
+
+/**
+ * Whether an error from the app's rule says, by its code, that the database could not answer: a SQLSTATE of a
+ * connection, resource or operator class, or a socket's errno. An error with no code (a `TypeError`, a plain `Error`)
+ * is the rule's own and says nothing of the database. ({@link unavailable} reads a write's error with no code the
+ * other way: only the driver and the deadline throw there.)
+ */
+function codedUnavailable(error: unknown): boolean {
+    if (typeof error !== 'object' || error === null) return false
+    const code = (error as { code?: unknown }).code
+    return typeof code === 'string' && code !== '' && (!SQLSTATE.test(code) || UNAVAILABLE.test(code))
 }
 
 /**

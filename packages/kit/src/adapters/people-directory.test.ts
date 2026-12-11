@@ -366,6 +366,41 @@ describe('how it fails', () => {
         }
     })
 
+    it('holds off only the person whose rule threw, unless the rule’s error says the database could not answer', async () => {
+        let at = 12_000_000
+        const logged: string[] = []
+        const rule: PeopleDirectoryRule = (person) => {
+            if (person.userId === 'fixture-broken') throw new TypeError('cannot read the rule’s own table of Cy Rigger')
+            if (person.userId === 'fixture-down') throw Object.assign(new Error('connection lost'), { code: '08006' })
+            return true
+        }
+        const strategy = signInDirectory(db, {
+            orgSource: { kind: 'fixed', homeOrgSlug: 'depot', role: 'none' },
+            rule,
+            now: () => at,
+            log: (message) => logged.push(message),
+        })
+        const as = (id: string) => ({ user: { ...PERSON, id, role: 'none' as const }, org: null })
+        await strategy.seen!(as('fixture-broken'))
+        // Logged as the rule's, by its class alone, never its message.
+        expect(logged).toEqual(['[people-directory] peopleDirectoryRecords threw: TypeError'])
+        // Everyone else is recorded at once; the person whose rule threw is held off a while, then asked again.
+        await strategy.seen!(as('fixture-crew'))
+        expect((await rows()).map((row) => row.user_id)).toEqual(['fixture-crew'])
+        await strategy.seen!(as('fixture-broken'))
+        expect(logged.length).toBe(1)
+        at += FAILED_KEY_MS
+        await strategy.seen!(as('fixture-broken'))
+        expect(logged.length).toBe(2)
+        // A rule whose own read lost the database holds off the process, as a write's would.
+        await strategy.seen!(as('fixture-down'))
+        await strategy.seen!(as('fixture-other'))
+        expect((await rows()).map((row) => row.user_id)).toEqual(['fixture-crew'])
+        at += FAILED_PROCESS_MS
+        await strategy.seen!(as('fixture-other'))
+        expect((await rows()).map((row) => row.user_id)).toEqual(['fixture-crew', 'fixture-other'])
+    })
+
     it('holds a request at most a second, and logs the overrun once', async () => {
         const logged: string[] = []
         const strategy = provider({ log: (message) => logged.push(message) })
