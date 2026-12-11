@@ -469,26 +469,29 @@ export function TourStageCard({
             <Text size="xs" fw={700} c="gray.4" tt="uppercase" style={{ letterSpacing: 0.4 }}>
                 {t('tourActorLog')}
             </Text>
-            {card.entries.length === 0 ? (
-                <Text size="sm" c="gray.5" data-testid="tour-stage-actor-waiting">
-                    {t('tourActorWaiting')}
-                </Text>
-            ) : (
-                <Stack gap={2} aria-live="polite" style={{ maxHeight: 200, overflowY: 'auto' }}>
-                    {card.entries.map((entry, index) => (
-                        <Text
-                            // Entries only ever append, so the index is a stable key.
-                            key={`${entry.at}-${index}`}
-                            size="xs"
-                            c="gray.2"
-                            data-testid="tour-stage-actor-entry"
-                            style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', padding: '4px 0' }}
-                        >
-                            {entry.note ?? entry.line}
-                        </Text>
-                    ))}
-                </Stack>
-            )}
+            {/* One live region from the start, so the first entry is announced as it arrives. */}
+            <Box aria-live="polite">
+                {card.entries.length === 0 ? (
+                    <Text size="sm" c="gray.5" data-testid="tour-stage-actor-waiting">
+                        {t('tourActorWaiting')}
+                    </Text>
+                ) : (
+                    <Stack gap={2} style={{ maxHeight: 200, overflowY: 'auto' }}>
+                        {card.entries.map((entry, index) => (
+                            <Text
+                                // Entries only ever append, so the index is a stable key.
+                                key={`${entry.at}-${index}`}
+                                size="xs"
+                                c="gray.2"
+                                data-testid="tour-stage-actor-entry"
+                                style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', padding: '4px 0' }}
+                            >
+                                {entry.note ?? entry.line}
+                            </Text>
+                        ))}
+                    </Stack>
+                )}
+            </Box>
             {card.job ? (
                 <Stack gap={6}>
                     <Text size="xs" fw={700} c="gray.4" tt="uppercase" style={{ letterSpacing: 0.4 }}>
