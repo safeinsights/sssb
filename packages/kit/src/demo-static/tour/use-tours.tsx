@@ -148,8 +148,9 @@ function atTourControl(event: Event): boolean {
  * - Esc offers to leave.
  * - Tab passes, and so do the keys that scroll, while focus is on the page itself (on a control they would act: an
  *   arrow moves a tab list or a radio group).
- * - A key held with Ctrl, Meta or Alt passes (a reload, the browser's own shortcuts). Whatever such a key would
- *   write into a field (a paste, a cut, an undo, an AltGr character) is held by the input guard instead.
+ * - A key held with Ctrl, Meta or Alt passes (a reload, a zoom, a copy), but for the ones that act on a control as
+ *   their plain key would: Enter and Space anywhere, an arrow or the like on a control. Whatever a modified key
+ *   would write into a field (a paste, a cut, an undo, an AltGr character) is held by the input guard instead.
  * - Everything else, which would type into the app or press its buttons, is held.
  */
 function guardKey(
@@ -157,7 +158,7 @@ function guardKey(
 ): 'next' | 'prompt' | 'pass' | 'hold' {
     const target = event.target instanceof Element ? event.target : null
     if (target?.closest(`[${TOUR_CONTROL_ATTR}]`)) return 'pass'
-    // An input method's keys, and a modified Enter (Ctrl+Enter submits a form, as Enter does), are never the page's.
+    // An input method's keys are never the page's.
     if (event.isComposing || event.key === 'Process') return 'hold'
     const onPage = target === null || target === document.body || target === document.documentElement
     // A modified key is a browser shortcut (a reload, a zoom, a copy), and passes, unless it is one that acts on the
@@ -468,7 +469,7 @@ export function useTours(
         // the LOCATION instead: if it moves while the driver is idle, the viewer went somewhere the
         // story did not, and the bar offers them the way back. The click guard (the shield) now keeps a
         // viewer's clicks off the app, so what is left for this to see is what the shield cannot: the
-        // browser's Back button, the address bar, a link opened by keyboard before the guard took it.
+        // browser's Back button and the address bar.
         if (!touring) return
         let last = window.location.href
         const id = setInterval(() => {
@@ -591,8 +592,8 @@ export function useTours(
             event.preventDefault()
             event.stopPropagation()
         }
-        // The INPUT guard: what a key with a modifier, a paste, a drop, dictation or an input method would write into
-        // the field the ghost left focused. The ghost's own typing sets the value and fires `input`, never these.
+        // The INPUT guard: what a key with a modifier, a paste, a cut or a drop would write into the field the ghost
+        // left focused. The ghost's own typing sets the value and fires `input`, never these.
         const onWrite = (event: Event) => {
             if (atTourControl(event)) return
             event.preventDefault()

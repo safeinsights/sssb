@@ -413,7 +413,8 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
         await viewerClick()
         expect(byTestId('tour-guard')).not.toBeNull()
         expect(byTestId('tour-guard')!.getAttribute('role')).toBe('dialog')
-        // Neither the app nor a document listener (a menu's click-outside) heard it, and the story did not move.
+        // No document listener (a menu's click-outside) heard it, and the story did not move. (That the app hears
+        // nothing is the browser test's to show: here the click is dispatched on the shield itself.)
         expect(appClicks).not.toHaveBeenCalled()
         expect(documentClicks).not.toHaveBeenCalled()
         expect(step()).toBe('1')

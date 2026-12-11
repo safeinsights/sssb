@@ -11,9 +11,9 @@ import { driverSpeed } from './driver'
  *   under the tour bar. It is the click guard: a viewer's click lands on it, never on the app, so it cannot change the
  *   world under the story. The driver's clicks pass untouched, because `HTMLElement.click()` dispatches straight to
  *   its element with no hit-testing; the shield only ever sees a real pointer.
- * - The **dialog** (`TourDialog`) is the card the tour shows over it: the guard's "you're in a guided tour" prompt now,
- *   and the stage's cards (an email, the cast switcher, a job) as they land. One component, so every card has the same
- *   semantics: a labelled `role="dialog"`, focus held inside it, and Esc as the caller says.
+ * - The **dialog** (`TourDialog`) is the card the tour shows over it: today the guard's "you're in a guided tour"
+ *   prompt, and the stage cards of safeinsights/sssb#522 are to be built on it, so every card has the same semantics:
+ *   a labelled `role="dialog"`, focus held inside it, and Esc as the caller says.
  *
  * Nothing here renders outside a tour: the Simulator's own feedback stays inside its panel, as it always has.
  *
@@ -52,9 +52,9 @@ function usePrefersReducedMotion(): boolean {
 }
 
 /**
- * Stops a pointer event here: nothing under the shield, and no document listener (a menu's click-outside), sees it.
- * Immediate, because React may listen on the document itself (Next hydrates the whole document), where a plain
- * `stopPropagation` would still let the document's later listeners run.
+ * Stops a pointer event here: nothing under the shield sees it, and no document listener added after React's own (a
+ * menu's click-outside) does. Immediate, because React may listen on the document itself (Next hydrates `document`),
+ * where a plain `stopPropagation` would still let the document's later listeners run.
  */
 function swallow(event: SyntheticEvent) {
     event.preventDefault()

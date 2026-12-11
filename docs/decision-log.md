@@ -12762,10 +12762,21 @@ selector missing. The tour now puts a transparent **shield** over the page and t
   the viewer's instinct to click the button the story is about does what they meant; the ghost then makes the click.
   The spotlit target is no longer pokeable directly, which the vignette's comment used to promise.
 - **Keys.** Enter is Next (the ghost may leave focus in an app field, where Enter would submit it), Esc raises the
-  prompt and is Continue inside it, keys that move focus or scroll pass, and keys that would type or press are held. A
-  key held with Ctrl, Meta or Alt always passes, so the browser's own shortcuts work.
+  prompt and is Continue inside it, keys that move focus or scroll pass while focus is on the page, and keys that
+  would type or press are held. A modified key passes as a browser shortcut, with the exceptions below.
 - **This supersedes "clicking around mid-tour is allowed"** in the derail guard's comment. The derail guard stays for
   what the shield cannot see: the browser's Back button and the address bar.
+- **The prompt pauses the ghost** (`setDriverPaused` in `driver.ts`): a script that went on typing would pull focus
+  out of the dialog, one that went on clicking would change the world while the viewer is asked. Waits and deadlines
+  stand still while it is paused.
+- **What the shield cannot cover is guarded on its own.** The keyup and keypress of a held key are held with it (a
+  browser presses a button on Space's keyup); `beforeinput`, paste, cut and drop are held outside the tour's controls
+  (what a modified key would write); an input method's composition, which cannot be cancelled, is ended by blurring
+  its field; every frame on the page is `inert` while a tour runs (a key inside a frame never reaches the window); the
+  ghost's focus is released when a step's script ends; the wheel is handed to the scroll box under the pointer; and
+  the shield is up while a start builds its world. A modified key passes as a browser shortcut unless it acts on a
+  control as its plain key would (Enter, Space, an arrow on a control). Left open: an HTML `accesskey`, which the
+  browser activates on its own chord; nothing in the kit or the apps sets one.
 - **Misses ride in the resume marker**, so a miss recorded before a reload (a server host reloads on a person switch)
   reaches the run report; before, it was lost with the page.
 - **A patch, Kind none.** No API changes and nothing to do, but the changeset says plainly that a test of an
