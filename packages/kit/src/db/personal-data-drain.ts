@@ -59,6 +59,16 @@ const EXPORT_DUE_STATES: readonly PersonalDataRequestState[] = [
  */
 export type PersonalDataRunCount = 'ran' | 'failed' | 'deferred'
 
+/**
+ * How long a request may stay due before the drain counts it overdue (safeinsights/sssb#485): a day. A request is due
+ * from its `next_run_at`; one a run moved on, or backed off after a failure, has a later one, so what stays due past a
+ * day is one that no tick ran: a tick whose windows were always spent before it, an export left for time on every tick
+ * that reached it (`export.deadline`, which writes nothing), or an erasure waiting for the replay after a backup restore
+ * (`erase.replay`, which keeps the time of the first run that left it). An erasure that keeps failing is the operators'
+ * notice's (safeinsights/sssb#379).
+ */
+export const PERSONAL_DATA_OVERDUE_MS = 24 * 60 * 60_000
+
 /** What the drain did, and what it left. */
 export interface PersonalDataDrainResult extends DrainLeft {
     /**
@@ -74,6 +84,13 @@ export interface PersonalDataDrainResult extends DrainLeft {
      * next tick lists them again. A lower bound, as `DrainLeft`'s.
      */
     deferred: number
+    /**
+     * Due requests the drain listed whose `next_run_at` is `PERSONAL_DATA_OVERDUE_MS` or more before `now`, run this tick
+     * or not (safeinsights/sssb#485). A lower bound, as `deferred`: a tenant the drain did not list is not counted, nor a
+     * request past the listing's limit, which takes each tenant's oldest first. Counted on every tick while it lasts, so
+     * an alarm can be put on it; the tick warns when it is not 0.
+     */
+    overdue: number
 }
 
 /**
@@ -94,19 +111,20 @@ export async function runDuePersonalDataRequests(
         ...(kinds.includes('erase') ? [{ kind: 'erase' as const, states: DUE_STATES }] : []),
         ...(kinds.includes('export') ? [{ kind: 'export' as const, states: EXPORT_DUE_STATES }] : []),
     ]
-    const counts = { ran: 0, failed: 0, deferred: 0 }
+    const counts = { ran: 0, failed: 0, deferred: 0, overdue: 0 }
     if (!beforeDeadline(limit)) return { ...counts, stoppedBy: 'time' }
+    const overdueBefore = now.getTime() - PERSONAL_DATA_OVERDUE_MS
     await db.ready()
     const tenants = await db.getDb().selectFrom('tenants').select('id').execute()
     const perTenant = listingLimit(limit)
     const left = await drainFairly(
         tenants,
         limit,
-        (tenantId) =>
-            db.withTenant(tenantId, (trx) =>
+        async (tenantId) => {
+            const rows = await db.withTenant(tenantId, (trx) =>
                 trx
                     .selectFrom('personal_data_requests')
-                    .select('id')
+                    .select(['id', 'next_run_at'])
                     .where('tenant_id', '=', tenantId)
                     .where((eb) =>
                         eb.or([
@@ -147,7 +165,13 @@ export async function runDuePersonalDataRequests(
                     .orderBy('id', 'asc')
                     .$if(perTenant !== null, (qb) => qb.limit(perTenant ?? 0))
                     .execute(),
-            ),
+            )
+            for (const row of rows) {
+                if (row.next_run_at !== null && new Date(row.next_run_at).getTime() <= overdueBefore)
+                    counts.overdue += 1
+            }
+            return rows
+        },
         (row) => row.id,
         async (row, tenantId) => {
             try {
@@ -162,5 +186,6 @@ export async function runDuePersonalDataRequests(
         failed: counts.failed,
         deferred: left.deferred + counts.deferred,
         stoppedBy: left.stoppedBy,
+        overdue: counts.overdue,
     }
 }
