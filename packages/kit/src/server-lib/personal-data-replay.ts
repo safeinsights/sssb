@@ -475,8 +475,9 @@ async function replayEntry(
         } catch (error) {
             // The person has another erasure open (the open index admits one per subject), which erases them by their
             // id: this one takes the addresses alone, under a stand-in. Not where the event failed: the revival was
-            // rolled back with it, and a later tick revives it again.
-            if (userId === null || moving.event) throw error
+            // rolled back with it, and a later tick revives it again. Not the database being unavailable, which says
+            // nothing of another erasure (safeinsights/sssb#394): the tick stops, and a later one revives it.
+            if (userId === null || moving.event || error instanceof DatabaseUnavailableError) throw error
             revived = await reviveAs(`replay-${newErasureToken().slice('erased:'.length)}`)
         }
         return revived ? 'resumed' : 'current'

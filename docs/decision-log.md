@@ -12745,10 +12745,14 @@ safeinsights/sssb#394 left two questions open. Decisions made here:
 - **A personal-data run that meets it after its claim releases the request and throws it.** The erasure's run and the
   export's run each catch every step's failure and record it as the request's (a code, an attempt, a backoff); that
   would count the database's outage against the request and answer 200. On `DatabaseUnavailableError` the run instead
-  writes the request back where it was, its attempt given back and due at once (a write the database refuses too leaves
-  the claim's lease), and throws; the replay after a backup restore rethrows it from its listing and its entries. A job
-  retry's start that meets it under a runner with a sweep (the in-process one) is left claimed for the sweep, as a start
-  that may have started already is, instead of spending the attempt. Rejected: leaving the runs' isolation as it was,
+  writes the request back where it was, its attempt given back and due at once (a held one at its hold's end; a write
+  the database refuses too leaves the claim's lease), and throws; the replay after a backup restore rethrows it from its
+  listing, its entries and its revival. A statement past its limit (`timed-out`) is the exception: it may be the
+  request's own (a heavy erase hook), so the run keeps the claim's counted attempt and backoff and still throws, and a
+  request that times out every time backs off and shows rather than stopping every tick at once. A job retry's start
+  that meets it under a runner with a sweep (the in-process one) is left claimed for the sweep, as a start that may have
+  started already is, rather than recorded failed in a write the database would likely refuse; the sweep fails it as
+  lost later, which arms the next attempt. Rejected: leaving the runs' isolation as it was,
   which keeps the issue's symptom in the personal-data work.
 - **The widened `sweep` answer is filed `patch`, Kind `operator`.** Code that awaits the registry's `jobs.sweep(...)`
   and reads a number no longer compiles; no SSSB surface does, and no app should call the tick's sweep itself. It

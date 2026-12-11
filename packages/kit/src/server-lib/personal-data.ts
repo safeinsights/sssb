@@ -1501,12 +1501,22 @@ export async function runPersonalDataRequest(
         }
         if (error instanceof DatabaseUnavailableError) {
             // The database, not the request (safeinsights/sssb#394): released where it is, its attempt given back and due
-            // at once, then thrown, so the tick stops and answers 503 rather than count it failed. Every step is
-            // idempotent, and step 3 keeps its progress. A release the database refuses too leaves the claim's lease.
-            try {
-                await update(request.state, { ...spared, nextRunAt: now, ...unsavedStep3() })
-            } catch {
-                // The claim put the next run at its backoff, the attempt counted: the request runs again then.
+            // at once (a held one at its hold's end), then thrown, so the tick stops and answers 503 rather than count it
+            // failed. Every step is idempotent, and step 3 keeps its progress. A release the database refuses too leaves
+            // the claim's lease. A statement that ran past its limit (`timed-out`) may be the request's own (a heavy
+            // erase), so it keeps the claim's counted attempt and backoff: one that recurs backs off and shows.
+            if (error.reason !== 'timed-out') {
+                const holdEndsLater =
+                    request.state === 'held' && heldUntil !== null && Date.parse(heldUntil) > now.getTime()
+                try {
+                    await update(request.state, {
+                        ...spared,
+                        nextRunAt: holdEndsLater && heldUntil !== null ? new Date(heldUntil) : now,
+                        ...unsavedStep3(),
+                    })
+                } catch {
+                    // The claim put the next run at its backoff, the attempt counted: the request runs again then.
+                }
             }
             throw error
         }
@@ -2319,8 +2329,9 @@ async function runExportRequest(
         }
         if (error instanceof DatabaseUnavailableError) {
             // The database, not the export (safeinsights/sssb#394): released, its attempt given back and due at once,
-            // then thrown, so the tick stops and answers 503 rather than count it failed.
-            if (!settled) {
+            // then thrown, so the tick stops and answers 503 rather than count it failed. Not for a statement that ran
+            // past its limit, which may be the export's own: the claim's counted attempt and backoff stand.
+            if (!settled && error.reason !== 'timed-out') {
                 try {
                     await update(request.state, { attempts: Math.max(0, claimed.attempts - 1), nextRunAt: now })
                 } catch {

@@ -1480,11 +1480,13 @@ describe('an erasure that has started is finished', () => {
 
     it('a run that meets the database unavailable is released, its attempt given back, and throws it (#394)', async () => {
         let throttled = true
+        let timedOut = false
         const inventory = withPolicy(
             { holdDays: 0 },
             {
                 erase: async () => {
                     // The app's hook stands in for any database call of the run, after its claim.
+                    if (timedOut) throw new DatabaseUnavailableError('timed-out', 'fixture: statement timed out')
                     if (throttled) throw new DatabaseUnavailableError('throttled', 'fixture: throttled')
                     return 'done'
                 },
@@ -1499,10 +1501,19 @@ describe('an erasure that has started is finished', () => {
         // Not counted failed, nor backed off: due at once, with the attempts it had before the claim.
         expect(released).toMatchObject({ attempts: before.attempts, lastError: before.lastError })
         expect(released.nextRunAt).toBe(T0.toISOString())
-        throttled = false
-        expect(await runPersonalDataRequest(port, harbor, request.id, deps(inventory), at(1_000))).toEqual({
-            outcome: 'settling',
+        // A statement past its limit may be the request's own: the claim's counted attempt and backoff stand.
+        timedOut = true
+        await expect(runPersonalDataRequest(port, harbor, request.id, deps(inventory), T0)).rejects.toMatchObject({
+            reason: 'timed-out',
         })
+        const backedOff = await reread(request.id)
+        expect(backedOff.attempts).toBe(before.attempts + 1)
+        expect(Date.parse(backedOff.nextRunAt!)).toBeGreaterThan(T0.getTime())
+        throttled = false
+        timedOut = false
+        expect(
+            await runPersonalDataRequest(port, harbor, request.id, deps(inventory), new Date(backedOff.nextRunAt!)),
+        ).toEqual({ outcome: 'settling' })
     })
 
     it('a run that failed after erasing goes on without the precheck: it never blocks, and cannot be cancelled', async () => {
