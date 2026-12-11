@@ -21,6 +21,7 @@ describe('notification registry', () => {
             'org.invited',
             'job.completed',
             'personal-data.erasure-held',
+            'personal-data.erasure-stuck',
             'personal-data.export-ready',
         ])
         expect(NOTIFICATION_CHANNELS).toEqual(['in_app', 'email', 'sms'])
@@ -102,6 +103,27 @@ describe('notificationCopy (framework kinds)', () => {
         expect(copy.namespace).toBe('notifications')
         expect(copy.values).toEqual({ email: 'x@y.z', holdUntil: '2026-12-15' })
         expect(copy.actionKey).toBeUndefined()
+    })
+
+    it('maps personal-data.erasure-stuck to its keys, naming the request and the step, never the person (#379)', () => {
+        const copy = notificationCopy('personal-data.erasure-stuck', {
+            requestId: 'r1',
+            code: 'step-4.hook',
+            attempts: 5,
+        })
+        expect(copy).toMatchObject({
+            titleKey: 'titlePersonalDataErasureStuck',
+            bodyKey: 'bodyPersonalDataErasureStuck',
+            namespace: 'notifications',
+            values: { requestId: 'r1', code: 'step-4.hook', attempts: '5' },
+        })
+        expect(
+            notificationCopy('personal-data.erasure-stuck', { requestId: 'r1', code: 'subject', attempts: 5 }).bodyKey,
+        ).toBe('bodyPersonalDataErasureStuckSubject')
+        expect(
+            notificationCopy('personal-data.erasure-stuck', { requestId: 'r1', code: 'erase.replay', attempts: 0 })
+                .bodyKey,
+        ).toBe('bodyPersonalDataErasureStuckReplay')
     })
 
     it('maps personal-data.export-ready to its keys and a link label, naming the day the copy goes', () => {
