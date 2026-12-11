@@ -761,6 +761,9 @@ describe('the changelogs, from the same changesets as the notes', () => {
         const refused = [
             '1. Foo',
             '2) Foo',
+            '1.',
+            '2)',
+            '123456789. Foo',
             '- foo',
             '* foo',
             '+ foo',
@@ -779,6 +782,7 @@ describe('the changelogs, from the same changesets as the notes', () => {
             '[x] Foo',
             '*emphasis* first',
             '"Quoted" first',
+            'a\r- b',
         ]
         for (const title of refused) {
             expect(lintChangeset(changeset({ kind: 'none', action: 'none', title })), title).toContain(

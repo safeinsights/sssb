@@ -318,7 +318,7 @@ export function lintChangeset(text, { judgePackages = true } = {}) {
     // The title is also a changelog's list item (`- <title>`, `changelogEntry`), where a leading block marker would make
     // it a nested list, a quote, a heading, a fence or the like, which Prettier then rewrites: the release commit's
     // changelog would fail `pnpm lint` after its tag exists (safeinsights/sssb#337).
-    else if (!TITLE_START.test(first.slice(4))) {
+    else if (!TITLE_START.test(first.slice(4)) || first.includes('\r')) {
         problems.push(
             'the title starts with a letter, a digit that does not number a list, or `inline code`: anything else could open a markdown block in the changelog',
         )
