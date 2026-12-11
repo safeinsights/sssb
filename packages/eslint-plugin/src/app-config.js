@@ -269,14 +269,15 @@ export async function appConfig(plugin, options = /** @type {any} */ ({})) {
         }),
 
         // ---- the fences ----------------------------------------------------------------------------------------
-        // THE TENANCY BAN (ADR-0004), deny-by-default: no module in the app's src/ takes the raw db handle, so every
-        // tenant-scoped query goes through withTenant and RLS tenant context is always set. A directory nobody has
-        // thought of yet is inside, and what needs the raw client is a named exception in the app's
-        // lint-exceptions.mjs, with a reason. Tests are exempt (a test resolving seed ids by slug to arrange a case
+        // THE TENANCY BAN (ADR-0004), deny-by-default: no module in the app's src/ or config/ takes the raw db handle,
+        // so every tenant-scoped query goes through withTenant and RLS tenant context is always set. A directory nobody
+        // has thought of yet is inside, and what needs the raw client is a named exception in the app's
+        // lint-exceptions.mjs, with a reason. config/ is on the module graph too (src/ imports it), and nothing outside
+        // the two is (sssb/no-unfenced-import, below). Tests are exempt (a test resolving seed ids by slug to arrange a case
         // is not a request path), except a route's or a screen's, which drives the code a request runs (the next
         // block).
         at('tenancy', {
-            files: files('src'),
+            files: files('src', 'config'),
             ignores: [TEST_FILES, ...exceptions['sssb/no-raw-db-handle']],
             plugins: sssb,
             rules: { 'sssb/no-raw-db-handle': 'error' },
@@ -304,12 +305,22 @@ export async function appConfig(plugin, options = /** @type {any} */ ({})) {
         // The visitor's origin and address (safeinsights/sssb#131, #132): through @sssb/kit/adapters/edge-headers, never
         // `request.url`'s origin or a forwarded header, in every module of src/ but its tests, which build the requests
         // they send. Behind SssbApp the one names the server's own bind address and the other holds what the visitor
-        // wrote.
+        // wrote. config/ too, as for the tenancy ban.
         at('request-origin', {
-            files: files('src'),
+            files: files('src', 'config'),
             ignores: [TEST_FILES],
             plugins: sssb,
             rules: { 'sssb/no-raw-request-origin': 'error' },
+        }),
+        // THE FENCES' EDGE (safeinsights/sssb#336): the three fences above hold in src/ and config/, and the vendor and
+        // real-adapter bans spare infra/ and tests/contract/. A module in src/ or config/ imports no code of the app from
+        // outside the two, so nothing unfenced (a `lib/`, infra/, tests/, a root tool config) can do what they forbid and
+        // hand the result to a route. Tests and stories are not on a request's path and may import their helpers.
+        at('unfenced-import', {
+            files: files('src', 'config'),
+            ignores: [TEST_FILES, STORY_FILES],
+            plugins: sssb,
+            rules: { 'sssb/no-unfenced-import': 'error' },
         }),
         // An app's REAL adapters read their own configuration from process.env, but never the run mode.
         at('run-mode', {

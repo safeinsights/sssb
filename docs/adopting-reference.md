@@ -499,7 +499,7 @@ explicitly. The app's `typecheck` covers `apps/<app>/infra/` (`tsc -p infra`), a
 ### When a lint fence must let one of your modules through
 
 Some fences take named exceptions. Today one does: `sssb/no-raw-db-handle`, which bans `getDb()` in every
-module under your app's `src` (tests are exempt, except a route's or a screen's; tenant-scoped data goes through
+module under your app's `src` and `config` (tests are exempt, except a route's or a screen's; tenant-scoped data goes through
 `db.withTenant()`, ADR-0004). If a module of yours truly
 needs the raw client, say a maintenance job that runs as the system across every tenant, list it in your app's
 own `apps/<app>/lint-exceptions.mjs`. The fences themselves are `@sssb/eslint-plugin`, an installed package you never

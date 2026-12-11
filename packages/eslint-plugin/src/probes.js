@@ -18,6 +18,8 @@ const READS_ORIGIN =
     "export const from = (request) => request.headers.get('X-Forwarded-For')\n" +
     'export const origin = (request) => new URL(request.url).origin\n' +
     "export const back = (request) => { const u = request.nextUrl.clone(); u.pathname = '/x'; return Response.redirect(u) }\n"
+// A module of the app outside src/ and config/, where the fences do not hold, and one under a vendor carve-out.
+const IMPORTS_UNFENCED = `import { raw } from '../../lib/${PROBE}'\nexport { raw }\nexport const deploy = () => import('../../infra/${PROBE}')\n`
 const IMPORTS_KIT_REAL =
     "import { createS3Storage } from '@sssb/kit/adapters/real/s3-storage'\nexport const s3 = createS3Storage\n"
 const SCREEN =
@@ -35,8 +37,10 @@ export const PROBES = [
             `${IMPORTS_VENDOR}${LOADS_VENDOR}${READS_ENV}${TAKES_RAW_DB}${IMPORTS_KIT_REAL}${READS_ORIGIN}` +
             "import { kv } from '@/adapters/real/kv'\nexport { kv }\n" +
             "import { Inter } from 'next/font/google'\nexport const font = Inter\n" +
-            "export const suite = () => import('../../node_modules/@sssb/kit/src/testing/conformance/suite')\n",
+            "export const suite = () => import('../../node_modules/@sssb/kit/src/testing/conformance/suite')\n" +
+            IMPORTS_UNFENCED,
         fires: [
+            'sssb/no-unfenced-import',
             'sssb/no-path-into-kit',
             'sssb/no-vendor-import',
             'sssb/no-dynamic-vendor-import',
@@ -50,13 +54,24 @@ export const PROBES = [
     },
     {
         path: `config/${PROBE}.ts`,
-        code: `${IMPORTS_VENDOR}${READS_ENV}${IMPORTS_KIT_REAL}`,
-        fires: ['sssb/no-vendor-import', 'sssb/no-process-env', 'sssb/no-kit-real-adapter-import'],
+        code: `${IMPORTS_VENDOR}${READS_ENV}${TAKES_RAW_DB}${READS_ORIGIN}${IMPORTS_KIT_REAL}${IMPORTS_UNFENCED}`.replaceAll(
+            '../../',
+            '../',
+        ),
+        fires: [
+            'sssb/no-vendor-import',
+            'sssb/no-process-env',
+            'sssb/no-raw-db-handle',
+            'sssb/no-raw-request-origin',
+            'sssb/no-kit-real-adapter-import',
+            'sssb/no-unfenced-import',
+        ],
     },
     {
         path: `src/app/api/${PROBE}/route.ts`,
-        code: `${IMPORTS_VENDOR}${READS_ENV}${TAKES_RAW_DB}${IMPORTS_KIT_REAL}${READS_ORIGIN}`,
+        code: `${IMPORTS_VENDOR}${READS_ENV}${TAKES_RAW_DB}${IMPORTS_KIT_REAL}${READS_ORIGIN}${IMPORTS_UNFENCED.replaceAll('../../', '../../../../')}`,
         fires: [
+            'sssb/no-unfenced-import',
             'sssb/no-vendor-import',
             'sssb/no-process-env',
             'sssb/no-raw-db-handle',
