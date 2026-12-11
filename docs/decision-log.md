@@ -12749,6 +12749,7 @@ never published, because no run before the release commit had the packages at th
   rehearsal's `prepare` run on a different install from `plan`'s.
 - **`release-dry-run` stays advisory on pull requests.** Making it required is a ruleset change, which is JP's call.
   Until then the gate shows red on the PR, and it holds the release on `main` through `checks`' conclusion.
+
 ## CI's first e2e shard runs every project but the destructive one (2026-12-11, `ci/e2e-shards-every-project`)
 
 safeinsights/sssb#445: `sssb ci e2e-shards` splits an app whose Playwright config declares a `destructive` project.
