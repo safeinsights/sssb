@@ -520,7 +520,7 @@ async function notifyHold(
  * `-stuck` event, the mark that they went out, so a later failure of the same request tells nobody again. The request
  * keeps being retried: nothing here moves it.
  *
- * Best-effort, and never thrown but for the database being unavailable, which stops the run and the tick: a failure here (listing the operators, a notice not delivered, the event) is logged
+ * Best-effort, and never thrown: a failure here (listing the operators, a notice not delivered, the event) is logged
  * and leaves the event unwritten, so the next run of the request tries again. A warning is logged each time it
  * reports, whether or not anyone could be told: under a fixed org source there are no operators and under
  * `notify: null` no notice is sent, and the event is written all the same.
@@ -561,8 +561,8 @@ async function reportStuckErasure(
             detail: { code: stuck.code, attempts: stuck.attempts },
         })
     } catch (error) {
-        // The database being unavailable stops the run and the tick, as everywhere (safeinsights/sssb#394).
-        if (error instanceof DatabaseUnavailableError) throw error
+        // The database being unavailable too: the run's own next statement meets it and stops the tick
+        // (safeinsights/sssb#394); thrown from here, it would be recorded under the run's first step, not the failing one.
         console.warn(
             `SSSB personal data: erasure ${request.id} keeps failing, and telling the operators failed (a later run tries again): ${
                 error instanceof Error ? error.message : String(error)
@@ -1105,7 +1105,8 @@ const STEP_CODES = [
     'finish',
 ] as const
 type StepCode = (typeof STEP_CODES)[number]
-const STEP_CODE_SET: ReadonlySet<string> = new Set(STEP_CODES)
+/** The codes a run that failed leaves in `last_error`: a step's, or a release at the deadline that kept its attempt. */
+const FAILURE_CODES: ReadonlySet<string> = new Set<string>([...STEP_CODES, 'erase.deadline.kept'])
 
 /**
  * The person's addresses for a run: those the request holds, less any another account now holds (the provider finds a
@@ -1193,6 +1194,14 @@ const step3Key = ({ slug, email }: Step3Pair): string => `${slug} ${email}`
 
 /** What an erasure released at its deadline says, as its `last_error` and its run's reason. */
 const ERASE_DEADLINE = 'erase.deadline'
+/**
+ * A release at the deadline straight after another with none of step 3's calls finished, which keeps its attempt and
+ * is backed off as a failure is (safeinsights/sssb#379): its own code, so a request that never fits in a tick can be
+ * told from one that is getting through (`erase.deadline`, its attempt given back), and is reported when it is stuck.
+ */
+const ERASE_DEADLINE_KEPT = 'erase.deadline.kept'
+/** A precheck's "not yet" whose reason is not a code, or is one of the run's own failure codes. */
+const PRECHECK_NOT_YET = 'precheck.not-yet'
 
 /** What an erasure left for the replay after a backup restore says, as its `last_error` and its run's reason. */
 const ERASE_REPLAY = 'erase.replay'
@@ -1361,18 +1370,16 @@ export async function runPersonalDataRequest(
         if (deps.erasureLog === undefined) {
             throw new Error('SSSB personal data: `erasureLog` is required (null: no log)')
         }
-        // An erasure that holds `ERASURE_STUCK_ATTEMPTS` attempts and whose last run failed at a step is told to the
-        // tenant's operators, once, at the start of the run after, while the tick has time for it (safeinsights/sssb#379):
-        // a failing run is often late in its window, past the deadline, or failing for the identity provider the
-        // notice's recipients are listed from. Not a blocked one, which waits on the app's precheck, nor one released at
-        // the tick's deadline (`erase.deadline`), which marks a release that gave its attempt back as well as one that
-        // kept it. It is still retried.
+        // An erasure that holds `ERASURE_STUCK_ATTEMPTS` attempts and whose last run failed (a step's code, or a release
+        // at the deadline that kept its attempt) is told to the tenant's operators, once, at the start of the run after,
+        // while the tick has time for it (safeinsights/sssb#379): a failing run is often late in its window, past the
+        // deadline, or failing for the identity provider the notice's recipients are listed from. A precheck's "not yet"
+        // and a release that gave its attempt back never hold a failure's code. It is still retried.
         const before = claimed.attempts - 1
         const lastFailure = claimed.lastError
         if (
-            request.state !== 'blocked' &&
             lastFailure !== null &&
-            STEP_CODE_SET.has(lastFailure) &&
+            FAILURE_CODES.has(lastFailure) &&
             before >= ERASURE_STUCK_ATTEMPTS &&
             timeLeft(STUCK_REPORT_MIN_MS)
         ) {
@@ -1478,7 +1485,9 @@ export async function runPersonalDataRequest(
             step = 'precheck'
             const verdict = inventory.precheck ? await inventory.precheck(context) : { ok: true as const }
             if (!verdict.ok) {
-                const reason = CODE.test(verdict.reason) ? verdict.reason : 'precheck'
+                // Never one of the run's failure codes, which the stuck report reads as a failure (safeinsights/sssb#379).
+                const reason =
+                    CODE.test(verdict.reason) && !FAILURE_CODES.has(verdict.reason) ? verdict.reason : PRECHECK_NOT_YET
                 const blocked = await update('blocked', { ...failure, lastError: reason })
                 return blocked ? { outcome: 'blocked', reason } : { outcome: 'skipped', state: request.state }
             }
@@ -1610,12 +1619,14 @@ export async function runPersonalDataRequest(
             // `erase.deadline`) that finished none of step 3's calls keeps its attempt and backs off as a failure does:
             // a request that never fits in a tick shows, and stops taking every tick's erase window. One that finished
             // some is getting through step 3, and is due at once again.
-            const again = claimed.lastError === ERASE_DEADLINE && step3Done.size === (claimed.step3Done?.length ?? 0)
+            const again =
+                (claimed.lastError === ERASE_DEADLINE || claimed.lastError === ERASE_DEADLINE_KEPT) &&
+                step3Done.size === (claimed.step3Done?.length ?? 0)
             try {
                 const released = await update(
                     request.state,
                     again
-                        ? { ...failure, lastError: ERASE_DEADLINE, ...unsavedStep3() }
+                        ? { ...failure, lastError: ERASE_DEADLINE_KEPT, ...unsavedStep3() }
                         : { ...spared, nextRunAt: now, lastError: ERASE_DEADLINE, ...unsavedStep3() },
                 )
                 return released

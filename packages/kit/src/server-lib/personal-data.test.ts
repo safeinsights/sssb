@@ -976,12 +976,12 @@ describe('runPersonalDataRequest', () => {
         expect((await runPersonalDataRequest(port, harbor, request.id, deps(inventory), at(30_000))).outcome).toBe(
             'skipped',
         )
-        // Still blocked, a longer backoff; a reason that is not a code is recorded as `precheck`.
+        // Still blocked, a longer backoff; a reason that is not a code is recorded as `precheck.not-yet`.
         verdict = { ok: false, reason: 'Owns live content!' }
         await runPersonalDataRequest(port, harbor, request.id, deps(inventory), at(60_000))
         expect(await reread(request.id)).toMatchObject({
             state: 'blocked',
-            lastError: 'precheck',
+            lastError: 'precheck.not-yet',
             attempts: 2,
             nextRunAt: at(60_000 + 5 * 60_000).toISOString(),
         })
@@ -1164,7 +1164,7 @@ describe('runPersonalDataRequest', () => {
         expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).outcome).toBe('settling')
     })
 
-    it('counts a second release in a row as a failure: the attempt kept, backed off, still erase.deadline', async () => {
+    it('counts a second release in a row as a failure: the attempt kept, backed off, as erase.deadline.kept', async () => {
         const { request } = await operatorRequest(person, zero)
         const late = { ...deps(zero), eraseDeadline: Date.now() - 1 }
         expect(await runPersonalDataRequest(port, harbor, request.id, late, T0)).toMatchObject({
@@ -1176,7 +1176,7 @@ describe('runPersonalDataRequest', () => {
         })
         expect(await reread(request.id)).toMatchObject({
             attempts: 1,
-            lastError: 'erase.deadline',
+            lastError: 'erase.deadline.kept',
             nextRunAt: at(60_000).toISOString(),
         })
         expect(await runPersonalDataRequest(port, harbor, request.id, late, T0)).toEqual({
@@ -1583,6 +1583,63 @@ describe('an erasure that has started is finished', () => {
         expect(
             await runPersonalDataRequest(port, harbor, request.id, deps(inventory), new Date(backedOff.nextRunAt!)),
         ).toEqual({ outcome: 'settling' })
+    })
+
+    it.each([
+        ['an app code', 'owns-live-content'],
+        // A reason that is one of the run's own failure codes is stored as the precheck's, never as a failure (#379).
+        ['a failure code', 'subject'],
+    ])(
+        'never reports a request its precheck keeps blocking (%s), however many attempts it holds (#379)',
+        async (_how, reason) => {
+            const inventory = withPolicy({ holdDays: 0 }, { precheck: async () => ({ ok: false, reason }) })
+            const { request } = await operatorRequest(person, inventory)
+            let when = T0
+            for (let run = 1; run <= ERASURE_STUCK_ATTEMPTS + 2; run++) {
+                expect((await runPersonalDataRequest(port, harbor, request.id, deps(inventory), when)).outcome).toBe(
+                    'blocked',
+                )
+                const row = await reread(request.id)
+                expect(row.lastError).toBe(reason === 'subject' ? 'precheck.not-yet' : reason)
+                when = new Date(row.nextRunAt!)
+            }
+            const events = await db
+                .selectFrom('audit_events')
+                .select('id')
+                .where('action', '=', 'personal-data.erasure-stuck')
+                .where('subject_id', '=', request.id)
+                .execute()
+            expect(events).toEqual([])
+        },
+    )
+
+    it('reports a request that never fits in a tick (its releases keep their attempt), once a run has time (#379)', async () => {
+        const { request } = await operatorRequest(person, zero)
+        const late = { ...deps(zero), eraseDeadline: Date.now() - 1 }
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        // The first release gives its attempt back; every one after it keeps it, as `erase.deadline.kept`.
+        for (let run = 0; run <= ERASURE_STUCK_ATTEMPTS; run++) {
+            await runPersonalDataRequest(port, harbor, request.id, late, at(run * DAY_MS))
+        }
+        expect(await reread(request.id)).toMatchObject({
+            attempts: ERASURE_STUCK_ATTEMPTS,
+            lastError: 'erase.deadline.kept',
+        })
+        const stuckEvents = () =>
+            db
+                .selectFrom('audit_events')
+                .select('detail')
+                .where('action', '=', 'personal-data.erasure-stuck')
+                .where('subject_id', '=', request.id)
+                .execute()
+        // Past its deadline a run tells nobody; the first with time does, and the erasure goes on.
+        expect(await stuckEvents()).toEqual([])
+        expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), at(30 * DAY_MS))).outcome).toBe(
+            'settling',
+        )
+        expect(await stuckEvents()).toEqual([
+            { detail: { code: 'erase.deadline.kept', attempts: ERASURE_STUCK_ATTEMPTS } },
+        ])
     })
 
     it('a run that failed after erasing goes on without the precheck: it never blocks, and cannot be cancelled', async () => {
