@@ -29,8 +29,9 @@
 // tests/tooling/changesets.test.ts, and by `release.mjs check` on every PR and `release.mjs prepare` before
 // `changeset version` deletes the files.
 //
-// DEPENDENCY-FREE, and loaded by `release.mjs` only when it needs it: release.yml's `push` and `publish` jobs run a
-// lone copy of release.mjs with no node_modules, so that file must not import this one statically.
+// DEPENDENCY-FREE, and loaded by `release.mjs` only when it needs it: release.yml's `publish` job runs a lone copy of
+// release.mjs with no node_modules (`push` copies this file beside it), so that file must not import this one
+// statically.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
