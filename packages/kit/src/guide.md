@@ -259,6 +259,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   runs, or in a `try` whose `catch` does not rethrow. `await` the helper that authorizes, and let `withPortErrors`
   answer the 403. Over many items, `await Promise.all(items.map(...))`; `Promise.allSettled` does not count, and
   neither does a `.then(...)` chained after it.
+- The check knows SSSB's `authorize` by the file it resolves to, never by how the import is spelled: the file
+  `@sssb/kit/authz/authorize` resolves to from the app's directory through its installed `@sssb/kit`. Import it by that
+  name. A tsconfig `paths` entry that sends `@sssb/kit/*` (or one module of it) to a file of your own makes every
+  handler fail, and so does an app whose own package is named `@sssb/kit`; one that cannot resolve the kit at all fails
+  the check with one line that says so. The same holds for SSSB's `auth` and `requirePersonCaller`.
 - A route may instead be one line that re-exports a handler SSSB's kit declares,
   `export { askForOwnCopyPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'`: the check follows the
   re-export and judges the kit's own handler by these same rules, in the kit's source, with no exemption. Mount each
