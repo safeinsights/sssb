@@ -22,6 +22,7 @@
         "assistantSourcesHeading": "Tickets consultados"
     },
     "nav": {
+        "close": "Cerrar",
         "label": "Páginas",
         "menu": "Menú",
         "dashboard": "Mesa",

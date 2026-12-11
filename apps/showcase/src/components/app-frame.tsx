@@ -1,6 +1,6 @@
 'use client'
 
-import { Box, Burger, Drawer } from '@mantine/core'
+import { Box, Burger, Drawer, Group, useMatches } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
 import type { AppFrameProps } from '@sssb/kit/components/app-frame'
@@ -20,6 +20,9 @@ import { AppHeader } from '@sssb/kit/components/app-header'
 export function AppFrame({ appName, tenantName, nav, bell, orgSwitcher, userMenu, children }: AppFrameProps) {
     const t = useTranslations('nav')
     const [opened, setOpened] = useState(false)
+    // The drawer is the narrow layout's nav: from `md` up the sidebar is, so an open drawer closes there.
+    const wide = useMatches({ base: false, md: true })
+    const drawerOpen = opened && !wide
     return (
         <>
             <AppHeader
@@ -27,12 +30,12 @@ export function AppFrame({ appName, tenantName, nav, bell, orgSwitcher, userMenu
                 tenantName={tenantName}
                 nav={
                     <Burger
-                        opened={opened}
-                        onClick={() => setOpened((was) => !was)}
+                        opened={drawerOpen}
+                        onClick={() => setOpened(!drawerOpen)}
                         hiddenFrom="md"
                         size="sm"
                         aria-label={t('menu')}
-                        aria-expanded={opened}
+                        aria-expanded={drawerOpen}
                         data-testid="app-menu-burger"
                     />
                 }
@@ -58,17 +61,30 @@ export function AppFrame({ appName, tenantName, nav, bell, orgSwitcher, userMenu
                 </Box>
                 <Box style={{ flex: 1, minWidth: 0 }}>{children}</Box>
             </Box>
-            <Drawer opened={opened} onClose={() => setOpened(false)} size={260} title={t('label')}>
-                {/* Choosing a page closes the drawer. */}
-                <Box
-                    component="nav"
-                    aria-label={t('label')}
-                    onClick={() => setOpened(false)}
-                    data-testid="app-drawer-nav"
-                >
-                    {nav}
-                </Box>
-            </Drawer>
+            {/*
+              Built from its parts, not `Drawer`'s own header: that header is a `header` element, which would be a second
+              banner beside `AppHeader`'s.
+            */}
+            <Drawer.Root opened={drawerOpen} onClose={() => setOpened(false)} size={260}>
+                <Drawer.Overlay />
+                <Drawer.Content>
+                    <Group justify="space-between" p="md">
+                        <Drawer.Title>{t('label')}</Drawer.Title>
+                        <Drawer.CloseButton aria-label={t('close')} />
+                    </Group>
+                    <Drawer.Body>
+                        {/* Choosing a page closes the drawer. */}
+                        <Box
+                            component="nav"
+                            aria-label={t('label')}
+                            onClick={() => setOpened(false)}
+                            data-testid="app-drawer-nav"
+                        >
+                            {nav}
+                        </Box>
+                    </Drawer.Body>
+                </Drawer.Content>
+            </Drawer.Root>
         </>
     )
 }

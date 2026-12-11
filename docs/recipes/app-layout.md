@@ -61,7 +61,9 @@ going (safeinsights/sssb#543).
 - From `md` up, the nav in a column beside the page: a `Box component="nav"` with its own accessible name, shown with
   `visibleFrom="md"`.
 - Below `md`, the same nav in a `Drawer` the burger opens; choosing a page closes it. A closed drawer renders nothing,
-  so a hidden menu leaves no links in the tab order.
+  so a hidden menu leaves no links in the tab order. It is built from `Drawer`'s parts (`Drawer.Title`, and a
+  `Drawer.CloseButton` with an accessible name from the catalog) rather than its own header, which is a `header`
+  element and so a second banner. It is open only below `md` (`useMatches`), so widening the window closes it.
 
 Keep one landmark of each kind. `AppHeader` renders a `header`, and every screen of SSSB's and of the starter renders a
 `main`, so the frame adds only the `nav`. That rules out Mantine's `AppShell` here: its sections render `header`, `nav`
