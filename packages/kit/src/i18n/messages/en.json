@@ -657,7 +657,10 @@
         },
         "actions": {
             "membership": {
-                "invited": "invited someone to the team"
+                "invited": "invited someone to the team",
+                "role-changed": "changed a member's role",
+                "removed": "removed someone from the team",
+                "invite-revoked": "withdrew an invitation"
             },
             "job": {
                 "submitted": "started a job"
@@ -684,7 +687,8 @@
             },
             "org": {
                 "binding-refused": "refused a sign-in through an organization the team is not linked to",
-                "time-zone-set": "changed the team's time zone"
+                "time-zone-set": "changed the team's time zone",
+                "renamed": "renamed the team"
             },
             "personal-data": {
                 "erasure-requested": "asked for a person's data to be erased",

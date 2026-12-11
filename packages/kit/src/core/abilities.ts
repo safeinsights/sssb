@@ -9,7 +9,7 @@ import {
 } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
 import type { PersonalDataPolicy } from './personal-data'
-import { canManageOrg, hasStanding, isRole, type Role } from './roles'
+import { canManageOrg, hasStanding, isRole, mayGrantRole, mayManageMemberWithRole, type Role } from './roles'
 
 /**
  * The authorization model. PURE TypeScript — imports only ./roles, ./personal-data's types and the app-config seam
@@ -110,6 +110,17 @@ export type AbilitySubject = AppSubjectFields & {
      * themselves, and an erasure an operator started is the operators' to cancel. Read from the request row.
      */
     requestedBy?: string | null
+    /**
+     * A `Membership`'s current role: the role the member holds, or the role an invitation offers (safeinsights/sssb#123).
+     * Changing a member's role, removing them and revoking an invitation are judged against it, so a manager below admin
+     * cannot act on an admin. Read from the identity provider (`auth.getMember`, `auth.listMembers`), never the client.
+     */
+    memberRole?: Role | null
+    /**
+     * The role a `Membership` create (an invitation) or update (a role change) would grant: only a role the actor may
+     * grant (`grantableRoles` in ./roles.ts) is admitted.
+     */
+    grantRole?: Role | null
 }
 
 /**
@@ -342,7 +353,12 @@ function inActiveOrg(subject: AbilitySubject, activeOrgId: string): boolean {
  * Compile the rule table for one actor. The framework rules (deny by default):
  * - manageAll → allow everything (held by a member acting AS the app's operator org; see above).
  * - Job:        read = sameOrg;  create              = !restricted && sameOrg.
- * - Membership: read = sameOrg;  create|manage        = canManageOrg && sameOrg.
+ * - Membership: read = sameOrg;  create|manage        = canManageOrg && sameOrg, and for create a `grantRole`, when
+ *               given, the actor may grant (`mayGrantRole`: admin any role with standing, staff the assignable ones);
+ *               update (change a member's role) = canManageOrg && sameOrg && an `ownerId` that is not the actor, a
+ *               `memberRole` the actor outranks (`mayManageMemberWithRole`: staff never acts on an admin) and a
+ *               `grantRole` the actor may grant; delete (remove a member, revoke an invitation) = the same, without
+ *               `grantRole`. Missing any of those fields denies (safeinsights/sssb#123).
  * - Org:        read = sameOrg;  update|manage         = canManageOrg && sameOrg.
  * - User:       update = self only (subject.ownerId === actor.userId); erase = self only, unless the app's policy
  *               says `selfErase: 'none'`; export = self only, when the policy says `selfExport`. Another person is
@@ -466,11 +482,27 @@ export function defineAbilitiesFor(actor: Actor): Ability {
                 if (action === 'read') return personSameOrg(subject)
                 if (action === 'create') return !person.restricted && personSameOrg(subject)
                 return false
-            case 'Membership':
+            case 'Membership': {
                 if (action === 'read') return personSameOrg(subject)
-                if (action === 'create' || action === 'manage')
-                    return canManageOrg(person.role) && personSameOrg(subject)
-                return false
+                const manager = canManageOrg(person.role) && personSameOrg(subject)
+                if (action === 'manage') return manager
+                // An invitation: a role the actor may grant, when the caller names it (SSSB's handler always does).
+                if (action === 'create') {
+                    return manager && (subject.grantRole == null || grantable(person.role, subject.grantRole))
+                }
+                if (action !== 'update' && action !== 'delete') return false
+                // Someone else's membership (or an invitation, whose id is never a user's), of a rank the actor may act on.
+                const target =
+                    manager &&
+                    typeof subject.ownerId === 'string' &&
+                    subject.ownerId !== '' &&
+                    subject.ownerId !== person.userId &&
+                    typeof subject.memberRole === 'string' &&
+                    isRole(subject.memberRole) &&
+                    mayManageMemberWithRole(person.role, subject.memberRole)
+                if (action === 'delete') return target
+                return target && subject.grantRole != null && grantable(person.role, subject.grantRole)
+            }
             case 'Org':
                 if (action === 'read') return personSameOrg(subject)
                 if (action === 'update' || action === 'manage')
@@ -547,6 +579,11 @@ export function defineAbilitiesFor(actor: Actor): Ability {
         can,
         cannot: (action, subject) => !can(action, subject),
     }
+}
+
+/** Whether `role` is a role at all, and one a member holding `actorRole` may grant. */
+function grantable(actorRole: Role, role: unknown): boolean {
+    return typeof role === 'string' && isRole(role) && mayGrantRole(actorRole, role)
 }
 
 /** The loose record {@link personFieldsOf} copies into, before it is validated. */

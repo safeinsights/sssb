@@ -15,6 +15,9 @@ import type {
     AuthUser,
     CreatedInvite,
     InviteInput,
+    InviteRevocation,
+    MemberRemoval,
+    MemberRoleChange,
     Membership,
     MemberStanding,
     OrgRef,
@@ -24,6 +27,7 @@ import { AuthRequiredError, ForbiddenError } from '../../ports/errors'
 import { authSettings } from '../auth-tenancy'
 import {
     accountMethods,
+    refuseTeamChange,
     type ProviderAccountRecord,
     type ProviderAccounts,
     type ProviderIdentitySource,
@@ -321,6 +325,58 @@ function accountRecord(user: NonNullable<ClerkUser>): ProviderAccountRecord {
     }
 }
 
+/** An org membership as the port lists it. */
+function activeMembership(m: {
+    id: string
+    publicMetadata: unknown
+    publicUserData?:
+        { userId: string; firstName: string | null; lastName: string | null; identifier: string } | null | undefined
+}): Membership {
+    const data = m.publicUserData
+    return {
+        // The USER id, never the membership resource id: Membership.id must share
+        // AuthUser.id's namespace (notify exclusion, notification recipients, assignee ids
+        // all compare the two) — the fake adapter's person ids already do.
+        id: data?.userId ?? m.id,
+        name: data ? `${data.firstName ?? ''} ${data.lastName ?? ''}`.trim() || null : null,
+        email: data?.identifier ?? '',
+        role: roleFrom(m.publicMetadata),
+        status: 'active',
+    }
+}
+
+/** A pending org invitation as the port lists it. */
+function invitedMembership(i: { id: string; emailAddress: string; publicMetadata: unknown }): Membership {
+    return { id: i.id, name: null, email: i.emailAddress, role: roleFrom(i.publicMetadata), status: 'invited' }
+}
+
+/**
+ * Runs `act` on the org holding `slug` (its remembered id), or answers `absent` when Clerk has no such org, or answers
+ * 404 to a call `act` makes: a remembered org deleted since is then forgotten, so it is asked afresh next time. For
+ * team management, where a 404 means the thing acted on is gone (the org, or the membership or invitation in it).
+ */
+async function inOrg<T>(slug: string, absent: T, act: (organizationId: string) => Promise<T>): Promise<T> {
+    const organizationId = await organizationIdOrNull(slug, true)
+    if (!organizationId) return absent
+    try {
+        return await act(organizationId)
+    } catch (error) {
+        if (!isNotFound(error)) throw error
+        forgetOrganizationId(slug)
+        return absent
+    }
+}
+
+/**
+ * Whether `userId` is an active member of the org, asked as `getMember` asks: the org's memberships filtered to the user,
+ * then matched on the user, so an ignored filter can never make the call act on somebody else.
+ */
+async function isActiveMember(organizationId: string, userId: string): Promise<boolean> {
+    const client = await guardedClient()
+    const memberships = await client.organizations.getOrganizationMembershipList({ organizationId, userId: [userId] })
+    return memberships.data.some((m) => m.publicUserData?.userId === userId)
+}
+
 /**
  * Clerk's accounts as a personal-data request reaches them (ADR-0016), with no tenant in them: ../configured-auth.ts
  * `accountMethods` confines each call to its tenant. AUTHORED — CUTOVER (`auth-erasure`): typechecked against
@@ -607,27 +663,7 @@ export const realAuth: AuthPort = {
             forgetOrganizationId(orgSlug)
             return []
         }
-        const active: Membership[] = members.map((m) => {
-            const data = m.publicUserData
-            return {
-                // The USER id, never the membership resource id: Membership.id must share
-                // AuthUser.id's namespace (notify exclusion, notification recipients, assignee ids
-                // all compare the two) — the fake adapter's person ids already do.
-                id: data?.userId ?? m.id,
-                name: data ? `${data.firstName ?? ''} ${data.lastName ?? ''}`.trim() || null : null,
-                email: data?.identifier ?? '',
-                role: roleFrom(m.publicMetadata),
-                status: 'active' as const,
-            }
-        })
-        const invited: Membership[] = invitations.map((i) => ({
-            id: i.id,
-            name: null,
-            email: i.emailAddress,
-            role: roleFrom(i.publicMetadata),
-            status: 'invited' as const,
-        }))
-        return [...active, ...invited]
+        return [...members.map(activeMembership), ...invitations.map(invitedMembership)]
     },
 
     /**
@@ -669,6 +705,61 @@ export const realAuth: AuthPort = {
             status: 'invited',
             acceptUrl: created.url,
         }
+    },
+
+    /**
+     * The role is the membership's `publicMetadata.role`, where `createInvite` writes it and every read takes it from
+     * (`roleFrom`); Clerk merges the update into the membership's metadata. Clerk's own organization role (`org:member`)
+     * is left alone: SSSB reads none of it, and the custom UI is the only one. AUTHORED — CUTOVER (`auth-team`).
+     */
+    async updateMemberRole(change: MemberRoleChange): Promise<Membership | null> {
+        refuseTeamChange(change)
+        const client = await guardedClient()
+        return inOrg(change.orgSlug, null, async (organizationId) => {
+            if (!(await isActiveMember(organizationId, change.userId))) return null
+            const updated = await client.organizations.updateOrganizationMembershipMetadata({
+                organizationId,
+                userId: change.userId,
+                publicMetadata: { role: change.role },
+            })
+            return activeMembership(updated)
+        })
+    },
+
+    /** Clerk's membership deletion; the account and its other organizations stay. AUTHORED — CUTOVER (`auth-team`). */
+    async removeMember(removal: MemberRemoval): Promise<boolean> {
+        refuseTeamChange(removal)
+        const client = await guardedClient()
+        return inOrg(removal.orgSlug, false, async (organizationId) => {
+            if (!(await isActiveMember(organizationId, removal.userId))) return false
+            await client.organizations.deleteOrganizationMembership({ organizationId, userId: removal.userId })
+            return true
+        })
+    },
+
+    /**
+     * The invitation is read in the org first, and revoked only when Clerk says it belongs to that org and is pending:
+     * the id comes from a request, and must never reach another org's invitation. AUTHORED — CUTOVER (`auth-team`).
+     */
+    async revokeInvite(revocation: InviteRevocation): Promise<Membership | null> {
+        const client = await guardedClient()
+        return inOrg(revocation.orgSlug, null, async (organizationId) => {
+            const invitation = await client.organizations.getOrganizationInvitation({
+                organizationId,
+                invitationId: revocation.inviteId,
+            })
+            if (invitation.organizationId !== organizationId || invitation.status !== 'pending') return null
+            await client.organizations.revokeOrganizationInvitation({ organizationId, invitationId: invitation.id })
+            return invitedMembership(invitation)
+        })
+    },
+
+    /** Clerk's organization name, which the switcher shows (`listMyOrgs`). AUTHORED — CUTOVER (`auth-team`). */
+    async updateOrgName(orgSlug: string, name: string): Promise<void> {
+        const client = await guardedClient()
+        await inOrg(orgSlug, undefined, async (organizationId) => {
+            await client.organizations.updateOrganization(organizationId, { name })
+        })
     },
 
     async listMyOrgs(): Promise<OrgRef[]> {

@@ -71,6 +71,18 @@ export class PreconditionFailedError extends Error {
 }
 
 /**
+ * Thrown by the auth port when changing a member's role, or removing them, would leave their team with no active admin
+ * (safeinsights/sssb#123). A precondition, so an app's `respond.ts` that answers `PreconditionFailedError` answers this
+ * too; SSSB's `mapPortError` answers it first, 409 `{ error: 'last-admin' }`, so the team screen can say why.
+ */
+export class LastAdminError extends PreconditionFailedError {
+    constructor(message = 'the team would have no admin left') {
+        super(message)
+        this.name = 'LastAdminError'
+    }
+}
+
+/**
  * Why the database can't serve a call now. `resuming`: a paused cluster is starting. `throttled`: it refused the call
  * for load, as it may while a cluster resumes. `timed-out`: a statement ran past the transport's limit. `unavailable`:
  * the writer or the database service is not available.
