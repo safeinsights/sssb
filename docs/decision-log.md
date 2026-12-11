@@ -12764,6 +12764,7 @@ an app split) ran in no shard, and nothing said so. Decisions made here:
   such a value; accepted.
 - **Not changed: both shards still start every `webServer`.** Playwright starts them whatever the project filter. That
   costs time, not coverage, and is left as the issue describes it.
+
 ## The RLS coverage check judges privileges, predicates and partitions (2026-12-11, `fix/rls-truncate-coverage`)
 
 safeinsights/sssb#343 and safeinsights/sssb#212 were three gaps in one function, `proveRlsCoverage`
