@@ -6,7 +6,7 @@ import esFramework from '../../i18n/messages/es.json'
 import { authorize } from '../../authz/authorize'
 import type { AbilitySubject } from '../../core/abilities'
 import { auditVerbGroupProblems, seamAuditVerbGroups } from '../../core/audit-list'
-import { mergeMessages, type MessageTree } from '../../i18n/messages'
+import { composeMessages, type MessageTree } from '../../i18n/messages'
 import type { AuthUser } from '../../ports/auth'
 import { ForbiddenError } from '../../ports/errors'
 import { auditListSubjectFor } from '../../server-lib/audit-list'
@@ -38,8 +38,8 @@ export const auditSeam: CheckImpl = {
         'every group of the app’s has a plain label in every locale': async () => {
             const { loadAppMessages } = await import('@sssb/app-config/messages')
             const catalogs = {
-                en: mergeMessages(enFramework, await loadAppMessages('en')),
-                es: mergeMessages(esFramework, await loadAppMessages('es')),
+                en: composeMessages({ framework: enFramework, app: await loadAppMessages('en') }),
+                es: composeMessages({ framework: esFramework, app: await loadAppMessages('es') }),
             }
             expect(auditGroupLabelProblems(seamAuditVerbGroups(), catalogs)).toEqual([])
         },

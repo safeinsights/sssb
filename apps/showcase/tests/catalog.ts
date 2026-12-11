@@ -14,13 +14,15 @@ export function welcome(locale: string): Record<string, string> {
     return catalog.welcome
 }
 
-/** A Simulator notice from the FRAMEWORK's catalog (SSSB owns the panel's copy), with its one `{name}`
- *  placeholder filled — so a spec can match the whole notice rather than a fragment two notices share. */
+/** A Simulator notice as the app serves it (SSSB owns the panel's copy; the app's catalog may override a key of it),
+ *  with its one `{name}` placeholder filled — so a spec can match the whole notice rather than a fragment two notices
+ *  share. */
 export function simulatorNotice(locale: string, key: string, name: string): string {
-    const file = path.resolve(__dirname, `../../../packages/kit/src/i18n/messages/${locale}.json`)
-    const catalog = JSON.parse(readFileSync(file, 'utf8')) as { simulator: Record<string, string> }
-    const template = catalog.simulator[key]
-    if (typeof template !== 'string') throw new Error(`SSSB's ${locale} catalog has no simulator.${key}`)
+    const read = (file: string) =>
+        JSON.parse(readFileSync(path.resolve(__dirname, file), 'utf8')) as { simulator?: Record<string, unknown> }
+    const own = read(`../messages/${locale}.json`).simulator?.[key]
+    const template = own ?? read(`../../../packages/kit/src/i18n/messages/${locale}.json`).simulator?.[key]
+    if (typeof template !== 'string') throw new Error(`the ${locale} catalogs have no simulator.${key}`)
     return template.replace('{name}', name)
 }
 

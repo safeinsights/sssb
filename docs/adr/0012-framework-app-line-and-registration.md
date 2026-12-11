@@ -1406,3 +1406,21 @@ substitution that loads something, a nearer `node_modules` copy of the kit, or a
 a route written to fool the scan: a `paths` entry that sends the kit's own spelling to a directory whose `package.json`
 names the kit's file as its `types`, and an alias the scan never reads (a bundler's own `resolve.alias`). The
 `authz-mutations` check also says in one line when the app's tsconfig sends `@sssb/kit/authz/authorize` elsewhere.
+
+## Addendum (2026-12-11): an app's catalog may override a framework message
+
+The namespace partition stays as "Composed unions" states it: FRAMEWORK and APP namespaces are disjoint, and the
+composed catalog's top-level keys are exactly their union. What changes is what an app's catalog may hold: besides
+its own namespaces, a framework namespace with keys the framework's catalog already has, each an override of the
+framework's message (safeinsights/sssb#517). Every load site composes the two halves with one helper,
+`composeMessages({ framework, app })` in `packages/kit/src/i18n/messages.ts`, so the app's message wins at each: the
+request config and a person's copy of their data on the server (both through `packages/kit/src/i18n/load.ts`), and
+each app's static demo. The conformance suite's `i18n-partition` check holds an override to a message that exists, in
+every locale, with no argument or tag the framework does not pass, each argument formatted as a value the framework
+passes can be (`overrideProblems` in `packages/kit/src/testing/conformance/i18n.ts`). The framework's copy is
+written for any app; the demonstration app's developer-facing sign-in subtitle is its own override.
+
+**Rejected.** A separate overrides file or seam export (`loadAppOverrides`): a second door for the same catalog, which
+every app would have to wire and every load site to read, where the app's catalog already reaches each one. Copy as
+screen props (a `subtitle` prop on `SignInScreen`): it reaches one screen and leaves every other framework string,
+the emails' included, fixed.

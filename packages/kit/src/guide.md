@@ -430,6 +430,37 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   authorize there, and hand the component the rows. A person the page's `authorize` refuses gets its `ForbiddenError`
   instead of the page, so a page a person without standing may open checks `canInActiveOrg` first and sends them
   where they have something to see.
+- Team management is the kit's. Mount its handlers, one line each, from
+  `@sssb/kit/server-lib/team-handlers` under `src/app/api/org/`, as the generated app does:
+    - `invites/route.ts`: `inviteToTeamPOST` as POST;
+    - `invites/[id]/route.ts`: `revokeInviteDELETE` as DELETE;
+    - `members/[id]/route.ts`: `changeMemberRolePUT` as PUT and `removeMemberDELETE` as DELETE;
+    - `route.ts`: `renameTeamPUT` as PUT.
+
+    The generated app's team page, `src/app/[locale]/(protected)/org/`, shows them through `OrgScreen` and
+    `useTeamActions` (`@sssb/kit/components/team-actions`). An invitation's link lands on `src/app/[locale]/accept-invite/page.tsx`,
+    which renders `AcceptInvitationPage` (`@sssb/kit/server-lib/accept-invite-page`), and in simulated mode posts to
+    `src/app/api/auth/accept-invite/route.ts`, which opens with the simulated-mode 404 and calls `acceptInvite`
+    (`@sssb/kit/adapters/fake/auth`): an app that invites mounts both. Who may do what is `Membership`'s and `Org`'s rule:
+    - a team's managers act;
+    - an admin acts on anyone and grants any role but `none`, admin included;
+    - staff never acts on an admin and never grants admin;
+    - nobody acts on themselves;
+    - the auth port refuses to take the team's last admin away (`LastAdminError`, a 409 `last-admin`).
+
+    If a route of your own calls the auth port's `updateMemberRole`, `removeMember` or `revokeInvite`, it keeps the
+    handlers' rules itself:
+    - it reads the target in the session's active team's `auth.listMembers` (the active member, or the pending
+      invitation), which lists a member whose account lost its standing too;
+    - it authorizes `update` or `delete` on `Membership` with the target's `ownerId` and `memberRole` and, for a change,
+      the `grantRole`;
+    - it answers a refusal as a missing target;
+    - it passes the role it read as `expectedRole`, so the change is refused (a 409) if an admin changed it meanwhile;
+    - it asks for a recent second factor before it changes or removes a role.
+
+    A team's name lives in its row and in its identity provider's organization, so rename both with `renameTeam`
+    (`@sssb/kit/server-lib/team`), never the row alone. Whatever reads a team's name without a session reads the row.
+
 - In `appAbilityRules`, grant org-scoped access through the `sameOrg` you are handed, never by a role alone: `sameOrg` is
   false for a person without standing, and a rule that grants because a role is not some other role would grant
   `none` too.
@@ -512,7 +543,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   (`@sssb/kit/ports/errors`) unless the session passed a second factor that recently. Called without the guard it is
   the stricter choice: it asks every person on that route for a recent factor, the setting off included, and sends one
   with no authenticator app to set one up first. Nothing holds your own routes to it: SSSB's own helpers step up only
-  personal data (below). Answer it
+  team management (above) and personal data (below). Answer it
   in `src/app/api/respond.ts` with 403 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol }` (`enrol` is true for a
   person with no authenticator app: nothing set up, or a phone alone, which a step-up cannot ask for), before the
   `ForbiddenError` line, and make the call from the browser through
@@ -536,8 +567,15 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 
 - No hard-coded UI strings: all copy goes through next-intl, accessible names, placeholders, titles and alt text
   included (`sssb/no-jsx-literals`, `sssb/no-literal-a11y-copy`). The app's namespaces live in `messages/en.json` and
-  `messages/es.json`; the framework ships its own catalog, and the two are deep-merged wherever messages load. The
-  merged catalogs stay key- and placeholder-identical.
+  `messages/es.json`; the framework ships its own catalog, and the two are composed wherever messages load, with
+  `composeMessages` from `@sssb/kit/i18n/messages` (the static demo's `src/demo-static/messages.ts`): the app's over the
+  framework's. The composed catalogs stay key- and placeholder-identical.
+- To change the framework's copy (the sign-in screen's subtitle, the team switcher's label), put the key in your own
+  catalog under its framework namespace, `"auth": { "signInSubtitle": "…" }`, in every locale: your message wins on the
+  server, in emails, in a person's copy of their data and in the static demo. An override names a message the
+  framework's catalog has, and may leave out the framework's arguments and tags but use no other, nor format one as a
+  value it is not (a date as plain text); the conformance
+  suite's `i18n-partition` check holds it there, and names an override whose key an upgrade renamed or removed.
 - The deployment's theme tokens (primary color, radius) are `config/theme.ts`, held in `params.ui.theme` and exported
   by the identity seam as `themeTokens`. A tenant whose seed record sets its own keeps them. Never fork `getTenantTheme`
   to change either.
@@ -587,9 +625,21 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   clears it); an org admin sets the team's through a route of yours that authorizes `update` on the `Org` and calls
   `setOrgTimeZone` (`@sssb/kit/db/org-time-zone`), as `OrgTimeZoneCard` expects. Under a fixed org source the ordinary
   rule admits no one to update the `Org`: authorize on a subject of your own.
+- SSSB's screens offer only what the app uses. The notification preferences grid (`NotificationPrefsSection`) offers
+  the channels the app delivers on, which the notifications seam's optional `notificationChannels` export declares
+  (`export const notificationChannels: readonly NotificationChannel[] = ['in_app', 'email']`; every channel without
+  it), and the fan-out sends on no other: the declaration governs the delivery of every kind, SSSB's own included (a
+  held erasure's notice, a job's end, a copy of a person's data being ready), not only what the grid offers. Keep
+  `in_app` in it while `personalData.policy.notifyDuringHold` is not `'none'`: a team admin pauses a held erasure from
+  the notice in the bell, which an email of it does not link to. A channel you add (SMS through a provider, say) is
+  delivered on only once it is listed. The Simulator shows its SMS tab only to an app that delivers on SMS. The grid
+  offers every registered kind, less the held-erasure notice under `notifyDuringHold: 'none'`; pass `kinds` to offer
+  fewer (`job.completed`, say, in an app with no job kinds) and `channels` to offer fewer channels, and `title` and
+  `hint` to render one section per group of your kinds. The static demo's team page shows the webhook endpoints card
+  unless the webhooks seam exports `webhookEndpoints = false`; on the server, your team page mounts the card or not.
 - Terms, privacy notice and copyright are yours: their text, any pages or settings for them, and the footer, in your own
   layout. SSSB's sign-in and invitation screens take them as an optional `legal` node, shown below the card: pass it
-  wherever you render `SignInScreen`, `AcceptInviteScreen` or `AcceptInviteShell`, in every branch of the page, and to
+  wherever you render `SignInScreen`, `AcceptInviteScreen`, `AcceptInviteShell` or `AcceptInvitationPage`, in every branch of the page, and to
   `DemoShell` in your static demo. Make it a `'use client'` component, since a page
   may render one without authorizing, with its copy and accessible names from your catalog. Nothing renders without it.
 

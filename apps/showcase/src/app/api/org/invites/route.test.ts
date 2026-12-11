@@ -16,9 +16,8 @@ vi.mock('@sssb/kit/adapters/index', () => ({
     db: {},
 }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
-vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
+vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug, orgNameForSlugs: async () => 'Frontline' }))
 vi.mock('@sssb/kit/server-lib/invite', () => ({ sendOrgInvite: h.sendOrgInvite }))
-vi.mock('@app/seed', () => ({ findOrg: () => ({ name: 'Frontline' }) }))
 
 const ADMIN: AuthUser = {
     id: 'user-ada',
@@ -34,7 +33,7 @@ const ADMIN: AuthUser = {
 
 function post(body: string): Promise<Response> {
     return POST(
-        new Request('http://localhost/api/org/invite', {
+        new Request('http://localhost/api/org/invites', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body,
@@ -52,7 +51,7 @@ beforeEach(() => {
     h.covers.mockResolvedValue(false)
 })
 
-describe('POST /api/org/invite', () => {
+describe('POST /api/org/invites', () => {
     test('200 for one address', async () => {
         const response = await post(JSON.stringify({ email: ' invitee@example.test ', role: 'member' }))
         expect(response.status).toBe(200)
@@ -65,7 +64,7 @@ describe('POST /api/org/invite', () => {
         try {
             // Behind SssbApp, Next's request.url names the server's own bind address.
             const body = JSON.stringify({ email: 'invitee@example.test', role: 'member' })
-            const request = new Request('https://localhost:3000/api/org/invite', {
+            const request = new Request('https://localhost:3000/api/org/invites', {
                 method: 'POST',
                 body,
                 headers: {
@@ -108,7 +107,7 @@ describe('POST /api/org/invite', () => {
     })
 })
 
-describe('POST /api/org/invite: an invitation grants a role that outlives the session (safeinsights/sssb#421)', () => {
+describe('POST /api/org/invites: an invitation grants a role that outlives the session (safeinsights/sssb#421)', () => {
     const body = JSON.stringify({ email: 'invitee@example.test', role: 'member' })
     const enrolled = (ageMinutes: number): AuthUser => ({
         ...ADMIN,

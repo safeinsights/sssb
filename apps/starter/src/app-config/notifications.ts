@@ -1,13 +1,20 @@
-import type { NotificationCopy } from '@sssb/kit/core/notifications'
+import type { NotificationChannel, NotificationCopy } from '@sssb/kit/core/notifications'
 
 /**
  * The APP's notification kinds (the seam side of @sssb/kit/core/notifications.ts, ADR-0012). The framework
  * owns the channels, the resolver, and its own kinds (org.invited, job.completed).
  *
- * EMPTY REGISTRATION: no app kinds. The bell, the prefs screen, email and SMS fan-out all keep working
+ * EMPTY REGISTRATION: no app kinds. The bell, the prefs screen and the email fan-out all keep working
  * on the framework's kinds.
  */
 export const appNotificationKinds = [] as const
+
+/**
+ * The channels this app delivers notifications on, which the preferences screen offers: in the app (the bell) and by
+ * email. SSSB's SMS channel sends nothing in a real deployment (no vendor is wired to it), so it is left out. Leave
+ * the export out to use every channel.
+ */
+export const notificationChannels: readonly NotificationChannel[] = ['in_app', 'email']
 export type AppNotificationKind = (typeof appNotificationKinds)[number]
 
 /** Per-kind payload shapes for the app kinds. There are none, so this contributes nothing to the
