@@ -140,8 +140,9 @@ jobs:
     # versions the pending changesets; `push`'s `verify-release`, from a copy of the checker, judges the staged release,
     # which is then committed and tagged HERE only (the checkout keeps no credentials, so nothing can be pushed);
     # `pack`'s frozen install, `publishable` and `pnpm pack` pack each package; `publish`'s `preflight` re-reads each
-    # tarball and asks npm what it already holds; and `publish`'s own `release.mjs publish` runs the pinned npm's
-    # `publish --provenance --dry-run`, which prints what it would publish. A candidate plan (`-rc.N`) ends the step before packing: out of pre mode none is planned.
+    # tarball and asks npm what it already holds; and `release.mjs publish … --dry-run`, the command release.yml's
+    # `publish` job runs, runs the pinned npm's `publish --provenance --dry-run`, which prints what it would publish. A
+    # candidate plan (`-rc.N`) ends the step before packing: out of pre mode none is planned.
     # Left out: the CI gate (`wait-for-checks`, which this job is part of), and `pack`'s checks that the tag is a plain
     # version on `main` and is the commit that set the version (true by construction here). The job holds no id-token, no environment and no npm token: npm warns that
     # publishing needs a login even on the dry run, and its trusted publishers name release.yml's `npm-publish`

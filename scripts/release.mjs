@@ -35,6 +35,13 @@
 //                                 commit is skipped, so a re-run resumes a release that stopped part-way; one from
 //                                 another commit, or a newer `latest`, fails before anything is published. Needs
 //                                 no installed dependencies.
+//   publish <version> <sha> <tarball> [--dry-run]
+//                                 The publish job, once for each tarball `preflight` listed, and CI's
+//                                 `release-dry-run` with `--dry-run`. Runs the pinned npm publish with provenance and
+//                                 retries a failure whose every npm error code is transient (four attempts, 30, 90 and
+//                                 270 s apart), asking npm's provenance first which commit the version on npm comes
+//                                 from: this commit's is done, another's fails. Prints `published`, `already` or
+//                                 `dry-run`, then the package@version. Needs no installed dependencies.
 //   wait-for-checks <sha>         Both halves of a release. Waits for the `checks` workflow's push run on that
 //                                 commit of `main` to pass, and fails on any other conclusion or after an hour;
 //                                 prints `passed <sha>`. Reads GITHUB_REPOSITORY and GH_TOKEN. Needs no installed
@@ -621,7 +628,8 @@ export const NPM_PUBLISH = ['npx', '--yes', 'npm@11.21.2', 'publish']
 export const NPM_PUBLISH_FLAGS = ['--access', 'public', '--provenance']
 /** The waits between a publish's attempts (safeinsights/sssb#537): four attempts in all. */
 export const PUBLISH_RETRY_DELAYS_MS = [30_000, 90_000, 270_000]
-/** How often, and how far apart, a publish npm calls a conflict asks npm's provenance whether it is this commit's. */
+/** When npm answers a publish with a conflict: how many times, and how far apart, its provenance is asked whether the
+ * version is this commit's. */
 const CONFLICT_CHECKS = 5
 const CONFLICT_CHECK_DELAY_MS = 20_000
 
@@ -735,7 +743,8 @@ export async function publishWithRetry({
 }
 
 /**
- * Runs an npm command, its output shown as it would be and also returned, stdout and stderr together.
+ * Runs an npm command to completion, then writes its stdout and stderr (not live) and returns both, joined. A command
+ * that cannot start returns status null and a made-up `npm error code <errno code>` line, which is not transient.
  * @param {string[]} args
  */
 export function runNpm(args) {
