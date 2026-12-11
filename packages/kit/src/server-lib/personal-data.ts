@@ -737,13 +737,19 @@ export async function pauseRequest(
  */
 export async function resumeRequest(
     deps: PersonalDataDeps,
-    input: PersonalDataMoveInput,
+    input: PersonalDataMoveInput & { now?: Date | undefined },
 ): Promise<PersonalDataRequest> {
     const current = await eraseRequest(deps.db, input.tenantId, input.requestId)
     const to = current.holdUntil === null ? 'requested' : 'held'
+    // Due at its hold's end, or from now if that has passed: a request paused past it is due from its resume, not
+    // counted as waiting since its hold ended (the drain's `overdue`, safeinsights/sssb#485).
+    const resumeAt = input.now ?? new Date()
     const moved = await move(deps.db, input.tenantId, input.requestId, ['paused'], to, {
         pauseReason: null,
-        nextRunAt: current.holdUntil,
+        nextRunAt:
+            current.holdUntil === null || Date.parse(current.holdUntil) >= resumeAt.getTime()
+                ? current.holdUntil
+                : resumeAt,
     })
     await audit(deps.db, input.tenantId, moved, VERB.resumed, input.actor, { detail: { to } })
     return moved

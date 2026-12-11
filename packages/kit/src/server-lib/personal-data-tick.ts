@@ -26,6 +26,11 @@ export interface PersonalDataTickResult {
     exportsLeftForTime: number
 }
 
+/** A drain that stopped on its window having started, listed and left nothing: it returned before it listed a tenant. */
+function windowClosedBeforeStart(result: PersonalDataDrainResult): boolean {
+    return result.stoppedBy === 'time' && result.ran + result.failed + result.deferred === 0
+}
+
 /**
  * The scheduled tick's personal-data work (safeinsights/sssb#101, #388), in its fixed order, each part in its own
  * budget (`runScheduledTick` passes the windows of ../db/drain-budget.ts; a part given none is unbounded):
@@ -100,6 +105,18 @@ export async function runPersonalDataTick(
         // every tick that reaches it late waits for as long as that recurs (safeinsights/sssb#471).
         console.warn(
             `SSSB personal data: ${leftForTime} export(s) left due on this tick with too little of it left to make a copy (export.deadline); they stay due, and a tick that reaches them in time makes them`,
+        )
+    }
+    // A half whose window had closed before it started lists nothing, so it counts nothing overdue either: said on
+    // every tick it happens, since on a deployment where every tick does, due requests are never run
+    // (safeinsights/sssb#485; the app guide's jobs rules).
+    const closed = [
+        ...(windowClosedBeforeStart(erasures) ? ['erasures'] : []),
+        ...(windowClosedBeforeStart(exports) ? ['exports'] : []),
+    ]
+    if (closed.length > 0) {
+        console.warn(
+            `SSSB personal data: the ${closed.join(' and ')}' window had closed before this tick reached them, so it ran and counted none; due requests wait for a tick that reaches them in time`,
         )
     }
     const overdue = erasures.overdue + exports.overdue
