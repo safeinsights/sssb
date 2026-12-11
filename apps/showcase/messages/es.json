@@ -180,6 +180,11 @@
             "cancelled": "retiró una escalación"
         }
     },
+    "auditGroups": {
+        "tickets": "Tickets",
+        "attachments": "Adjuntos",
+        "escalations": "Escalaciones"
+    },
     "auth": {
         "signInSubtitle": "Una sola interfaz de acceso en todos los modos: personas locales en desarrollo y demo, Clerk en producción."
     }

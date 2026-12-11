@@ -207,6 +207,8 @@
         "peopleInvitedBadge": "invitado",
         "peopleOrgRole": "{org} · {role}",
         "peopleAuthenticatorCode": "Código {code}",
+        "peopleLastSeenHere": "Visto aquí por última vez: {when}",
+        "peopleLastSeenIn": "Visto por última vez en {org}: {when}",
         "peopleHint": "Haz clic en una persona para iniciar sesión como ella; elegir a una persona invitada solo cambia qué mundo ves.",
         "snapshotsTab": "Instantáneas",
         "snapshotsResetHeading": "Reiniciar el mundo",
@@ -524,6 +526,10 @@
             "inboundMail": {
                 "title": "Correo que enviaste",
                 "description": "El correo que enviaste a las direcciones de la aplicación."
+            },
+            "peopleDirectory": {
+                "title": "Tu nombre en cada equipo",
+                "description": "El nombre y la dirección de correo verificada que la aplicación registró de tus propias sesiones, en cada equipo que usaste, y cuándo te vio allí por primera y última vez."
             }
         },
         "readme": {
@@ -701,5 +707,39 @@
                 "export-expired": "eliminó una copia caducada de los datos de una persona"
             }
         }
+    },
+    "auditList": {
+        "actor": {
+            "machine": "Una credencial de servicio"
+        },
+        "groups": {
+            "team": "Equipo",
+            "jobs": "Trabajos y programaciones",
+            "integrations": "Webhooks y correo entrante",
+            "personal-data": "Borrado de datos"
+        },
+        "title": "Actividad",
+        "filtersLabel": "Filtrar la actividad",
+        "group": "Tipo de actividad",
+        "allGroups": "Toda la actividad",
+        "anyone": "Cualquiera",
+        "selectedActor": "Persona seleccionada",
+        "from": "Desde",
+        "to": "Hasta",
+        "search": "Buscar",
+        "apply": "Aplicar filtros",
+        "clear": "Quitar filtros",
+        "columnWhen": "Cuándo",
+        "columnWhat": "Qué pasó",
+        "open": "Abrir",
+        "empty": "Todavía no hay actividad.",
+        "emptyFiltered": "Nada coincide con estos filtros.",
+        "loadMore": "Mostrar más",
+        "loading": "Cargando la actividad…",
+        "failed": "No se pudo cargar la actividad. Cambia o quita los filtros y vuelve a intentarlo.",
+        "actorLabel": "Persona",
+        "shown": "{count, plural, one {# entrada} other {# entradas}} en pantalla",
+        "searchTooShort": "Escribe al menos dos caracteres.",
+        "selectedGroup": "Tipo seleccionado"
     }
 }

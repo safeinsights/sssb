@@ -11886,6 +11886,563 @@ done with each, and corrects one sentence of "A layered display time zone" above
   the pending time zone entries it corrects, which no release has carried yet, and the `changeset-required` gate counts
   only an added file.
 
+## A team's audit list, the query and its index (2026-12-10, `feat/audit-list-keyset-index`)
+
+The first slice of safeinsights/sssb#473 (a kit audit list): the query a team's activity page pages through, the
+index it reads, and the `keysetPage` typing it needed. Who may read the list, how a filter or a search resolves, the
+hooks and the screen are later slices on the same branch.
+
+- **`keysetPage` takes a table with no `created_at`, through two overloads.** One requires `orderBy` and accepts any
+  table with an `id` (`KeysetPagedTableName`); the other is the old signature, `orderBy` optional, for a
+  `KeysetTableName`. Rejected: one signature whose trailing argument is optional or required by a conditional type
+  on the table, the approved plan's first choice. Compiled, it refused an inline-arrow caller that leaves `orderBy` out
+  ("Expected 4 arguments, but got 3", the jobs walk in `packages/kit/src/db/rls-proofs.ts`), as if the table were still
+  its constraint, the union of all pageable tables, which share no `created_at`. Also rejected: a sibling `keysetPageBy` (two functions whose contract must stay in
+  step), loosening the bound alone (a table with no `created_at` and no `orderBy` would compile and fail in SQL), and a
+  generated `created_at` column on `audit_events` (a rewrite of an append-only table).
+- **The index is `audit_events_org_at_id_idx`, migration 0029,** on `(tenant_id, org_id, at DESC, id DESC)`. Not
+  named after the `<table>_keyset_idx` convention: an app that paged its own trail may have built that name, and a
+  plain `CREATE INDEX` of it would fail its upgrade. 0029 because the people directory (safeinsights/sssb#474) takes
+  0028 on the same integration branch, in the same release. A plain `CREATE INDEX`: `CONCURRENTLY` cannot run in the
+  migrator's transaction.
+- **A person's own copy of their data is never listed** (`PERSONAL_COPY_AUDIT_ACTIONS` in `@sssb/kit/core/audit`,
+  the maintainer's decision of 2026-12-10). The five `personal-data.export-*` verbs are recorded in the person's org
+  with the person as actor; shown to a team's admins, often the person's manager, they would say who asked for their
+  own data. The trail's scope (`db/audit.ts`) already leaves self-service out, and the design gives admins no part in a
+  copy (only the person may download it). Erasure verbs stay listed: admins already see an erasure's hold and may
+  pause it. The rows stay in the table, for the personal-data service and the person's own copy. Rejected: listing
+  them, and listing them to operators only (who handle requests on their own screen already).
+- **The scope is a branded type minted by an unpublished module** (`db/audit-list-scope.ts`, no `exports` entry), so
+  an app cannot hand the query a `{ tenantId, orgId }` built from a request. It holds the tenant and the org only for
+  now; the slice that authorizes the list adds what its hooks need. Rejected: a plain `{ tenantId, orgId }` parameter,
+  the shape that let a list's org come from anywhere.
+- **`@sssb/kit/db/audit-list` is not published in this slice.** Nothing an app can call reaches it until the list's
+  authorization lands (the next slice mints the scope), so its `exports` entry, and its release-note entry, come with
+  that slice. Rejected: publishing it now, which would release a subpath no app could use.
+- **Filters are lists of values, checked before any query.** A list over 200 values throws (a caller's bug, refused
+  with its name and never its values), a bound that is not an instant throws rather than failing as a cast inside the
+  query, and an empty `verbs`, `actorIds` or search admits nothing, so a filter that resolved to nothing never reads as
+  "no filter". The plan's "capped at 200 before SQL" is a refusal, not a cap. The plan's top-level subject filter is
+  left out: nothing offers one, and a search's subjects cover the
+  use. Rejected: truncating a long list silently, which would change a walk's rows without saying so.
+- **A row's `at` is the pager's own rendering** (`keyset_at`: UTC, microseconds, the same text on every driver), not
+  the column as a driver returns it (node-postgres gives a `Date`, which keeps milliseconds only). `keysetPage`'s rows
+  are now typed with the `keyset_at` they always carried, so reading it needs no cast.
+- **Actor candidates (`listAuditActorIds`)** are the org's distinct `actor_user_id`s with no `:`, most recently active
+  first, at most 200, leaving out anyone whose only rows are their own copy. The list offers one only once the
+  reader's people source names it (a later slice). It reads the org's whole trail, so it is called once when a walk
+  starts, never per page. Rejected: candidates from a people source alone, which the people directory's ids-only
+  reader cannot list; and a window over the org's newest 5000 rows, tried in review. Under RLS Postgres will not use
+  column statistics for a non-leakproof operator such as `LIKE`, so the window's plan still read and sorted the whole
+  trail (the reviewer's EXPLAIN ANALYZE on pglite, as a role RLS applies to: 136k of an org's rows read), and the window narrowed the candidates: one bulk invite of 5000 people would leave
+  everyone else unfilterable and unsearchable by name.
+- **What review left as it is.** A runtime check (a module-private `WeakSet`) refuses a scope the list's authorization
+  did not mint, a cast included; a test refuses a published module that re-exports the minter directly. A transitive
+  re-export or an alias of the minter in SSSB's own code is left to review: the guard is against an app handing the
+  query an org from a request, not against the kit's own code. Bounds must be ISO instants naming their zone, which
+  refuses a few forms Postgres would take (`24:00`, `+0530`); the list's own code writes the bounds.
+
+## The people directory's store (2026-12-10, `feat/people-directory-store`)
+
+The first slice of safeinsights/sssb#474 (with #469): the table every directory strategy that keeps rows shares, its
+erasure, its place in the person's copy and in the replay. Nothing writes it yet; the recording at sign-in and the
+reader come in later slices of the same plan. The plan's decisions (a strategy behind one reader interface, recording
+from each person's own session, per-team rows, former members named on their own team's rows) are the maintainer's,
+recorded with those slices.
+
+- **A surrogate `id`, and `(tenant_id, org_id, user_id)` unique.** The plan named the triple as the primary key. Every
+  framework table has an `id`, and the erasure proof, the conformance check and `expectPersonErased`'s callers key rows
+  by it; the unique constraint is what the recording's upsert converges on. Rejected: the triple as the primary key,
+  which every one of those would need special-casing for.
+- **No DELETE for `app_user`, and UPDATE of four columns alone.** Nothing on the request path removes a row: the
+  recording upserts, and the person's erasure deletes through `sssb_erase_person`, which the plan already required. A
+  later sighting changes the name, the address, the binding and the last sighting, so only those may be updated: a
+  request can never move a recorded name to another person, team or tenant, nor rewrite the first sighting. Rejected:
+  the full grant the plan listed, which would let any route delete anyone's row in its tenant, or rewrite whose it is.
+- **The team is held to the row's tenant.** `(tenant_id, org_id)` references `organizations (tenant_id, id)` (0018's
+  unique pair), cascading on the team's deletion. A foreign key checks no policy, so `org_id` alone would let a row of
+  one tenant name another tenant's team, and go when that team was deleted (both reviewers of this slice). Rejected:
+  `org_id` alone.
+- **An erasure also clears one of the person's addresses from another account's row.** Every other framework table
+  the eraser touches is scrubbed of the person's addresses as well as their id; a directory row of an earlier account
+  of theirs, in a team it no longer acts in, would otherwise keep the address for good. The row is kept with the
+  address null (an address CHECK refuses the unlinked token), and the replay's candidates include the address column
+  so a restored row is found by it. Rejected: the id alone as the person's identity here (the privacy reviewer's
+  alternative), which leaves exactly that row behind.
+- **The row keeps the team's binding (`provider_org_id`) it was written under.** A reader will be shown a row only
+  while that equals the team's binding now, so a team an operator rebinds to another provider organization never shows
+  its new members the old one's people. Rejected: a trigger on `organizations` that deletes the team's rows on a
+  rebind. An operator binds as the database owner, and a trigger runs as the owner with no tenant set, which the
+  forced policy shows no rows (`packages/kit/src/db/rls-coverage.ts`, on FORCE), so it would delete nothing (the plan's
+  second review).
+- **Its own CHECKs.** No empty id and none with a `:` (no machine, `system:` writer or erased pseudonym is ever a row),
+  a name of 1 to 200 characters, an address of the eraser's shape, and a last sighting no earlier than the first.
+- **The export section is `peopleDirectory`.** The conformance suite fails two sections whose names differ only by
+  case, so a generic `directory` was likelier to collide with a section an app already has.
+- **Seed rows for the conformance check only.** `seedPeopleDirectory` (`@sssb/kit/db/seed`, not published) records
+  every seed person in the teams they belong to, and the conformance suite's personal-data check calls it on its own
+  copy of the world, so every app's seed exercises the eraser's delete. A simulated world does not call it: it fills
+  the table from the sessions that sign in, as a deployment does. Rejected: directory rows in `packages/seed` and the
+  fixture's seed, which would name everyone in a fresh dev world before anyone signed in.
+- **Probes, each seen red and then green.** The eraser's `DELETE` removed (the RLS proof suite and the conformance
+  erasure check fail, on the kit's fixture and on the starter); the policy made tenant-blind (coverage fails; with
+  coverage skipped, the directory's own proof fails at its read isolation); FORCE removed (coverage fails); the
+  conformance map's `people_directory` entry removed (the starter's erasure check fails on every seed person); the
+  replay's id column removed, then its address column (each one's new replay test fails: the restored person is
+  reconciled instead of erased again); the foreign key on `org_id` alone (the cross-tenant team is accepted); the full
+  UPDATE grant (a request moves a row's tenant); the address clearing disabled (the erasure proof's counts and its
+  earlier-account row).
+- **For the recording (next slice).** Its upsert keeps the last sighting from moving back
+  (`GREATEST(people_directory.last_seen_at, excluded.last_seen_at)`, as the store's proof writes it), so a clock behind
+  the stored first sighting cannot fail the row's CHECK for good; and it logs a failed write by SQLSTATE and constraint
+  alone, since Postgres's error detail prints the whole row, name and address included (the privacy reviewer).
+
+## A team's audit list, who may read it (2026-12-10, `feat/audit-list-authorization`)
+
+The second slice of safeinsights/sssb#473: the subject the list is read on, the scope its query reads in, the pure half
+the server, the screen and the static demo share, and the `audit-seam` conformance check. The people source, the hooks
+and the search are the next slice; the screen the one after.
+
+- **`AuditEvent`, a framework subject: `read` is `canManageOrg && sameOrg`.** A team's admins and staff, operators
+  through the staff org, and nobody else; nothing but a read; no machine. Rejected: `Membership` read, which
+  `loadAuditActors` asks and every member with standing holds (they would read every admin's action); and leaving the
+  subject to each app, which would re-decide the framework's own trail in every one.
+- **An app subject named like a framework one fails to compile**, in `@sssb/kit/core/abilities`, naming the clash
+  (`appSubjectTypeNamesAFrameworkSubject`). The switch reaches SSSB's case first, so an app's `AuditEvent` would be
+  decided by SSSB's rule. Rejected: the approved plan's conformance assertion, since `AppSubjectType` is a type the
+  suite cannot read at run time; the compiler can, in every app's own program.
+- **The subject is one seam export, `auditListSubject(user)`, never an argument.** `auditListSubjectFor` reads it, and
+  refuses at run time any of SSSB's subjects but `AuditEvent`: a subject anyone may read (`Notification` with the
+  reader as owner) would open the trail to all. Its type (`AuditListSubjectOf`) admits only the app's subjects or
+  `AuditEvent`. Rejected: a subject parameter on `authorizeAuditList`, which a route could vary.
+- **`audit-seam` refuses a `restricted` outsider unless the app's parameters say provider.** It always refuses a person
+  of role `none`; it refuses `restricted` too unless the app's `params.auth.orgSource` is `provider` (so also when it is
+  absent, mistyped or cannot be read).
+  Under a provider org source `restricted` is a member's role, which an app may choose to admit to the trail; under a
+  fixed one every person of the identity provider is placed so. Found building the check: the fixture's `Docket`
+  admits a restricted member to read. Rejected: refusing `restricted` under every source, which fails a provider-source
+  app for a choice that is its own.
+- **The scope gains `orgSlug` and the reader's `actor`** (`abilityActorFromUser(user, orgId)`, anchored to the org's
+  row id, as round 1 of review below explains). The hooks of the next slice ask the reader's abilities of it. `authorizeAuditList`
+  authorizes before it looks up the tenant and the org, so an org with no row is a `NotFoundError` only for a reader
+  the subject admits.
+- **The `auditList` catalog namespace lands now, not with the screen.** It holds SSSB's four group labels and
+  `auditList.actor.machine`: a machine's id does not travel to the browser, so the wire's label for it needs copy of
+  its own. Rejected: sending the machine's id so `auditTrail.actor.machine` could print it.
+- **Groups.** SSSB's are `team`, `jobs`, `integrations` and `personal-data` (erasures only; a person's own copy is never
+  listed), and a test holds every other framework verb in exactly one. The app's come first, in its order; a framework
+  verb the app claims leaves SSSB's group, and a group left empty is dropped. A malformed seam throws, naming each
+  problem, where `audit-seam` fails the app first.
+- **The URL query is parsed for shape only.** Whether a group or an actor is one the reader is offered is the
+  server's (next slice). A field given twice, a group id not of the group shape, an actor holding a `:`, a day outside
+  1970..9998 or not on the calendar, `from` after `to`, and a search term outside 2..100 code points are each
+  `invalid`, naming the field.
+- **A day's end is null where the day itself was skipped** (`zonedDayEnd`), as its start is, so a range ending on a day
+  a zone skipped is refused rather than silently widened to the next. The search steps a quarter hour, then halves to
+  the second, inside 16 hours of the day's UTC midnight: about 100 `Intl` calls a search. `zonedDayEnd` makes two (it
+  checks the day has a start, then searches for the next day's), so a range's two bounds cost about 300 (counted in
+  America/Chicago).
+- **What a hook's answer keeps** (`auditRowExtra`): a non-blank string `detail`, cut to 120 code points; an `href` that
+  `sameOriginPath` accepts; neither when it holds `erased:` anywhere. A row whose subject, or any string of whose
+  detail, holds `erased:` is never handed to a hook (`auditHookRows`). The test is `includes`, not `startsWith`: it
+  withholds more than the eraser writes, never less.
+- **One filter type in both halves.** `AuditRowFilter` lives in `@sssb/kit/core/audit-list`; the query's
+  `AuditEventFilter` is that type, and `filterAuditRowsInMemory` holds its meaning in memory for the static demo.
+- **What round 1 of review changed.** An Opus code reviewer and a Fable reviewer on authorization found no read
+  through SSSB's rule or `authorizeAuditList` that should not be.
+    - Both found that `audit-seam` judged its outsiders in an invented org only, so a subject the app anchors to its home
+      org itself (`{ type: 'Desk', orgId: 'main' }`) passed while admitting everyone a fixed org source places there. The
+      check now also places them in the app's `params.auth.homeOrgSlug`, and makes them as favourable as a stranger can
+      be (a verified address, a second factor passed just now).
+    - A percent-encoded token in a hook's `href` passed; a path is now also checked decoded, and one that will not decode
+      is dropped. The token test reads keys and any letter case, and withholds past its depth limit rather than passing.
+    - `zonedDayStart` kept one formatter per spelling of a zone; it now takes only an IANA name and canonicalises it, so
+      the cache is bounded.
+    - The scope's actor is anchored to the org's row id (as `sessionCaller` anchors one), since what the list asks of the
+      reader is asked about rows. `auditListSubjectFor` returns a copy carrying the type it judged. A hook's rows are a
+      projection without the actor; an item copies a hook's `detail` and `href` by name, and drops a `which` holding a
+      token. The in-memory filter compares instants to the microsecond and refuses a malformed bound, as the query does.
+    - The clash check also refuses an `AppSubjectType` of `string`.
+- **Left as they are, with reasons.**
+    - The check reads `params.auth.orgSource`, while the auth adapter reads `AUTH_ORG_SOURCE`, which `SssbApp` sets from
+      the parameter. A deployment that sets the variable against its parameters is misconfigured in more than this, and
+      the kit's source may not read the environment. Anything but `provider` is judged strictly.
+    - `AuditEvent` read is not limited to a session. The kit's own entry, `authorizeAuditList`, takes a session's
+      `AuthUser`, and a personal token's holder who is an admin may read what the admin may. Refusing other credentials
+      is the app's to decide, per route.
+- **What round 2 changed** (a Fable reviewer, on round 1's fixes; every finding was in them).
+    - The home-org outsider was judged with every outsider role, so a fixed-source app whose home org is its staff org
+      (which the auth adapter allows) could never pass: a `restricted` person there wields the operators' power. The home
+      org is now judged with the role the source gives (`defaultRole`, `none` when left out).
+    - A hook's `href` is decoded escape by escape (`%XX` to its byte), as often as it nests, up to four rounds; one still
+      changing after that is withheld. Decoding once missed an encoded path inside a query parameter, and
+      `decodeURIComponent` threw on a lone `%`, dropping a legitimate link.
+    - `auditListSubjectFor` refuses a class instance, whose getters a copy would lose.
+    - The in-memory filter compares instants as microseconds since the epoch, so a bound whose offset carries it past
+      year 9999 in UTC still sorts after every row.
+    - The code rounds stop here: round 2 found defects only in round 1's fixes, each small and local.
+
+## Recording people in the directory from their own sessions (2026-12-10, `feat/people-directory-hook`)
+
+The second slice of safeinsights/sssb#474 (with #469): the strategy that fills `people_directory`, its reader, the
+deployment's switch, and the auth port's hook. The plan's decisions (a strategy behind one reader interface; recording
+from each person's own session, never a listing of the provider's users; per-team rows; under a fixed org source,
+nobody but whom the app's rule admits) are the maintainer's, 2026-12-06 and 2026-12-10.
+
+- **The hook is in `getCurrentUser` and `requireUser`, after the second-factor check.** `resolve()` also serves
+  `refusal`, `listMyOrgs`, `setActiveOrg`, `secondFactorCoversPerson` and `pendingSecondFactor`, so recording there
+  would record a session still owing a required factor. `placed()` and `bound()` now hand back the org row the binding
+  check already read, so a sighting under the provider's organizations costs no read of its own. Rejected: recording in
+  `resolve()`; reading the org row again in the strategy.
+- **The strategy is an adapter beside `org-rows.ts`, injected into the port.** `adapters/people-directory.ts` builds one
+  per database handle from the settings (`peopleDirectoryOf`), so every reader and the port share one memo; nothing of
+  it is published but the reader's types (`@sssb/kit/core/people-directory`). Rejected: a published strategy, which
+  would let any route record or list people.
+- **What the strategy decides, and what the port does.** The port hands over a resolved session of a person acting in
+  a team; the strategy applies the recording rules (standing in a bound team under the provider's organizations; the
+  app's `peopleDirectoryRecords` under a fixed org source, nobody without it), so a later strategy can apply its own.
+- **A bounded, best-effort write.** The port awaits the write (a write left unawaited may be frozen with the server
+  function) for at most a second; past it the request goes on, and the write may still land within its deadline. A
+  failure or an overrun is logged once and held off: five minutes for that person in that team, and thirty seconds for
+  the whole process when the database could not take the write at all (no answer in time, a connection, resource or
+  shutdown SQLSTATE, or no SQLSTATE: a socket's errno is not one). A write the database refused for its data holds off
+  that person alone. Rejected: an unbounded await, which would put a resuming Aurora's wake-up on every signed-in page;
+  `after()`, which ties an adapter to Next; pausing the process for any failure, which lets a few people whose rows can
+  never be written keep it paused.
+- **One statement, with a deadline.** The write is one `INSERT … SELECT … ON CONFLICT` that writes nothing while an
+  erasure of the person is running or settling, nor once the sighting's deadline (two minutes after the session was
+  read, by the server's clock) has passed by the database's clock, nor when that deadline is more than three minutes
+  ahead of it. The same statement sets `idle_in_transaction_session_timeout` for its own transaction. Together they keep
+  a write held up past its request (a function frozen mid-write) from landing after an erasure's settle pass (15
+  minutes), whatever the server's clock says. Four Data API calls per write, as the plan said. Rejected: a guard read
+  before the upsert (five calls, and a window between the two); no deadline (the round 1 privacy review: a thawed
+  function could restore a row after the erasure was done).
+- **What a process remembers.** A sighting is remembered for an hour per person per team, as an HMAC under a key of the
+  process's own of what it recorded (the cleaned name, the verified address, the role and the team's binding), never
+  the values, and only when it settled something: written, or the rules declined the person. A write the database
+  declined (an erasure under way, or stale by its clock), and a rule that threw, are asked again five minutes later.
+  One person's writes in a team run in order, and a sighting joins a write on its way only while that write is their
+  newest. Rejected: a plain hash (guessable from a name and an address); remembering every outcome, which hid a
+  person's first real sighting for an hour after a stale or declined one (round 2).
+- **What a name may be.** Trimmed, without control or format characters (bidirectional overrides, zero-width ones), at
+  most 200 characters, and null when it is the person's id or holds an `@`. Clerk's adapter puts the primary address,
+  verified or not, or the id, in place of a missing name (`adapters/real/auth.ts`), which would otherwise store an
+  unverified address as a name (round 1's code review, HIGH). An address the column's CHECK would refuse is stored as
+  null rather than fail the row.
+- **The reader is in this slice.** `lookup` reads by id in one team, only rows recorded under the team's binding now,
+  at most 500 ids (more throws), and never an id with a `:`. Who may call it, and with what authorization, is the
+  loader's (the next slice).
+- **No `peopleDirectoryRecords` in the fixture's seam.** The fixture runs the provider's organizations, where the rule
+  is never asked; its lookup is tested with the seam mocked, as `secondFactorRequiredFor`'s is. Rejected: a fixture
+  export no fixture world would exercise.
+- **The Simulator's reset and restore forget the memo of every strategy in the process** (`forgetSightings`, an epoch on
+  `globalThis`), since the rows it remembers writing went with the world. The dev server loads separate copies of these
+  modules for the pages, the Simulator's routes and each hot reload, so a reset in one copy must reach the others
+  (round 1's code review). A write on its way when the world was reset records nothing of itself afterwards.
+- **Left as they are, deliberately.** A row stays when its person stops being admitted (standing lost, a fixed-source
+  rule that no longer admits them, the setting switched off): a former member stays named on their team's trail by
+  the maintainer's choice, and the erasure and the copy still cover the row. Two writes from different server processes
+  for one person may land out of order, within the two-minute deadline; the person's next sighting corrects it. The
+  erasure guard matches the person's id, not an address another account holds: that account's own verified address is
+  its own. (Round 2's privacy review raised the three.)
+- **Probes, each seen red and then green**: recording in `resolve()` (the hook's tests: the other methods and the
+  pending session); no standing check; a fixed org source recording without a rule; an unverified address kept; no
+  erasure guard; no binding filter in `lookup`; `last_seen_at` without the floor; the log printing the error's message;
+  no one-second bound; the reset keeping the memo; no chain per person; a sighting joining any write on its way; no
+  epoch check (in `seen`, and in a failed write's report); no database deadline; no bound on how far ahead a deadline
+  may be; a declined write remembered; a rule's throw taken for a "no"; every failure pausing the process; an errno
+  read as a SQLSTATE; whole addresses only dropped from names; format characters kept; an unshaped address kept.
+
+## The people directory in the Simulator and the static demo (2026-12-10, `feat/people-directory-twins`)
+
+The "Twins" slice of safeinsights/sssb#474: the Simulator's People tab shows where the directory has seen each person,
+and the static demo records the people it signs in.
+
+- **The time comes from a second read of the reader's own rows.** `lookup` answers a name and an address, and the tab
+  wants "last seen". The strategy gains `lastSeen`, over the one query both reads share (team, binding, tenant, id), so
+  a sighting is answered only where a name would be, and nothing with the directory off. Rejected: a `lastSeenAt` on
+  `DirectoryEntry`, a published type for the names an app shows, which would hand every trail reader the time a
+  former member was last in the app; a mark with no time.
+- **The Simulator asks as a reader would.** One team of the person's own tenant at a time (`peopleSightings`): under a
+  fixed org source the home team alone; under the provider's organizations no unbound team. A former member of a team
+  still shows there: their row stays the team's.
+- **The tab's time is the last RECORDED one.** A process records an unchanged person once an hour per team, so the tab
+  can be up to an hour behind their last request. Rejected: recording every request in simulated mode, which would run
+  the dev world unlike a deployment.
+- **The demo records whoever is signed in, in the team they act in**, at sign-in, on each switch of team and on a new
+  name, never a session still owing a second factor, and its copy of a person's data carries the rows. It has no fixed
+  org source, so no fixed-source rule, and keeps only part of the name rule (not blank, no `@`, no unverified
+  address): not the server's character filtering or 200-character cap, for rows that live in one browser tab's memory.
+  Rejected: recording only from the sign-in picker, which would miss the Simulator's "become this person",
+  invitations and team switches.
+- **A saved profile name is the person's own.** The demo kept one saved name for the whole world, which the new rows
+  would have stored, and copied, under the next person signed in (round 1's two reviews). It is now kept by person id,
+  and a copy an operator asks for takes it too (round 2).
+- **A directory that cannot be read leaves the Simulator's summary without sightings**, never without its people: the
+  panel polls it for the viewpoint and the unread badge too.
+- **Left as they are, deliberately** (round 1's reviews). The Simulator reads one team at a time, which a dev world's
+  few teams afford. A hosted simulated build shows sighting times to a signed-out visitor, beside the audit trail and
+  mail it already shows. The demo moves a last sighting at every sign-in and team switch, where a server writes an
+  unchanged person at most hourly.
+- **Probes, each seen red and then green**: every tenant's people asked in every team; an unbound team asked; every
+  team asked under a fixed org source; no binding filter; no team filter; the demo recording a pending session; the
+  demo's reset, and its erasure, keeping the rows; the demo's copy taking everyone's rows; one saved name for the
+  whole demo; an operator's copy taking the seed's name; the summary failing with the directory; the tab saying "here"
+  whatever the team.
+
+## Naming people from the directory (2026-12-10, `feat/people-directory-names`)
+
+The third slice of safeinsights/sssb#474 and the whole of #469: who may read the people directory, through
+`loadPeopleNames` (`@sssb/kit/server-lib/people-names`) and `loadAuditActors`. The plan's rules (names only where the
+reader could already see the person; former members named on their own team's records, the maintainer's choice of
+2026-12-06; an app's own people through the same reader interface) are the maintainer's.
+
+- **One authorized helper, the audit loader on top.** `loadPeopleNames` names people by id in the session's own team
+  for any screen that shows a person; `loadAuditActors` with `ids` builds its `AuditActors` from it, and without `ids`
+  is what 0.20.0 shipped. Rejected: the directory read only inside the audit loader, which would leave every other
+  people screen to read the table itself.
+- **The order of sources.** The current member list first (the person as the team holds them now), then the directory
+  of that team under its binding now, then `appPeople`; each asked only about the ids still unnamed
+  (`chainDirectories`). Rejected: the app's people first, which would let an app's stale table override the provider's
+  current name.
+- **`authorizedByApp` throws under the provider's organizations, and needs `ids`.** Under a fixed org source SSSB's
+  `Membership` rule refuses everyone with `none` and admits everyone with `restricted`, so it cannot be the gate there:
+  the flag says the caller authorized on a subject of its own, as the guide asks of a fixed org source. Under the
+  provider's organizations the rule is the gate, and the flag can never skip it. Rejected: a scan rule over the flag
+  (the plan's first review), since the authorization scan already requires an `authorize(...)` on the handler's path
+  and cannot tell an app subject from another; `auditActorsOf`'s trust model is the same.
+- **Without the flag, a fixed org source reads nothing new.** The directory and `appPeople` are read only for a caller
+  the app authorized; `restricted` passes `Membership` yet is named nobody, so no visitor sees anyone's name.
+- **A fixed org source reads under no binding**, whatever the home org's row holds, since the recording writes none
+  there.
+- **The off switch is read at each call** (`AUTH_PEOPLE_DIRECTORY`), not only when the strategy was built.
+- **`authorizedByApp` stays a flag the kit cannot check.** The privacy reviewer of this slice proposed the app's subject
+  in its place (`{ action, subject }`), authorized by the kit, refusing a framework subject such as `Membership`.
+  Rejected: the authorization scan needs the app's own `authorize(...)` on the handler's path anyway, so a call inside
+  the kit adds no gate the scan sees, and the audit list's page (safeinsights/sssb#473) is built on the planned
+  `{ ids, authorizedByApp }`. What the app must authorize on, and that `Membership` is not it, is said where the flag
+  is documented and in the changeset; the guide says it with the rest of the directory (#474's docs slice). The flag
+  is a `boolean`, and only `true` counts, so a page can pass a computed one.
+- **Ids come from the server's own rows.** The directory answers for any id in the team, so a route that took ids from
+  a request would tell its caller whether a person ever acted there. The option's documentation and the changeset
+  say so; the directory, the member list and `appPeople` are asked only about the ids given.
+- **Only what an entry is.** `chainDirectories` copies an entry's id, name and address, so an app reader that hands back
+  whole rows of its own passes nothing else to a page.
+- **An unbound team reads no directory** under the provider's organizations: a team is placed only through its binding,
+  so a row recorded under none there is not one of its people.
+- **Left for later, filed:** pruning rows nobody will read again (safeinsights/sssb#495) and naming an
+  operator who acted on a team from the staff org (safeinsights/sssb#496).
+- **Probes, each seen red and then green:** the flag accepted under the provider's organizations; a fixed org source
+  reading the directory without the flag; a fixed org source reading under the row's binding; the off switch ignored;
+  no `Membership` authorize; the authorize moved after the reads; pseudonyms and machine ids asked about; the chain
+  asking every reader everything; the chain passing whole entries on; an unbound team reading the directory; the flag
+  or `appPeople` accepted without `ids`; a `false` flag without `ids` refused.
+
+## A team's audit list, one page with its people, search and hooks (2026-12-10, `feat/audit-list-page`)
+
+The third slice of safeinsights/sssb#473: `loadAuditPage`, the people it names and offers, its search, the app's
+detail hooks and subject search, `expectAuditHooksScoped`, and the showcase's route and hooks.
+
+- **Names through #474's `loadAuditActors({ ids })`.** The people source dedupes the ids, drops any holding a `:`, and
+  caps them at the directory's 500. Under a fixed org source it passes `authorizedByApp: true` itself, and only after
+  `authorizeAuditList` passed on the seam's subject (never `AuditEvent` there, which admits no one); an app never sets
+  the flag for the list. Rejected: a people source the app passes in, which could be any reader at all.
+- **The offered actors are read on a walk's first page, and on each page of a search.** The response carries them on
+  the first page only. A search's people can change mid-walk when someone acts in between, which is accepted: it only
+  adds rows of a person who matches. Rejected: reading them on every page, which reads the whole trail per page.
+- **The actor filter takes a person the reader's source names who acted in the org** (`auditActorActsIn`, one indexed
+  row), on every page, not a member of the offered 200: a walk filtered by an actor who drops out of the most recent
+  200 mid-walk would otherwise end in a 400 (round 1 of review). An unnamed id, a `:` id and an id that never acted
+  here are refused alike, so the filter tells the reader nothing the trail does not.
+- **Search's verbs** are SSSB's (less a person's own copy), the app's verbs its catalog labels (`auditActions`, read
+  from the merged catalog), and the grouped verbs, matched on the label in the reader's language or the verb's name.
+  People match on the label the list shows, among the offered ones only. SSSB's writers match on their catalog label
+  and are named by the kit (`system:<name>`). Each list is cut to 200, so a term matching more verbs than that finds
+  the first 200. Rejected: refusing such a term, which a one-letter search would hit.
+- **`personLabels(ids)` is a batch, not the plan's `personLabel(id)`.** A hook finds whom to name in its rows (an
+  assignment's `detail.assignee`), after the page's names were read, so it asks for them in one call.
+- **The route passes a translator in the reader's locale** (`getTranslations({ locale: user.locale })`), rather than
+  the kit asking next-intl itself, so `loadAuditPage` needs no request context.
+- **A hook that throws** leaves its verb's rows without detail and logs the verb alone (`console.warn`), never a row's
+  data; an answer that is not a `Map`, or an entry for a row the hook was not handed, is ignored. Rejected: failing
+  the page, which would take the whole trail down for one verb's detail.
+- **`AuditListQueryError`** names the field (`group`, `actor`, `from`, `to`, `q`, `tz`) a route answers with a 400.
+- **`expectAuditHooksScoped` takes the app's own `seed`**, since the kit cannot seed an app's tables, of the reader's
+  own subjects and another team's. It runs each hook on one batch mixing both, as a page mixes them, and fails a hook
+  that answers for the other team's subject, a hook of no seeded row, a hook that answers nothing for the own rows, a
+  term that finds no own subject, and a search given no term or no subject on either side (round 1: a single
+  "something ran" counter let a hook, or the whole search, go unproven).
+- **The showcase** records whom a ticket was handed to (`detail.assignee`, an id the eraser rewrites), and its hooks
+  show a ticket's reference, with the assignee named through `personLabels`, for the created, updated and assigned
+  rows. They link to the queue (`/<locale>/dashboard`), since the showcase has no page per ticket. Its subject search
+  matches a ticket's subject or reference, escaped for `ilike`. Its route authorizes on `auditListSubjectFor(user)`
+  before it parses anything, and reads an absent `tz` as UTC.
+- **What round 1 of review changed** (an Opus code reviewer, and a Fable reviewer on re-identification and reads
+  across teams; neither found an erased person re-identified or another team's row read).
+    - The showcase's and the fixture's subject searches were unordered under their limit of 200, so each page of a
+      search could search another 200; they take the newest first.
+    - A page names its people through one cache, so the offered actors, the page's actors and the hooks' names ask the
+      member list and the directory once per id.
+    - A subject search that throws or answers no array is treated as finding nothing. Search folds Latin accents as
+      well as letter case.
+    - An app hook is never run for SSSB's own verbs, which keep SSSB's `which`.
+    - A group of more than 200 verbs fails `audit-seam`; loading the groups leaves it to fail only the filter that
+      names it.
+    - The hooks skip a subject id that is not a row id's shape, which would fail the whole verb's batch as a cast error.
+    - The showcase records no `detail.assignee` shaped like an address, which the audit detail's rules would refuse
+      after the ticket is written.
+    - Tests that could not fail were rewritten: the day range in zones where 10:00 UTC is another day, a walk past the
+      first page with an actor filter and with a search, and terms holding `%` and `_`.
+- **What round 2 changed** (a Fable reviewer, on round 1's fixes; it found no read across teams and no
+  re-identification).
+    - Round 1's ten-second timeout around a hook stopped waiting, but not the hook: its transaction kept its connection,
+      and on pglite, where one connection sits behind a lock, a hook that asked for names inside its own transaction held
+      the lock for good. The timeout is gone. `personLabels` now throws when called inside the context's own
+      `withTenant` (an `AsyncLocalStorage` flag), which is what deadlocked. Rejected: a statement timeout set inside the
+      hook's transaction, which is engine SQL outside the database family (`db-family-fence`).
+    - The actor filter asks the people source and the trail both, always, and refuses alike, so neither the answer nor
+      its timing tells "the source names this id" from "this id acted here". A test now pins the named half: someone
+      who acted and whom no source names is refused.
+    - A term of accents alone folds to nothing and is refused (`q`). Folding lower-cases first, in the reader's locale,
+      then drops Latin accents only (U+0300 to U+036F), so a Turkish `İ` still matches `i`, and other scripts' marks stay.
+    - The names cache records only ids it asked about, in the source's batches of 500.
+    - `expectAuditHooksScoped` also runs each hook on the foreign rows alone, on the own rows alone (whose answers must
+      match the mixed batch's), and for the same reader with a `can` that admits nothing, where neither a hook nor the
+      search may answer: a hook keeping to the team by its own org filter, never asking `can`, now fails.
+    - The code rounds stop here: round 2's findings were in round 1's fixes, and these are their fixes.
+
+## The people directory's docs and params (2026-12-10, `docs/people-directory`)
+
+The last slice of safeinsights/sssb#474 and #469: the guide's sections ("Personal data", the fixed org source bullet
+under "Authorization", the audit bullet under "UI"), `auth.peopleDirectory` in both apps' `config/params.ts`, the
+cutover row `auth-tenancy`'s check, and the e2e that a person's copy carries what the directory recorded.
+
+- **The copy's e2e is the showcase's, not the starter's.** The plan named the starter, but the starter serves no stored
+  file (`/api/storage` is the showcase's, and the starter declares storage `none`), so its spec cannot open the copy it
+  downloads. The showcase's personal-data spec follows the download and reads `sections/peopleDirectory.json` out of
+  the zip with Node's own inflate, about fifteen lines in the spec, rather than add an unzip helper to
+  `@sssb/kit/testing/e2e`, whose closure is held seam-free and small. Rejected: asserting only that the file's name is in
+  the archive, which an empty section also passes.
+- **The guide cites no issue of SSSB's.** It is copied into an adopter's workspace, where `create-generate`'s prose test
+  refuses a survivor of this repository; retention and the operator limit are stated as facts, and their issues
+  (safeinsights/sssb#495, #496) are cited here.
+
+## A team's audit list, the screen, the showcase page and the demo's twin (2026-12-10, `feat/audit-list-screen`)
+
+The fourth slice of safeinsights/sssb#473: `AuditListScreen`, the showcase's `/org/activity`, the static demo's twin
+and the specs. It closes safeinsights/sssb#465.
+
+- **The filters apply on submit**, all of them together, selects included, so changing a control never reloads the list
+  under the reader. Rejected: applying each select as it changes.
+- **`NativeSelect`, not `Select`**: a native `<select>` needs no accessible names for a clear button and a dropdown, and
+  the two cost the same bytes.
+- **The screen takes the groups as `{ id, owner }`** (what `loadAuditPage` returns) and labels them itself, where the
+  approved plan had the glue pass labels.
+- **`canReadAuditList(user)`**, a non-throwing check on `auditListSubjectFor(user)`, for the page's redirect and the
+  team page's link. The page still calls `authorize` on its own path, which the authorization scan requires. Rejected:
+  `canInActiveOrg(user, 'read', 'AuditEvent')`, which under a fixed org source admits no one and would turn away the
+  app's own admins.
+- **A URL the list cannot read redirects to the plain one**, so the address never claims filters it is not applying.
+- **The search resolution moved to `@sssb/kit/core/audit-list`** (`resolveAuditSearch`), so the server and the demo's
+  twin share one meaning; the server adds the app's subjects.
+- **The twin** shows the active tenant and team's rows only, names the team's members only, holds the same groups,
+  days, actor and search, and runs no hooks and no subject search. It pages by slicing the sorted rows (20 at a time),
+  not through `keysetPageInMemory`: the list is whole in memory and newest first already.
+- **The showcase's static demo** grew past what its budget could carry: the entry below, "The showcase's static-demo
+  budget, raised for the audit list", has the measurements and the new number.
+- **What round 1 of review changed** (two Opus reviewers: code, and accessibility with leaks across teams; neither
+  found a leak or a disagreement between the page's check and the API's).
+    - The filter form no longer remounts on a new query, so the control used keeps its focus; "Clear filters" is always
+      shown for the same reason; "Show more" is `aria-disabled`, not `disabled`, while it loads, and once the last page
+      lands focus moves to the status line. That line is always mounted (`role="status"`) and says loading, empty or how
+      many are shown, so a screen reader hears results. The grey text is `gray.7`, which meets AA.
+    - A one-character search says so under the field and keeps the other filters, instead of reaching a parser that
+      refuses it. A group the URL names stays chosen before the list of groups arrives. Applying unchanged filters reads
+      the page again, so a failed load can be retried.
+    - The demo logs the page view's path without its query (search words and ids), and replaces a query it cannot read
+      with the plain route, as the server's page redirects.
+    - Left: the demo offers the page to a team's managers only, where the server also admits an operator in the staff
+      org of any role (the demo's operator is an admin there). Under a fixed org source the team page, which links the
+      activity, is closed to people of role `none`: an app there links it from its own header (the release note says so).
+
+## The showcase's static-demo budget, raised for the audit list (2026-12-10, `feat/audit-list-screen`)
+
+The activity page in the demo (the audit list's screen, the demo's twin of it, and the list's pure logic it shares with
+the server: verb groups, the URL query, filtering, the search's resolution, the wire, the day bounds) adds about 18 KB
+to the single-file build: showcase 1016638 bytes before, 1034589 after review round 1's fixes, leaving 411 bytes of 1035000. Tried before raising: `Table.ScrollContainer` swapped for a plain scrolling `div` (31 bytes), `Select` for
+`NativeSelect` (13 bytes more, not fewer). The cost is the logic itself, which the twin must run to hold the server's
+rules. The showcase's budget goes from 1035000 to 1065000, its 3% rule (30411 bytes of room). The starter's budget
+still holds. Rejected: a twin that shows rows with no filters or search, which would leave the demo showing little of
+what the server does; and keeping 1035000, which any later change would exceed.
+
+- **What round 2 of review changed** (an Opus reviewer on round 1's fixes). "Show more" remembered it had been pressed
+  until the last page landed, so a later filter change could pull focus off "Apply filters"; it now forgets once its
+  page lands, and any filter action forgets it. "Clear filters" also clears what was typed and not applied. A re-read
+  of unchanged filters hides "Show more" while it runs (a page was appended to a list being replaced, skipping rows),
+  keeps the rows if it fails, and says it is loading; "Show more" says so too. A pasted control character in a search
+  is read as a space. The demo replaces (not pushes) its redirect for an unreadable query, and logs a page view per
+  path, not per filter change.
+
+## A team's audit list, its docs (2026-12-10, `docs/audit-list`)
+
+The last slice of safeinsights/sssb#473.
+
+- **The guide gains new bullets rather than edits** to the audit-row and fixed-org-source bullets, which the people
+  directory's slices own on the same branch: the list's route, page and screen (UI), what any other surface that reads
+  `audit_events` owes (UI), its hooks (UI), who may read it (Authorization), and `keysetPage`'s `orderBy` (Data). The doc steward's suggestion to reword the audit-row bullet's
+  opening was left for that reason.
+- **The adopter reference's route is abridged from the showcase's**, and its older advice (read `audit_events` yourself)
+  stays for a page that shows rows some other way.
+- **Follow-ups filed:** an operator's cross-tenant list (safeinsights/sssb#504, needs a decision) and a statement
+  timeout for the list's reads (safeinsights/sssb#505).
+
+## The release review's fixes for the people directory and the audit list (2026-12-10, `fix/people-directory-release-review`)
+
+The whole-branch review of `int-people-directory` before its release found no defect that blocks it. Its text findings
+and its small code findings are fixed together, before the release PR, since the release notes are assembled from the
+changesets and cannot be corrected once published.
+
+- **The audit list's authorization entry keeps Action `optional`.** It names three things that now break an app's
+  build or its conformance suite (an `AppSubjectType` naming one of SSSB's subjects, an `auditList` catalog namespace,
+  code exhaustive over `SubjectType`), and `.changeset/README.md` defines `required` as "an adopter who does nothing
+  breaks". Each break happens only where the app already has that thing, which most apps do not, so `optional` stays,
+  as 0.20.0's entry for the `auditTrail` catalog namespace did (`packages/kit/CHANGELOG.md`, 0.20.0); its "To adopt"
+  now leads with the three conditions, so an adopter sees at a glance whether one applies. The bump is `minor` either
+  way. Rejected: `required`, which would tell every adopter to act when almost none need to.
+- **Changesets that said "a later release" now point at their sibling entries**, since every part ships in this one.
+  The store's entry says the table is written from this release on, the privacy-relevant one. A "Now deletable" of
+  "Nothing yet" is left out, as the README says for nothing deletable.
+- **A `peopleDirectoryRecords` rule that throws holds off that person alone**, not the process. The rule is the app's
+  code, so an error like a `TypeError`, Node's `ERR_*` or an app's own code says nothing about the database. A rule's
+  error also pauses the process, as a write's would, only when it says the database could not answer: SSSB's
+  `DatabaseUnavailableError` (the Data API transport's, which has no code), or, on it or a `cause` under it, a
+  connection, resource or operator SQLSTATE or a network errno from an explicit list (`ECONNRESET`, `ETIMEDOUT`,
+  `ENOTFOUND` and the like; never `ENOENT`). Rejected: holding off the person for any rule throw, which would let a
+  rule that reads a database that is down ask it once per person instead of once per 30 seconds; and any code starting
+  with `E`, which caught a file's `ENOENT` and an app's own codes (review round 2). Left as they are: an errno cannot
+  say which host failed, so a rule's call to another service that fails with one pauses the process too; a pg
+  "Connection terminated" error, which has no code, holds off the person alone, and the next person's connect then
+  fails with an errno or runs over its second, either of which pauses; and a sighting that runs over its second, the
+  rule's time included, still pauses the process, since a resuming Data API cluster is slow before it fails, and a
+  rule that waits on it is that case.
+- **The id filter "ids that can be a person's" is one internal helper**, `core/person-ids.ts`, rather than an export of
+  `@sssb/kit/core/people-directory` as the review proposed: an export there would publish a helper nobody outside SSSB
+  needs. The internal-module count goes from 154 to 155. **The audit list's 200 cap is defined once**, in
+  `@sssb/kit/core/audit-list` as `AUDIT_LIST_MAX_IDS`, which `@sssb/kit/db/audit-list` re-exports under the name it
+  already published.
+- **The audit list's three queries name `tenant_id`** as well as relying on `withTenant`'s policy, as the people
+  directory's do: a pool role that skips row-level security still reads one tenant, and the page query names both
+  leading columns of 0029's index. A proof runs the three on a port whose transactions skip RLS and shows a scope crossing tenants reads
+  nothing.
+- **`expectAuditHooksScoped` fails when handed nothing to prove**, and on a `details` entry that is not a function. It
+  reads every own key, as `loadAuditPage` finds a hook, and skips an entry left `undefined`, which the list reads as no
+  hook; it fails a `null` or a string, which the list would skip unproven. Its doc, the guide and the page's entry say
+  what it cannot check: that the seed's foreign records exist.
+- **This PR's own changeset is empty.** Every change amends an entry of this release, which now says so; adopters see
+  no change beyond those entries.
+- **Filed:** the audit list's actor reads on a long trail (safeinsights/sssb#507) and the remaining adopter names in
+  live files (safeinsights/sssb#508).
+
 ## The kit's own personal-data handlers, slice 1: the scan sees them (2026-12-10, `authz/authorize-by-resolved-file`)
 
 safeinsights/sssb#472, slice 1 of 3 (the plan JP approved on 2026-12-10). An app mounts a personal-data route as one

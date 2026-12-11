@@ -64,23 +64,40 @@ export type AbilityAction =
  * 'WebhookEndpoint' DOES have rules (the org-admin endpoint card). 'Notification'/
  * 'NotificationPref' and 'AgreementAcceptance' are SELF-ONLY, like 'User'. 'PersonalDataRequest' is a request to
  * erase (or export) a person, which operators decide on, the person may cancel if they started it, and a team admin
- * may pause while it is held, unless it is their own (safeinsights/sssb#101). A new base subject must also
+ * may pause while it is held, unless it is their own (safeinsights/sssb#101). 'AuditEvent' is one org's audit trail,
+ * which its admins and staff may read as a list (safeinsights/sssb#473). A new base subject must also
  * say what a MACHINE may do with it: {@link frameworkMachineRules} is keyed by this union, so leaving it
  * out fails the typecheck.
  */
-type BaseSubjectType =
-    | 'Job'
-    | 'Membership'
-    | 'Org'
-    | 'User'
-    | 'JobSchedule'
-    | 'WebhookEndpoint'
-    | 'WebhookDelivery'
-    | 'InboundEmail'
-    | 'Notification'
-    | 'NotificationPref'
-    | 'AgreementAcceptance'
-    | 'PersonalDataRequest'
+export const BASE_SUBJECT_TYPES = [
+    'Job',
+    'Membership',
+    'Org',
+    'User',
+    'JobSchedule',
+    'WebhookEndpoint',
+    'WebhookDelivery',
+    'InboundEmail',
+    'Notification',
+    'NotificationPref',
+    'AgreementAcceptance',
+    'PersonalDataRequest',
+    'AuditEvent',
+] as const
+type BaseSubjectType = (typeof BASE_SUBJECT_TYPES)[number]
+
+/**
+ * An app subject named like a framework one would be decided by the framework's rule (the switch below reaches it
+ * first), never by the app's: so the app's `AppSubjectType` is a set of named subjects sharing no member with the
+ * framework's, and an app that declares one (an `AuditEvent` of its own, say), or declares `string`, fails to compile
+ * here, naming the clash.
+ */
+const appSubjectTypesAreTheApps: Named<AppSubjectType> extends false
+    ? { appSubjectTypeIsNotASetOfNames: AppSubjectType }
+    : Disjoint<AppSubjectType, BaseSubjectType> extends true
+      ? true
+      : { appSubjectTypeNamesAFrameworkSubject: Extract<AppSubjectType, BaseSubjectType> } = true
+void appSubjectTypesAreTheApps
 
 /** The full subject union: framework base + the app's registered subjects (src/app-config/abilities.ts). */
 export type SubjectType = BaseSubjectType | AppSubjectType
@@ -299,7 +316,7 @@ const denyMachine: FrameworkMachineRule = () => false
  * - Job: read|update = an SSSB service-key caller, sameOrg. It is the counterparty the job service API
  *   exists for — it polls its own org's jobs and reports their status. Any other machine gets nothing.
  * - Everything else is denied: memberships, orgs, webhook endpoints and personal-data requests are administrative
- *   acts a person answers for; User, Notification, NotificationPref and AgreementAcceptance are self-only and a
+ *   acts a person answers for; a team's audit trail is read by its admins, never a machine; User, Notification, NotificationPref and AgreementAcceptance are self-only and a
  *   machine has no self; the system-managed subjects have no per-actor rule for anyone.
  */
 const frameworkMachineRules: Record<BaseSubjectType, FrameworkMachineRule> = {
@@ -316,6 +333,7 @@ const frameworkMachineRules: Record<BaseSubjectType, FrameworkMachineRule> = {
     NotificationPref: denyMachine,
     AgreementAcceptance: denyMachine,
     PersonalDataRequest: denyMachine,
+    AuditEvent: denyMachine,
 }
 
 export interface Ability {
@@ -522,6 +540,11 @@ export function defineAbilitiesFor(actor: Actor): Ability {
                 // Self-only (like User/Notification): a user may record/read only THEIR OWN acceptance.
                 // The route always uses the session's user id as ownerId, never a client-supplied one.
                 if (action === 'create' || action === 'read') return subject.ownerId === person.userId
+                return false
+            case 'AuditEvent':
+                // A team's audit trail, read as a list (safeinsights/sssb#473): its admins and staff, as for managing
+                // the org, never every member, since it records what the team's admins did. Nothing else is done to it.
+                if (action === 'read') return canManageOrg(person.role) && personSameOrg(subject)
                 return false
             case 'WebhookEndpoint':
                 // Registering/managing an egress endpoint is an administrative act, gated like Org.

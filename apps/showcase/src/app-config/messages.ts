@@ -30,6 +30,8 @@ export const APP_NAMESPACES = [
     'personalDataSections',
     // Labels for this app's own audit verbs (`@sssb/kit/core/audit` reads `auditActions.<verb>`).
     'auditActions',
+    // Labels for this app's groups of verbs in the audit list's filter (`auditGroups.<id>`, ./audit.ts).
+    'auditGroups',
 ] as const
 
 /**

@@ -129,6 +129,16 @@
             ]
         },
         {
+            "id": "audit-seam",
+            "runner": "unit",
+            "title": "the audit list's seam exports do what the list needs",
+            "tests": [
+                "the app's verb groups are well formed",
+                "every group of the app’s has a plain label in every locale",
+                "the app's auditListSubject admits no one the app has not granted"
+            ]
+        },
+        {
             "id": "contract-owner-pass",
             "runner": "contract",
             "title": "a non-superuser owner on real Postgres",
