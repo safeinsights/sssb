@@ -372,8 +372,25 @@ function unavailable(error: unknown): boolean {
     return typeof code !== 'string' || !SQLSTATE.test(code) || UNAVAILABLE.test(code)
 }
 
-/** A socket's errno (`ECONNRESET`, `EPIPE`, `EAI_AGAIN`), never Node's own `ERR_*` codes nor an app's. */
-const ERRNO = /^E(AI_)?[A-Z]+$/
+/**
+ * The network errnos of a database that cannot be reached: never a file's (`ENOENT`), Node's own `ERR_*` codes, nor an
+ * app's. An errno cannot say which host failed, so a rule's call to another service that fails with one is read as the
+ * database's too.
+ */
+const NETWORK_ERRNOS: ReadonlySet<string> = new Set([
+    'ECONNRESET',
+    'ECONNREFUSED',
+    'ECONNABORTED',
+    'ETIMEDOUT',
+    'EPIPE',
+    'EHOSTUNREACH',
+    'EHOSTDOWN',
+    'ENETUNREACH',
+    'ENETDOWN',
+    'EADDRNOTAVAIL',
+    'EAI_AGAIN',
+    'ENOTFOUND',
+])
 
 /**
  * Whether an error from the app's rule says that the database could not answer: SSSB's own `DatabaseUnavailableError`
@@ -388,7 +405,8 @@ function ruleSaysUnavailable(error: unknown): boolean {
     for (let depth = 0; depth < 5 && typeof current === 'object' && current !== null; depth++) {
         const { name, code, cause } = current as { name?: unknown; code?: unknown; cause?: unknown }
         if (name === 'DatabaseUnavailableError') return true
-        if (typeof code === 'string' && (SQLSTATE.test(code) ? UNAVAILABLE.test(code) : ERRNO.test(code))) return true
+        if (typeof code === 'string' && (SQLSTATE.test(code) ? UNAVAILABLE.test(code) : NETWORK_ERRNOS.has(code)))
+            return true
         current = cause
     }
     return false

@@ -409,6 +409,8 @@ describe('how it fails', () => {
             ['a DNS lookup that will be retried', Object.assign(new Error('lookup'), { code: 'EAI_AGAIN' }), true],
             ['Node’s bad URL', Object.assign(new TypeError('Invalid URL'), { code: 'ERR_INVALID_URL' }), false],
             ['an app’s own code', Object.assign(new Error('not found'), { code: 'P2025' }), false],
+            ['an app’s own E-code', Object.assign(new Error('invalid'), { code: 'EVALIDATION' }), false],
+            ['a missing file', Object.assign(new Error('no such file'), { code: 'ENOENT' }), false],
             ['a refused row', Object.assign(new Error('check'), { code: '23514' }), false],
         ]
         for (const [what, thrown, pauses] of cases) {

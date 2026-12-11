@@ -59,8 +59,12 @@ export interface AuditHooksScopedOptions {
  * only the pass with a `can` that admits nothing holds whatever the seed says. Seed real records.
  */
 export async function expectAuditHooksScoped(options: AuditHooksScopedOptions): Promise<void> {
-    // An entry left undefined is no hook, as `loadAuditPage` reads it; anything else that is not a function is a mistake.
-    const entries = Object.entries(options.details ?? {}).filter(([, resolver]) => resolver !== undefined)
+    // Every own key, as `loadAuditPage` finds a verb's hook (`Object.hasOwn`), enumerable or not. An entry left
+    // undefined is no hook; anything else that is not a function is a mistake, which the list would skip unproven.
+    const details: Readonly<Record<string, unknown>> = options.details ?? {}
+    const entries = Object.getOwnPropertyNames(details)
+        .map((verb): [string, unknown] => [verb, details[verb]])
+        .filter(([, resolver]) => resolver !== undefined)
     for (const [verb, resolver] of entries)
         expect(typeof resolver, `details["${verb}"] is not a function: its hook is unproven`).toBe('function')
     const hooks = entries.filter((entry): entry is [string, AuditDetailResolver] => typeof entry[1] === 'function')
