@@ -4,11 +4,14 @@ import {
     canonicalPersonTimeZone,
     canonicalTimeZone,
     formatInstant,
+    isFilterDay,
     isIanaTimeZone,
     isPersonTimeZone,
     listTimeZones,
     resolveDisplayTimeZone,
     timeZoneAbbreviation,
+    zonedDayEnd,
+    zonedDayStart,
 } from './time-zone'
 
 // 2026-12-05 18:30 UTC: 12:30 in Chicago (CST, UTC-6), 03:30 the next day in Tokyo.
@@ -125,5 +128,52 @@ describe('the zones a picker lists', () => {
         expect(zones.filter((zone) => zone === 'UTC')).toHaveLength(1)
         expect(zones).toContain('America/Chicago')
         expect(zones.every(isIanaTimeZone)).toBe(true)
+    })
+})
+
+// A day filter's bounds (safeinsights/sssb#473): a day in the zone the screen shows times in, turned into instants in
+// Node or the browser, never in SQL.
+describe('a day, as instants in a zone', () => {
+    it.each([
+        ['UTC', '2026-12-10', '2026-12-10T00:00:00.000Z', '2026-12-11T00:00:00.000Z'],
+        ['Asia/Kolkata', '2026-12-10', '2026-12-09T18:30:00.000Z', '2026-12-10T18:30:00.000Z'],
+        ['America/Chicago', '2026-12-10', '2026-12-10T06:00:00.000Z', '2026-12-11T06:00:00.000Z'],
+        // The clocks go forward (a 23-hour day) and back (a 25-hour day).
+        ['America/New_York', '2026-03-08', '2026-03-08T05:00:00.000Z', '2026-03-09T04:00:00.000Z'],
+        ['America/New_York', '2026-11-01', '2026-11-01T04:00:00.000Z', '2026-11-02T05:00:00.000Z'],
+        // Midnight itself was skipped: the day begins at its first instant, 01:00.
+        ['America/Sao_Paulo', '2018-11-04', '2018-11-04T03:00:00.000Z', '2018-11-05T02:00:00.000Z'],
+        // The day before a whole day was skipped ends where the day after it begins.
+        ['Pacific/Apia', '2011-12-29', '2011-12-29T10:00:00.000Z', '2011-12-30T10:00:00.000Z'],
+        ['Pacific/Apia', '2011-12-31', '2011-12-30T10:00:00.000Z', '2011-12-31T10:00:00.000Z'],
+        ['UTC', '9998-12-31', '9998-12-31T00:00:00.000Z', '9999-01-01T00:00:00.000Z'],
+    ])('in %s, %s runs from %s to %s', (zone, day, start, end) => {
+        expect(zonedDayStart(day, zone)).toBe(start)
+        expect(zonedDayEnd(day, zone)).toBe(end)
+    })
+
+    it.each([
+        ['Pacific/Apia', '2011-12-30'],
+        ['UTC', '2021-02-30'],
+        ['UTC', '1969-12-31'],
+        ['UTC', '9999-01-01'],
+        ['UTC', '2026-12-1'],
+        ['Not/AZone', '2026-12-10'],
+        // An offset is no IANA name (`isIanaTimeZone`), though Intl would take it.
+        ['+05:30', '2026-12-10'],
+    ])('has no instants in %s for %s', (zone, day) => {
+        expect(zonedDayStart(day, zone)).toBeNull()
+        expect(zonedDayEnd(day, zone)).toBeNull()
+    })
+
+    it('reads a zone in any letter case as the zone it names', () => {
+        expect(zonedDayStart('2026-12-10', 'america/chicago')).toBe('2026-12-10T06:00:00.000Z')
+    })
+
+    it('admits a filter day only in the years it takes', () => {
+        expect(isFilterDay('1970-01-01')).toBe(true)
+        expect(isFilterDay('9998-12-31')).toBe(true)
+        expect(isFilterDay('2024-02-29')).toBe(true)
+        expect(isFilterDay('2023-02-29')).toBe(false)
     })
 })

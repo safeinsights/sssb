@@ -41,6 +41,9 @@ export interface OptionalPorts {
  *   leaves it and removes only this app's footprint; `'delete'` deletes it (unless it also belongs to an org outside
  *   the tenant's, or, under `orgSource: 'fixed'`, its tenant claim does not name the tenant), for an app that owns its
  *   instance. Never `'delete'` on an instance shared with another product.
+ * - `peopleDirectory` (safeinsights/sssb#474): what fills the people directory. `'sign-in'` (the default) records each
+ *   person from their own session as they use the app (under `orgSource: 'fixed'`, only those the app's
+ *   `peopleDirectoryRecords` rule admits); `'off'` records nothing.
  */
 export type AuthTenancyParams = (
     | { readonly tenancy?: 'multi'; readonly orgSource?: 'provider' }
@@ -55,6 +58,7 @@ export type AuthTenancyParams = (
 ) & {
     readonly tenantMetadataKey?: string
     readonly accountErasure?: 'keep' | 'delete'
+    readonly peopleDirectory?: 'sign-in' | 'off'
     /**
      * Whether a session must have passed a second factor (safeinsights/sssb#421): `'off'` (the default), `'all'`, or
      * `some`, when any scope matches any of the person's teams: `orgs` (slugs), `roles` (the person's role in a
