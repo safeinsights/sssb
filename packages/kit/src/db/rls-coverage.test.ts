@@ -2,7 +2,8 @@ import { Kysely, sql } from 'kysely'
 import { describe, expect, it } from 'vitest'
 import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
 import { familySuite } from './family-suite'
-import { proveRlsCoverage } from './rls-coverage'
+import { isolatesTenant, policyExceptionsOf, proveRlsCoverage } from './rls-coverage'
+import type { RlsPolicyExceptions } from './rls-proofs'
 import type { DB } from './schema'
 
 const TENANT = `NULLIF(current_setting('app.current_tenant', true), '')::uuid`
@@ -163,5 +164,238 @@ describe('the RLS coverage check, on who owns an exempt relation', () => {
             await sql`GRANT probe_owner TO app_user`.execute(db)
         })
         expect(failures).toContain("declares INSERT on public.organizations, whose owner's privileges app_user holds")
+    }, 60_000)
+})
+
+/** Coverage failures with the given policy exceptions passed, as the runner passes an app's. */
+async function coverageFailuresExcepting(
+    policyExceptions: RlsPolicyExceptions,
+    setup: (db: Kysely<DB>) => Promise<void>,
+): Promise<string> {
+    const db = new Kysely<DB>({ dialect: new PGliteDialect(openPglite()) })
+    try {
+        const { migrateToLatest } = await familySuite.migrator()
+        await migrateToLatest(db)
+        await setup(db)
+        let failures = ''
+        await proveRlsCoverage(
+            db,
+            (actual) => ({
+                toBe: () => {
+                    failures = String(actual)
+                },
+            }),
+            { policyExceptions },
+        )
+        return failures
+    } finally {
+        await db.destroy()
+    }
+}
+
+/** safeinsights/sssb#343: TRUNCATE ignores row-level security, so a tenant table grants rows and nothing else. */
+describe('the RLS coverage check, on privileges beyond a row', () => {
+    it('fails GRANT ALL on an isolated table, naming each privilege row-level security does not narrow', async () => {
+        const failures = await coverageFailures(async (db) => {
+            await isolatedTable(db)
+            await sql`GRANT ALL ON probe_notes TO app_user`.execute(db)
+        })
+        for (const privilege of ['TRUNCATE', 'TRIGGER', 'REFERENCES', 'MAINTAIN']) {
+            expect(failures).toContain(`app_user holds ${privilege} (table-level) on public.probe_notes`)
+        }
+        expect(failures).not.toMatch(/holds (SELECT|INSERT|UPDATE|DELETE) /)
+    }, 60_000)
+
+    it('fails TRUNCATE granted directly, through a role app_user belongs to, and to PUBLIC', async () => {
+        for (const grant of [
+            sql`GRANT TRUNCATE ON probe_notes TO app_user`,
+            sql`GRANT TRUNCATE ON probe_notes TO probe_cleaner`,
+            sql`GRANT TRUNCATE ON probe_notes TO PUBLIC`,
+        ]) {
+            const failures = await coverageFailures(async (db) => {
+                await isolatedTable(db)
+                await sql`CREATE ROLE probe_cleaner NOLOGIN`.execute(db)
+                await sql`GRANT probe_cleaner TO app_user`.execute(db)
+                await grant.execute(db)
+            })
+            expect(failures).toContain('app_user holds TRUNCATE (table-level) on public.probe_notes')
+        }
+    }, 120_000)
+
+    it('fails a column-level REFERENCES', async () => {
+        const failures = await coverageFailures(async (db) => {
+            await isolatedTable(db)
+            await sql`GRANT REFERENCES (id) ON probe_notes TO app_user`.execute(db)
+        })
+        expect(failures).toContain('app_user holds REFERENCES (column-level) on public.probe_notes')
+    }, 60_000)
+
+    it('passes the four row privileges, at table and column level', async () => {
+        const failures = await coverageFailures(async (db) => {
+            await isolatedTable(db)
+            await sql`GRANT UPDATE, DELETE ON probe_notes TO app_user`.execute(db)
+            await sql`GRANT UPDATE (tenant_id) ON probe_notes TO app_user`.execute(db)
+        })
+        expect(failures).toBe('')
+    }, 60_000)
+})
+
+/** safeinsights/sssb#212, first half: a policy is judged by its predicate, not by a word in its text. */
+describe('the RLS coverage check, on the tenant predicate', () => {
+    it('fails a policy that reads the tenant setting without comparing a row with it', async () => {
+        const failures = await coverageFailures(async (db) => {
+            await isolatedTable(db)
+            await sql`CREATE POLICY set_at_all ON probe_notes USING (current_setting('app.current_tenant', true) IS NOT NULL)`.execute(
+                db,
+            )
+        })
+        expect(failures).toContain('`set_at_all` that does not hold rows to the tenant predicate')
+    }, 60_000)
+
+    it('fails the predicate ORed with anything', async () => {
+        const failures = await coverageFailures(async (db) => {
+            await isolatedTable(db)
+            await sql
+                .raw(`CREATE POLICY or_else ON probe_notes FOR SELECT USING (tenant_id = ${TENANT} OR id IS NOT NULL)`)
+                .execute(db)
+        })
+        expect(failures).toContain('`or_else`')
+    }, 60_000)
+
+    it('passes the predicate ANDed with more, either way round', async () => {
+        const failures = await coverageFailures(async (db) => {
+            await isolatedTable(db)
+            await sql
+                .raw(
+                    `CREATE POLICY narrowed ON probe_notes FOR SELECT USING (id IS NOT NULL AND (${TENANT} = tenant_id) AND id::text <> ' AND (')`,
+                )
+                .execute(db)
+        })
+        expect(failures).toBe('')
+    }, 60_000)
+
+    it('fails a declared write on an exempt relation whose policy reads the setting and compares nothing', async () => {
+        const failures = await coverageFailures(async (db) => {
+            await sql`CREATE POLICY rename_any_team ON organizations FOR UPDATE USING (current_setting('app.current_tenant', true) IS NOT NULL)`.execute(
+                db,
+            )
+        })
+        expect(failures).toContain('declares UPDATE, and its permissive policy `rename_any_team`')
+    }, 60_000)
+
+    it('passes a policy the app names, with its reason, while it reads the setting, and fails a stale name', async () => {
+        const byOrg = async (db: Kysely<DB>) => {
+            await sql`CREATE TABLE probe_org_notes (id uuid PRIMARY KEY, org_id uuid NOT NULL)`.execute(db)
+            await sql`GRANT SELECT ON probe_org_notes TO app_user`.execute(db)
+            await sql`ALTER TABLE probe_org_notes ENABLE ROW LEVEL SECURITY`.execute(db)
+            await sql`ALTER TABLE probe_org_notes FORCE ROW LEVEL SECURITY`.execute(db)
+            await sql
+                .raw(
+                    `CREATE POLICY by_org ON probe_org_notes USING (org_id IN (SELECT id FROM organizations WHERE tenant_id = ${TENANT}))`,
+                )
+                .execute(db)
+        }
+        expect(await coverageFailures(byOrg)).toContain('`by_org` that does not hold rows to the tenant predicate')
+        const reason = { by_org: 'scoped through the team, whose tenant the subquery compares' }
+        expect(await coverageFailuresExcepting({ 'public.probe_org_notes': reason }, byOrg)).toBe('')
+
+        const stale = await coverageFailuresExcepting(
+            { 'public.probe_org_notes': reason, 'public.jobs': { tenant_isolation: 'already the predicate' } },
+            byOrg,
+        )
+        expect(stale).toContain('names the policy `tenant_isolation` on public.jobs, which excuses nothing here')
+        expect(stale).not.toContain('`by_org`')
+    }, 120_000)
+
+    it('fails a named policy that never reads the tenant setting', async () => {
+        const failures = await coverageFailuresExcepting({ 'public.probe_notes': { everyone: 'no' } }, async (db) => {
+            await isolatedTable(db)
+            await sql`CREATE POLICY everyone ON probe_notes FOR SELECT USING (true)`.execute(db)
+        })
+        expect(failures).toContain('`everyone` that does not hold rows to the tenant predicate')
+        expect(failures).toContain('names the policy `everyone` on public.probe_notes, which excuses nothing here')
+    }, 60_000)
+})
+
+describe('isolatesTenant', () => {
+    const predicate = "(tenant_id = (NULLIF(current_setting('app.current_tenant'::text, true), ''::text))::uuid)"
+
+    it('reads the rendered predicate and the ANDs it is a conjunct of, at any depth', () => {
+        expect(isolatesTenant(predicate)).toBe(true)
+        expect(isolatesTenant(`((id IS NOT NULL) AND ${predicate})`)).toBe(true)
+        expect(isolatesTenant(`(((id IS NOT NULL) AND ${predicate}) AND (slug <> 'x'::text))`)).toBe(true)
+    })
+
+    it('refuses an OR, a negation, a comparison, a subquery and an unwrapped pair', () => {
+        expect(isolatesTenant(`(${predicate} OR true)`)).toBe(false)
+        expect(isolatesTenant(`(NOT ${predicate})`)).toBe(false)
+        expect(isolatesTenant(`(${predicate} = false)`)).toBe(false)
+        expect(isolatesTenant(`(EXISTS ( SELECT 1 WHERE ${predicate}))`)).toBe(false)
+        expect(isolatesTenant(`(true) AND (${predicate})`)).toBe(false)
+    })
+
+    it('skips quoted literals and identifiers whole', () => {
+        // An identifier may hold the predicate's text, parentheses and ANDs; read as SQL it would be a conjunct.
+        expect(isolatesTenant(`(("odd) AND ${predicate} AND (x" IS NULL) OR true)`)).toBe(false)
+        // A parenthesis inside a literal, plain or E'' with a backslash-escaped quote, is not one.
+        expect(isolatesTenant(`((slug = ')'::text) AND ${predicate})`)).toBe(true)
+        expect(isolatesTenant(`((slug = E'\\')'::text) AND ${predicate})`)).toBe(true)
+        expect(isolatesTenant(`((slug = 'it''s ('::text) AND ${predicate})`)).toBe(true)
+    })
+})
+
+describe('policyExceptionsOf', () => {
+    it('reads none when the seam exports none, and checks what it exports', () => {
+        expect(policyExceptionsOf({ appRlsProofs: () => {} })).toEqual({})
+        const named = { 'public.notes': { by_org: 'scoped through the team' } }
+        expect(policyExceptionsOf({ rlsPolicyExceptions: named })).toEqual(named)
+        expect(() => policyExceptionsOf({ rlsPolicyExceptions: ['public.notes'] })).toThrow(/must be an object/)
+        expect(() => policyExceptionsOf({ rlsPolicyExceptions: { notes: { by_org: 'x' } } })).toThrow(
+            /schema-qualified/,
+        )
+        expect(() => policyExceptionsOf({ rlsPolicyExceptions: { 'public.notes': {} } })).toThrow(/each policy/)
+        expect(() => policyExceptionsOf({ rlsPolicyExceptions: { 'public.notes': { by_org: ' ' } } })).toThrow(
+            /needs its reason/,
+        )
+    })
+})
+
+/** safeinsights/sssb#212, second half: a query naming a partition applies the partition's policies, not the parent's. */
+describe('the RLS coverage check, on partitions', () => {
+    async function partitioned(db: Kysely<DB>): Promise<void> {
+        await sql`CREATE TABLE probe_parts (id uuid NOT NULL, tenant_id uuid NOT NULL) PARTITION BY HASH (id)`.execute(
+            db,
+        )
+        await sql`CREATE TABLE probe_parts_0 PARTITION OF probe_parts FOR VALUES WITH (MODULUS 1, REMAINDER 0)`.execute(
+            db,
+        )
+        await sql`ALTER TABLE probe_parts ENABLE ROW LEVEL SECURITY`.execute(db)
+        await sql`ALTER TABLE probe_parts FORCE ROW LEVEL SECURITY`.execute(db)
+        await sql.raw(`CREATE POLICY tenant_isolation ON probe_parts USING (tenant_id = ${TENANT})`).execute(db)
+        await sql`GRANT SELECT ON probe_parts TO app_user`.execute(db)
+    }
+
+    it('passes a protected partitioned table whose partitions app_user reaches only through it', async () => {
+        expect(await coverageFailures(partitioned)).toBe('')
+    }, 60_000)
+
+    it('fails a partition granted directly without row-level security of its own', async () => {
+        const failures = await coverageFailures(async (db) => {
+            await partitioned(db)
+            await sql`GRANT SELECT ON probe_parts_0 TO app_user`.execute(db)
+        })
+        expect(failures).toContain('public.probe_parts_0 is reachable by app_user but has no ROW LEVEL SECURITY')
+        expect(failures).toContain('a partition app_user can query directly')
+    }, 60_000)
+
+    it('passes a partition granted directly that carries its own RLS, FORCE and tenant policy', async () => {
+        const failures = await coverageFailures(async (db) => {
+            await partitioned(db)
+            await sql`GRANT SELECT ON probe_parts_0 TO app_user`.execute(db)
+            await sql`ALTER TABLE probe_parts_0 ENABLE ROW LEVEL SECURITY`.execute(db)
+            await sql`ALTER TABLE probe_parts_0 FORCE ROW LEVEL SECURITY`.execute(db)
+            await sql.raw(`CREATE POLICY tenant_isolation ON probe_parts_0 USING (tenant_id = ${TENANT})`).execute(db)
+        })
+        expect(failures).toBe('')
     }, 60_000)
 })
