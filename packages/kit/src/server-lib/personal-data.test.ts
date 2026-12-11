@@ -1479,65 +1479,72 @@ describe('an erasure that has started is finished', () => {
     const dockets = (userId: string) =>
         db.selectFrom('dockets').select('created_by_user_id').where('created_by_user_id', '=', userId).execute()
 
-    it('tells the operators once when an erasure keeps failing, never naming the person, and keeps retrying it (#379)', async () => {
-        const inventory = withPolicy(
-            { holdDays: 0 },
-            {
-                erase: async () => {
-                    throw new Error('outside tool down')
+    it.each([
+        ['a step that throws', () => new Error('outside tool down')],
+        // A statement past its limit is recorded as the step's failure, and still stops the tick (#394).
+        ['a statement past its limit', () => new DatabaseUnavailableError('timed-out', 'fixture: statement timed out')],
+    ])(
+        'tells the operators once when an erasure keeps failing (%s), never naming the person, and keeps retrying it (#379)',
+        async (_how, failure) => {
+            const inventory = withPolicy(
+                { holdDays: 0 },
+                {
+                    erase: async () => {
+                        throw failure()
+                    },
                 },
-            },
-        )
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-        const { request } = await operatorRequest(person, inventory)
-        const stuckNotices = async () =>
-            (
-                await db
-                    .selectFrom('notifications')
-                    .select(['recipient_user_id', 'org_id', 'payload'])
-                    .where('kind', '=', 'personal-data.erasure-stuck')
+            )
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+            const { request } = await operatorRequest(person, inventory)
+            const stuckNotices = async () =>
+                (
+                    await db
+                        .selectFrom('notifications')
+                        .select(['recipient_user_id', 'org_id', 'payload'])
+                        .where('kind', '=', 'personal-data.erasure-stuck')
+                        .execute()
+                ).filter((row) => (row.payload as { requestId?: string }).requestId === request.id)
+            const stuckEvents = () =>
+                db
+                    .selectFrom('audit_events')
+                    .select(['detail', 'org_id'])
+                    .where('action', '=', 'personal-data.erasure-stuck')
+                    .where('subject_id', '=', request.id)
                     .execute()
-            ).filter((row) => (row.payload as { requestId?: string }).requestId === request.id)
-        const stuckEvents = () =>
-            db
-                .selectFrom('audit_events')
-                .select(['detail', 'org_id'])
-                .where('action', '=', 'personal-data.erasure-stuck')
-                .where('subject_id', '=', request.id)
-                .execute()
-        let when = T0
-        // Five runs fail; the sixth tells the operators at its start, and fails too; the seventh tells nobody again.
-        for (let attempt = 1; attempt <= ERASURE_STUCK_ATTEMPTS + 2; attempt++) {
-            expect(await runPersonalDataRequest(port, harbor, request.id, deps(inventory), when)).toMatchObject({
-                outcome: 'failed',
-                code: 'step-4.hook',
-            })
-            const row = await reread(request.id)
-            expect(row).toMatchObject({ state: 'running', attempts: attempt })
-            const told = await stuckNotices()
-            if (attempt <= ERASURE_STUCK_ATTEMPTS) expect(told, `attempt ${attempt}`).toEqual([])
-            else {
-                // The steward org's active members with standing, once; the payload names the request and the step only.
-                expect(told.map((n) => n.recipient_user_id).sort(), `attempt ${attempt}`).toEqual([
-                    'fixture-desk',
-                    'fixture-steward',
-                ])
-                for (const notice of told) {
-                    expect(notice.org_id).toBe(orgs['steward'])
-                    expect(notice.payload).toEqual({
-                        requestId: request.id,
-                        code: 'step-4.hook',
-                        attempts: ERASURE_STUCK_ATTEMPTS,
-                    })
+            let when = T0
+            // Five runs fail; the sixth tells the operators at its start, and fails too; the seventh tells nobody again.
+            for (let attempt = 1; attempt <= ERASURE_STUCK_ATTEMPTS + 2; attempt++) {
+                const ran = runPersonalDataRequest(port, harbor, request.id, deps(inventory), when)
+                if (failure() instanceof DatabaseUnavailableError)
+                    await expect(ran).rejects.toMatchObject({ reason: 'timed-out' })
+                else expect(await ran).toMatchObject({ outcome: 'failed', code: 'step-4.hook' })
+                const row = await reread(request.id)
+                expect(row).toMatchObject({ state: 'running', attempts: attempt, lastError: 'step-4.hook' })
+                const told = await stuckNotices()
+                if (attempt <= ERASURE_STUCK_ATTEMPTS) expect(told, `attempt ${attempt}`).toEqual([])
+                else {
+                    // The steward org's active members with standing, once; the payload names the request and the step only.
+                    expect(told.map((n) => n.recipient_user_id).sort(), `attempt ${attempt}`).toEqual([
+                        'fixture-desk',
+                        'fixture-steward',
+                    ])
+                    for (const notice of told) {
+                        expect(notice.org_id).toBe(orgs['steward'])
+                        expect(notice.payload).toEqual({
+                            requestId: request.id,
+                            code: 'step-4.hook',
+                            attempts: ERASURE_STUCK_ATTEMPTS,
+                        })
+                    }
+                    expect(await stuckEvents()).toEqual([
+                        { detail: { code: 'step-4.hook', attempts: ERASURE_STUCK_ATTEMPTS }, org_id: orgs['steward'] },
+                    ])
                 }
-                expect(await stuckEvents()).toEqual([
-                    { detail: { code: 'step-4.hook', attempts: ERASURE_STUCK_ATTEMPTS }, org_id: orgs['steward'] },
-                ])
+                when = new Date(row.nextRunAt!)
             }
-            when = new Date(row.nextRunAt!)
-        }
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining('keeps failing'))
-    })
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('keeps failing'))
+        },
+    )
 
     it('a run that meets the database unavailable is released, its attempt given back, and throws it (#394)', async () => {
         let throttled = true
@@ -1569,6 +1576,7 @@ describe('an erasure that has started is finished', () => {
         })
         const backedOff = await reread(request.id)
         expect(backedOff.attempts).toBe(before.attempts + 1)
+        expect(backedOff.lastError, "recorded as the step's failure (#379)").toBe('step-4.hook')
         expect(Date.parse(backedOff.nextRunAt!)).toBeGreaterThan(T0.getTime())
         throttled = false
         timedOut = false

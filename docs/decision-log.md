@@ -12733,15 +12733,20 @@ safeinsights/sssb#379 left two questions open, and its comments added two cases.
   the app promises people; when its operators hear of a fault is the framework's. Rejected: a policy field, which every
   app would have to set (the policy has no defaults).
 - **"Five attempts" counts the attempts the request holds, not only failures.** A precheck's "not yet" and an erase
-  hook's `pending` keep their attempt, as a failure does, so a request blocked four times that then fails tells the
-  operators. Only a request whose last run failed (a step's code, or `erase.deadline` from a release straight after a
-  release with nothing done, which keeps its attempt) is reported: a blocked or pending one never is. Rejected: a new
-  column counting failures in a row, for a count the attempts already approximate.
-- **The report is made at the start of the run after, while the tick has time, never past the run's erase deadline.**
+  hook's `pending` keep their attempt, as a failure does, and moving on does not reset the count, so a request whose
+  hook answered `pending` four times and then failed once is reported: it has not finished, and the notice says
+  "tried five times without finishing", not "failed five times". Only a request whose last run failed at a step (a
+  step's code in `last_error`, a statement past its limit included) is reported. Not a `blocked` one, which waits on the
+  app's precheck, and not one released at the tick's deadline: `erase.deadline` marks a release that gave its attempt
+  back (progress) as well as one that kept it, and the row cannot tell them apart. Rejected: a new column counting
+  failures in a row; and resetting `attempts` on every move on, which changes the backoff of every erasure.
+- **The report is made at the start of the run after, with a second or more left before the run's erase deadline.**
   A failing run is often late in its window, a release at the deadline is past it by definition, and listing the
   operators is a call to the identity provider, which may be what is failing. At the start of a run the tick's erase
   window has room, and a report that fails is tried by the next run, one backoff later (six hours by the fifth), so a
-  provider outage costs one call per stuck request per backoff. With the backoff, the operators hear about eight and a
+  provider outage costs one call per stuck request per backoff. A statement that ran past its limit
+  (`DatabaseUnavailableError`, `timed-out`, safeinsights/sssb#394) is recorded as the step's failure before it is
+  thrown, so a request that always times out reaches the operators too. With the backoff, the operators hear about eight and a
   half hours after the first failure. Rejected: reporting in the failing run (round 1 of the review: past the deadline,
   and a provider call per failure while the provider is down); and collecting stuck requests for one report per tenant
   after the tick's personal-data work, which would run after the exports' window, where the server's limit is closest.
