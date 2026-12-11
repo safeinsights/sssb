@@ -464,7 +464,7 @@ describe('release prepare (the plan job)', () => {
     })
 })
 
-describe('release.mjs run alone, as the push and publish jobs run it', () => {
+describe('release.mjs run alone, as the publish job runs it, and beside its notes module, as push runs it', () => {
     it('loads with no sibling module and no node_modules: nothing is imported statically', () => {
         // `publish` checks out three files, release.mjs among them and release-notes.mjs not. A static import of
         // scripts/release-notes.mjs would fail it with ERR_MODULE_NOT_FOUND.
