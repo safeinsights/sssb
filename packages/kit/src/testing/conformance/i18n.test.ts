@@ -117,6 +117,17 @@ describe('overrideProblems', () => {
         expect(check({ greet: { nested: 'Hi' } }, { greet: { nested: 'Hola' } })).toHaveLength(2)
     })
 
+    it('fails a value that is neither a message nor a group of messages', () => {
+        const bad = {
+            en: { auth: { greet: {}, count: 5 }, shell: {} },
+            es: { auth: { greet: {}, count: 5 }, shell: {} },
+        }
+        expect(overrideProblems(framework, bad as never)).toEqual([
+            'auth.greet: is neither a message nor a group of messages',
+            'auth.count: is neither a message nor a group of messages',
+        ])
+    })
+
     it('fails an override in one locale only', () => {
         expect(check({ greet: 'Hi' }, {})).toEqual(['auth.greet: overridden in some locales, not in es'])
     })
@@ -131,6 +142,10 @@ describe('overrideProblems', () => {
         expect(check({ greet: '{name, plural, other {x}}' }, { greet: 'Hola {name}' })).toEqual([
             'en auth.greet: [name:plural] is not passed by the framework',
         ])
+        const dated = { en: { auth: { when: 'On {d, date}' } }, es: { auth: { when: 'El {d, date}' } } }
+        expect(
+            overrideProblems(dated, { en: { auth: { when: 'On {d}' } }, es: { auth: { when: 'El {d, time}' } } }),
+        ).toEqual(['en auth.when: [d:argument] is not passed by the framework'])
         expect(check({ count: '{n, date}' }, { count: '{n}' })).toEqual([
             'en auth.count: [n:date] is not passed by the framework',
         ])

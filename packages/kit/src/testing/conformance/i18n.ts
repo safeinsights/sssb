@@ -187,7 +187,8 @@ const TEMPORAL = new Set(['date', 'time'])
  * where the framework writes a plural of `count`).
  */
 function formats(given: string, type: string): boolean {
-    if (type === given || type === 'argument' || type === 'select') return true
+    // A plain `{name}` prints the value, which a Date (what the framework passes a `date` or `time`) cannot be.
+    if (type === given || type === 'select' || (type === 'argument' && !TEMPORAL.has(given))) return true
     return (NUMERIC.has(given) && NUMERIC.has(type)) || (TEMPORAL.has(given) && TEMPORAL.has(type))
 }
 
@@ -210,28 +211,39 @@ export function overrideProblems(
     // A key segment holding a dot is refused: flattened, it reads as the nested key it imitates, while next-intl, which
     // splits a key on its dots, never finds it, so the framework's message would be served.
     const dotted: string[] = []
-    const walk = (tree: MessageTree, prefix: string, out: Map<string, string>) => {
-        for (const [key, value] of Object.entries(tree)) {
-            const at = `${prefix}.${key}`
-            if (key.includes('.')) dotted.push(at)
-            else if (typeof value === 'string') out.set(at, value)
-            else walk(value, at, out)
-        }
-    }
-    const overridesOf = (tree: MessageTree): Map<string, string> => {
+    // A value that is neither a message nor a group of them (a number, `true`, a list), or an empty group where the
+    // framework has a message, would replace the framework's message with one next-intl cannot render, so the page
+    // would show the key. An empty group over a group of the framework's changes nothing.
+    const notMessages: string[] = []
+    const isTree = (value: unknown): value is MessageTree =>
+        typeof value === 'object' && value !== null && !Array.isArray(value)
+    const overridesOf = (tree: MessageTree, locale: string): Map<string, string> => {
         const out = new Map<string, string>()
+        const kit = flatten(framework[locale] ?? {})
+        const walk = (node: MessageTree, prefix: string) => {
+            for (const [key, value] of Object.entries(node)) {
+                const at = `${prefix}.${key}`
+                if (key.includes('.')) dotted.push(at)
+                else if (typeof value === 'string') out.set(at, value)
+                else if (!isTree(value)) notMessages.push(at)
+                else if (Object.keys(value).length === 0 && typeof kit.get(at) === 'string') notMessages.push(at)
+                else walk(value, at)
+            }
+        }
         for (const [ns, value] of Object.entries(tree)) {
             if (!namespaces.includes(ns)) continue
             if (typeof value === 'string') out.set(ns, value)
-            else walk(value, ns, out)
+            else if (isTree(value)) walk(value, ns)
+            else notMessages.push(ns)
         }
         return out
     }
     const locales = Object.keys(app)
-    const byLocale = new Map(locales.map((locale) => [locale, overridesOf(app[locale]!)]))
-    const problems: string[] = [...new Set(dotted)].map(
-        (key) => `${key}: a key segment holds a dot, which next-intl never finds`,
-    )
+    const byLocale = new Map(locales.map((locale) => [locale, overridesOf(app[locale]!, locale)]))
+    const problems: string[] = [
+        ...[...new Set(dotted)].map((key) => `${key}: a key segment holds a dot, which next-intl never finds`),
+        ...[...new Set(notMessages)].map((key) => `${key}: is neither a message nor a group of messages`),
+    ]
     const every = new Set([...byLocale.values()].flatMap((overrides) => [...overrides.keys()]))
     for (const key of [...every].sort()) {
         const missing = locales.filter((locale) => !byLocale.get(locale)!.has(key))
