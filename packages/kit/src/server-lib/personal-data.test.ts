@@ -1552,7 +1552,14 @@ describe('an erasure that has started is finished', () => {
                 }
                 when = new Date(row.nextRunAt!)
             }
-            expect(warn).toHaveBeenCalledWith(expect.stringContaining('keeps failing'))
+            // A warning on EVERY stuck run, not only the one that told the operators, so a log-based alarm sees it for as
+            // long as it stays stuck (the release review of #379): runs six and seven here.
+            const stuckWarnings = warn.mock.calls
+                .map((call) => String(call[0]))
+                .filter((line) => line.includes(request.id) && line.includes('It is still retried'))
+            expect(stuckWarnings).toHaveLength(2)
+            expect(stuckWarnings[0]).toContain("telling the tenant's operators")
+            expect(stuckWarnings[1]).toContain("the tenant's operators were told on an earlier run")
         },
     )
 

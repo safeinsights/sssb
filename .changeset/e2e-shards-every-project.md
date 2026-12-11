@@ -1,12 +1,12 @@
 ---
-'@sssb/tools': patch
+'@sssb/tools': minor
 ---
 
 ### CI's e2e runs every Playwright project of an app that has a destructive one
 
-**Kind.** none
+**Kind.** seam
 
-**Action.** none
+**Action.** required
 
 **What changed.** In the reusable workflow's e2e job, an app whose Playwright config declares a `destructive` project
 is split into two shards. The first ran the `chromium` project alone, so any other project the config declared never
@@ -25,3 +25,16 @@ cause, when:
 
 An app without a `destructive` project is unchanged: its one shard runs its `test:e2e`. A project that never ran before
 now runs, and fails the shard if it fails.
+
+**To adopt.** Nothing, if your app has no Playwright project named `destructive`. If it has one, check before you
+upgrade, since CI's e2e can turn red where it was green:
+
+- every project a bare `pnpm exec playwright test` runs, other than `destructive`, now runs in the first shard, so make
+  each one pass (or mark one CI should skip `default: false`);
+- a `destructive` project that declares a `teardown`: run that clean-up at the end of the destructive specs instead,
+  and drop the `teardown`;
+- a project that depends on `destructive`, or whose name matches it case-insensitively or through a `*`: remove the
+  dependency, or rename the project.
+
+`pnpm exec sssb ci e2e --project '!destructive'`, run in the app's directory, says which of these applies before it
+runs anything.

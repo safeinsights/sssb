@@ -520,10 +520,14 @@ async function notifyHold(
  * `-stuck` event, the mark that they went out, so a later run of the same request tells nobody again. The request
  * keeps being retried: nothing here moves it.
  *
+ * A warning is logged on EVERY run of a stuck request, the first and each after it, so an alarm on the server's log
+ * sees the request for as long as it stays stuck: the notice goes out once, and can go where nobody reads it (a
+ * deployment whose channels reach nobody, safeinsights/sssb#568). Its kind is not opt-out: an operator's preferences
+ * never turn it off (`resolveEnabledChannels`), and no preferences grid offers it.
+ *
  * Best-effort, and never thrown: a failure here (listing the operators, a notice not delivered, the event) is logged
- * and leaves the event unwritten, so the next run of the request tries again. A warning is logged each time it
- * reports, whether or not anyone could be told: under a fixed org source there are no operators and under
- * `notify: null` no notice is sent, and the event is written all the same.
+ * and leaves the event unwritten, so the next run of the request tries again. Under a fixed org source there are no
+ * operators and under `notify: null` no notice is sent, and the event is written all the same.
  */
 async function reportStuckErasure(
     db: DbPort,
@@ -533,7 +537,12 @@ async function reportStuckErasure(
     stuck: { code: string; attempts: number },
 ): Promise<void> {
     try {
-        if (await recorded(db, tenantId, request.id, VERB.stuck)) return
+        if (await recorded(db, tenantId, request.id, VERB.stuck)) {
+            console.warn(
+                `SSSB personal data: erasure ${request.id} keeps failing (${stuck.code}, ${stuck.attempts} attempt(s)); the tenant's operators were told on an earlier run. It is still retried.`,
+            )
+            return
+        }
         console.warn(
             `SSSB personal data: erasure ${request.id} keeps failing (${stuck.code}, ${stuck.attempts} attempt(s)); telling the tenant's operators. It is still retried.`,
         )

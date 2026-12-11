@@ -13313,3 +13313,29 @@ a few smaller things. Decisions made here:
   sight.
 - **`docs/adopting-reference.md`'s published-subpath count is gated**, as CLAUDE.md's is. It had drifted (186 stated,
   190 real) while CLAUDE.md's was held.
+
+## The int-hardening release review's fixes (2026-12-11, `fix/hardening-release-review`)
+
+The whole-branch review of `int-hardening` before its release found no blocker and no security hole. Its fixes were
+three release-note corrections and the erasure-stuck alarm going quiet. Decisions made here:
+
+- **A change that turns some adopters' build, lint, tests or CI red when they do nothing is Action `required`**, even
+  when it reaches only apps of a certain shape; its "To adopt" says which apps, and what to do (the manager's rule for
+  this release). So the two lint changesets (`sssb/no-unfenced-import`, `sssb/no-raw-request-origin`), the e2e shards'
+  (an app with a `destructive` Playwright project) and `JobsPort.sweep`'s new answer are `required`, beside the RLS
+  coverage's, which already was. The changeset lint makes a `required` entry a `minor`, so `@sssb/tools`' entry moves
+  from patch to minor; the group's bump was a minor already. Rejected: `optional` for a break that reaches few apps,
+  which left the notes counting two entries requiring action where four could break.
+- **`JobsPort.sweep`'s type change is an entry of its own** (`jobs-sweep-outcome`), Kind `seam`, beside the tick's
+  `operator` entry, which now points to it. Rejected: one entry of two kinds, which the notes file under one section.
+- **The reserved `personal-data.erasure-stuck` is Action `optional`.** An app's audit verb or notification kind of the
+  same name loses its label and its `details` hook, as 0.22.0's four verbs did, but nothing turns red; the entry tells
+  such an app to rename.
+- **The stuck-erasure notice is not opt-out, and its warning is logged on every stuck run.** `resolveEnabledChannels`
+  ignores a person's rows for the kind, and `NOTIFICATION_KINDS_IN_USE` leaves it out, so no grid offers it. The
+  warning was logged once, ever, when the operators were told, and the notice could be turned off by the very operator
+  it was for. A log-based alarm now sees the request on every run for as long as it stays stuck. Left to
+  safeinsights/sssb#568: a deployment whose `notificationChannels` reach nobody (no `in_app`, an email whose failure
+  `deferAfterResponse` swallows, `sms` in real mode). Rejected: writing the mark only once a notice was delivered, which
+  needs delivery receipts no channel gives; and a second notice on each run, which repeats an alarm the log already
+  repeats.

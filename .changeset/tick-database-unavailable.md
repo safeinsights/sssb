@@ -19,7 +19,6 @@ backoff. SSSB's
 in-process and CodeBuild runners' sweeps now throw when they cannot list the tenants or meet the database unavailable,
 which the tick reports (`sweepFailed`, a 503), instead of answering 0. They also say how they ended
 (`SweepOutcome` from `@sssb/kit/ports/jobs`: `failed`, `tenantsRead`, `stoppedBy`), and a sweep that ran out of time
-before it read any tenant's jobs, after a wake that waited for the database, is reported in `starved`. `JobsPort.sweep`
-may now return either a count, as before, or a `SweepOutcome`, so a jobs port of your own still compiles; code that
-calls `sweep` and reads its answer as a number reads `failed` from an outcome. A tick may now fail where it used to
+before it read any tenant's jobs, after a wake that waited for the database, is reported in `starved`. `JobsPort.sweep`'s
+new answer is its own entry, under Seam changes. A tick may now fail where it used to
 answer 200, so an alarm on the tick function fires on a database outage it used to hide.
