@@ -24,6 +24,13 @@ import { tours } from '../../src/app-config/tours'
 
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
 
+/** The card each show action puts over the app (safeinsights/sssb#522): a step that shows one must show it. */
+const stageCards: Record<string, string> = {
+    showEmail: 'tour-stage-email',
+    showJob: 'tour-stage-job-card',
+    showActor: 'tour-stage-actor',
+}
+
 for (const tour of tours) {
     test(`tour "${tour.id}" runs to completion from file://`, async ({ page }) => {
         // Fast speed removes the reading pauses, but not the waits for the world itself (an actor
@@ -39,6 +46,11 @@ for (const tour of tours) {
         await expect(page.getByTestId('tour-bar')).toBeVisible()
         for (let step = 1; step <= tour.steps.length; step += 1) {
             await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step))
+            // A step's own card is up over the app (it stays until Next), showing what the world just did.
+            for (const action of tour.steps[step - 1]?.script ?? []) {
+                const card = stageCards[action[0]]
+                if (card) await expect(page.getByTestId(card), `step ${step}: ${action[0]}`).toBeVisible()
+            }
             // Fail on the step that broke rather than only in the summary, so the failure names it.
             await expect(page.getByTestId('tour-miss')).toHaveCount(0)
             await page.getByTestId('tour-next').click()
