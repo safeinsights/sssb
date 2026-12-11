@@ -24,7 +24,7 @@ import { driverSpeed } from './driver'
 
 const SHIELD_Z = 1190
 /** A stage card sits on the shield's layer, after it in the page, so above it. */
-export const STAGE_Z = SHIELD_Z
+const STAGE_Z = SHIELD_Z
 export const PROMPT_Z = 1250
 
 /** Marks the tour's own controls (the bar, the report, a dialog): the keyboard guard leaves keys aimed at them alone. */
