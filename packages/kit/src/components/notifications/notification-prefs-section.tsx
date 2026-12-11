@@ -45,10 +45,10 @@ const CHANNEL_LABEL: Record<NotificationChannel, string> = {
  * SHARED core resolver (isChannelEnabled) decides, so the UI and the fan-out agree by construction.
  * Reused verbatim by the static-demo twin.
  *
- * WHAT IT OFFERS (safeinsights/sssb#515): the kinds a person can receive in this app and the channels the app delivers
- * on, as the seam declares them (`NOTIFICATION_KINDS_IN_USE`, `NOTIFICATION_CHANNELS_IN_USE`), unless the caller
- * passes its own `kinds` and `channels`: an app that groups its kinds renders one section per group, each with its
- * own `title` and `hint`.
+ * WHAT IT OFFERS (safeinsights/sssb#515): the registered kinds less those the seam shows the app never sends, and the
+ * channels the app delivers on (`NOTIFICATION_KINDS_IN_USE`, `NOTIFICATION_CHANNELS_IN_USE`), unless the caller passes
+ * its own `kinds` and `channels` (only channels the app delivers on are shown): an app that groups its kinds renders
+ * one section per group, each with its own `title` and `hint`.
  */
 export function NotificationPrefsSection({
     prefs,
@@ -60,7 +60,7 @@ export function NotificationPrefsSection({
 }: {
     prefs: NotificationPrefRow[]
     onToggle: (kind: NotificationKind, channel: NotificationChannel, enabled: boolean) => Promise<void>
-    /** The kinds to offer, in this order. Default: every kind a person can receive in this app. */
+    /** The kinds to offer, in this order. Default: `NOTIFICATION_KINDS_IN_USE`. */
     kinds?: readonly NotificationKind[]
     /** The channels to offer, in this order, among those the app delivers on. Default: all of those. */
     channels?: readonly NotificationChannel[]

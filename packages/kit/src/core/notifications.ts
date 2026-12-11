@@ -83,7 +83,7 @@ export function isNotificationKind(value: string): value is NotificationKind {
 }
 
 /**
- * The kinds a person can receive in this app, which the preferences grid offers (safeinsights/sssb#515): every
+ * The kinds the preferences grid offers by default (safeinsights/sssb#515): every
  * registered kind, less `personal-data.erasure-held` where the app's personal-data policy sends no notice during the
  * hold (`notifyDuringHold: 'none'`). Derived only from client-safe seam modules: `job.completed`, which only an app
  * job kind sends, stays, since the jobs seam carries the server's handlers and never reaches a client bundle; a screen

@@ -10,7 +10,7 @@
 
 **What changed.** Two optional seam exports say what an app uses. `notificationChannels` in
 `src/app-config/notifications.ts` lists the channels it delivers notifications on: the preferences grid offers no
-other, and the fan-out sends on no other. `webhookEndpoints` in `src/app-config/webhooks.ts`, when `false`, hides the
+other, the fan-out sends on no other, and the Simulator shows its SMS tab only when SMS is listed. `webhookEndpoints` in `src/app-config/webhooks.ts`, when `false`, hides the
 webhook endpoints card on the static demo's team page. Without either export nothing changes. The preferences grid also
 leaves out the held-erasure notice when the personal-data policy's `notifyDuringHold` is `'none'`, and
 `NotificationPrefsSection` takes optional `kinds`, `channels`, `title` and `hint` props.

@@ -12744,7 +12744,12 @@ the preferences grid nor the card, while the kit's static demo shell rendered bo
   Rejected: a `DemoShell` prop, which an app would have to keep in step with its server by hand; and refusing endpoint
   creation in `db/webhooks.ts` when it is false, since an app that offers none mounts no route that creates one.
 - **`NotificationPrefsSection` takes `kinds`, `channels`, `title` and `hint`**, the adopter's ask, so an app renders
-  one section per group of its kinds. A channel passed that the app does not deliver on shows switched off.
+  one section per group of its kinds. A channel passed that the app does not deliver on is left out, since the resolver
+  never enables it and its switch could only sit off. An empty `notificationChannels` counts as absent, as an untyped
+  value does: no app means to turn off the bell itself.
+- **The Simulator's SMS tab shows only for an app that delivers on SMS**, on the server host and in the static demo;
+  an app without it would see an empty tab. The webhook card and this tab are the only lines this change makes in
+  `packages/kit/src/demo-static/shell.tsx`.
 - **The starter declares `notificationChannels = ['in_app', 'email']` and `webhookEndpoints = false`.** SSSB's real-mode
   SMS channel is a no-op, so no generated app can deliver SMS, and the starter mounts no endpoint routes. The showcase
   declares neither: it uses everything.
