@@ -7,7 +7,7 @@ the two drift. This page says how to write it once.
 
 Both of SSSB's apps are built this way:
 
-- **The starter** (`apps/starter`): a frame of `AppHeader` and the page.
+- **The starter** (`apps/starter`): a frame of `AppHeader`, with a nav of links in it, and the page.
 - **The showcase** (`apps/showcase`): a sidebar layout with a nav column, the shape this page builds.
 
 ## 1. One frame component, two hosts
@@ -92,7 +92,8 @@ address from its host:
 <AppNav hrefFor={(target) => `#/${target}`} />            // the static demo
 ```
 
-That one line is all that differs. They are real links (`Button component="a"`), so a page opens in a new tab and reads
+That one line is all that differs. The starter's nav, `apps/starter/src/components/app-nav.tsx`, is the same shape in a
+row, inside `AppHeader`. They are real links (`Button component="a"`), so a page opens in a new tab and reads
 as a link to a screen reader, in both hosts.
 
 With a `frame`, `DemoShell` adds nothing to your nav. It adds the operators' "Personal data requests" entry only to a
