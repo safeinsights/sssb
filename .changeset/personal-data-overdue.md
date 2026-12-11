@@ -14,7 +14,8 @@ the tick left for a copy (`exportsLeftForTime`), and, in `personalData` and `per
 requests it listed have been due for a day or more (`overdue`, a lower bound), whether or not it ran them. While any
 are, every tick logs a warning: `SSSB personal data: N request(s) have been due for a day or more`. A tick that
 reaches the erasures or the exports only after their window has closed, and so lists and counts nothing, says so too
-(`SSSB personal data: the erasures' window had closed before this tick reached them`). An erasure resumed after its
+(`SSSB personal data: the erasures' window had closed before this tick reached them`), and each half's result says
+whether it did (`closedBeforeListing`). An erasure resumed after its
 hold ended is due from its resume (`resumeRequest` takes an optional `now`).
 
 **To adopt.** To be told when a person's erasure or copy of their data waits for days, put an alarm on those warnings

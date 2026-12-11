@@ -731,9 +731,9 @@ export async function pauseRequest(
 }
 
 /**
- * Resumes a paused request where it was: `held`, keeping its `hold_until` (a hold that has run out meanwhile is due at
- * the next tick), or `requested` when it was paused before anyone approved it (it has no hold yet). Records
- * `-resumed`. PreconditionFailedError when it is not `paused`.
+ * Resumes a paused request where it was: `held`, keeping its `hold_until` (a hold that has run out meanwhile is due
+ * from the resume, `input.now`, the wall clock by default: its next tick runs it), or `requested` when it was paused
+ * before anyone approved it (it has no hold yet). Records `-resumed`. PreconditionFailedError when it is not `paused`.
  */
 export async function resumeRequest(
     deps: PersonalDataDeps,

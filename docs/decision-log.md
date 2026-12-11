@@ -12782,13 +12782,15 @@ safeinsights/sssb#485 left two questions open. Decisions made here:
   how many tenants they can list.
 - **Said on every tick, in the answer and as one warning**, so an alarm can be put on either. Rejected: an audit event
   or a notice, which would repeat for as long as the request waits.
-- **A half whose window had closed before it started is warned of on every tick it happens** (review round 1). It
-  lists nothing, so it counts nothing overdue: on a deployment where every tick's drains before it run past the
+- **A half whose window had closed before it listed any tenant is warned of on every tick it happens** (review round
+  1), as the drain itself reports it (`closedBeforeListing`), not inferred from zero counts (review round 2: a drain
+  that spent its window listing tenants with nothing due reads the same, and would warn on every tick of a deployment
+  with more tenants than a window lists). It lists nothing, so it counts nothing overdue: on a deployment where every tick's drains before it run past the
   personal-data windows (a long in-process job, the app guide's jobs rules), due requests would otherwise wait for good
   in silence. The warning is the signal there. Rejected: listing (to count) past the window, which spends a transaction
   per tenant in a tick that has already overrun.
 - **A request resumed after its hold ended is due from its resume** (`resumeRequest` writes `next_run_at` as the later
-  of the hold's end and now), so a long pause is not counted as days overdue. Left as it is: a release on the database
+  of the hold's end and now, the route's clock, which is the world clock in a simulated world), so a long pause is not counted as days overdue. Left as it is: a release on the database
   being unavailable (safeinsights/sssb#394) writes `next_run_at` now, which restarts an overdue request's day; the
   outage itself answers the tick with a 503.
 - **`sssb tick` prints nothing more.** It is the dev loop's command; the route's JSON, which it does not reformat,

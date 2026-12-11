@@ -668,14 +668,28 @@ describe('runScheduledTick', () => {
         const clock = () => (readings++ < 2 ? 0 : 5_000)
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         const late = await runScheduledTick({ budget: { personalDataWindowMs: 4_000 }, clock })
-        expect(late.personalData).toEqual({ ran: 0, failed: 0, deferred: 0, stoppedBy: 'time', overdue: 0 })
+        expect(late.personalData).toEqual({
+            ran: 0,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: 'time',
+            overdue: 0,
+            closedBeforeListing: true,
+        })
         expect(await erasureState(id)).toBe('held')
         // Its window had closed before it started, so it listed and counted nothing: said, every tick it happens (#485).
         expect(warn).toHaveBeenCalledWith(expect.stringContaining("the erasures' window had closed before this tick"))
         warn.mockClear()
 
         const result = await runScheduledTick()
-        expect(result.personalData).toEqual({ ran: 1, failed: 0, deferred: 0, stoppedBy: null, overdue: 0 })
+        expect(result.personalData).toEqual({
+            ran: 1,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: null,
+            overdue: 0,
+            closedBeforeListing: false,
+        })
         expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('window had closed'))
         expect(await erasureState(id), 'the first pass ran; the settle pass is 15 minutes away').toBe('settling')
     })
@@ -730,18 +744,33 @@ describe('runScheduledTick', () => {
         let readings = 0
         const clock = () => (readings++ < 2 ? 0 : 5_000)
         const late = await runScheduledTick({ budget: { personalDataExportsWindowMs: 4_000 }, clock })
-        expect(late.personalDataExports).toEqual({ ran: 0, failed: 0, deferred: 0, stoppedBy: 'time', overdue: 0 })
+        expect(late.personalDataExports).toEqual({
+            ran: 0,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: 'time',
+            overdue: 0,
+            closedBeforeListing: true,
+        })
         expect(late.personalData, 'the erasure half does not run an export').toEqual({
             ran: 0,
             failed: 0,
             deferred: 0,
             stoppedBy: null,
             overdue: 0,
+            closedBeforeListing: false,
         })
         expect(await erasureState(id)).toBe('requested')
 
         const result = await runScheduledTick()
-        expect(result.personalDataExports).toEqual({ ran: 1, failed: 0, deferred: 0, stoppedBy: null, overdue: 0 })
+        expect(result.personalDataExports).toEqual({
+            ran: 1,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: null,
+            overdue: 0,
+            closedBeforeListing: false,
+        })
         expect(await erasureState(id), 'the provider does not know the person').toBe('cancelled')
     })
 

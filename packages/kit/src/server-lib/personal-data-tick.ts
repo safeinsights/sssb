@@ -26,11 +26,6 @@ export interface PersonalDataTickResult {
     exportsLeftForTime: number
 }
 
-/** A drain that stopped on its window having started, listed and left nothing: it returned before it listed a tenant. */
-function windowClosedBeforeStart(result: PersonalDataDrainResult): boolean {
-    return result.stoppedBy === 'time' && result.ran + result.failed + result.deferred === 0
-}
-
 /**
  * The scheduled tick's personal-data work (safeinsights/sssb#101, #388), in its fixed order, each part in its own
  * budget (`runScheduledTick` passes the windows of ../db/drain-budget.ts; a part given none is unbounded):
@@ -111,8 +106,8 @@ export async function runPersonalDataTick(
     // every tick it happens, since on a deployment where every tick does, due requests are never run
     // (safeinsights/sssb#485; the app guide's jobs rules).
     const closed = [
-        ...(windowClosedBeforeStart(erasures) ? ['erasures'] : []),
-        ...(windowClosedBeforeStart(exports) ? ['exports'] : []),
+        ...(erasures.closedBeforeListing ? ['erasures'] : []),
+        ...(exports.closedBeforeListing ? ['exports'] : []),
     ]
     if (closed.length > 0) {
         console.warn(

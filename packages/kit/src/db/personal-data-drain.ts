@@ -93,6 +93,11 @@ export interface PersonalDataDrainResult extends DrainLeft {
      * an alarm can be put on it; the tick warns when it is not 0.
      */
     overdue: number
+    /**
+     * The drain's window had closed before it listed any tenant: it ran, listed and counted nothing, whatever was due
+     * (safeinsights/sssb#485). Not set by a drain that listed some tenants and ran out of window with others unlisted.
+     */
+    closedBeforeListing: boolean
 }
 
 /**
@@ -116,7 +121,8 @@ export async function runDuePersonalDataRequests(
         ...(kinds.includes('export') ? [{ kind: 'export' as const, states: EXPORT_DUE_STATES }] : []),
     ]
     const counts = { ran: 0, failed: 0, deferred: 0, overdue: 0 }
-    if (!beforeDeadline(limit)) return { ...counts, stoppedBy: 'time' }
+    if (!beforeDeadline(limit)) return { ...counts, stoppedBy: 'time', closedBeforeListing: true }
+    let listed = 0
     const overdueBefore = now.getTime() - PERSONAL_DATA_OVERDUE_MS
     await db.ready()
     const tenants = await db.getDb().selectFrom('tenants').select('id').execute()
@@ -125,6 +131,7 @@ export async function runDuePersonalDataRequests(
         tenants,
         limit,
         async (tenantId) => {
+            listed += 1
             const rows = await db.withTenant(tenantId, (trx) =>
                 trx
                     .selectFrom('personal_data_requests')
@@ -192,5 +199,6 @@ export async function runDuePersonalDataRequests(
         deferred: left.deferred + counts.deferred,
         stoppedBy: left.stoppedBy,
         overdue: counts.overdue,
+        closedBeforeListing: left.stoppedBy === 'time' && listed === 0,
     }
 }

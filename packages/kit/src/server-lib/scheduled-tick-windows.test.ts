@@ -76,7 +76,7 @@ vi.mock('./personal-data-tick', () => ({
         seen.deadlines['erasures'] = budgets.erasures.deadline
         seen.deadlines['replay'] = budgets.replay.deadline
         seen.deadlines['exports'] = budgets.exports.deadline
-        const none = { ran: 0, failed: 0, deferred: 0, stoppedBy: null, overdue: 0 }
+        const none = { ran: 0, failed: 0, deferred: 0, stoppedBy: null, overdue: 0, closedBeforeListing: false }
         return { erasures: none, erasureReplay: null, exports: none, exportsLeftForTime: 0 }
     },
 }))

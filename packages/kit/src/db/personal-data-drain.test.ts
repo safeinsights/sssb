@@ -112,7 +112,14 @@ describe('runDuePersonalDataRequests', () => {
         expect(ran.map(([, id]) => id).sort()).toEqual([...due].sort())
         expect(ran.find(([, id]) => id === due[3])![0]).toBe(tenants['lakeside'])
         expect(ran.find(([, id]) => id === due[6])![0]).toBe(tenants['lakeside'])
-        expect(result).toEqual({ ran: 10, failed: 0, deferred: 0, stoppedBy: null, overdue: 0 })
+        expect(result).toEqual({
+            ran: 10,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: null,
+            overdue: 0,
+            closedBeforeListing: false,
+        })
     })
 
     it('starts only the kinds it is asked for: the tick runs erasures before the replay and exports after it', async () => {
@@ -128,6 +135,7 @@ describe('runDuePersonalDataRequests', () => {
             deferred: 0,
             stoppedBy: null,
             overdue: 0,
+            closedBeforeListing: false,
         })
         expect(erasures.ran.map(([, id]) => id).sort()).toEqual([erase, settling].sort())
 
@@ -190,6 +198,26 @@ describe('runDuePersonalDataRequests', () => {
         expect(erasures.overdue).toBe(1)
     })
 
+    it('says its window closed before it listed a tenant only when it listed none, not when listing used it up (#485)', async () => {
+        // Nothing due anywhere; listing the first tenant takes the whole window.
+        let t = 0
+        const slow: DbPort = {
+            ...port,
+            withTenant: (tenantId, fn) => {
+                t = 1_000
+                return port.withTenant(tenantId, fn)
+            },
+        }
+        const listedSome = await runDuePersonalDataRequests(
+            slow,
+            T0,
+            recorder().run,
+            { maxItems: 10, deadline: 10, clock: () => t },
+            ['erase'],
+        )
+        expect(listedSome).toMatchObject({ ran: 0, deferred: 0, stoppedBy: 'time', closedBeforeListing: false })
+    })
+
     it('starts nothing once its window has passed', async () => {
         await request('harbor', 'held', PAST)
         const { ran, run } = recorder()
@@ -198,7 +226,14 @@ describe('runDuePersonalDataRequests', () => {
             'export',
         ])
         expect(ran).toEqual([])
-        expect(result).toEqual({ ran: 0, failed: 0, deferred: 0, stoppedBy: 'time', overdue: 0 })
+        expect(result).toEqual({
+            ran: 0,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: 'time',
+            overdue: 0,
+            closedBeforeListing: true,
+        })
     })
 })
 
