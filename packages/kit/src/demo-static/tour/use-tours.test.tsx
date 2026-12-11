@@ -101,6 +101,17 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // A first step with no advance, then a card: Next on the first step moves the resume marker before its read.
+            id: 'card-plain',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one' },
+                { textKey: 'probe.two', script: [['showEmail', { to: 'person-a', subject: 'REF-7' }]] },
+                { textKey: 'probe.one' },
+            ],
+        },
+        {
             // The first step's baseline is read from the world the start built, not the one before it.
             id: 'card-staged',
             titleKey: 'probe.title',
@@ -1248,6 +1259,18 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         expect(missTargets()).toEqual([expect.stringContaining("person-a — REF-7 (the step's baseline is unknown)")])
         expect(byTestId('tour-stage-email')).toBeNull()
     }, 40_000)
+
+    it('moves the resume marker on before a step with no advance reads its baseline, so a reload keeps the Next', async () => {
+        // The first read answers; every later one never does, as a host does while it reloads.
+        let reads = 0
+        await mountCards('card-plain', {
+            readMail: () => (reads++ === 0 ? Promise.resolve([]) : new Promise<MailItem[]>(() => {})),
+        })
+        await until(() => reads > 0)
+        await next()
+        await until(() => reads > 1)
+        expect(JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!)).toMatchObject({ idx: 1 })
+    })
 
     it("reads the first step's baseline from the world the start built, not the one before it", async () => {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true

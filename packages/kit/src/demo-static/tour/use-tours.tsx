@@ -55,6 +55,9 @@ import { type StageCardView, TOUR_CONTROL_ATTR } from './tour-stage'
  */
 
 /** How long the spotlight effect waits for its target before calling it a miss. */
+/** How many jobs a host lists at most (the server host's world list, newest first). A read that returns this many
+ *  says nothing about a job it leaves out. */
+const JOB_LIST_CAP = 50
 const SPOTLIGHT_TIMEOUT_MS = 1_500
 const SPOTLIGHT_POLL_MS = 60
 /** How often the derail guard samples the location (there is no event that covers every router). */
@@ -590,6 +593,9 @@ export function useTours(
         if (claimRef.current) reclaimDriver(claimRef.current)
         cancelScript()
         const token = (runTokenRef.current += 1)
+        // A Next still awaiting something when the story moved (a resume, Back to the tour) returns at its token check:
+        // the new step starts with Next free.
+        setAdvancing(false)
         setActiveId(tourId)
         setIdx(next)
         setDerailed(false)
@@ -711,6 +717,13 @@ export function useTours(
         if (runTokenRef.current !== token) return
         // The step's card comes down on Next, before the advance changes the world under it.
         closeCard()
+        // A step with no advance moves the resume marker on before it reads anything: a host that reloads while the read
+        // is in flight (a server host whose navigation remounts the tour) then comes back on the next beat, with the
+        // viewer's Next kept, rather than on this one with it lost. One that has an advance must not move it yet: the
+        // advance has not run.
+        if (!step?.advance) {
+            writeResumeMarker(idx + 1 < tour.steps.length ? markerFor(tour.id, idx + 1) : null)
+        }
         // The next step's baseline: what the lists hold before this advance changes the world.
         if (keepsBaseline(tour)) {
             const baseline = await readStageBaseline()
@@ -1040,6 +1053,11 @@ export function useTours(
                         if (!live) return
                         const row = rows.find((candidate) => candidate.id === followedJob)
                         // The world no longer has it (a reset, a restore): the card would show a status that is gone.
+                        // A full page of rows says nothing (the host lists the newest only): the job may be further on.
+                        if (!row && rows.length < JOB_LIST_CAP) {
+                            closeCard()
+                            return
+                        }
                         if (!row) {
                             closeCard()
                             return

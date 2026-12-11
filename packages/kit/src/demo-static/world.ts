@@ -308,8 +308,11 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const [emails, setEmails] = useState<MailItem[]>(() => seededMail(options.initialMail))
     // Every email this world sends gets an id never used before, whatever was cleared or erased in between: a tour's
     // baseline names a row by its id (`useTours`), and a reused one would stand for a different email.
+    // Ids never repeat, across a reload included: a tour's baseline, kept in sessionStorage, names one, and a world that
+    // came back seeded must not hand the same id to a new email. A per-mount nonce, then a counter.
+    const [mailNonce] = useState(() => Math.random().toString(36).slice(2, 10))
     const mailSeq = useRef(0)
-    const nextMailId = () => `email-${(mailSeq.current += 1)}`
+    const nextMailId = () => `email-${mailNonce}-${(mailSeq.current += 1)}`
     const [invites, setInvites] = useState<DemoInvite[]>([])
     // People created by accepting an invite (Bob's lifecycle) — merged with the seed list
     // everywhere the seed list used to stand alone: People, the sign-in picker, the org member list.
