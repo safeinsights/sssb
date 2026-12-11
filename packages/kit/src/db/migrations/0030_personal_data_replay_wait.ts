@@ -6,8 +6,8 @@ import { Kysely, sql } from 'kysely'
  * `replay_waiting_since`: when the run first left the request to the replay after a backup restore (`last_error`
  * `erase.replay`), kept while it waits, so the run can tell the tenant's operators once it has waited a day. Such a wait
  * spends no attempt and leaves the request due at once, so neither `attempts` nor `next_run_at` can say how long it has
- * lasted. A later wait (after the request was resumed and left to the replay again) starts it anew, so a value with
- * any other `last_error` is stale and read as no wait. NULL until a run first leaves the request to the replay. It names
+ * lasted. Once the replay resumes the request (which changes its `last_error`), the value is stale and read as no wait,
+ * so a later wait starts anew; an operator's pause and resume in between changes nothing, and the wait keeps its start. NULL until a run first leaves the request to the replay. It names
  * no person.
  *
  * The grant is unchanged: table-level grants cover columns added later (as in 0025). It names the one table it touches

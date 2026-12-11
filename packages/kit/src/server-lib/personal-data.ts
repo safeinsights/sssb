@@ -515,9 +515,9 @@ async function notifyHold(
 /**
  * Tells the tenant's operators, once, that an erasure keeps failing (safeinsights/sssb#379): a notice to each active
  * member of the operator org (`staffOrgSlug`) with standing, but the person being erased, naming the request and the
- * step's code (`code`: the failing step's, `erase.deadline` for a run that never fits in a tick, `erase.replay` for one
+ * step's code (`code`: the failing step's, `erase.deadline.kept` for one that never fits in a tick, `erase.replay` for one
  * the replay after a backup restore has not reached in `ERASURE_STUCK_AFTER_MS`), never the person; THEN the
- * `-stuck` event, the mark that they went out, so a later failure of the same request tells nobody again. The request
+ * `-stuck` event, the mark that they went out, so a later run of the same request tells nobody again. The request
  * keeps being retried: nothing here moves it.
  *
  * Best-effort, and never thrown: a failure here (listing the operators, a notice not delivered, the event) is logged
