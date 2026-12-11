@@ -29,8 +29,8 @@ export function hasStanding(role: Role): boolean {
 const ORG_MANAGER_ROLES: readonly Role[] = ['admin', 'staff']
 
 /**
- * Roles an org manager may GRANT via invite. Excludes admin — managers must never mint a role
- * above their own; the API never accepts a role the caller cannot grant.
+ * Roles EVERY org manager may grant, staff included. Excludes admin, which only an admin grants (`grantableRoles`):
+ * a manager must never mint a role above their own, and the API never accepts a role the caller cannot grant.
  */
 export const ORG_ASSIGNABLE_ROLES: readonly Role[] = ['staff', 'member', 'guest', 'restricted']
 
@@ -39,9 +39,8 @@ export function isRole(value: string): value is Role {
 }
 
 /**
- * The invite-path check: is `value` a role an org manager may grant? Narrower than `isRole`, which
- * accepts `'admin'`. One predicate shared by the real invite route and the static demo's invite twin,
- * so the two cannot disagree about who may be minted.
+ * Is `value` a role every org manager may grant (`ORG_ASSIGNABLE_ROLES`)? Narrower than `isRole`, which accepts
+ * `'admin'`, and than `mayGrantRole` for an admin, who may grant admin too.
  */
 export function isAssignableRole(value: string): value is Role {
     return (ORG_ASSIGNABLE_ROLES as readonly string[]).includes(value)
@@ -49,6 +48,35 @@ export function isAssignableRole(value: string): value is Role {
 
 export function canManageOrg(role: Role): boolean {
     return ORG_MANAGER_ROLES.includes(role)
+}
+
+/**
+ * The roles a member holding `actorRole` may grant, by invitation or by changing a member's role (safeinsights/sssb#123):
+ * an admin every role that carries standing, admin included; staff, the other manager, the assignable roles
+ * (`ORG_ASSIGNABLE_ROLES`, never admin, so no manager mints a rank above their own); anyone else none. `none` is never
+ * granted: it is a fixed org source's placement, not a membership. The ability layer (`Membership` create and update),
+ * the team screen and the static demo's twin all read this one list.
+ */
+export function grantableRoles(actorRole: Role): readonly Role[] {
+    if (actorRole === 'admin') return ['admin', ...ORG_ASSIGNABLE_ROLES]
+    if (actorRole === 'staff') return ORG_ASSIGNABLE_ROLES
+    return []
+}
+
+/** Whether a member holding `actorRole` may grant `role` (`grantableRoles`). */
+export function mayGrantRole(actorRole: Role, role: string): role is Role {
+    return (grantableRoles(actorRole) as readonly string[]).includes(role)
+}
+
+/**
+ * Whether a member holding `actorRole` may change the role of, or remove, a member holding `targetRole`, or revoke an
+ * invitation offering it: an admin anyone's; staff anyone's but an admin's, so a manager below admin can never take
+ * the org's admins away. Who the member is (never oneself) is the ability layer's to check, not this rank rule's.
+ */
+export function mayManageMemberWithRole(actorRole: Role, targetRole: Role): boolean {
+    if (actorRole === 'admin') return true
+    if (actorRole === 'staff') return targetRole !== 'admin'
+    return false
 }
 
 /**

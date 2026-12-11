@@ -116,7 +116,9 @@ export async function listWorldJobs(): Promise<WorldJob[]> {
             'tenants.slug as tenant_slug',
             'organizations.slug as org_slug',
         ])
+        // The id breaks a tie between rows one transaction made: the order a tour's baseline is read in must not flip.
         .orderBy('jobs.created_at', 'desc')
+        .orderBy('jobs.id', 'desc')
         .limit(50)
         .execute()
     if (rows.length === 0) return []

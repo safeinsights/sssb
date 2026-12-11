@@ -131,6 +131,39 @@ export interface InviteInput {
     acceptPageUrl: string
 }
 
+/** `AuthPort.updateMemberRole`'s input: who in which org gets which role, and who is asking. */
+export interface MemberRoleChange {
+    orgSlug: string
+    /** The member's user id (`Membership.id` of an active member). */
+    userId: string
+    role: Role
+    /** The person making the change: never the member themselves. */
+    actorUserId: string
+    /**
+     * The role the caller read the member holding when it decided the change may happen. SSSB's configured port refuses
+     * the change (`PreconditionFailedError`) when the member holds another by now: a manager below admin authorized
+     * against a member must never reach one an admin promoted meanwhile.
+     */
+    expectedRole?: Role
+}
+
+/** `AuthPort.removeMember`'s input. */
+export interface MemberRemoval {
+    orgSlug: string
+    userId: string
+    /** The person removing them: never the member themselves. */
+    actorUserId: string
+    /** The role the caller read them holding, as for `MemberRoleChange.expectedRole`. */
+    expectedRole?: Role
+}
+
+/** `AuthPort.revokeInvite`'s input. */
+export interface InviteRevocation {
+    orgSlug: string
+    /** The invitation's id (`Membership.id` of an invited row). */
+    inviteId: string
+}
+
 /** A recorded invitation, and the link that lets its invitee accept it. */
 export interface CreatedInvite extends Membership {
     /**
@@ -242,6 +275,39 @@ export interface AuthPort {
      * job (email port), with that link.
      */
     createInvite(invite: InviteInput): Promise<CreatedInvite>
+    // ---- Team management (safeinsights/sssb#123) ----
+    // None of these authorizes anything: the route that calls one has decided it may (`@sssb/kit/server-lib/team-handlers`
+    // authorizes on `Membership` and `Org`, after reading the target). Each acts on `orgSlug` alone, which the route takes
+    // from the session's active org, never from the request. SSSB's configured port (never the adapters alone) checks the
+    // org is bound to its provider organization (a slug two tenants share, under a multi tenancy, is no bound org), refuses
+    // each but the rename under a fixed org source (there are no memberships to manage), and refuses a change that would
+    // leave the org with no active admin who has standing (`LastAdminError`) or that was decided against a role the
+    // member no longer holds (`expectedRole`, `PreconditionFailedError`).
+
+    /**
+     * Gives the ACTIVE member `userId` of `orgSlug` the role `role`, and returns their membership as it now is; null when
+     * they are no active member of it (never joined, removed, or only invited). Refuses (`ForbiddenError`) `actorUserId`
+     * acting on themselves, and the role `none`, which is a placement, never a membership.
+     */
+    updateMemberRole(change: MemberRoleChange): Promise<Membership | null>
+    /**
+     * Takes the active member `userId` out of `orgSlug`: true when they were removed, false when they were no active member
+     * of it. Their account stays, as do their other teams. Every credential of theirs loses its standing in the org at
+     * once (`getMember` reads afresh). Refuses `actorUserId` removing themselves (`ForbiddenError`).
+     */
+    removeMember(removal: MemberRemoval): Promise<boolean>
+    /**
+     * Revokes the PENDING invitation `inviteId` to `orgSlug` and returns it as it was listed (`Membership`, status
+     * `invited`), or null when `orgSlug` has no pending invitation of that id (none at all, accepted, revoked, or another
+     * org's).
+     */
+    revokeInvite(revocation: InviteRevocation): Promise<Membership | null>
+    /**
+     * Renames `orgSlug` at the identity provider, where it has organizations (a fixed org source has none: nothing to
+     * do). The org's row in the database is the caller's to rename too (`@sssb/kit/server-lib/team`'s `renameTeam` does
+     * both), since what reads a team's name without a session (a digest, a non-member) reads the row.
+     */
+    updateOrgName(orgSlug: string, name: string): Promise<void>
     /** Orgs the current user belongs to (drives the OrgSwitcher). */
     listMyOrgs(): Promise<OrgRef[]>
     /** @throws ForbiddenError when the user has no membership in that org */

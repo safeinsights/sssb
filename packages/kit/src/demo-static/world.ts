@@ -62,7 +62,7 @@ import {
     type PresetOperation,
 } from '../core/presets'
 import type { PersonalDataPauseReason } from '../core/personal-data-view'
-import { canManageOrg, hasStanding, isAssignableRole } from '../core/roles'
+import { canManageOrg, hasStanding, isRole, mayGrantRole, mayManageMemberWithRole, type Role } from '../core/roles'
 import { computeNextRunAt } from '../core/schedules'
 import {
     backoffDelayMs,
@@ -239,6 +239,31 @@ function makeWebhookSecret(): string {
     return `whsec_${[...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')}`
 }
 
+/** The static demo's twin of the fake identity provider's team overlay (`team.json`). */
+interface DemoTeamOverlay {
+    roles: Record<string, Record<string, PersonRole>>
+    removed: Record<string, string[]>
+    /** Memberships an existing person gained by accepting an invitation (the fake's `added`). */
+    added: Record<string, { orgSlug: string; role: PersonRole }[]>
+}
+
+const EMPTY_TEAM: DemoTeamOverlay = { roles: {}, removed: {}, added: {} }
+
+/** A person's memberships as team management left them. */
+function withTeamOverlay(person: SeedPerson, team: DemoTeamOverlay): SeedPerson {
+    const removed = team.removed[person.id]
+    const roles = team.roles[person.id]
+    const added = team.added[person.id]
+    if (!removed && !roles && !added) return person
+    const own = person.memberships.map((m) => m.orgSlug)
+    return {
+        ...person,
+        memberships: [...person.memberships, ...(added ?? []).filter((m) => !own.includes(m.orgSlug))]
+            .filter((m) => !removed?.includes(m.orgSlug))
+            .map((m) => (roles?.[m.orgSlug] ? { ...m, role: roles[m.orgSlug]! } : m)),
+    }
+}
+
 /** Resolve a person's role for one org, falling back to their first membership when the slug isn't
  *  (or is no longer) one they belong to — mirrors resolveMembership in the fake adapter. */
 function roleInOrg(person: SeedPerson, orgSlug: string): PersonRole {
@@ -306,10 +331,23 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     // The names people saved on their profile, by person id: one person's is never another's.
     const [displayNames, setDisplayNames] = useState<Readonly<Record<string, string>>>({})
     const [emails, setEmails] = useState<MailItem[]>(() => seededMail(options.initialMail))
+    // Every email this world sends gets an id never used before, whatever was cleared or erased in between: a tour's
+    // baseline names a row by its id (`useTours`), and a reused one would stand for a different email.
+    // Ids never repeat, across a reload included: a tour's baseline, kept in sessionStorage, names one, and a world that
+    // came back seeded must not hand the same id to a new email. A per-mount nonce, then a counter.
+    const [mailNonce] = useState(() => Math.random().toString(36).slice(2, 10))
+    const mailSeq = useRef(0)
+    const nextMailId = () => `email-${mailNonce}-${(mailSeq.current += 1)}`
     const [invites, setInvites] = useState<DemoInvite[]>([])
     // People created by accepting an invite (Bob's lifecycle) — merged with the seed list
     // everywhere the seed list used to stand alone: People, the sign-in picker, the org member list.
     const [dynamicPeople, setDynamicPeople] = useState<SeedPerson[]>([])
+    // Twin of the fake identity provider's team overlay (`team.json`, ../adapters/fake/auth.ts; safeinsights/sssb#123):
+    // roles an admin changed, the teams people were removed from or joined. And of its renamed teams (`org-names.json`).
+    const [team, setTeam] = useState<DemoTeamOverlay>(EMPTY_TEAM)
+    const [orgNames, setOrgNames] = useState<Record<string, string>>({})
+    const [teamError, setTeamError] = useState<string | null>(null)
+    const [renameError, setRenameError] = useState<string | null>(null)
     // The Simulator viewpoint when NO ONE is signed in (an invited-but-unregistered person's
     // "desktop": signed-out main pane + their inbox in the panel). Cleared whenever a real
     // person signs in; real sign-ins always derive their viewpoint from `person` instead.
@@ -380,7 +418,12 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     }, [jobs])
 
     const erasedIds = new Set(erasedPeople.map((erased) => erased.personId))
-    const allPeople = [...people, ...dynamicPeople].filter((p) => !erasedIds.has(p.id))
+    // Team management's overlay applied. A person removed from their last team leaves every list here: the demo has
+    // no screen for a signed-in person in no team (the server's `none`), and every seed person has a membership.
+    const allPeople = [...people, ...dynamicPeople]
+        .filter((p) => !erasedIds.has(p.id))
+        .map((p) => withTeamOverlay(p, team))
+        .filter((p) => p.memberships.length > 0)
     const org = organizations.find((o) => o.slug === activeOrgSlug) ?? organizations[0]!
     // The tenant (ambient site) is never user-switchable — it follows whoever's signed in, not the
     // active org (orgs never span tenants, so this always agrees with the active org's own site).
@@ -538,9 +581,10 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                     body: c(copy.bodyKey, copy.values),
                     footer: tNotifications('emailFooter'),
                 })
+                const id = nextMailId()
                 setEmails((prev) => [
                     {
-                        id: `email-${prev.length}`,
+                        id,
                         to: recipient.email,
                         subject: c(copy.subjectKey, copy.values),
                         html,
@@ -1479,7 +1523,14 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         const target = findOrg(orgSlug)
         // Never fall back to the ambient team: an invite always names the one it is for.
         if (!target) return false
-        const taken = [...allPeople.map((p) => p.email), ...invites.map((i) => i.email)]
+        // The team's name as a rename left it, as the server's invitation reads the team's row.
+        const teamName = orgNames[target.slug] ?? target.name
+        // The team's own members and invitations, as the server's duplicate check reads them: a person of another team,
+        // or one removed from this one, may be invited.
+        const taken = [
+            ...allPeople.filter((p) => p.memberships.some((m) => m.orgSlug === orgSlug)).map((p) => p.email),
+            ...invites.filter((i) => i.orgSlug === orgSlug).map((i) => i.email),
+        ]
         if (taken.some((existing) => existing.toLowerCase() === email.toLowerCase())) return false
         // crypto.randomUUID keeps twin ids collision-free (and symmetric with the fake adapter) — a
         // length-based id could be reused after an accept shrinks the list, making a stale email link
@@ -1487,19 +1538,20 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         const id = crypto.randomUUID()
         const html = buildInviteEmailHtml(
             {
-                heading: tEmail('inviteHeading', { org: target.name }),
-                body: tEmail('inviteBody', { inviter: inviter.name, org: target.name, role }),
+                heading: tEmail('inviteHeading', { org: teamName }),
+                body: tEmail('inviteBody', { inviter: inviter.name, org: teamName, role }),
                 button: tEmail('inviteButton'),
                 linkFallback: tEmail('inviteLinkFallback'),
             },
             `#/accept-invite/${id}`,
         )
         setInvites((prev) => [...prev, { id, email, role, orgSlug: target.slug }])
+        const mailId = nextMailId()
         setEmails((prev) => [
             {
-                id: `email-${prev.length}`,
+                id: mailId,
                 to: email,
-                subject: tEmail('inviteSubject', { org: target.name }),
+                subject: tEmail('inviteSubject', { org: teamName }),
                 html,
                 at: new Date().toISOString(),
             },
@@ -1519,12 +1571,12 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         )
         // Notify the inviting team's OTHER admins (the invitee has no account yet, so they can't hold
         // an in-app row — see the decision log).
-        notifyAdminsOf(target.slug, 'org.invited', { email, role, orgName: target.name }, inviter.id)
+        notifyAdminsOf(target.slug, 'org.invited', { email, role, orgName: teamName }, inviter.id)
         pushNotice(tSimulator('noticeNewMail', { email }))
         return true
     }
 
-    /** Twin of POST /api/org/invite: the signed-in person invites into the active team. */
+    /** Twin of POST /api/org/invites: the signed-in person invites into the active team. */
     async function sendInvite({ email, role }: { email: string; role: string }) {
         setInviteError(null)
         // The same allowlist the real invite route enforces. The org screen only offers assignable
@@ -1532,7 +1584,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         // straight in. The error is set before throwing because the org screen swallows the rejection
         // and shows only `inviteError`. (A demo preset's invite never gets here: it is held to the same
         // rule at build time, by the `invite` kind's check in @sssb/kit/core/presets.ts.)
-        if (!isAssignableRole(role)) {
+        if (!person || !mayGrantRole(activeMemberRole(), role)) {
             setInviteError(tOrg('inviteFailed'))
             throw new Error('role not assignable')
         }
@@ -1544,12 +1596,168 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         }
     }
 
+    /**
+     * The twin of the team handlers' checks (../server-lib/team-handlers.ts, safeinsights/sssb#123): the signed-in person
+     * manages the active team, the target is someone else of a rank they may act on, and a role they may grant. A
+     * refusal is said in `teamError` before it throws, as the screen swallows the rejection.
+     */
+    function refuseTeamAction(targetId: string, targetRole: string, grant?: string): Role {
+        const actorRole = activeMemberRole()
+        const allowed =
+            person !== null &&
+            targetId !== person.id &&
+            canManageOrg(actorRole) &&
+            isRole(targetRole) &&
+            mayManageMemberWithRole(actorRole, targetRole) &&
+            (grant === undefined || mayGrantRole(actorRole, grant))
+        if (!allowed) {
+            setTeamError(tOrg('actionFailed'))
+            throw new Error('not allowed')
+        }
+        return actorRole
+    }
+
+    /**
+     * The signed-in person's role in the active team, read from the world's people as the overlay leaves them, or
+     * `none` when they are no member of it: never `roleInOrg`'s fallback to another team's role.
+     */
+    function activeMemberRole(): Role {
+        const self = person ? allPeople.find((p) => p.id === person.id) : undefined
+        return self?.memberships.find((m) => m.orgSlug === activeOrgSlug)?.role ?? 'none'
+    }
+
+    /** The active team's members, as the overlay leaves them. */
+    function activeTeamMembers(): SeedPerson[] {
+        return allPeople.filter((p) => p.memberships.some((m) => m.orgSlug === activeOrgSlug))
+    }
+
+    /** Twin of the configured port's last-admin guard: taking the admin role from the team's last admin is refused. */
+    function refuseLastAdmin(target: SeedPerson): void {
+        if (roleInOrg(target, activeOrgSlug) !== 'admin') return
+        if (activeTeamMembers().some((p) => p.id !== target.id && roleInOrg(p, activeOrgSlug) === 'admin')) return
+        setTeamError(tOrg('lastAdmin'))
+        throw new Error('last-admin')
+    }
+
+    /** Twin of PUT /api/org/members/[id]. */
+    async function changeMemberRole(memberId: string, role: string) {
+        setTeamError(null)
+        const target = activeTeamMembers().find((p) => p.id === memberId)
+        if (!target) {
+            setTeamError(tOrg('actionFailed'))
+            throw new Error('not found')
+        }
+        const from = roleInOrg(target, activeOrgSlug)
+        refuseTeamAction(memberId, from, role)
+        if (role !== 'admin') refuseLastAdmin(target)
+        const to = role as PersonRole
+        setTeam((prev) => ({
+            ...prev,
+            roles: { ...prev.roles, [memberId]: { ...(prev.roles[memberId] ?? {}), [activeOrgSlug]: to } },
+        }))
+        logAudit('membership.role-changed', 'Membership', memberId, { from, to })
+    }
+
+    /** Twin of DELETE /api/org/members/[id]. */
+    async function removeMember(memberId: string) {
+        setTeamError(null)
+        const target = activeTeamMembers().find((p) => p.id === memberId)
+        if (!target) {
+            setTeamError(tOrg('actionFailed'))
+            throw new Error('not found')
+        }
+        const role = roleInOrg(target, activeOrgSlug)
+        refuseTeamAction(memberId, role)
+        refuseLastAdmin(target)
+        setTeam((prev) => ({
+            ...prev,
+            removed: { ...prev.removed, [memberId]: [...(prev.removed[memberId] ?? []), activeOrgSlug] },
+        }))
+        logAudit('membership.removed', 'Membership', memberId, { role })
+    }
+
+    /** Twin of DELETE /api/org/invites/[id]. */
+    async function revokeInvite(inviteId: string) {
+        setTeamError(null)
+        const invite = invites.find((i) => i.id === inviteId && i.orgSlug === activeOrgSlug)
+        if (!invite) {
+            setTeamError(tOrg('actionFailed'))
+            throw new Error('not found')
+        }
+        refuseTeamAction(inviteId, invite.role)
+        setInvites((prev) => prev.filter((i) => i.id !== inviteId))
+        logAudit('membership.invite-revoked', 'Membership', inviteId, { role: invite.role })
+    }
+
+    /** Twin of PUT /api/org: the team's managers rename it (the `Org` update rule). */
+    async function renameTeam(raw: string) {
+        setRenameError(null)
+        const name = raw.trim()
+        if (!person || !canManageOrg(activeMemberRole())) {
+            setRenameError(tOrg('actionFailed'))
+            throw new Error('not allowed')
+        }
+        if (name === '' || [...name].length > 80 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name)) {
+            setRenameError(tOrg('renameInvalid'))
+            throw new Error('invalid-name')
+        }
+        setOrgNames((prev) => ({ ...prev, [activeOrgSlug]: name }))
+        logAudit('org.renamed', 'Org', activeOrgSlug)
+    }
+
     /** Twin of the accept-invite route: mint the person, consume the invite, sign them in, and record
      *  clickwrap-on-join acceptance of the tenant's current agreements so they aren't immediately gated. */
     function acceptInvite(inviteId: string, acceptedName: string) {
         const invite = invites.find((i) => i.id === inviteId)
         if (!invite) return
         const joinTenant = findOrg(invite.orgSlug)?.tenantSlug ?? ''
+        // An existing person of the tenant with the invited address gains the membership (the fake's `acceptInvite`), as
+        // Clerk adds it to the account: never a second person of one address.
+        const own = [...people, ...dynamicPeople].find(
+            (p) =>
+                !erasedIds.has(p.id) &&
+                p.tenantSlug === joinTenant &&
+                p.email.toLowerCase() === invite.email.toLowerCase(),
+        )
+        if (own) {
+            const role = invite.role as PersonRole
+            const ownsTeam = own.memberships.some((m) => m.orgSlug === invite.orgSlug)
+            // The overlay as it will be, computed once: the signed-in person is set from it, never from this render's
+            // `team`, which still lacks the membership just re-joined (and may still hold its removal).
+            const next: DemoTeamOverlay = {
+                removed: {
+                    ...team.removed,
+                    [own.id]: (team.removed[own.id] ?? []).filter((s) => s !== invite.orgSlug),
+                },
+                // The role the invitation offers, never one a change left on a membership since removed (the fake drops it
+                // the same): a membership of their own record by the override, an added one by its own role.
+                roles: {
+                    ...team.roles,
+                    [own.id]: ownsTeam
+                        ? { ...(team.roles[own.id] ?? {}), [invite.orgSlug]: role }
+                        : Object.fromEntries(
+                              Object.entries(team.roles[own.id] ?? {}).filter(([slug]) => slug !== invite.orgSlug),
+                          ),
+                },
+                added: {
+                    ...team.added,
+                    [own.id]: [
+                        ...(team.added[own.id] ?? []).filter((m) => m.orgSlug !== invite.orgSlug),
+                        { orgSlug: invite.orgSlug, role },
+                    ],
+                },
+            }
+            setTeam(next)
+            setInvites((prev) => prev.filter((i) => i.id !== invite.id))
+            setInvitedViewpoint(null)
+            setPerson(withTeamOverlay(own, next))
+            setActiveOrgSlug(invite.orgSlug)
+            // The clickwrap on join, as the server's accept route records it for an existing account too.
+            recordJoinAcceptances(own.id, joinTenant)
+            // As the new-person path does: the accept route is used up, so the screen leaves it.
+            go('dashboard')
+            return
+        }
         const newPerson: SeedPerson = {
             id: `person-invited-${invite.id.slice(0, 8)}`,
             name: acceptedName,
@@ -1557,25 +1765,31 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             locale: 'en',
             tenantSlug: joinTenant,
             memberships: [{ orgSlug: invite.orgSlug, role: invite.role as PersonRole }],
-            restricted: invite.role === 'restricted',
+            // The role says it, as a Clerk invitation writes only the role: a person-level flag would outlive a promotion.
+            restricted: false,
         }
         setDynamicPeople((prev) => [...prev, newPerson])
         setInvites((prev) => prev.filter((i) => i.id !== invite.id))
         setInvitedViewpoint(null)
         setPerson(newPerson)
         setActiveOrgSlug(invite.orgSlug)
+        recordJoinAcceptances(newPerson.id, joinTenant)
+        go('dashboard')
+    }
+
+    /** Twin of `recordJoinAcceptances` (../server-lib/accept-invite.ts): joining accepts the tenant's current agreements. */
+    function recordJoinAcceptances(userId: string, tenantSlug: string) {
         setAcceptances((prev) => [
             ...prev,
             ...agreements
-                .filter((a) => a.tenantSlug === joinTenant)
+                .filter((a) => a.tenantSlug === tenantSlug)
                 .map((a) => ({
                     agreementId: a.id,
-                    userId: newPerson.id,
+                    userId,
                     version: a.version,
                     acceptedAt: new Date().toISOString(),
                 })),
         ])
-        go('dashboard')
     }
 
     function completeSignIn(picked: SeedPerson, returnTo: string | undefined) {
@@ -1709,7 +1923,10 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         // The Simulator's control stands in for a sign-in with the code, for a person who has a factor to give one with.
         secondFactors.standIn(target.id)
         setInvitedViewpoint(null)
-        setActiveOrgSlug(remembered?.org ?? firstMembership(target).orgSlug)
+        // A team they were removed from since is not theirs to return to (the fake's `resolveMembership` falls back the same).
+        const rememberedOrg =
+            remembered && target.memberships.some((m) => m.orgSlug === remembered.org) ? remembered.org : undefined
+        setActiveOrgSlug(rememberedOrg ?? firstMembership(target).orgSlug)
         go(remembered?.route ?? 'dashboard')
     }
 
@@ -1759,6 +1976,10 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setEmails(seededMail(options.initialMail))
         setInvites([])
         setDynamicPeople([])
+        setTeam(EMPTY_TEAM)
+        setOrgNames({})
+        setTeamError(null)
+        setRenameError(null)
         setInvitedViewpoint(null)
         setEvents([])
         setAuditEntries([])
@@ -1961,7 +2182,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         // Orgs this person belongs to (drives the OrgSwitcher) — orgs never span tenants, so this
         // never crosses the person's own ambient site.
         orgsForActivePerson: person
-            ? organizations.filter((o) => person.memberships.some((m) => m.orgSlug === o.slug))
+            ? organizations
+                  .filter((o) => person.memberships.some((m) => m.orgSlug === o.slug))
+                  .map((o) => ({ ...o, name: orgNames[o.slug] ?? o.name }))
             : [],
         roleInOrg,
         signIn,
@@ -2008,6 +2231,14 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         inviteError,
         sendInvite,
         acceptInvite,
+        teamError,
+        renameError,
+        changeMemberRole,
+        removeMember,
+        revokeInvite,
+        renameTeam,
+        /** A team's name as a rename left it, else the seed's. */
+        orgName: (slug: string) => orgNames[slug] ?? findOrg(slug)?.name ?? slug,
 
         notifications,
         notifPrefs,
@@ -2062,6 +2293,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         selectPerson,
         mail: {
             scoped: scopedEmails,
+            all: emails,
             scope: personEmail ? mailScope : 'all',
             setScope: setMailScope,
             allCount: emails.length,
