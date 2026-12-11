@@ -844,7 +844,10 @@ it with the rest of the app and nothing deletes it; the showcase carries the sam
   (`wakeMs`). It answers **503** with `Retry-After: 5` when the wake failed or did not answer by then
   (`{ ok: false, error: 'database-unavailable', reason }`, nothing ran), and when the tick ran but cannot say it did its
   work (`{ ok: false, error: 'tick-incomplete', starved, sweepFailed, … }`, with the counts): a wake of a second or more
-  left a drain no time to start anything (`starved` names it), or the jobs port's sweep threw. Running the tick again is
+  left a drain no time to start anything, or left the sweep none to read a tenant's jobs (`starved` names it), or the
+  jobs port's sweep threw, as SSSB's runners do when they cannot list the tenants. A drain that meets the database
+  unavailable on a row (a throttled statement on the RDS Data API) stops the tick there, and it answers the first 503:
+  the rows after it would meet it too, so none of them is counted failed or backed off (safeinsights/sssb#394). Running the tick again is
   safe, and `SssbApp`'s tick function does it once, after the `Retry-After`; a scheduler of your own should too.
   `runScheduledTick` itself throws in those cases (`DatabaseUnavailableError`, `ScheduledTickIncompleteError`), so a
   route that still calls it directly answers 500, not 200 (which `SssbApp`'s function tries again too). The Data API

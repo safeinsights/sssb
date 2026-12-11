@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { jobCompletionToken } from '../../service-auth/job-completion'
 import { makeTestTmpDir } from '../../testing/tmp-dir'
+import type { SweepOutcome } from '../../ports/jobs'
+
+/** What a sweep failed: SSSB's runners answer a `SweepOutcome` (safeinsights/sssb#394), an older port a count. */
+const failedOf = (outcome: number | SweepOutcome) => (typeof outcome === 'number' ? outcome : outcome.failed)
 
 /**
  * The CodeBuild runner with the SDK replaced by a fake CodeBuild: what context a build is given, which build the job
@@ -321,7 +325,7 @@ describe("the CodeBuild jobs runner: a job's row is `starting` from its first wr
             .set({ updated_at: new Date(Date.now() - 61 * MINUTE).toISOString() })
             .where('id', '=', id)
             .execute()
-        expect(await jobs.sweep!(new Date())).toBe(1)
+        expect(failedOf(await jobs.sweep!(new Date()))).toBe(1)
         expect((await row(id)).error).toBe('lost: its CodeBuild build was never recorded as started')
     })
 })
@@ -338,9 +342,21 @@ describe('the CodeBuild jobs runner: a bounded sweep (safeinsights/sssb#252)', (
             })
             ids.push(id)
         }
-        expect(await jobs.sweep!(new Date(), { maxItems: 3, deadline: Number.MAX_SAFE_INTEGER })).toBe(3)
-        expect(await jobs.sweep!(new Date(), { maxItems: 3, deadline: 0, clock: () => 1 })).toBe(0)
-        expect(await jobs.sweep!(new Date(), { maxItems: 3, deadline: Number.MAX_SAFE_INTEGER })).toBe(1)
+        // Each answer says which bound left work (safeinsights/sssb#394): the count, then the deadline before any
+        // tenant was read, then nothing.
+        expect(await jobs.sweep!(new Date(), { maxItems: 3, deadline: Number.MAX_SAFE_INTEGER })).toMatchObject({
+            failed: 3,
+            stoppedBy: 'items',
+        })
+        expect(await jobs.sweep!(new Date(), { maxItems: 3, deadline: 0, clock: () => 1 })).toEqual({
+            failed: 0,
+            tenantsRead: 0,
+            stoppedBy: 'time',
+        })
+        expect(await jobs.sweep!(new Date(), { maxItems: 3, deadline: Number.MAX_SAFE_INTEGER })).toMatchObject({
+            failed: 1,
+            stoppedBy: null,
+        })
         for (const id of ids) expect((await row(id)).status).toBe('failed')
     })
 
@@ -376,7 +392,9 @@ describe('the CodeBuild jobs runner: a bounded sweep (safeinsights/sssb#252)', (
                     .executeTakeFirstOrThrow()
             ).tenant_id
         const failOne = async (random: () => number) => {
-            expect(await jobs.sweep!(new Date(), { maxItems: 1, deadline: Number.MAX_SAFE_INTEGER, random })).toBe(1)
+            expect(
+                failedOf(await jobs.sweep!(new Date(), { maxItems: 1, deadline: Number.MAX_SAFE_INTEGER, random })),
+            ).toBe(1)
             return tenantOf(notified.at(-1)!)
         }
         // Of two tenants, a random of 0 visits the later id first and one near 1 the earlier; each tenant still has a loss.
@@ -393,9 +411,11 @@ describe('the CodeBuild jobs runner: a bounded sweep (safeinsights/sssb#252)', (
         const [low, high] = [...builds].sort()
         // CodeBuild has no record of either build. A random of 0 reverses the id order of two, so the later is asked
         // about, and failed, first.
-        expect(await jobs.sweep!(new Date(), { maxItems: 1, deadline: Number.MAX_SAFE_INTEGER, random: () => 0 })).toBe(
-            1,
-        )
+        expect(
+            failedOf(
+                await jobs.sweep!(new Date(), { maxItems: 1, deadline: Number.MAX_SAFE_INTEGER, random: () => 0 }),
+            ),
+        ).toBe(1)
         expect(codebuild.batchCalls).toEqual([[high, low]])
         expect((await row(ids[builds.indexOf(high!)]!)).status).toBe('failed')
         expect((await row(ids[builds.indexOf(low!)]!)).status).toBe('queued')
@@ -429,7 +449,7 @@ describe('the CodeBuild jobs runner: a bounded sweep (safeinsights/sssb#252)', (
         codebuild.onBatch = () => {
             now = 100 // the read takes the rest of the window
         }
-        expect(await jobs.sweep!(new Date(), { maxItems: 10, deadline: 50, clock: () => now })).toBe(1)
+        expect(failedOf(await jobs.sweep!(new Date(), { maxItems: 10, deadline: 50, clock: () => now }))).toBe(1)
         expect((await row(refused)).error).toBe('lost: CodeBuild refused to start its build')
         expect((await row(lostBuild)).status, 'judged after the deadline: left for the next sweep').toBe('queued')
     })
@@ -442,9 +462,9 @@ describe('the CodeBuild jobs runner: a bounded sweep (safeinsights/sssb#252)', (
         codebuild.onBatch = () => {
             if (codebuild.batchCalls.length === 2) now = 100
         }
-        expect(await jobs.sweep!(new Date(), { maxItems: 1000, deadline: 50, clock: () => now })).toBe(100)
+        expect(failedOf(await jobs.sweep!(new Date(), { maxItems: 1000, deadline: 50, clock: () => now }))).toBe(100)
         expect(codebuild.batchCalls.map((ids) => ids.length)).toEqual([100, 1])
-        expect(await jobs.sweep!(new Date()), 'the next sweep fails the rest').toBe(1)
+        expect(failedOf(await jobs.sweep!(new Date())), 'the next sweep fails the rest').toBe(1)
     })
 })
 
@@ -455,13 +475,13 @@ describe('the CodeBuild jobs runner: the sweep for lost builds (safeinsights/sss
         const build = (await row(id)).runner_ref!
         codebuild.builds.set(build, { buildStatus: 'FAILED', endTime: new Date(Date.now() - 20 * MINUTE) })
 
-        expect(await jobs.sweep!(new Date())).toBe(1)
+        expect(failedOf(await jobs.sweep!(new Date()))).toBe(1)
         expect(await row(id)).toMatchObject({
             status: 'failed',
             error: "lost: its CodeBuild build ended FAILED without reporting the job's end",
         })
         expect(notified).toEqual([id])
-        expect(await jobs.sweep!(new Date()), 'a failed job is not judged again').toBe(0)
+        expect(failedOf(await jobs.sweep!(new Date())), 'a failed job is not judged again').toBe(0)
     })
 
     test.each(['SUCCEEDED', 'FAULT', 'STOPPED', 'TIMED_OUT'])(
@@ -473,7 +493,7 @@ describe('the CodeBuild jobs runner: the sweep for lost builds (safeinsights/sss
                 buildStatus: status,
                 endTime: new Date(Date.now() - 20 * MINUTE),
             })
-            expect(await jobs.sweep!(new Date())).toBe(1)
+            expect(failedOf(await jobs.sweep!(new Date()))).toBe(1)
             expect((await row(id)).error).toContain(`ended ${status}`)
         },
     )
@@ -487,7 +507,7 @@ describe('the CodeBuild jobs runner: the sweep for lost builds (safeinsights/sss
             buildStatus: 'SUCCEEDED',
             endTime: new Date(Date.now() - MINUTE),
         })
-        expect(await jobs.sweep!(new Date())).toBe(0)
+        expect(failedOf(await jobs.sweep!(new Date()))).toBe(0)
         expect((await row(running)).status).toBe('queued')
         expect((await row(justEnded)).status).toBe('queued')
     })
@@ -499,7 +519,7 @@ describe('the CodeBuild jobs runner: the sweep for lost builds (safeinsights/sss
         const unstarted = await submitted(jobs, 'export-dockets', 61 * MINUTE)
         expect((await row(unstarted)).runner_ref).toBe('starting')
 
-        expect(await jobs.sweep!(new Date())).toBe(2)
+        expect(failedOf(await jobs.sweep!(new Date()))).toBe(2)
         expect((await row(forgotten)).error).toBe('lost: CodeBuild has no record of its build')
         expect((await row(unstarted)).error).toBe('lost: its CodeBuild build was never recorded as started')
     })
@@ -508,9 +528,9 @@ describe('the CodeBuild jobs runner: the sweep for lost builds (safeinsights/sss
         const { jobs } = await runner()
         codebuild.nextIds.push(undefined)
         const unstarted = await submitted(jobs, 'export-dockets', 30 * MINUTE)
-        expect(await jobs.sweep!(new Date())).toBe(0)
+        expect(failedOf(await jobs.sweep!(new Date()))).toBe(0)
         expect((await row(unstarted)).status).toBe('queued')
-        expect(await jobs.sweep!(new Date(Date.now() + 31 * MINUTE))).toBe(1)
+        expect(failedOf(await jobs.sweep!(new Date(Date.now() + 31 * MINUTE)))).toBe(1)
         expect((await row(unstarted)).error).toBe('lost: its CodeBuild build was never recorded as started')
     })
 
@@ -543,7 +563,7 @@ describe('the CodeBuild jobs runner: the sweep for lost builds (safeinsights/sss
             )
             .execute()
 
-        expect(await jobs.sweep!(new Date())).toBe(1)
+        expect(failedOf(await jobs.sweep!(new Date()))).toBe(1)
         expect((await row(rows[0]!.id)).error).toBe('lost: CodeBuild refused to start its build')
         expect((await row(rows[1]!.id)).status).toBe('queued')
     })
@@ -564,7 +584,7 @@ describe('the CodeBuild jobs runner: the sweep for lost builds (safeinsights/sss
             buildStatus: 'FAILED',
             endTime: new Date(Date.now() - 20 * MINUTE),
         })
-        expect(await jobs.sweep!(new Date())).toBe(1)
+        expect(failedOf(await jobs.sweep!(new Date()))).toBe(1)
         expect((await row(id)).status).toBe('failed')
     })
 
@@ -588,7 +608,7 @@ describe('the CodeBuild jobs runner: the sweep for lost builds (safeinsights/sss
         const reported = await submitted(jobs, 'export-dockets', 30 * MINUTE)
         await recordWebhookCompletion(fakeDb, { tenantId, jobId: reported, status: 'completed' })
 
-        expect(await jobs.sweep!(new Date())).toBe(0)
+        expect(failedOf(await jobs.sweep!(new Date()))).toBe(0)
         expect((await row(recent)).status).toBe('queued')
         expect((await row(legacy)).status).toBe('queued')
         expect(codebuild.batchCalls.flat()).not.toContain((await row(reported)).runner_ref)
@@ -615,7 +635,7 @@ describe('the CodeBuild jobs runner: the sweep for lost builds (safeinsights/sss
             buildStatus: 'SUCCEEDED',
             endTime: new Date(Date.now() - 20 * MINUTE),
         })
-        expect(await jobs.sweep!(new Date())).toBe(0)
+        expect(failedOf(await jobs.sweep!(new Date()))).toBe(0)
         expect((await row(id)).status).toBe('completed')
     })
 
@@ -625,12 +645,39 @@ describe('the CodeBuild jobs runner: the sweep for lost builds (safeinsights/sss
         codebuild.batchFails = true
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
         try {
-            expect(await jobs.sweep!(new Date())).toBe(0)
+            expect(failedOf(await jobs.sweep!(new Date()))).toBe(0)
             expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not read builds'))
         } finally {
             warn.mockRestore()
         }
         expect((await row(id)).status).toBe('queued')
+    })
+
+    test('a sweep that cannot list the tenants, or meets the database unavailable, throws for the tick to report (#394)', async () => {
+        const { fakeDb } = await world()
+        const { createRealJobs } = await import('./jobs')
+        const { DatabaseUnavailableError } = await import('../../ports/errors')
+        const failLost = async () => true
+        const unlisted = Object.create(fakeDb, {
+            getDb: {
+                value: () => {
+                    throw new Error('fixture: the listing failed')
+                },
+            },
+        }) as typeof fakeDb
+        await expect(
+            createRealJobs('proj', 'us-east-1', unlisted, SECRET, failLost).sweep!(new Date()),
+        ).rejects.toThrow(/could not list tenants: fixture: the listing failed/)
+        const throttled = Object.create(fakeDb, {
+            withTenant: {
+                value: async () => {
+                    throw new DatabaseUnavailableError('throttled', 'fixture: throttled')
+                },
+            },
+        }) as typeof fakeDb
+        await expect(
+            createRealJobs('proj', 'us-east-1', throttled, SECRET, failLost).sweep!(new Date()),
+        ).rejects.toBeInstanceOf(DatabaseUnavailableError)
     })
 
     test('asks about at most 100 builds a call', async () => {
@@ -650,7 +697,7 @@ describe('the CodeBuild jobs runner: the sweep for lost builds (safeinsights/sss
             buildStatus: 'FAULT',
             endTime: new Date(Date.now() - 20 * MINUTE),
         })
-        expect(await jobs.sweep!(new Date())).toBe(1) // attempt 1 lost: attempt 2 armed
+        expect(failedOf(await jobs.sweep!(new Date()))).toBe(1) // attempt 1 lost: attempt 2 armed
         const retryOf = (attempt: number) =>
             fakeDb
                 .getDb()
@@ -670,8 +717,8 @@ describe('the CodeBuild jobs runner: the sweep for lost builds (safeinsights/sss
         expect(ended).toEqual([])
 
         // Not judged before the hour; after it, failed as never recorded started, which arms attempt 3.
-        expect(await jobs.sweep!(new Date(Date.now() + 30 * MINUTE))).toBe(0)
-        expect(await jobs.sweep!(new Date(Date.now() + 61 * MINUTE))).toBe(1)
+        expect(failedOf(await jobs.sweep!(new Date(Date.now() + 30 * MINUTE)))).toBe(0)
+        expect(failedOf(await jobs.sweep!(new Date(Date.now() + 61 * MINUTE)))).toBe(1)
         expect((await row((await retryOf(2))!.id)).error).toBe(
             'lost: its CodeBuild build was never recorded as started',
         )
@@ -715,7 +762,7 @@ describe('the CodeBuild jobs runner: the sweep for lost builds (safeinsights/sss
         })
         const sweptAt = new Date()
 
-        expect(await jobs.sweep!(sweptAt)).toBe(1)
+        expect(failedOf(await jobs.sweep!(sweptAt))).toBe(1)
         const retry = await fakeDb
             .getDb()
             .selectFrom('jobs')
