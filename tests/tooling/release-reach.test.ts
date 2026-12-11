@@ -291,6 +291,24 @@ describe('the one way onto npm', () => {
         expect(at('git reset -q --hard HEAD')).toBeGreaterThan(at('sssb ci lint-typecheck-unit'))
         expect(at('git clean -ffdxq')).toBeGreaterThan(at('git reset -q --hard HEAD'))
         expect(steps[suite]).toMatchObject({ env: { SHA: '${{ steps.release.outputs.sha }}' } })
+        // the suite cannot go red quietly: errors stay on, and neither the step nor the job continues on error, which
+        // would leave `checks` green for `plan` with the suite red
+        expect(suiteRun.trimStart().startsWith('set -euo pipefail')).toBe(true)
+        expect(suiteRun).not.toMatch(SWALLOWED_FAILURE)
+        expect(
+            (checks.jobs['release-dry-run'] as { 'continue-on-error'?: unknown })['continue-on-error'],
+        ).toBeUndefined()
+        // HEAD must still be the release commit before it is restored, or packing would pack another
+        const guard = '[ "$(git rev-parse HEAD)" = "$SHA" ]'
+        expect(at(guard)).toBeGreaterThan(at('sssb ci lint-typecheck-unit'))
+        expect(at(guard)).toBeLessThan(at('git reset -q --hard HEAD'))
+        // packing installs for itself, as `pack` does on the tag, and packs the unpushed rehearsed commit
+        const packRun = steps[pack]?.run ?? ''
+        expect(packRun).toMatch(/^\s*pnpm install --frozen-lockfile --ignore-scripts\s*$/m)
+        expect(packRun.indexOf('pnpm install --frozen-lockfile --ignore-scripts')).toBeLessThan(
+            packRun.indexOf('release.mjs publishable'),
+        )
+        expect(packRun).toContain('SSSB_CREATE_UNPUSHED_PIN=1 pnpm pack --pack-destination')
         // packing runs on the same condition, with the version and commit the release step made
         expect(steps[pack]?.if).toBe(steps[suite]?.if)
         expect(steps[pack]).toMatchObject({
