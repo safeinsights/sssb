@@ -1394,7 +1394,8 @@ framework's message (safeinsights/sssb#517). Every load site composes the two ha
 `composeMessages({ framework, app })` in `packages/kit/src/i18n/messages.ts`, so the app's message wins at each: the
 request config and a person's copy of their data on the server (both through `packages/kit/src/i18n/load.ts`), and
 each app's static demo. The conformance suite's `i18n-partition` check holds an override to a message that exists, in
-every locale, with no argument or tag the framework does not pass (`overrideProblems`). The framework's copy is
+every locale, with no argument or tag the framework does not pass, each argument formatted as a value the framework
+passes can be (`overrideProblems` in `packages/kit/src/testing/conformance/i18n.ts`). The framework's copy is
 written for any app; the demonstration app's developer-facing sign-in subtitle is its own override.
 
 **Rejected.** A separate overrides file or seam export (`loadAppOverrides`): a second door for the same catalog, which

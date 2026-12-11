@@ -12,7 +12,8 @@
 namespace; its message wins on the server, in emails, in a person's copy of their data and in the static demo.
 Every load site composes the catalogs with `composeMessages({ framework, app })` from `@sssb/kit/i18n/messages`. The
 conformance suite's `i18n-partition` check now accepts such an override, holding it to a key the framework's catalog
-has, present in every locale, with no argument or tag the framework does not pass. The sign-in screen's subtitle is
+has, present in every locale, with no argument or tag the framework does not pass, each argument formatted as a value
+the framework passes can be. The sign-in screen's subtitle is
 now neutral ("Sign in to continue.").
 
 **To adopt.** To change a framework message, add it to `messages/en.json` and `messages/es.json` under its namespace,

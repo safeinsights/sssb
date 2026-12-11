@@ -12180,10 +12180,13 @@ ADR-0012's addendum of today records the rule; the choices made on the way:
   server's two load sites read through one internal module, `packages/kit/src/i18n/load.ts`.
 - **What the check holds an override to.** A key the framework's catalog has (a typo, or a key an upgrade renamed,
   fails, naming it); the same keys in every locale (else a person reads the app's words in one language and the
-  framework's in the other); and no argument or tag the framework does not pass, since next-intl throws on a missing
-  value. An override may drop the framework's arguments, and may print a passed one as a plain `{name}` whatever type
-  the framework formats it as. Rejected: requiring the framework's whole signature, which would make "Sign in to
-  {appName}" impossible to shorten.
+  framework's in the other); no argument or tag the framework does not pass, since next-intl prints a placeholder it
+  gets no value for as it is written (`Hi {who}`, measured with `createTranslator`); each argument formatted as a value
+  the framework passes can be (a number as `number`, `plural` or `selectordinal`, an instant as `date` or `time`, any
+  value as `select`, and anything but an instant as a plain `{name}`); no dot inside a key, which next-intl never finds;
+  and no value that is not a message (`{}`, a number), which it cannot render. An override may drop the framework's
+  arguments and tags. Rejected: requiring the framework's whole signature, which would forbid an override from leaving
+  out a value the framework's wording shows.
 - **The neutral subtitle is "Sign in to continue."** ("Inicia sesión para continuar."). The showcase keeps the old
   developer-facing text as its own override, which is also the repository's working example. Rejected: removing the
   subtitle, which changes the sign-in screen's layout for every app.

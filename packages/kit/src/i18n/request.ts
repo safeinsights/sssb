@@ -11,16 +11,16 @@ import { requestDisplayTimeZone } from '../server-lib/display-time-zone'
  * which arrives through the ADR-0012 seam (`@sssb/app-config/messages`) — the framework never reaches the host's
  * `messages/*.json` directly.
  */
-// The merged tree is a pure function of the locale and the underlying JSON is static per build, so
-// merge once per locale per process instead of re-walking the whole catalog on every request.
-const mergedByLocale = new Map<string, MessageTree>()
+// The composed catalog is a pure function of the locale and the underlying JSON is static per build, so
+// compose once per locale per process instead of re-walking the whole catalog on every request.
+const composedByLocale = new Map<string, MessageTree>()
 
 async function messagesFor(locale: string): Promise<MessageTree> {
-    const cached = mergedByLocale.get(locale)
+    const cached = composedByLocale.get(locale)
     if (cached) return cached
-    const merged = await loadMessages(locale)
-    mergedByLocale.set(locale, merged)
-    return merged
+    const composed = await loadMessages(locale)
+    composedByLocale.set(locale, composed)
+    return composed
 }
 
 export default getRequestConfig(async ({ requestLocale }) => {

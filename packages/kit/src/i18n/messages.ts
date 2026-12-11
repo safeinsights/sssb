@@ -8,9 +8,10 @@
  * of the framework's copy (safeinsights/sssb#517). The conformance suite's `i18n-partition` check holds an override
  * to a key that exists, in every locale, with no argument or tag the framework does not pass.
  *
- * The load sites, one composition: the Next request config (`./request.ts`, through `./load.ts`), a person's copy
- * of their data (`../server-lib/personal-data-archive.ts`, the same), each app's static demo shell
- * (`src/demo-static/main.tsx`), and the conformance checks that prove en/es parity over the COMPOSED tree.
+ * The load sites, one composition: the Next request config (`./request.ts`, through `./load.ts`), and with it every
+ * email; a person's copy of their data (`../server-lib/personal-data-archive.ts`, also through `./load.ts`); each
+ * app's static demo (`src/demo-static/messages.ts`) and the showcase's component workshop (`.ladle/components.tsx`);
+ * and the conformance checks that prove en/es parity over the COMPOSED tree.
  */
 
 /** A next-intl message catalog: nested namespaces of ICU strings. */

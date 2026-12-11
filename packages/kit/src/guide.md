@@ -488,7 +488,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - To change the framework's copy (the sign-in screen's subtitle, the team switcher's label), put the key in your own
   catalog under its framework namespace, `"auth": { "signInSubtitle": "…" }`, in every locale: your message wins on the
   server, in emails, in a person's copy of their data and in the static demo. An override names a message the
-  framework's catalog has, and may leave out the framework's arguments and tags but use no other; the conformance
+  framework's catalog has, and may leave out the framework's arguments and tags but use no other, nor format one as a
+  value it is not (a date as plain text); the conformance
   suite's `i18n-partition` check holds it there, and names an override whose key an upgrade renamed or removed.
 - The deployment's theme tokens (primary color, radius) are `config/theme.ts`, held in `params.ui.theme` and exported
   by the identity seam as `themeTokens`. A tenant whose seed record sets its own keeps them. Never fork `getTenantTheme`
