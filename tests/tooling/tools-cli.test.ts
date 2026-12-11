@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import {
     appendFileSync,
     chmodSync,
@@ -7,6 +8,7 @@ import {
     readdirSync,
     readFileSync,
     realpathSync,
+    symlinkSync,
     statSync,
     utimesSync,
     writeFileSync,
@@ -24,6 +26,7 @@ import { makeTestTmpDir } from '../support/tmp-dir'
  * or not here; these are the ones whose contract is a byte on stdout, a file on disk or an exit status.
  */
 const SSSB = path.resolve(__dirname, '../../packages/tools/bin/sssb.js')
+const ROOT = path.resolve(__dirname, '../..')
 
 type Run = { status: number | null; stdout: string; stderr: string }
 
@@ -517,18 +520,24 @@ process.exit(${listExit})
             expect(pnpm.calls().at(-1)).toEqual(['exec', 'playwright', 'test', '--project=chromium'])
         })
 
-        it("never names a teardown as a project of its own, and leaves the destructive one's to it", () => {
-            // A teardown runs after the project that names it; named itself, it would run first, on its own.
+        it('leaves a teardown to the project that names it, and names one whose owner the run does not reach', () => {
             const dir = appWith()
             const pnpm = fakePnpm([
                 { name: 'chromium', teardown: 'clean-up' },
                 { name: 'clean-up' },
-                { name: 'wipe' },
-                { name: 'destructive', dependencies: ['chromium'], teardown: 'wipe' },
+                { name: 'opt', default: false, teardown: 'opt-td' },
+                { name: 'opt-td' },
+                { name: 'destructive', dependencies: ['chromium'] },
             ])
             const result = run(dir, pnpm.env)
             expect(result.status, result.stderr).toBe(0)
-            expect(pnpm.calls().at(-1)).toEqual(['exec', 'playwright', 'test', '--project=chromium'])
+            expect(pnpm.calls().at(-1)).toEqual([
+                'exec',
+                'playwright',
+                'test',
+                '--project=chromium',
+                '--project=opt-td',
+            ])
         })
 
         it.each<[string, Project[], RegExp]>([
@@ -537,6 +546,15 @@ process.exit(${listExit})
                 'nothing else a bare run runs',
                 [{ name: 'chromium', default: false }, { name: 'destructive' }],
                 /has no Playwright project but destructive that a bare `playwright test` runs/,
+            ],
+            [
+                'a teardown the destructive project declares, which its --no-deps shard would drop',
+                [
+                    { name: 'chromium' },
+                    { name: 'wipe' },
+                    { name: 'destructive', dependencies: ['chromium'], teardown: 'wipe' },
+                ],
+                /destructive project declares a teardown \(wipe\), which no shard can run after it/,
             ],
             [
                 'a project with no name',
@@ -570,6 +588,70 @@ process.exit(${listExit})
             expect(result.status).not.toBe(0)
             expect(result.stderr).toMatch(/Playwright could not list .*'s projects \(exit 1\)/)
         })
+
+        // The listing's reporter, run by the workspace's own Playwright rather than the stand-in: `pnpm` here passes a
+        // listing to Playwright's CLI and records the run.
+        it("reads a real Playwright's projects through its reporter", () => {
+            const playwright = path.dirname(
+                createRequire(path.join(ROOT, 'apps/starter/package.json')).resolve('@playwright/test/package.json'),
+            )
+            const dir = appWith()
+            mkdirSync(path.join(dir, 'node_modules/@playwright'), { recursive: true })
+            symlinkSync(playwright, path.join(dir, 'node_modules/@playwright/test'))
+            const spec = (name: string) =>
+                write(
+                    path.join(dir, 't', `${name}.spec.cjs`),
+                    `require('@playwright/test').test('${name}', () => {})\n`,
+                )
+            for (const name of ['main', 'extra', 'clean', 'opt', 'opt-td', 'wipe', 'destructive']) spec(name)
+            const config = (destructive: string) =>
+                write(
+                    path.join(dir, 'playwright.config.cjs'),
+                    [
+                        "console.log('noise from the config')",
+                        'module.exports = {',
+                        "    testDir: './t',",
+                        '    projects: [',
+                        "        { name: 'chromium', testMatch: /main\\.spec/, teardown: 'clean-up' },",
+                        "        { name: 'clean-up', testMatch: /clean\\.spec/ },",
+                        "        { name: 'extra', testMatch: /extra\\.spec/ },",
+                        "        { name: 'opt', testMatch: /opt\\.spec/, default: false, teardown: 'opt-td' },",
+                        "        { name: 'opt-td', testMatch: /opt-td\\.spec/ },",
+                        "        { name: 'wipe', testMatch: /wipe\\.spec/ },",
+                        `        { name: 'destructive', testMatch: /destructive\\.spec/, ${destructive} },`,
+                        '    ],',
+                        '}',
+                    ].join('\n'),
+                )
+            const bin = makeTestTmpDir('sssb-cli-real-pnpm-')
+            const log = path.join(bin, 'calls.log')
+            write(
+                path.join(bin, 'pnpm'),
+                `#!/usr/bin/env node
+const args = process.argv.slice(2)
+if (!args.includes('--list')) {
+    require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n')
+    process.exit(0)
+}
+const run = require('node:child_process').spawnSync(process.execPath, [${JSON.stringify(path.join(playwright, 'cli.js'))}, ...args.slice(2)], { stdio: 'inherit' })
+process.exit(run.status ?? 1)
+`,
+            )
+            chmodSync(path.join(bin, 'pnpm'), 0o755)
+            const env = { PATH: `${bin}${path.delimiter}${process.env['PATH'] ?? ''}` }
+
+            config("dependencies: ['chromium']")
+            const result = run(dir, env)
+            expect(result.status, result.stderr).toBe(0)
+            expect(readFileSync(log, 'utf8')).toBe(
+                `${JSON.stringify(['exec', 'playwright', 'test', '--project=chromium', '--project=extra', '--project=opt-td', '--project=wipe'])}\n`,
+            )
+
+            config("dependencies: ['chromium'], teardown: 'wipe'")
+            const refused = run(dir, env)
+            expect(refused.status).not.toBe(0)
+            expect(refused.stderr).toMatch(/declares a teardown \(wipe\)/)
+        }, 120_000)
 
         it('still runs the destructive shard as one worker with no dependencies', () => {
             const dir = appWith()

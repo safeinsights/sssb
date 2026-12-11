@@ -12,7 +12,6 @@
 //   sssb ci e2e-shards [--apps <dirs>]           print the e2e shard matrix alone (and write `matrix=`)
 //   sssb ci e2e [--app <dir>] [--project <p>]    run one shard (the app in the working directory by default);
 //                                                `--project '!<p>'` runs every project a bare run would, but <p>
-//                                                and the teardowns
 //   sssb ci demo-static [--app <dir>]            build an app's static demo (each app's, with no --app), check its
 //                                                size, run its e2e
 //   sssb ci synth --filter <selector>            run `synth` in the infra package(s) a pnpm filter selects
@@ -417,11 +416,20 @@ export async function run(args) {
             if (!declared.projects.some((p) => p.name === except)) {
                 throw new UsageError(`sssb ci e2e: ${appDir} has no Playwright project named ${except}`)
             }
-            // A teardown is never a root: Playwright runs it after the project that names it, which brings it along
-            // when that project is in the shard. Named as a root it would run first, on its own; and the excluded
-            // project's teardown would run with this shard, beside the tests it tears down.
-            const teardowns = new Set(declared.projects.flatMap((p) => (p.teardown ? [p.teardown] : [])))
-            const rest = declared.ran.filter((name) => name !== except && !teardowns.has(name))
+            // A teardown runs after the project that names it, when that project runs; Playwright brings it along. So
+            // a teardown whose owner the run reaches is not named itself, and the excluded project's must not run here,
+            // beside the tests it tears down. Nor can the destructive shard run it: its `--no-deps` drops teardowns
+            // too. Rather than leave it in no shard, the shard refuses. A teardown whose owner the run does not reach is
+            // run as a root by a bare run, and is named like any other project.
+            const teardownOf = new Map(declared.projects.flatMap((p) => (p.teardown ? [[p.name, p.teardown]] : [])))
+            const ownTeardown = teardownOf.get(except)
+            if (ownTeardown !== undefined) {
+                throw new UsageError(
+                    `sssb ci e2e: ${appDir}'s ${except} project declares a teardown (${ownTeardown}), which no shard can run after it: its shard runs with --no-deps, and this one runs beside it`,
+                )
+            }
+            const broughtAlong = new Set(declared.ran.flatMap((name) => teardownOf.get(name) ?? []))
+            const rest = declared.ran.filter((name) => name !== except && !broughtAlong.has(name))
             if (rest.length === 0) {
                 throw new UsageError(
                     `sssb ci e2e: ${appDir} has no Playwright project but ${except} that a bare \`playwright test\` runs, so this shard would run nothing`,

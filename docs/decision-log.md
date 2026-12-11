@@ -12747,10 +12747,16 @@ an app split) ran in no shard, and nothing said so. Decisions made here:
   the config's own code prints (a `console.log`, a dotenv banner). The reporter is a few lines written beside the listing
   and run by the app's Playwright, and it records each project's `dependencies` and `teardown`, which the JSON reporter
   leaves out.
-- **A teardown is never named as a project of its own** (round 2). Playwright runs a teardown after the project that
-  names it, so it comes along with its owner. Named as a root, it would run first, on its own. The destructive
-  project's teardown therefore runs in neither shard, as before: the destructive shard's `--no-deps` skips it, which
-  predates this change.
+- **A teardown is left to its owner when the run reaches the owner, and the destructive project may declare none**
+  (rounds 2 and 3). Playwright runs a teardown after the project that names it, when that project runs. So a
+  teardown whose owner the bare run reaches is not named: named as a root it would run first, on its own. A teardown
+  whose owner the bare run does not reach (a `default: false` owner, or one with no tests) is run as a root by a bare
+  run, and is named like any other project. The destructive project's own teardown can run in neither shard: this one
+  runs beside the destructive tests, and the destructive shard's `--no-deps` drops teardowns too. So a destructive
+  project that declares a teardown fails the shard, naming it, rather than having its teardown run nowhere unseen.
+  Rejected: running it in the destructive shard by name, which `--no-deps` could not order after the destructive
+  tests. One test runs the listing's reporter on the workspace's own Playwright, since a stand-in cannot model what
+  Playwright does with teardowns.
 - **It fails rather than run a shard that leaves something out or races.** That covers a config with no `destructive`
   project, one with nothing else to run, a project with no name (no `--project` flag can select it), the race above,
   and a listing Playwright cannot produce.
@@ -12758,6 +12764,7 @@ an app split) ran in no shard, and nothing said so. Decisions made here:
   such a value; accepted.
 - **Not changed: both shards still start every `webServer`.** Playwright starts them whatever the project filter. That
   costs time, not coverage, and is left as the issue describes it.
+
 ## A tick that meets the database unavailable (2026-12-11, `fix/tick-reports-failure`, safeinsights/sssb#394)
 
 safeinsights/sssb#394 left two questions open. Decisions made here:
