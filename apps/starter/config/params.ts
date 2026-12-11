@@ -51,8 +51,10 @@ export const params = {
         email: 'mailgun' as 'mailgun' | 'none',
         // No inbound email route: set 'mailgun' when the app adds /api/webhooks/email (cutover: email-inbound)
         inboundEmail: 'none' as 'mailgun' | 'none',
-        // Each job's handler runs in the server, within its time limit, so no CodeBuild project is needed; 'codebuild'
-        // (cutover: job-runner) runs each job as a build instead, completed through a jobs webhook route
+        // Each job's handler runs in the server, within its time limit, so no CodeBuild project is needed. A job that a
+        // schedule or a retry starts runs inside the scheduled tick, so a long one starves the tick's later work (the
+        // app guide's job rules); 'codebuild' (cutover: job-runner) runs each job as a build instead, completed through
+        // a jobs webhook route
         jobs: 'in-process' as 'codebuild' | 'in-process' | 'none',
         // No object storage: set 's3' when the app stores files, and SssbApp builds its bucket (cutover:
         // cloud-accounts); 's3-compatible' keeps them in another store (R2, MinIO, B2) and builds none (cutover:

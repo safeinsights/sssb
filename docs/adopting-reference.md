@@ -476,7 +476,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 183 subpaths your app may
+lists the 186 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
 other 155 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
@@ -833,7 +833,9 @@ it with the rest of the app and nothing deletes it; the showcase carries the sam
   API driver's wait for a paused cluster, and the sweep's, the schedules' and the retries' windows count from when it
   answers, so a 14-second resume costs them none of their time. Two limits keep the tick in the server's 30 seconds
   however long the wake took: no delivery starts after the deliveries' window, counted from the request's start, and
-  nothing else more than 2 seconds after it, 18 seconds with the defaults. The route's JSON says how long the wake took
+  no sweep, spawn or retry more than 2 seconds after it, 18 seconds with the defaults. The personal-data work, last,
+  has windows of its own from the request's start (erasures until 18 seconds, exports until 21), moved up to 4 seconds
+  later when what ran before it overran, and starts no copy of a person's data after about 21. The route's JSON says how long the wake took
   (`wakeMs`). It answers **503** with `Retry-After: 5` when the wake failed or did not answer by then
   (`{ ok: false, error: 'database-unavailable', reason }`, nothing ran), and when the tick ran but cannot say it did its
   work (`{ ok: false, error: 'tick-incomplete', starved, sweepFailed, … }`, with the counts): a wake of a second or more

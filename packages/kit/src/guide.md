@@ -74,6 +74,15 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   in-process runner's invocation ended, or a CodeBuild build ended without posting its webhook) is failed by the
   runner's sweep on the scheduled tick, and retried like any failure. If the static demo starts the kind,
   pass the same map as `useDemoWorld`'s `jobRetry`.
+- Under the in-process jobs runner (`ports.jobs` `'in-process'`), a job that a schedule spawns or a retry starts runs
+  inside the scheduled tick, in the server's function, before the tick's later work. A long one starves that work: it
+  leaves the tick's job retries and webhook deliveries no time once it runs past their windows, and one that ends after
+  about 20 seconds leaves the tick's personal-data work less than its windows (after about 21 seconds it starts no copy of a
+  person's data, after 22 no erasure), so they wait for a later tick, for as long as that recurs: where every tick that would
+  run them also runs such a job, they are never carried out. Only a copy the tick reached with too little time left
+  to make it leaves a warning in the server's log (`export.deadline`); one it never reached leaves none. One that reaches the function's 30 seconds is cut
+  off, and a later tick's sweep fails it as lost once it has been running five minutes. Keep such a kind to a few seconds, or run the app's jobs on the CodeBuild runner
+  (`'codebuild'`, cutover row `job-runner`).
 - A route that submits a job for a person passes `requestedBy: user.id` to `submitJob` (`@sssb/kit/db/jobs`): when the
   team has no admin to tell (a fixed org source, `params.auth`, has none), the job's end reaches the person who started
   it, and a job submitted without one reaches no one. Under a fixed org source SSSB's `Job` rule admits no one (its
@@ -164,7 +173,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   rule that expires them after 8 days, which removes a copy a database restore left without its row; a bucket you bring
   yourself needs the same rule on that prefix, and none on `personal-data-log/`, the erasure log.
 - Under a fixed org source there are no team admins and no operators: the app's own admins start and approve requests
-  through the app's own route, authorizing on a subject of the app's own.
+  through the app's own route, authorizing on a subject of the app's own. Don't mount SSSB's operators' handlers
+  (below) there: they refuse everyone.
 - Every finished erasure is logged in storage, keyed with `ERASURE_LOG_KEY` and holding nothing in the clear, and the
   scheduled tick replays the log after a database restore: whoever the restore brought back is erased again, under
   the same pseudonym. Keep the key for as long as the log: an erasure logged under a lost or rotated key is never
@@ -172,7 +182,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   stays in database backups until they age out: the app's privacy notice says how long backups are kept.
 - To show a person a disputed agreement acceptance after their erasure, an operator's route (authorized with
   `manageAll`) passes the address they give to `findErasedPseudonyms` from `@sssb/kit/server-lib/personal-data`, with
-  `erasureLog` from `@sssb/kit/adapters/index`; the acceptances kept under each pseudonym it returns are theirs.
+  `erasureLog` from `@sssb/kit/adapters/index`; the acceptances kept under each pseudonym it returns are theirs. SSSB's
+  `findAcceptancesPOST` (below) does this, authorizing `read` on a `PersonalDataRequest`, which only operators hold.
 - A person's copy of their data is built from the same inventory: each entry's `export` columns of the rows that name
   them, filed under its `section`, plus whatever the `export` hook returns (`sections`, and `files` under `files/`).
   List columns, never `*`, and never a secret: a password or its hash, a token or its hash, an API key, a signing
@@ -192,22 +203,30 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   be replayed in full, no copy is made in the tenant (the export waits, its `last_error` `export.replay`). While an
   erasure of the person is running or settling, no copy is made or handed out, and a made one is deleted; during the
   erasure's hold the person keeps the copy they asked for before it.
-- The app owes its people the surfaces. The generated app has them: `src/app/api/personal-data/` holds the routes
-  (`route.ts` reads the person's own view, `export/route.ts` asks for a copy, `export/[id]/download/route.ts` sends them
-  to it, `erase/route.ts` asks for erasure with the address typed in full, `requests/[id]/cancel/route.ts` cancels one
-  they started), and the profile page (`src/app/[locale]/(protected)/profile/`) shows `YourDataSection` from
-  `@sssb/kit/components/personal-data/your-data-section`, which follows the policy. Each route opens with
-  `withPortErrors(request, …)`, authorizes on its own path, and then calls the service; `respond.ts` answers
-  `PreconditionFailedError` (a race lost) with 409, and the route helpers (`askForCopy`, from `@sssb/kit/server-lib/personal-data-routes`) answer
-  `PersonalDataExportUnavailableError` (storage `none`) with 501. A route's `authorize` is the whole check wherever the service does not look at the actor
-  (`cancelRequest`), and it reads the request first where who may act depends on it: a request that does not exist, one
-  the person may not act on and one that belongs to someone else are answered alike (404), so no id can be probed. The
-  operators' side (a list, finding a person by address, approving, pausing, resuming, a copy or an erasure for someone,
-  `PersonalDataRequestsScreen`) and a team admin's pause from a held notice (`PersonalDataHeldNoticeScreen`, reached
-  from the notice by `NotificationBell`'s `hrefFor`) are an app's to add where it has operators: SSSB's demonstration app has them, the generated app does not. The copy's ready email links to `/<locale>/profile` (`personalDataPagePath`), and carries no link where the
-  server has no `PUBLIC_ORIGIN`: set it. The scheduled tick makes the copy and runs the erasure, so a deployment with no
-  tick answers requests and never carries them out. SSSB's recipe on personal data, in its repository,
-  composes the routes, the hook and an outside tool.
+- The app owes its people the surfaces. The generated app has them: each `route.ts` under `src/app/api/personal-data/`
+  is one line that re-exports a handler from `@sssb/kit/server-lib/personal-data-handlers` (`route.ts` reads the
+  person's own view, `ownDataGET`; `export/route.ts` asks for a copy, `askForOwnCopyPOST`;
+  `export/[id]/download/route.ts` sends them to it, `downloadOwnCopyGET`; `erase/route.ts` asks for erasure with the
+  address typed in full, `askToBeErasedPOST`; `requests/[id]/cancel/route.ts` cancels one they started,
+  `cancelErasurePOST`), and the profile page (`src/app/[locale]/(protected)/profile/`) shows `YourDataSection` from
+  `@sssb/kit/components/personal-data/your-data-section`, which follows the policy. Each handler opens with the
+  cross-site guard, authorizes on its own path, then calls the service, and answers 409 for a lost race and 501 where
+  the app keeps no storage. Your own rules go in the inventory's `precheck` and `erase` hook, not in the route: a route
+  whose body you change is yours, and then you keep its rules yourself. A route of your own that acts on a request
+  reads it first where who may act depends on it, and answers a request that does not exist, one the person may not
+  act on and one that belongs to someone else alike (404), so no id can be probed. A route's `authorize` is the whole
+  check wherever the service does not look at the actor (`cancelRequest`). The operators' side is the kit's too, one
+  re-export each from `@sssb/kit/server-lib/personal-data-operator-handlers`, for an app with operators to mount:
+  `openRequestsGET` (the list), `findPersonPOST`, `approveErasurePOST`, `resumeErasurePOST`, `copyForPersonPOST`,
+  `eraseForPersonPOST`, `findAcceptancesPOST`, and `pauseErasurePOST` and `heldNoticeGET`, which a team admin may use
+  too, from a held notice. Mount them under `src/app/api/personal-data/` (`requests/`, `requests/[id]/`, `find/`,
+  `people/`, `acceptances/`, the id segment named `[id]`) and show `PersonalDataRequestsScreen` and
+  `PersonalDataHeldNoticeScreen` (reached from the notice by `NotificationBell`'s `hrefFor`) from your own pages.
+  SSSB's demonstration app mounts them; the generated app does not.
+  The copy's ready email links to `/<locale>/profile` (`personalDataPagePath`), and carries no
+  link where the server has no `PUBLIC_ORIGIN`: set it. The scheduled tick makes the copy and runs the erasure, so a
+  deployment with no tick answers requests and never carries them out. SSSB's recipe on personal data, in its
+  repository, composes the routes, the hook and an outside tool.
 - A person's display time zone, like their locale, is kept on their account with the identity provider: an erasure
   that keeps the account keeps it, and their copy of their data leaves it out. An IANA zone is a coarse location; say
   so in your privacy notice if you offer the setting.
@@ -240,6 +259,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   runs, or in a `try` whose `catch` does not rethrow. `await` the helper that authorizes, and let `withPortErrors`
   answer the 403. Over many items, `await Promise.all(items.map(...))`; `Promise.allSettled` does not count, and
   neither does a `.then(...)` chained after it.
+- A route may instead be one line that re-exports a handler SSSB's kit declares,
+  `export { askForOwnCopyPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'`: the check follows the
+  re-export and judges the kit's own handler by these same rules, in the kit's source, with no exemption. Mount each
+  under the verb its name ends with (any other method answers 405, but `HEAD`, which a `GET` handler takes). Such a route answers through the kit's
+  `withPortErrors` (`@sssb/kit/server-lib/route-respond`), not through your `respond.ts`. Only a re-export is
+  followed: a route that calls the handler from a function of its own is judged on that function, which must authorize
+  itself and, for a mutation, open with the guard. A re-export of a handler
+  from a module of your own is followed the same way and judged there.
 - The actor `authorize(...)` is handed is the caller the handler resolved for its own request, or the call does not
   count: `const user = await auth.requireUser()` (or `auth.getCurrentUser()`) in the handler, `abilityActorFromUser`
   over such a user, a service route's `withServiceCaller` `actor`, the `actor` of `requirePersonCaller` (the next rule),
@@ -438,17 +465,19 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   The auth port enforces it on the server, from the session itself: a covered session that has not passed one is nobody
   to the app. `auth.getCurrentUser()` answers null and `auth.requireUser()` throws `SecondFactorRequiredError`, which
   `src/app/api/respond.ts` answers 401 `{ error: 'second-factor-required' }` (checked before `AuthRequiredError`, which
-  it extends), with which a client can send the person to the security page rather than to sign in. Nothing in SSSB's
-  clients reads that body yet: a session that becomes pending while a page is open sees its
-  calls fail until the next navigation, which the sign-in page routes to the security page.
+  it extends), with which a client can send the person to the security page rather than to sign in. In real mode a
+  browser's `fetch` from such a session has been seen to answer 401 `unauthorized` instead, while a navigation gets
+  `second-factor-required`: read either 401 as a refusal. Nothing in SSSB's clients reads that body yet: a session that
+  becomes pending while a page is open sees its calls fail until the next navigation, which the sign-in page routes to
+  the security page.
 - What such a session still reaches: sign-in, accept-invite, sign-out, the security page, the identity provider's own
   browser API and, in simulated mode, the Simulator's enrolment routes. The security page stays out of `(protected)`, reads `auth.pendingSecondFactor()` (which
   answers who the person is and what they have set up, nothing to authorize with), and sits under no layout that
   redirects: the conformance suite's `second-factor-page` check holds it there. The sign-in page sends a person whose
   `auth.refusal()` says `second-factor-required` to it, with `returnTo`. Once they have an authenticator app there, a
   code from it (the step-up's check, `SecondFactorClient.verify()`) lets them continue in the same session where the
-  identity provider then counts it (in real mode, unverified: cutover row `auth-second-factor`), with signing in again
-  as the fallback.
+  identity provider then counts it (Clerk does, with no new sign-in: cutover row `auth-second-factor`), with signing in
+  again as the fallback.
 - Before an action that outlives the session or reaches what a stolen session should not (minting a personal token,
   approving a command-line sign-in, granting someone a role, sending an invitation, creating a webhook endpoint), ask
   for a recent second factor on the route's own path, after `authorize(...)`, where the deployment requires one of the
