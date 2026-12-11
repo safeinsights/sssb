@@ -2,7 +2,7 @@ import type { Kysely, Transaction } from 'kysely'
 import { exportKeyPrefix, jobRetryFor, type JobStatus, jobStatusMachine, retryDelayMs } from '../core/jobs'
 import { InvalidTransitionError } from '../core/state-machine'
 import type { DbPort } from '../ports/db'
-import { NotFoundError } from '../ports/errors'
+import { DatabaseUnavailableError, NotFoundError } from '../ports/errors'
 import { type JobsPort, mayHaveStarted } from '../ports/jobs'
 import {
     beforeDeadline,
@@ -220,7 +220,8 @@ export async function recordJobStatus(
  *
  * BOUND (./drain-budget.ts): with a budget, at most `budget.maxItems` starts, none after its deadline, one tenant's
  * retry at a time in turn; a due retry left over is not claimed and the next tick lists it again. Without a budget it
- * starts every due retry. Returns how many it started, how many failed to start, and what it left.
+ * starts every due retry. Returns how many it started, how many failed to start, and what it left. A
+ * `DatabaseUnavailableError` is not counted: it stops the drain and is thrown (safeinsights/sssb#394).
  */
 export async function runDueRetries(
     db: DbPort,
@@ -256,8 +257,10 @@ export async function runDueRetries(
         async (row, tenantId) => {
             try {
                 if (await startRetry(db, jobs, now, tenantId, row.id, onFailed)) started += 1
-            } catch {
-                // A bad row must not stall the rest (the runDueSchedules fault-isolation precedent).
+            } catch (error) {
+                // A bad row must not stall the rest (the runDueSchedules fault-isolation precedent). The database being
+                // unavailable is not a bad row: it stops the drain, for the tick to answer 503 (safeinsights/sssb#394).
+                if (error instanceof DatabaseUnavailableError) throw error
                 failed += 1
             }
         },
@@ -305,6 +308,11 @@ async function startRetry(
         // `startingRef`, for the runner's sweep to judge, as `submitJob` and a schedule's spawn do: failing it here
         // would arm the next attempt beside a build that may be running, and drop that build's result.
         if (jobs.startingRef !== undefined && jobs.sweep !== undefined && mayHaveStarted(error)) throw error
+        // The database unavailable inside the start (the in-process runner's own writes) says nothing about the job:
+        // where the runner has a sweep, the claimed row is left for it, as above, rather than recorded failed here, a
+        // write the database would likely refuse too (safeinsights/sssb#394); the sweep fails it as lost later, which
+        // arms the next attempt. The drain stops on it.
+        if (jobs.sweep !== undefined && error instanceof DatabaseUnavailableError) throw error
         // The runner refused it (CodeBuild's StartBuild refused, say): this attempt failed, which arms the next one.
         await recordJobStatus(db, tenantId, jobId, 'failed', {
             error: `the jobs runner did not start it: ${error instanceof Error ? error.message : String(error)}`,
