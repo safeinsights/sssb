@@ -12782,3 +12782,29 @@ selector missing. The tour now puts a transparent **shield** over the page and t
 - **A patch, Kind none.** No API changes and nothing to do, but the changeset says plainly that a test of an
   adopter's own that clicks the app mid-tour must leave the tour first. Rejected: a `minor`, which on 0.x is the
   breaking channel.
+
+## A tour's cast, its switcher and its focus (2026-12-11, `feat/tour-cast`)
+
+safeinsights/sssb#521 and the switcher of #522. A tour declares `cast`, `tabs`, `focus.jobs` and `hideSimulator`
+(`packages/kit/src/demo-static/tour/contracts.ts`); `['switchTo', id]` shows the cast switcher and the cursor picks a
+tile.
+
+- **The switch is the host's own.** `useTours` takes a `stage` source from each host: the People tab's rows, its
+  viewpoint and its switch (`handleSelect` on the server host, now answering a promise; `world.selectPerson` in the
+  static shell). A tile's pick calls it, so a tour cannot show a switch the app did not make. The server's answers
+  false when refused and never settles once it reloads, so the next step never runs on the document being replaced; a
+  refused switch is a miss. Rejected: a switcher that set the viewpoint itself, which is a second path to keep true.
+- **`switchTo` only in `advance`.** A switch is a world change and, on the server host, a reload; in an entry script a
+  resume would switch again. In a `script`, or for someone outside the cast or the world, it is a miss.
+- **The cast names seed ids** (`person-admin`), and the engine makes the Simulator key (`person:<id>`). An invited
+  person cannot be cast: their key is an invite's id, which differs per run.
+- **Entities are named by kind, never by row id** (#521's open question): job kinds in `focus.jobs`. Ids differ between
+  hosts and runs; a predicate would put code in a storyboard.
+- **Hidden, with a count, not collapsed under a toggle** (#521's other question): the panel sits under the click
+  guard's shield while a tour runs, so a toggle would be a control nobody can use.
+- **`tabs` needs no checker of its own.** A `panel` action to a tab the focus hides misses, because its button is not
+  rendered, so a list that drifted fails the walkthrough.
+- **`hideSimulator` hides only the pill.** The tour bar's Simulator button opens and closes the panel through
+  `SimulatorPanel`'s `expandRequest`, and the driver's `panel` action uses it when there is no pill. The panel opened
+  this way is still under the shield: a viewer can look, not touch.
+- **A patch, Kind seam, Action optional**: optional fields and props only.
