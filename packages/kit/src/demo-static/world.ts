@@ -62,7 +62,7 @@ import {
     type PresetOperation,
 } from '../core/presets'
 import type { PersonalDataPauseReason } from '../core/personal-data-view'
-import { canManageOrg, hasStanding, isAssignableRole } from '../core/roles'
+import { canManageOrg, hasStanding, isRole, mayGrantRole, mayManageMemberWithRole, type Role } from '../core/roles'
 import { computeNextRunAt } from '../core/schedules'
 import {
     backoffDelayMs,
@@ -238,6 +238,27 @@ function makeWebhookSecret(): string {
     return `whsec_${[...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')}`
 }
 
+/** The static demo's twin of the fake identity provider's team overlay (`team.json`). */
+interface DemoTeamOverlay {
+    roles: Record<string, Record<string, PersonRole>>
+    removed: Record<string, string[]>
+}
+
+const EMPTY_TEAM: DemoTeamOverlay = { roles: {}, removed: {} }
+
+/** A person's memberships as team management left them. */
+function withTeamOverlay(person: SeedPerson, team: DemoTeamOverlay): SeedPerson {
+    const removed = team.removed[person.id]
+    const roles = team.roles[person.id]
+    if (!removed && !roles) return person
+    return {
+        ...person,
+        memberships: person.memberships
+            .filter((m) => !removed?.includes(m.orgSlug))
+            .map((m) => (roles?.[m.orgSlug] ? { ...m, role: roles[m.orgSlug]! } : m)),
+    }
+}
+
 /** Resolve a person's role for one org, falling back to their first membership when the slug isn't
  *  (or is no longer) one they belong to — mirrors resolveMembership in the fake adapter. */
 function roleInOrg(person: SeedPerson, orgSlug: string): PersonRole {
@@ -308,6 +329,11 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     // People created by accepting an invite (Bob's lifecycle) — merged with the seed list
     // everywhere the seed list used to stand alone: People, the sign-in picker, the org member list.
     const [dynamicPeople, setDynamicPeople] = useState<SeedPerson[]>([])
+    // Twin of the fake identity provider's team overlay (`team.json`, ../adapters/fake/auth.ts; safeinsights/sssb#123):
+    // roles an admin changed, and the teams people were removed from. And of its renamed teams (`org-names.json`).
+    const [team, setTeam] = useState<DemoTeamOverlay>(EMPTY_TEAM)
+    const [orgNames, setOrgNames] = useState<Record<string, string>>({})
+    const [teamError, setTeamError] = useState<string | null>(null)
     // The Simulator viewpoint when NO ONE is signed in (an invited-but-unregistered person's
     // "desktop": signed-out main pane + their inbox in the panel). Cleared whenever a real
     // person signs in; real sign-ins always derive their viewpoint from `person` instead.
@@ -376,7 +402,12 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     }, [jobs])
 
     const erasedIds = new Set(erasedPeople.map((erased) => erased.personId))
-    const allPeople = [...people, ...dynamicPeople].filter((p) => !erasedIds.has(p.id))
+    // Team management's overlay applied. A person removed from their last team leaves every list here: the demo has
+    // no screen for a signed-in person in no team (the server's `none`), and every seed person has a membership.
+    const allPeople = [...people, ...dynamicPeople]
+        .filter((p) => !erasedIds.has(p.id))
+        .map((p) => withTeamOverlay(p, team))
+        .filter((p) => p.memberships.length > 0)
     const org = organizations.find((o) => o.slug === activeOrgSlug) ?? organizations[0]!
     // The tenant (ambient site) is never user-switchable — it follows whoever's signed in, not the
     // active org (orgs never span tenants, so this always agrees with the active org's own site).
@@ -1512,7 +1543,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         // straight in. The error is set before throwing because the org screen swallows the rejection
         // and shows only `inviteError`. (A demo preset's invite never gets here: it is held to the same
         // rule at build time, by the `invite` kind's check in @sssb/kit/core/presets.ts.)
-        if (!isAssignableRole(role)) {
+        if (!person || !mayGrantRole(roleInOrg(person, activeOrgSlug), role)) {
             setInviteError(tOrg('inviteFailed'))
             throw new Error('role not assignable')
         }
@@ -1522,6 +1553,104 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             setInviteError(tOrg('inviteDuplicate'))
             throw new Error('duplicate')
         }
+    }
+
+    /**
+     * The twin of the team handlers' checks (../server-lib/team-handlers.ts, safeinsights/sssb#123): the signed-in person
+     * manages the active team, the target is someone else of a rank they may act on, and a role they may grant. A
+     * refusal is said in `teamError` before it throws, as the screen swallows the rejection.
+     */
+    function refuseTeamAction(targetId: string, targetRole: string, grant?: string): Role {
+        const actorRole = person ? roleInOrg(person, activeOrgSlug) : 'none'
+        const allowed =
+            person !== null &&
+            targetId !== person.id &&
+            canManageOrg(actorRole) &&
+            isRole(targetRole) &&
+            mayManageMemberWithRole(actorRole, targetRole) &&
+            (grant === undefined || mayGrantRole(actorRole, grant))
+        if (!allowed) {
+            setTeamError(tOrg('actionFailed'))
+            throw new Error('not allowed')
+        }
+        return actorRole
+    }
+
+    /** The active team's members, as the overlay leaves them. */
+    function activeTeamMembers(): SeedPerson[] {
+        return allPeople.filter((p) => p.memberships.some((m) => m.orgSlug === activeOrgSlug))
+    }
+
+    /** Twin of the configured port's last-admin guard: taking the admin role from the team's last admin is refused. */
+    function refuseLastAdmin(target: SeedPerson): void {
+        if (roleInOrg(target, activeOrgSlug) !== 'admin') return
+        if (activeTeamMembers().some((p) => p.id !== target.id && roleInOrg(p, activeOrgSlug) === 'admin')) return
+        setTeamError(tOrg('lastAdmin'))
+        throw new Error('last-admin')
+    }
+
+    /** Twin of PUT /api/org/members/[id]. */
+    async function changeMemberRole(memberId: string, role: string) {
+        setTeamError(null)
+        const target = activeTeamMembers().find((p) => p.id === memberId)
+        if (!target) {
+            setTeamError(tOrg('actionFailed'))
+            throw new Error('not found')
+        }
+        const from = roleInOrg(target, activeOrgSlug)
+        refuseTeamAction(memberId, from, role)
+        if (role !== 'admin') refuseLastAdmin(target)
+        const to = role as PersonRole
+        setTeam((prev) => ({
+            ...prev,
+            roles: { ...prev.roles, [memberId]: { ...(prev.roles[memberId] ?? {}), [activeOrgSlug]: to } },
+        }))
+        logAudit('membership.role-changed', 'Membership', memberId, { from, to })
+    }
+
+    /** Twin of DELETE /api/org/members/[id]. */
+    async function removeMember(memberId: string) {
+        setTeamError(null)
+        const target = activeTeamMembers().find((p) => p.id === memberId)
+        if (!target) {
+            setTeamError(tOrg('actionFailed'))
+            throw new Error('not found')
+        }
+        const role = roleInOrg(target, activeOrgSlug)
+        refuseTeamAction(memberId, role)
+        refuseLastAdmin(target)
+        setTeam((prev) => ({
+            ...prev,
+            removed: { ...prev.removed, [memberId]: [...(prev.removed[memberId] ?? []), activeOrgSlug] },
+        }))
+        logAudit('membership.removed', 'Membership', memberId, { role })
+    }
+
+    /** Twin of DELETE /api/org/invites/[id]. */
+    async function revokeInvite(inviteId: string) {
+        setTeamError(null)
+        const invite = invites.find((i) => i.id === inviteId && i.orgSlug === activeOrgSlug)
+        if (!invite) {
+            setTeamError(tOrg('actionFailed'))
+            throw new Error('not found')
+        }
+        refuseTeamAction(inviteId, invite.role)
+        setInvites((prev) => prev.filter((i) => i.id !== inviteId))
+        logAudit('membership.invite-revoked', 'Membership', inviteId, { role: invite.role })
+    }
+
+    /** Twin of PUT /api/org: the team's managers rename it (the `Org` update rule). */
+    async function renameTeam(raw: string) {
+        setTeamError(null)
+        const name = raw.trim()
+        if (!person || !canManageOrg(roleInOrg(person, activeOrgSlug))) throw new Error('not allowed')
+        // eslint-disable-next-line no-control-regex
+        if (name === '' || [...name].length > 80 || /[\u0000-\u001f\u007f-\u009f]/.test(name)) {
+            setTeamError(tOrg('renameInvalid'))
+            throw new Error('invalid-name')
+        }
+        setOrgNames((prev) => ({ ...prev, [activeOrgSlug]: name }))
+        logAudit('org.renamed', 'Org', activeOrgSlug)
     }
 
     /** Twin of the accept-invite route: mint the person, consume the invite, sign them in, and record
@@ -1727,6 +1856,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setEmails(seededMail(options.initialMail))
         setInvites([])
         setDynamicPeople([])
+        setTeam(EMPTY_TEAM)
+        setOrgNames({})
+        setTeamError(null)
         setInvitedViewpoint(null)
         setEvents([])
         setAuditEntries([])
@@ -1979,6 +2111,13 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         inviteError,
         sendInvite,
         acceptInvite,
+        teamError,
+        changeMemberRole,
+        removeMember,
+        revokeInvite,
+        renameTeam,
+        /** A team's name as a rename left it, else the seed's. */
+        orgName: (slug: string) => orgNames[slug] ?? findOrg(slug)?.name ?? slug,
 
         notifications,
         notifPrefs,

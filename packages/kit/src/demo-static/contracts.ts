@@ -305,6 +305,15 @@ export interface DemoWorld {
     inviteError: string | null
     sendInvite: (input: { email: string; role: string }) => Promise<void>
     acceptInvite: (inviteId: string, acceptedName: string) => void
+    // Team management (safeinsights/sssb#123): the twins of the team handlers, each refusing what the server refuses
+    // (rank, oneself, the last admin) with a localized `teamError` before it rejects.
+    teamError: string | null
+    changeMemberRole: (memberId: string, role: string) => Promise<void>
+    removeMember: (memberId: string) => Promise<void>
+    revokeInvite: (inviteId: string) => Promise<void>
+    renameTeam: (name: string) => Promise<void>
+    /** A team's name as a rename left it, else the seed's. */
+    orgName: (slug: string) => string
 
     // Notifications.
     notifications: DemoNotification[]
