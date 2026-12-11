@@ -49,3 +49,35 @@ for (const tour of tours) {
         await expect(report).toHaveAttribute('data-misses', '0')
     })
 }
+
+// The click guard (safeinsights/sssb#520), with a real pointer: a viewer's click on the app mid-tour reaches the shield,
+// never the app, and asks whether to leave; the story stays where it was. The first tour is enough to prove the host.
+for (const tour of tours.slice(0, 1)) {
+    test(`a viewer's click mid-tour is held and asks to continue or leave ("${tour.id}")`, async ({ page }) => {
+        await page.goto(indexUrl)
+        await page.getByTestId('simulator-pill').click()
+        await page.getByTestId('simulator-tab-tours').click()
+        await page.getByTestId('tour-fast').click()
+        await page.getByTestId(`tour-start-${tour.id}`).click()
+        await page.getByTestId('tour-next').click()
+        await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2')
+
+        // The Team link would navigate; under the shield it must not.
+        const before = page.url()
+        const teamLink = await page.getByTestId('nav-org').boundingBox()
+        expect(teamLink).not.toBeNull()
+        await page.mouse.click(teamLink!.x + teamLink!.width / 2, teamLink!.y + teamLink!.height / 2)
+
+        await expect(page.getByTestId('tour-guard')).toBeVisible()
+        expect(page.url()).toBe(before)
+        await page.getByTestId('tour-guard-continue').click()
+        await expect(page.getByTestId('tour-guard')).toHaveCount(0)
+        await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2')
+
+        // Esc offers to leave, and Leave ends the tour.
+        await page.keyboard.press('Escape')
+        await page.getByTestId('tour-guard-leave').click()
+        await expect(page.getByTestId('tour-bar')).toHaveCount(0)
+        await expect(page.getByTestId('tour-report')).toBeVisible()
+    })
+}
