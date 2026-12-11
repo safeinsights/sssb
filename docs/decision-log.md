@@ -12720,3 +12720,25 @@ wording. Decisions made here:
 - **An empty changeset** (`.changeset/pd-tick-release-review.md`): what this PR changes for an adopter (the warning, the
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
+
+## CI's first e2e shard runs every project but the destructive one (2026-12-11, `ci/e2e-shards-every-project`)
+
+safeinsights/sssb#445: `sssb ci e2e-shards` splits an app whose Playwright config declares a `destructive` project.
+The first shard ran `--project chromium` alone, so any further project (the starter's `second-factor-required`, once
+an app split) ran in no shard, and nothing said so. Decisions made here:
+
+- **The first shard is "every project but `destructive`", resolved when the shard runs.** The matrix entry's
+  `project` is `!destructive`. `sssb ci e2e` lists the config's projects with `playwright test --list --reporter=json`,
+  which loads the config and starts no web server, and runs `--project=<name>` for each of the others. The listing
+  happens there, not in `e2e-shards`, because only Playwright can read a TypeScript config's project list, and
+  `e2e-shards` and `matrix` import nothing outside Node, so they can run before an install. The matrix and the run
+  come from the same installed `@sssb/tools`, so the reusable workflow, which passes `--project "$PROJECT"` as
+  before, needs no change, and a workflow pinned at an older commit works with it.
+    - Rejected: reading the names out of the config's text, as `e2eShards` detects `destructive`. That is fine for one
+      literal name, but not for a list a config may build any way.
+    - Rejected: failing when a project would run in no shard. Running it is what the adopter wants.
+- **It fails rather than run a shard that leaves something out.** That covers a config with no `destructive` project,
+  one with nothing else to run, a project with no name (no `--project` flag can select it), and a listing Playwright
+  cannot produce.
+- **Not changed: both shards still start every `webServer`.** Playwright starts them whatever the project filter. That
+  costs time, not coverage, and is left as the issue describes it.

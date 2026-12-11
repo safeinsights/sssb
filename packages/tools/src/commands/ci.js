@@ -10,7 +10,8 @@
 //   sssb ci matrix [--apps <dirs>]               print the e2e shards and the static-demo apps (and write both to
 //                                                $GITHUB_OUTPUT as `e2e=` and `demo-static=`)
 //   sssb ci e2e-shards [--apps <dirs>]           print the e2e shard matrix alone (and write `matrix=`)
-//   sssb ci e2e [--app <dir>] [--project <p>]    run one shard (the app in the working directory by default)
+//   sssb ci e2e [--app <dir>] [--project <p>]    run one shard (the app in the working directory by default);
+//                                                `--project '!<p>'` runs every project of the config but <p>
 //   sssb ci demo-static [--app <dir>]            build an app's static demo (each app's, with no --app), check its
 //                                                size, run its e2e
 //   sssb ci synth --filter <selector>            run `synth` in the infra package(s) a pnpm filter selects
@@ -111,8 +112,10 @@ function warnLeftOut(root, apps, source) {
 
 /**
  * One shard per app running its own `test:e2e` script, UNLESS the app's Playwright config declares a project
- * literally named `destructive`, in which case it splits in two: the `chromium` project, and the destructive one
- * with `--workers=1 --no-deps`, whose specs still share one world with each other. Parallelism is only safe where
+ * literally named `destructive`, in which case it splits in two: every OTHER project the config declares
+ * (`--project '!destructive'`, resolved when the shard runs, since only Playwright can read the config's project list;
+ * safeinsights/sssb#445), and the destructive one with `--workers=1 --no-deps`, whose specs still share one world with
+ * each other. Parallelism is only safe where
  * the worlds are separate, and separate runners have separate worlds, so shards buy it safely. Discovered from the
  * workspace's apps, never hand-listed, so a renamed or added app needs no edit to the workflow.
  * @param {string} root
@@ -128,7 +131,7 @@ export function e2eShards(root, apps = workspaceApps(root)) {
         const name = labels.get(app) ?? app
         const base = `pnpm exec sssb ci e2e --app ${app}`
         if (/name:\s*['"]destructive['"]/.test(readFileSync(config, 'utf8'))) {
-            shards.push({ name, app, project: 'chromium', run: `${base} --project chromium` })
+            shards.push({ name, app, project: '!destructive', run: `${base} --project '!destructive'` })
             shards.push({
                 name: `${name}-destructive`,
                 app,
@@ -149,6 +152,42 @@ export function e2eShards(root, apps = workspaceApps(root)) {
         taken.add(shard.name)
     }
     return shards
+}
+
+/**
+ * The names of the projects an app's Playwright config declares, as Playwright reads the config: `playwright test
+ * --list --reporter=json`, which loads it and starts no web server. Fails rather than guess when Playwright cannot
+ * list them.
+ * @param {string} appDir
+ * @returns {string[]}
+ */
+function playwrightProjects(appDir) {
+    const listing = spawnSync('pnpm', ['exec', 'playwright', 'test', '--list', '--reporter=json'], {
+        cwd: appDir,
+        encoding: 'utf8',
+        maxBuffer: 256 * 1024 * 1024,
+    })
+    /** @type {{ config?: { projects?: { name?: unknown }[] } } | undefined} */
+    let report
+    try {
+        report = JSON.parse(listing.stdout)
+    } catch {
+        report = undefined
+    }
+    const projects = report?.config?.projects
+    if (listing.status !== 0 || !Array.isArray(projects)) {
+        throw new UsageError(
+            `sssb ci e2e: Playwright could not list ${appDir}'s projects (exit ${listing.status})\n${listing.stderr ?? ''}`,
+        )
+    }
+    const names = projects.map((p) => (typeof p.name === 'string' ? p.name : ''))
+    // `--project` selects by name: a project without one could be run by no flag, and would be left out unseen
+    if (names.includes('')) {
+        throw new UsageError(
+            `sssb ci e2e: ${appDir} declares a Playwright project with no name, which no shard can select`,
+        )
+    }
+    return [...new Set(names)]
 }
 
 /**
@@ -329,6 +368,23 @@ export async function run(args) {
         const project = takeOption(rest, '--project')
         if (rest.length > 0) throw new UsageError('usage: sssb ci e2e --app <dir> [--project <name>]')
         if (project === undefined) return sh(appDir, ['pnpm', 'run', 'test:e2e'])
+        if (project.startsWith('!')) {
+            // Every project but one: the shard beside an app's destructive one. Read from Playwright's own listing of
+            // the config, so a project the config adds runs here with no edit anywhere (safeinsights/sssb#445).
+            const except = project.slice(1)
+            const names = playwrightProjects(appDir)
+            if (!names.includes(except)) {
+                throw new UsageError(`sssb ci e2e: ${appDir} has no Playwright project named ${except}`)
+            }
+            const rest = names.filter((name) => name !== except)
+            if (rest.length === 0) {
+                throw new UsageError(
+                    `sssb ci e2e: ${appDir} declares no Playwright project but ${except}, so this shard would run nothing`,
+                )
+            }
+            console.log(`sssb ci e2e: projects ${rest.join(', ')} (every one but ${except})`)
+            return sh(appDir, ['pnpm', 'exec', 'playwright', 'test', ...rest.map((name) => `--project=${name}`)])
+        }
         const extra = project === 'destructive' ? ['--workers=1', '--no-deps'] : []
         return sh(appDir, ['pnpm', 'exec', 'playwright', 'test', `--project=${project}`, ...extra])
     }
