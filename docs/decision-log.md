@@ -12742,6 +12742,19 @@ safeinsights/sssb#394 left two questions open. Decisions made here:
   `tenantsRead`, which cannot tell a sweep that judged some tenants and ran out of time (the bound working) from one
   that judged none. A sweep's own per-tenant failures other than the database's (a tenant whose read fails for itself,
   a CodeBuild call refused) still log and go on.
+- **A personal-data run that meets it after its claim releases the request and throws it.** The erasure's run and the
+  export's run each catch every step's failure and record it as the request's (a code, an attempt, a backoff); that
+  would count the database's outage against the request and answer 200. On `DatabaseUnavailableError` the run instead
+  writes the request back where it was, its attempt given back and due at once (a write the database refuses too leaves
+  the claim's lease), and throws; the replay after a backup restore rethrows it from its listing and its entries. A job
+  retry's start that meets it under a runner with a sweep (the in-process one) is left claimed for the sweep, as a start
+  that may have started already is, instead of spending the attempt. Rejected: leaving the runs' isolation as it was,
+  which keeps the issue's symptom in the personal-data work.
+- **The widened `sweep` answer is filed `patch`, Kind `operator`.** Code that awaits the registry's `jobs.sweep(...)`
+  and reads a number no longer compiles; no SSSB surface does, and no app should call the tick's sweep itself. It
+  follows the `int-pd-tick` release review's call on a widened `reason` union (above): additive on a published subpath,
+  not on ADR-0014 part 10's breaking list, with the changeset saying what such code reads instead. Rejected: a `minor`
+  `seam` changeset for a call no app is expected to make.
 - **The sweep's outcome is not added to the tick's JSON.** It is read only to judge `starved`; the failed jobs' own
   errors say what it did, as before. Under the `pg` driver no error is a `DatabaseUnavailableError`, so there a lost
   connection still counts as each row's failure; the issue's cases are the RDS Data API's.

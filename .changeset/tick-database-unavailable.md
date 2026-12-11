@@ -11,7 +11,9 @@
 **What changed.** A drain of the scheduled tick (schedules, job retries, webhook deliveries, personal-data requests)
 that meets the database unavailable on a row (`DatabaseUnavailableError`: a throttled or timed-out statement on the
 RDS Data API) now stops, and the tick answers 503 with `Retry-After` (`{ ok: false, error: 'database-unavailable' }`),
-where it used to count every such row failed and answer 200. A schedule is no longer backed off for it. SSSB's
+where it used to count every such row failed and answer 200. A schedule is no longer backed off for it, and a
+personal-data erasure or export whose run meets it after starting is put back where it was, its attempt given back and
+due at once, instead of being counted failed and backed off. SSSB's
 in-process and CodeBuild runners' sweeps now throw when they cannot list the tenants or meet the database unavailable,
 which the tick reports (`sweepFailed`, a 503), instead of answering 0. They also say how they ended
 (`SweepOutcome` from `@sssb/kit/ports/jobs`: `failed`, `tenantsRead`, `stoppedBy`), and a sweep that ran out of time

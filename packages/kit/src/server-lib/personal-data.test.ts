@@ -15,7 +15,7 @@ import {
 import type { DB } from '../db/schema'
 import type { Account, AccountDeletion, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
-import { ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
+import { DatabaseUnavailableError, ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
 import {
     approveRequest,
@@ -1477,6 +1477,33 @@ describe('an erasure that has started is finished', () => {
     const zero = withPolicy({ holdDays: 0 })
     const dockets = (userId: string) =>
         db.selectFrom('dockets').select('created_by_user_id').where('created_by_user_id', '=', userId).execute()
+
+    it('a run that meets the database unavailable is released, its attempt given back, and throws it (#394)', async () => {
+        let throttled = true
+        const inventory = withPolicy(
+            { holdDays: 0 },
+            {
+                erase: async () => {
+                    // The app's hook stands in for any database call of the run, after its claim.
+                    if (throttled) throw new DatabaseUnavailableError('throttled', 'fixture: throttled')
+                    return 'done'
+                },
+            },
+        )
+        const { request } = await operatorRequest(person, inventory)
+        const before = await reread(request.id)
+        await expect(runPersonalDataRequest(port, harbor, request.id, deps(inventory), T0)).rejects.toBeInstanceOf(
+            DatabaseUnavailableError,
+        )
+        const released = await reread(request.id)
+        // Not counted failed, nor backed off: due at once, with the attempts it had before the claim.
+        expect(released).toMatchObject({ attempts: before.attempts, lastError: before.lastError })
+        expect(released.nextRunAt).toBe(T0.toISOString())
+        throttled = false
+        expect(await runPersonalDataRequest(port, harbor, request.id, deps(inventory), at(1_000))).toEqual({
+            outcome: 'settling',
+        })
+    })
 
     it('a run that failed after erasing goes on without the precheck: it never blocks, and cannot be cancelled', async () => {
         let precheckOk = true

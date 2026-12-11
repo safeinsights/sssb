@@ -363,6 +363,14 @@ describe('the retry drain', () => {
             DatabaseUnavailableError,
         )
         expect(starts, 'the retries after it are not started').toBe(1)
+        // Under a runner with a sweep (the in-process one), the attempt whose start met it is not failed: its claimed row is
+        // left for the sweep, which judges it once it has had time to report.
+        const swept: JobsPort = { ...throttled, sweep: async () => 0 }
+        await expect(runDueRetries(fakeDb, swept, new Date(Date.now() + 10 * MINUTE))).rejects.toBeInstanceOf(
+            DatabaseUnavailableError,
+        )
+        const left = (await Promise.all(firstIds.map((id) => chain(id)))).map((rows) => rows[1]!)
+        expect(left.filter((row) => row.status === 'queued' && row.run_after === null)).toHaveLength(1)
         // Gone again, so the later tests' drains never meet these jobs' attempts.
         const attempts = (await Promise.all(firstIds.map((id) => chain(id)))).flat().map((row) => row.id)
         const raw = fakeDb.getDb()
