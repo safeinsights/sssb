@@ -599,7 +599,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - SSSB's screens offer only what the app uses. The notification preferences grid (`NotificationPrefsSection`) offers
   the channels the app delivers on, which the notifications seam's optional `notificationChannels` export declares
   (`export const notificationChannels: readonly NotificationChannel[] = ['in_app', 'email']`; every channel without
-  it), and the fan-out sends on no other; the Simulator shows its SMS tab only to an app that delivers on SMS. The grid
+  it), and the fan-out sends on no other: the declaration governs the delivery of every kind, SSSB's own included (a
+  held erasure's notice, a job's end, a copy of a person's data being ready), not only what the grid offers. Keep
+  `in_app` in it while `personalData.policy.notifyDuringHold` is not `'none'`: a team admin pauses a held erasure from
+  the notice in the bell, which an email of it does not link to. A channel you add (SMS through a provider, say) is
+  delivered on only once it is listed. The Simulator shows its SMS tab only to an app that delivers on SMS. The grid
   offers every registered kind, less the held-erasure notice under `notifyDuringHold: 'none'`; pass `kinds` to offer
   fewer (`job.completed`, say, in an app with no job kinds) and `channels` to offer fewer channels, and `title` and
   `hint` to render one section per group of your kinds. The static demo's team page shows the webhook endpoints card
