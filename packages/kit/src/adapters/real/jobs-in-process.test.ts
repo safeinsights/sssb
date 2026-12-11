@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '../../testing/tmp-dir'
+import type { SweepOutcome } from '../../ports/jobs'
+
+/** What a sweep failed: SSSB's runners answer a `SweepOutcome` (safeinsights/sssb#394), an older port a count. */
+const failedOf = (outcome: number | SweepOutcome) => (typeof outcome === 'number' ? outcome : outcome.failed)
 
 /**
  * The in-process runner (`JOBS_RUNNER=in-process`) run against the simulated world's ports: the runner is given its
@@ -145,13 +149,13 @@ describe('the in-process jobs runner', () => {
         )
 
         const jobs = createInProcessJobs(ports, notify)
-        expect(await jobs.sweep?.(new Date())).toBe(1)
+        expect(failedOf((await jobs.sweep?.(new Date())) ?? 0)).toBe(1)
         expect((await view(lost.id)).status).toBe('failed')
         expect((await view(lost.id)).error).toMatch(/^lost: /)
         expect((await view(fresh.id)).status).toBe('running')
         expect((await view(foreign.id)).status, "another runner's job is left to it").toBe('running')
         expect(notified).toEqual([{ tenantId, jobId: lost.id, status: 'failed' }])
-        expect(await jobs.sweep?.(new Date())).toBe(0)
+        expect(failedOf((await jobs.sweep?.(new Date())) ?? 0)).toBe(0)
     })
     test('the sweep fails a job left queued past the lost-after window, whose start never ran, and notifies', async () => {
         const { ports, notify, notified, createInProcessJobs, view, tenantId, orgId } = await harness()
@@ -194,10 +198,43 @@ describe('the in-process jobs runner', () => {
         expect(ids.length).toBeGreaterThanOrEqual(3)
         const jobs = createInProcessJobs(ports, notify)
         const later = new Date(Date.now() + IN_PROCESS_LOST_AFTER_MS + 60_000)
-        expect(await jobs.sweep!(later, { maxItems: 2, deadline: 0, clock: () => 1 }), 'past its deadline').toBe(0)
-        expect(await jobs.sweep!(later, { maxItems: 2, deadline: Number.MAX_SAFE_INTEGER })).toBe(2)
-        expect(await jobs.sweep!(later)).toBe(ids.length - 2)
+        // Each answer says which bound left work (safeinsights/sssb#394).
+        expect(await jobs.sweep!(later, { maxItems: 2, deadline: 0, clock: () => 1 }), 'past its deadline').toEqual({
+            failed: 0,
+            tenantsRead: 0,
+            stoppedBy: 'time',
+        })
+        expect(await jobs.sweep!(later, { maxItems: 2, deadline: Number.MAX_SAFE_INTEGER })).toMatchObject({
+            failed: 2,
+            stoppedBy: 'items',
+        })
+        expect(await jobs.sweep!(later)).toMatchObject({ failed: ids.length - 2, stoppedBy: null })
         for (const id of ids) expect((await view(id)).status).toBe('failed')
+    })
+
+    test('a sweep that cannot list the tenants, or meets the database unavailable, throws for the tick to report (#394)', async () => {
+        const { ports, notify, createInProcessJobs } = await harness()
+        const { DatabaseUnavailableError } = await import('../../ports/errors')
+        const unlisted = Object.create(ports.db, {
+            getDb: {
+                value: () => {
+                    throw new Error('fixture: the listing failed')
+                },
+            },
+        }) as typeof ports.db
+        await expect(createInProcessJobs({ ...ports, db: unlisted }, notify).sweep!(new Date())).rejects.toThrow(
+            /could not list tenants: fixture: the listing failed/,
+        )
+        const throttled = Object.create(ports.db, {
+            withTenant: {
+                value: async () => {
+                    throw new DatabaseUnavailableError('throttled', 'fixture: throttled')
+                },
+            },
+        }) as typeof ports.db
+        await expect(
+            createInProcessJobs({ ...ports, db: throttled }, notify).sweep!(new Date()),
+        ).rejects.toBeInstanceOf(DatabaseUnavailableError)
     })
 
     test('a bounded sweep visits the tenants in a fresh random order (#252)', async () => {
@@ -228,8 +265,12 @@ describe('the in-process jobs runner', () => {
         const jobs = createInProcessJobs(ports, async (input: Notified) => void failedIn.push(input.tenantId))
         const later = new Date(Date.now() + IN_PROCESS_LOST_AFTER_MS + 60_000)
         // Of two tenants, a random of 0 visits the later id first and one near 1 the earlier; each still has a loss.
-        expect(await jobs.sweep!(later, { maxItems: 1, deadline: Number.MAX_SAFE_INTEGER, random: () => 0 })).toBe(1)
-        expect(await jobs.sweep!(later, { maxItems: 1, deadline: Number.MAX_SAFE_INTEGER, random: () => 0.99 })).toBe(1)
+        expect(
+            failedOf(await jobs.sweep!(later, { maxItems: 1, deadline: Number.MAX_SAFE_INTEGER, random: () => 0 })),
+        ).toBe(1)
+        expect(
+            failedOf(await jobs.sweep!(later, { maxItems: 1, deadline: Number.MAX_SAFE_INTEGER, random: () => 0.99 })),
+        ).toBe(1)
         expect(failedIn).toHaveLength(2)
         expect(failedIn[0]).not.toBe(failedIn[1])
     })

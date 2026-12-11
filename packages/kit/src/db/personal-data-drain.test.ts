@@ -2,6 +2,7 @@ import { Kysely } from 'kysely'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
 import type { DbPort } from '../ports/db'
+import { DatabaseUnavailableError } from '../ports/errors'
 import { family } from './family'
 import { migrateRegistryToLatest } from './migrate'
 import { migrations } from './migrations'
@@ -142,6 +143,19 @@ describe('runDuePersonalDataRequests', () => {
         const result = await runDuePersonalDataRequests(port, T0, run, undefined, ['erase', 'export'])
         expect(ran).toHaveLength(3)
         expect(result).toMatchObject({ ran: 1, failed: 2 })
+    })
+
+    it('stops at a run that meets the database unavailable, and throws it, rather than count it failed (#394)', async () => {
+        for (let i = 0; i < 3; i++) await request('harbor', 'held', PAST)
+        let runs = 0
+        const run = async () => {
+            runs += 1
+            throw new DatabaseUnavailableError('throttled', 'fixture: throttled')
+        }
+        await expect(runDuePersonalDataRequests(port, T0, run, undefined, ['erase'])).rejects.toBeInstanceOf(
+            DatabaseUnavailableError,
+        )
+        expect(runs, 'the requests after it are not run').toBe(1)
     })
 
     it('starts no more than its bound, one tenant in turn, and the rest stays due for the next tick', async () => {

@@ -2,7 +2,8 @@ import { InvalidTransitionError } from '../../core/state-machine'
 import { shuffled } from '../../db/drain-budget'
 import { recordJobStatus } from '../../db/jobs'
 import { type JobRunPorts, runJobInProcess } from '../../jobs/run-in-process'
-import type { JobsPort } from '../../ports/jobs'
+import { DatabaseUnavailableError } from '../../ports/errors'
+import type { JobsPort, SweepOutcome } from '../../ports/jobs'
 
 /** A terminal job's notification, as the adapter registry gives it (`notifyJobTerminal`, with the request path's deps). */
 export type NotifyJobTerminal = (input: {
@@ -73,19 +74,26 @@ export function createInProcessJobs(ports: JobRunPorts, notify: NotifyJobTermina
             })
         },
         // Fault-isolated per tenant and per job, as `runDueSchedules` is per schedule: one failure is logged and the
-        // sweep goes on, and nothing it throws reaches the tick.
+        // sweep goes on. What stops it is thrown, for the tick to report (safeinsights/sssb#394): a listing of the tenants
+        // that failed, and the database being unavailable, which no tenant's turn would get past.
         async sweep(now, budget) {
             const before = new Date(now.getTime() - IN_PROCESS_LOST_AFTER_MS).toISOString()
             let failed = 0
+            let tenantsRead = 0
             // Bounded by the tick's budget (safeinsights/sssb#252): no job failed after its deadline or past its count.
+            // `stoppedBy` says which bound left work.
             const clock = budget?.clock ?? Date.now
-            const spent = () => budget !== undefined && (failed >= budget.maxItems || clock() >= budget.deadline)
+            let stoppedBy: SweepOutcome['stoppedBy'] = null
+            const spent = () => {
+                if (budget === undefined) return false
+                stoppedBy = failed >= budget.maxItems ? 'items' : clock() >= budget.deadline ? 'time' : null
+                return stoppedBy !== null
+            }
             let tenants: { id: string }[]
             try {
                 tenants = await ports.db.getDb().selectFrom('tenants').select('id').execute()
             } catch (error) {
-                console.warn(`SSSB jobs: the in-process sweep could not list tenants: ${messageOf(error)}`)
-                return 0
+                throw new Error(`the in-process sweep could not list tenants: ${messageOf(error)}`, { cause: error })
             }
             // In a fresh random order under a bound, so a sweep it stops short does not always leave the same tenants.
             for (const tenant of budget ? shuffled(tenants, budget, (t) => t.id) : tenants) {
@@ -118,9 +126,11 @@ export function createInProcessJobs(ports: JobRunPorts, notify: NotifyJobTermina
                             .execute(),
                     )
                 } catch (error) {
+                    if (error instanceof DatabaseUnavailableError) throw error
                     console.warn(`SSSB jobs: the in-process sweep skipped tenant ${tenant.id}: ${messageOf(error)}`)
                     continue
                 }
+                tenantsRead += 1
                 for (const { id, status } of lost) {
                     if (spent()) break
                     try {
@@ -132,6 +142,7 @@ export function createInProcessJobs(ports: JobRunPorts, notify: NotifyJobTermina
                                     : 'lost: the server stopped before the in-process runner recorded an outcome',
                         })
                     } catch (error) {
+                        if (error instanceof DatabaseUnavailableError) throw error
                         if (!(error instanceof InvalidTransitionError)) {
                             console.warn(
                                 `SSSB jobs: the in-process sweep could not fail job ${id}: ${messageOf(error)}`,
@@ -143,7 +154,7 @@ export function createInProcessJobs(ports: JobRunPorts, notify: NotifyJobTermina
                     await notifyBestEffort(tenant.id, id, 'failed')
                 }
             }
-            return failed
+            return { failed, tenantsRead, stoppedBy }
         },
     }
 }

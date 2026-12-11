@@ -76,6 +76,18 @@ export interface SweepBudget {
 }
 
 /**
+ * How one `sweep` ended (safeinsights/sssb#394): the jobs it failed as lost (`failed`), how many tenants' jobs it read
+ * (`tenantsRead`), and what left work it had not judged (a tenant not read, or a job found and not judged): `'items'` (its
+ * budget's count), `'time'` (its budget's deadline), or null when it left none. A sweep may return its count alone, as before; the tick then cannot tell one that judged
+ * nothing for want of time from one that found nothing lost.
+ */
+export interface SweepOutcome {
+    failed: number
+    tenantsRead: number
+    stoppedBy: 'items' | 'time' | null
+}
+
+/**
  * Jobs port — the execution SEAM only. The `jobs` row, its status column, and the
  * `job_status_changes` timeline are app-owned in packages/kit/src/db/jobs.ts, where recordJobStatus is the
  * single choke point for every transition (state-machine guarded). This port just kicks the work
@@ -99,8 +111,11 @@ export interface JobsPort {
      * records an outcome; the CodeBuild runner, whose build can end without reporting), fails each job it judges lost
      * and says how many. The scheduled tick calls it, when the port has it, before it drains the due schedules, with a
      * budget of its own: a sweep stops judging once that is spent, and what it leaves the next tick's sweep finds.
+     * A sweep that could not do its work (it could not list the tenants, or the database was unavailable) throws, and
+     * the tick reports it (`sweepFailed`); one that stops for time having read no tenant's jobs, after a wake that
+     * waited for the database, is reported as starved, when it says so with a `SweepOutcome` (safeinsights/sssb#394).
      */
-    sweep?(now: Date, budget?: SweepBudget): Promise<number>
+    sweep?(now: Date, budget?: SweepBudget): Promise<number | SweepOutcome>
     /**
      * Optional: the `jobs.runner_ref` a job's row is written with when this runner is the one to start it, so the row
      * says so from its first write (safeinsights/sssb#251). The CodeBuild runner's is `starting`, which its sweep can

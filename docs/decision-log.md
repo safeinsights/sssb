@@ -12757,3 +12757,44 @@ dependency code (`@changesets/*`, `@manypkg/*`, Prettier) running there. That te
   exactly as written.
 - **The comparison is byte for byte** (the staged blob against the expected text's UTF-8), and `git`'s output buffer
   is 256 MiB, since a changelog grows with every release.
+## A tick that meets the database unavailable (2026-12-11, `fix/tick-reports-failure`, safeinsights/sssb#394)
+
+safeinsights/sssb#394 left two questions open. Decisions made here:
+
+- **A `DatabaseUnavailableError` on one row stops the whole tick, not only that tenant's turn.** Every drain's per-row
+  catch rethrows it (schedules, job retries, deliveries, and the personal-data drain's catch-all too), the tick throws
+  it, and `scheduledTickResponse` answers its existing `database-unavailable` 503, which `SssbApp`'s tick function
+  repeats once after `Retry-After`. The database is one cluster for every tenant: a throttle or a resume is the next
+  row's too, so going on would spend each remaining row on the same failure and back it off. What the tick did before
+  the row is not in that answer, as for a wake that fails. Rejected: skipping that tenant's turn and going on, which
+  under a cluster-wide throttle backs off or counts failed every row it reaches; and stopping only that drain and
+  reporting it in `ScheduledTickIncompleteError`, which keeps a wider answer for an outcome the retry handles the same
+  way. A schedule whose spawn met it is not backed off: the error says nothing about the schedule.
+- **`JobsPort.sweep` may return `number | SweepOutcome`** (`failed`, `tenantsRead`, `stoppedBy`), not a new required
+  shape: a jobs port of an app's own that returns a count still compiles, and the tick then cannot tell a sweep that
+  read no tenant for want of time, as before. SSSB's two runners return the outcome, and throw (rather than answer 0)
+  when they cannot list the tenants or meet the database unavailable, which the tick already reports as `sweepFailed`.
+  Rejected: a callback on the budget, which a port would have to know to call; and a `stoppedBy` without
+  `tenantsRead`, which cannot tell a sweep that judged some tenants and ran out of time (the bound working) from one
+  that judged none. A sweep's own per-tenant failures other than the database's (a tenant whose read fails for itself,
+  a CodeBuild call refused) still log and go on.
+- **A personal-data run that meets it after its claim releases the request and throws it.** The erasure's run and the
+  export's run each catch every step's failure and record it as the request's (a code, an attempt, a backoff); that
+  would count the database's outage against the request and answer 200. On `DatabaseUnavailableError` the run instead
+  writes the request back where it was, its attempt given back and due at once (a held one at its hold's end; a write
+  the database refuses too leaves the claim's lease), and throws; the replay after a backup restore rethrows it from its
+  listing, its entries and its revival. A statement past its limit (`timed-out`) is the exception: it may be the
+  request's own (a heavy erase hook), so the run keeps the claim's counted attempt and backoff and still throws, and a
+  request that times out every time backs off and shows rather than stopping every tick at once. A job retry's start
+  that meets it under a runner with a sweep (the in-process one) is left claimed for the sweep, as a start that may have
+  started already is, rather than recorded failed in a write the database would likely refuse; the sweep fails it as
+  lost later, which arms the next attempt. Rejected: leaving the runs' isolation as it was,
+  which keeps the issue's symptom in the personal-data work.
+- **The widened `sweep` answer is filed `patch`, Kind `operator`.** Code that awaits the registry's `jobs.sweep(...)`
+  and reads a number no longer compiles; no SSSB surface does, and no app should call the tick's sweep itself. It
+  follows the `int-pd-tick` release review's call on a widened `reason` union (above): additive on a published subpath,
+  not on ADR-0014 part 10's breaking list, with the changeset saying what such code reads instead. Rejected: a `minor`
+  `seam` changeset for a call no app is expected to make.
+- **The sweep's outcome is not added to the tick's JSON.** It is read only to judge `starved`; the failed jobs' own
+  errors say what it did, as before. Under the `pg` driver no error is a `DatabaseUnavailableError`, so there a lost
+  connection still counts as each row's failure; the issue's cases are the RDS Data API's.
