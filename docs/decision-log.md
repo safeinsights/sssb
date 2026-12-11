@@ -12745,6 +12745,7 @@ every `withTenant` read another tenant's rows and every gate stayed green (safei
 - **The role's name stays `app_user`.** The issue's open question, a configurable name so two products on one server
   need not share it, is a seam and deployment change with its own migration path; it is filed (safeinsights/sssb#539) rather than built. The
   error message names the shared-server case.
+
 ## Telling the operators when an erasure keeps failing (2026-12-11, `fix/erasure-stuck-alert`, safeinsights/sssb#379)
 
 safeinsights/sssb#379 left two questions open, and its comments added two cases. Decisions made here:
