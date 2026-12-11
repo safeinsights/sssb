@@ -506,6 +506,13 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   clears it); an org admin sets the team's through a route of yours that authorizes `update` on the `Org` and calls
   `setOrgTimeZone` (`@sssb/kit/db/org-time-zone`), as `OrgTimeZoneCard` expects. Under a fixed org source the ordinary
   rule admits no one to update the `Org`: authorize on a subject of your own.
+- SSSB's screens offer only what the app uses. The notification preferences grid (`NotificationPrefsSection`) offers
+  the channels the app delivers on, which the notifications seam's optional `notificationChannels` export declares
+  (`export const notificationChannels: readonly NotificationChannel[] = ['in_app', 'email']`; every channel without
+  it), and the fan-out sends on no other. It offers every kind a person can receive, less the held-erasure notice
+  under `notifyDuringHold: 'none'`; pass `kinds` and `channels` to offer others, and `title` and `hint` to render one
+  section per group of your kinds. The static demo's team page shows the webhook endpoints card unless the webhooks
+  seam exports `webhookEndpoints = false`; on the server, your team page mounts the card or not.
 - Terms, privacy notice and copyright are yours: their text, any pages or settings for them, and the footer, in your own
   layout. SSSB's sign-in and invitation screens take them as an optional `legal` node, shown below the card: pass it
   wherever you render `SignInScreen`, `AcceptInviteScreen` or `AcceptInviteShell`, in every branch of the page, and to
