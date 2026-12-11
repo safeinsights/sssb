@@ -1,7 +1,7 @@
 import { MantineProvider } from '@mantine/core'
 import { loadAppMessages } from '@sssb/app-config/messages'
 import { NextIntlClientProvider } from 'next-intl'
-import { act, type ReactNode } from 'react'
+import { act, type ReactElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AppFrameProps } from '../components/app-frame'
@@ -45,7 +45,7 @@ function SidebarFrame({ appName, tenantName, nav, bell, orgSwitcher, userMenu, c
 }
 
 /** The app's one page: an item by id, with a not-found screen for an id it does not have. */
-function itemRoute(route: string): ReactNode {
+function itemRoute(route: string): ReactElement | null {
     const match = matchHashRoute('items/:id', route)
     if (!match) return null
     return match.params.id === 'missing' ? (
@@ -57,7 +57,7 @@ function itemRoute(route: string): ReactNode {
 
 interface Mount {
     frame?: boolean
-    appRoute?: boolean
+    appRoute?: boolean | ((route: string) => ReactElement | null)
     notificationHref?: (item: NotificationItem) => string | null | undefined
     options?: DemoWorldOptions
 }
@@ -86,7 +86,7 @@ async function mount({ frame = true, appRoute = true, notificationHref, options 
                 extraTabs={[]}
                 appName="Fixture"
                 {...(frame ? { frame: SidebarFrame } : {})}
-                {...(appRoute ? { appRoute: itemRoute } : {})}
+                {...(appRoute ? { appRoute: appRoute === true ? itemRoute : appRoute } : {})}
                 {...(notificationHref ? { notificationHref } : {})}
             />
         )
@@ -178,7 +178,7 @@ describe("DemoShell's app frame", () => {
     it('leaves out what the server serves outside its protected layout', async () => {
         const { world, there } = await mount()
         await run(() => world.current.signIn(CREW))
-        for (const outside of ['#/', '#/signin', '#/security', '#/accept-invite/none']) {
+        for (const outside of ['#/', '#/signin', '#/security', '#/accept-invite/none', '#/no-such-page']) {
             await route(outside)
             expect(there('frame'), outside).toBe(false)
         }
@@ -186,6 +186,13 @@ describe("DemoShell's app frame", () => {
         await run(() => world.current.signOut())
         await route('#/dashboard')
         expect(there('frame')).toBe(false)
+    })
+
+    it('gives a signed-in person a way back from the security page, as the server does', async () => {
+        const { world, byId } = await mount()
+        await run(() => world.current.signIn(CREW))
+        await route('#/security')
+        expect(byId('security-home')?.getAttribute('href')).toBe('#/dashboard')
     })
 
     it("adds nothing to the app's nav, the operators' entry included", async () => {
@@ -219,11 +226,14 @@ describe("DemoShell's app routes", () => {
         expect(there('welcome')).toBe(true)
     })
 
-    it("asks SSSB's routes first", async () => {
-        const { world, there } = await mount({ frame: false })
+    it("asks SSSB's routes first, query or not", async () => {
+        const { world, there } = await mount({ frame: false, appRoute: () => <p data-testid="catch-all" /> })
         await run(() => world.current.signIn(CREW))
-        await route('#/profile')
-        expect(there('your-data')).toBe(true)
+        for (const hash of ['#/profile', '#/profile?from=menu']) {
+            await route(hash)
+            expect(there('your-data'), hash).toBe(true)
+            expect(there('catch-all'), hash).toBe(false)
+        }
     })
 
     it('lands a person who signs in at a page on that page, and anywhere else on the dashboard', async () => {
@@ -239,6 +249,32 @@ describe("DemoShell's app routes", () => {
             expect(there(shown), asked).toBe(true)
             for (const unmount of unmounts.splice(0)) act(unmount)
         }
+    })
+
+    it('lands a person who signs in at the sign-in route, or where the app route cannot answer yet, on the dashboard', async () => {
+        for (const appRoute of [
+            () => <p data-testid="catch-all" />,
+            () => {
+                throw new Error('reads the signed-in person from the world')
+            },
+        ]) {
+            const { press } = await mount({ appRoute })
+            await route('#/signin')
+            await press(`person-${CREW}`)
+            expect(window.location.hash).toBe('#/dashboard')
+            for (const unmount of unmounts.splice(0)) act(unmount)
+        }
+        // An app route that reads the signed-in person from the world, not from its argument, which it cannot do
+        // before the sign-in has finished.
+        const held: { world?: { current: World } } = {}
+        const { press, world } = await mount({
+            appRoute: (asked) =>
+                asked === 'reports' ? <p data-testid={`reports-${held.world!.current.person!.id}`} /> : null,
+        })
+        held.world = world
+        await route('#/reports')
+        await press(`person-${CREW}`)
+        expect(window.location.hash).toBe('#/dashboard')
     })
 
     it('lands them there after a second step at sign-in too', async () => {

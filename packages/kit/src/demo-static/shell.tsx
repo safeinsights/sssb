@@ -2,7 +2,7 @@ import { findOrg, findTenant, type SeedPerson } from '@sssb/app-config/seed'
 import { presets } from '@sssb/app-config/presets'
 import { Anchor, Badge, Button, Group } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { type ComponentType, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ComponentType, type ReactElement, type ReactNode, useEffect, useRef, useState } from 'react'
 import { AcceptancesSection } from '../components/agreements/acceptances-section'
 import { AgreementAdvisoryBanner } from '../components/agreements/agreement-advisory-banner'
 import { AgreementGate } from '../components/agreements/agreement-gate'
@@ -97,12 +97,14 @@ export interface DemoShellProps {
     frame?: ComponentType<AppFrameProps>
     /**
      * The app's own pages: the screen for a route (the hash without its `#/`, query included; `matchHashRoute` reads
-     * one), or `null` for a route that is not the app's. Asked for a signed-in person no gate holds, after SSSB's own
-     * routes, so an app cannot shadow them. Answer a not-found screen, not `null`, for a page of yours whose record is
-     * missing. At sign-in it is also asked whether it renders the route the person signed in at, to land them there:
-     * keep it free of side effects.
+     * one), or `null` for a route that is not the app's, which shows the welcome screen. Asked for a signed-in person no
+     * gate holds, after SSSB's own routes, so an app cannot shadow them; its screen is inside `frame`. Answer a
+     * not-found screen, not `null`, for a page of yours whose record is missing. It is called while the shell renders,
+     * and at sign-in from an event handler, to learn whether the person signing in at a route can land on it, before
+     * the world has signed them in: use no hooks in it, decide from `route` and the `person` it is given alone, and
+     * return an element.
      */
-    appRoute?: (route: string, person: SeedPerson) => ReactNode
+    appRoute?: (route: string, person: SeedPerson) => ReactElement | null
     /**
      * Where the bell leads for a notification of the app's own kinds: a hash link, `null` for none, or `undefined` to
      * leave the kind to SSSB (a held erasure, a copy that is ready). The server's bell takes the same answer from the
@@ -111,7 +113,10 @@ export interface DemoShellProps {
     notificationHref?: (item: NotificationItem) => string | null | undefined
 }
 
-/** SSSB's own routes, as `matchHashRoute` patterns: a person signing in at one lands on it. */
+/**
+ * SSSB's own routes, as `matchHashRoute` patterns: a person signing in at one lands on it. Every route the shell's
+ * screen switch renders is here; a route added there is added here too.
+ */
 const KIT_ROUTES = ['dashboard', 'profile', 'security', 'org', 'personal-data', AUDIT_ROUTE, 'personal-data/held/:id']
 
 /** The twin of the age the showcase's endpoint and invitation routes ask for. */
@@ -138,6 +143,8 @@ export function DemoShell({
     // An invitation the step-up refused: the world did not run, so it has no error of its own to show.
     const [inviteRefused, setInviteRefused] = useState(false)
     const { person, tenant, org, activeOrgSlug, name, route } = world
+    // The route without its query: SSSB's own routes read no query but the team's activity, which takes it apart itself.
+    const path = route.split('?')[0] ?? ''
     const pd = world.personalData
     // A person whose session lacks a required second factor is kept on the security screen, as the server keeps them;
     // a route they ask for meanwhile is where they are going once they have signed in again.
@@ -165,7 +172,8 @@ export function DemoShell({
         leaving.current = false
         // The hash is read as it is now, never from the route: a second change can arrive before the first is heard.
         const requested = () => window.location.hash.replace(/^#\/?/, '')
-        const elsewhere = (wanted: string) => wanted !== 'security' && !wanted.startsWith('accept-invite/')
+        const elsewhere = (wanted: string) =>
+            wanted !== 'security' && matchHashRoute('accept-invite/:id', wanted) === null
         const keep = () => {
             const wanted = requested()
             if (leaving.current || !elsewhere(wanted)) return
@@ -182,7 +190,7 @@ export function DemoShell({
         window.addEventListener('hashchange', keep)
         return () => window.removeEventListener('hashchange', keep)
     }, [pending, personId])
-    // Signing in always lands on the dashboard, so a person who signed in again to finish is sent on from there.
+    // A person who signed in again to finish is sent on to where they were going, wherever the sign-in landed them.
     const returning = useRef<{ personId: string; route: string } | null>(null)
     useEffect(() => {
         if (person === null || pending || returning.current === null) return
@@ -224,10 +232,16 @@ export function DemoShell({
      * or one the app's `appRoute` answers), the twin of the server's `signin?returnTo=`; otherwise the dashboard.
      */
     const returnTo = (personId: string): string | undefined => {
-        if (route === '' || route === 'dashboard') return undefined
+        if (path === '' || path === 'dashboard' || path === 'signin') return undefined
         if (KIT_ROUTES.some((pattern) => matchHashRoute(pattern, route))) return route
         const picked = world.allPeople.find((p) => p.id === personId)
-        return picked && appRoute && (appRoute(route, picked) ?? null) !== null ? route : undefined
+        if (!picked || !appRoute) return undefined
+        try {
+            return appRoute(route, picked) === null ? undefined : route
+        } catch {
+            // An app route that cannot answer for a person not yet signed in: the dashboard, as for any other route.
+            return undefined
+        }
     }
 
     const signInScreen = (
@@ -339,7 +353,7 @@ export function DemoShell({
                 />
             )
         }
-        switch (activity ? 'org' : route) {
+        switch (activity ? 'org' : path) {
             case 'signin':
                 return welcome
             case 'dashboard':
@@ -351,6 +365,7 @@ export function DemoShell({
                         key={person.id}
                         client={world.secondFactorClient}
                         initial={world.secondFactorState}
+                        homeHref="#/dashboard"
                     />
                 )
             case 'profile':
@@ -482,14 +497,11 @@ export function DemoShell({
         return item.kind === 'personal-data.export-ready' ? '#/profile' : null
     }
     // The pages a frame wraps: a signed-in person's. The app's frame leaves out what the server serves outside its
-    // protected layout (the welcome route, sign-in, accepting an invitation and security, which a session pending a
-    // second factor must reach, and which must not remount when that session passes one); the shell's own frame keeps
-    // the header it always showed there.
+    // protected layout: the welcome screen (the welcome route, sign-in, and a route that is no page, as the server's
+    // not-found page is), accepting an invitation, and security, which a session pending a second factor must reach and
+    // which must not remount when that session passes one. The shell's own frame keeps the header it always showed there.
     const outsideProtected =
-        route === '' ||
-        route === 'signin' ||
-        route === 'security' ||
-        matchHashRoute('accept-invite/:id', route) !== null
+        screen === welcome || path === 'security' || matchHashRoute('accept-invite/:id', route) !== null
     const framed = person !== null && !pending && (frame === undefined || !outsideProtected)
     const demoBanner = world.demoBannerOn ? <DemoBanner /> : null
     const advisory =

@@ -18,12 +18,17 @@
   **With a `frame`, the shell adds nothing to `nav`: the operators' "Personal data requests" entry, which it adds to
   the nav of a shell with no frame, is then yours to put in your nav, as on the server.** With no `frame`, the shell
   shows its own header as before.
-- `appRoute(route, person)` returns the screen for one of your own pages, or `null` for a route that is not yours. It
-  is asked after SSSB's own routes, for a signed-in person no gate holds. `matchHashRoute(pattern, route)`, new in
+- `appRoute(route, person)` returns the screen for one of your own pages (an element), or `null` for a route that is
+  not yours, which shows the welcome screen outside the frame, as the server's not-found page is. It is asked after
+  SSSB's own routes, for a signed-in person no gate holds, both while the shell renders and at sign-in, before the
+  world has signed the person in: use no hooks in it, and decide from the `route` and `person` it is given. `matchHashRoute(pattern, route)`, new in
   `@sssb/kit/demo-static/hash-route`, reads a route: `matchHashRoute('tickets/:id', route)` gives
   `{ params: { id }, search }` or `null`.
 - `notificationHref(item)` gives the bell's link for a notification of your own kinds: a hash link, `null` for none,
   or `undefined` to leave the kind to SSSB.
+
+SSSB's own routes now ignore a query (`#/profile?from=menu` is the profile), and the security page offers a
+signed-in person a link back to the dashboard, as the server's does.
 
 **Signing in at a page now lands on that page,** as the server's `signin?returnTo=` does. That works when the page is
 one of SSSB's routes, or one your `appRoute` renders; anywhere else, signing in still lands on the dashboard. A
