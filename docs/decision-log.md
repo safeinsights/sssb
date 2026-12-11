@@ -12730,13 +12730,18 @@ every `withTenant` read another tenant's rows and every gate stayed green (safei
   numbered migration, which Kysely runs once. Before: an adopted role is refused before anything is built on it.
   After: a migration that widens the role fails the migrate. Rejected: a framework migration, which would never run
   again on a database that had run it, so a role altered later would go unseen.
-- **The rule is `refusedOf`'s for `app_user`** (the conformance suite's and the owner pass's), plus membership, at any
-  depth, of any role that owns a relation outside the system schemas or of the role migrating: such a role need not be
-  attributed (a NOLOGIN owner is ordinary in shape), but its member is not held by a policy that is enabled and not
-  forced (`organizations`), and may `SET ROLE` to it. Rejected: SUPERUSER and BYPASSRLS alone, the issue's minimum,
-  which leaves the owner's membership and `pg_*` memberships (`pg_read_all_data` reads every table, the owner-only ones no grant names included, where the coverage check, which reads grants, cannot see it) open. The app's
-  named roles are not checked at migrate time: their attributes do not pass to `app_user` through membership, and the
-  `app-roles` conformance check holds them.
+- **The rule is `refusedOf`'s, for `app_user` and for the app's named roles** (the rule the conformance suite's
+  `app-roles` check and the owner pass hold them to), plus, for `app_user`, owning anything outside the system schemas
+  (a relation, a schema, a function or a type) or being a member, at any depth and whatever the membership's options,
+  of a role that does, or of the role migrating. Such a role need not be attributed (a NOLOGIN owner is ordinary in
+  shape), but its member is not held by a policy that is enabled and not forced (`organizations`), may `SET ROLE` to
+  it, and may drop and replace what it owns: a function a `SECURITY DEFINER` eraser calls, or every table of a schema.
+  Temporary schemas are a session's own and are skipped. A named role is checked because `app_user` may `SET ROLE` to
+  it, and a role's attributes are its own. Rejected: SUPERUSER and BYPASSRLS alone, the issue's minimum, which leaves
+  ownership and the `pg_*` memberships open (`pg_read_all_data` reads every table, the owner-only ones no grant names
+  included, where the coverage check, which reads grants, cannot see it); and, from the review's first round, an
+  earlier version that skipped `app_user`'s own ownership, any owned object but a relation, and the named roles. The
+  check is point-in-time: a role altered after a migrate is refused at the next one.
 - **The role's name stays `app_user`.** The issue's open question, a configurable name so two products on one server
   need not share it, is a seam and deployment change with its own migration path; it is filed (safeinsights/sssb#539) rather than built. The
   error message names the shared-server case.

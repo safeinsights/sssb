@@ -3,6 +3,7 @@ import type { Migration } from 'kysely/migration'
 import { describe, expect, test } from 'vitest'
 import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
 import { buildPreUpdate, schemaOf } from '../testing/conformance/db'
+import { appRoles } from './app-roles'
 import { migrateRegistryToLatest, migrateToLatest, outOfSequence } from './migrate'
 import { frameworkMigrations } from './migrations/index'
 import type { DB } from './schema'
@@ -111,9 +112,7 @@ describe('migrateToLatest refuses an app_user that is not ordinary', () => {
         const db = await migratedThen(async (db) => {
             await sql`CREATE ROLE app_user NOLOGIN BYPASSRLS`.execute(db)
         })
-        await expect(migrateToLatest(db)).rejects.toThrow(
-            /role app_user on this server is not an ordinary role \(BYPASSRLS\)/,
-        )
+        await expect(migrateToLatest(db)).rejects.toThrow(/is not an ordinary role \("app_user" BYPASSRLS\)/)
         const { rows } = await sql<{
             found: string | null
         }>`SELECT to_regclass('public.tenants')::text AS found`.execute(db)
@@ -126,7 +125,7 @@ describe('migrateToLatest refuses an app_user that is not ordinary', () => {
             await migrateToLatest(db)
             await sql`ALTER ROLE app_user SUPERUSER`.execute(db)
         })
-        await expect(migrateToLatest(db)).rejects.toThrow(/not an ordinary role \(SUPERUSER[,)]/)
+        await expect(migrateToLatest(db)).rejects.toThrow(/is not an ordinary role \("app_user" SUPERUSER[;)]/)
         await db.destroy()
     })
 
@@ -148,7 +147,9 @@ describe('migrateToLatest refuses an app_user that is not ordinary', () => {
                 await sql`ALTER TABLE jobs OWNER TO probe_owner`.execute(db)
                 await sql`GRANT probe_owner TO app_user`.execute(db)
             })
-            await expect(migrateToLatest(owns)).rejects.toThrow(/member of "probe_owner", which owns the tables/)
+            await expect(migrateToLatest(owns)).rejects.toThrow(
+                /"app_user" member of "probe_owner", which owns relation public\.jobs/,
+            )
             await owns.destroy()
         },
     )
@@ -160,7 +161,38 @@ describe('migrateToLatest refuses an app_user that is not ordinary', () => {
                 ...frameworkMigrations,
                 '1001_widen': step('ALTER ROLE app_user BYPASSRLS'),
             }),
-        ).rejects.toThrow(/not an ordinary role \(BYPASSRLS\)/)
+        ).rejects.toThrow(/is not an ordinary role \("app_user" BYPASSRLS\)/)
+        await db.destroy()
+    })
+
+    test("an app_user that owns anything, or is a member of a schema's owner", { timeout: 60_000 }, async () => {
+        const owner = await migratedThen(async (db) => {
+            await migrateToLatest(db)
+            await sql`ALTER TABLE jobs OWNER TO app_user`.execute(db)
+        })
+        await expect(migrateToLatest(owner)).rejects.toThrow(/"app_user" owner of relation public\.jobs/)
+        await owner.destroy()
+
+        const schema = await migratedThen(async (db) => {
+            await migrateToLatest(db)
+            await sql`CREATE ROLE probe_schema_owner NOLOGIN`.execute(db)
+            await sql`CREATE SCHEMA probe_side AUTHORIZATION probe_schema_owner`.execute(db)
+            await sql`GRANT probe_schema_owner TO app_user`.execute(db)
+        })
+        await expect(migrateToLatest(schema)).rejects.toThrow(
+            /"app_user" member of "probe_schema_owner", which owns schema probe_side/,
+        )
+        await schema.destroy()
+    })
+
+    test('a role the app names that is not ordinary, which app_user may SET ROLE to', { timeout: 30_000 }, async () => {
+        const named = (await appRoles())[0]
+        expect(named).toBeDefined()
+        const db = await migratedThen(async (db) => {
+            await migrateToLatest(db)
+            await sql.raw(`ALTER ROLE ${named} BYPASSRLS`).execute(db)
+        })
+        await expect(migrateToLatest(db)).rejects.toThrow(new RegExp(`"${named}" BYPASSRLS`))
         await db.destroy()
     })
 
