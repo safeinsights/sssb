@@ -41,6 +41,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - Read `process.env` only in `adapters/real/` (and never the run mode there), in Next's instrumentation hooks, in
   tests and in the app-root tool configs (Playwright, Vite). Every other module imports the resolved value: deployment
   parameters from `config/params.ts`, the run mode from `isSimulated`.
+- The fences hold in `src/` and `config/`, so a module there imports no code of the app from beside them: not a `lib/`
+  beside `src/`, nor anything under `infra/` or `tests/`, a script or a root tool config (`sssb/no-unfenced-import`).
+  Code a route uses lives under `src/`. Type-only imports, data files (a catalog's `.json`, a stylesheet, an image),
+  packages, and a test's or a story's own helpers are fine.
 - Deployment and service parameters exist only in `config/params.ts`. Secret values never enter the repository.
 - A real-mode production build needs `CLERK_AUTHORIZED_PARTIES`, the origins the app is served from (cutover row
   `auth-dev`): unset, Clerk would accept a session token minted for any origin its instance serves. Without it the
@@ -106,8 +110,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 
 ## Data
 
-- Tenant-scoped queries run only inside `db.withTenant()`. `getDb()` is banned in every module under `src`
-  (`sssb/no-raw-db-handle`); tests are exempt, except a route's or a screen's. A module that truly needs the raw
+- Tenant-scoped queries run only inside `db.withTenant()`. `getDb()` is banned in every module under `src` and
+  `config` (`sssb/no-raw-db-handle`); tests are exempt, except a route's or a screen's. A module that truly needs the raw
   client is a named entry, with its reason, in the app's `lint-exceptions.mjs`: a path relative to the app, one
   existing file per entry, never a glob or a directory.
 - A list that can grow pages through `@sssb/kit/db/keyset`, never a hand-rolled `LIMIT`/`OFFSET`. Parse the cursor

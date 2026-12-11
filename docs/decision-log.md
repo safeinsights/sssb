@@ -12762,3 +12762,26 @@ safeinsights/sssb#394 left two questions open. Decisions made here:
 - **The sweep's outcome is not added to the tick's JSON.** It is read only to judge `starved`; the failed jobs' own
   errors say what it did, as before. Under the `pg` driver no error is a `DatabaseUnavailableError`, so there a lost
   connection still counts as each row's failure; the issue's cases are the RDS Data API's.
+
+## The fences' edge: what src/ may import from beside it (2026-12-11, `fix/fence-laundering`)
+
+safeinsights/sssb#336. Decisions made here:
+
+- **One rule at the edge, not three fences widened over the whole app.** `sssb/no-unfenced-import` stops a module in
+  `src/` or `config/` (its tests and stories aside) from importing code of the app from outside the two, and the
+  tenancy and request-origin bans now hold in `config/`, as the `process.env` ban already did. The issue's open
+  question answered yes: this is simpler, and it closes the vendor carve-outs too (nothing on the module graph reaches
+  `infra/` or `tests/contract/`). Rejected: widening `no-raw-db-handle`, `no-process-env` and `no-raw-request-origin`
+  to every file of the app with carve-outs for tool configs, `instrumentation*`, tests and `infra/`. It would fail a
+  script or a tool config that reads the environment or the raw client off the request path, and it still needs this
+  rule for the carve-outs.
+- **What counts as code.** Every landing but a data file (`.json`, a stylesheet, an image, a font, Markdown, text,
+  YAML), so a catalog import (`messages/en.json`) passes and an extensionless or unknown landing is code. Type-only
+  imports load nothing and pass. Installed packages (`node_modules`) and anything outside the app pass: a workspace
+  package is its own package, fenced by its own config. Rejected: an allow-list of code extensions, which would let an
+  extension nobody listed through.
+- **How the app is found.** The nearest directory above the file with a `package.json` and a `src/`, as
+  `sssb/no-path-into-kit` finds it, so the rule takes no options and an app created after the config loaded is covered.
+  Rejected: passing the preset's `root` as an option, which `sssb check-fences` compares exactly and which differs
+  between a workspace config (`apps/*`) and the app's own. Only the app's `@/` alias is followed; another alias of the
+  app's own is not.
