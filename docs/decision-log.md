@@ -12745,6 +12745,7 @@ every `withTenant` read another tenant's rows and every gate stayed green (safei
 - **The role's name stays `app_user`.** The issue's open question, a configurable name so two products on one server
   need not share it, is a seam and deployment change with its own migration path; it is filed (safeinsights/sssb#539) rather than built. The
   error message names the shared-server case.
+
 ## The authorization scan knows the kit by its file (2026-12-11, `fix/authz-scan-resolved-file`)
 
 safeinsights/sssb#478; ADR-0012's addendum of the same date. Decisions made here:
