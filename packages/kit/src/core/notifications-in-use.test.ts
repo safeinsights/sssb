@@ -39,8 +39,8 @@ describe('the channels an app delivers on', () => {
         expect(core.isChannelEnabled([], 'org.invited', 'sms')).toBe(false)
     })
 
-    it('are every channel when the declaration is not a list of channels', async () => {
-        for (const bad of ['in_app', ['in_app', 'pager'], [1]]) {
+    it('are every channel when the declaration is not a non-empty list of channels', async () => {
+        for (const bad of ['in_app', ['in_app', 'pager'], [1], []]) {
             expect((await load(bad)).NOTIFICATION_CHANNELS_IN_USE).toEqual(['in_app', 'email', 'sms'])
         }
     })

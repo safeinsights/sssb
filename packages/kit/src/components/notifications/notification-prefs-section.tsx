@@ -54,7 +54,7 @@ export function NotificationPrefsSection({
     prefs,
     onToggle,
     kinds = NOTIFICATION_KINDS_IN_USE,
-    channels = NOTIFICATION_CHANNELS_IN_USE,
+    channels: offered = NOTIFICATION_CHANNELS_IN_USE,
     title,
     hint,
 }: {
@@ -62,13 +62,15 @@ export function NotificationPrefsSection({
     onToggle: (kind: NotificationKind, channel: NotificationChannel, enabled: boolean) => Promise<void>
     /** The kinds to offer, in this order. Default: every kind a person can receive in this app. */
     kinds?: readonly NotificationKind[]
-    /** The channels to offer, in this order. Default: the channels the app delivers on. */
+    /** The channels to offer, in this order, among those the app delivers on. Default: all of those. */
     channels?: readonly NotificationChannel[]
     /** The section's heading, in place of the framework's. */
     title?: ReactNode
     /** The line under the heading, in place of the framework's. */
     hint?: ReactNode
 }) {
+    // A channel the app does not deliver on is never enabled, so its switch could only sit off: it is not offered.
+    const channels = offered.filter((channel) => NOTIFICATION_CHANNELS_IN_USE.includes(channel))
     const t = useTranslations('notifications')
     // Root translator for kind labels: an app-registered kind's label lives in the app's catalog.
     const tRoot = useTranslations()

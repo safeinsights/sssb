@@ -33,15 +33,16 @@ export function isNotificationChannel(value: string): value is NotificationChann
  * The channels this app delivers notifications on (safeinsights/sssb#515): the seam's optional `notificationChannels`
  * export (`@sssb/app-config/notifications`), in `NOTIFICATION_CHANNELS`' order, else every channel, as before the
  * setting existed. The fan-out sends on no other channel, and the preferences grid offers no other. Read through the
- * namespace, as `jobNotify` is, so an app without the export still builds; a value that is not a list of channels (an
- * untyped seam) counts as absent, so a typo never silences a channel the app delivers on.
+ * namespace, as `jobNotify` is, so an app without the export still builds; a value that is not a non-empty list of channels (an
+ * untyped seam, or `[]`) counts as absent, so a typo never silences a channel the app delivers on.
  */
 export const NOTIFICATION_CHANNELS_IN_USE: readonly NotificationChannel[] = (() => {
     const declared = (notificationsSeam as Record<string, unknown>)['notificationChannels']
-    if (
-        !Array.isArray(declared) ||
-        !declared.every((value) => typeof value === 'string' && isNotificationChannel(value))
-    ) {
+    const valid =
+        Array.isArray(declared) &&
+        declared.length > 0 &&
+        declared.every((value) => typeof value === 'string' && isNotificationChannel(value))
+    if (!valid) {
         return NOTIFICATION_CHANNELS
     }
     return NOTIFICATION_CHANNELS.filter((channel) => declared.includes(channel))

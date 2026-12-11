@@ -67,4 +67,16 @@ describe('NotificationPrefsSection', () => {
         expect(container.querySelector('h2')?.textContent).toBe('Reports')
         expect(container.textContent).toContain('When a report is ready.')
     })
+
+    it('leaves out a channel its caller passes that the app does not deliver on', async () => {
+        const container = await mount(
+            <NotificationPrefsSection
+                prefs={[]}
+                onToggle={async () => {}}
+                kinds={['org.invited']}
+                channels={['sms', 'email']}
+            />,
+        )
+        expect(toggles(container)).toEqual(['pref-org.invited-email'])
+    })
 })
