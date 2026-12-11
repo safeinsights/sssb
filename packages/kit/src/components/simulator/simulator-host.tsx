@@ -241,11 +241,22 @@ export function SimulatorHost({
             if (start.kind === 'preset') return handleLoadPreset(start.preset.id)
             return handleRestoreSnapshot(start.name)
         },
-        // The tour stage reads the People tab's own rows and switches through its own path.
+        // The tour stage reads the People tab's own rows and switches through its own path, and its cards read the
+        // Mail and Jobs tabs' own routes (every inbox's mail, newest first; the world's jobs, newest first).
         stage: {
             people: () => summary.people,
             viewpoint: () => summary.viewpoint,
             select: handleSelect,
+            mail: async () => {
+                const body = await getJson<SimulatorMail>('mail?all=1')
+                if (!body) throw new Error('mail unavailable')
+                return body.emails
+            },
+            jobs: async () => {
+                const body = await getJson<SimulatorJobs>('jobs')
+                if (!body) throw new Error('jobs unavailable')
+                return body.jobs
+            },
         },
     })
 

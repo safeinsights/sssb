@@ -2057,6 +2057,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         selectPerson,
         mail: {
             scoped: scopedEmails,
+            all: emails,
             scope: personEmail ? mailScope : 'all',
             setScope: setMailScope,
             allCount: emails.length,

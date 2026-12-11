@@ -1,4 +1,4 @@
-import type { TourAction, TourMiss } from './contracts'
+import type { TourAction, TourActorCard, TourEmailMatch, TourMiss } from './contracts'
 
 /**
  * The tour DRIVER: a ghost cursor that works on any screen. Scripts (./contracts.ts) are declarative;
@@ -127,6 +127,9 @@ export function requestFastForward() {
 const FIND_TIMEOUT_MS = 2_500
 const EXPECT_TIMEOUT_MS = 8_000
 const POLL_MS = 60
+// A show action reads the host's world, not the DOM: on a server host every look is a request (the mail one reads
+// every caught email), so it looks four times a second rather than at the DOM's pace.
+const CARD_POLL_MS = 250
 
 /** A real-time wait, immune to the speed control — used only for polling the DOM. */
 const realSleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -176,7 +179,18 @@ export interface StageBridge {
     closeStage: () => void
     /** A switch in this step's advance did not happen: the engine keeps the story on the step (Next tries again). */
     holdStep: () => void
+    /**
+     * Look once for what a show action asks for (`showEmail`, `showJob`, `showActor`), above the step's baseline: `open`
+     * puts its card up, null means it is not there yet (look again), and `miss` says why the tour can never show it.
+     */
+    findCard: (request: StageCardRequest) => Promise<{ open: () => void } | { miss: string } | null>
 }
+
+/** What a show action asks the stage for. */
+export type StageCardRequest =
+    | { variant: 'email'; match: TourEmailMatch }
+    | { variant: 'job'; kind: string }
+    | { variant: 'actor'; card: TourActorCard }
 
 /** Where a script runs: on a step's entry (`script`), or when the viewer presses Next (`advance`). */
 export type ScriptPhase = 'script' | 'advance'
@@ -337,6 +351,38 @@ async function switchToAction(ctx: ScriptContext, person: string) {
     }
 }
 
+/**
+ * A stage card (`showEmail`, `showJob`, `showActor`): wait, like `expect`, for the world to hold what the card shows,
+ * then put it up. Nothing that arrives by the deadline is a miss, and no card shows.
+ */
+async function showCardAction(ctx: ScriptContext, action: string, target: string, request: StageCardRequest) {
+    if (!ctx.stage) {
+        ctx.miss(action, `${target} (this host has no stage)`)
+        return
+    }
+    let deadline = Date.now() + EXPECT_TIMEOUT_MS
+    for (;;) {
+        // A look that failed (a request that did not answer) is a look that found nothing yet.
+        const found = await ctx.stage.findCard(request).catch(() => null)
+        if (!ctx.alive()) return
+        if (found && 'miss' in found) {
+            ctx.miss(action, `${target} (${found.miss})`)
+            return
+        }
+        if (found) {
+            found.open()
+            break
+        }
+        if (Date.now() > deadline) {
+            ctx.miss(action, `${target} (never arrived)`)
+            return
+        }
+        await realSleep(CARD_POLL_MS)
+        deadline += await holdWhilePaused()
+    }
+    await sleep(600) // the viewer sees the card arrive before the script goes on
+}
+
 async function typeAction(ctx: ScriptContext, selector: string, text: string) {
     const el = await moveTo(ctx, 'type', selector)
     if (!el) return
@@ -456,6 +502,18 @@ async function runAction(ctx: ScriptContext, action: TourAction) {
             return
         case 'switchTo':
             return switchToAction(ctx, action[1])
+        case 'showEmail': {
+            const { to, subject } = action[1]
+            const target = subject === undefined ? to : `${to} — ${subject}`
+            return showCardAction(ctx, 'showEmail', target, { variant: 'email', match: action[1] })
+        }
+        case 'showJob':
+            return showCardAction(ctx, 'showJob', action[1], { variant: 'job', kind: action[1] })
+        case 'showActor': {
+            const { actor, job } = action[1]
+            const target = job === undefined ? actor : `${actor} — ${job}`
+            return showCardAction(ctx, 'showActor', target, { variant: 'actor', card: action[1] })
+        }
     }
 }
 

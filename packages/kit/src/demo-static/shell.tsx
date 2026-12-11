@@ -190,6 +190,9 @@ export function DemoShell({
                 world.selectPerson(key)
                 return true
             },
+            // Rebuilt each render, and read by the engine through the latest one: the world as it is now.
+            mail: async () => world.mail.all,
+            jobs: async () => world.jobs,
         },
     })
 

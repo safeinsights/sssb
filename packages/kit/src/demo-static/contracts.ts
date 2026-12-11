@@ -334,6 +334,8 @@ export interface DemoWorld {
     selectPerson: (key: string) => void
     mail: {
         scoped: MailItem[]
+        /** Every caught email, whoever it went to, newest first: what a tour's email card looks in (`showEmail`). */
+        all: MailItem[]
         scope: 'person' | 'all'
         setScope: Dispatch<SetStateAction<'person' | 'all'>>
         allCount: number

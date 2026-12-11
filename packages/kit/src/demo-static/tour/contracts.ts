@@ -58,6 +58,43 @@ export type TourAction =
      * People tab's row.
      */
     | ['switchTo', string]
+    /**
+     * Show an email the world sent as a card over the blurred app: who it went to, its subject and time, and its body.
+     * Only mail sent since the viewer last pressed Next counts (by its place in the list, never its time), so a seeded
+     * email or one from an earlier step is never shown: show it in the step right after the Next that sent it. The
+     * action waits for it like `expect`; if none arrives, it is a miss and no card shows. The card stays up until the
+     * step ends (in an `advance`, until that script ends), and a step that also has a `spotlight` is a miss.
+     */
+    | ['showEmail', TourEmailMatch]
+    /**
+     * Show a background job of this KIND as a live card: its team, its status and its timeline, followed until the card
+     * comes down. The job is the newest of the kind started since the viewer last pressed Next (as `showEmail` finds
+     * its email); `['expect', '[data-testid="tour-stage-job"][data-status="completed"]']` then waits for it to finish.
+     */
+    | ['showJob', string]
+    /**
+     * Show one of the app's Simulator actors at work: its log, from the moment the card opens, and with `job`, the job
+     * it is working (found and followed as `showJob` finds it; a job that never starts is a miss, a quiet actor is not).
+     */
+    | ['showActor', TourActorCard]
+
+/** Which email `showEmail` shows. */
+export interface TourEmailMatch {
+    /** Who it went to: a seed person id (resolved to their address through the world's people), or an address. */
+    to: string
+    /** A piece of its subject. Simulated content the tour's own world wrote (a ticket's reference), never UI copy. */
+    subject?: string
+}
+
+/** Which actor `showActor` shows. */
+export interface TourActorCard {
+    /** The actor's id in the app's actor registry (`@sssb/app-config/actors`). */
+    actor: string
+    /** A fully-qualified key into the APP's catalog (see TourStep.textKey): the card's title. */
+    titleKey: string
+    /** A job kind: the card also shows the newest job of the kind started since the last Next, live. */
+    job?: string
+}
 
 /** One beat of the story: what the viewer reads, and what the cursor does while they read it. */
 export interface TourStep {
