@@ -1,7 +1,7 @@
-import { appRlsProofs } from '@sssb/app-config/db/rls-proofs'
+import * as appProofs from '@sssb/app-config/db/rls-proofs'
 import type { Kysely } from 'kysely'
 import type { DbPort } from '../ports/db'
-import { proveRlsCoverage } from './rls-coverage'
+import { policyExceptionsOf, proveRlsCoverage } from './rls-coverage'
 import { frameworkRlsProofs, type ProofExpectation } from './rls-proofs'
 import type { DB } from './schema'
 import { family } from './family'
@@ -86,10 +86,11 @@ export async function runRlsProofs(
     // tenant_id table the registered migrations created is protected at all, which is a question
     // neither half can answer about the other. Reading the catalog rather than a list is what makes
     // an adopter's own new table covered without them registering anything — see ./rls-coverage.
-    await proveRlsCoverage(db, expect)
+    // The app's named policy exceptions, an optional export beside `appRlsProofs`, are read from the same seam module.
+    await proveRlsCoverage(db, expect, { policyExceptions: policyExceptionsOf(appProofs) })
 
     // Sequential, not concurrent: several proofs assert exact row COUNTS under RLS, so the two halves
     // must not be interleaving inserts into the same tenants.
     await frameworkRlsProofs(context)
-    await appRlsProofs(context)
+    await appProofs.appRlsProofs(context)
 }
