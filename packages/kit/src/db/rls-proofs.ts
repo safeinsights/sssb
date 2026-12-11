@@ -71,6 +71,20 @@ export interface RlsProofContext {
  */
 export type RlsProofSuite = (context: RlsProofContext) => Promise<void>
 
+/**
+ * The app's named exceptions to the coverage check's tenant predicate (`./rls-coverage.ts`): an OPTIONAL export of the
+ * app's `@sssb/app-config/db/rls-proofs` module, beside `appRlsProofs`, keyed by schema-qualified relation, then by
+ * policy name, each with the reason the policy isolates tenants another way:
+ *
+ *     export const rlsPolicyExceptions: RlsPolicyExceptions = {
+ *         'public.notes': { notes_by_org: 'scoped through the org, whose tenant the subquery compares' },
+ *     }
+ *
+ * An excepted policy must still read the tenant setting in each expression, and its proof belongs beside it in
+ * `appRlsProofs`, since nothing else shows it isolates. An entry the check never needed fails as stale.
+ */
+export type RlsPolicyExceptions = Readonly<Record<string, Readonly<Record<string, string>>>>
+
 export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     const { db, appDb, dbPort, expect, alphaTenantId, demoTenantId, alphaOrgId, demoOrgId } = context
     // ---- jobs + job_status_changes: tenant isolation, plus an append-only history ----

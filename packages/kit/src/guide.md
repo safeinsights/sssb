@@ -125,6 +125,13 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   are listed in `src/app-config/db/migrations/index.ts`. A new tenant table copies the RLS pattern of
   `src/app-config/db/migrations/1001_items.ts`, the generated app's first migration (once you have removed it, read it
   in SSSB's repository at your release), and its isolation proofs go in `src/app-config/db/rls-proofs.ts`.
+  Grant `app_user` only the row privileges a route needs (SELECT, INSERT, UPDATE, DELETE), never `GRANT ALL`: TRUNCATE
+  ignores row-level security, and the RLS coverage check fails it, TRIGGER, REFERENCES and MAINTAIN. It also holds
+  each permissive policy's expressions to that migration's predicate,
+  `tenant_id = NULLIF(current_setting('app.current_tenant', true), '')::uuid`, alone or ANDed with more. A policy
+  that isolates another way (through a join) is named with its reason in `rlsPolicyExceptions`, exported from
+  `src/app-config/db/rls-proofs.ts` (`RlsPolicyExceptions`, `@sssb/kit/db/rls-proofs`), and proved there. Never grant
+  a partition to `app_user`: query its parent, whose policies apply.
 - A role is cluster-wide, so a migration that creates one of the app's own creates it only where it does not exist
   yet: a `DO` block that runs `CREATE ROLE reviewer NOLOGIN` only when
   `NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'reviewer')`. Keep it an ordinary role, before and after every
