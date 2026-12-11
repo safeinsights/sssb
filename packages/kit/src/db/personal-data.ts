@@ -149,6 +149,11 @@ export interface PersonalDataRequest {
      * later run of the pass skips; null outside step 3 of a pass (cleared at `settling` and `done`), and on an export.
      */
     step3Done: string[] | null
+    /**
+     * When a run first left this erasure to the replay after a backup restore (`last_error` `erase.replay`), kept while
+     * it waits (0030, safeinsights/sssb#379); stale, and to be read as no wait, under any other `lastError`.
+     */
+    replayWaitingSince: string | null
 }
 
 /** What an erasure's first pass left of the person's account: `deleteAccount`'s answer, or `unknown` (0025). */
@@ -178,6 +183,7 @@ function toRequest(row: Selectable<DB['personal_data_requests']>): PersonalDataR
         completedAt: isoOrNull(row.completed_at),
         accountOutcome: row.account_outcome as ErasureAccountOutcome | null,
         step3Done: row.step3_done === null ? null : [...row.step3_done],
+        replayWaitingSince: isoOrNull(row.replay_waiting_since),
     }
 }
 
@@ -200,6 +206,7 @@ export interface PersonalDataRequestFields {
     expiresAt?: Date | string | null
     accountOutcome?: ErasureAccountOutcome | null
     step3Done?: readonly string[] | null
+    replayWaitingSince?: Date | string | null
 }
 
 /** The columns `PersonalDataRequestFields` sets. */
@@ -217,6 +224,7 @@ type FieldColumns = Pick<
     | 'expires_at'
     | 'account_outcome'
     | 'step3_done'
+    | 'replay_waiting_since'
 >
 
 function columnsOf(fields: PersonalDataRequestFields): FieldColumns {
@@ -233,6 +241,7 @@ function columnsOf(fields: PersonalDataRequestFields): FieldColumns {
     if (fields.expiresAt !== undefined) columns.expires_at = fields.expiresAt
     if (fields.accountOutcome !== undefined) columns.account_outcome = fields.accountOutcome
     if (fields.step3Done !== undefined) columns.step3_done = fields.step3Done === null ? null : [...fields.step3Done]
+    if (fields.replayWaitingSince !== undefined) columns.replay_waiting_since = fields.replayWaitingSince
     return columns
 }
 
