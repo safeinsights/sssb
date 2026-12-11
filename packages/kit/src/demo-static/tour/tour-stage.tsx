@@ -1,0 +1,183 @@
+'use client'
+
+import { Box, FocusTrap, Group, Stack, Text } from '@mantine/core'
+import { type KeyboardEvent, type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState } from 'react'
+import { driverSpeed } from './driver'
+
+/**
+ * The TOUR STAGE: the one layer a running tour puts between the viewer and the app (safeinsights/sssb#520, #522).
+ *
+ * - The **shield** (`TourShield`) is a transparent fixed layer over the whole page, the Simulator panel included, just
+ *   under the tour bar. It is the click guard: a viewer's click lands on it, never on the app, so it cannot change the
+ *   world under the story. The driver's clicks pass untouched, because `HTMLElement.click()` dispatches straight to
+ *   its element with no hit-testing; the shield only ever sees a real pointer.
+ * - The **dialog** (`TourDialog`) is the card the tour shows over it: the guard's "you're in a guided tour" prompt now,
+ *   and the stage's cards (an email, the cast switcher, a job) as they land. One component, so every card has the same
+ *   semantics: a labelled `role="dialog"`, focus held inside it, and Esc as the caller says.
+ *
+ * Nothing here renders outside a tour: the Simulator's own feedback stays inside its panel, as it always has.
+ *
+ * Z-INDEX BUDGET (extends ./tour-overlay.tsx's): spotlight 1100, spotlit target 1150, shield and stage 1190, bar 1200,
+ * guard prompt 1250, cursor 1300. The bar sits above the shield, so Next always works; the cursor travels over a card.
+ */
+
+export const SHIELD_Z = 1190
+export const PROMPT_Z = 1250
+
+/** Marks the tour's own controls (the bar, the report, a dialog): the keyboard guard leaves keys aimed at them alone. */
+export const TOUR_CONTROL_ATTR = 'data-tour-control'
+
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
+
+/** Whether the viewer asked for less motion. Read from the media query, and followed when it changes. */
+export function usePrefersReducedMotion(): boolean {
+    const [reduced, setReduced] = useState(false)
+    useEffect(() => {
+        if (typeof window.matchMedia !== 'function') return
+        const query = window.matchMedia(REDUCED_MOTION)
+        // Syncing with an external system (the media query), which is what setting state from an effect is for.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setReduced(query.matches)
+        const onChange = (event: MediaQueryListEvent) => setReduced(event.matches)
+        query.addEventListener('change', onChange)
+        return () => query.removeEventListener('change', onChange)
+    }, [])
+    return reduced
+}
+
+/** Stops a pointer event here: nothing under the shield, and no document listener (a menu's click-outside), sees it. */
+function swallow(event: SyntheticEvent) {
+    event.preventDefault()
+    event.stopPropagation()
+}
+
+/**
+ * The shield. `onPoint` hears where a viewer clicked, in viewport coordinates, so the engine can tell a click on the
+ * step's own advance target (it counts as Next) from a stray one (it opens the prompt).
+ */
+export function TourShield({ onPoint }: { onPoint: (x: number, y: number) => void }) {
+    return (
+        <Box
+            aria-hidden
+            data-testid="tour-shield"
+            onPointerDown={swallow}
+            onMouseDown={swallow}
+            onTouchStart={(event) => event.stopPropagation()}
+            onClick={(event) => {
+                swallow(event)
+                onPoint(event.clientX, event.clientY)
+            }}
+            onDoubleClick={swallow}
+            onContextMenu={swallow}
+            style={{ position: 'fixed', inset: 0, zIndex: SHIELD_Z, background: 'transparent' }}
+        />
+    )
+}
+
+export interface TourDialogProps {
+    /** The card's heading; it also names the dialog. */
+    heading: ReactNode
+    children?: ReactNode
+    /** The card's buttons, rendered right-aligned under the content. */
+    actions: ReactNode
+    /** What Esc does inside the card. */
+    onEscape: () => void
+    zIndex: number
+    testId: string
+}
+
+/** The base duration of the card's entrance, scaled by the driver's speed (Fast is fast here too). */
+const ENTER_MS = 220
+
+/**
+ * A card over a dimmed, blurred page. Reduced motion keeps the dim and drops the blur and the entrance. Focus moves
+ * into the card when it opens and goes back where it was when it closes.
+ */
+export function TourDialog({ heading, children, actions, onEscape, zIndex, testId }: TourDialogProps) {
+    const headingId = useId()
+    const reduced = usePrefersReducedMotion()
+    const cardRef = useRef<HTMLDivElement | null>(null)
+
+    useEffect(() => {
+        // Hand focus back to whatever held it once the card closes: the viewer's place, not the top of the page.
+        const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        return () => previous?.focus()
+    }, [])
+
+    useEffect(() => {
+        if (reduced) return
+        cardRef.current?.animate?.(
+            [
+                { opacity: 0, transform: 'translateY(8px) scale(0.98)' },
+                { opacity: 1, transform: 'none' },
+            ],
+            { duration: Math.max(1, ENTER_MS * Math.min(1, driverSpeed())), easing: 'cubic-bezier(.2,.7,.3,1)' },
+        )
+    }, [reduced])
+
+    function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+        if (event.key !== 'Escape') return
+        event.preventDefault()
+        event.stopPropagation()
+        onEscape()
+    }
+
+    return (
+        <Box
+            data-testid={`${testId}-backdrop`}
+            data-reduced-motion={reduced ? 'true' : undefined}
+            {...{ [TOUR_CONTROL_ATTR]: '' }}
+            onPointerDown={swallow}
+            onMouseDown={swallow}
+            onClick={swallow}
+            style={{
+                position: 'fixed',
+                inset: 0,
+                zIndex,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 16,
+                background: 'rgba(16,30,42,0.45)',
+                backdropFilter: reduced ? undefined : 'blur(6px)',
+                WebkitBackdropFilter: reduced ? undefined : 'blur(6px)',
+            }}
+        >
+            <FocusTrap active>
+                <Box
+                    ref={cardRef}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby={headingId}
+                    data-testid={testId}
+                    onKeyDown={onKeyDown}
+                    // The backdrop swallows clicks; the card's own buttons must still get theirs.
+                    onClick={(event) => event.stopPropagation()}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onMouseDown={(event) => event.stopPropagation()}
+                    style={{
+                        width: 'min(560px, 100%)',
+                        maxHeight: 'calc(100vh - 32px)',
+                        overflowY: 'auto',
+                        background: '#1a1b1e',
+                        color: '#f8f9fa',
+                        border: '1px solid #373a40',
+                        borderRadius: 12,
+                        boxShadow: '0 18px 60px rgba(0,0,0,0.45)',
+                        padding: 20,
+                    }}
+                >
+                    <Stack gap="md">
+                        <Text id={headingId} fw={700} size="lg" c="gray.0">
+                            {heading}
+                        </Text>
+                        {children}
+                        <Group justify="flex-end" gap="xs">
+                            {actions}
+                        </Group>
+                    </Stack>
+                </Box>
+            </FocusTrap>
+        </Box>
+    )
+}

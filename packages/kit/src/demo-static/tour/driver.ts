@@ -50,6 +50,11 @@ export function setDriverSpeed(scale: number) {
     speedScale = scale
 }
 
+/** The current speed scale: the tour stage scales its own transitions by it, so Fast is fast everywhere. */
+export function driverSpeed(): number {
+    return speedScale
+}
+
 /**
  * The engine that drives the page's cursor: one per page (safeinsights/sssb#516). The latest `useTours` mount claims
  * it, and `stop` idles the engine that held it before, without touching the resume marker. An engine that was idled
