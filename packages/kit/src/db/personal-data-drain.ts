@@ -1,4 +1,5 @@
 import type { DbPort } from '../ports/db'
+import { DatabaseUnavailableError } from '../ports/errors'
 import {
     beforeDeadline,
     type DrainBudget,
@@ -98,6 +99,8 @@ export interface PersonalDataDrainResult extends DrainLeft {
  * deadline, one tenant's in turn. A `done` export whose person has an erasure running is listed before its copy's time
  * is up, unless a failed run backed it off (`last_error` set). A run that throws, which the service's own isolation
  * should never let happen, counts as failed and stops nothing: the request stays due and a later tick takes it again.
+ * One that throws `DatabaseUnavailableError` stops the drain and is thrown, as in the tick's other drains
+ * (safeinsights/sssb#394).
  */
 export async function runDuePersonalDataRequests(
     db: DbPort,
@@ -176,7 +179,8 @@ export async function runDuePersonalDataRequests(
         async (row, tenantId) => {
             try {
                 counts[await run(tenantId, row.id)] += 1
-            } catch {
+            } catch (error) {
+                if (error instanceof DatabaseUnavailableError) throw error
                 counts.failed += 1
             }
         },

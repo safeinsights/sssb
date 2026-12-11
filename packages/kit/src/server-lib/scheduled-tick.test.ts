@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type { DbPort } from '../ports/db'
 import { DatabaseUnavailableError } from '../ports/errors'
-import type { JobsPort, SubmittedJob } from '../ports/jobs'
+import type { JobsPort, SubmittedJob, SweepOutcome } from '../ports/jobs'
 
 // The registry is the one thing `runScheduledTick` takes from '../adapters/index' (a real import trips
 // server-only in a test env), so hand it the fake database and a jobs port that records what the tick spawns.
@@ -12,6 +12,10 @@ const state = vi.hoisted(() => ({
     simulated: true,
     sweeps: [] as string[],
     startThrows: false,
+    /** What the runner's start throws, when a test gives it an error of its own. */
+    startError: undefined as Error | undefined,
+    /** What the sweep answers: its count (0) unless a test gives it an outcome. */
+    sweepAnswer: 0 as number | SweepOutcome,
     sweepBudget: undefined as unknown,
     /** Runs inside the sweep: a test moves its clock there, or makes the sweep throw. */
     onSweep: undefined as (() => void) | undefined,
@@ -24,6 +28,7 @@ vi.mock('../adapters/index', async () => {
     const { fakeDb } = await import('../adapters/fake/db')
     const jobs: JobsPort = {
         async start(job) {
+            if (state.startError) throw state.startError
             if (state.startThrows) throw new Error('the runner refused it')
             state.sweeps.push('start')
             state.calls.push(job)
@@ -33,7 +38,7 @@ vi.mock('../adapters/index', async () => {
             state.sweeps.push('sweep')
             state.sweepBudget = budget
             state.onSweep?.()
-            return 0
+            return state.sweepAnswer
         },
     }
     const { fakeAuth } = await import('../adapters/fake/auth')
@@ -68,6 +73,8 @@ afterEach(async () => {
     state.sweeps.length = 0
     state.simulated = true
     state.startThrows = false
+    state.startError = undefined
+    state.sweepAnswer = 0
     state.onSweep = undefined
     state.onStart = undefined
     state.db = undefined
@@ -541,6 +548,43 @@ describe('runScheduledTick', () => {
         expect(error).toMatchObject({ sweepFailed: true, starved: [] })
         expect((error as InstanceType<typeof ScheduledTickIncompleteError>).result.spawned).toBeGreaterThanOrEqual(1)
         expect(firedFor(id)).toBe(1)
+    })
+
+    test('a drain that meets the database unavailable stops the tick, which answers 503, not a 200 counting it failed (#394)', async () => {
+        const { scheduledTickResponse } = await import('./scheduled-tick')
+        await insertSchedule(new Date(Date.now() - 60_000))
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        // The runner's start stands in for any database call of a spawn; before #394 it was counted in `failed`.
+        state.startError = new DatabaseUnavailableError('throttled', 'fixture: throttled')
+
+        const response = await scheduledTickResponse()
+        expect(response.status).toBe(503)
+        expect(response.headers.get('retry-after')).toBe('5')
+        expect(await response.json()).toEqual({ ok: false, error: 'database-unavailable', reason: 'throttled' })
+    })
+
+    test('a sweep that ran out of time before it read any tenant, after a cold wake, is reported starved (#394)', async () => {
+        const { ScheduledTickIncompleteError, runScheduledTick } = await import('./scheduled-tick')
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        state.sweepAnswer = { failed: 0, tenantsRead: 0, stoppedBy: 'time' }
+        let t = 0
+        state.db = await slowFirstQuery(() => {
+            t = 1_500
+        })
+        const error = await runScheduledTick({ clock: () => t }).catch((caught: unknown) => caught)
+        expect(error).toBeInstanceOf(ScheduledTickIncompleteError)
+        expect(error).toMatchObject({ starved: ['sweep'], sweepFailed: false })
+
+        // One that read a tenant judged something; and after a warm wake, running out of time is the bound working.
+        state.sweepAnswer = { failed: 0, tenantsRead: 1, stoppedBy: 'time' }
+        t = 0
+        state.db = await slowFirstQuery(() => {
+            t = 1_500
+        })
+        await expect(runScheduledTick({ clock: () => t })).resolves.toMatchObject({ wakeMs: 1_500 })
+        state.sweepAnswer = { failed: 0, tenantsRead: 0, stoppedBy: 'time' }
+        state.db = undefined
+        await expect(runScheduledTick()).resolves.toBeDefined()
     })
 
     test('a budget field given as undefined means its default, not a broken tick', async () => {
