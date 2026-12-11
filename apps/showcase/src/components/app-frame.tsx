@@ -1,6 +1,6 @@
 'use client'
 
-import { Box, Burger, Drawer, Group, useMatches } from '@mantine/core'
+import { Box, Burger, Drawer, Group, Stack, useMatches } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
 import type { AppFrameProps } from '@sssb/kit/components/app-frame'
@@ -20,8 +20,10 @@ import { AppHeader } from '@sssb/kit/components/app-header'
 export function AppFrame({ appName, tenantName, nav, bell, orgSwitcher, userMenu, children }: AppFrameProps) {
     const t = useTranslations('nav')
     const [opened, setOpened] = useState(false)
-    // The drawer is the narrow layout's nav: from `md` up the sidebar is, so an open drawer closes there.
+    // The drawer is the narrow layout's nav: from `md` up the sidebar is, so an open drawer closes there, and stays
+    // closed when the window narrows again (React's pattern for adjusting state when a value it reads changes).
     const wide = useMatches({ base: false, md: true })
+    if (wide && opened) setOpened(false)
     const drawerOpen = opened && !wide
     return (
         <>
@@ -48,17 +50,18 @@ export function AppFrame({ appName, tenantName, nav, bell, orgSwitcher, userMenu
                 }
             />
             <Box style={{ display: 'flex', alignItems: 'stretch' }}>
-                <Box
+                <Stack
                     component="nav"
                     aria-label={t('label')}
                     visibleFrom="md"
                     w={200}
                     p="xs"
+                    gap={4}
                     style={{ flexShrink: 0, borderInlineEnd: '1px solid var(--mantine-color-gray-3)' }}
                     data-testid="app-sidebar"
                 >
                     {nav}
-                </Box>
+                </Stack>
                 <Box style={{ flex: 1, minWidth: 0 }}>{children}</Box>
             </Box>
             {/*
@@ -74,14 +77,15 @@ export function AppFrame({ appName, tenantName, nav, bell, orgSwitcher, userMenu
                     </Group>
                     <Drawer.Body>
                         {/* Choosing a page closes the drawer. */}
-                        <Box
+                        <Stack
                             component="nav"
                             aria-label={t('label')}
+                            gap={4}
                             onClick={() => setOpened(false)}
                             data-testid="app-drawer-nav"
                         >
                             {nav}
-                        </Box>
+                        </Stack>
                     </Drawer.Body>
                 </Drawer.Content>
             </Drawer.Root>

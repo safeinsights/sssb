@@ -14,6 +14,12 @@ protected layout's glue (`src/app/[locale]/(protected)/frame-glue.tsx`) gives se
 (`src/demo-static/app.tsx`) gives hash routes. Its copy is a new catalog namespace, `nav`, in both locales and in
 `APP_NAMESPACES` (`src/app-config/messages.ts`).
 
-**To adopt.** To give your app the same nav, add a component of links that takes `hrefFor`. Pass it as `nav` from your
-frame glue, as `<AppNav hrefFor={(target) => `/${locale}/${target}`} />`, and to `DemoShell`, as
-`<AppNav hrefFor={(target) => `#/${target}`} />`. Add its namespace to your catalogs and to `APP_NAMESPACES`.
+**To adopt.** To give your app the same nav, add a component of its links alone that takes `hrefFor`, and let your
+frame wrap it in its `nav` element. Pass it as `nav` from your frame glue and to `DemoShell`:
+
+```tsx
+<AppNav hrefFor={(target) => `/${locale}/${target}`} />   // the frame glue
+<AppNav hrefFor={(target) => `#/${target}`} />            // the static demo
+```
+
+Add its namespace to your catalogs and to `APP_NAMESPACES`.

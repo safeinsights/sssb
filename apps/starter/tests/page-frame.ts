@@ -13,8 +13,12 @@ export async function expectPageFrame(page: Page) {
     await expect(header.locator('[data-part="appName"]')).toHaveText(appName ?? '')
     await expect(header.getByTestId('active-tenant')).toBeVisible()
     await expect(header.getByTestId('user-menu')).toBeVisible()
-    await expect(header.getByTestId('nav-dashboard')).toBeVisible()
-    await expect(header.getByTestId('nav-org')).toBeVisible()
+    // The nav's links, wherever the frame lays them out: in the header, or in a sidebar. At a width where the frame
+    // shows its nav: a frame that hides it below a breakpoint (behind a burger, say) has no visible `nav` there.
+    const nav = page.getByRole('navigation')
+    await expect(nav).toHaveCount(1)
+    await expect(nav.getByTestId('nav-dashboard')).toBeVisible()
+    await expect(nav.getByTestId('nav-org')).toBeVisible()
     // No bell: this app's server shows no notifications yet.
     await expect(page.getByTestId('notification-bell')).toHaveCount(0)
     await expect(page.getByTestId('signed-in-as')).toBeVisible()
