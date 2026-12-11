@@ -8,11 +8,13 @@ import { CURSOR_ID, CURSOR_RING_ID } from './driver'
 import {
     type CastTile,
     PROMPT_Z,
+    type StageCardView,
     stopPress,
     TOUR_CONTROL_ATTR,
     TourCastStage,
     TourDialog,
     TourShield,
+    TourStageCard,
 } from './tour-stage'
 
 /**
@@ -66,6 +68,8 @@ export interface TourOverlayProps {
     onFastChange: (value: boolean) => void
     /** The cast switcher, while a `switchTo` is on stage: its tiles, the pick, and what a tile's press does. */
     cast: { tiles: CastTile[]; target: string } | null
+    /** A show action's card (`showEmail`, `showJob`, `showActor`), while it is on stage. Its Continue is `onNext`. */
+    card: StageCardView | null
     /** Esc on a stage card: the guard's prompt, as anywhere else in a tour. */
     onStageEscape: () => void
     /** The bar's Simulator button, for a tour that hides the pill: opens or closes the panel. */
@@ -108,6 +112,7 @@ export function TourOverlay({
     fast,
     onFastChange,
     cast,
+    card,
     onStageEscape,
     onToggleSimulator,
 }: TourOverlayProps) {
@@ -172,6 +177,9 @@ export function TourOverlay({
 
             {/* The stage (safeinsights/sssb#522): a card on the shield's layer. Esc there is the guard's prompt. */}
             {active && cast ? <TourCastStage tiles={cast.tiles} target={cast.target} onEscape={onStageEscape} /> : null}
+            {active && card ? (
+                <TourStageCard card={card} onContinue={onNext} continueDisabled={advancing} onEscape={onStageEscape} />
+            ) : null}
 
             {active && guardPrompt ? (
                 <TourDialog

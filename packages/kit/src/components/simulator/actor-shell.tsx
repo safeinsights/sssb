@@ -4,6 +4,7 @@ import { Box, Group, Stack, Text, UnstyledButton } from '@mantine/core'
 import { useLocale, useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ActorId } from '@sssb/app-config/actors'
+import { publishActorLog } from './actor-log-bus'
 import type { ActorLog, ActorLogEntry } from './actor-runtime'
 import { formatTimeShort } from './format-when'
 import { useDisplayTimeZone } from '../time-zone'
@@ -78,19 +79,22 @@ export function ActorShell({ actor, tick, startPaused, held, intervalMs, inline 
     const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const mountedRef = useRef(false)
 
-    const log = useCallback<ActorLog>((entry) => {
-        setEntries((prev) => {
-            const next: ActorLogEntry[] = [
-                ...prev,
-                {
-                    at: new Date().toISOString(),
-                    line: entry.line,
-                    ...(entry.note === undefined ? {} : { note: entry.note }),
-                },
-            ]
-            return next.length > MAX_LOG_ENTRIES ? next.slice(next.length - MAX_LOG_ENTRIES) : next
-        })
-    }, [])
+    const log = useCallback<ActorLog>(
+        (entry) => {
+            const written: ActorLogEntry = {
+                at: new Date().toISOString(),
+                line: entry.line,
+                ...(entry.note === undefined ? {} : { note: entry.note }),
+            }
+            setEntries((prev) => {
+                const next = [...prev, written]
+                return next.length > MAX_LOG_ENTRIES ? next.slice(next.length - MAX_LOG_ENTRIES) : next
+            })
+            // The same entry, to a running tour's actor card (./actor-log-bus.ts), here or in the frame's parent.
+            publishActorLog(actor, written)
+        },
+        [actor],
+    )
 
     const runTick = useCallback(async () => {
         if (tickingRef.current) return

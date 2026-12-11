@@ -478,7 +478,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 186 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 156 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 157 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -566,6 +566,18 @@ An app with no extra subject fields writes `export type AppSubjectFields = Recor
 `apps/starter` does: the framework's `AbilitySubject` intersects it, so it may be an interface, a type alias or a mapped type.
 `audit.ts` may also export the audit list's `auditVerbGroups` and, under a fixed org source, `auditListSubject`
 ("Showing the audit trail").
+
+**Tours** (`tours.ts`, `/sssb:new-tour`) drive your real screens with a ghost cursor; the actions are
+`@sssb/kit/demo-static/tour/contracts`'s `TourAction`. Beyond clicks, typing and waits, a tour can put a card over the
+blurred app, its **stage**, showing what the world did: `['switchTo', personId]` (in an `advance`, a person from the
+tour's `cast`), `['showEmail', { to, subject? }]` (an email the world sent: `to` a seed person id or an address,
+`subject` a piece of the subject), `['showJob', kind]` (a job of that kind, followed live) and
+`['showActor', { actor, titleKey, job? }]` (one of your `actors.ts` actors, its log from the moment the card opens, and
+with `job` the job it works). A show action takes only a row its step's own Next made (by its place in the list, never its
+time; Back shows the same one again), so show a thing in the step right after the Next that caused it; one that never
+arrives, or that the engine cannot tell apart (a Next that reset the world), is a miss. A card stays until the step ends (in an `advance`, until that script ends), and a step with a card has no
+`spotlight`. Both of SSSB's hosts give the engine the world it reads (`useTours`' `stage`: `people`, `viewpoint`,
+`select`, `mail` and `jobs`, the Simulator's own data and paths), so there is nothing to wire.
 
 **To add a feature slice**: run `/sssb:new-slice` (and the per-capability scaffolds `/sssb:new-entity`,
 `/sssb:new-job`, `/sssb:new-actor`, `/sssb:new-notification-kind`, `/sssb:new-webhook-event`, `/sssb:new-tour`,

@@ -4,6 +4,9 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { publishActorLog } from '../../components/simulator/actor-log-bus'
+import type { WorldJobLike } from '../../components/simulator/jobs-app'
+import type { MailItem } from '../../components/simulator/mail-app'
 import enFramework from '../../i18n/messages/en.json'
 import * as driver from './driver'
 import { useTours, type ToursHandle } from './use-tours'
@@ -81,12 +84,86 @@ vi.mock('@sssb/app-config/tours', () => ({
                 { textKey: 'probe.one' },
             ],
         },
+        {
+            // The email card: the first step's Next sends the mail (the app's button), the second shows it, and its
+            // own Next presses the app's other button, which notes whether the card was still up.
+            id: 'card-email',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', advance: [['click', '[data-testid="app-send"]']] },
+                {
+                    textKey: 'probe.two',
+                    script: [['showEmail', { to: 'person-a', subject: 'REF-7' }]],
+                    advance: [['click', '[data-testid="app-check"]']],
+                },
+                { textKey: 'probe.one' },
+            ],
+        },
+        {
+            // A first step with no advance, then a card: Next on the first step moves the resume marker before its read.
+            id: 'card-plain',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one' },
+                { textKey: 'probe.two', script: [['showEmail', { to: 'person-a', subject: 'REF-7' }]] },
+                { textKey: 'probe.one' },
+            ],
+        },
+        {
+            // The first step's baseline is read from the world the start built, not the one before it.
+            id: 'card-staged',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            steps: [
+                { textKey: 'probe.one', advance: [['pause', 100]] },
+                { textKey: 'probe.two', script: [['showEmail', { to: 'person-a' }]] },
+            ],
+        },
+        {
+            // An advance shows the email its own click sent, on a step that also lights a spotlight (lifted by Next).
+            id: 'card-advance',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    spotlight: '[data-testid="app-send"]',
+                    advance: [
+                        ['click', '[data-testid="app-send"]'],
+                        ['showEmail', { to: 'person-a' }],
+                        ['pause', 5_000],
+                    ],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
+            id: 'card-job',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', advance: [['click', '[data-testid="app-send"]']] },
+                { textKey: 'probe.two', script: [['showJob', 'fixture-sweep']] },
+            ],
+        },
+        {
+            id: 'card-actor',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', advance: [['click', '[data-testid="app-send"]']] },
+                { textKey: 'probe.two', script: [['showActor', { actor: 'fixture-actor', titleKey: 'probe.actor' }]] },
+            ],
+        },
     ],
 }))
 
 const messages = {
     ...enFramework,
-    probe: { title: 'Probe', summary: 'Probe', one: 'One', two: 'Two', role: 'Has a part' },
+    probe: { title: 'Probe', summary: 'Probe', one: 'One', two: 'Two', role: 'Has a part', actor: 'Fixture actor' },
 }
 
 const unmounts: Array<() => void> = []
@@ -909,5 +986,384 @@ describe('useTours, the cast switcher (safeinsights/sssb#522) and the focus (#52
         })
         expect(handle.current.focus).toBeUndefined()
         expect(byTestId('tour-simulator')).toBeNull()
+    })
+})
+
+describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
+    const byTestId = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+    const step = () => byTestId('tour-progress')?.getAttribute('data-step') ?? null
+    const missTargets = () => [...document.querySelectorAll('[data-testid="tour-miss"]')].map((n) => n.textContent)
+    /** Wait for the world rather than for a clock: a loaded machine runs the driver's timers late. */
+    async function until(done: () => boolean, ms = 12_000) {
+        const deadline = Date.now() + ms
+        while (!done() && Date.now() < deadline) await act(() => sleep(25))
+    }
+
+    const person = {
+        key: 'person:person-a',
+        name: 'Ada',
+        email: 'ada@example.test',
+        role: 'member',
+        tenantSlug: 'harbor',
+        status: 'active' as const,
+        hasAccount: true,
+        unreadMail: 0,
+    }
+    const email = (id: string, to: string, subject: string): MailItem => ({
+        id,
+        to,
+        subject,
+        at: '2026-12-11T10:00:00.000Z',
+        html: `<p>${subject}</p>`,
+    })
+    const job = (id: string, status: string): WorldJobLike => ({
+        id,
+        kind: 'fixture-sweep',
+        status,
+        tenantSlug: 'harbor',
+        orgSlug: 'depot',
+        createdAt: '2026-12-11T10:00:00.000Z',
+        timeline: [{ status, at: '2026-12-11T10:00:00.000Z' }],
+    })
+
+    /**
+     * The app under the tour, and the world the host's stage reads: its mail and its jobs, newest first. `onSend` is
+     * what the app's button does (the first step's Next presses it); `onCheck` the other one's.
+     */
+    async function mountCards(
+        tourId: string,
+        world: {
+            mail?: MailItem[]
+            jobs?: WorldJobLike[]
+            onSend?: () => void
+            onCheck?: () => void
+            /** The host's mail read, in place of the list (a host that never answers). */
+            readMail?: () => Promise<MailItem[]>
+            /** Resume from the marker already in storage, as after a reload, rather than start the tour. */
+            resume?: boolean
+        },
+    ) {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        window.localStorage.setItem('app-simulator-tour-fast', 'true')
+        const mail = world.mail ?? []
+        const jobs = world.jobs ?? []
+        const handle = {} as { current: ToursHandle }
+        function Probe() {
+            handle.current = useTours({
+                stage: {
+                    people: () => [person],
+                    viewpoint: () => person.key,
+                    select: async () => true,
+                    mail: world.readMail ?? (async () => [...mail]),
+                    jobs: async () => jobs.map((row) => ({ ...row })),
+                },
+            })
+            return (
+                <>
+                    <button type="button" data-testid="app-send" onClick={world.onSend} />
+                    <button type="button" data-testid="app-check" onClick={world.onCheck} />
+                    {handle.current.overlay}
+                </>
+            )
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={messages}>
+                    <MantineProvider>
+                        <Probe />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => {
+            root.unmount()
+            container.remove()
+            window.localStorage.removeItem('app-simulator-tour-fast')
+            driver.setDriverSpeed(1)
+        })
+        if (world.resume) return { mail, jobs, handle }
+        await act(async () => {
+            handle.current.tab!.onStart(tourId)
+        })
+        await until(() => step() === '1' && !driver.isDriving())
+        return { mail, jobs, handle }
+    }
+
+    async function next() {
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+    }
+
+    it("shows the email the step's own Next sent, keeps it up until Next, and takes it down before the advance", async () => {
+        const cardUpDuringAdvance: boolean[] = []
+        const world = {
+            mail: [email('m-seed', 'someone@example.test', 'Welcome')],
+            onSend: () => world.mail.unshift(email('m-sent', 'ada@example.test', 'REF-7 assigned to you')),
+            onCheck: () => cardUpDuringAdvance.push(byTestId('tour-stage-email') !== null),
+        }
+        await mountCards('card-email', world)
+        await next()
+        await until(() => byTestId('tour-stage-email') !== null)
+        expect(byTestId('tour-stage-email')!.textContent).toContain('REF-7 assigned to you')
+        expect(byTestId('tour-stage-email')!.textContent).toContain('ada@example.test')
+        // The body is the caught email itself, in a frame that runs nothing and takes no pointer or focus.
+        const body = byTestId('tour-stage-email-body') as HTMLIFrameElement
+        expect(body.getAttribute('sandbox')).toBe('')
+        expect(body.tabIndex).toBe(-1)
+        expect(body.style.pointerEvents).toBe('none')
+        // The script has ended; the card stays for the step.
+        await until(() => !driver.isDriving())
+        await act(() => sleep(300))
+        expect(byTestId('tour-stage-email')).not.toBeNull()
+        // The baseline the Next took is in the resume marker, so a reload keeps it.
+        expect(JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!)).toMatchObject({
+            idx: 1,
+            baselines: { 1: { mail: 'm-seed' } },
+        })
+
+        // The card's Continue is Next: the card is down before the advance presses the app's button.
+        await act(async () => {
+            byTestId('tour-stage-continue')!.click()
+        })
+        await until(() => step() === '3')
+        expect(cardUpDuringAdvance).toEqual([false])
+        expect(byTestId('tour-stage-email')).toBeNull()
+        expect(missTargets()).toEqual([])
+    })
+
+    it('never shows an email that was there before the Next, however well it matches', async () => {
+        // The world already holds the very email the step asks for; the Next sends nothing new.
+        await mountCards('card-email', { mail: [email('m-old', 'ada@example.test', 'REF-7 assigned to you')] })
+        await next()
+        await until(() => missTargets().length > 0)
+        expect(missTargets()).toEqual([expect.stringContaining('person-a — REF-7 (never arrived)')])
+        expect(byTestId('tour-stage-email')).toBeNull()
+    }, 30_000)
+
+    it('records an email that never arrives as a miss, and shows no card', async () => {
+        // The Next sends mail, to someone else.
+        const world = {
+            mail: [] as MailItem[],
+            onSend: () => world.mail.unshift(email('m-other', 'bo@example.test', 'REF-7 assigned to you')),
+        }
+        await mountCards('card-email', world)
+        await next()
+        await until(() => missTargets().length > 0)
+        expect(missTargets()).toEqual([expect.stringContaining('person-a — REF-7 (never arrived)')])
+        expect(byTestId('tour-stage-email')).toBeNull()
+    }, 30_000)
+
+    it('follows the job it pinned: its status as it changes, never a newer job of the kind', async () => {
+        // The Next starts the job, and a retry of the kind lands above it at once: the card is the Next's own job.
+        const world = {
+            jobs: [job('j-old', 'completed')],
+            onSend: () => world.jobs.unshift(job('j-retry', 'running'), job('j-mine', 'queued')),
+        }
+        await mountCards('card-job', world)
+        await next()
+        const card = () => byTestId('tour-stage-job')
+        await until(() => card() !== null)
+        expect(card()!.getAttribute('data-status')).toBe('queued')
+        // The job runs on, and a newer one of the kind starts above it: the card stays with its own.
+        await act(async () => {
+            world.jobs[1] = { ...job('j-mine', 'completed') }
+            world.jobs.unshift(job('j-newer', 'failed'))
+        })
+        await until(() => card()?.getAttribute('data-status') === 'completed')
+        await act(() => sleep(1_200))
+        expect(card()!.getAttribute('data-status')).toBe('completed')
+        expect(byTestId('job-timeline-entry-completed')).not.toBeNull()
+        expect(missTargets()).toEqual([])
+        // The world loses the job (a reset): the card comes down rather than show a status that is gone.
+        await act(async () => {
+            world.jobs.splice(0, world.jobs.length, job('j-old', 'completed'))
+        })
+        await until(() => card() === null)
+        expect(byTestId('tour-stage-job-card')).toBeNull()
+    })
+
+    it('shows only the entries its actor logs after the card opens, with the title from the app', async () => {
+        await mountCards('card-actor', {})
+        publishActorLog('fixture-actor', { at: '2026-12-11T10:00:00.000Z', line: 'GET /before' })
+        await next()
+        await until(() => byTestId('tour-stage-actor') !== null)
+        expect(byTestId('tour-stage-actor')!.textContent).toContain('Fixture actor')
+        expect(byTestId('tour-stage-actor-waiting')).not.toBeNull()
+        await act(async () => {
+            publishActorLog('fixture-actor', {
+                at: '2026-12-11T10:00:01.000Z',
+                line: 'POST /claim',
+                note: 'Claimed it',
+            })
+            publishActorLog('fixture-other', { at: '2026-12-11T10:00:01.000Z', line: 'GET /elsewhere' })
+            publishActorLog('fixture-actor', { at: '2026-12-11T10:00:02.000Z', line: 'POST /complete' })
+        })
+        const entries = () =>
+            [...document.querySelectorAll('[data-testid="tour-stage-actor-entry"]')].map((n) => n.textContent)
+        expect(entries()).toEqual(['Claimed it', 'POST /complete'])
+        expect(byTestId('tour-stage-actor-waiting')).toBeNull()
+        // Leaving the tour takes the card down.
+        await act(async () => {
+            byTestId('tour-exit')!.click()
+        })
+        expect(byTestId('tour-stage-actor')).toBeNull()
+    })
+
+    it("shows a step's own card again on Back, never a row a later step made", async () => {
+        const world = {
+            mail: [email('m-seed', 'someone@example.test', 'Welcome')],
+            onSend: () => world.mail.unshift(email('m-sent', 'ada@example.test', 'REF-7 assigned to you')),
+            // The step's own advance sends another email that matches as well.
+            onCheck: () => world.mail.unshift(email('m-later', 'ada@example.test', 'REF-7 reopened')),
+        }
+        await mountCards('card-email', world)
+        await next()
+        await until(() => byTestId('tour-stage-email') !== null)
+        await act(async () => {
+            byTestId('tour-stage-continue')!.click()
+        })
+        await until(() => step() === '3' && !driver.isDriving())
+        await act(async () => {
+            byTestId('tour-back')!.click()
+        })
+        await until(() => step() === '2' && byTestId('tour-stage-email') !== null)
+        expect(byTestId('tour-stage-email')!.textContent).toContain('REF-7 assigned to you')
+        expect(byTestId('tour-stage-email')!.textContent).not.toContain('REF-7 reopened')
+        expect(missTargets()).toEqual([])
+    })
+
+    it("resumes with the step's baseline from the marker, an empty list's included", async () => {
+        // As after a server reload on step 2: the list was empty when its Next was pressed, so every row is new.
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({ tourId: 'card-email', idx: 1, misses: [], baselines: { 1: { mail: null, jobs: null } } }),
+        )
+        await mountCards('card-email', {
+            mail: [email('m-sent', 'ada@example.test', 'REF-7 assigned to you')],
+            resume: true,
+        })
+        await until(() => byTestId('tour-stage-email') !== null || missTargets().length > 0)
+        expect(missTargets()).toEqual([])
+        expect(byTestId('tour-stage-email')!.textContent).toContain('REF-7 assigned to you')
+    })
+
+    it('misses, rather than hangs or guesses, when the host never answers a read', async () => {
+        await mountCards('card-email', { readMail: () => new Promise<MailItem[]>(() => {}) })
+        await next()
+        await until(() => missTargets().length > 0, 25_000)
+        expect(step()).toBe('2')
+        expect(missTargets()).toEqual([expect.stringContaining("person-a — REF-7 (the step's baseline is unknown)")])
+        expect(byTestId('tour-stage-email')).toBeNull()
+    }, 40_000)
+
+    it('moves the resume marker on before a step with no advance reads its baseline, so a reload keeps the Next', async () => {
+        // The first read answers; every later one never does, as a host does while it reloads.
+        let reads = 0
+        await mountCards('card-plain', {
+            readMail: () => (reads++ === 0 ? Promise.resolve([]) : new Promise<MailItem[]>(() => {})),
+        })
+        await until(() => reads > 0)
+        await next()
+        await until(() => reads > 1)
+        expect(JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!)).toMatchObject({ idx: 1 })
+    })
+
+    it("shows a step's card again after Back and Next, when the repeated advance sends nothing new", async () => {
+        // The world sends the email once: pressing the first step's Next again (after Back) changes nothing.
+        const mail: MailItem[] = []
+        let sent = false
+        await mountCards('card-email', {
+            mail,
+            onSend: () => {
+                if (sent) return
+                sent = true
+                mail.unshift(email('m-1', 'ada@example.test', 'REF-7 assigned to you'))
+            },
+        })
+        await next()
+        await until(() => byTestId('tour-stage-email') !== null)
+        await act(async () => {
+            byTestId('tour-back')!.click()
+        })
+        await until(() => step() === '1')
+        await next()
+        await until(() => byTestId('tour-stage-email') !== null)
+        expect(byTestId('tour-stage-email')!.textContent).toContain('REF-7')
+        expect(missTargets()).toEqual([])
+    })
+
+    it("reads the first step's baseline from the world the start built, not the one before it", async () => {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        window.localStorage.setItem('app-simulator-tour-fast', 'true')
+        const handle = {} as { current: ToursHandle }
+        // A host like the static one: its world is React state, and a reset only sets it.
+        function Probe() {
+            const [mail, setMail] = useState([email('m-before', 'someone@example.test', 'Old')])
+            handle.current = useTours({
+                onSnapshot: () => {
+                    setMail([email('m-reset', 'someone@example.test', 'Seeded')])
+                    return true
+                },
+                stage: {
+                    people: () => [person],
+                    viewpoint: () => person.key,
+                    select: async () => true,
+                    mail: async () => mail,
+                    jobs: async () => [],
+                },
+            })
+            return <>{handle.current.overlay}</>
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={messages}>
+                    <MantineProvider>
+                        <Probe />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => {
+            root.unmount()
+            container.remove()
+            window.localStorage.removeItem('app-simulator-tour-fast')
+            driver.setDriverSpeed(1)
+        })
+        // Started outside `act`, as a real click is: React renders the reset on its own schedule, after the start's
+        // promise chain has reached the first step (inside `act` the render would come first and prove nothing).
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false
+        try {
+            handle.current.tab!.onStart('card-staged')
+            await sleep(300)
+        } finally {
+            ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        }
+        const marker = () =>
+            JSON.parse(window.sessionStorage.getItem('app-simulator-tour') ?? '{}') as {
+                baselines?: Record<string, { mail?: string | null }>
+            }
+        await until(() => marker().baselines?.['0'] !== undefined)
+        expect(marker().baselines?.['0']).toEqual({ mail: 'm-reset', jobs: null })
+    })
+
+    it("shows an advance's own card on a step with a spotlight, and takes it down when the advance ends", async () => {
+        const world = {
+            mail: [] as MailItem[],
+            onSend: () => world.mail.unshift(email('m-sent', 'ada@example.test', 'REF-7 assigned to you')),
+        }
+        await mountCards('card-advance', world)
+        await next()
+        await until(() => byTestId('tour-stage-email') !== null || missTargets().length > 0)
+        expect(missTargets()).toEqual([])
+        expect(byTestId('tour-stage-email')).not.toBeNull()
+        await until(() => step() === '2')
+        expect(byTestId('tour-stage-email')).toBeNull()
     })
 })
