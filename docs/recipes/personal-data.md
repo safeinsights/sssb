@@ -6,27 +6,39 @@ An app that keeps personal data owes its people two things: a copy of their data
 backup restore, and the screens. This recipe composes the pieces an app writes itself: the routes, the hook that reaches
 what the inventory cannot see (storage objects, an outside tool, something provisioned for a person), and what to check.
 
-It is a recipe, not shipped code, for the reason every recipe is: the pieces SSSB cannot know are your app's. The starter
-ships the self-service routes and the profile page that shows them; the showcase ships the operators' side.
+It is a recipe, not shipped code, for the reason every recipe is: the pieces SSSB cannot know are your app's. The
+person's own routes are shipped code (`@sssb/kit/server-lib/personal-data-handlers`, mounted by the starter), as is the
+profile page that shows them; so is the operators' side (`@sssb/kit/server-lib/personal-data-operator-handlers`,
+mounted by the showcase).
 
 ## 1. The routes
 
-Every route opens with `withPortErrors(request, …)` (the cross-site guard; the authorization scan fails a mutating route
-that does not), signs the person in (`auth.requireUser()`), calls `authorize(...)` on its own path, and then calls the
-service. The service functions take an actor the route has already authorized; none of them decides who may act.
+The person's own five routes are one line each, a re-export of a handler SSSB's kit declares:
 
-| Route (the starter's, under `apps/<app>/src/app/api/personal-data`) | Authorizes                                                              | Calls            |
-| ------------------------------------------------------------------- | ----------------------------------------------------------------------- | ---------------- |
-| `GET /`                                                             | `update` on `User`, the person themselves (a read of their own account) | `selfViewFor`    |
-| `POST /export`                                                      | `export` on `User`, the person themselves                               | `requestExport`  |
-| `GET /export/[id]/download`                                         | `download` on the request, read first with `getPersonalDataRequest`     | `downloadExport` |
-| `POST /erase`                                                       | `erase` on `User`, the person themselves, after the address is typed    | `requestErasure` |
-| `POST /requests/[id]/cancel`                                        | `cancel` on the request, read first                                     | `cancelRequest`  |
+```ts
+// src/app/api/personal-data/erase/route.ts
+export { askToBeErasedPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'
+```
 
-The showcase adds the operators' (`approve`, `pause`, `resume`, a list, finding a person by address, starting a copy or an
-erasure for someone, and finding an agreement acceptance again by the address a person gives) in the same shape.
+Each handler, and every route you write yourself, opens with `withPortErrors(request, …)` (the cross-site guard; the
+authorization scan fails a mutating route that does not), signs the person in (`auth.requireUser()`), calls
+`authorize(...)` on its own path, and then calls the service. The service functions take an actor the route has already
+authorized; none of them decides who may act.
 
-Four rules the routes keep, each with a test in the starter's `personal-data-routes.test.ts` (and for approve and resume, which the starter has no route for, the showcase's `operator-routes.test.ts`):
+| Route (under `apps/<app>/src/app/api/personal-data`) | Authorizes                                                              | Calls            |
+| ---------------------------------------------------- | ----------------------------------------------------------------------- | ---------------- |
+| `GET /`                                              | `update` on `User`, the person themselves (a read of their own account) | `selfViewFor`    |
+| `POST /export`                                       | `export` on `User`, the person themselves                               | `requestExport`  |
+| `GET /export/[id]/download`                          | `download` on the request, read first with `getPersonalDataRequest`     | `downloadExport` |
+| `POST /erase`                                        | `erase` on `User`, the person themselves, after the address is typed    | `requestErasure` |
+| `POST /requests/[id]/cancel`                         | `cancel` on the request, read first                                     | `cancelRequest`  |
+
+An app with operators mounts their side the same way, from `@sssb/kit/server-lib/personal-data-operator-handlers`:
+`approve`, `pause` and `resume`, a list, finding a person by address, starting a copy or an erasure for someone, and
+finding an agreement acceptance again by the address a person gives (the guide names each). Not under a fixed org
+source, where they refuse everyone.
+
+Four rules the routes keep, each with a test in the kit's `personal-data-handlers.test.ts` (and for the operators', `personal-data-operator-handlers.test.ts`):
 
 - **A copy is the person's alone.** `download` is decided before `manageAll`: an operator may ask for someone's copy and
   never download it. The route reads the request, authorizes `download` with `ownerId` the request's subject, and a
@@ -35,7 +47,8 @@ Four rules the routes keep, each with a test in the starter's `personal-data-rou
 - **Where who may act depends on the request** (cancel, pause: its state, whom it is about, who started it), read the
   request first, and answer a missing one and a refusal alike (`NotFoundError`). Where the session alone decides
   (approve, resume: operators), authorize first, so a refusal does not depend on the id.
-- **Errors.** `PreconditionFailedError` (a race lost, a second click) is a 409, which the app's `respond.ts` maps;
+- **Errors.** `PreconditionFailedError` (a race lost, a second click) is a 409, which `mapPortError`
+  (`@sssb/kit/server-lib/route-respond`) maps, for the kit's handlers and for an app's `respond.ts` that calls it;
   `PersonalDataExportUnavailableError` (storage `none`) is a 501, which the kit's `askForCopy` answers for every route that asks for a copy.
 
 A team admin pauses a held erasure of a member of their team, as that team (`by: 'team-admin'` and the admin's active

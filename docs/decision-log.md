@@ -11886,6 +11886,172 @@ done with each, and corrects one sentence of "A layered display time zone" above
   the pending time zone entries it corrects, which no release has carried yet, and the `changeset-required` gate counts
   only an added file.
 
+## The kit's own personal-data handlers, slice 1: the scan sees them (2026-12-10, `authz/authorize-by-resolved-file`)
+
+safeinsights/sssb#472, slice 1 of 3 (the plan JP approved on 2026-12-10). An app mounts a personal-data route as one
+line, `export { askForOwnCopyPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'`, and the authorization
+scan judges the kit's own handler. This slice changes the scan and ships a tracer: `server-lib/route-respond.ts` and the
+first two handlers (`ownDataGET`, `askForOwnCopyPOST`), with fixture routes that re-export them. The other three
+handlers and the apps' routes are slice 2; the operators' handlers are slice 3. JP's standing rule for these sessions:
+decide, record the rejected alternative here, report it.
+
+- **The handler shape: plain functions a route re-exports, judged where they are declared.** No exemption, no
+  path-keyed entry, no new gate kind: a route an app writes itself at the same path is judged on its own body, and a
+  re-export from an app's own module is followed there. **Rejected: a factory with a `mustMatch` gate** (gates match by
+  name from any module, exemptions by path in every root, and a wrapper's result fails the cross-site guard). **Rejected:
+  the route keeps `withPortErrors`, `requireUser` and `authorize` and hands the rest to one kit call**: no scan change,
+  but the subject, the lookup-then-authorize order and the `?check` step-up stay copied in every app.
+- **The scan matches the kit's own relative import of `authorize` (and of `auth`) by identity**, and nothing else: a
+  relative specifier in a file inside the kit's `src` (by real path, the kit located by Node's resolver from the app)
+  that resolves by real path to the file the spelled module resolves to. ADR-0012 addendum, 2026-12-10. **Rejected:
+  identity through the app's own resolver** (a `types`/`main` split could pass), **the kit importing itself by name**,
+  and **identity as the only match** (filed as an issue). One tightening against the plan: the importer must be inside
+  the kit's `src`, not just its package directory, so the fixture's own files do not qualify.
+- **`route-respond.ts` is the kit's `withPortErrors`**, opening with the guard's two lines, and its port errors as HTTP
+  are a table (`mapPortError`), not a copy of an app's `respond.ts` if-chain: jscpd counts a clone of 70 tokens, and the
+  apps delegate to it in slice 2. It maps every port error the guide names, the model provider's 503 included, so an
+  app can call it last from its own `withPortErrors`. Its `readJsonObject` is written apart from the apps' for the same
+  reason.
+- **Each kit handler refuses any other method first** (405 with `Allow`; a `GET` handler takes `HEAD`, which Next
+  answers by calling the exported `GET`): the scan judges a handler under the verb it is exported as, so a mutation
+  mounted as `GET` would pass it without the cross-site guard. The scan is may-reach, so the 405 before `authorize`
+  does not fail it.
+- **Both modules ship in this slice**, so the published subpaths go from 177 to 179 here (`CLAUDE.md`,
+  `docs/adopting-reference.md`), not one per slice as the plan guessed; slice 3 adds the operators' module.
+- **Probes, each seen red and then green:**
+    1. Identity off (spelling alone): both fixture personal-data routes fail "does not reach authorize(...)".
+    2. `authorize` removed from the kit's `askForOwnCopyPOST`: its fixture POST fails.
+    3. The guard's two lines removed from the kit's `withPortErrors`: the POST fails "does not open with the cross-site
+       guard".
+    4. The actor read from the body (`authorize((await request.json()).user, …)`): the POST fails, the refusal naming
+       `request.json(…)`.
+    5. `@sssb/kit/adapters/index` back to spelling alone: the scan case for `auth[key]()` inside a kit handler fails
+       (received `authorized`).
+    6. Identity off again, against the new scan cases: the kit handler, the pnpm-linked kit and the guard-less kit
+       `withPortErrors` cases fail.
+    7. The importer-inside-`src` condition removed: the cases for a kit file outside `src` and for an app's own relative
+       import of the kit's real `authorize.ts` fail.
+    8. The method check removed from `askForOwnCopyPOST`: its 405 test fails.
+    9. Paths compared in the case they were written (`realpathSync`, before the review's fix): the case for a linked kit
+       under an app directory written in another case fails.
+    10. The `moduleCandidates` check removed: the case for an `authorize.js` beside `authorize.ts` fails.
+    11. The relative-specifier condition removed: the case for a tsconfig path from a kit file to the real file fails.
+    12. The namespace form back to spelling alone: its case fails.
+    13. The target-inside-the-kit's-`src` condition removed: the case for a module a scan is told to trust, imported
+        relatively from a kit file, fails.
+- **Review.** A Fable reviewer on the scan change found no bypass. It found one false red, fixed: TypeScript answers a
+  linked package's files in the case they have on disk and Node's resolver in the case the app's directory was written
+  in, so a correct handler read `open`; paths are now compared through `realpathSync.native`. Also fixed from it: an
+  import that could load an `authorize.js` beside `authorize.ts` no longer matches, and tests pin a second copy of the
+  kit, the namespace form and a non-relative specifier. An Opus reviewer on the whole diff found nothing at MEDIUM or
+  above; of its four LOW findings, one became a test (identity only for a module inside the kit's `src`), and three are
+  left: the kit's `readJsonObject` throws a class of its own, so under an app's own `withPortErrors` a bad body is a 500
+  until slice 2 has the apps re-export it; a caller of `scanRoutes` with custom `authorizeModules` or `crossSiteGuard`
+  sees the kit's handlers red; and an app whose tsconfig resolves with `node16` or `nodenext` cannot resolve the kit's
+  extensionless relative imports, so its re-exported kit handlers read `open`. All three are false reds or a gap the next
+  slice closes, never a pass.
+- **Not yet proven:** the scan resolving into `@sssb/kit` installed from a tarball. Both SSSB apps map `@sssb/kit/*` to
+  source through tsconfig `paths`, and no app re-exports a kit handler until slice 2, whose merge gate is
+  pack-and-consume's `generated` shape plus a local red probe.
+
+## The kit's own personal-data handlers, slice 2: the person's routes (2026-12-10, `kit/personal-data-handlers`)
+
+safeinsights/sssb#472, slice 2 of 3: the other three handlers (`downloadOwnCopyGET`, `askToBeErasedPOST`,
+`cancelErasurePOST`), both apps' five personal-data routes as one-line re-exports, and both apps' `respond.ts`
+delegating to the kit.
+
+- **The handlers are the starter's routes moved**, with the method check added first (so in the download the method
+  check comes before `refuseCrossSiteDownload`, which stays ahead of every lookup).
+- **The apps' route suites are replaced by short wiring tests**, one case each depending on that app's policy
+  (`immediate` for the starter, `request` for the showcase); the handlers' rules are tested in the kit over each policy
+  case (the fixture's policy is mocked, since the app suites depended on theirs). Before replacing them, both old suites
+  ran unchanged against the re-export routes (`vitest run apps/*/src/app/api`: 456 of 456), so the move changed no
+  answer they check.
+- **Each app's `respond.ts` keeps its `withPortErrors`** (guard first) and maps its own errors before `mapPortError`
+  (the showcase's `InvalidTransitionError`); `readJsonObject` and `requireUuidParam` are re-exported from the kit, so one
+  `InvalidPayloadError` class serves an app and a bad body stays a 400. The showcase keeps its `isUuid` (its routes check
+  body ids with it).
+- **`sssb remove-items`' diffs did not move** (`tests/tooling/remove-items.test.ts` passes unchanged), so no
+  `@sssb/tools` changeset, against the plan's guess that the starter's `respond.ts` edit would touch a hunk's context.
+- **The installed-package proof, the merge gate:** `pnpm pack-and-consume --shape generated --skip-build-and-e2e` passed
+  over a generated workspace whose `@sssb/kit` is the packed tarball (so the scan resolves the kit through the package's
+  `exports`, not the workspace `paths`). The red probe ran locally (CI packs the PR's own kit and fails a changed file):
+  `authorize` deleted from `askToBeErasedPOST` before packing, strict `tsc` still green, the run failed with
+  `[sssb:authz-mutations] … console: personal-data/erase/route.ts POST exports a mutating handler that does not reach
+authorize(...)`, then the line was restored.
+- **Also probed:** the same deletion in-repo turns the kit fixture's, the starter's and the showcase's `authz-mutations`
+  red (4 failures, 156 of 156 after restore); the handler tests fail with the download's cross-site refusal removed (1),
+  a refusal answered 403 instead of missing (9), the confirmation check removed (4) and the cancel narrowing removed
+  (1).
+- **Review round 1 (Opus)** found no behaviour regression and two test cases the move lost: each app's own operator and
+  team admin against its real abilities and staff org (medium), and the view offering no copy where the app keeps no
+  storage (low). Both restored (the wiring tests, and one kit case); `hasStorage` forced true fails the kit case, and a
+  changed `staffOrgSlug` fails two of the starter's.
+- **Review round 2 (Opus)**, on the restored cases and what round 1 did not read (the generated app, the static demo,
+  the e2e specs, anything scanning route files for literals): nothing at any severity. The claims pass then corrected
+  four overstatements (the download's cross-site refusal, which lets a request with no `Sec-Fetch-Site` through; the
+  recipe's list of operator moves the kit does not ship yet; the wiring tests' two comments).
+
+## The kit's own personal-data handlers, slice 3: the operators' side (2026-12-10, `kit/personal-data-operator-handlers`)
+
+safeinsights/sssb#472, slice 3 of 3: the nine operators' handlers
+(`@sssb/kit/server-lib/personal-data-operator-handlers`), with the showcase's routes as re-exports. Closes the issue.
+
+- **The bodies are the showcase's routes, moved**, with the method check first and one change of spelling: the pause
+  passes `ownerId` only when the request has a subject (a spread, as the other handlers do), where the route passed
+  `undefined`, which `exactOptionalPropertyTypes` refuses in the kit and which judges the same. Their 404 bodies are
+  unchanged (`unknown org` where the session's org is gone, `not found` otherwise; neither depends on an id).
+- **The authorize calls are unchanged**: `PersonalDataRequest`'s `read`, `approve`, `pause` and `resume`, not a bare
+  `manageAll` (the issue's wording), since they admit a team admin's pause and nobody else.
+- **No runtime check of the org source**: `fixedOrgProblem` lets only `none` into the staff org, and neither `none` nor
+  `restricted` holds these abilities; a kit test runs every exported handler as each, and holds the list to the module's
+  exports. Guide: don't mount them under a fixed org source.
+- **The showcase's operator suite is replaced by a short wiring test** against its real abilities (its operator through
+  every route, its team admin only to the pause and the held notice). The old suite ran unchanged against the re-exports
+  first (391 of 391 with the showcase's other API tests and conformance).
+- **Probes, red then green:** `approve`'s `authorize` deleted fails the kit fixture scan, the showcase's
+  `authz-mutations` and the member, team-admin and fixed-org cases; the method check deleted from `approveErasurePOST`
+  fails its 405 case; the held notice's membership check deleted fails the outside-the-team case.
+- **No installed-package run for this slice:** the generated app mounts none of these (slice 2's run covered the
+  resolution path, and CI's pack and consume runs on this PR).
+- **Review round 1 (Opus)** found no behaviour change and no authorization weakening. Medium: the showcase wiring test
+  could not tell which handler a route mounts (`people/export` exporting `eraseForPersonPOST` stayed green); each case
+  now names the one service its handler reaches, and mounting the wrong one fails it (probed for export/erase,
+  approve/resume and find/acceptances). Low: the kit suite had dropped the member and team-admin refusals for finding,
+  acceptances and another person's copy or erasure (restored), and the showcase its step-up case (restored).
+- **Review round 2 (Opus)**, on those fixes and on the adopter's side: nothing blocking. The claims pass corrected the
+  guide's line on the acceptance lookup (`findAcceptancesPOST` authorizes `read` on a `PersonalDataRequest`, not a bare
+  `manageAll`) and gave each route its own comment in the changeset. Filed safeinsights/sssb#493: the operators' client
+  glue is still copied from the demonstration app.
+
+## The kit's personal-data handlers: the release review's fixes (2026-12-10, `fix/pd-routes-release-review`)
+
+The whole-branch review of safeinsights/sssb#472 (a Fable reviewer) found nothing above LOW. Seven LOWs:
+
+- **S1, S4:** the scan header and an ADR-0012 addendum now say the kit is located by `require.resolve` in the process
+  that runs the scan. Where the entries above and that ADR say identity as the only match was "filed as an issue", it is
+  safeinsights/sssb#478.
+- **S2:** an app that is itself the kit gets a look-alike counted by a relative import; added to safeinsights/sssb#478
+  with S1's point (both reproduced).
+- **S3 was wrong, and so was slice 1's record of it.** An app whose tsconfig resolves with `node16` or `nodenext` does
+  **not** see its re-exported kit handlers read `open`: the scan passes TypeScript's resolver no resolution mode, so the
+  kit's extensionless imports resolve (probed with a linked and a copied kit; forced into ESM mode they do not).
+  Slice 1's entry took the claim from a reviewer's reasoning and recorded it without running it. No issue filed;
+  `route-scan.test.ts` now pins both modes (forcing ESM mode in `sameModule` fails them).
+- **S5:** a `restricted` person in the staff org would pass every operators' handler; the fixed-org refusal of that
+  case is `fixedOrgProblem`'s alone. The handlers' header says so, and a kit test holds both halves (the check
+  weakened, it fails).
+- **S6:** the guide says only a re-export is followed, and a scan case pins that a route calling a kit handler from its
+  own body reads `open`.
+- **S7:** the starter's `respond.ts` no longer re-exports `requireUuidParam` (no starter route uses it; the kit ships
+  and tests it), and its duplicate test is gone. **Rejected: keep it for an adopter's first `[id]` route**: an unused
+  re-export in the scaffold, one import away in the kit, and the comment says where.
+- **An empty changeset:** what changes for an adopter is described in the pending entries (the scaffold one is
+  corrected).
+- **Review (Opus)**: S3's judgement holds (200 variants of `node16`, `nodenext` and their neighbours all read
+  authorized, guard true). Two LOWs, fixed: the scaffold changeset says why its snippet still re-exports
+  `requireUuidParam`, and the S5 case runs every operators' handler, not the list alone.
+
 ## The personal-data work's windows move later after drains that overran (2026-12-06, `fix/pd-tick-order`)
 
 safeinsights/sssb#471: under the in-process jobs runner a schedule's spawn runs its job inline, so a daily job of about

@@ -462,3 +462,23 @@ seconds, the replay until 20, export runs (build, cleanup, expiry) until 21", an
   tick), a replay entry with 6 (10), and an export's expiry, cancel or cleanup run with 5 (9); none is cut short once
   started. A copy reached after 21 seconds waits for a later tick, and on a moved tick the erasures and the replay may
   use the time before 21 that copies had: `docs/decision-log.md`, 2026-12-06, and its correction of 2026-12-10.
+
+## Addendum (2026-12-10): the person's own routes are the kit's (safeinsights/sssb#472)
+
+Decision 8 had each app's routes be "a few lines" of its own, composed from kit helpers. They were still copied from
+the starter, the part that matters for security included (the guard, `authorize` and its subject, the order "look up,
+then authorize, and answer a refusal as a missing request", the `?check` step-up), so a fix in SSSB reached no copy.
+
+**Decision.** The kit declares the person's five handlers (`@sssb/kit/server-lib/personal-data-handlers`) and an app's
+route file re-exports one: `export { askToBeErasedPOST as POST } from …`. The authorization scan judges the kit's body
+(ADR-0012, addendum of 2026-12-10). An app's own rules stay on the seam: the inventory's `precheck` and `erase` hook.
+The operators' routes follow the same way; under a fixed org source an app does not mount them, and authorizes its own
+admins on a subject of its own.
+
+**Rejected.** A factory the route calls with options (an option could weaken the subject or the actor, and the scan
+cannot judge a wrapper's result as it judges a handler); a route that keeps `authorize` and hands the rest to the kit
+(the parts that matter stay copied).
+
+**What it costs.** A route that re-exports a kit handler answers through the kit's `withPortErrors`, not the app's
+`respond.ts`: a mapping or log line the app added there does not run on that route. An app that wants other behaviour
+writes the route itself.
