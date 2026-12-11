@@ -13,6 +13,7 @@ import {
     type ProviderAccount,
     type ProviderIdentity,
 } from './configured-auth'
+import type { PeopleDirectoryStrategy, SeenSession } from './people-directory'
 
 /**
  * The auth port as the two settings place people, over a stand-in adapter and identity source. The person here has
@@ -79,6 +80,7 @@ function setup(
     orgName?: (tenantSlug: string, orgSlug: string) => Promise<string | null>,
     table: OrgBinding[] = BOUND_ROWS,
     secondFactorRule?: (person: SecondFactorPerson) => Promise<boolean>,
+    people?: Pick<PeopleDirectoryStrategy, 'seen'>,
 ) {
     const base = {
         getCurrentUser: vi.fn(async () =>
@@ -137,6 +139,7 @@ function setup(
         STAFF_ORG,
         rows,
         secondFactorRule,
+        people,
     )
     return { auth, base, source, rows }
 }
@@ -838,5 +841,91 @@ describe('a required second factor under a fixed org source', () => {
             role: 'none',
         })
         expect(base.listMyOrgs).not.toHaveBeenCalled()
+    })
+})
+
+describe('the people directory (safeinsights/sssb#474): only a resolved session, from getCurrentUser and requireUser', () => {
+    const HARBOR_PERSON = { ...NOBODY_SPECIAL, tenantClaim: 'harbor' }
+    const sightings = () => {
+        const seen = vi.fn<(session: SeenSession) => Promise<void>>(async () => {})
+        return { seen, people: { seen } }
+    }
+    const run = (
+        settings: Parameters<typeof setup>[0],
+        identity: ProviderIdentity | null,
+        people: Pick<PeopleDirectoryStrategy, 'seen'>,
+        table: OrgBinding[] = BOUND_ROWS,
+    ) => setup(settings, identity, {}, undefined, table, undefined, people)
+
+    it('hands over the session and the bound row it acts in, under the provider’s organizations', async () => {
+        const { seen, people } = sightings()
+        const { auth } = run({ tenancy: MULTI, orgSource: PROVIDER }, HARBOR_PERSON, people)
+        await auth.getCurrentUser()
+        await auth.requireUser()
+        await auth.requireRole('member')
+        expect(seen).toHaveBeenCalledTimes(3)
+        expect(seen.mock.calls[0]![0]).toEqual({
+            user: { ...PROVIDER_USER, tenantSlug: 'harbor' },
+            org: { tenantId: 'tenant-harbor', orgId: 'row-depot', providerOrgId: 'org_depot' },
+        })
+    })
+
+    it('hands over the home org with no row under a fixed org source', async () => {
+        const { seen, people } = sightings()
+        const { auth } = run({ tenancy: SINGLE, orgSource: FIXED }, NOBODY_SPECIAL, people)
+        await auth.getCurrentUser()
+        expect(seen).toHaveBeenCalledTimes(1)
+        expect(seen.mock.calls[0]![0]).toMatchObject({ user: { orgSlug: 'depot', role: 'none' }, org: null })
+    })
+
+    it('never from the other methods, and never for a credential', async () => {
+        const { seen, people } = sightings()
+        const { auth } = run({ tenancy: MULTI, orgSource: PROVIDER }, HARBOR_PERSON, people)
+        await auth.listMyOrgs()
+        await auth.setActiveOrg('depot')
+        await auth.refusal?.()
+        await auth.secondFactorCoversPerson?.()
+        await auth.pendingSecondFactor?.()
+        await auth.getMember('depot', 'user_other')
+        await auth.listMembers('depot')
+        expect(seen).not.toHaveBeenCalled()
+    })
+
+    it('never a session still owing the second factor the deployment requires', async () => {
+        const { seen, people } = sightings()
+        const { auth } = run(
+            { tenancy: MULTI, orgSource: PROVIDER, secondFactor: { kind: 'all' } },
+            HARBOR_PERSON,
+            people,
+        )
+        expect(await auth.getCurrentUser()).toBe(null)
+        await expect(auth.requireUser()).rejects.toBeInstanceOf(SecondFactorRequiredError)
+        expect(await auth.pendingSecondFactor?.()).not.toBe(null)
+        expect(seen).not.toHaveBeenCalled()
+    })
+
+    it('never a refused person, nor one in no org, nor one whose org is not bound', async () => {
+        const { seen, people } = sightings()
+        // Another tenant's claim under a single tenancy: refused.
+        const other = run(
+            { tenancy: SINGLE, orgSource: PROVIDER },
+            { ...NOBODY_SPECIAL, tenantClaim: 'lakeside' },
+            people,
+        )
+        expect(await other.auth.getCurrentUser()).toBe(null)
+        // A look-alike provider organization holding the slug of a row bound to another: placed in no org.
+        const unbound = BOUND_ROWS.map((row) => (row.slug === 'depot' ? { ...row, providerOrgId: 'org_other' } : row))
+        const lookAlike = run({ tenancy: MULTI, orgSource: PROVIDER }, HARBOR_PERSON, people, unbound)
+        expect(await lookAlike.auth.getCurrentUser()).toMatchObject({ orgSlug: '', role: 'none' })
+        expect(seen).not.toHaveBeenCalled()
+    })
+
+    it('answers as ever when the directory fails', async () => {
+        const seen = vi.fn(async () => {
+            throw new Error('the directory broke')
+        })
+        const { auth } = run({ tenancy: MULTI, orgSource: PROVIDER }, HARBOR_PERSON, { seen })
+        expect(await auth.getCurrentUser()).toMatchObject({ id: 'user_shared', orgSlug: 'depot' })
+        await expect(auth.requireUser()).resolves.toMatchObject({ id: 'user_shared' })
     })
 })

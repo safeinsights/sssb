@@ -15,7 +15,8 @@ import { OPEN_PERSONAL_DATA_REQUEST_STATES, type PersonalDataRequestKind } from 
  * - a job's `payload`, `result_key` and `error`, and a schedule's `spec` (the app's own shapes, which may hold anything);
  * - a webhook endpoint's `secret`, and its deliveries (what was sent to the endpoint, not about the person); its URL is
  *   kept without a user and password, a query or a fragment (`endpointUrl`);
- * - an inbound mail's `to_email`, `handler` and `error` (the app's routing, not what the person sent).
+ * - an inbound mail's `to_email`, `handler` and `error` (the app's routing, not what the person sent);
+ * - a directory row's `provider_org_id` (the team's binding to the identity provider, not about the person).
  *
  * Each section is keyed by its name in the copy (`sections/<name>.json`), and its rows are plain JSON: an instant is an
  * ISO-8601 string. A row with an `org_id` is filed under that team by the caller.
@@ -31,6 +32,7 @@ export const FRAMEWORK_EXPORT_SECTIONS = [
     'schedules',
     'webhookEndpoints',
     'inboundMail',
+    'peopleDirectory',
 ] as const
 export type FrameworkExportSection = (typeof FRAMEWORK_EXPORT_SECTIONS)[number]
 
@@ -68,7 +70,9 @@ function endpointUrl(value: string): string | null {
 /**
  * Reads the framework's part of the person's copy in `tenantId`: the notifications sent to them and their notification
  * preferences, the agreements they accepted, the audit events they acted in, the jobs they requested, the schedules and
- * the webhook endpoints they created, and the inbound mail sent from one of `emails` (matched ignoring case).
+ * the webhook endpoints they created, the inbound mail sent from one of `emails` (matched ignoring case), and what the
+ * people directory recorded of them in each team (migration 0028): every row of theirs, whether or not its team's
+ * binding still matches.
  */
 export async function readFrameworkExport(
     db: DbPort,
@@ -170,6 +174,14 @@ export async function readFrameworkExport(
                       .orderBy('created_at', 'asc')
                       .orderBy('id', 'asc')
                       .execute()
+        const directory = await trx
+            .selectFrom('people_directory')
+            .select(['org_id', 'name', 'email', 'first_seen_at', 'last_seen_at'])
+            .where('tenant_id', '=', tenantId)
+            .where('user_id', '=', userId)
+            .orderBy('first_seen_at', 'asc')
+            .orderBy('id', 'asc')
+            .execute()
         return {
             teams: new Map(orgs.map((org) => [org.id, { slug: org.slug, name: org.name }])),
             sections: {
@@ -234,6 +246,13 @@ export async function readFrameworkExport(
                     body_html: row.body_html,
                     status: row.status,
                     received_at: iso(row.created_at),
+                })),
+                peopleDirectory: directory.map((row) => ({
+                    org_id: row.org_id,
+                    name: row.name,
+                    email: row.email,
+                    first_seen_at: iso(row.first_seen_at),
+                    last_seen_at: iso(row.last_seen_at),
                 })),
             },
         }

@@ -1,4 +1,5 @@
 import { findOrg } from '@sssb/app-config/seed'
+import { authSettings } from '../adapters/auth-tenancy'
 import { publicOrigin } from '../adapters/edge-headers'
 import { auth, db, isSimulated, jobs } from '../adapters/index'
 import { bumpWorldAgreement, listWorldAgreements } from '../adapters/fake/agreements'
@@ -26,6 +27,7 @@ import {
 } from '../adapters/fake/simulator-admin'
 import { listCaughtWebhooks, readFailingEndpoints, setEndpointFailing } from '../adapters/fake/webhooks'
 import { signInAsWorldControl } from '../adapters/fake/world-sign-in'
+import { peopleDirectoryOf } from '../adapters/people-directory'
 import type { ScrubResult } from '../components/simulator/errors-app'
 import type { AnalyticsEvent, AuditEntry } from '../components/simulator/events-app'
 import type { HookDeliveryRow, HookEndpointRow } from '../components/simulator/hooks-app'
@@ -33,7 +35,7 @@ import type { InboundEmailRow } from '../components/simulator/inbound-app'
 import type { WorldJobLike, ScheduleRowLike } from '../components/simulator/jobs-app'
 import type { MailItem } from '../components/simulator/mail-app'
 import type { SmsMessageRow } from '../components/simulator/messages-app'
-import type { Person } from '../components/simulator/people-app'
+import type { Person, PersonSighting } from '../components/simulator/people-app'
 import type { FeatureFlag, Snapshot, SnapshotAgreement } from '../components/simulator/snapshots-app'
 import { DEMO_INBOUND_DOMAIN, formatInboundRecipient, simulatedSenderVerdict } from '../core/inbound-email'
 import { LOCALES } from '../core/locale'
@@ -60,6 +62,7 @@ import {
 import { refuseCrossSite } from './cross-site'
 import { applyDemoPreset } from './demo-presets'
 import { SECOND_FACTOR_ROUTES } from './simulated-second-factor'
+import { peopleSightings } from './simulator-sightings'
 import { dispatchWebhook } from './webhook-dispatch'
 
 /**
@@ -278,7 +281,16 @@ async function summary(): Promise<Response> {
 
     // Seeded people and those who accepted an invite are accounts; a pending invite is a People row too, with no
     // account yet, read live from the invite store.
-    const accounts: Person[] = listAllPeople().map((person) => {
+    const everyone = listAllPeople()
+    // After `getCurrentUser` above, which records the signed-in person, so a sighting it has just written shows here.
+    // A readout beside the rows: a directory that cannot be read leaves them without it, never the panel without them.
+    const seen = await peopleSightings(db, peopleDirectoryOf(db), authSettings().orgSource, everyone).catch(
+        (error: unknown) => {
+            console.error('[simulator] the people directory could not be read', error)
+            return new Map<string, PersonSighting[]>()
+        },
+    )
+    const accounts: Person[] = everyone.map((person) => {
         const key: PersonKey = `person:${person.id}`
         return {
             key,
@@ -291,6 +303,7 @@ async function summary(): Promise<Response> {
             hasAccount: true,
             unreadMail: unreadFor(key, person.email),
             authenticator: secondFactorStateFor(person.id).factors.includes('authenticator'),
+            lastSeen: seen.get(person.id) ?? [],
         }
     })
     const invited: Person[] = readInvites().map((invite) => {
