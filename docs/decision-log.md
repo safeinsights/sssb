@@ -12721,6 +12721,43 @@ wording. Decisions made here:
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
 
+## The release's notes and changelogs are regenerated, not trusted (2026-12-11, `ci/verify-release-notes-changelogs`)
+
+safeinsights/sssb#337: `verify-release`, run in `push` before the release app's token exists, accepted any text as the
+release notes (if it began with the right heading) and as each package's `CHANGELOG.md`. `plan` writes both, with
+dependency code (`@changesets/*`, `@manypkg/*`, Prettier) running there. That text lands on `main` unreviewed, and
+`github-release` publishes the notes. Decisions made here:
+
+- **The notes are regenerated from HEAD's changesets and compared byte for byte.** `push` copies
+  `scripts/release-notes.mjs` beside the checker, from the same checkout and before it applies the patch. The module
+  is dependency-free, so the lone copy can assemble the notes itself. Without the module, `verify-release` accepts
+  nothing.
+- **Changesets writes no changelog any more; SSSB's own code does, and the check regenerates it exactly.** The
+  issue's open question was whether Changesets' changelog can be regenerated without dependencies. It cannot: the
+  changelog module and Prettier both run there, and Prettier's markdown output cannot be predicted from the input. So
+  `changelog` is `false` in `.changeset/config.json`. `prepare` writes each released package's entry with
+  `changelogEntry` and `withChangelogEntry` from `release-notes.mjs`: the version, the titles of the changesets that
+  name the package under the bump each gives it ("No changes in this release." for a group member none names), and a
+  link to the release's notes on its tag. `verify-release` builds the same text from HEAD's changelog and changesets,
+  and requires every released package's changelog to be exactly that. The entries carry no commit hashes and no bodies
+  any more. The bodies are in the notes, which are the adopter's document (ADR-0014 part 10), and the link leads there.
+    - Rejected: comparing the new entry's text, normalised, against the changesets. Any normalisation loose enough to
+      absorb Prettier's rewriting leaves room for text that is not in a changeset.
+    - Rejected: keeping Changesets' changelog and replicating its assembly. That ties the check to Changesets' internals
+      and still leaves Prettier.
+- **The changelogs already on `main` stay as Changesets wrote them.** A new entry goes above the newest `## x.y`
+  heading, so a release's changelog is HEAD's unchanged plus one entry.
+- **A changeset title starts with a letter, a digit that does not number a list, or inline code.** The title becomes
+  a list item (`- <title>`). There `### 1. Foo` would be a nested list, and `_ _ _` a rule, `[ref]: x` a link
+  definition, `[x] Foo` a task box. Prettier rewrites some of these, so the release commit's changelog would fail
+  `pnpm lint` after its tag exists; the rest render as something other than a title. The shape lint refuses such a
+  title on the PR that writes it. A list of forbidden markers was tried first, and each of two review rounds found a
+  marker it missed, so it is an allowlist. No title in the changesets' history or in `docs/releases/` falls outside it.
+  Rejected: escaping the marker in the changelog, which would need a rule for every marker that Prettier leaves alone
+  exactly as written.
+- **The comparison is byte for byte** (the staged blob against the expected text's UTF-8), and `git`'s output buffer
+  is 256 MiB, since a changelog grows with every release.
+
 ## Every migrate refuses an `app_user` that is not ordinary (2026-12-11, `fix/app-user-ordinary`)
 
 Migration 0001 creates `app_user` only where it does not exist, and adopts an existing one as it is; with `BYPASSRLS`,
