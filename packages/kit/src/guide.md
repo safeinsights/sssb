@@ -44,9 +44,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - The fences hold in `src/` and `config/`, so a module there loads no code they do not lint
   (`sssb/no-unfenced-import`): nothing of the app's from beside them (a `lib/`, `infra/`, `tests/`, a script, a root
   tool config), whether by a path or an alias of the app's own, nothing by a path beside the app, and no test, story or
-  instrumentation hook. A module chosen when the code runs is refused, but for a template of data files (a catalog's
-  `../../messages/${locale}.json`). Code a route uses lives under `src/`. Type-only imports, data files (a catalog's `.json`, a stylesheet, an image),
-  packages, and a test's or a story's own helpers are fine.
+  instrumentation hook. A module chosen when the code runs is refused, but for a template of data files (the app's
+  catalog for a locale, as `src/app-config/messages.ts` loads it by a template). Code a route uses lives
+  under `src/`. Type-only imports, data files (a catalog's `.json`, a stylesheet, an image), packages, and a test's or a
+  story's own helpers are fine.
 - Deployment and service parameters exist only in `config/params.ts`. Secret values never enter the repository.
 - A real-mode production build needs `CLERK_AUTHORIZED_PARTIES`, the origins the app is served from (cutover row
   `auth-dev`): unset, Clerk would accept a session token minted for any origin its instance serves. Without it the

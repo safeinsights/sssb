@@ -12952,6 +12952,7 @@ safeinsights/sssb#336. Decisions made here:
   `sssb/no-path-into-kit` finds it, so the rule takes no options and an app created after the config loaded is covered.
   Rejected: passing the preset's `root` as an option, which `sssb check-fences` compares exactly and which differs
   between a workspace config (`apps/*`) and the app's own.
+
 ## Saying when personal-data requests stay due (2026-12-11, `fix/personal-data-overdue`, safeinsights/sssb#485)
 
 safeinsights/sssb#485 left two questions open. Decisions made here:
