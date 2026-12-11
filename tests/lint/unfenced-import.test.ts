@@ -76,11 +76,17 @@ describe(RULE, () => {
         expect(await fired(ROUTE, "export { auth } from '@sssb/kit/adapters/index'\n")).toEqual([])
     })
 
-    it('refuses a test or a story under src/, which the fences exempt, and leaves one test to another', async () => {
-        for (const to of ['@/domain/zz.test', '../../../domain/zz.stories', '../../../components/zz.stories.tsx']) {
+    it('refuses a test, a story or an instrumentation hook under src/, which the fences exempt, and leaves one test to another', async () => {
+        for (const to of [
+            '@/domain/zz.test',
+            '../../../domain/zz.stories',
+            '../../../components/zz.stories.tsx',
+            '@/instrumentation',
+            '../../../instrumentation-client',
+        ]) {
             const findings = await fired(ROUTE, `export { x } from '${to}'\n`)
             expect(findings, to).toHaveLength(1)
-            expect(findings[0]!.message).toContain('a test or a story, which the fences exempt')
+            expect(findings[0]!.message).toContain('which the fences exempt')
         }
         expect(await fired(`${APP}/src/domain/zz.test.ts`, "export { x } from './yy.test'\n")).toEqual([])
     })
@@ -96,6 +102,23 @@ describe(RULE, () => {
         ]) {
             expect(await fired(ROUTE, code), code).toHaveLength(1)
         }
+        // What a bundler folds to a constant, or reads as a context: a `+` of strings, a template of literals, a
+        // const bound to either, `import.meta.webpackContext`, and a data extension behind a query.
+        for (const code of [
+            "export const load = () => import('../../../../lib/' + 'raw')\n",
+            "export const raw = require('../../../../lib/' + 'raw')\n",
+            "const where = '../../../../lib/' + 'raw'\nexport const load = () => import(where)\n",
+            "export const load = () => import(`${'../../../../lib/raw'}`)\n",
+            "export const load = () => import(`..${'/../../../lib/raw'}`)\n",
+            "export const load = (n: string) => import('../../../../lib/' + n)\n",
+            "export const all = import.meta.webpackContext('../../../../lib')\n",
+            "const n = 'raw'\nexport const load = (m: string) => import(`../../../../lib/${m}.ts?.json`)\n",
+            'export const load = (m: string) => import(`../../../../lib/${m}.ts#.json`)\n',
+        ]) {
+            expect(await fired(ROUTE, code), code).toHaveLength(1)
+        }
+        // A cycle of consts ends, and loads nothing it can name.
+        expect(await fired(ROUTE, 'const a = b\nconst b = a\nexport const x = () => import(a)\n')).toEqual([])
         // A template whose prefix stays under src/, and a glob there, are fine; so are a catalog's and a glob of data.
         expect(
             await fired(ROUTE, 'export const load = (l: string) => import(`../../../../messages/${l}.json`)\n'),

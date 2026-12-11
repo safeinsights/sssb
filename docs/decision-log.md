@@ -12818,8 +12818,13 @@ safeinsights/sssb#336. Decisions made here:
 - **Aliases are resolved with the app's own TypeScript and tsconfig** (`paths`, `baseUrl`, package.json `imports`),
   loaded from the app's directory as `@sssb/tools` loads the app's tools; `@/` stays the fallback where that does not
   resolve (a file not yet written). Rejected: following `@/` alone, which left `@lib/*`, `~/*` and `#lib/*` open.
-- **A test or a story under `src/` is refused as an import of a module that is neither**: the fences exempt them, so
-  one would relay what they forbid. The dynamic forms are read where their directory is static: a template's prefix, a
+- **The app is the nearest directory with a `package.json` and a `src/`.** Rejected: climbing to an outer app whose
+  `src/` holds it, which a stray `package.json` with a `src/` above a workspace (`~/src/…`) turned into a silent pass
+  for everything; a nested package inside an app's `src/` is an app of its own here, and the app's code around it is
+  beside it, which a path is refused as. In a long-lived ESLint process (an editor) the app's tsconfig is read again
+  when it or the app's `package.json` changes, not when a base it `extends` does.
+- **A test, a story or an instrumentation hook under `src/` is refused as an import of a module that is none of
+  them**: the fences exempt them, so one would relay what they forbid. The dynamic forms are read where their directory is static: a template's prefix, a
   `const` bound to a literal, `createRequire(…)(…)`, `require.context(…)` and `import.meta.glob(…)`.
 - **How the app is found.** The nearest directory above the file with a `package.json` and a `src/`, as
   `sssb/no-path-into-kit` finds it, so the rule takes no options and an app created after the config loaded is covered.

@@ -318,6 +318,32 @@ describe('a module beside src/ that would launder what the fences forbid', () =>
             'src/app/api/zz/route.ts': ROUTE('../../../../lib/raw.json'),
         })
         expect(await problemsOf(named)).toContainEqual(expect.stringMatching(UNFENCED))
+        // A template of `.json` names loads `raw.json.ts` too, where one is there to load; a catalog directory is data.
+        const shadowed = scratchApp('', {
+            'lib/raw.json.ts': LAUNDERS,
+            'src/app/api/zz/route.ts':
+                'export async function GET() {\n    const n = String(Date.now())\n' +
+                '    return Response.json(await import(`../../../../lib/${n}.json`))\n}\n',
+        })
+        expect(await problemsOf(shadowed)).toContainEqual(
+            expect.stringMatching(/^src\/app\/api\/zz\/route\.ts:3: sssb\/no-unfenced-import reports it/),
+        )
+        const catalog = scratchApp('', {
+            'lib/en.json': '{}',
+            'src/app/api/zz/route.ts':
+                'export async function GET() {\n    const n = String(Date.now())\n' +
+                '    return Response.json(await import(`../../../../lib/${n}.json`))\n}\n',
+        })
+        expect(await problemsOf(catalog)).toEqual([])
+        // Under verbatimModuleSyntax an import of types alone still runs the module.
+        const verbatim = withTypescript(
+            scratchApp('', {
+                'tsconfig.json': JSON.stringify({ compilerOptions: { verbatimModuleSyntax: true } }),
+                'lib/raw.ts': `${LAUNDERS}export type T = string\n`,
+                'src/app/api/zz/route.ts': "import { type T } from '../../../../lib/raw'\nexport const t: T[] = []\n",
+            }),
+        )
+        expect(await problemsOf(verbatim)).toContainEqual(expect.stringMatching(UNFENCED))
         // A directory beside the app, one `../` further out.
         const workspace = realpathSync(makeTestTmpDir('check-fences-ws-'))
         mkdirSync(path.join(workspace, 'shared'), { recursive: true })
