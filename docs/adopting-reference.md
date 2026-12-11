@@ -478,7 +478,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 183 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 154 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 155 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -1169,6 +1169,21 @@ Under a single tenancy an account that claims no tenant is found too, so on a sh
 person by address or id, see the name and verified addresses of any such account, another product's users included,
 and may erase one (under a fixed org source its account is kept; under the provider's, `'delete'` deletes it unless it
 is in an org outside your tenant's) or ask for its copy, which only that person can download.
+
+**Whether SSSB keeps a directory of the people it has seen: `peopleDirectory`** (safeinsights/sssb#474). `SssbApp`
+sets `AUTH_PEOPLE_DIRECTORY` from it.
+
+- **`'sign-in'`** (the default): the auth port records each signed-in person in `people_directory` from their own
+  session, per team they act in: their name and, only while the provider says it is verified, their primary address.
+  Under the provider's organizations it records a person with standing in a bound team; under a fixed org source,
+  only those your abilities seam's `peopleDirectoryRecords` admits, and nobody without it. `loadPeopleNames` and
+  `loadAuditActors` then name people from it, former members included, on their own team's records (under a fixed org
+  source, only for a caller that authorized on a subject of its own and passes `authorizedByApp: true`). Say so in
+  your privacy notice.
+- **`'off'`**: nothing more is recorded, and nobody is named from it, for an app that names people from a table of its
+  own (`appPeople`). Rows already recorded stay, for the person's erasure and their copy of their data.
+
+The guide's "Personal data" section has what a row holds and how long it stays.
 
 **Your routes must authorize reads.** A session's org says where a person is placed, not that they may read there: with
 a fixed org source, every user the provider signs in is placed in your home org. A route that lists the org's data by

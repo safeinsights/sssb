@@ -8,6 +8,7 @@ import {
     type AuditEventRow,
 } from './audit-list'
 import type { AbilityActor } from '../core/abilities'
+import type { DbPort } from '../ports/db'
 import { auditListScope, type AuditListScope } from './audit-list-scope'
 import { parseDbKeysetCursor } from './keyset'
 import type { RlsProofSuite } from './rls-proofs'
@@ -192,6 +193,20 @@ export const auditListProofs: RlsProofSuite = async (context) => {
     const crossedBack = reader(demoTenantId, alphaOrg)
     expect((await readPage(crossedBack, {}, null, 50)).rows.length).toBe(0)
     expect((await listAuditActorIds(dbPort, crossedBack)).length).toBe(0)
+    // ...and without RLS at all: a port whose transactions run on the privileged connection, which skips row-level
+    // security as a superuser pool role would. Each query names the scope's tenant itself, so a scope crossing tenants
+    // still reads nothing, while the control (the scope's own tenant) reads its rows.
+    const unpoliced: DbPort = { ...dbPort, withTenant: (_tenantId, fn) => db.transaction().execute(fn) }
+    /** Whether each of the three queries finds anything in `scope` through that port: a page, actors, `actor` acting. */
+    const unpolicedSees = async (scope: AuditListScope, actor: string) => [
+        (await listAuditEvents(unpoliced, scope, {}, { after: null, limit: 50 })).rows.length > 0,
+        (await listAuditActorIds(unpoliced, scope)).length > 0,
+        await auditActorActsIn(unpoliced, scope, actor),
+    ]
+    expect((await unpolicedSees(alpha, 'person-a')).join()).toBe('true,true,true')
+    // Another tenant's org, its own actor asked about: what the org conjunct alone would find.
+    expect((await unpolicedSees(crossed, 'person-d')).join()).toBe('false,false,false')
+    expect((await unpolicedSees(crossedBack, 'person-a')).join()).toBe('false,false,false')
 
     // (e) the actor candidates: the org's people, most recently active first, never a `:` id (the erased person's
     // pseudonym, a system writer), never someone whose only rows are their own copy, never another org's.

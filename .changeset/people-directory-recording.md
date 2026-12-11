@@ -25,4 +25,5 @@ nobody unless the app's `peopleDirectoryRecords` rule admits them (the seam entr
 notice. An app that names people from a table of its own and wants none kept sets
 `auth: { …, peopleDirectory: 'off' }` in `config/params.ts`.
 
-**Now deletable.** Nothing yet: the reader that names people from the directory comes in a later release.
+**Now deletable.** What naming people from the directory replaces is under "Name people by id, from the people
+directory, under either org source", in this release.

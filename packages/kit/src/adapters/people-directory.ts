@@ -63,7 +63,9 @@ export const FAILED_KEY_MS = 5 * 60 * 1_000
 /**
  * After a write the database could not take (no answer in time, a connection or resource error), how long nothing is
  * tried in this process at all: a database that is down or resuming is not asked on every request. A write the
- * database refused for its data holds off that person alone.
+ * database refused for its data holds off that person alone, and so does the app's rule throwing, unless its error
+ * says the database could not answer ({@link ruleSaysUnavailable}). A sighting that runs over its second, the rule's
+ * time included, is taken for a database that could not answer.
  */
 export const FAILED_PROCESS_MS = 30 * 1_000
 /** How many sightings, and failures, a process remembers; the oldest is forgotten first. */
@@ -192,15 +194,21 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
 
     /**
      * Whether the rules admit the person, and where to record them, or null. A rule that throws records nobody, and is
-     * not taken for a "no": the throw goes to the caller, which holds the person off a while and asks again.
+     * not taken for a "no": the throw goes to the caller as a {@link RuleThrew}, which holds that person off a while
+     * and asks again, and holds off the process only when the rule's own error says the database could not answer.
      */
     const admitted = async ({ user, org }: SeenSession): Promise<SeenSession['org']> => {
         if (!fixed) return org !== null && hasStanding(user.role) ? org : null
         if (!options.rule) return null
-        const answer: unknown = await options.rule(
-            { userId: user.id, tenantSlug: user.tenantSlug, orgSlug: user.orgSlug, role: user.role },
-            { db },
-        )
+        let answer: unknown
+        try {
+            answer = await options.rule(
+                { userId: user.id, tenantSlug: user.tenantSlug, orgSlug: user.orgSlug, role: user.role },
+                { db },
+            )
+        } catch (error) {
+            throw new RuleThrew(error)
+        }
         return answer === true ? homeOrg(user) : null
     }
 
@@ -253,6 +261,13 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
         // A write that ran over and then failed is one failure: reported once.
         const reported = (failedUntil.get(key) ?? 0) > at
         bounded(failedUntil, key, at + FAILED_KEY_MS)
+        if (error instanceof RuleThrew) {
+            // The app's code, not the write: a rule that throws for one person stops nobody else's sightings, unless its
+            // error says the database could not answer.
+            if (ruleSaysUnavailable(error.thrown)) pausedUntil = at + FAILED_PROCESS_MS
+            if (!reported) log(`[people-directory] peopleDirectoryRecords threw: ${describeFailure(error.thrown)}`)
+            return
+        }
         if (unavailable(error)) pausedUntil = at + FAILED_PROCESS_MS
         if (!reported) log(`[people-directory] a sighting was not recorded: ${describeFailure(error)}`)
     }
@@ -339,11 +354,66 @@ function sightingHash(key: Buffer, session: SeenSession): string {
         .digest('base64url')
 }
 
+/**
+ * The app's `peopleDirectoryRecords` threw: its error, wrapped so that the failure is told from the write's. Never
+ * logged whole (the message is the app's, and may name the person).
+ */
+class RuleThrew extends Error {
+    readonly thrown: unknown
+    constructor(thrown: unknown) {
+        super('peopleDirectoryRecords threw')
+        this.thrown = thrown
+        this.name = 'RuleThrew'
+    }
+}
+
 /** Whether the database could not take the write at all (no answer in time, a connection or resource error). */
 function unavailable(error: unknown): boolean {
     if (typeof error !== 'object' || error === null) return true
     const code = (error as { code?: unknown }).code
     return typeof code !== 'string' || !SQLSTATE.test(code) || UNAVAILABLE.test(code)
+}
+
+/**
+ * The network errnos of a database that cannot be reached: never a file's (`ENOENT`), Node's own `ERR_*` codes, nor an
+ * app's. An errno cannot say which host failed, so a rule's call to another service that fails with one is read as the
+ * database's too.
+ */
+const NETWORK_ERRNOS: ReadonlySet<string> = new Set([
+    'ECONNRESET',
+    'ECONNREFUSED',
+    'ECONNABORTED',
+    'ETIMEDOUT',
+    'EPIPE',
+    'EHOSTUNREACH',
+    'EHOSTDOWN',
+    'ENETUNREACH',
+    'ENETDOWN',
+    'EADDRNOTAVAIL',
+    'EAI_AGAIN',
+    'ENOTFOUND',
+])
+
+/**
+ * Whether an error from the app's rule says that the database could not answer: SSSB's own `DatabaseUnavailableError`
+ * (the Data API transport's resuming, throttled or timed-out call, which carries no code), or, on it or a `cause`
+ * under it, a SQLSTATE of a connection, resource or operator class, or one of {@link NETWORK_ERRNOS}. Anything else
+ * (a `TypeError`, a plain `Error`, Node's `ERR_INVALID_URL`, an app's own code) is the rule's own and says nothing of
+ * the database.
+ * ({@link unavailable} reads a write's error with no code the other way: only the driver and the deadline throw there.)
+ * Matched by name, not by class, so it holds whichever copy of the errors module threw it (the dev server loads
+ * several copies of a module, as {@link EPOCH} says).
+ */
+function ruleSaysUnavailable(error: unknown): boolean {
+    let current: unknown = error
+    for (let depth = 0; depth < 5 && typeof current === 'object' && current !== null; depth++) {
+        const { name, code, cause } = current as { name?: unknown; code?: unknown; cause?: unknown }
+        if (name === 'DatabaseUnavailableError') return true
+        if (typeof code === 'string' && (SQLSTATE.test(code) ? UNAVAILABLE.test(code) : NETWORK_ERRNOS.has(code)))
+            return true
+        current = cause
+    }
+    return false
 }
 
 /**

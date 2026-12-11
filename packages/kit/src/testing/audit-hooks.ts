@@ -3,6 +3,7 @@ import { type AuditHookRow, type AuditSubjectRef, auditRowExtra } from '../core/
 import type { AuthPort, AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import {
+    type AuditDetailResolver,
     type AuditDetailResolvers,
     type AuditHookContext,
     type AuditSubjectSearch,
@@ -51,8 +52,26 @@ export interface AuditHooksScopedOptions {
  * are run once more for the same reader with a `can` that admits nothing, where neither may answer. A hook reads the app's own tables in the reader's tenant, so only the hook can keep to
  * the reader's team and to what the reader may open, through `context.scope.orgId` and `context.can`; this is the test
  * that it does. Call it from the app's tests with the hooks its route uses.
+ *
+ * It fails when handed nothing to prove (no detail hook and no subject search), and on a `details` entry that is not a
+ * function. What it cannot check is the seed: that a foreign subject really exists, in another team of the tenant. A
+ * seed whose foreign rows name records that do not exist passes every foreign assertion without proving any scoping;
+ * only the pass with a `can` that admits nothing holds whatever the seed says. Seed real records.
  */
 export async function expectAuditHooksScoped(options: AuditHooksScopedOptions): Promise<void> {
+    // Every own key, as `loadAuditPage` finds a verb's hook (`Object.hasOwn`), enumerable or not. An entry left
+    // undefined is no hook; anything else that is not a function is a mistake, which the list would skip unproven.
+    const details: Readonly<Record<string, unknown>> = options.details ?? {}
+    const entries = Object.getOwnPropertyNames(details)
+        .map((verb): [string, unknown] => [verb, details[verb]])
+        .filter(([, resolver]) => resolver !== undefined)
+    for (const [verb, resolver] of entries)
+        expect(typeof resolver, `details["${verb}"] is not a function: its hook is unproven`).toBe('function')
+    const hooks = entries.filter((entry): entry is [string, AuditDetailResolver] => typeof entry[1] === 'function')
+    expect(
+        hooks.length > 0 || options.subjectSearch !== undefined,
+        'expectAuditHooksScoped was handed no detail hook and no subject search: it proves nothing',
+    ).toBe(true)
     const context = await auditHookContext(options.deps, options.reader)
     const { foreign, own, terms } = await options.seed(context)
     const foreignRows = new Set(foreign.rows.map((row) => row.id))
@@ -62,8 +81,7 @@ export async function expectAuditHooksScoped(options: AuditHooksScopedOptions): 
     const extras = (answers: ReadonlyMap<string, unknown>, rows: readonly AuditHookRow[]) =>
         rows.map((row) => auditRowExtra(answers.get(row.id)))
 
-    for (const [verb, resolver] of Object.entries(options.details ?? {})) {
-        if (typeof resolver !== 'function') continue
+    for (const [verb, resolver] of hooks) {
         const theirs = foreign.rows.filter((row) => row.action === verb)
         const ours = own.rows.filter((row) => row.action === verb)
         expect(theirs.length, `seed gave no foreign row of ${verb}: its hook is unproven`).toBeGreaterThan(0)

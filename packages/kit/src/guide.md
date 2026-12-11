@@ -215,8 +215,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   identity provider says it is verified, the primary address their own session carries, and when they were first and
   last seen there: recorded as they use the app, never from a listing of the identity provider's users. Under the
   provider's organizations it records a person with standing in a bound team; under a fixed org source nobody, unless
-  the abilities seam exports `peopleDirectoryRecords` (a `PeopleDirectoryRule` from `@sssb/kit/core/people-directory`,
-  which imports types only, names people by `userId` from your own data, and records only on `true`). A row stays while
+  the abilities seam exports `peopleDirectoryRecords` (a `PeopleDirectoryRule`, imported with `import type` from
+  `@sssb/kit/core/people-directory` since the abilities module is bundled for the browser too; it names people by
+  `userId` from your own data, and records only on `true`). A row stays while
   its team exists, until the person is erased: say so in your privacy notice. Their erasure
   deletes their rows, their copy lists them (`peopleDirectory`), and an account an erasure kept (`AUTH_ACCOUNT_ERASURE=keep`) may be recorded again when a later session of theirs acts in a team the rules admit them to. `params.auth.peopleDirectory: 'off'` records
   nothing more and names nobody from it, and keeps what was recorded for the erasure and the copy. Never read or write
@@ -514,7 +515,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   exports of a seam module, which the static demo bundles. A hook is handed rows an erasure did not touch, never their
   actors. It reads your tables only in `context.scope.orgId`, answers only for a subject `context.can('read', …)` admits
   (its `orgId` the row's `org_id`, never the slug), and names a person only through `context.personLabels`, called
-  outside `context.withTenant`. Prove it with `expectAuditHooksScoped` (`@sssb/kit/testing`). What a hook should say
+  outside `context.withTenant`. Prove it with `expectAuditHooksScoped` (`@sssb/kit/testing`), handing it every hook
+  your route passes; its seed must create real records in another team of the tenant, since a foreign row naming a
+  record that does not exist passes without proving anything. What a hook should say
   about a change, record on the audit row as an id or a code (`detail`), never a name or an address.
 - Times are shown in the display time zone, with the zone's short name; storage stays UTC. The zone is the person's
   own, else their team's, else `params.ui.timeZone` (an IANA name, which `SssbApp` passes as `DISPLAY_TIME_ZONE`, the

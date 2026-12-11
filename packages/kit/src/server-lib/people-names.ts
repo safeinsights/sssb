@@ -8,6 +8,7 @@ import {
     PEOPLE_DIRECTORY_MAX_IDS,
     type PeopleDirectoryReader,
 } from '../core/people-directory'
+import { personIds } from '../core/person-ids'
 import { orgBindingsForSlugs } from '../db/org-lookup'
 import type { AuthPort, AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
@@ -82,7 +83,7 @@ export async function loadPeopleNames(
         authorize(user, user.orgSlug, 'read', { type: 'Membership', orgId: user.orgSlug })
     }
 
-    const wanted = [...new Set(ids.filter((id) => id !== '' && !id.includes(':')))]
+    const wanted = personIds(ids)
     const [row] = (await orgBindingsForSlugs(deps.db, [user.orgSlug], user.tenantSlug)).filter(
         (org) => org.slug === user.orgSlug,
     )

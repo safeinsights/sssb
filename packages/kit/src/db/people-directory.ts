@@ -1,4 +1,5 @@
 import { type DirectoryEntry, type DirectoryScope, PEOPLE_DIRECTORY_MAX_IDS } from '../core/people-directory'
+import { personIds } from '../core/person-ids'
 import type { DbPort } from '../ports/db'
 
 /**
@@ -132,7 +133,7 @@ async function rowsFor(db: DbPort, scope: DirectoryScope, ids: readonly string[]
     if (ids.length > PEOPLE_DIRECTORY_MAX_IDS) {
         throw new Error(`a people directory lookup takes at most ${PEOPLE_DIRECTORY_MAX_IDS} ids (got ${ids.length})`)
     }
-    const wanted = [...new Set(ids.filter((id) => id !== '' && !id.includes(':')))]
+    const wanted = personIds(ids)
     if (wanted.length === 0) return []
     return db.withTenant(scope.tenantId, (trx) =>
         trx

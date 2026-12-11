@@ -31,6 +31,7 @@ import {
 } from '../core/audit-list'
 import type { KeysetPosition } from '../core/keyset'
 import { PEOPLE_DIRECTORY_MAX_IDS, type PeopleDirectoryReader } from '../core/people-directory'
+import { personIds } from '../core/person-ids'
 import { canonicalTimeZone, zonedDayEnd, zonedDayStart } from '../core/time-zone'
 import { AUDIT_LIST_MAX_IDS, auditActorActsIn, listAuditActorIds, listAuditEvents } from '../db/audit-list'
 import { auditListScope, type AuditListScope } from '../db/audit-list-scope'
@@ -257,10 +258,7 @@ function peopleSourceFor(
     return async (ids) => {
         // Never an id holding a `:` (an erasure token, a machine, a system writer), at most the reader's own source's
         // bound; an id the source does not name stays unnamed.
-        const wanted = [...new Set(ids.filter((id) => id !== '' && !id.includes(':')))].slice(
-            0,
-            PEOPLE_DIRECTORY_MAX_IDS,
-        )
+        const wanted = personIds(ids).slice(0, PEOPLE_DIRECTORY_MAX_IDS)
         if (wanted.length === 0) return auditActorsOf('', [])
         return loadAuditActors(deps, user, {
             ids: wanted,
@@ -272,7 +270,7 @@ function peopleSourceFor(
 
 /** Ids that are no erasure token, machine or system writer's, at most the list's bound. */
 function plainIds(ids: readonly string[]): string[] {
-    return [...new Set(ids.filter((id) => id !== '' && !id.includes(':')))].slice(0, AUDIT_LIST_MAX_IDS)
+    return personIds(ids).slice(0, AUDIT_LIST_MAX_IDS)
 }
 
 /**
@@ -328,8 +326,9 @@ export async function loadAuditPage<Verb extends string = string>(
     // a walk, whoever has acted since. An unnamed id, a `:` id and an id that never acted here are refused alike.
     if (query.actor !== undefined) {
         const actor = query.actor
-        // Both asked, always, and refused alike: neither the answer nor how long it took tells "the source names this
-        // id" from "this id acted here".
+        // Both asked, always, and refused alike: the answer never tells "the source names this id" from "this id acted
+        // here". How long it takes may tell whether the id acted here (with no index on the actor, the read may scan the
+        // team's whole trail for an id with none, safeinsights/sssb#507), which the reader may read anyway.
         const [names, acted] = await Promise.all([people([actor]), auditActorActsIn(deps.db, scope, actor)])
         if (!names.names.has(actor) || !acted) throw new AuditListQueryError('actor')
         filter.actorIds = [actor]
