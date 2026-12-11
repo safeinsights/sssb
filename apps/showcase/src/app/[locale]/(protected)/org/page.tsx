@@ -1,10 +1,9 @@
-import { findOrg } from '@app/seed'
 import { setRequestLocale } from 'next-intl/server'
 import { redirect } from 'next/navigation'
 import { auth, isSimulated } from '@sssb/kit/adapters/index'
 import { authorize, canInActiveOrg } from '@sssb/kit/authz/authorize'
-import { canManageOrg, ORG_ASSIGNABLE_ROLES } from '@sssb/kit/core/roles'
 import { canReadAuditList } from '@sssb/kit/server-lib/audit-list'
+import { teamScreenProps } from '@sssb/kit/server-lib/team'
 import { OrgGlue } from './org-glue'
 
 export default async function OrgPage({ params }: { params: Promise<{ locale: string }> }) {
@@ -18,15 +17,10 @@ export default async function OrgPage({ params }: { params: Promise<{ locale: st
     if (!canInActiveOrg(user, 'read', 'Membership')) redirect(`/${locale}/profile`)
     authorize(user, user.orgSlug, 'read', { type: 'Membership', orgId: user.orgSlug })
 
-    const members = await auth.listMembers(user.orgSlug)
-    const orgName = findOrg(user.orgSlug)?.name ?? user.orgSlug
-
+    // The team's name is its row's, which a rename updates (safeinsights/sssb#123), never the seed's.
     return (
         <OrgGlue
-            orgName={orgName}
-            members={members}
-            roles={[...ORG_ASSIGNABLE_ROLES]}
-            canManage={canManageOrg(user.role)}
+            {...await teamScreenProps(user)}
             simulated={isSimulated}
             locale={locale}
             activityHref={canReadAuditList(user) ? `/${locale}/org/activity` : null}

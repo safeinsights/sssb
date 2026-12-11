@@ -5,7 +5,7 @@
     },
     "auth": {
         "signInTitle": "Sign in",
-        "signInSubtitle": "One auth surface in every mode — local people in dev and demo, Clerk in production.",
+        "signInSubtitle": "Sign in to continue.",
         "personHint": "Pick a seeded person to sign in as:",
         "personMeta": "{role} · {tenant}",
         "pickerTooManyAttempts": "Too many wrong codes. Wait a few minutes, then pick the person again.",
@@ -141,7 +141,25 @@
         "inviteButton": "Send invite",
         "inviteSent": "Invitation sent to {email}",
         "inviteDuplicate": "That address is already a member or has a pending invitation.",
-        "inviteFailed": "Something went wrong sending the invitation. Please try again."
+        "inviteFailed": "Something went wrong sending the invitation. Please try again.",
+        "colActions": "Actions",
+        "you": "(you)",
+        "roleFor": "Role for {name}",
+        "remove": "Remove",
+        "removeLabel": "Remove {name} from the team",
+        "removeConfirm": "Remove {name} from the team?",
+        "revoke": "Withdraw",
+        "revokeLabel": "Withdraw the invitation to {email}",
+        "revokeConfirm": "Withdraw the invitation to {email}?",
+        "confirm": "Yes, do it",
+        "cancel": "Cancel",
+        "renameHeading": "Team name",
+        "renameLabel": "Name",
+        "renameButton": "Rename",
+        "renameSaved": "Saved.",
+        "lastAdmin": "A team needs at least one admin. Make someone else an admin first.",
+        "actionFailed": "That did not work. Please try again.",
+        "renameInvalid": "Enter a name of up to 80 characters, on one line."
     },
     "timeZone": {
         "browser": "Use my browser's time zone",
@@ -670,7 +688,10 @@
         },
         "actions": {
             "membership": {
-                "invited": "invited someone to the team"
+                "invited": "invited someone to the team",
+                "role-changed": "changed a member's role",
+                "removed": "removed someone from the team",
+                "invite-revoked": "withdrew an invitation"
             },
             "job": {
                 "submitted": "started a job"
@@ -697,7 +718,8 @@
             },
             "org": {
                 "binding-refused": "refused a sign-in through an organization the team is not linked to",
-                "time-zone-set": "changed the team's time zone"
+                "time-zone-set": "changed the team's time zone",
+                "renamed": "renamed the team"
             },
             "personal-data": {
                 "erasure-requested": "asked for a person's data to be erased",

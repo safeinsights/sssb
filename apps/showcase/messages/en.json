@@ -184,5 +184,8 @@
         "tickets": "Tickets",
         "attachments": "Attachments",
         "escalations": "Escalations"
+    },
+    "auth": {
+        "signInSubtitle": "One auth surface in every mode — local people in dev and demo, Clerk in production."
     }
 }

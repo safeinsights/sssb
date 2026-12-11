@@ -36,5 +36,12 @@
     },
     "auditGroups": {
         "dockets": "Dockets"
+    },
+    "personalData": {
+        "sections": {
+            "notifications": {
+                "title": "Harbor notices"
+            }
+        }
     }
 }

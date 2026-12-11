@@ -1,5 +1,66 @@
 # @sssb/create
 
+## 0.22.0
+
+### Patch Changes
+
+- 3be51fb: ### The generated app declares no SMS and no webhook endpoints
+
+    **Kind.** scaffold
+
+    **Action.** optional
+
+    **What changed.** The generated app's `src/app-config/notifications.ts` exports
+    `notificationChannels = ['in_app', 'email']`, and its `src/app-config/webhooks.ts` exports `webhookEndpoints = false`,
+    so its static demo no longer offers SMS preferences or a webhook endpoints card, which its server never had, and its
+    Simulator has no Messages tab: `tests/e2e/simulator.spec.ts` now expects none.
+
+    **To adopt.** Add the two exports as the seam-change entry describes, unless the app sends SMS or offers endpoints.
+    With `notificationChannels` set without SMS, a Simulator spec that expects the `simulator-tab-messages` tab expects
+    none instead.
+
+- 6b1f199: ### The static demo's catalog is a module with a test
+
+    **Kind.** scaffold
+
+    **Action.** optional
+
+    **What changed.** The generated app's static demo builds its catalog in `src/demo-static/messages.ts` with
+    `composeMessages`, and `src/demo-static/messages.test.ts` proves that every message of the app's catalog, an override
+    of a framework message included, is what the demo serves.
+
+    **To adopt.** Move the `MESSAGES` constant out of `src/demo-static/main.tsx` into `src/demo-static/messages.ts`,
+    written as `composeMessages({ framework: enFramework, app: enApp })` for each locale, import it in `main.tsx`, and copy
+    the test from a newly generated app.
+
+- b20aee3: ### The generated app has a team page, and accepts the invitations it sends
+
+    **Kind.** scaffold
+
+    **Action.** optional
+
+    **What changed.**
+
+    - The starter now has a team page at `/<locale>/org` (`src/app/[locale]/(protected)/org/`) and its routes under
+      `src/app/api/org/`. Every member of a team sees its members and pending invitations. Its managers invite people,
+      change roles, remove members, withdraw invitations and rename the team.
+    - An invitation's link lands on the starter's accept page, `/<locale>/accept-invite`
+      (`src/app/[locale]/accept-invite/page.tsx`), which renders SSSB's. Its simulated accept route is
+      `src/app/api/auth/accept-invite/route.ts`.
+    - The starter's header does not link the team page yet: open it by its URL, or link it from your navigation.
+
+    **To adopt.**
+
+    - Copy the starter's `src/app/[locale]/(protected)/org/` directory and its `src/app/api/org/` routes into your app.
+    - Unless your app already accepts invitations, copy `src/app/[locale]/accept-invite/page.tsx` and
+      `src/app/api/auth/accept-invite/route.ts` too.
+    - Link the team page from your navigation.
+
+    **Now deletable.**
+
+    - A team page of your own that only lists members and invites.
+    - A hand-written accept-invitation page that resolves the invitation and posts the name.
+
 ## 0.21.0
 
 ### Minor Changes
