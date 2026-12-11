@@ -12735,11 +12735,15 @@ safeinsights/sssb#379 left two questions open, and its comments added two cases.
 - **"Five attempts" counts the attempts the request holds, not only failures.** A precheck's "not yet" and an erase
   hook's `pending` keep their attempt, as a failure does, and moving on does not reset the count, so a request whose
   hook answered `pending` four times and then failed once is reported: it has not finished, and the notice says
-  "tried five times without finishing", not "failed five times". Only a request whose last run failed at a step (a
-  step's code in `last_error`, a statement past its limit included) is reported. Not a `blocked` one, which waits on the
-  app's precheck, and not one released at the tick's deadline: `erase.deadline` marks a release that gave its attempt
-  back (progress) as well as one that kept it, and the row cannot tell them apart. Rejected: a new column counting
-  failures in a row; and resetting `attempts` on every move on, which changes the backoff of every erasure.
+  "tried five times without finishing", not "failed five times". Only a request whose last run failed is reported:
+  its `last_error` is a step's code (a statement past its limit included) or `erase.deadline.kept`.
+- **`last_error` codes no longer mean two things.** A release at the deadline straight after another with nothing done,
+  which keeps its attempt and backs off, is now `erase.deadline.kept`; `erase.deadline` is left only by a release that
+  gave its attempt back (progress). A precheck's "not yet" whose reason is not a code, or is one of the run's failure
+  codes, is stored as `precheck.not-yet` (it was `precheck`, the code of a precheck that throws). So a request that
+  never fits in a tick is reported, and one the precheck keeps blocking never is. Rejected: excluding `blocked`
+  requests by state, which hid a blocked request whose precheck throws; and excluding every deadline release, which
+  hid a request that never fits.
 - **The report is made at the start of the run after, with a second or more left before the run's erase deadline.**
   A failing run is often late in its window, a release at the deadline is past it by definition, and listing the
   operators is a call to the identity provider, which may be what is failing. At the start of a run the tick's erase

@@ -14,4 +14,7 @@ next run now tells the tenant's operators once, while the tick has time for it, 
 the failing step's code but never the person. It records a new audit verb, `personal-data.erasure-stuck`, as the mark
 that they were told, and logs a warning each time it tells them. Under a fixed org source there are no operators, so
 only the event and the warning say it. The kind appears in every person's notification preferences beside the other
-personal-data kinds.
+personal-data kinds. Two `last_error` codes change so that a failure reads as one: a release at the tick's deadline
+that keeps its attempt (straight after another with nothing done) is now `erase.deadline.kept`, and a precheck's "not
+yet" whose reason is not a code, or is one of the run's own failure codes, is stored as `precheck.not-yet` (it was
+`precheck`).
