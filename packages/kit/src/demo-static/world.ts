@@ -331,6 +331,13 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     // The names people saved on their profile, by person id: one person's is never another's.
     const [displayNames, setDisplayNames] = useState<Readonly<Record<string, string>>>({})
     const [emails, setEmails] = useState<MailItem[]>(() => seededMail(options.initialMail))
+    // Every email this world sends gets an id never used before, whatever was cleared or erased in between: a tour's
+    // baseline names a row by its id (`useTours`), and a reused one would stand for a different email.
+    // Ids never repeat, across a reload included: a tour's baseline, kept in sessionStorage, names one, and a world that
+    // came back seeded must not hand the same id to a new email. A per-mount nonce, then a counter.
+    const [mailNonce] = useState(() => Math.random().toString(36).slice(2, 10))
+    const mailSeq = useRef(0)
+    const nextMailId = () => `email-${mailNonce}-${(mailSeq.current += 1)}`
     const [invites, setInvites] = useState<DemoInvite[]>([])
     // People created by accepting an invite (Bob's lifecycle) — merged with the seed list
     // everywhere the seed list used to stand alone: People, the sign-in picker, the org member list.
@@ -574,9 +581,10 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                     body: c(copy.bodyKey, copy.values),
                     footer: tNotifications('emailFooter'),
                 })
+                const id = nextMailId()
                 setEmails((prev) => [
                     {
-                        id: `email-${prev.length}`,
+                        id,
                         to: recipient.email,
                         subject: c(copy.subjectKey, copy.values),
                         html,
@@ -1538,9 +1546,10 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             `#/accept-invite/${id}`,
         )
         setInvites((prev) => [...prev, { id, email, role, orgSlug: target.slug }])
+        const mailId = nextMailId()
         setEmails((prev) => [
             {
-                id: `email-${prev.length}`,
+                id: mailId,
                 to: email,
                 subject: tEmail('inviteSubject', { org: teamName }),
                 html,
@@ -2279,6 +2288,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         selectPerson,
         mail: {
             scoped: scopedEmails,
+            all: emails,
             scope: personEmail ? mailScope : 'all',
             setScope: setMailScope,
             allCount: emails.length,

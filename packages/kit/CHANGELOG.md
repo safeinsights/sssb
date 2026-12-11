@@ -1,5 +1,82 @@
 # @sssb/kit
 
+## 0.22.1
+
+### Patch Changes
+
+- cf30d20: ### A remounted demo shell no longer runs a tour twice
+
+    **Kind.** none
+
+    **Action.** none
+
+    **What changed.** When `DemoShell` (or anything that calls the tour hook) remounted during a tour, the old mount kept
+    driving the cursor beside the new one. Now one tour engine drives the page: the newest mount resumes the step, and the
+    old one stops.
+
+- 06f7e24: ### A tour can declare its cast and switch person through a cast switcher
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** A tour definition (`@sssb/app-config/tours`, typed by `@sssb/kit/demo-static/tour/contracts`) may
+    declare `cast` (the seed people it uses, each with a role line from your catalog), `tabs` (the Simulator tabs it
+    needs), `focus.jobs` (the job kinds it is about) and `hideSimulator`. While it runs, the Simulator panel shows only those
+    people, tabs and jobs, with a count of the rest, and `hideSimulator` hides the pill (the tour bar's Simulator button
+    opens the panel). A new action, `['switchTo', '<seed person id>']`, in a step's `advance`, shows the cast as large
+    tiles over the blurred app, and the ghost cursor picks one: the pick is the People tab's own switch, so the app's state
+    matches. `SimulatorPanel` takes the running tour's `focus` and an `expandRequest`, and `useTours` a `stage` source;
+    both hosts SSSB ships pass them. A tour without these fields behaves as before.
+
+    **To adopt.** In a tour, add `cast: [{ person: 'person-admin', roleKey: 'tours.castAdmin' }]` (and the key to both
+    catalogs), then replace a step's `advance: [['click', '[data-testid="people-person-admin"]']]` with
+    `advance: [['switchTo', 'person-admin']]`. Add `tabs: [...]` listing every tab the tour's `panel` actions open: a tab
+    left out is hidden while the tour runs, and its `panel` action misses.
+
+- ceb7159: ### A running tour keeps the viewer's clicks and keys off the app
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** While a guided tour runs, a click anywhere on the page or the Simulator panel no longer reaches the
+    app, where it used to change the world under the story and break the tour's next step. A click on the element the
+    step's Next would click counts as Next; any other click asks "You're in a guided tour", with Continue and Leave the
+    tour. Enter is Next and Esc offers to leave. The tour bar gains a Fast switch, since the Tours tab sits under the
+    guard. Every app's tours get this with no change.
+
+    **To adopt.** Nothing, unless a test of your own clicks or types into the app while a tour is running: such a test
+    must now leave the tour first (`tour-exit`, or Esc then `tour-guard-leave`), or drive the app through the tour's own
+    Next (`tour-next`).
+
+- 490d85b: ### A tour can show an email, a job or an actor at work as a card over the app
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** Three new tour actions (`@sssb/kit/demo-static/tour/contracts`) put a card over the blurred app, so a
+    tour shows what the world did without sending the viewer into the Simulator panel:
+    `['showEmail', { to, subject? }]` (an email the world sent, `to` a seed person id or an address, `subject` a piece of
+    its subject), `['showJob', kind]` (a job of that kind, followed live, its card carrying
+    `[data-testid="tour-stage-job"][data-status]`) and `['showActor', { actor, titleKey, job? }]` (one of the app's actors,
+    with the entries its log writes from the moment the card opens, and the job it works). A card shows only a row its
+    step's own Next made, by its place in the list (Back shows it again); one that never arrives, or that the engine cannot
+    tell apart (the step's Next reset the world), is a miss. It stays up until the
+    step ends, and its Continue is Next. `useTours`' `stage` source takes `mail` and `jobs`, and `DemoWorld.mail` has
+    `all`, every caught email; both hosts SSSB ships pass them. `/sssb:new-tour` describes the actions.
+
+    **To adopt.** Replace a step that opens a Simulator tab to point at the result of the previous Next, such as
+    `script: [['panel', 'mail'], ['expectText', '[data-testid="mail-list"]', '…']]`, with
+    `script: [['showEmail', { to: 'person-…', subject: '…' }]]`; for a job,
+    `['showJob', 'kind']` then `['expect', '[data-testid="tour-stage-job"][data-status="completed"]']`. Put the action in
+    the step right after the Next that caused it, and give that step no `spotlight`. A tour that picks a Mantine combobox
+    option should scope its selector to the open dropdown (`:not([style*="display: none"] *)`): closed dropdowns stay
+    mounted, so a bare `[data-combobox-option][value=…]` can land on another row's.
+
+    **Now deletable.** A tour step that opens the Mail, Jobs or Actors tab only to watch the result of the step before.
+
 ## 0.22.0
 
 ### Minor Changes

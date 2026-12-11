@@ -32,7 +32,8 @@ test.afterAll(async ({ browser, baseURL }) => {
 // none simply contributes no test here (and no Tours tab to open).
 for (const tour of tours.slice(0, 1)) {
     test('the Tours tab starts a tour, and the tour survives the snapshot restore reload', async ({ page }) => {
-        await signInAs(page, 'person-admin')
+        // Signed in as someone the first step does not become, so the cast switcher's switch shows.
+        await signInAs(page, 'person-staff')
         await page.goto('/en/dashboard')
         await openSimulatorPanel(page)
 
@@ -50,6 +51,18 @@ for (const tour of tours.slice(0, 1)) {
         await expect(page.getByTestId('tour-bar')).toBeVisible({ timeout: coldRoute(60_000) })
         await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '1')
         await expect(page.getByTestId('tour-miss')).toHaveCount(0)
+
+        // Step 1's Next switches person through the cast switcher (safeinsights/sssb#522): its tile's pick is the People
+        // tab's own switch, which on this host is a viewpoint POST and a reload. The tour comes back on step 2 as the
+        // person picked, with nothing missed on either side of the reload.
+        if (tour.cast && tour.steps[0]?.advance?.some((action) => action[0] === 'switchTo')) {
+            await page.getByTestId('tour-next').click()
+            await expect(page.getByTestId('signed-in-as')).toContainText('Dana Okoye', { timeout: coldRoute(60_000) })
+            await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2', {
+                timeout: coldRoute(60_000),
+            })
+            await expect(page.getByTestId('tour-miss')).toHaveCount(0)
+        }
 
         // Exiting leaves a clean run report and clears the marker, so the next load is not a tour.
         await page.getByTestId('tour-exit').click()
