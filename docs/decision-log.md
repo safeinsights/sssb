@@ -12186,3 +12186,31 @@ next step and cancelled the new mount's script, which the driver's single cursor
 - **The latest start wins, and an idled engine reclaims the driver before it drives** (`reclaimDriver`). A second Start
   while the first's world is building drops the first; an engine another mount idled, whose Tours tab is still on
   screen, stops that other engine when the viewer starts a tour from it, so the page still shows one tour.
+
+## A running tour guards the page (2026-12-11, `feat/tour-stage`)
+
+safeinsights/sssb#520: a viewer's click mid-tour went through to the app, changed the world, and left the tour's next
+selector missing. The tour now puts a transparent **shield** over the page and the Simulator panel, under its bar
+(`packages/kit/src/demo-static/tour/tour-stage.tsx`), plus one capture-phase `keydown` listener in the engine.
+
+- **A shield, not capture listeners on `isTrusted`.** The driver clicks with `HTMLElement.click()`, which dispatches to
+  its element without hit-testing, so the ghost passes with no trust check, and a test can dispatch a real click on the
+  shield (every event a unit test dispatches is untrusted, so a listener keyed on `isTrusted` could not be tested). The
+  shield also stops the press from reaching the document, so a viewer's click cannot close a menu the ghost opened
+  through its click-outside. Rejected: window capture listeners that pass untrusted events, which also miss clicks
+  inside an iframe (the Mail tab's reading pane posts its links to the host).
+- **The Simulator panel is guarded too**: a People click or a reset breaks a tour as an app click does. The Fast switch
+  is therefore also in the bar. Rejected: leaving the panel live, which would let a viewer switch person mid-story.
+- **A click on the step's advance target is Next** (found through the shield with `document.elementsFromPoint`), so
+  the viewer's instinct to click the button the story is about does what they meant; the ghost then makes the click.
+  The spotlit target is no longer pokeable directly, which the vignette's comment used to promise.
+- **Keys.** Enter is Next (the ghost may leave focus in an app field, where Enter would submit it), Esc raises the
+  prompt and is Continue inside it, keys that move focus or scroll pass, and keys that would type or press are held. A
+  key held with Ctrl, Meta or Alt always passes, so the browser's own shortcuts work.
+- **This supersedes "clicking around mid-tour is allowed"** in the derail guard's comment. The derail guard stays for
+  what the shield cannot see: the browser's Back button and the address bar.
+- **Misses ride in the resume marker**, so a miss recorded before a reload (a server host reloads on a person switch)
+  reaches the run report; before, it was lost with the page.
+- **A patch, Kind none.** No API changes and nothing to do, but the changeset says plainly that a test of an
+  adopter's own that clicks the app mid-tour must leave the tour first. Rejected: a `minor`, which on 0.x is the
+  breaking channel.
