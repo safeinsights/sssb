@@ -12,6 +12,7 @@ import {
     webhookSignatureHeader,
 } from '../core/webhook-signing'
 import type { DbPort } from '../ports/db'
+import { DatabaseUnavailableError } from '../ports/errors'
 // TYPE-ONLY import (erased): keeps packages/kit/src/db free of a runtime @/adapters dependency — see WebhookDispatch.
 import type { WebhookDispatch } from '../server-lib/webhook-dispatch'
 import { recordAuditEvent } from './audit'
@@ -106,7 +107,9 @@ export interface DrainResult extends DrainLeft {
  * `budget.deadline`, taking one due delivery from each tenant in turn, the tenants and each tenant's listed deliveries
  * in a fresh random order (./drain-budget.ts), so one tenant's slow endpoint or long backlog cannot hold another's
  * deliveries past the tick; `runScheduledTick` always passes one. Without a budget it drains every due delivery, each
- * tenant's oldest first. The result says how many due deliveries it left for a later tick and why.
+ * tenant's oldest first. The result says how many due deliveries it left for a later tick and why. A
+ * `DatabaseUnavailableError` is not counted as a failed delivery: it stops the drain and is thrown
+ * (safeinsights/sssb#394).
  */
 export async function runDueDeliveries(
     db: DbPort,
@@ -145,9 +148,11 @@ export async function runDueDeliveries(
                 if (outcome === 'delivered') counts.delivered += 1
                 else if (outcome === 'failed') counts.failed += 1
                 else if (outcome === 'dead') counts.dead += 1
-            } catch {
+            } catch (error) {
                 // A bad row must not stall the rest — its next_attempt_at may not have advanced, so it's
-                // retried on the next tick (the runDueSchedules fault-isolation precedent).
+                // retried on the next tick (the runDueSchedules fault-isolation precedent). The database being
+                // unavailable is not a bad row: it stops the drain, for the tick to answer 503 (safeinsights/sssb#394).
+                if (error instanceof DatabaseUnavailableError) throw error
                 counts.failed += 1
             }
         },
