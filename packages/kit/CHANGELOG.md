@@ -1,5 +1,114 @@
 # @sssb/kit
 
+## 0.20.2
+
+### Patch Changes
+
+- 2700ec1: ### Mount the person's own personal-data view and copy request from the kit
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** `@sssb/kit/server-lib/personal-data-handlers` ships route handlers that an app mounts with a one-line
+    re-export instead of a copied route: the person's own "Your data" view (`ownDataGET`) and their request for a copy of
+    their data (`askForOwnCopyPOST`). `@sssb/kit/server-lib/route-respond`
+    ships what they answer through: `withPortErrors` (the cross-site guard, then the port errors as HTTP), `mapPortError`,
+    `readJsonObject`, `requireUuidParam` and `refuseOtherMethod`. The conformance suite's `authz-mutations` check follows
+    such a re-export into the kit and judges the kit's own handler by the rules it judges a route by (it reaches
+    `authorize(...)` with the session's caller, and a mutation opens with the cross-site guard), with no exemption, so a
+    route of the same name that an app writes itself is judged on its own body, as before.
+
+    **To adopt.** Replace a route's body with the re-export, under the verb the handler's name ends with:
+
+    ```ts
+    // src/app/api/personal-data/route.ts
+    export { ownDataGET as GET } from '@sssb/kit/server-lib/personal-data-handlers'
+    ```
+
+    ```ts
+    // src/app/api/personal-data/export/route.ts
+    export { askForOwnCopyPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'
+    ```
+
+    A kit handler answers any other method 405 (a `GET` handler also takes `HEAD`, which Next serves with it). It answers through the kit's `withPortErrors`, not your
+    `src/app/api/respond.ts`: a mapping or log line you added to yours does not run on that route. A route whose body you
+    changed (another answer, a check of your own) stays yours: keep it.
+
+    **Now deletable.** A copied personal-data route whose body is `withPortErrors` around `auth.requireUser()`,
+    `requireScope`, `authorize` on the person's own `User`, then `selfViewFor` (the view) or `askForCopy` (a copy), once
+    its file is the one-line re-export.
+
+- 0e5f0d7: ### Mount the rest of the person's own personal-data routes from the kit
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** `@sssb/kit/server-lib/personal-data-handlers` now ships every one of the person's own routes: beside
+    the view and the copy request, `downloadOwnCopyGET` (the link to their copy, with the `?check` step-up),
+    `askToBeErasedPOST` (the address typed in full) and `cancelErasurePOST` (their own while waiting or held; an operator's
+    any). Each keeps what the starter's route did.
+
+    **To adopt.** Replace each route's body with the re-export:
+
+    ```ts
+    // src/app/api/personal-data/export/[id]/download/route.ts
+    export { downloadOwnCopyGET as GET } from '@sssb/kit/server-lib/personal-data-handlers'
+    // src/app/api/personal-data/erase/route.ts
+    export { askToBeErasedPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'
+    // src/app/api/personal-data/requests/[id]/cancel/route.ts
+    export { cancelErasurePOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'
+    ```
+
+    Your own rules (a person who still owns live content, tokens to revoke at erasure) belong in the inventory's `precheck`
+    and `erase` hook. A route whose body you changed stays yours: keep it.
+
+    **Now deletable.** Copied bodies of `src/app/api/personal-data/**/route.ts` that compose `requireScope`,
+    `requestForRoute`, `authorize`, `askForErasure`, `moveErasure` or `redirectToCopy`, and the tests of those bodies (the
+    kit's own tests cover the handlers).
+
+- e8ea3ca: ### Mount the operators' personal-data routes from the kit
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** `@sssb/kit/server-lib/personal-data-operator-handlers` ships the operators' side of personal data,
+    which was only in SSSB's demonstration app: the list of open requests, finding a person by address, approving, pausing,
+    resuming, a copy or an erasure for someone, the held notice's page, and finding an agreement acceptance again by
+    address. A team admin may use the pause and the held notice, nothing else. Each is judged by the authorization scan in
+    the kit, as a route of your own would be, and each refuses a method other than its own (a `GET` handler takes `HEAD`).
+
+    **To adopt.** In an app with operators, mount each as a one-line re-export under `src/app/api/personal-data/`:
+
+    ```ts
+    // requests/route.ts
+    export { openRequestsGET as GET } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // requests/[id]/route.ts
+    export { heldNoticeGET as GET } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // requests/[id]/approve/route.ts
+    export { approveErasurePOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // requests/[id]/pause/route.ts
+    export { pauseErasurePOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // requests/[id]/resume/route.ts
+    export { resumeErasurePOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // find/route.ts
+    export { findPersonPOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // people/export/route.ts
+    export { copyForPersonPOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // people/erase/route.ts
+    export { eraseForPersonPOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // acceptances/route.ts
+    export { findAcceptancesPOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    ```
+
+    Each file holds its one export. Don't mount them under a fixed org source: they refuse everyone there.
+
+    **Now deletable.** Routes copied from SSSB's demonstration app whose bodies compose `sessionScope` or `requireScope`,
+    `authorize` on `PersonalDataRequest`, then the list, the lookup, `moveErasure`, `pauseRequest`, `askForCopy`,
+    `askForErasure` or `findErasedPseudonyms`, and the tests of those bodies.
+
 ## 0.20.1
 
 ### Patch Changes
