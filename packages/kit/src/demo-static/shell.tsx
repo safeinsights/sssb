@@ -25,10 +25,10 @@ import { YourDataSection } from '../components/personal-data/your-data-section'
 import { ProfileScreen } from '../components/profile-screen'
 import { WebhookEndpointsCard } from '../components/webhook-endpoints-card'
 import { type Locale, LOCALES } from '../core/locale'
-import { unreadCount } from '../core/notifications'
+import { NOTIFICATION_CHANNELS_IN_USE, unreadCount } from '../core/notifications'
 import { resolveWorldStart } from '../core/presets'
-import { canManageOrg, isAssignableRole, ROLES } from '../core/roles'
-import { WEBHOOK_EVENT_KINDS } from '../core/webhook-events'
+import { canManageOrg, grantableRoles } from '../core/roles'
+import { WEBHOOK_ENDPOINTS_OFFERED, WEBHOOK_EVENT_KINDS } from '../core/webhook-events'
 import { scrubEvent } from '../observability/scrub'
 import { AUDIT_ROUTE, AuditListRoute } from './audit-list-route'
 import { go } from './hash-route'
@@ -389,13 +389,21 @@ export function DemoShell({
                         role: invite.role,
                         status: 'invited' as const,
                     }))
+                const viewerRole = world.roleInOrg(person, activeOrgSlug)
                 return (
                     <OrgScreen
-                        orgName={org.name}
+                        orgName={world.orgName(org.slug)}
                         members={[...members, ...invitedMembers]}
-                        roles={ROLES.filter(isAssignableRole)}
+                        roles={[...grantableRoles(viewerRole)]}
                         canManage={canManage}
                         error={world.inviteError ?? (inviteRefused ? tOrg('inviteFailed') : null)}
+                        // Team management's twins (safeinsights/sssb#123), refusing what the server's handlers refuse.
+                        viewer={{ id: person.id, role: viewerRole }}
+                        onChangeRole={(memberId, role) => granting(() => world.changeMemberRole(memberId, role))}
+                        onRemove={(memberId) => granting(() => world.removeMember(memberId))}
+                        onRevoke={world.revokeInvite}
+                        memberError={world.teamError}
+                        {...(canManage && { onRename: world.renameTeam, renameError: world.renameError })}
                         onInvite={async (invite) => {
                             setInviteRefused(false)
                             try {
@@ -411,7 +419,7 @@ export function DemoShell({
                                 {tActivity('title')}
                             </Anchor>
                         ) : null}
-                        {canManage ? (
+                        {canManage && WEBHOOK_ENDPOINTS_OFFERED ? (
                             <WebhookEndpointsCard
                                 endpoints={world.endpoints
                                     .filter((e) => e.tenantSlug === tenant.slug && e.orgSlug === activeOrgSlug)
@@ -543,7 +551,7 @@ export function DemoShell({
                     domain: world.inboundDomain,
                     onCompose: world.composeInbound,
                 }}
-                messages={world.smsMessages}
+                messages={NOTIFICATION_CHANNELS_IN_USE.includes('sms') ? world.smsMessages : undefined}
                 events={world.events}
                 audit={world.auditEntries}
                 jobs={{

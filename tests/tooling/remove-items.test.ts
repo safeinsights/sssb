@@ -168,6 +168,7 @@ describe('sssb remove-items', () => {
             'security.spec.ts',
             'sign-in.spec.ts',
             'simulator.spec.ts',
+            'team.spec.ts',
         ])
         // The migrations a database may have recorded stay, registered, with the table's type and its proofs.
         expect(readdirSync(path.join(app, 'src/app-config/db/migrations')).sort()).toEqual([

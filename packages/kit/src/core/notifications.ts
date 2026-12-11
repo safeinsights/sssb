@@ -1,9 +1,11 @@
+import * as notificationsSeam from '@sssb/app-config/notifications'
 import {
     appNotificationCopy,
     appNotificationKinds,
     type AppNotificationKind,
     type AppNotificationPayloadMap,
 } from '@sssb/app-config/notifications'
+import { personalData } from '@sssb/app-config/personal-data'
 
 /**
  * The notification registry. PURE TypeScript — imports only the app-config seam (ADR-0006/
@@ -26,6 +28,25 @@ export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number]
 export function isNotificationChannel(value: string): value is NotificationChannel {
     return (NOTIFICATION_CHANNELS as readonly string[]).includes(value)
 }
+
+/**
+ * The channels this app delivers notifications on (safeinsights/sssb#515): the seam's optional `notificationChannels`
+ * export (`@sssb/app-config/notifications`), in `NOTIFICATION_CHANNELS`' order, else every channel, as before the
+ * setting existed. The fan-out sends on no other channel, and the preferences grid offers no other. Read through the
+ * namespace, as `jobNotify` is, so an app without the export still builds; a value that is not a non-empty list of channels (an
+ * untyped seam, or `[]`) counts as absent, so a typo never silences a channel the app delivers on.
+ */
+export const NOTIFICATION_CHANNELS_IN_USE: readonly NotificationChannel[] = (() => {
+    const declared = (notificationsSeam as Record<string, unknown>)['notificationChannels']
+    const valid =
+        Array.isArray(declared) &&
+        declared.length > 0 &&
+        declared.every((value) => typeof value === 'string' && isNotificationChannel(value))
+    if (!valid) {
+        return NOTIFICATION_CHANNELS
+    }
+    return NOTIFICATION_CHANNELS.filter((channel) => declared.includes(channel))
+})()
 
 /**
  * The FRAMEWORK's own notification kinds:
@@ -60,6 +81,17 @@ export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
 export function isNotificationKind(value: string): value is NotificationKind {
     return (NOTIFICATION_KINDS as readonly string[]).includes(value)
 }
+
+/**
+ * The kinds the preferences grid offers by default (safeinsights/sssb#515): every
+ * registered kind, less `personal-data.erasure-held` where the app's personal-data policy sends no notice during the
+ * hold (`notifyDuringHold: 'none'`). Derived only from client-safe seam modules: `job.completed`, which only an app
+ * job kind sends, stays, since the jobs seam carries the server's handlers and never reaches a client bundle; a screen
+ * that knows the app has no job kinds passes `kinds` to the grid.
+ */
+export const NOTIFICATION_KINDS_IN_USE: readonly NotificationKind[] = NOTIFICATION_KINDS.filter(
+    (kind) => kind !== 'personal-data.erasure-held' || personalData.policy.notifyDuringHold !== 'none',
+)
 
 /** Per-kind payload shapes for the framework kinds. Kept small and serializable (jsonb). */
 interface FrameworkNotificationPayloadMap {
@@ -141,11 +173,12 @@ export interface NotificationPrefRow {
  * explicit pref row for exactly that (kind, channel) with `enabled = false`. Absence of a row means
  * "on", so a brand-new user (no rows) receives on every channel — the least-surprising default for a
  * template, and the cheapest to persist (rows exist only to record deviations). A stray row with a
- * kind/channel outside the registry is ignored defensively.
+ * kind/channel outside the registry is ignored defensively. A channel the app does not deliver on
+ * (`NOTIFICATION_CHANNELS_IN_USE`) is never enabled.
  */
 export function resolveEnabledChannels(prefs: NotificationPrefRow[], kind: NotificationKind): NotificationChannel[] {
     const disabled = new Set(prefs.filter((p) => p.kind === kind && p.enabled === false).map((p) => p.channel))
-    return NOTIFICATION_CHANNELS.filter((channel) => !disabled.has(channel))
+    return NOTIFICATION_CHANNELS_IN_USE.filter((channel) => !disabled.has(channel))
 }
 
 /** True iff the user's prefs leave `channel` enabled for `kind` (the single-channel form of the above). */

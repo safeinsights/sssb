@@ -19,6 +19,7 @@ import type {
     SimulatorSnapshots,
     SimulatorSummary,
 } from '../../server-lib/simulator-api'
+import { NOTIFICATION_CHANNELS_IN_USE } from '../../core/notifications'
 import { resolveWorldStart } from '../../core/presets'
 import { sameOriginPath } from '../../core/same-origin-path'
 import { useTours } from '../../demo-static/tour/use-tours'
@@ -37,6 +38,7 @@ const EMPTY_FLAGS: SimulatorFlags = { flags: [] }
 const EMPTY_AGREEMENTS: SimulatorAgreements = { agreements: [] }
 const EMPTY_INBOUND: SimulatorInbound = { inbound: [], orgs: [], people: [], handlers: [], domain: '' }
 const EMPTY_MESSAGES: SimulatorMessages = { messages: [] }
+const SMS_IN_USE = NOTIFICATION_CHANNELS_IN_USE.includes('sms')
 const EMPTY_EVENTS: SimulatorEvents = { events: [] }
 const EMPTY_AUDIT: SimulatorAudit = { audit: [] }
 const EMPTY_HOOKS: SimulatorHooks = { endpoints: [], deliveries: [], failingEndpointIds: [] }
@@ -792,7 +794,8 @@ export function SimulatorHost({
                               }
                             : undefined
                     }
-                    messages={messagesData.messages}
+                    // The SMS tab, only for an app that delivers on SMS (safeinsights/sssb#515).
+                    messages={SMS_IN_USE ? messagesData.messages : undefined}
                     events={eventsData.events}
                     audit={auditData.audit}
                     hooks={{

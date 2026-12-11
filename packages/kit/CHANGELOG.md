@@ -1,5 +1,454 @@
 # @sssb/kit
 
+## 0.22.0
+
+### Minor Changes
+
+- b20aee3: ### Team management: change roles, remove members, withdraw invitations, rename a team
+
+    **Kind.** seam
+
+    **Action.** required
+
+    **What changed.**
+
+    - `AuthPort` has four new methods, `updateMemberRole`, `removeMember`, `revokeInvite` and `updateOrgName`, with fake
+      and Clerk adapters.
+    - `@sssb/kit/server-lib/team-handlers` mounts them as routes, and `OrgScreen` shows controls for them.
+    - An admin may now invite an admin.
+    - Staff may not grant admin, nor change, remove or withdraw the invitation of an admin. Nobody acts on themselves, and
+      the auth port refuses to take a team's last admin away (a 409 `last-admin`).
+    - No invitation offers the role `none` any more.
+    - In the simulated world, accepting an invitation to an address an account of the tenant already holds adds the
+      membership to that account, as Clerk does, rather than making a second person. An invitee no longer gets the
+      person-level `restricted` flag: the `restricted` role still restricts them.
+
+    **To adopt.**
+
+    - A stand-in `AuthPort` of your own (a test double, an adapter you wrote) must implement the four methods.
+    - To give your app the controls, mount the handlers as the guide's "Team management" rule lists, one line each:
+
+        ```ts
+        // src/app/api/org/members/[id]/route.ts
+        export { changeMemberRolePUT as PUT, removeMemberDELETE as DELETE } from '@sssb/kit/server-lib/team-handlers'
+        ```
+
+        Then render a page as the generated app's `src/app/[locale]/(protected)/org/` does: it authorizes the read, then
+        hands `teamScreenProps(user)` (`@sssb/kit/server-lib/team`) and the spread of `useTeamActions(...)`
+        (`@sssb/kit/components/team-actions`) to `OrgScreen`.
+
+    - Rename a team with `renameTeam` (`@sssb/kit/server-lib/team`), never by writing its row alone.
+    - SSSB now owns four more audit verbs: `membership.role-changed`, `membership.removed`, `membership.invite-revoked`
+      and `org.renamed`. If your app's `AppAuditAction` already uses one, rename yours: a row with a framework verb is
+      labelled with SSSB's text, and your `details` hook is not asked about it.
+
+    **Now deletable.** A hand-written invite route that checks the role and the address, mails the link and audits the
+    invitation itself; a team page that reads its name from the seed.
+
+### Patch Changes
+
+- 38f0301: ### SSSB's accept-invitation page and the simulated accept route's helpers
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.**
+
+    - `@sssb/kit/server-lib/accept-invite-page` exports `AcceptInvitationPage`, the page an invitation's link lands on.
+        - In simulated mode it shows the invitation with its team's current name, and posts the name to the app's accept
+          route.
+        - In real mode it shows the identity provider's ticket sign-up.
+    - `@sssb/kit/server-lib/accept-invite` exports `acceptInviteRequest` and `recordJoinAcceptances`. A simulated accept
+      route reads its body with the first and records the clickwrap on join with the second.
+
+    **To adopt.**
+
+    - Render it from `src/app/[locale]/accept-invite/page.tsx`:
+      `return <AcceptInvitationPage locale={locale} search={await searchParams} />`.
+    - Add a simulated accept route if your app has none, or keep yours (`src/app/api/auth/accept-invite/route.ts`): it
+      opens with the simulated-mode 404 and calls `acceptInvite` from `@sssb/kit/adapters/fake/auth`, as the generated
+      app's does.
+    - Pass `legal` to it, as to SSSB's other auth screens.
+
+    **Now deletable.** A hand-written accept page and its client glue that read the invitation, post the name and record
+    the tenant's agreements.
+
+- 6b1f199: ### An app's catalog can override a framework message
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** An app can change any framework wording by putting the key in its own catalog under the framework's
+    namespace; its message wins on the server, in emails, in a person's copy of their data and in the static demo.
+    Every load site composes the catalogs with `composeMessages({ framework, app })` from `@sssb/kit/i18n/messages`. The
+    conformance suite's `i18n-partition` check now accepts such an override, holding it to a key the framework's catalog
+    has, present in every locale, with no argument or tag the framework does not pass, each argument formatted as a value
+    the framework passes can be. The sign-in screen's subtitle is
+    now neutral ("Sign in to continue.").
+
+    **To adopt.** To change a framework message, add it to `messages/en.json` and `messages/es.json` under its namespace,
+    for example `"auth": { "signInSubtitle": "Sign in with your work account." }`. Where your app composes catalogs itself
+    (a component workshop, a static demo), call `composeMessages({ framework, app })` in place of
+    `mergeMessages(framework, app)`.
+
+    **Now deletable.** A wrapper or prop that replaces a framework screen's copy, or a copy of a framework screen kept only
+    to change its words.
+
+- 3be51fb: ### Notification channels and webhook endpoints an app does not use are hidden
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** Two optional seam exports say what an app uses. `notificationChannels` in
+    `src/app-config/notifications.ts` lists the channels it delivers notifications on: the preferences grid offers no
+    other, the fan-out sends on no other, and the Simulator shows its SMS tab only when SMS is listed. `webhookEndpoints` in `src/app-config/webhooks.ts`, when `false`, hides the
+    webhook endpoints card on the static demo's team page. Without either export nothing changes. The preferences grid also
+    leaves out the held-erasure notice when the personal-data policy's `notifyDuringHold` is `'none'`, and
+    `NotificationPrefsSection` takes optional `kinds`, `channels`, `title` and `hint` props.
+
+    **To adopt.** If the app sends no SMS, add
+    `export const notificationChannels: readonly NotificationChannel[] = ['in_app', 'email']` to
+    `src/app-config/notifications.ts` (`NotificationChannel` from `@sssb/kit/core/notifications`). If it offers no webhook
+    endpoints, add `export const webhookEndpoints = false` to `src/app-config/webhooks.ts`. To group the preferences, render
+    one `NotificationPrefsSection` per group with its `kinds`, `title` and `hint`.
+
+    **Now deletable.** A copy of the notification preferences grid kept only to drop a channel or a kind, and CSS or code
+    that hides the SMS column or the webhook endpoints card.
+
+## 0.21.0
+
+### Minor Changes
+
+- 35bd571: ### A team's audit list: who may read it, its query, and its seam
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** The kit's audit list (safeinsights/sssb#473): who may read it, its query and its seam. Its page and
+    its screen are entries of their own in this release ("A team's audit list: one page, …" and "A team's audit list: the
+    screen").
+
+    - **A new framework subject, `AuditEvent`.** One org's audit trail. Its admins and staff may read it, operators through
+      the staff org, and nobody else; no machine, and nothing but a read. `BASE_SUBJECT_TYPES`
+      (`@sssb/kit/core/abilities`) is new too: SSSB's own subjects, `AuditEvent` among them, which `AppSubjectType` may
+      not name.
+    - **The query:** `listAuditEvents` and `listAuditActorIds` (`@sssb/kit/db/audit-list`). They read one org's trail
+      newest first, with filters and a resolved search, and never list a person's own copy of their data.
+    - **The authorization:** `authorizeAuditList` and `auditListSubjectFor` (`@sssb/kit/server-lib/audit-list`).
+      `authorizeAuditList` authorizes the session's read, then returns the scope the query reads in. That scope is the
+      session's own tenant and org, never one a request names.
+    - **The pure half** (`@sssb/kit/core/audit-list`): verb groups, the query a page holds in its URL
+      (`parseAuditListQuery`, `auditListQueryString`), what a row becomes on its way to a browser (no actor id, no erased
+      person's pseudonym), and the in-memory filter a static demo uses.
+    - **Day bounds.** `zonedDayStart`, `zonedDayEnd` and `isFilterDay` (`@sssb/kit/core/time-zone`) turn a day in a zone
+      into instants.
+    - **A new framework catalog namespace, `auditList`.**
+    - **A new conformance check, `audit-seam`.**
+
+    The audit seam (`src/app-config/audit.ts`) takes two optional exports, `auditVerbGroups` and `auditListSubject`. An app
+    that exports neither needs no change. Three things now break an app's build or its conformance suite, each only where
+    the app already has it:
+
+    - `AppSubjectType` naming one of SSSB's subjects fails to compile in `@sssb/kit/core/abilities`. An `AuditEvent` of
+      the app's own would otherwise be decided by SSSB's rule.
+    - An app catalog namespace named `auditList` fails `i18n-partition`.
+    - Code of the app's that is exhaustive over `SubjectType` (a `Record<SubjectType, …>`, or a `switch` checked with
+      `never`) needs a case for `AuditEvent`.
+
+    **To adopt.** Your build or your conformance suite breaks on this release only if your app has one of these three.
+    Check for each before you upgrade:
+
+    - Your `AppSubjectType` names `AuditEvent`, or another of SSSB's subjects. Rename yours.
+    - Your catalog has an `auditList` namespace. Rename it.
+    - Code of yours is exhaustive over `SubjectType`. Add a case for `AuditEvent`.
+
+    With none of them, nothing is required. To show the list:
+
+    - You run a fixed org source (`params.auth.orgSource: 'fixed'`) and will show the list. `AuditEvent` admits no one
+      there, so export the subject the list is read on, one of your own that your `appAbilityRules` grant to your admins:
+      `export const auditListSubject: AuditListSubjectOf = (user) => ({ type: 'Desk', orgId: user.orgSlug })`, with
+      `AuditListSubjectOf` from `@sssb/kit/core/audit-list`. The `audit-seam` check fails it if it admits a person of role
+      `none` or `restricted` that you have not granted.
+    - You want your verbs grouped in the list's filter. Export
+      `auditVerbGroups = { tickets: ['ticket.created', 'ticket.assigned'] } satisfies AuditVerbGroups<AppAuditAction>`
+      (`AuditVerbGroups` from `@sssb/kit/core/audit-list`), and label each group in every locale under
+      `auditGroups.<id>`, a namespace you register in `APP_NAMESPACES`.
+    - Add its route and its page: the two entries named above say how.
+
+- 428860f: ### The people directory in the guide, and its switch in the generated app's params
+
+    **Kind.** scaffold
+
+    **Action.** optional
+
+    **What changed.** The app guide now says what the people directory keeps and how long ("Personal data"), what a fixed
+    org source authorizes on before `authorizedByApp` and what an `appPeople` reader keeps to ("Authorization"), and how an
+    audit page names its actors with `loadAuditActors(deps, user, { ids })` ("UI"). The generated app's `config/params.ts`
+    declares `auth.peopleDirectory: 'sign-in'`, the default, with a comment saying what `'off'` does.
+
+    **To adopt.** Rerun `pnpm exec sssb guide` and review the diff. In your `config/params.ts`, add under `auth`
+    `peopleDirectory: 'sign-in' as const` (or `'off'`, if your app names people from a table of its own and wants no
+    directory kept); left out, `SssbApp` sets nothing and the framework records people as they use the app. Say in your privacy notice
+    that the app keeps each person's name and verified address per team until they are erased.
+
+    **Now deletable.** Nothing.
+
+- 0a7209e: ### Name people by id, from the people directory, under either org source
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** `loadPeopleNames(deps, user, ids, { appPeople?, authorizedByApp? })`, from the new
+    `@sssb/kit/server-lib/people-names`, names up to 500 people by id in the session's own team. Under the identity
+    provider's organizations it authorizes `Membership` read, then names from the current member list, the people
+    directory of that team (former members included, on the team's own records), and last the app's own `appPeople`.
+    Under a fixed org source, where SSSB's `Membership` rule cannot tell your admins from anyone else, it reads the
+    directory and `appPeople` only for a caller that passes `authorizedByApp: true` after authorizing on a subject of its
+    own; without it, it refuses `none` and names nobody for `restricted`, as before. `loadAuditActors` takes the same
+    options with `ids`, the actors of the rows on the page; without `ids` it is unchanged. `chainDirectories`
+    (`@sssb/kit/core/people-directory`) composes readers. An erased person's pseudonym is never looked up.
+
+    **To adopt.** Pass the page's actor ids to `loadAuditActors(deps, user, { ids })`: ids your server read from the
+    team's own rows, never ids a request sends, since the directory would tell whoever asks whether a person ever acted in
+    the team. On a fixed org source, authorize the page or route on a subject of your own first (your own admins, from your
+    own data; not `Membership`, which under `restricted` admits every signed-in person), then
+    `loadAuditActors(deps, user, { ids, appPeople, authorizedByApp: true })`, where `appPeople` is a
+    `PeopleDirectoryReader` (`@sssb/kit/core/people-directory`) that names your own people by id from your own table and
+    keeps to the `scope` it is handed (that tenant, that team).
+
+    **Now deletable.** A hand-rolled lookup that names audit actors from your own people table and rebuilds the
+    `AuditActors` map yourself: hand your table to `loadAuditActors` as `appPeople` instead.
+
+- 27e6197: ### The people directory records people from their own sessions
+
+    **Kind.** operator
+
+    **Action.** optional
+
+    **What changed.** The auth port now records each signed-in person in the people directory (migration 0028), from
+    their own session, in the team it acts in: their name and, only while the identity provider says it is verified, their
+    primary address. A name that is the person's id or holds an `@` (an identity provider may put the address in place
+    of a missing name) is recorded as none. It writes at most once an hour per person per team per server process (at
+    once when the name or address changes), waits at most a second for the database, never fails a request over it, and
+    writes nothing while an erasure of the person runs or once the sighting is two minutes old. A session still owing
+    a second factor the deployment requires, a refused one, and a token or inbound-email caller are never recorded. Under
+    the identity provider's organizations it records a person with standing in a bound team; under a fixed org source,
+    nobody unless the app's `peopleDirectoryRecords` rule admits them (the seam entry in this release). New setting
+    `params.auth.peopleDirectory`, which `SssbApp` passes on as `AUTH_PEOPLE_DIRECTORY`: `'sign-in'` (the default) or
+    `'off'`, which records nothing.
+
+    **To adopt.** Nothing is required. The directory holds people's names and verified addresses: say so in your privacy
+    notice. An app that names people from a table of its own and wants none kept sets
+    `auth: { …, peopleDirectory: 'off' }` in `config/params.ts`.
+
+    **Now deletable.** What naming people from the directory replaces is under "Name people by id, from the people
+    directory, under either org source", in this release.
+
+- 27e6197: ### Name the people the directory records under a fixed org source
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** A fixed org source places everyone the identity provider signs in in the home org, another
+    product's people included on a shared instance, so the people directory records nobody there unless the app says
+    whom. The abilities seam takes an optional `peopleDirectoryRecords` export, a `PeopleDirectoryRule` from the new
+    `@sssb/kit/core/people-directory`, which also holds the directory's reader types. Only `true` records; anything else, a
+    throw included, records nothing; a throw holds off that person a while, and the rule is asked again. Under the
+    provider's organizations the rule is not asked.
+
+    **To adopt.** On a fixed org source, to have your own people named, export the rule from
+    `src/app-config/abilities.ts`, keyed on the user id from your own data and never on an address:
+    `export const peopleDirectoryRecords: PeopleDirectoryRule = async ({ userId }, { db }) => isOneOfOurs(db, userId)`,
+    with `import type { PeopleDirectoryRule } from '@sssb/kit/core/people-directory'`. The module is bundled for the browser
+    too, so import types only.
+
+- ce00b82: ### The people directory's table, erased and copied with the person
+
+    **Kind.** migration
+
+    **Action.** none
+
+    **What changed.** Framework migration 0028 adds `people_directory`: one row per person per team, holding the name and,
+    only while the identity provider says it is verified, the primary address their own session carried, the team's
+    provider binding when the row was written, and when the person was first and last seen there. It is tenant-scoped
+    under the standard forced policy, its team is held to its own tenant (`(tenant_id, org_id)` references
+    `organizations`, cascading when the team is deleted), and `app_user` may SELECT and INSERT, UPDATE only the name,
+    address, binding and last sighting, and never DELETE. The migration also replaces `sssb_erase_person`: an erasure now
+    deletes the person's directory rows and clears one of their addresses from any other account's row, reported
+    together as `people_directory` in its counts. Their copy of their data gains a `peopleDirectory` section (labels in
+    both of SSSB's catalogs), and the replay after a restore finds a person by a restored row's id or address. From this
+    release on, the auth port writes the table as people use the app, unless you turn it off ("The people directory
+    records people from their own sessions", in this release). The migration names only the objects it creates or
+    replaces, so it runs the same before or after your own migrations.
+
+    **To adopt.** Nothing in your code. Your privacy notice should say what the table keeps (see the recording entry). If
+    your inventory names an export section `peopleDirectory`, in any case, rename it: the conformance suite's
+    `personal-data` check fails two sections whose names differ only by case.
+
+### Patch Changes
+
+- 91fe8a5: ### Migration 0029: an index for paging a team's audit trail
+
+    **Kind.** migration
+
+    **Action.** optional
+
+    **What changed.** Framework migration 0029 adds `audit_events_org_at_id_idx` on
+    `audit_events (tenant_id, org_id, at DESC, id DESC)`, the index a page of one org's trail, newest first, reads
+    (safeinsights/sssb#473). Inserts into `audit_events` wait while it builds, so on a deployment with a large trail run
+    the upgrade at a quiet time. It names only the index it creates, so it runs the same before or after your own
+    migrations.
+
+    **To adopt.** If your app pages its audit trail and built its own index on `audit_events` for that (an
+    `audit_events_keyset_idx`, say), drop it in a migration of your own once this one has run; a second index over the
+    same columns only slows every audited write. Nothing to do otherwise.
+
+    **Now deletable.** An app migration that creates an index on `audit_events` over `org_id`, `at` and `id` for paging.
+
+- 8cb51a7: ### The app guide's rules for a team's audit list
+
+    **Kind.** none
+
+    **Action.** none
+
+    **What changed.** The app guide says how to show a team's activity with the audit list (safeinsights/sssb#473): the
+    route, page and screen, the detail hooks and how to prove them, who may read it and the fixed-org-source subject, that
+    any other surface reading `audit_events` leaves out a person's copy of their own data and authorizes on the list's
+    subject, and that `keysetPage`'s `orderBy` is required for a table with no `created_at`. Run `pnpm exec sssb guide` to
+    refresh your copy; if a screen of yours reads `audit_events` itself, check it against those two rules.
+
+- 173a8fe: ### A team's audit list: one page, with its filters, search, names and the app's hooks
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** `loadAuditPage` (`@sssb/kit/server-lib/audit-list`) reads one page of the session's own team's
+    audit trail, after authorizing the read (safeinsights/sssb#473). It takes the URL's filters (`parseAuditListQuery`),
+    the zone the reader's screen shows times in, and a translator in the reader's locale. It returns:
+
+    - the page's rows, as the screen shows them (no actor id, and no erased person's pseudonym);
+    - the next cursor;
+    - the groups the filter offers;
+    - on a walk's first page, the people it offers as actors.
+
+    How it reads the page:
+
+    - **Actor filter.** It accepts only a person who acted in the team and whom the reader's people source names
+      (`loadAuditActors` by id, so the team's members, its people directory, then your `appPeople`), and refuses any
+      other id alike.
+    - **Day range.** Read as days in that zone.
+    - **Search.** Resolved to verbs (by their label in the reader's language), offered people (by the name shown),
+      SSSB's writers, and the subjects your `subjectSearch` finds. It never reads a row's `detail`.
+
+    Your detail hooks run once per verb on the page. They are handed rows no erasure touched, without their actors, and a
+    context holding:
+
+    - the reader's scope;
+    - a transaction in the tenant;
+    - `can`, the reader's abilities;
+    - `personLabels`, names through the reader's people source.
+
+    What they answer is kept as a line of text and a link on this origin. A query the reader may not ask throws
+    `AuditListQueryError`, naming the field, which your route answers with a 400. `expectAuditHooksScoped`
+    (`@sssb/kit/testing`) proves in your own tests that your hooks never detail, link or find a subject the reader may not
+    see.
+
+    **To adopt.** To show your team's activity, add a `GET` route:
+
+    1. `auth.requireUser()`, then `authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))`.
+    2. `parseDbKeysetCursor` and `parseAuditListQuery` on the request's parameters. Answer an `invalid` result with a 400.
+    3. Call
+       `loadAuditPage({ db, auth }, user, { query, after, limit: clampKeysetLimit(limit, AUDIT_LIST_PAGE_SIZE), timeZone, translator: await getTranslations({ locale: user.locale }), locale: user.locale }, { details, subjectSearch })`.
+       `timeZone` is the `tz` parameter your screen sends.
+    4. Answer `AuditListQueryError` with a 400.
+
+    Each hook keeps to `context.scope.orgId` and asks `context.can('read', subject)` before it answers; it names a person
+    only through `context.personLabels`, outside `withTenant`'s callback. Prove it with
+    `expectAuditHooksScoped({ deps, reader, details, subjectSearch, seed })`. `seed` creates, in your own tables:
+
+    - a subject in another team of the tenant;
+    - a subject of the reader's own team;
+
+    and returns, for each side, rows naming them (one per verb your hooks handle) and the subjects themselves, plus
+    search terms that both subjects' text holds. The helper runs each hook on a mixed batch and each search term, and
+    fails a hook that answers for the other team's subject, or a proof that proves nothing, one handed no hook and no
+    search among them. It cannot tell that your seed's subject in another team exists: seed real records. The screen is
+    "A team's audit list: the screen", in this release.
+
+    **Now deletable.** An app's own audit-list query, its search, its actor and day filters, and its detail lookups per
+    verb.
+
+- 533f319: ### A team's audit list: the screen
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** `AuditListScreen` (`@sssb/kit/components/audit-list-screen`) shows the page `loadAuditPage` returns
+    (safeinsights/sssb#473): each row's actor, verb and which, its time in the display zone, and your hook's line and
+    link, with filters for the group, the person, a range of days and a search, and "Show more". It is router-agnostic and
+    fetches nothing: your glue holds the filters in the URL (`parseAuditListQuery`, `auditListQueryString`) and calls your
+    route. The filters apply when the form is submitted. `canReadAuditList(user)` (`@sssb/kit/server-lib/audit-list`) says
+    without throwing whether a person may read the list, on the same subject `authorizeAuditList` checks, for a page's
+    redirect and a link you offer only to those who may. The static demo shows its team activity at `#/org/activity`,
+    linked from its team page.
+
+    **To adopt.** Add a page for your team's activity:
+
+    1. `auth.getCurrentUser()`, redirect a signed-out person; redirect anyone `canReadAuditList(user)` refuses.
+    2. `authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))`.
+    3. `parseAuditListQuery(await searchParams)`, replacing an `invalid` URL with the plain one.
+    4. A `'use client'` glue that renders `AuditListScreen`, fetches your route (see the release note for `loadAuditPage`)
+       with the query, `tz` (`useDisplayTimeZone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone`) and the cursor,
+       and on a query change replaces the URL with `auditListQueryString(query)`.
+
+    Under a fixed org source (`params.auth.orgSource: 'fixed'`) your team page is closed to most people, so offer the
+    link to this page from your own header, to those `canReadAuditList(user)` admits.
+
+    Label your own verbs in `auditActions` and your groups in `auditGroups`, in every locale.
+
+    **Now deletable.** An app's own activity screen and its filter and paging components.
+
+- 91fe8a5: ### `keysetPage` pages a table with no `created_at`, given its ordering column
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** `keysetPage` (`@sssb/kit/db/keyset`) used to accept only tables with both an `id` and a
+    `created_at`, so a list over a table whose time column has another name (`audit_events`, ordered by `at`) needed a cast.
+    It now pages any table with an `id`. For a table without a `created_at`, the trailing `orderBy` is required, so leaving
+    it out is a compile error rather than a runtime SQL error. Every existing call compiles unchanged, `orderBy` stays
+    optional where the table has a `created_at`, and `KeysetTableName` keeps its meaning. The new
+    `KeysetPagedTableName` names every pageable table. A page's rows are now typed with the `keyset_at` they always
+    carried: the ordering key as Postgres renders it, in UTC with microseconds.
+
+    **To adopt.** Page such a table with its NOT NULL `timestamptz` column, and a `build` whose parameter is typed so
+    TypeScript reads the table before it checks the column:
+    `keysetPage(db, { tenantId, after, limit }, (trx: Transaction<DB>) => trx.selectFrom('audit_events').select(['id', 'action']).where('org_id', '=', orgId), 'at')`.
+
+    **Now deletable.** A cast of `keysetPage`'s `build` or table type, written to page a table whose time column is not
+    `created_at`.
+
+- ac13398: ### The Simulator shows where the people directory has seen each person
+
+    **Kind.** seam
+
+    **Action.** none
+
+    **What changed.** The Simulator's People tab, on `pnpm dev` and in the static demo, shows under each person the teams
+    the people directory has recorded them in, and when. The static demo records a person it signs in, and their copy of
+    their data now holds those rows. A `Person` handed to `PeopleApp` takes an optional `lastSeen`, and the static
+    demo's `DemoWorld` gains `directory`. A name saved on the demo's profile now stays with that person: it no longer
+    shows as the name of the next person signed in.
+
 ## 0.20.2
 
 ### Patch Changes

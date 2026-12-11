@@ -44,7 +44,16 @@ const ERASURE_TOKEN = 'erased:'
  * copy of their data (`PERSONAL_COPY_AUDIT_ACTIONS`), which the list never shows; the kit's test holds that.
  */
 export const FRAMEWORK_AUDIT_GROUPS = {
-    team: ['membership.invited', 'agreement.accepted', 'org.binding-refused', 'org.time-zone-set'],
+    team: [
+        'membership.invited',
+        'membership.role-changed',
+        'membership.removed',
+        'membership.invite-revoked',
+        'agreement.accepted',
+        'org.binding-refused',
+        'org.time-zone-set',
+        'org.renamed',
+    ],
     jobs: ['job.submitted', 'schedule.fired', 'schedule.disabled'],
     integrations: [
         'webhook-endpoint.created',
