@@ -12721,6 +12721,50 @@ wording. Decisions made here:
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
 
+## The RLS coverage check judges privileges, predicates and partitions (2026-12-11, `fix/rls-truncate-coverage`)
+
+safeinsights/sssb#343 and safeinsights/sssb#212 were three gaps in one function, `proveRlsCoverage`
+(`packages/kit/src/db/rls-coverage.ts`), each shown to open cross-tenant access with the check green. Decisions made here:
+
+- **One pull request for both issues.** Both change the same loop of the same function and the same test file; two
+  pull requests would have been stacked, or the second would have waited on the first's merge. Rejected: one each, in
+  the issues' order.
+- **A tenant table grants `app_user` SELECT, INSERT, UPDATE and DELETE, and no other table privilege.** TRUNCATE
+  ignores row-level security (a `GRANT ALL` let a `TRUNCATE` inside one tenant's `withTenant` empty every tenant's
+  rows), so it is refused, and so are the issue's open ones: REFERENCES (a foreign key that probes whether another
+  tenant's row exists; `app_user` creates no tables, so it needs none), TRIGGER (code attached to every tenant's
+  writes), and MAINTAIN on Postgres 17 and later (it may LOCK the table against every tenant). The check reads the
+  privileges the ACLs grant, directly, through a role or to PUBLIC, at table and column level. Rejected: refusing
+  TRUNCATE alone, which leaves `GRANT ALL` handing out three privileges nobody needs. `pg_maintain` membership is a role
+  grant, not an ACL: the conformance suite's `app-roles` check refuses `app_user`'s membership of any `pg_*` role, and
+  safeinsights/sssb#313 stays open for the owner-only tables' own checks.
+- **A permissive policy's expressions must each be the tenant predicate, or an AND that has it as a conjunct.** The
+  predicate is the one every SSSB table and both apps use, `tenant_id = NULLIF(current_setting('app.current_tenant',
+true), '')::uuid`, compared as `pg_get_expr` renders it (one rendering on pglite 18 and on Postgres 16 and 18; either
+  way round). The conjuncts are split with a reader that skips quoted literals and identifiers. Rejected: the old test,
+  that the expression mentions the setting, which passed `current_setting(...) IS NOT NULL`; and comparing the stored
+  node tree, whose text changes between Postgres versions.
+- **A policy that isolates another way is a named exception**, `rlsPolicyExceptions` (`RlsPolicyExceptions` from
+  `@sssb/kit/db/rls-proofs`), an optional export of the app's `src/app-config/db/rls-proofs.ts` read with `in`, as
+  `appRoles` is: relation, then policy, then the reason. An excepted policy is still held to reading the setting, and
+  an entry that excuses nothing fails as stale. Rejected: no exception at all, which would leave an adopter whose
+  policy scopes through a join (a table keyed on `org_id`, say) nothing but opting out of the whole `rls-pglite` and
+  `contract-rls` checks; and an exception inside the kit, which an app cannot edit.
+- **A partition `app_user` can query directly is held to everything a table is.** It is reachable only through a grant
+  on the partition itself, so its remedy is to revoke that grant or give it RLS, FORCE and the predicate. Rejected:
+  skipping partitions, as before, which let tenant A read tenant B's row through `p1`; and naming partitions in
+  `RLS_EXEMPT`, which the earlier skip was written to avoid.
+- **From the review's first round, which found ACL-reading blind spots that predate this change**: a relation is
+  reachable when `app_user` is a member of its OWNER, whatever its ACL (a table never granted has none, and its owner
+  holds everything), and that ownership alone fails the check, exempt relations included, since an owner may disable
+  row-level security. Membership is read as `MEMBER`, not `USAGE`, so a role `app_user` may only `SET ROLE` to counts.
+  The predicate's text is trusted only over a `tenant_id` column of type `uuid`: over a domain or another type, an `=`
+  of the app's own can render identically and compare nothing. The predicate read once through a subquery,
+  `tenant_id = (SELECT NULLIF(...)::uuid)`, is accepted as the same predicate. An app's exceptions never excuse a
+  policy on one of SSSB's own tables. Left as they were, both pre-existing: a tenant-blind permissive policy scoped `TO` a role `app_user` is
+  not a member of still fails (the check does not read `polroles`, which errs toward refusing), and `SECURITY DEFINER`
+  functions are outside the check (filed, safeinsights/sssb#538).
+
 ## The authorization scan knows the kit by its file (2026-12-11, `fix/authz-scan-resolved-file`)
 
 safeinsights/sssb#478; ADR-0012's addendum of the same date. Decisions made here:
