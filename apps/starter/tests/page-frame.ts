@@ -7,7 +7,7 @@ import { welcome } from './catalog'
  * that each host hands it the same parts.
  */
 export async function expectPageFrame(page: Page) {
-    const appName = welcome('en').appName
+    const appName = welcome('en')['appName']
     expect(appName).toBeTruthy()
     const header = page.locator('[data-sssb-app-header]')
     await expect(header.locator('[data-part="appName"]')).toHaveText(appName ?? '')
