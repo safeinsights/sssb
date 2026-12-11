@@ -39,7 +39,10 @@ The push to `main` also runs `plan` again, on the release commit, which finds no
 fails, nothing later runs: a failed `push` leaves no tag (the push is atomic) and the next merge cuts the release; a
 failed tag run is re-run from the Actions tab ("Re-run failed jobs"). CI's `release-dry-run` job runs the same
 commands on every PR that changes more than documentation and merges cleanly with `main`, with nothing that can
-write, and its summary says what a merge would publish.
+write, and its summary says what a merge would publish. Between `push` and `pack` it also runs `sssb ci
+lint-typecheck-unit` on the rehearsed release commit, the one run of the suite at the bumped version before the tag
+exists (safeinsights/sssb#253): a test that depends on the version fails there, and on the merge to `main` it fails
+`checks`, so `plan` cuts no release.
 
 Until P14 a release was a release candidate (`0.x.y-rc.N`): its tag ran **`candidate`** (the CI gate, then the
 `sssb-tarballs` artifact its pack-and-consume job left, checked by `release.mjs candidate`), **`attest`** (one

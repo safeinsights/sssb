@@ -250,6 +250,39 @@ describe('the one way onto npm', () => {
         )
         expect(script).not.toMatch(/git push|gh release|gh api/)
     })
+
+    // safeinsights/sssb#253: v0.9.0's release commit failed `lint-typecheck-unit` after its tag was pushed, because no
+    // run before it had the packages at the bumped version. The rehearsal runs that job's command on its release
+    // commit: after the commit (so at the bumped version), before packing, whenever a release was rehearsed.
+    it("runs the release commit's lint, typecheck and unit job on the rehearsed release commit, before packing", () => {
+        const checks = read('checks.yml')
+        const steps = (checks.jobs['release-dry-run']?.steps ?? []) as (Step & {
+            id?: string
+            if?: string
+            'continue-on-error'?: unknown
+        })[]
+        const index = (pattern: RegExp) => steps.findIndex((s) => pattern.test(s.run ?? ''))
+        const commit = index(/commit -q --no-verify -m "chore: release v\$version"/)
+        const suite = index(/^\s*pnpm exec sssb ci lint-typecheck-unit\s*$/m)
+        const pack = index(/release\.mjs publishable/)
+        expect(commit).toBeGreaterThanOrEqual(0)
+        expect(suite).toBeGreaterThan(commit)
+        expect(pack).toBeGreaterThan(suite)
+        const plan = steps[commit]!
+        // the commit step hands on the version only once the release commit exists
+        expect(plan.id).toBe('release')
+        const run = plan.run ?? ''
+        expect(run.indexOf('echo "version=$version" >> "$GITHUB_OUTPUT"')).toBeGreaterThan(run.indexOf('git tag'))
+        // the suite runs exactly when a release commit was made, a candidate's included, and is skipped otherwise
+        expect(steps[suite]?.if).toBe(
+            "${{ steps.docs.outputs.docs-only != 'true' && steps.release.outputs.version != '' }}",
+        )
+        expect(steps[suite]?.run).toMatch(/^\s*pnpm rebuild\s*$/m)
+        expect(steps[suite]?.['continue-on-error']).toBeUndefined()
+        // and the release workflow's own lint-typecheck-unit runs the same command
+        const reusable = read('app-checks.yml')
+        expect(runs(reusable.jobs['lint-typecheck-unit']!)).toMatch(/pnpm exec sssb ci lint-typecheck-unit\b/)
+    })
 })
 
 describe('the swallowed-failure pattern itself', () => {

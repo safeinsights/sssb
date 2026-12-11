@@ -12720,3 +12720,24 @@ wording. Decisions made here:
 - **An empty changeset** (`.changeset/pd-tick-release-review.md`): what this PR changes for an adopter (the warning, the
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
+
+## The release commit's checks run before the tag is cut (2026-12-11, `ci/release-unit-at-bumped-version`)
+
+safeinsights/sssb#253: v0.9.0's release commit failed `sssb / lint-typecheck-unit` after its tag was pushed, so it
+never published, because no run before the release commit had the packages at the bumped version. CI's
+`release-dry-run` already cuts that commit in its own checkout. Decisions made here:
+
+- **The suite runs in `release-dry-run`, as a step between the rehearsed commit and the packing**, not in a job of its
+  own. A new job would repeat the checkout, the merge with `main`, the install and `prepare`, or take the commit as an
+  artifact from the rehearsal. In the job, a red suite also fails `checks` on the merge to `main`, which `plan` waits
+  for, so no release commit is cut. The job's timeout goes from 30 to 75 minutes. Rejected: a job of its own.
+- **It runs the whole of `sssb ci lint-typecheck-unit`, not only the unit tests.** The issue asked for "at least the
+  unit suite", but the release commit's own job also runs lint, which runs `prettier --check` over the changelogs and
+  notes that `prepare` writes, and typecheck. Running only the unit tests would leave those to the tag. It is the same
+  command as the job's, so the two cannot drift. Rejected: `pnpm test:unit` alone.
+- **`pnpm rebuild` before the suite**, because the job installs with `--ignore-scripts`, as `plan` does, and a second
+  `pnpm install` on an up-to-date tree runs neither the dependencies' build scripts nor the root `prepare` (seen with
+  pnpm 11.14.0: "Already up to date"). `pnpm rebuild` runs both. Rejected: installing with scripts from the start,
+  which would make the rehearsal's `prepare` run on a different install from `plan`'s.
+- **`release-dry-run` stays advisory on pull requests.** Making it required is a ruleset change, which is JP's call.
+  Until then the gate shows red on the PR, and it holds the release on `main` through `checks`' conclusion.
