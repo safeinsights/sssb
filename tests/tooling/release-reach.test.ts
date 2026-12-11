@@ -259,6 +259,7 @@ describe('the one way onto npm', () => {
         const steps = (checks.jobs['release-dry-run']?.steps ?? []) as (Step & {
             id?: string
             if?: string
+            env?: Record<string, string>
             'continue-on-error'?: unknown
         })[]
         const index = (pattern: RegExp) => steps.findIndex((s) => pattern.test(s.run ?? ''))
@@ -277,7 +278,22 @@ describe('the one way onto npm', () => {
         expect(steps[suite]?.if).toBe(
             "${{ steps.docs.outputs.docs-only != 'true' && steps.release.outputs.version != '' }}",
         )
-        expect(steps[suite]?.run).toMatch(/^\s*pnpm rebuild\s*$/m)
+        // `pnpm rebuild` first: the job installs with --ignore-scripts, and the suite needs the root `prepare`
+        const suiteRun = steps[suite]?.run ?? ''
+        expect(suiteRun).toMatch(/^\s*pnpm rebuild\s*$/m)
+        expect(suiteRun.indexOf('pnpm rebuild')).toBeLessThan(suiteRun.indexOf('sssb ci lint-typecheck-unit'))
+        // then whatever the suite left in the tree is put back to the release commit, before packing
+        expect(suiteRun).toContain('git reset -q --hard HEAD')
+        expect(suiteRun).toContain('git clean -fdq')
+        expect(suiteRun.indexOf('git reset -q --hard HEAD')).toBeGreaterThan(
+            suiteRun.indexOf('sssb ci lint-typecheck-unit'),
+        )
+        expect(steps[suite]).toMatchObject({ env: { SHA: '${{ steps.release.outputs.sha }}' } })
+        // packing runs on the same condition, with the version and commit the release step made
+        expect(steps[pack]?.if).toBe(steps[suite]?.if)
+        expect(steps[pack]).toMatchObject({
+            env: { VERSION: '${{ steps.release.outputs.version }}', SHA: '${{ steps.release.outputs.sha }}' },
+        })
         expect(steps[suite]?.['continue-on-error']).toBeUndefined()
         // and the release workflow's own lint-typecheck-unit runs the same command
         const reusable = read('app-checks.yml')
