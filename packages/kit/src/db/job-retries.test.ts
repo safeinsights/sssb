@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type { Membership } from '../ports/auth'
-import type { JobsPort, SubmittedJob } from '../ports/jobs'
+import { DatabaseUnavailableError } from '../ports/errors'
+import type { JobsPort, SubmittedJob, SweepOutcome } from '../ports/jobs'
+
+/** What a sweep failed: SSSB's runners answer a `SweepOutcome` (safeinsights/sssb#394), an older port a count. */
+const failedOf = (outcome: number | SweepOutcome) => (typeof outcome === 'number' ? outcome : outcome.failed)
 
 // The deferred email/sms channels are out of scope here (notify.test.ts covers them): a notification is asserted as
 // the in-app row the fan-out writes.
@@ -292,7 +296,7 @@ describe('a job lost by the in-process runner', () => {
         await recordJobStatus(fakeDb, tenantId, id, 'running', { message: IN_PROCESS_CLAIM })
 
         const sweptAt = new Date(Date.now() + IN_PROCESS_LOST_AFTER_MS + MINUTE)
-        expect(await jobs.sweep!(sweptAt)).toBeGreaterThanOrEqual(1)
+        expect(failedOf(await jobs.sweep!(sweptAt))).toBeGreaterThanOrEqual(1)
         let rows = await chain(id)
         expect(rows.map((r) => [r.attempt, r.status])).toEqual([
             [1, 'failed'],
@@ -337,6 +341,44 @@ describe('a kind that does not retry', () => {
 })
 
 describe('the retry drain', () => {
+    test('stops at a retry that meets the database unavailable, and throws it, rather than count it failed (#394)', async () => {
+        const { fakeDb, tenantId, orgId } = await world()
+        const { recordJobStatus, runDueRetries, submitJob } = await import('./jobs')
+        const idle: JobsPort = { start: async () => undefined }
+        // Two retries due: each job's first attempt failed, arming its second a backoff later.
+        const firstIds: string[] = []
+        for (let i = 0; i < 2; i++) {
+            const { id } = await submitJob(fakeDb, idle, { tenantId, orgId, kind: 'flaky-dockets', payload: {} })
+            await recordJobStatus(fakeDb, tenantId, id, 'failed', { error: 'first' })
+            firstIds.push(id)
+        }
+        let starts = 0
+        const throttled: JobsPort = {
+            async start() {
+                starts += 1
+                throw new DatabaseUnavailableError('throttled', 'fixture: throttled')
+            },
+        }
+        await expect(runDueRetries(fakeDb, throttled, new Date(Date.now() + 10 * MINUTE))).rejects.toBeInstanceOf(
+            DatabaseUnavailableError,
+        )
+        expect(starts, 'the retries after it are not started').toBe(1)
+        // Under a runner with a sweep (the in-process one), the attempt whose start met it is not failed: its claimed row is
+        // left for the sweep, which judges it once it has had time to report.
+        const swept: JobsPort = { ...throttled, sweep: async () => 0 }
+        await expect(runDueRetries(fakeDb, swept, new Date(Date.now() + 10 * MINUTE))).rejects.toBeInstanceOf(
+            DatabaseUnavailableError,
+        )
+        const left = (await Promise.all(firstIds.map((id) => chain(id)))).map((rows) => rows[1]!)
+        expect(left.filter((row) => row.status === 'queued' && row.run_after === null)).toHaveLength(1)
+        // Gone again, so the later tests' drains never meet these jobs' attempts.
+        const attempts = (await Promise.all(firstIds.map((id) => chain(id)))).flat().map((row) => row.id)
+        const raw = fakeDb.getDb()
+        await raw.deleteFrom('job_status_changes').where('job_id', 'in', attempts).execute()
+        await raw.updateTable('jobs').set({ retry_of: null }).where('id', 'in', attempts).execute()
+        await raw.deleteFrom('jobs').where('id', 'in', attempts).execute()
+    })
+
     test('claims a due retry once when two ticks race it, and a start that throws fails that attempt', async () => {
         const { fakeDb, tenantId, orgId } = await world()
         const { runDueRetries, submitJob } = await import('./jobs')
