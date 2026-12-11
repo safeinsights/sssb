@@ -190,8 +190,9 @@ export interface TourStageSource {
     /** The People tab's current viewpoint (a person key), or null. */
     viewpoint: () => string | null
     /**
-     * THE People tab's switch, by person key (`person:<id>`). Answers false when the host refused it; a host that
-     * reloads the page on a switch answers a promise that never settles, so nothing runs on the page being replaced.
+     * THE People tab's switch, by person key (`person:<id>`). Answers false when nothing switched (the host refused it,
+     * or the request never arrived); a host that reloads the page on a switch answers a promise that never settles, so
+     * nothing runs on the page being replaced.
      */
     select: (key: string) => Promise<boolean>
 }

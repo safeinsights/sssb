@@ -53,7 +53,9 @@ export type TourAction =
      * tile for each cast member over the blurred app, the cursor picks this one, and the pick makes the real switch
      * through the Simulator's own path (the People tab's). `advance` only: the switch is a world change, and on a server
      * host it reloads the page. In a `script`, or for anyone not in the cast or not in the world, it is a miss and nothing
-     * switches. A quick switch with no tiles stays a `click` on the People tab's row.
+     * switches; in an `advance`, a switch that did not happen (that, or the host refusing it) also stops the rest of the
+     * script and keeps the tour on the step, so Next tries again. A quick switch with no tiles stays a `click` on the
+     * People tab's row.
      */
     | ['switchTo', string]
 

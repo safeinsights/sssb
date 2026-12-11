@@ -85,7 +85,7 @@ function readCoachDismissed(): boolean {
  * shows again when the tour ends. Each field narrows only its own list; an absent one leaves it whole.
  */
 export interface SimulatorFocus {
-    /** Person keys (`person:<id>`), in the order the People tab lists them. */
+    /** Person keys (`person:<id>`), in the order the People tab lists them (the person the app shows now stays too). */
     people?: string[]
     /** Tab ids the strip keeps (Tours always stays). */
     tabs?: string[]

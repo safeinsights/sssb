@@ -12791,17 +12791,26 @@ tile.
 
 - **The switch is the host's own.** `useTours` takes a `stage` source from each host: the People tab's rows, its
   viewpoint and its switch (`handleSelect` on the server host, now answering a promise; `world.selectPerson` in the
-  static shell). A tile's pick calls it, so a tour cannot show a switch the app did not make. The server's answers
-  false when refused and never settles once it reloads, so the next step never runs on the document being replaced; a
-  refused switch is a miss. Rejected: a switcher that set the viewpoint itself, which is a second path to keep true.
+  static shell). Once the cursor has picked a tile, the engine calls it, so a tour cannot show a switch the app did
+  not make. The server's answers false only when its request was refused or never arrived; once the server has
+  answered yes, it reloads whatever the answer says, and never settles, so the next step never runs on the document
+  being replaced. Rejected: a switcher that set the viewpoint itself, which is a second path to keep true; and a tile
+  whose click is the switch (the first build), which needed a pending-pick handshake for nothing the direct call lacks.
+- **A switch that did not happen holds the step.** Refused, outside the cast or the world, or a tile that never
+  showed: a miss, the rest of that `advance` does not run, and the tour stays on the step with the resume marker put
+  back, so Next tries again. The next step's story is about someone the viewer has not become. Leaving the tour while
+  the server's switch is in flight cancels the tour's wait, not the request: the server may still switch and reload,
+  which is accepted (the page then shows the person the server holds).
 - **`switchTo` only in `advance`.** A switch is a world change and, on the server host, a reload; in an entry script a
-  resume would switch again. In a `script`, or for someone outside the cast or the world, it is a miss.
+  resume would switch again. In a `script` it is a miss, and nothing switches.
 - **The cast names seed ids** (`person-admin`), and the engine makes the Simulator key (`person:<id>`). An invited
   person cannot be cast: their key is an invite's id, which differs per run.
 - **Entities are named by kind, never by row id** (#521's open question): job kinds in `focus.jobs`. Ids differ between
   hosts and runs; a predicate would put code in a storyboard.
 - **Hidden, with a count, not collapsed under a toggle** (#521's other question): the panel sits under the click
-  guard's shield while a tour runs, so a toggle would be a control nobody can use.
+  guard's shield while a tour runs, so a toggle would be a control nobody can use. Two things a focus never hides: the
+  row of the person the app shows now, and the content of the tab that shows (a tab remembered from before the tour
+  gives way to the first tab the focus keeps on this host, and the host is told, so its polling follows).
 - **`tabs` needs no checker of its own.** A `panel` action to a tab the focus hides misses, because its button is not
   rendered, so a list that drifted fails the walkthrough.
 - **`hideSimulator` hides only the pill.** The tour bar's Simulator button opens and closes the panel through
