@@ -1,4 +1,4 @@
-import { Kysely, sql } from 'kysely'
+import type { Kysely } from 'kysely'
 
 /**
  * One column of an erasure's run (safeinsights/sssb#379), on the one table this touches.
@@ -11,12 +11,13 @@ import { Kysely, sql } from 'kysely'
  * no person.
  *
  * The grant is unchanged: table-level grants cover columns added later (as in 0025). It names the one table it touches
- * (the order-independence rule in ./index.ts).
+ * (the order-independence rule in ./index.ts), through Kysely's schema builder, so it writes no engine SQL of its own
+ * (the database family fence, `tests/lint/db-family-fence.test.ts`).
  */
 export async function up(db: Kysely<any>): Promise<void> {
-    await sql`ALTER TABLE personal_data_requests ADD COLUMN replay_waiting_since timestamptz`.execute(db)
+    await db.schema.alterTable('personal_data_requests').addColumn('replay_waiting_since', 'timestamptz').execute()
 }
 
 export async function down(db: Kysely<any>): Promise<void> {
-    await sql`ALTER TABLE personal_data_requests DROP COLUMN replay_waiting_since`.execute(db)
+    await db.schema.alterTable('personal_data_requests').dropColumn('replay_waiting_since').execute()
 }
