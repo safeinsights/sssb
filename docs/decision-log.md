@@ -12749,6 +12749,7 @@ never published, because no run before the release commit had the packages at th
   rehearsal's `prepare` run on a different install from `plan`'s.
 - **`release-dry-run` stays advisory on pull requests.** Making it required is a ruleset change, which is JP's call.
   Until then the gate shows red on the PR, and it holds the release on `main` through `checks`' conclusion.
+
 ## Telling the operators when an erasure keeps failing (2026-12-11, `fix/erasure-stuck-alert`, safeinsights/sssb#379)
 
 safeinsights/sssb#379 left two questions open, and its comments added two cases. Decisions made here:
