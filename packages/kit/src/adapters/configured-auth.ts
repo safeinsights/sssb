@@ -1,5 +1,5 @@
 import { bindingHolds } from '../core/org-binding'
-import { hasStanding, isRestricted } from '../core/roles'
+import { hasStanding, isRestricted, isRole, type Role } from '../core/roles'
 import type { Locale } from '../core/locale'
 import {
     hasSecondFactor,
@@ -21,7 +21,14 @@ import type {
     PendingPerson,
     SecondFactorPerson,
 } from '../ports/auth'
-import { AmbiguousAccountError, AuthRequiredError, ForbiddenError, SecondFactorRequiredError } from '../ports/errors'
+import {
+    AmbiguousAccountError,
+    AuthRequiredError,
+    ForbiddenError,
+    LastAdminError,
+    PreconditionFailedError,
+    SecondFactorRequiredError,
+} from '../ports/errors'
 import { type AuthSettings, fixedOrgProblem } from './auth-tenancy'
 import type { PeopleDirectoryStrategy } from './people-directory'
 
@@ -283,6 +290,21 @@ function adapterAccountMethods(base: AuthPort): AccountMethods {
 
 /** How many refusals one process remembers having recorded, so a refused session does not write a row per request. */
 const REFUSALS_REMEMBERED = 1000
+
+/**
+ * What every auth port refuses of team management before it asks the provider (safeinsights/sssb#123), each adapter and
+ * this configured port alike: a person changing or removing their own membership (an admin demoting themselves out of
+ * the last admin seat, or leaving a team through the managers' door), and a role that is no role or is `none`, which is a
+ * fixed org source's placement, never a membership.
+ */
+export function refuseTeamChange(change: { userId: string; actorUserId: string; role?: unknown }): void {
+    if (change.actorUserId === change.userId) {
+        throw new ForbiddenError('a member cannot change or remove their own membership')
+    }
+    if ('role' in change && (typeof change.role !== 'string' || !isRole(change.role) || change.role === 'none')) {
+        throw new ForbiddenError('not a role a membership can hold')
+    }
+}
 
 /**
  * The auth port as the deployment's settings place people (./auth-tenancy.ts), over either adapter, the fake or Clerk,
@@ -599,6 +621,57 @@ export function configuredAuth(
         }
     }
 
+    /**
+     * Team management's checks before the provider is asked, as `createInvite`'s (safeinsights/sssb#123): nothing to
+     * manage under a fixed org source, where membership is implicit; a single tenancy's guard; and the org must be the
+     * provider organization its row is bound to, or a member of an organization that merely holds the slug could be
+     * promoted, removed or renamed through it.
+     */
+    const teamOrg = async (orgSlug: string): Promise<void> => {
+        if (fixed) {
+            throw new ForbiddenError(
+                'a fixed org source places everyone in the home org with one role, so there is no membership to manage ' +
+                    '(AUTH_ORG_SOURCE=fixed)',
+            )
+        }
+        if (tenancy.kind === 'single') await port.requireUser()
+        if (!(await boundBySlug(orgSlug, tenantOfCredential))) {
+            throw new ForbiddenError(`no organization of the identity provider is bound to org: ${orgSlug}`)
+        }
+    }
+
+    /**
+     * Read from the provider's member list just before a change to `userId`'s membership (one that takes the admin role
+     * from them when `losesAdmin`):
+     * - the role the caller authorized against (`expectedRole`) must still be theirs (`PreconditionFailedError`, a 409),
+     *   so a change decided against a member cannot land on the admin an admin promoted them to meanwhile;
+     * - taking the role from the org's last admin is refused (`LastAdminError`): a team nobody in it could manage again,
+     *   and SSSB's handlers act only in the caller's active team, so no operator elsewhere could either. Only an admin who still has standing counts (`getMember`: not a banned account, nor, under a single
+     *   tenancy, one claiming another tenant), so one who could never act is no admin left.
+     * Two admins demoting each other at the same moment can still both pass (the provider offers no compare-and-set),
+     * which the decision log records. A target who is no active member is left to the adapter, which answers null (false
+     * for a removal).
+     */
+    const checkTarget = async (
+        orgSlug: string,
+        userId: string,
+        expectedRole: Role | undefined,
+        losesAdmin: boolean,
+    ): Promise<void> => {
+        const active = (await base.listMembers(orgSlug)).filter((m) => m.status === 'active')
+        const target = active.find((m) => m.id === userId)
+        if (!target) return
+        if (expectedRole !== undefined && target.role !== expectedRole) {
+            throw new PreconditionFailedError('the member holds another role than the one the change was decided on')
+        }
+        if (target.role !== 'admin' || !losesAdmin) return
+        for (const other of active) {
+            if (other.role !== 'admin' || other.id === userId) continue
+            if ((await port.getMember(orgSlug, other.id))?.role === 'admin') return
+        }
+        throw new LastAdminError()
+    }
+
     const port: AuthPort = {
         async getCurrentUser(): Promise<AuthUser | null> {
             // A person whose session lacks the second factor required of it is nobody to the app: every page, layout and
@@ -686,7 +759,35 @@ export function configuredAuth(
             if (!(await boundBySlug(invite.orgSlug, tenantOfCredential))) {
                 throw new ForbiddenError(`no organization of the identity provider is bound to org: ${invite.orgSlug}`)
             }
+            // `none` is a fixed org source's placement, never a membership: no invitation offers it.
+            if (!hasStanding(invite.role)) throw new ForbiddenError('not a role a membership can hold')
             return base.createInvite(invite)
+        },
+
+        async updateMemberRole(change): Promise<Membership | null> {
+            refuseTeamChange(change)
+            await teamOrg(change.orgSlug)
+            await checkTarget(change.orgSlug, change.userId, change.expectedRole, change.role !== 'admin')
+            return base.updateMemberRole(change)
+        },
+
+        async removeMember(removal): Promise<boolean> {
+            refuseTeamChange(removal)
+            await teamOrg(removal.orgSlug)
+            await checkTarget(removal.orgSlug, removal.userId, removal.expectedRole, true)
+            return base.removeMember(removal)
+        },
+
+        async revokeInvite(revocation): Promise<Membership | null> {
+            await teamOrg(revocation.orgSlug)
+            return base.revokeInvite(revocation)
+        },
+
+        async updateOrgName(orgSlug, name): Promise<void> {
+            // No provider organization stands for the home org under a fixed org source: its row is its only name.
+            if (fixed) return
+            await teamOrg(orgSlug)
+            return base.updateOrgName(orgSlug, name)
         },
 
         async listMyOrgs(): Promise<OrgRef[]> {
