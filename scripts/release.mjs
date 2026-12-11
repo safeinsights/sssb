@@ -17,15 +17,17 @@
 //                                 the first time.
 //   prepare [--allow-dirty]       The `plan` job. Plans, guards, writes the release notes (assembled from the pending
 //                                 changesets by scripts/release-notes.mjs) to docs/releases/v<version>.md, then runs
-//                                 `changeset version` in the working tree and commits nothing. stdout is one JSON
+//                                 `changeset version` in the working tree, writes each released package's changelog
+//                                 entry (release-notes.mjs, from the same changesets) and commits nothing. stdout is one JSON
 //                                 object, `{"release":false,"reason":…}` or `{"release":true,"version":…,
 //                                 "packages":[…],"notes":"docs/releases/v<version>.md"}`.
 //   verify-release <version>      The `push` job, which holds the release app's key. From HEAD alone, works out
 //                                 the release the pending changesets imply (a candidate's `-rc.N` as Changesets 3
-//                                 numbers it) and fails unless the staged patch is exactly that, notes file included,
-//                                 each consumed changeset deleted (out of pre mode, the `.changeset/pre/` ones too)
-//                                 or, in pre mode, moved unchanged to `.changeset/pre/`; prints `verified <version>`.
-//                                 Needs no installed dependencies.
+//                                 numbers it) and fails unless the staged patch is exactly that, the notes and each
+//                                 released package's changelog as HEAD's changesets give them, each consumed changeset
+//                                 deleted (out of pre mode, the `.changeset/pre/` ones too) or, in pre mode, moved
+//                                 unchanged to `.changeset/pre/`; prints `verified <version>`. Needs no installed
+//                                 dependencies, and scripts/release-notes.mjs beside it.
 //   publishable <version>         The tag's pack job. The packages to publish, as JSON (`[]` were every package
 //                                 private). Fails if a non-private package is outside the fixed group or at another
 //                                 version.
@@ -447,10 +449,23 @@ export async function prepare(root, { allowDirty = false, fetchImpl = fetch } = 
     // before anything is changed, so a changeset that is not a readable entry stops the release instead of failing it
     // after its plan was accepted. The package names and bumps are judged by `check` above, as in `check` itself.
     // The notes are a new file in the release commit, which verifyRelease accepts at exactly this path.
-    const { releaseNotes } = await import('./release-notes.mjs')
+    const { changelogEntry, readChangesets, releaseNotes, withChangelogEntry } = await import('./release-notes.mjs')
     const { markdown } = releaseNotes(root, { version, judgePackages: false })
     mkdirSync(path.join(root, 'docs', 'releases'), { recursive: true })
     writeFileSync(path.join(root, notesPath(version)), markdown)
+    // THE CHANGELOGS, from the same changesets, read before `changeset version` consumes them. Changesets writes none
+    // (`changelog` is false in .changeset/config.json): what it would write runs dependency code (its changelog module
+    // and Prettier), which `verifyRelease` could not regenerate to compare. These it regenerates byte for byte
+    // (safeinsights/sssb#337).
+    const pendingNow = readChangesets(root)
+    const changelogs = releases.map((r) => {
+        const pkg = ws.packages.find((p) => p.packageJson.name === r.name)
+        if (!pkg) throw new Error(`the plan releases ${r.name}, which is not a package of the workspace`)
+        const file = path.join(root, pkg.relativeDir, 'CHANGELOG.md')
+        const previous = existsSync(file) ? readFileSync(file, 'utf8') : null
+        const entry = changelogEntry(pendingNow, { name: r.name, version })
+        return { file, text: withChangelogEntry(previous, { name: r.name, entry }) }
+    })
 
     // This repository's own CLI, resolved here rather than at load (the publish job has no node_modules), so a
     // fixture workspace without node_modules can be versioned too.
@@ -474,6 +489,7 @@ export async function prepare(root, { allowDirty = false, fetchImpl = fetch } = 
     // Consumed means deleted, or in pre mode moved to `.changeset/pre/`: either way, no longer pending.
     if (after.pending.length > 0) wrong.push(`changesets remain: ${after.pending.map((c) => c.id).join(', ')}`)
     if (wrong.length > 0) throw new Error(`after \`changeset version\` to ${version}: ${wrong.join('; ')}`)
+    for (const { file, text } of changelogs) writeFileSync(file, text)
     return { release: true, version, packages: releases.map((r) => r.name).sort(), notes: notesPath(version) }
 }
 
@@ -953,10 +969,12 @@ export function changesetReleases(text, where) {
  * packages/ (where `check` keeps the group) moved
  * to the one version those changesets imply. The index may then differ from HEAD by exactly that: the
  * changesets deleted (in pre mode, each also added unchanged as `.changeset/pre/<name>.md`, where Changesets moves
- * it), each of those manifests changed in its version line and nowhere else, plain-file changelogs beside them, and
- * one new plain file, the release notes `docs/releases/v<version>.md`, which must begin `# Release notes: v<version>`
- * and is required. The version must also be newer than every `vX.Y.Z` tag, judged by the release it leads to, and
- * its own tag must not exist yet. Needs no installed dependency.
+ * it), each of those manifests changed in its version line and nowhere else, beside each a plain-file changelog that
+ * is exactly HEAD's with the entry HEAD's changesets give it, and one new plain file, the release notes
+ * `docs/releases/v<version>.md`, exactly as HEAD's changesets assemble them; the notes and every changelog are
+ * required. Both are regenerated with scripts/release-notes.mjs, which must sit beside this file (safeinsights/sssb#337).
+ * The version must also be newer than every `vX.Y.Z` tag, judged by the release it leads to, and its own tag must not
+ * exist yet. Needs no installed dependency.
  */
 export function verifyRelease(root, version) {
     const problems = []
@@ -972,15 +990,33 @@ export function verifyRelease(root, version) {
         problems.push('the tree holds changes that are not staged')
     }
     const inFixedGroup = fixedGroupMatcher(root, 'HEAD')
+    // The release notes and the changelogs are regenerated from HEAD with scripts/release-notes.mjs, which the job
+    // copies beside this file before it applies the patch, as it copies this one (safeinsights/sssb#337). Without it
+    // nothing is accepted: the notes and changelogs are text a dependency could have written.
+    let notesModule
+    try {
+        notesModule = createRequire(import.meta.url)('./release-notes.mjs')
+    } catch (error) {
+        throw new Error(
+            'verify-release regenerates the notes and changelogs with release-notes.mjs, which must sit beside ' +
+                `release.mjs: ${error instanceof Error ? error.message : String(error)}`,
+            { cause: error },
+        )
+    }
+    const { assembleNotes, changelogEntry, readChangesets, withChangelogEntry } = notesModule
 
     // What HEAD says the release is: the public group's release, or, in pre mode, the private group's candidate.
     const released = new Map()
+    const releasedName = new Map()
     for (const file of tracked.filter((f) => MANIFEST.test(f))) {
         const manifest = JSON.parse(atHead(file))
         if (!inFixedGroup(manifest.name)) continue
         const priv = isPrivate(manifest, file)
         if (pre && !priv) problems.push(`${file} is public, and a release candidate is cut only of the private group`)
-        if (pre || !priv) released.set(file, manifest.version)
+        if (pre || !priv) {
+            released.set(file, manifest.version)
+            releasedName.set(file, manifest.name)
+        }
     }
     // Pending is `.changeset/<name>.md`; in pre mode the ones already consumed sit in `.changeset/pre/` and are not. Out
     // of pre mode (from P14) Changesets releases those too, and the release deletes them as it deletes the others.
@@ -1011,7 +1047,19 @@ export function verifyRelease(root, version) {
     const deleted = new Set()
     const moved = new Set()
     const bumped = new Set()
+    const changelogs = new Set()
     let notes = false
+    // What `prepare` writes, from HEAD's pending changesets: computed only for a version of the right shape, since the
+    // notes and the changelogs name it. A malformed changeset is a problem here as it is in `prepare`.
+    let headChangesets = null
+    if (shape.test(version)) {
+        try {
+            headChangesets = readChangesets(root, { at: 'HEAD' })
+        } catch (error) {
+            problems.push(error instanceof Error ? error.message : String(error))
+        }
+    }
+    const stagedText = (/** @type {string} */ file) => git(root, ['show', `:${file}`])
     const plain = (mode) => mode === '100644'
     const raw = git(root, ['diff', '--cached', '--raw', '--no-renames', '-z', 'HEAD']).split('\0').filter(Boolean)
     for (let i = 0; i < raw.length; i += 2) {
@@ -1032,23 +1080,48 @@ export function verifyRelease(root, version) {
             moved.add(original)
             continue
         }
-        // The release notes: one new plain file, at exactly this path. Its words come from reviewed changesets, and
-        // this lone copy cannot regenerate them to compare (it has no sibling module), so what is checked is that it is
-        // the notes of THIS version. The package changelogs below are accepted on the same terms.
+        // The release notes: one new plain file, at exactly this path, holding exactly what HEAD's changesets give for
+        // this version (safeinsights/sssb#337). Its words come from reviewed changesets; any other byte came from
+        // somewhere else, and `github-release` would publish it as the release's notes.
         if (file === notesPath(version) && status === 'A' && plain(newMode)) {
-            const staged = git(root, ['show', `:${file}`])
-            if (!staged.startsWith(`# Release notes: v${version}\n`)) {
-                problems.push(`${file} must be the release notes of v${version}`)
+            if (headChangesets !== null) {
+                let expected = null
+                try {
+                    expected = assembleNotes(headChangesets, { version, judgePackages: false }).markdown
+                } catch (error) {
+                    problems.push(error instanceof Error ? error.message : String(error))
+                }
+                if (expected !== null && stagedText(file) !== expected) {
+                    problems.push(`${file} must be exactly the release notes HEAD's changesets give v${version}`)
+                }
             }
             notes = true
             continue
         }
+        // A released package's changelog: exactly HEAD's (or none) with the entry HEAD's changesets give it for this
+        // version, as `prepare` writes it. Added only where HEAD has none.
         if (
             CHANGELOG.test(file) &&
             released.has(`${dir}/package.json`) &&
             plain(newMode) &&
-            (status === 'A' || (status === 'M' && plain(oldMode)))
+            ((status === 'A' && !tracked.includes(file)) || (status === 'M' && plain(oldMode)))
         ) {
+            if (headChangesets !== null) {
+                const name = releasedName.get(`${dir}/package.json`)
+                let expected = null
+                try {
+                    const entry = changelogEntry(headChangesets, { name, version })
+                    expected = withChangelogEntry(status === 'M' ? atHead(file) : null, { name, entry })
+                } catch (error) {
+                    problems.push(error instanceof Error ? error.message : String(error))
+                }
+                if (expected !== null && stagedText(file) !== expected) {
+                    problems.push(
+                        `${file} must be exactly ${name}'s changelog with the entry HEAD's changesets give v${version}`,
+                    )
+                }
+            }
+            changelogs.add(file)
             continue
         }
         if (status === 'M' && released.has(file) && plain(oldMode) && plain(newMode)) {
@@ -1077,7 +1150,11 @@ export function verifyRelease(root, version) {
         if (!deleted.has(file)) problems.push(`${file} is not consumed`)
         else if (pre && !moved.has(file)) problems.push(`${file} is deleted, not moved to .changeset/pre/`)
     }
-    for (const file of released.keys()) if (!bumped.has(file)) problems.push(`${file} is not moved to ${version}`)
+    for (const file of released.keys()) {
+        if (!bumped.has(file)) problems.push(`${file} is not moved to ${version}`)
+        const changelog = `${path.posix.dirname(file)}/CHANGELOG.md`
+        if (!changelogs.has(changelog)) problems.push(`${changelog} has no entry for ${version}`)
+    }
     // Judged by the release it leads to: `0.2.0-rc.0` must still be ahead of every release, as `0.2.0` would be.
     const tag = latestStableTag(root)
     const target = version.split('-')[0]

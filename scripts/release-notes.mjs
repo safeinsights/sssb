@@ -461,6 +461,48 @@ export function assembleNotes(changesets, { version, since, corrections = [], ju
     return { markdown: out.join('\n').trimEnd() + '\n', entries: entries.length, empty }
 }
 
+/**
+ * A released package's changelog entry, from the same changesets as the notes (safeinsights/sssb#337): its version
+ * heading, the titles of the entries that name the package, under the bump each gives it, and a link to the release's
+ * notes, which hold the entries in full. Changesets writes no changelog (`.changeset/config.json`'s `changelog` is
+ * false): `release.mjs prepare` writes these, and `verify-release` writes them again from the release's parent commit
+ * and requires the staged files to be exactly that, so no dependency's text reaches a changelog. No dates, no commit
+ * hashes and no formatter, so the same changesets always give the same bytes. Throws as `assembleNotes` does on a
+ * malformed changeset.
+ * @param {{ file: string, text: string }[]} changesets
+ * @param {{ name: string, version: string, repo?: string }} options
+ * @returns {string} markdown ending in one newline, starting at its `##` heading
+ */
+export function changelogEntry(changesets, { name, version, repo = RELEASE_REPOSITORY }) {
+    const problems = lintAll(changesets, false)
+    if (problems.length > 0) throw new ChangesetProblems(problems)
+    const entries = [...changesets]
+        .sort(byFile)
+        .flatMap(({ file, text }) => entryOf(file, text) ?? [])
+        .flatMap((e) => e.packages.filter((p) => p.name === name).map((p) => ({ title: e.title, bump: p.bump })))
+    const out = [`## ${version}`]
+    for (const bump of ['major', 'minor', 'patch']) {
+        const titles = entries.filter((e) => e.bump === bump).map((e) => `- ${e.title}`)
+        if (titles.length > 0) out.push('', `### ${bump[0].toUpperCase()}${bump.slice(1)} Changes`, '', ...titles)
+    }
+    if (out.length === 1) out.push('', 'No changes in this release.')
+    out.push('', `The release notes: https://github.com/${repo}/blob/v${version}/docs/releases/v${version}.md`)
+    return out.join('\n') + '\n'
+}
+
+/**
+ * A package's changelog with a new entry: above the newest version heading (`## <major>.<minor>`), or after the whole
+ * of a changelog that has none, or as a new file headed by the package's name.
+ * @param {string | null} previous the changelog before the release, null when there is none
+ * @param {{ name: string, entry: string }} options
+ */
+export function withChangelogEntry(previous, { name, entry }) {
+    if (previous === null || previous.trim() === '') return `# ${name}\n\n${entry}`
+    const at = previous.search(/^## \d+\.\d+/m)
+    if (at < 0) return `${previous.trimEnd()}\n\n${entry}`
+    return `${previous.slice(0, at)}${entry}\n${previous.slice(at)}`
+}
+
 /** Thrown when changesets have the wrong shape; `problems` is one line per problem, each naming its file. */
 export class ChangesetProblems extends Error {
     /** @param {string[]} problems */

@@ -12720,3 +12720,30 @@ wording. Decisions made here:
 - **An empty changeset** (`.changeset/pd-tick-release-review.md`): what this PR changes for an adopter (the warning, the
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
+
+## The release's notes and changelogs are regenerated, not trusted (2026-12-11, `ci/verify-release-notes-changelogs`)
+
+safeinsights/sssb#337: `verify-release`, run in `push` before the release app's token exists, accepted any text as the
+release notes (if it began with the right heading) and as each package's `CHANGELOG.md`. `plan` writes both, with
+dependency code (`@changesets/*`, `@manypkg/*`, Prettier) running there. That text lands on `main` unreviewed, and
+`github-release` publishes the notes. Decisions made here:
+
+- **The notes are regenerated from HEAD's changesets and compared byte for byte.** `push` copies
+  `scripts/release-notes.mjs` beside the checker, from the same checkout and before it applies the patch. The module
+  is dependency-free, so the lone copy can assemble the notes itself. Without the module, `verify-release` accepts
+  nothing.
+- **Changesets writes no changelog any more; SSSB's own code does, and the check regenerates it exactly.** The
+  issue's open question was whether Changesets' changelog can be regenerated without dependencies. It cannot: the
+  changelog module and Prettier both run there, and Prettier's markdown output cannot be predicted from the input. So
+  `changelog` is `false` in `.changeset/config.json`. `prepare` writes each released package's entry with
+  `changelogEntry` and `withChangelogEntry` from `release-notes.mjs`: the version, the titles of the changesets that
+  name the package under the bump each gives it ("No changes in this release." for a group member none names), and a
+  link to the release's notes on its tag. `verify-release` builds the same text from HEAD's changelog and changesets,
+  and requires every released package's changelog to be exactly that. The entries carry no commit hashes and no bodies
+  any more. The bodies are in the notes, which are the adopter's document (ADR-0014 part 10), and the link leads there.
+    - Rejected: comparing the new entry's text, normalised, against the changesets. Any normalisation loose enough to
+      absorb Prettier's rewriting leaves room for text that is not in a changeset.
+    - Rejected: keeping Changesets' changelog and replicating its assembly. That ties the check to Changesets' internals
+      and still leaves Prettier.
+- **The changelogs already on `main` stay as Changesets wrote them.** A new entry goes above the newest `## x.y`
+  heading, so a release's changelog is HEAD's unchanged plus one entry.

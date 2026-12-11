@@ -7,12 +7,14 @@ import { check as prettierCheck, resolveConfig } from 'prettier'
 import { changesetReleases, isChangesetName as releaseIsChangesetName } from '../../scripts/release.mjs'
 import {
     assembleNotes,
+    changelogEntry,
     isChangesetName,
     lintChangeset,
     lintChangesets,
     main,
     readChangesets,
     releaseNotes,
+    withChangelogEntry,
 } from '../../scripts/release-notes.mjs'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
@@ -679,5 +681,77 @@ describe('a fence closes only on a bare fence of its own character', () => {
         expect(lintChangeset(changeset({ kind: 'seam', action: 'required', adopt: `See:\n\n${block}` }))).toEqual([
             expect.stringMatching(/code fence is never closed/),
         ])
+    })
+})
+
+// safeinsights/sssb#337: Changesets writes no changelog (`changelog: false`), so no dependency's text reaches one;
+// `release.mjs prepare` writes these, and `verify-release` writes them again from the release's parent commit and
+// requires the staged files to be exactly that.
+describe('the changelogs, from the same changesets as the notes', () => {
+    const files = {
+        '.changeset/b-kit-patch.md': changeset({ kind: 'none', action: 'none', bump: 'patch', title: 'B patch' }),
+        '.changeset/a-kit-minor.md': changeset({ kind: 'seam', action: 'required', title: 'A `minor` change' }),
+        '.changeset/c-tools.md': changeset({ pkg: '@sssb/tools', kind: 'none', action: 'none', title: 'C tools' }),
+        '.changeset/d-empty.md': EMPTY,
+    }
+
+    it("lists the titles of the entries naming the package, by the bump each gives it, and links the release's notes", () => {
+        expect(changelogEntry(asList(files), { name: '@sssb/kit', version: '0.3.0' })).toBe(
+            [
+                '## 0.3.0',
+                '',
+                '### Minor Changes',
+                '',
+                '- A `minor` change',
+                '',
+                '### Patch Changes',
+                '',
+                '- B patch',
+                '',
+                'The release notes: https://github.com/safeinsights/sssb/blob/v0.3.0/docs/releases/v0.3.0.md',
+                '',
+            ].join('\n'),
+        )
+        // a member of the fixed group no entry names is released at the version too, and says so
+        expect(changelogEntry(asList(files), { name: '@sssb/cdk', version: '0.3.0' })).toBe(
+            '## 0.3.0\n\nNo changes in this release.\n\n' +
+                'The release notes: https://github.com/safeinsights/sssb/blob/v0.3.0/docs/releases/v0.3.0.md\n',
+        )
+    })
+
+    it('refuses a malformed changeset, as the notes do', () => {
+        expect(() =>
+            changelogEntry(asList({ '.changeset/x.md': '---\n"@sssb/kit": minor\n---\n\nno title\n' }), {
+                name: '@sssb/kit',
+                version: '0.3.0',
+            }),
+        ).toThrow(/x\.md: the body starts with a `### title` line/)
+    })
+
+    it('puts the entry above the newest version, or starts the file', () => {
+        const entry = changelogEntry(asList(files), { name: '@sssb/tools', version: '0.3.0' })
+        expect(withChangelogEntry(null, { name: '@sssb/tools', entry })).toBe(`# @sssb/tools\n\n${entry}`)
+        expect(withChangelogEntry('', { name: '@sssb/tools', entry })).toBe(`# @sssb/tools\n\n${entry}`)
+        const old = '# @sssb/tools\n\n## 0.2.0\n\n### Minor Changes\n\n- 1234567: ### Old\n\n    body\n'
+        expect(withChangelogEntry(old, { name: '@sssb/tools', entry })).toBe(
+            `# @sssb/tools\n\n${entry}\n## 0.2.0\n\n### Minor Changes\n\n- 1234567: ### Old\n\n    body\n`,
+        )
+        expect(withChangelogEntry('# @sssb/tools\n\nIntro.\n', { name: '@sssb/tools', entry })).toBe(
+            `# @sssb/tools\n\nIntro.\n\n${entry}`,
+        )
+    })
+
+    it("are prettier-clean, the repository's own changelogs and changesets included (`pnpm lint` checks them)", async () => {
+        const target = path.join(ROOT, 'packages/kit/CHANGELOG.md')
+        const clean = async (markdown: string) =>
+            prettierCheck(markdown, { ...(await resolveConfig(target, { editorconfig: true })), filepath: target })
+        for (const name of ['@sssb/kit', '@sssb/tools', '@sssb/cdk']) {
+            const entry = changelogEntry(asList(files), { name, version: '0.3.0' })
+            expect(await clean(withChangelogEntry(null, { name, entry })), name).toBe(true)
+        }
+        const own = changelogEntry(readChangesets(ROOT), { name: '@sssb/kit', version: '0.99.0' })
+        expect(await clean(withChangelogEntry(readFileSync(target, 'utf8'), { name: '@sssb/kit', entry: own }))).toBe(
+            true,
+        )
     })
 })
