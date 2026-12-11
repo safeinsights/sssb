@@ -628,14 +628,22 @@ const CONFLICT_CHECK_DELAY_MS = 20_000
 /**
  * Whether a failed `npm publish` is worth another attempt, from the `npm error code <CODE>` lines npm prints: Sigstore's
  * transparency log refusing an entry (`TLOG_CREATE_ENTRY_ERROR`, as v0.21.0's `@sssb/tools` met it), the registry's
- * 5xx and 429, and the network's own (`ETIMEDOUT`, `ECONNRESET`, `EAI_AGAIN`). Anything else is not: a 403, a
- * conflict, a validation error, or no code at all, which says npm did not get as far as an answer it could name.
+ * 5xx and 429, and the network's own (`ETIMEDOUT`, `ERR_SOCKET_TIMEOUT`, `ECONNRESET`, `ECONNREFUSED`, `EAI_AGAIN`).
+ * Anything else is not: a 403, a conflict, a validation error, or a failure that names no code.
  * @param {string[]} codes
  */
 export function isTransientPublishFailure(codes) {
     const transient = (/** @type {string} */ code) =>
         /^E5\d\d$/.test(code) ||
-        ['E429', 'TLOG_CREATE_ENTRY_ERROR', 'ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN'].includes(code)
+        [
+            'E429',
+            'TLOG_CREATE_ENTRY_ERROR',
+            'ETIMEDOUT',
+            'ERR_SOCKET_TIMEOUT',
+            'ECONNRESET',
+            'ECONNREFUSED',
+            'EAI_AGAIN',
+        ].includes(code)
     return codes.length > 0 && codes.every(transient)
 }
 
@@ -730,7 +738,7 @@ export async function publishWithRetry({
  * Runs an npm command, its output shown as it would be and also returned, stdout and stderr together.
  * @param {string[]} args
  */
-function runNpm(args) {
+export function runNpm(args) {
     const [command = '', ...rest] = args
     const result = spawnSync(command, rest, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
     if (result.stdout) process.stdout.write(result.stdout)

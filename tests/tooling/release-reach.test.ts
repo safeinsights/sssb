@@ -48,8 +48,9 @@ const publishCommands = (script: string) =>
         .map((line) => line.trim())
         .filter(
             (line) =>
-                /\b(npm|pnpm|yarn)\b.*\bpublish\b|changeset\s+publish|release\.mjs\S*\s+publish\b/.test(line) &&
-                !/^\s*#/.test(line),
+                /\b(npm|pnpm|yarn)\b.*\bpublish\b|changeset\s+publish|release\.mjs\S*\s+['"]?publish\b|publishWithRetry/.test(
+                    line,
+                ) && !/^\s*#/.test(line),
         )
 
 describe('the one way onto npm', () => {

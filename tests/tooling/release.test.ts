@@ -30,6 +30,7 @@ import {
     publishable,
     publishWithRetry,
     PUBLISH_RETRY_DELAYS_MS,
+    runNpm,
     verifyRelease,
     waitForChecks,
 } from '../../scripts/release.mjs'
@@ -1174,6 +1175,34 @@ describe('release publish (one tarball, retried on transient failures)', () => {
         expect(fetchImpl).not.toHaveBeenCalled()
     })
 
+    it('does not ask npm what it holds on a rehearsal, even when npm calls it a conflict', async () => {
+        const n = npm({ status: 1, output: 'npm error code EPUBLISHCONFLICT\n' })
+        const fetchImpl = vi.fn(registry({ [KIT_ATTESTATION]: attestation(SHA) }))
+        await expect(
+            publishWithRetry({ ...base, dryRun: true, run: n.run, sleep: waits().sleep, fetchImpl, log: quiet }),
+        ).rejects.toThrow(/not worth retrying/)
+        expect(fetchImpl).not.toHaveBeenCalled()
+    })
+
+    it("hands the retry npm's stderr, where npm prints its error codes", () => {
+        // the real runner, against a stand-in that fails as npm does: codes on stderr, exit 1
+        const bin = makeTestTmpDir('sssb-release-npm-stderr-')
+        const fake = path.join(bin, 'fake-npm')
+        writeFileSync(
+            fake,
+            "#!/usr/bin/env node\nprocess.stdout.write('npm notice packing\\n')\nprocess.stderr.write('npm error code E503\\nnpm error 503 Service Unavailable\\n')\nprocess.exit(1)\n",
+        )
+        chmodSync(fake, 0o755)
+        const { status, output } = runNpm([fake])
+        expect(status).toBe(1)
+        expect(output).toContain('npm notice packing')
+        expect(output).toContain('npm error code E503')
+        // and a command that cannot start fails with a code, not as a success or a transient failure
+        const missing = runNpm([path.join(bin, 'no-such-npm')])
+        expect(missing.status).toBeNull()
+        expect(missing.output).toMatch(/npm error code ENOENT/)
+    })
+
     it('reads the transient codes and nothing else as transient', () => {
         for (const codes of [
             ['TLOG_CREATE_ENTRY_ERROR'],
@@ -1181,6 +1210,8 @@ describe('release publish (one tarball, retried on transient failures)', () => {
             ['E503', 'E502'],
             ['E429'],
             ['ETIMEDOUT'],
+            ['ERR_SOCKET_TIMEOUT'],
+            ['ECONNREFUSED'],
             ['ECONNRESET'],
             ['EAI_AGAIN'],
         ]) {

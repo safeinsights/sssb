@@ -306,6 +306,9 @@ jobs:
         needs: pack
         if: needs.pack.outputs.count != '0'
         runs-on: ubuntu-latest
+        # Room for every package's four attempts and waits (`release.mjs publish`), under the 360-minute default that
+        # would cancel the job part-way through a publish; a re-run resumes after the preflight either way.
+        timeout-minutes: 120
         # npm's trusted publisher names this environment, and its deployment rule admits `v*` tags only (both JP's
         # settings, listed at the top).
         environment: npm-publish
