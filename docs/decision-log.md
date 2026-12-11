@@ -12051,6 +12051,7 @@ The whole-branch review of safeinsights/sssb#472 (a Fable reviewer) found nothin
 - **Review (Opus)**: S3's judgement holds (200 variants of `node16`, `nodenext` and their neighbours all read
   authorized, guard true). Two LOWs, fixed: the scaffold changeset says why its snippet still re-exports
   `requireUuidParam`, and the S5 case runs every operators' handler, not the list alone.
+
 ## The personal-data work's windows move later after drains that overran (2026-12-06, `fix/pd-tick-order`)
 
 safeinsights/sssb#471: under the in-process jobs runner a schedule's spawn runs its job inline, so a daily job of about
