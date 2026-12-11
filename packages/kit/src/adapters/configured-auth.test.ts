@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { abilityActorFromUser } from '../authz/authorize'
 import { defineAbilitiesFor } from '../core/abilities'
 import type { AuthPort, AuthUser, SecondFactorPerson } from '../ports/auth'
-import { AuthRequiredError, ForbiddenError, SecondFactorRequiredError } from '../ports/errors'
+import { AuthRequiredError, ForbiddenError, LastAdminError, SecondFactorRequiredError } from '../ports/errors'
 import type { AuthSettings } from './auth-tenancy'
 import { secondFactorState } from '../core/second-factor'
 import {
@@ -838,5 +838,148 @@ describe('a required second factor under a fixed org source', () => {
             role: 'none',
         })
         expect(base.listMyOrgs).not.toHaveBeenCalled()
+    })
+})
+
+describe('team management (safeinsights/sssb#123)', () => {
+    const HARBOR_PERSON = { ...NOBODY_SPECIAL, tenantClaim: 'harbor' }
+    const settings = { tenancy: MULTI, orgSource: PROVIDER } as const
+    const ROLE_CHANGE = { orgSlug: 'depot', userId: 'user_target', role: 'member', actorUserId: 'user_actor' } as const
+    const REMOVAL = { orgSlug: 'depot', userId: 'user_target', actorUserId: 'user_actor' } as const
+    const REVOCATION = { orgSlug: 'depot', inviteId: 'inv_1' } as const
+    const row = (id: string, role: string, status = 'active') => ({
+        id,
+        name: id,
+        email: `${id}@example.test`,
+        role,
+        status,
+    })
+    const notCalled = (base: AuthPort) => {
+        expect(base.updateMemberRole).not.toHaveBeenCalled()
+        expect(base.removeMember).not.toHaveBeenCalled()
+        expect(base.revokeInvite).not.toHaveBeenCalled()
+        expect(base.updateOrgName).not.toHaveBeenCalled()
+    }
+
+    // The stand-in base port of `setup` has no team methods: add them, and the member list the last-admin guard reads.
+    function teamSetup(
+        members: ReturnType<typeof row>[],
+        config: Parameters<typeof setup> = [settings, HARBOR_PERSON],
+    ) {
+        const made = setup(...config)
+        const base = made.base as unknown as Record<string, unknown>
+        base['updateMemberRole'] = vi.fn(async () => ({ id: 'user_target', status: 'active' }))
+        base['removeMember'] = vi.fn(async () => true)
+        base['revokeInvite'] = vi.fn(async () => ({ id: 'inv_1', status: 'invited' }))
+        base['updateOrgName'] = vi.fn(async () => {})
+        vi.mocked(made.base.listMembers).mockResolvedValue(members as never)
+        return made
+    }
+
+    describe('under a fixed org source', () => {
+        it('refuses a role change, a removal and a revocation, and renames nothing at the provider', async () => {
+            const { auth, base } = teamSetup([], [{ tenancy: SINGLE, orgSource: FIXED }])
+            await expect(auth.updateMemberRole(ROLE_CHANGE)).rejects.toBeInstanceOf(ForbiddenError)
+            await expect(auth.removeMember(REMOVAL)).rejects.toBeInstanceOf(ForbiddenError)
+            await expect(auth.revokeInvite(REVOCATION)).rejects.toBeInstanceOf(ForbiddenError)
+            await expect(auth.updateOrgName('depot', 'Renamed')).resolves.toBeUndefined()
+            notCalled(base)
+        })
+    })
+
+    describe('for an org not bound to its provider organization', () => {
+        const unbound = BOUND_ROWS.filter((r) => r.slug !== 'depot')
+        const otherProvider: OrgBinding[] = [{ ...BOUND_ROWS[0]!, providerOrgId: 'org_someone_else' }]
+
+        it.each([
+            ['no row', () => teamSetup([], [settings, HARBOR_PERSON, {}, undefined, unbound])],
+            [
+                'a row bound to another provider org',
+                () => teamSetup([], [settings, HARBOR_PERSON, {}, undefined, otherProvider]),
+            ],
+        ])('refuses all four for %s, and the base is not called', async (_label, make) => {
+            const { auth, base } = make()
+            await expect(auth.updateMemberRole(ROLE_CHANGE)).rejects.toBeInstanceOf(ForbiddenError)
+            await expect(auth.removeMember(REMOVAL)).rejects.toBeInstanceOf(ForbiddenError)
+            await expect(auth.revokeInvite(REVOCATION)).rejects.toBeInstanceOf(ForbiddenError)
+            await expect(auth.updateOrgName('depot', 'Renamed')).rejects.toBeInstanceOf(ForbiddenError)
+            notCalled(base)
+        })
+    })
+
+    describe('a bound org', () => {
+        it('passes a revocation and a rename to the base', async () => {
+            const { auth, base } = teamSetup([])
+            await auth.revokeInvite(REVOCATION)
+            await auth.updateOrgName('depot', 'Renamed')
+            expect(base.revokeInvite).toHaveBeenCalledWith(REVOCATION)
+            expect(base.updateOrgName).toHaveBeenCalledWith('depot', 'Renamed')
+        })
+
+        it('refuses a person changing or removing themselves before the base is called', async () => {
+            const { auth, base } = teamSetup([row('user_target', 'member')])
+            await expect(auth.updateMemberRole({ ...ROLE_CHANGE, actorUserId: 'user_target' })).rejects.toBeInstanceOf(
+                ForbiddenError,
+            )
+            await expect(auth.removeMember({ ...REMOVAL, actorUserId: 'user_target' })).rejects.toBeInstanceOf(
+                ForbiddenError,
+            )
+            notCalled(base)
+            expect(base.listMembers).not.toHaveBeenCalled()
+        })
+
+        it.each(['none', 'overlord'])('refuses the role %s', async (role) => {
+            const { auth, base } = teamSetup([row('user_target', 'member')])
+            const bad = { ...ROLE_CHANGE, role } as unknown as typeof ROLE_CHANGE
+            await expect(auth.updateMemberRole(bad)).rejects.toBeInstanceOf(ForbiddenError)
+            notCalled(base)
+        })
+
+        describe('the last active admin', () => {
+            const onlyAdmin = () => [row('user_target', 'admin'), row('user_peer', 'member')]
+
+            it('cannot be demoted or removed', async () => {
+                const { auth, base } = teamSetup(onlyAdmin())
+                await expect(auth.updateMemberRole(ROLE_CHANGE)).rejects.toBeInstanceOf(LastAdminError)
+                await expect(auth.updateMemberRole({ ...ROLE_CHANGE, role: 'staff' })).rejects.toBeInstanceOf(
+                    LastAdminError,
+                )
+                await expect(auth.removeMember(REMOVAL)).rejects.toBeInstanceOf(LastAdminError)
+                expect(base.updateMemberRole).not.toHaveBeenCalled()
+                expect(base.removeMember).not.toHaveBeenCalled()
+            })
+
+            it('may be demoted or removed while another active admin remains', async () => {
+                const { auth, base } = teamSetup([row('user_target', 'admin'), row('user_other', 'admin')])
+                await auth.updateMemberRole(ROLE_CHANGE)
+                expect(await auth.removeMember(REMOVAL)).toBe(true)
+                expect(base.updateMemberRole).toHaveBeenCalledWith(ROLE_CHANGE)
+                expect(base.removeMember).toHaveBeenCalledWith(REMOVAL)
+            })
+
+            it('is not helped by an invited admin: an invitation is no admin yet', async () => {
+                const { auth, base } = teamSetup([row('user_target', 'admin'), row('inv_9', 'admin', 'invited')])
+                await expect(auth.updateMemberRole(ROLE_CHANGE)).rejects.toBeInstanceOf(LastAdminError)
+                await expect(auth.removeMember(REMOVAL)).rejects.toBeInstanceOf(LastAdminError)
+                expect(base.updateMemberRole).not.toHaveBeenCalled()
+                expect(base.removeMember).not.toHaveBeenCalled()
+            })
+
+            it('is not refused when the change gives them the admin role again', async () => {
+                const { auth, base } = teamSetup(onlyAdmin())
+                await auth.updateMemberRole({ ...ROLE_CHANGE, role: 'admin' })
+                expect(base.updateMemberRole).toHaveBeenCalledOnce()
+            })
+        })
+
+        it('demotes a non-admin freely, whoever the admins are', async () => {
+            const { auth, base } = teamSetup([row('user_target', 'member'), row('user_peer', 'admin')])
+            await auth.updateMemberRole({ ...ROLE_CHANGE, role: 'staff' })
+            expect(base.updateMemberRole).toHaveBeenCalledOnce()
+            // Even a team whose only admin is not the target: the target was never one.
+            const lone = teamSetup([row('user_target', 'member')])
+            await lone.auth.updateMemberRole({ ...ROLE_CHANGE, role: 'staff' })
+            expect(lone.base.updateMemberRole).toHaveBeenCalledOnce()
+        })
     })
 })

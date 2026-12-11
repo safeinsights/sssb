@@ -117,6 +117,84 @@ describe('defineAbilitiesFor', () => {
         })
     })
 
+    describe('Membership: team management (safeinsights/sssb#123)', () => {
+        const target = (memberRole: Role, extra: Record<string, unknown> = {}) => ({
+            type: 'Membership' as const,
+            orgId: ORG_A,
+            ownerId: 'user-2',
+            memberRole,
+            ...extra,
+        })
+
+        test("an admin changes anyone else's role to any role with standing, and removes anyone else", () => {
+            const ability = defineAbilitiesFor(actor({ role: 'admin' }))
+            for (const from of ['admin', 'staff', 'member', 'guest', 'restricted'] as const) {
+                for (const to of ['admin', 'staff', 'member', 'guest', 'restricted'] as const) {
+                    expect(ability.can('update', target(from, { grantRole: to }))).toBe(true)
+                }
+                expect(ability.can('update', target(from, { grantRole: 'none' }))).toBe(false)
+                expect(ability.can('delete', target(from))).toBe(true)
+            }
+        })
+
+        test('staff never acts on an admin, and never grants admin', () => {
+            const ability = defineAbilitiesFor(actor({ role: 'staff' }))
+            expect(ability.can('update', target('admin', { grantRole: 'member' }))).toBe(false)
+            expect(ability.can('delete', target('admin'))).toBe(false)
+            expect(ability.can('update', target('member', { grantRole: 'admin' }))).toBe(false)
+            expect(ability.can('update', target('member', { grantRole: 'staff' }))).toBe(true)
+            expect(ability.can('delete', target('guest'))).toBe(true)
+        })
+
+        test('nobody changes or removes themselves, admin included', () => {
+            const ability = defineAbilitiesFor(actor({ role: 'admin', userId: 'user-1' }))
+            expect(ability.can('update', target('admin', { ownerId: 'user-1', grantRole: 'member' }))).toBe(false)
+            expect(ability.can('delete', target('admin', { ownerId: 'user-1' }))).toBe(false)
+        })
+
+        test('a member, guest or restricted person manages no one', () => {
+            for (const role of ['member', 'guest', 'restricted'] as const) {
+                const ability = defineAbilitiesFor(actor({ role }))
+                expect(ability.can('update', target('guest', { grantRole: 'guest' }))).toBe(false)
+                expect(ability.can('delete', target('guest'))).toBe(false)
+            }
+        })
+
+        test('a change or removal that does not say whose, which rank, or what role is denied', () => {
+            const ability = defineAbilitiesFor(actor({ role: 'admin' }))
+            expect(ability.can('update', { type: 'Membership', orgId: ORG_A })).toBe(false)
+            expect(ability.can('delete', { type: 'Membership', orgId: ORG_A })).toBe(false)
+            expect(ability.can('update', target('member'))).toBe(false)
+            expect(ability.can('update', { ...target('member', { grantRole: 'guest' }), ownerId: '' })).toBe(false)
+            expect(ability.can('delete', { type: 'Membership', orgId: ORG_A, ownerId: 'user-2' })).toBe(false)
+            expect(ability.can('delete', target('superuser' as Role))).toBe(false)
+        })
+
+        test('no change reaches another org', () => {
+            const ability = defineAbilitiesFor(actor({ role: 'admin', activeOrgId: ORG_A }))
+            expect(ability.can('update', target('member', { orgId: ORG_B, grantRole: 'guest' }))).toBe(false)
+            expect(ability.can('delete', target('member', { orgId: ORG_B }))).toBe(false)
+        })
+
+        test('an invitation offers only a role the inviter may grant; one that names none is judged as before', () => {
+            const admin = defineAbilitiesFor(actor({ role: 'admin' }))
+            const staff = defineAbilitiesFor(actor({ role: 'staff' }))
+            expect(admin.can('create', { type: 'Membership', orgId: ORG_A, grantRole: 'admin' })).toBe(true)
+            expect(staff.can('create', { type: 'Membership', orgId: ORG_A, grantRole: 'admin' })).toBe(false)
+            expect(staff.can('create', { type: 'Membership', orgId: ORG_A, grantRole: 'member' })).toBe(true)
+            expect(admin.can('create', { type: 'Membership', orgId: ORG_A, grantRole: 'none' })).toBe(false)
+            expect(staff.can('create', { type: 'Membership', orgId: ORG_A })).toBe(true)
+        })
+
+        test('a token or an email changes no membership, as for every administrative subject', () => {
+            const ability = defineAbilitiesFor(
+                actor({ role: 'admin', credential: { kind: 'inbound-email', id: 'mail-1' } }),
+            )
+            expect(ability.can('update', target('member', { grantRole: 'guest' }))).toBe(false)
+            expect(ability.can('delete', target('member'))).toBe(false)
+        })
+    })
+
     describe('Org', () => {
         test('managers may update/manage the active org; non-managers may only read', () => {
             const manager = defineAbilitiesFor(actor({ role: 'staff' }))
