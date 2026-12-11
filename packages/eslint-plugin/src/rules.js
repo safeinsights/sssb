@@ -1015,6 +1015,8 @@ const unfencedImport = {
             const literal = literalSpecifier(node)
             if (typeof literal === 'string') return literal.trim()
             if (node?.type === 'TemplateLiteral') {
+                // One that ends in a data file's extension (`../messages/${locale}.json`) loads only data.
+                if (NOT_CODE.test(node.quasis.at(-1).value.cooked ?? '')) return undefined
                 const prefix = node.quasis[0].value.cooked ?? ''
                 return prefix.includes('/') ? prefix.slice(0, prefix.lastIndexOf('/') + 1) || undefined : undefined
             }
@@ -1061,8 +1063,8 @@ const unfencedImport = {
                 const patterns = first?.type === 'ArrayExpression' ? first.elements : [first]
                 for (const pattern of patterns) {
                     const text = literalSpecifier(pattern)
-                    const dir =
-                        typeof text === 'string' && !text.startsWith('!') ? globDirectory(text.trim()) : undefined
+                    const glob = typeof text === 'string' ? text.trim() : ''
+                    const dir = glob && !glob.startsWith('!') && !NOT_CODE.test(glob) ? globDirectory(glob) : undefined
                     if (dir) report(node, dir)
                 }
             },

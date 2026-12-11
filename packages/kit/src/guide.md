@@ -41,8 +41,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - Read `process.env` only in `adapters/real/` (and never the run mode there), in Next's instrumentation hooks, in
   tests and in the app-root tool configs (Playwright, Vite). Every other module imports the resolved value: deployment
   parameters from `config/params.ts`, the run mode from `isSimulated`.
-- The fences hold in `src/` and `config/`, so a module there imports no code of the app from beside them: not a `lib/`
-  beside `src/`, nor anything under `infra/` or `tests/`, a script or a root tool config (`sssb/no-unfenced-import`).
+- The fences hold in `src/` and `config/`, so a module there loads no code they do not lint
+  (`sssb/no-unfenced-import`): nothing of the app's from beside them (a `lib/`, `infra/`, `tests/`, a script, a root
+  tool config), whether by a path or an alias of the app's own, nothing by a path beside the app, and no test or story.
   Code a route uses lives under `src/`. Type-only imports, data files (a catalog's `.json`, a stylesheet, an image),
   packages, and a test's or a story's own helpers are fine.
 - Deployment and service parameters exist only in `config/params.ts`. Secret values never enter the repository.

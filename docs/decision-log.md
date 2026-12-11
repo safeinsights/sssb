@@ -12805,11 +12805,22 @@ safeinsights/sssb#336. Decisions made here:
   to every file of the app with carve-outs for tool configs, `instrumentation*`, tests and `infra/`. It would fail a
   script or a tool config that reads the environment or the raw client off the request path, and it still needs this
   rule for the carve-outs.
-- **What counts as code.** Every landing but a data file (`.json`, a stylesheet, an image, a font, Markdown, text,
-  YAML), so a catalog import (`messages/en.json`) passes and an extensionless or unknown landing is code. Type-only
-  imports load nothing and pass. Installed packages (`node_modules`) and anything outside the app pass: a workspace
-  package is its own package, fenced by its own config. Rejected: an allow-list of code extensions, which would let an
-  extension nobody listed through.
+- **What counts as code.** Every landing but a data file (`.json`, a stylesheet, an image, a font, a video, text,
+  YAML, CSV, XML, PDF) that no code file shadows (`raw.json` is code where `raw.json.ts` exists), so a catalog import
+  (`messages/en.json`) passes and an extensionless or unknown landing is code. Markdown is code, since an MDX loader
+  compiles it. Type-only imports (every specifier `type` included) and a `.d.ts` load nothing and pass. Rejected: an
+  allow-list of code extensions, which would let an extension nobody listed through.
+- **A path is judged beside the app too; a package is not.** A relative or absolute path that leaves the app (a
+  workspace-root `shared/`) is refused as code no fence lints. A bare specifier that resolves out of the app (a
+  workspace package of the adopter's own, `@sssb/kit` through SSSB's own `paths`) passes: the generated workspace gives
+  sibling packages no fences of their own, which is filed as safeinsights/sssb#560. Rejected: refusing every
+  workspace package by name, which would refuse SSSB's own apps' `@app/seed` and every adopter's shared package.
+- **Aliases are resolved with the app's own TypeScript and tsconfig** (`paths`, `baseUrl`, package.json `imports`),
+  loaded from the app's directory as `@sssb/tools` loads the app's tools; `@/` stays the fallback where that does not
+  resolve (a file not yet written). Rejected: following `@/` alone, which left `@lib/*`, `~/*` and `#lib/*` open.
+- **A test or a story under `src/` is refused as an import of a module that is neither**: the fences exempt them, so
+  one would relay what they forbid. The dynamic forms are read where their directory is static: a template's prefix, a
+  `const` bound to a literal, `createRequire(…)(…)`, `require.context(…)` and `import.meta.glob(…)`.
 - **How the app is found.** The nearest directory above the file with a `package.json` and a `src/`, as
   `sssb/no-path-into-kit` finds it, so the rule takes no options and an app created after the config loaded is covered.
   Rejected: passing the preset's `root` as an option, which `sssb check-fences` compares exactly and which differs

@@ -96,7 +96,11 @@ describe(RULE, () => {
         ]) {
             expect(await fired(ROUTE, code), code).toHaveLength(1)
         }
-        // A template whose prefix stays under src/, and a glob there, are fine.
+        // A template whose prefix stays under src/, and a glob there, are fine; so are a catalog's and a glob of data.
+        expect(
+            await fired(ROUTE, 'export const load = (l: string) => import(`../../../../messages/${l}.json`)\n'),
+        ).toEqual([])
+        expect(await fired(ROUTE, "export const all = import.meta.glob('../../../../messages/*.json')\n")).toEqual([])
         expect(await fired(ROUTE, 'export const load = (n: string) => import(`../../../domain/${n}`)\n')).toEqual([])
         expect(await fired(ROUTE, "export const all = import.meta.glob('../../../domain/*.ts')\n")).toEqual([])
     })
