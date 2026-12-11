@@ -37,5 +37,6 @@ red on this release where it was green:
   dependency, or rename the project;
 - a project with no `name`: give it one.
 
-After installing this release, `pnpm exec sssb ci e2e --project '!destructive'`, run in the app's directory, names the
-first of these it finds before it starts any test; with none, it runs the shard.
+After installing this release, `pnpm exec sssb ci e2e --project '!destructive'`, run in the app's directory, refuses,
+naming the cause, on the first of the last three it finds, before it starts any test; with none, it runs the shard,
+where a project of the first kind shows up as a failing test.

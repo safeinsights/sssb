@@ -13323,10 +13323,9 @@ three release-note corrections and the erasure-stuck alarm going quiet. Decision
   when it reaches only apps of a certain shape; its "To adopt" says which apps, and what to do (the manager's rule for
   this release). So the two lint changesets (`sssb/no-unfenced-import`, `sssb/no-raw-request-origin`), the
   authorization scan's (an app whose `authorize` resolves elsewhere), the e2e shards' (an app with a `destructive`
-  Playwright project) and `JobsPort.sweep`'s new answer are `required`, beside the RLS
-  coverage's, which already was. The changeset lint makes a `required` entry a `minor`, so `@sssb/tools`' entry moves
+  Playwright project) and `JobsPort.sweep`'s new answer are `required`, beside the RLS coverage's and `app-user-ordinary-on-migrate`'s, which already were. The changeset lint makes a `required` entry a `minor`, so `@sssb/tools`' entry moves
   from patch to minor; the group's bump was a minor already. Rejected: `optional` for a break that reaches few apps,
-  which left the notes counting two entries requiring action where four could break.
+  which left the notes counting two entries requiring action where seven could break.
 - **`JobsPort.sweep`'s type change is an entry of its own** (`jobs-sweep-outcome`), Kind `seam`, beside the tick's
   `operator` entry, which now points to it. Rejected: one entry of two kinds, which the notes file under one section.
 - **The reserved `personal-data.erasure-stuck` is Action `optional`.** An app's audit verb or notification kind of the

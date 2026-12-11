@@ -1668,6 +1668,20 @@ describe('the replay after a backup restore', () => {
             .filter((line) => line.includes(request.id) && line.includes('It is still retried'))
         expect(stuckWarnings).toHaveLength(2)
         expect(stuckWarnings[1]).toContain('it was reported on an earlier run')
+        // A run with no time left to report still warns: a log line needs none.
+        const late = { ...restoredDeps, eraseDeadline: Date.now() - 1 }
+        await runPersonalDataRequest(
+            restored.port,
+            harbor,
+            request.id,
+            late,
+            new Date(now.getTime() + ERASURE_STUCK_AFTER_MS + 120_000),
+        )
+        expect(
+            warn.mock.calls.some(
+                ([line]) => String(line).includes(request.id) && String(line).includes('no time left in this tick'),
+            ),
+        ).toBe(true)
         expect(await restored.db.selectFrom('inbound_emails').select('from_email').execute()).toEqual([
             { from_email: 'FIRST@EXAMPLE.TEST' },
         ])

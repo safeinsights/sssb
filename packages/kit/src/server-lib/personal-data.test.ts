@@ -1566,6 +1566,45 @@ describe('an erasure that has started is finished', () => {
         },
     )
 
+    it('marks a stuck erasure reported only once it could tell, and says who was told and why not (#379)', async () => {
+        const inventory = withPolicy(
+            { holdDays: 0 },
+            {
+                erase: async () => {
+                    throw new Error('outside tool down')
+                },
+            },
+        )
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const { request } = await operatorRequest(person, inventory)
+        const stuckEvents = () =>
+            db
+                .selectFrom('audit_events')
+                .select('detail')
+                .where('action', '=', 'personal-data.erasure-stuck')
+                .where('subject_id', '=', request.id)
+                .execute()
+        const linesOf = () => warn.mock.calls.map(([line]) => String(line)).filter((line) => line.includes(request.id))
+        let when = T0
+        for (let attempt = 1; attempt <= ERASURE_STUCK_ATTEMPTS; attempt++) {
+            await runPersonalDataRequest(port, harbor, request.id, deps(inventory), when)
+            when = new Date((await reread(request.id)).nextRunAt!)
+        }
+        // A caller that leaves `notify` out: nobody is told, so the request is not marked reported, and the run says why.
+        const noNotify: Partial<PersonalDataDeps> = { ...deps(inventory) }
+        delete noNotify.notify
+        await runPersonalDataRequest(port, harbor, request.id, noNotify as PersonalDataDeps, when)
+        expect(await stuckEvents()).toEqual([])
+        expect(linesOf().some((line) => line.includes('`notify` is required'))).toBe(true)
+        when = new Date((await reread(request.id)).nextRunAt!)
+        // Notices off: marked reported, with nobody told, and the warning says so and why.
+        await runPersonalDataRequest(port, harbor, request.id, { ...deps(inventory), notify: null }, when)
+        expect(await stuckEvents()).toEqual([
+            { detail: { code: 'step-4.hook', attempts: ERASURE_STUCK_ATTEMPTS + 1, told: 0 } },
+        ])
+        expect(linesOf().some((line) => line.includes('told nobody: notices are off (notify: null)'))).toBe(true)
+    })
+
     it('a run that meets the database unavailable is released, its attempt given back, and throws it (#394)', async () => {
         let throttled = true
         let timedOut = false

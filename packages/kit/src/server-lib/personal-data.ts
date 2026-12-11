@@ -528,9 +528,10 @@ async function notifyHold(
  * preferences never turn it off (`resolveEnabledChannels`), and no preferences grid offers it.
  *
  * Best-effort, and never thrown: a failure here (listing the operators, a notice not delivered, the event) is logged
- * and leaves the event unwritten, so the next run of the request tries again. Under a fixed org source there are no
- * operators and under `notify: null` no notice is sent: the event is written with `told: 0`, and the warning says
- * nobody was told.
+ * and leaves the event unwritten, so the next run of the request tries again; a notice that fails after others went out
+ * tells those others again then (safeinsights/sssb#568). Under a fixed org source there are no operators and under
+ * `notify: null` no notice is sent: the event is written with `told: 0`, and the warning says nobody was told, and
+ * why.
  */
 async function reportStuckErasure(
     db: DbPort,
@@ -573,7 +574,11 @@ async function reportStuckErasure(
         const told = operators && deps.notify ? chosen.length : 0
         console.warn(
             `SSSB personal data: erasure ${request.id} keeps failing (${stuck.code}, ${stuck.attempts} attempt(s)); ${
-                told > 0 ? `told ${told} of the tenant's operators` : 'told nobody: the tenant has no operator to tell'
+                told > 0
+                    ? `told ${told} of the tenant's operators`
+                    : deps.notify
+                      ? 'told nobody: the tenant has no operator to tell'
+                      : 'told nobody: notices are off (notify: null)'
             }. It is still retried.`,
         )
         await audit(db, tenantId, request, VERB.stuck, null, {
