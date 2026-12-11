@@ -357,8 +357,10 @@ function sightingHash(key: Buffer, session: SeenSession): string {
  * logged whole (the message is the app's, and may name the person).
  */
 class RuleThrew extends Error {
-    constructor(readonly thrown: unknown) {
+    readonly thrown: unknown
+    constructor(thrown: unknown) {
         super('peopleDirectoryRecords threw')
+        this.thrown = thrown
         this.name = 'RuleThrew'
     }
 }

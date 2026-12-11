@@ -57,7 +57,9 @@ only through `context.personLabels`, outside `withTenant`'s callback. Prove it w
 
 and returns, for each side, rows naming them (one per verb your hooks handle) and the subjects themselves, plus
 search terms that both subjects' text holds. The helper runs each hook on a mixed batch and each search term, and
-fails a hook that answers for the other team's subject, or a proof that proves nothing. The screen comes in a later release note.
+fails a hook that answers for the other team's subject, or a proof that proves nothing, one handed no hook and no
+search among them. It cannot tell that your seed's subject in another team exists: seed real records. The screen is
+"A team's audit list: the screen", in this release.
 
 **Now deletable.** An app's own audit-list query, its search, its actor and day filters, and its detail lookups per
 verb.

@@ -326,8 +326,9 @@ export async function loadAuditPage<Verb extends string = string>(
     // a walk, whoever has acted since. An unnamed id, a `:` id and an id that never acted here are refused alike.
     if (query.actor !== undefined) {
         const actor = query.actor
-        // Both asked, always, and refused alike: neither the answer nor how long it took tells "the source names this
-        // id" from "this id acted here".
+        // Both asked, always, and refused alike: the answer never tells "the source names this id" from "this id acted
+        // here". How long it takes may tell whether the id acted here (the read stops at the first row of theirs, and
+        // reads the whole trail for an id with none, safeinsights/sssb#507), which the reader may read anyway.
         const [names, acted] = await Promise.all([people([actor]), auditActorActsIn(deps.db, scope, actor)])
         if (!names.names.has(actor) || !acted) throw new AuditListQueryError('actor')
         filter.actorIds = [actor]

@@ -12395,3 +12395,39 @@ The last slice of safeinsights/sssb#473.
   stays for a page that shows rows some other way.
 - **Follow-ups filed:** an operator's cross-tenant list (safeinsights/sssb#504, needs a decision) and a statement
   timeout for the list's reads (safeinsights/sssb#505).
+
+## The release review's fixes for the people directory and the audit list (2026-12-10, `fix/people-directory-release-review`)
+
+The whole-branch review of `int-people-directory` before its release found no defect that blocks it. Its text findings
+and its small code findings are fixed together, before the release PR, since the release notes are assembled from the
+changesets and cannot be corrected once published.
+
+- **The audit list's authorization entry keeps Action `optional`.** It names three things that now break an app's
+  build (an `AppSubjectType` naming one of SSSB's subjects, an `auditList` catalog namespace, code exhaustive over
+  `SubjectType`), and `.changeset/README.md` defines `required` as "an adopter who does nothing breaks". Each break
+  happens only where the app already has that thing, which most apps do not, so `optional` stays, as in 0.20.0's
+  notes; its "To adopt" now leads with the three conditions, so an adopter sees at a glance whether one applies. The
+  bump is `minor` either way. Rejected: `required`, which would tell every adopter to act when almost none need to.
+- **Changesets that said "a later release" now point at their sibling entries**, since every part ships in this one.
+  The store's entry says the table is written from this release on, the privacy-relevant one. A "Now deletable" of
+  "Nothing yet" is left out, as the README says for nothing deletable.
+- **A `peopleDirectoryRecords` rule that throws holds off that person alone**, not the process. The rule is the app's
+  code, so an error with no code (a `TypeError`) says nothing about the database; only a rule's error whose code says
+  the database could not answer (a connection, resource or operator SQLSTATE, or a socket's errno) also pauses the
+  process, as a write's would. Rejected: holding off the person for any rule throw, which would let a rule that reads a
+  database that is down ask it once per person instead of once per 30 seconds.
+- **The id filter "ids that can be a person's" is one internal helper**, `core/person-ids.ts`, rather than an export of
+  `@sssb/kit/core/people-directory` as the review proposed: an export there would publish a helper nobody outside SSSB
+  needs. The internal-module count goes from 154 to 155. **The audit list's 200 cap is defined once**, in
+  `@sssb/kit/core/audit-list` as `AUDIT_LIST_MAX_IDS`, which `@sssb/kit/db/audit-list` re-exports under the name it
+  already published.
+- **The audit list's three queries name `tenant_id`** as well as relying on `withTenant`'s policy, as the people
+  directory's do: a pool role that skips row-level security still reads one tenant, and the page query leads with
+  0029's index. A proof runs the three on a port whose transactions skip RLS and shows a scope crossing tenants reads
+  nothing.
+- **`expectAuditHooksScoped` fails when handed nothing to prove**, and on a `details` entry that is not a function. Its
+  doc, the guide and the page's entry say what it cannot check: that the seed's foreign records exist.
+- **This PR's own changeset is empty.** Every change amends an entry of this release, which now says so; adopters see
+  no change beyond those entries.
+- **Filed:** the audit list's actor reads on a long trail (safeinsights/sssb#507) and the remaining adopter names in
+  live files (safeinsights/sssb#508).
