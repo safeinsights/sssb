@@ -13,7 +13,7 @@
 `AppFrameProps` (`@sssb/kit/components/app-frame`). The protected layout renders it through its client glue,
 `src/app/[locale]/(protected)/frame-glue.tsx`, which replaces `header-glue.tsx` and now takes the page as `children`.
 The static demo passes the same component to `DemoShell` as `frame` (`src/demo-static/app.tsx`). A layout change,
-such as a sidebar, is now one edit that both hosts show; the parts the frame lays out (a nav, say) are still wired by
+such as a sidebar, is now made in that one file (plus any copy it adds to the catalogs), and both hosts show it; the parts the frame lays out (a nav, say) are still wired by
 each host. Which pages each host serves is unchanged: the static demo serves all of SSSB's own pages, some of which the
 generated app's server does not mount (the operators' personal-data page, for one). The frame has no bell, because the generated app's server
 shows no notifications, so the static demo no longer shows one either. The app guide's UI section states the rule,

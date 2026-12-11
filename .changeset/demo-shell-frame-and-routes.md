@@ -1,12 +1,12 @@
 ---
-'@sssb/kit': patch
+'@sssb/kit': minor
 ---
 
 ### The static demo renders your page frame and your pages
 
 **Kind.** seam
 
-**Action.** optional
+**Action.** required
 
 **What changed.** `DemoShell` (`@sssb/kit/demo-static/shell`) takes three new optional props.
 
@@ -36,12 +36,14 @@ one of SSSB's routes, or one your `appRoute` renders; anywhere else, signing in 
 reloaded demo starts signed out, so this is how a page's address survives a reload. `DemoWorld`'s `signIn` and
 `verifySignIn` take the route to land on as an optional last argument.
 
-**To adopt.** To show your own layout in the static demo, give `DemoShell` the frame your server renders:
+**To adopt.** First, an app whose static-demo tests sign in at a page's address (say at `#/profile`) and then expect
+the dashboard changes them to expect that page, which is where the person now lands; and one whose tests open one of
+SSSB's routes with a query (`#/profile?from=menu`) and expect the welcome screen now finds the page. An app with no such
+test has nothing to do. Then, optionally: to show your own layout in the static demo, give `DemoShell` the frame your server renders:
 `<DemoShell frame={AppFrame} … />`, where `AppFrame` is your component taking `AppFrameProps`, declared at module
 level. If an operator should reach the personal-data requests page, add that entry to your nav. To give your pages
 deep links, pass `appRoute`:
 `appRoute={(route, person) => { const m = matchHashRoute('tickets/:id', route); return m ? <TicketScreen id={m.params.id} /> : null }}`.
-A static-demo test that signs in at a page's address and expects the dashboard now finds that page.
 
 **Now deletable.** A copy or fork of `DemoShell` kept to change the layout, and app pages kept inside the dashboard
 slot with in-memory navigation.

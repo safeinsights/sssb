@@ -53,6 +53,11 @@ going (safeinsights/sssb#543).
 
 ## 2. A sidebar
 
+**From the generated app's frame to a sidebar.** The generated app's frame puts its nav in a row in the header. To make
+it a sidebar, change `app-frame.tsx` along the lines below, and add the two catalog keys the burger and the drawer's
+close button name themselves with (`nav.menu` and `nav.close` in both locales). The nav's own component, its glue and
+the static demo stay as they are, and the page-frame specs find the nav's links wherever the frame puts them.
+
 `apps/showcase/src/components/app-frame.tsx` is a sidebar frame:
 
 - `AppHeader` across the top. Its `nav` slot holds a `Burger`, shown below Mantine's `md` breakpoint
@@ -63,10 +68,12 @@ going (safeinsights/sssb#543).
 - Below `md`, the same nav in a `Drawer` the burger opens; choosing a page closes it. A closed drawer renders nothing,
   so a hidden menu leaves no links in the tab order. It is built from `Drawer`'s parts (`Drawer.Title`, and a
   `Drawer.CloseButton` with an accessible name from the catalog) rather than its own header, which is a `header`
-  element and so a second banner. It is open only below `md` (`useMatches`), so widening the window closes it.
+  element and so a second banner. It is open only below `md` (`useMatches`), so widening the window closes it, and
+  the frame forgets it was open, so narrowing the window again leaves it closed.
 
 Keep one landmark of each kind. `AppHeader` renders a `header`, and every screen of SSSB's and of the starter renders a
-`main`, so the frame adds only the `nav`. That rules out Mantine's `AppShell` here: its sections render `header`, `nav`
+`main`. So the frame adds the `nav`, and the nav's own component brings no landmark: it is its links alone, and the
+frame wraps them in its `nav` element and lays them out. That rules out Mantine's `AppShell` here: its sections render `header`, `nav`
 and `main` elements of their own, which nest with those, and an accessibility check fails a page with two mains. Its
 default `fixed` mode also pins the header and sidebar to the viewport, over the Simulator panel that both hosts put
 beside your page.
@@ -92,8 +99,8 @@ address from its host:
 <AppNav hrefFor={(target) => `#/${target}`} />            // the static demo
 ```
 
-That one line is all that differs. The starter's nav, `apps/starter/src/components/app-nav.tsx`, is the same shape in a
-row, inside `AppHeader`. They are real links (`Button component="a"`), so a page opens in a new tab and reads
+That one line is all that differs. The starter's nav, `apps/starter/src/components/app-nav.tsx`, is the same: its links
+alone, which the starter's frame wraps in a `nav` row inside `AppHeader`. They are real links (`Button component="a"`), so a page opens in a new tab and reads
 as a link to a screen reader, in both hosts.
 
 With a `frame`, `DemoShell` adds nothing to your nav. It adds the operators' "Personal data requests" entry only to a
