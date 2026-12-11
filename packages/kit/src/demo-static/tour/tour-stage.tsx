@@ -9,7 +9,7 @@ import { formatWhen } from '../../components/simulator/format-when'
 import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import type { MailItem } from '../../components/simulator/mail-app'
 import { useDisplayTimeZone } from '../../components/time-zone'
-import { driverSpeed } from './driver'
+import { cancellable, driverSpeed } from './driver'
 
 /**
  * The TOUR STAGE: the one layer a running tour puts between the viewer and the app (safeinsights/sssb#520, #522).
@@ -184,12 +184,14 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
 
     useEffect(() => {
         if (reduced) return
-        cardRef.current?.animate?.(
-            [
-                { opacity: 0, transform: 'translateY(8px) scale(0.98)' },
-                { opacity: 1, transform: 'none' },
-            ],
-            { duration: Math.max(1, ENTER_MS * Math.min(1, driverSpeed())), easing: 'cubic-bezier(.2,.7,.3,1)' },
+        cancellable(
+            cardRef.current?.animate?.(
+                [
+                    { opacity: 0, transform: 'translateY(8px) scale(0.98)' },
+                    { opacity: 1, transform: 'none' },
+                ],
+                { duration: Math.max(1, ENTER_MS * Math.min(1, driverSpeed())), easing: 'cubic-bezier(.2,.7,.3,1)' },
+            ),
         )
     }, [reduced])
 
