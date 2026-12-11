@@ -25,10 +25,10 @@ import { YourDataSection } from '../components/personal-data/your-data-section'
 import { ProfileScreen } from '../components/profile-screen'
 import { WebhookEndpointsCard } from '../components/webhook-endpoints-card'
 import { type Locale, LOCALES } from '../core/locale'
-import { unreadCount } from '../core/notifications'
+import { NOTIFICATION_CHANNELS_IN_USE, unreadCount } from '../core/notifications'
 import { resolveWorldStart } from '../core/presets'
 import { canManageOrg, grantableRoles } from '../core/roles'
-import { WEBHOOK_EVENT_KINDS } from '../core/webhook-events'
+import { WEBHOOK_ENDPOINTS_OFFERED, WEBHOOK_EVENT_KINDS } from '../core/webhook-events'
 import { scrubEvent } from '../observability/scrub'
 import { AUDIT_ROUTE, AuditListRoute } from './audit-list-route'
 import { go } from './hash-route'
@@ -406,7 +406,7 @@ export function DemoShell({
                                 {tActivity('title')}
                             </Anchor>
                         ) : null}
-                        {canManage ? (
+                        {canManage && WEBHOOK_ENDPOINTS_OFFERED ? (
                             <WebhookEndpointsCard
                                 endpoints={world.endpoints
                                     .filter((e) => e.tenantSlug === tenant.slug && e.orgSlug === activeOrgSlug)
@@ -538,7 +538,7 @@ export function DemoShell({
                     domain: world.inboundDomain,
                     onCompose: world.composeInbound,
                 }}
-                messages={world.smsMessages}
+                messages={NOTIFICATION_CHANNELS_IN_USE.includes('sms') ? world.smsMessages : undefined}
                 events={world.events}
                 audit={world.auditEntries}
                 jobs={{

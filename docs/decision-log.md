@@ -12721,6 +12721,39 @@ wording. Decisions made here:
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
 
+## SSSB's screens offer only what an app declares it uses (2026-12-11, `fix/unused-capabilities`)
+
+safeinsights/sssb#515: an adopter's app with no SMS and no outbound webhooks still showed SMS rows in its notification
+preferences and a webhook endpoints card on its team page. The starter showed the same drift: its server mounts neither
+the preferences grid nor the card, while the kit's static demo shell rendered both.
+
+- **Channels come from the notifications seam's optional `notificationChannels` export** (absent: every channel, as
+  before). The shared resolver (`resolveEnabledChannels`) honours it, so the server's fan-out and the demo twin send on
+  no other channel and the grid offers no other. Rejected: deriving the email channel from `params.ports.email`, since
+  the deployment parameters never reach a client bundle (the grid and the static demo are client code); and hiding
+  SMS by run mode, which would make the demo show a channel production never uses, or the reverse.
+- **Kinds are derived where a client-safe seam module says so.** The held-erasure notice is left out under
+  `notifyDuringHold: 'none'` (the personal-data seam, client-safe by the guide's rule). `job.completed`, which only an
+  app job kind sends, stays: the jobs seam imports the server's handlers and must never reach a client bundle
+  (`packages/kit/src/demo-static/job-retry.ts` re-implements core/jobs for the same reason). A screen that knows
+  passes `kinds`. Rejected: importing the jobs seam into `core/notifications`, which would pull every job handler into
+  the static demo and into Next's client chunks.
+- **Webhook endpoints: an explicit seam export, `webhookEndpoints`** (absent: offered). Nothing can be derived: the
+  framework's own event, `job.status_changed`, exists in every app, and whether the app has job kinds is in the
+  server-only jobs seam. Only the static demo's shell reads it; on the server the app's own team page mounts the card.
+  Rejected: a `DemoShell` prop, which an app would have to keep in step with its server by hand; and refusing endpoint
+  creation in `db/webhooks.ts` when it is false, since an app that offers none mounts no route that creates one.
+- **`NotificationPrefsSection` takes `kinds`, `channels`, `title` and `hint`**, the adopter's ask, so an app renders
+  one section per group of its kinds. A channel passed that the app does not deliver on is left out, since the resolver
+  never enables it and its switch could only sit off. An empty `notificationChannels` counts as absent, as an untyped
+  value does: no app means to turn off the bell itself.
+- **The Simulator's SMS tab shows only for an app that delivers on SMS**, on the server host and in the static demo;
+  an app without it would see an empty tab. The webhook card and this tab are the only lines this change makes in
+  `packages/kit/src/demo-static/shell.tsx`.
+- **The starter declares `notificationChannels = ['in_app', 'email']` and `webhookEndpoints = false`.** SSSB's real-mode
+  SMS channel is a no-op, so no generated app can deliver SMS, and the starter mounts no endpoint routes. The showcase
+  declares neither: it uses everything.
+
 ## An app overrides the framework's copy from its own catalog (2026-12-11, `fix/catalog-override`)
 
 safeinsights/sssb#517: an adopter could not change the framework's wording (the sign-in subtitle, written for SSSB's
