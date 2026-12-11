@@ -12740,7 +12740,7 @@ safeinsights/sssb#478; ADR-0012's addendum of the same date. Decisions made here
 - **`requirePersonCaller` is matched by its file too; the page and inert allow-lists are not.** A look-alike resolver
   could hand `authorize` any actor, the same hole as a look-alike `authorize`. The allow-lists (`INERT_IMPORTS`,
   `PAGE_IMPORTS`, `PAGE_MEMBERS`, the port errors' module) mix SSSB's modules with Next's and next-intl's, so moving
-  them is a change of its own, filed as an issue.
+  them is a change of its own (safeinsights/sssb#529).
 - **The scan's tests install a stand-in kit** (`packages/kit/test-fixture/scratch-kit.ts`) above their scratch apps,
   holding only the three modules matched by file. Rejected: a test-only option that restores spelling, which would
   leave the cases testing a rule no app runs; and linking the real kit, which would put its screens out of a page's
