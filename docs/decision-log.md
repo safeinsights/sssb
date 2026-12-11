@@ -12738,5 +12738,5 @@ every `withTenant` read another tenant's rows and every gate stayed green (safei
   named roles are not checked at migrate time: their attributes do not pass to `app_user` through membership, and the
   `app-roles` conformance check holds them.
 - **The role's name stays `app_user`.** The issue's open question, a configurable name so two products on one server
-  need not share it, is a seam and deployment change with its own migration path; it is filed rather than built. The
+  need not share it, is a seam and deployment change with its own migration path; it is filed (safeinsights/sssb#539) rather than built. The
   error message names the shared-server case.
