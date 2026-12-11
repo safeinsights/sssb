@@ -10,10 +10,13 @@ import {
     claimDriver,
     hideCursor,
     isDriving,
+    pendingStart,
+    reclaimDriver,
     releaseDriver,
     requestFastForward,
     runScript,
     setDriverSpeed,
+    trackStart,
 } from './driver'
 import { TourOverlay } from './tour-overlay'
 
@@ -124,6 +127,8 @@ export function useTours(
     // abandoned step's spotlight on the screen they are now looking at, and a Next whose advance script was
     // running when the viewer pressed Exit cannot re-open the tour they just closed.
     const runTokenRef = useRef(0)
+    // This engine's claim on the page's driver (one engine per page, safeinsights/sssb#516), taken when it mounts.
+    const claimRef = useRef<ReturnType<typeof claimDriver> | null>(null)
 
     const tour = appTours.find((candidate) => candidate.id === activeId) ?? null
     const steps = tour?.steps ?? []
@@ -148,6 +153,8 @@ export function useTours(
         const target = appTours.find((candidate) => candidate.id === tourId)
         const step = target?.steps[next]
         if (!target || !step) return
+        // An engine another mount idled drives again only once it holds the driver, which stops that other one.
+        if (claimRef.current) reclaimDriver(claimRef.current)
         cancelScript()
         const token = (runTokenRef.current += 1)
         setActiveId(tourId)
@@ -197,12 +204,17 @@ export function useTours(
             // A host that could not produce the world answers false; one whose request failed outright
             // (a network error, a throw) is the same miss, never an unhandled rejection that leaves the
             // resume marker pointing at a tour that never began.
-            const produced = await Promise.resolve()
-                .then(() => onSnapshot(target.snapshot!))
-                .catch(() => false as const)
-            if (produced === false) addMiss({ action: 'snapshot', target: target.snapshot })
-            // Unmounted (or taken over) while the host produced the world: the engine now driving resumes the tour.
+            const snapshot = target.snapshot
+            const miss = await trackStart(
+                Promise.resolve()
+                    .then(() => onSnapshot(snapshot))
+                    .catch(() => false as const)
+                    .then((produced) => (produced === false ? { action: 'snapshot', target: snapshot } : null)),
+            )
+            // Unmounted (or taken over) while the host produced the world: the engine now driving carries the miss
+            // and resumes the tour.
             if (runTokenRef.current !== token) return
+            if (miss) addMiss(miss)
         }
         goto(tourId, 0)
     }
@@ -252,7 +264,7 @@ export function useTours(
     useEffect(() => {
         // One engine per page: this mount takes the driver over, and an engine still mounted is idled, so its
         // pending scripts and continuations (each checks the run token) drive nothing more.
-        const engine = claimDriver(() => {
+        const claim = claimDriver(() => {
             runTokenRef.current += 1
             setActiveId(null)
             setIdx(-1)
@@ -260,6 +272,7 @@ export function useTours(
             setSpotlight(null)
             setDerailed(false)
         })
+        claimRef.current = claim
         // Mount-only external-system reads: the persisted Fast preference, and a tour interrupted by a
         // reload (a snapshot restore, a person switch, a flag flip — all of which reload a server host).
         const storedFast = readStoredFast()
@@ -268,12 +281,22 @@ export function useTours(
         setDriverSpeed(storedFast ? FAST_SPEED : 1)
         const marker = readResumeMarker()
         const resumable = marker && appTours.some((candidate) => candidate.id === marker.tourId)
-        if (marker && resumable) goto(marker.tourId, marker.idx)
+        const starting = pendingStart()
+        if (marker && resumable && starting) {
+            // A start was in flight when this engine mounted: resume once its world is built, with its miss.
+            const token = runTokenRef.current
+            void starting.then((miss) => {
+                if (runTokenRef.current !== token) return
+                if (miss) addMiss(miss)
+                const current = readResumeMarker()
+                if (current?.tourId === marker.tourId) goto(current.tourId, current.idx)
+            })
+        } else if (marker && resumable) goto(marker.tourId, marker.idx)
         return () => {
             // Unmounted: nothing this engine started may drive again. The resume marker stays, so the engine that
             // mounts next (a remounted host) resumes the step.
             runTokenRef.current += 1
-            releaseDriver(engine)
+            releaseDriver(claim)
         }
         // Intentionally mount-only.
         // eslint-disable-next-line react-hooks/exhaustive-deps

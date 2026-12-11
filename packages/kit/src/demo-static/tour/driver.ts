@@ -52,24 +52,54 @@ export function setDriverSpeed(scale: number) {
 
 /**
  * The engine that drives the page's cursor: one per page (safeinsights/sssb#516). The latest `useTours` mount claims
- * it, and `stop` idles the engine that held it before, without touching the resume marker.
+ * it, and `stop` idles the engine that held it before, without touching the resume marker. An engine that was idled
+ * but is still mounted claims it back before it drives again (`reclaimDriver`).
  */
-let engine: { stop: () => void } | null = null
+interface DriverClaim {
+    stop: () => void
+}
+let engine: DriverClaim | null = null
 
-/** Claim the driver for a mounting engine; the engine that held it is stopped. Returns the claim, for `releaseDriver`. */
-export function claimDriver(stop: () => void): object {
-    engine?.stop()
+/** Claim the driver for a mounting engine; the engine that held it is stopped. Returns the claim. */
+export function claimDriver(stop: () => void): DriverClaim {
     const claim = { stop }
-    engine = claim
+    reclaimDriver(claim)
     return claim
 }
 
+/** Make `claim` the engine that drives, stopping the one that held the driver, if another did. */
+export function reclaimDriver(claim: DriverClaim) {
+    if (engine === claim) return
+    engine?.stop()
+    engine = claim
+}
+
 /** An engine unmounts: if it still holds the driver, its script is cancelled and the cursor hidden. */
-export function releaseDriver(claim: object) {
+export function releaseDriver(claim: DriverClaim) {
     if (engine !== claim) return
     engine = null
     cancelScript()
     hideCursor()
+}
+
+/**
+ * A tour's start in flight: the host is producing its world (`onSnapshot`), and the step has not begun. It settles to
+ * the snapshot's miss, or null. An engine that mounts meanwhile (the host remounted, as a preset that signs someone
+ * in can make it) waits for it before resuming the step, and carries the miss, so the step never runs in a world the
+ * host is still building and the run report still names a world it could not build.
+ */
+let startInFlight: Promise<TourMiss | null> | null = null
+
+export function trackStart(start: Promise<TourMiss | null>): Promise<TourMiss | null> {
+    startInFlight = start
+    void start.finally(() => {
+        if (startInFlight === start) startInFlight = null
+    })
+    return start
+}
+
+export function pendingStart(): Promise<TourMiss | null> | null {
+    return startInFlight
 }
 
 export function cancelScript() {
