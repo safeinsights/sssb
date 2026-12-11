@@ -22,9 +22,7 @@ import {
 } from './import-ban.js'
 import {
     a11yLiteralSelector,
-    PROXY_FILE,
-    proxyRequestOriginSelector,
-    requestOriginSelector,
+    REQUEST_ORIGIN_MESSAGE,
     visitorHeaderSelector,
     appCodePatterns,
     appRealAdapterDynamicSelector,
@@ -44,6 +42,7 @@ import {
     vendorEntrySource,
     vendorSdkPattern,
 } from './patterns.js'
+import { requestUrlVisitors } from './request-origin.js'
 
 // ---------------------------------------------------------------------------------------------------------------
 // THE APP-SIDE FENCES. Each was a no-restricted-imports pattern or a no-restricted-syntax selector until
@@ -128,20 +127,19 @@ const runModeEnv = syntaxBan({
 })
 const RAW_REQUEST_ORIGIN =
     "The visitor's origin and address come from @sssb/kit/adapters/edge-headers, never the raw request."
-const rawRequestOriginOutsideProxy = syntaxBan({
+const rawRequestHeader = syntaxBan({
     description: RAW_REQUEST_ORIGIN,
-    selectors: { header: visitorHeaderSelector, origin: requestOriginSelector },
+    selectors: { header: visitorHeaderSelector },
 })
-const rawRequestOriginInProxy = syntaxBan({
-    description: RAW_REQUEST_ORIGIN,
-    selectors: { header: visitorHeaderSelector, origin: proxyRequestOriginSelector },
-})
-// One rule, two selector sets: only in the app's proxy may a URL on the request go straight to a redirect or rewrite
-// (./patterns.js says why).
+// One rule, two halves: the header half is a selector (./patterns.js), the URL half a visitor that follows the
+// request's URL to where it goes (./request-origin.js), which knows the app's proxy, where Next relativizes a redirect.
+/** @type {import('eslint').Rule.RuleModule} */
 const rawRequestOrigin = {
-    meta: rawRequestOriginOutsideProxy.meta,
-    create: (context) =>
-        (PROXY_FILE.test(context.filename) ? rawRequestOriginInProxy : rawRequestOriginOutsideProxy).create(context),
+    meta: {
+        ...rawRequestHeader.meta,
+        messages: { ...rawRequestHeader.meta.messages, origin: REQUEST_ORIGIN_MESSAGE },
+    },
+    create: (context) => ({ ...rawRequestHeader.create(context), ...requestUrlVisitors(context) }),
 }
 const a11yLiteral = syntaxBan({
     description: 'Accessible names, placeholders, titles and alt text come from the catalog, never a literal.',

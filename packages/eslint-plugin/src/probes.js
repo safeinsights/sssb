@@ -16,7 +16,8 @@ const READS_ENV = 'export const region = process.env.AWS_REGION\n'
 const TAKES_RAW_DB = 'export const load = (db) => db.getDb()\n'
 const READS_ORIGIN =
     "export const from = (request) => request.headers.get('X-Forwarded-For')\n" +
-    'export const origin = (request) => new URL(request.url).origin\n'
+    'export const origin = (request) => new URL(request.url).origin\n' +
+    "export const back = (request) => { const u = request.nextUrl.clone(); u.pathname = '/x'; return Response.redirect(u) }\n"
 // A module of the app outside src/ and config/, where the fences do not hold, and one under a vendor carve-out.
 const IMPORTS_UNFENCED = `import { raw } from '../../lib/${PROBE}'\nexport { raw }\nexport const deploy = () => import('../../infra/${PROBE}')\n`
 const IMPORTS_KIT_REAL =
