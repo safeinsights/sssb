@@ -177,14 +177,29 @@ export function parityProblems(en: MessageTree, es: MessageTree): string[] {
     return problems
 }
 
+/** Argument types that format the same kind of value: a number, or an instant. */
+const NUMERIC = new Set(['number', 'plural', 'selectordinal'])
+const TEMPORAL = new Set(['date', 'time'])
+
+/**
+ * Whether an override may format, as `type`, an argument the framework formats as `given`: as itself; as a plain
+ * `{name}` or a `select`, which take any value; or as another type over the same kind of value (`{count, number}`
+ * where the framework writes a plural of `count`).
+ */
+function formats(given: string, type: string): boolean {
+    if (type === given || type === 'argument' || type === 'select') return true
+    return (NUMERIC.has(given) && NUMERIC.has(type)) || (TEMPORAL.has(given) && TEMPORAL.has(type))
+}
+
 /**
  * Every way an app's override of the framework's copy would not work (safeinsights/sssb#517). An override is a key,
  * under a framework namespace in the app's catalog, that replaces the framework's message of that key. It must:
  * - name a message the framework's catalog has (a key the framework never reads would be dead copy, and a typo);
  * - be overridden in every locale, so no person reads the app's wording in one language and the framework's in another;
- * - use no argument or tag the framework does not pass: each `name:type` of its ICU signature is the framework's, or a
- *   plain `{name}` of an argument the framework passes (an override may drop the framework's arguments). A framework
- *   message that is not ICU (read with `t.raw()`) is compared by its `{name}` placeholders the same way.
+ * - use no argument or tag the framework does not pass, and format each argument it uses as a value the framework
+ *   passes can be formatted (`formats`); it may drop the framework's arguments and tags. A framework message that is
+ *   not ICU (read with `t.raw()`) is compared by its `{name}` placeholders the same way;
+ * - be written with no dot inside a key, which next-intl would never find.
  * `framework` and `app` are each one catalog per locale; the app's own namespaces are not looked at.
  */
 export function overrideProblems(
@@ -192,18 +207,31 @@ export function overrideProblems(
     app: Readonly<Record<string, MessageTree>>,
 ): string[] {
     const namespaces: readonly string[] = FRAMEWORK_NAMESPACES
+    // A key segment holding a dot is refused: flattened, it reads as the nested key it imitates, while next-intl, which
+    // splits a key on its dots, never finds it, so the framework's message would be served.
+    const dotted: string[] = []
+    const walk = (tree: MessageTree, prefix: string, out: Map<string, string>) => {
+        for (const [key, value] of Object.entries(tree)) {
+            const at = `${prefix}.${key}`
+            if (key.includes('.')) dotted.push(at)
+            else if (typeof value === 'string') out.set(at, value)
+            else walk(value, at, out)
+        }
+    }
     const overridesOf = (tree: MessageTree): Map<string, string> => {
         const out = new Map<string, string>()
         for (const [ns, value] of Object.entries(tree)) {
             if (!namespaces.includes(ns)) continue
             if (typeof value === 'string') out.set(ns, value)
-            else for (const [key, message] of flatten(value, ns)) out.set(key, message)
+            else walk(value, ns, out)
         }
         return out
     }
     const locales = Object.keys(app)
     const byLocale = new Map(locales.map((locale) => [locale, overridesOf(app[locale]!)]))
-    const problems: string[] = []
+    const problems: string[] = [...new Set(dotted)].map(
+        (key) => `${key}: a key segment holds a dot, which next-intl never finds`,
+    )
     const every = new Set([...byLocale.values()].flatMap((overrides) => [...overrides.keys()]))
     for (const key of [...every].sort()) {
         const missing = locales.filter((locale) => !byLocale.get(locale)!.has(key))
@@ -231,11 +259,18 @@ export function overrideProblems(
                 problems.push(`${locale} ${key}: the override ${sig}, while the framework's message parses`)
                 continue
             }
-            const passed = new Set(originalSig)
-            const names = new Set(originalSig.filter((entry) => !entry.startsWith('<')).map((e) => e.split(':')[0]))
-            const extra = sig.filter(
-                (entry) => !passed.has(entry) && !(entry.endsWith(':argument') && names.has(entry.split(':')[0])),
-            )
+            const passed = new Map<string, Set<string>>()
+            for (const entry of originalSig) {
+                if (entry.startsWith('<')) continue
+                const [name, type] = entry.split(':') as [string, string]
+                passed.set(name, (passed.get(name) ?? new Set()).add(type))
+            }
+            const extra = sig.filter((entry) => {
+                if (entry.startsWith('<')) return !originalSig.includes(entry)
+                const [name, type] = entry.split(':') as [string, string]
+                const types = passed.get(name)
+                return types === undefined || ![...types].some((given) => formats(given, type))
+            })
             if (extra.length > 0) {
                 problems.push(`${locale} ${key}: [${extra.join(', ')}] is not passed by the framework`)
             }

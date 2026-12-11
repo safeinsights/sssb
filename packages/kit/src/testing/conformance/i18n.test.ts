@@ -94,6 +94,15 @@ describe('overrideProblems', () => {
         expect(check({ greet: 'Hi, {name}' }, { greet: 'Hola, {name}' })).toEqual([])
         expect(check({ count: '{n, plural, one {# thing} other {# things}}' }, { count: '{n} cosas' })).toEqual([])
         expect(check({ rich: 'See <b>here</b>' }, { rich: 'Mira aquí' })).toEqual([])
+        // Another format over the same kind of value, and a select over anything.
+        expect(check({ count: '{n, number} items' }, { count: '{n, selectordinal, other {#}}' })).toEqual([])
+        expect(check({ greet: '{name, select, Pat {Hi Pat} other {Hi}}' }, { greet: 'Hola' })).toEqual([])
+    })
+
+    it('fails a key segment holding a dot, which next-intl never finds', () => {
+        expect(overrideProblems(framework, { en: { auth: { 'x.y': 'Hi' } }, es: { auth: { 'x.y': 'Hola' } } })).toEqual(
+            ['auth.x.y: a key segment holds a dot, which next-intl never finds'],
+        )
     })
 
     it("ignores the app's own namespaces", () => {
@@ -121,6 +130,9 @@ describe('overrideProblems', () => {
         ])
         expect(check({ greet: '{name, plural, other {x}}' }, { greet: 'Hola {name}' })).toEqual([
             'en auth.greet: [name:plural] is not passed by the framework',
+        ])
+        expect(check({ count: '{n, date}' }, { count: '{n}' })).toEqual([
+            'en auth.count: [n:date] is not passed by the framework',
         ])
     })
 })
