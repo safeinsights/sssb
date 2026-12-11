@@ -12,6 +12,7 @@ import type { SimulatorFocus } from '../../components/simulator/simulator-panel'
 import type { ToursAppProps } from '../../components/simulator/tours-app'
 import type { TourDefinition, TourMiss, TourStep } from './contracts'
 import {
+    cancellable,
     cancelScript,
     isDriverPaused,
     setDriverPaused,
@@ -908,13 +909,15 @@ export function useTours(
             // relative — the smallest change that makes stacking work on an arbitrary element.
             if (getComputedStyle(el).position === 'static') el.style.position = 'relative'
             el.style.zIndex = '1150'
-            halo = el.animate(
-                [
-                    { boxShadow: '0 0 0 6px rgba(252,196,25,.75), 0 0 60px 10px rgba(252,196,25,.35)' },
-                    { boxShadow: '0 0 0 11px rgba(252,196,25,.5), 0 0 70px 16px rgba(252,196,25,.22)' },
-                    { boxShadow: '0 0 0 6px rgba(252,196,25,.75), 0 0 60px 10px rgba(252,196,25,.35)' },
-                ],
-                { duration: 1500, iterations: Infinity },
+            halo = cancellable(
+                el.animate(
+                    [
+                        { boxShadow: '0 0 0 6px rgba(252,196,25,.75), 0 0 60px 10px rgba(252,196,25,.35)' },
+                        { boxShadow: '0 0 0 11px rgba(252,196,25,.5), 0 0 70px 16px rgba(252,196,25,.22)' },
+                        { boxShadow: '0 0 0 6px rgba(252,196,25,.75), 0 0 60px 10px rgba(252,196,25,.35)' },
+                    ],
+                    { duration: 1500, iterations: Infinity },
+                ),
             )
             setSpotlit(true)
             try {
