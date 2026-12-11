@@ -40,6 +40,13 @@ test('people rows show every org membership, each with its own role', async ({ p
     await expect(page.getByTestId('org-chip-person-staff-platform')).toHaveText('platform · member')
 })
 
+test('a person who signs in shows on the People tab as seen in the team they act in', async ({ page }) => {
+    // Olive belongs to one team, so no remembered org can move the sighting elsewhere.
+    await signInAs(page, 'person-operator')
+    await openSimulatorPanel(page)
+    await expect(page.getByTestId('last-seen-person-operator-desk-ops')).toContainText('Last seen in desk-ops')
+})
+
 test('continuity round-trip: switching people and back restores route and active org', async ({ page }) => {
     await signInAs(page, 'person-admin')
 

@@ -482,3 +482,20 @@ cannot judge a wrapper's result as it judges a handler); a route that keeps `aut
 **What it costs.** A route that re-exports a kit handler answers through the kit's `withPortErrors`, not the app's
 `respond.ts`: a mapping or log line the app added there does not run on that route. An app that wants other behaviour
 writes the route itself.
+
+## Addendum (2026-12-10): the people directory (safeinsights/sssb#474)
+
+Migration 0028 adds a framework table that names people, `people_directory`: one row per person per team, holding the
+name and verified primary address their own session carried, the team's provider binding when the row was written, and
+when they were first and last seen there. The decisions above apply to it as they do to the framework's other rows:
+
+- **Erasure.** The rows are purely the person's own, so `sssb_erase_person` deletes them in every team and under any
+  binding (decision 4's "their own rows: deleted"), and clears one of their addresses from another account's row,
+  keeping the row. 0028 replaces the function from 0024's body with those two statements added, each filtering the
+  tenant explicitly, and reports both as `people_directory` in the counts.
+- **Export.** Decision 6's copy gains a framework section, `peopleDirectory`: name, address, first and last seen, filed
+  by team. The binding is left out: it is the team's, not about the person.
+- **Replay.** Decision 7's candidates gain `people_directory.user_id` and `people_directory.email`, so a restored row
+  identifies the person by either, as the eraser acts on both.
+
+What fills the table, who may read it and when, are safeinsights/sssb#474's and #469's (the decision log, 2026-12-10).

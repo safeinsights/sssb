@@ -25,7 +25,10 @@ const person = (id: string, authenticator: boolean): Person => ({
     authenticator,
 })
 
-async function render(authenticatorCode?: (key: string) => Promise<string | null>): Promise<HTMLDivElement> {
+async function render(
+    authenticatorCode?: (key: string) => Promise<string | null>,
+    people: Person[] = [person('ada', true), person('bo', false)],
+): Promise<HTMLDivElement> {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const container = document.createElement('div')
     document.body.append(container)
@@ -35,7 +38,7 @@ async function render(authenticatorCode?: (key: string) => Promise<string | null
             <NextIntlClientProvider locale="en" messages={enFramework}>
                 <MantineProvider>
                     <PeopleApp
-                        people={[person('ada', true), person('bo', false)]}
+                        people={people}
                         viewpoint={null}
                         onSelect={() => {}}
                         authenticatorCode={authenticatorCode}
@@ -74,5 +77,44 @@ describe('PeopleApp, the authenticator readout', () => {
         expect((await render(async () => null)).querySelector('[data-testid="authenticator-code-ada"]')).toBeNull()
         const failing = await render(() => Promise.reject(new Error('offline')))
         expect(failing.querySelector('[data-testid="authenticator-code-ada"]')).toBeNull()
+    })
+})
+
+describe('PeopleApp, where the people directory has seen someone', () => {
+    const at = '2026-12-10T12:00:00.000Z'
+    const text = (container: HTMLElement, id: string) =>
+        container.querySelector(`[data-testid="last-seen-${id}"]`)?.textContent
+
+    it('says "here" when the rows hold one team, and nothing for a person never seen', async () => {
+        const container = await render(undefined, [
+            {
+                ...person('ada', false),
+                orgs: [{ orgSlug: 'depot', role: 'member' }],
+                lastSeen: [{ orgSlug: 'depot', at }],
+            },
+            { ...person('bo', false), orgs: [{ orgSlug: 'depot', role: 'member' }], lastSeen: [] },
+        ])
+        expect(text(container, 'ada-depot')).toMatch(/^Last seen here .*2026/)
+        expect(container.querySelector('[data-testid^="last-seen-bo"]')).toBeNull()
+    })
+
+    it('names the team when the rows hold more than one, or the sighting is outside the person’s own', async () => {
+        const two = [
+            { orgSlug: 'depot', role: 'member' },
+            { orgSlug: 'annex', role: 'member' },
+        ]
+        const many = await render(undefined, [
+            { ...person('ada', false), orgs: two, lastSeen: [{ orgSlug: 'annex', at }] },
+        ])
+        expect(text(many, 'ada-annex')).toMatch(/^Last seen in annex .*2026/)
+        // A team they have since left.
+        const left = await render(undefined, [
+            {
+                ...person('bo', false),
+                orgs: [{ orgSlug: 'depot', role: 'member' }],
+                lastSeen: [{ orgSlug: 'wharf', at }],
+            },
+        ])
+        expect(text(left, 'bo-wharf')).toMatch(/^Last seen in wharf /)
     })
 })
