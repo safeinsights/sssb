@@ -74,9 +74,9 @@ import { dispatchWebhook } from './webhook-dispatch'
  * the deliveries' window (a long wake, a slow delivery, or a job the in-process jobs runner ran inline from a schedule or
  * a retry), its windows move later by as much, at most 4 seconds (safeinsights/sssb#471). On a database that answers at
  * once the tick is the one it was before. A wake that fails, or does not answer before the last start, throws `DatabaseUnavailableError`
- * before anything runs, and so does a drain that meets the database unavailable on a row (safeinsights/sssb#394: each
- * drain isolates a row's own failure, but not that one, which every row after it would meet too), stopping the tick
- * there. A tick that ran but cannot say it did its work (a drain or a sweep the wake left no time to start anything, a
+ * before anything runs. A drain that meets the database unavailable on a row throws it too, stopping the tick there
+ * with what ran before it done (safeinsights/sssb#394: each drain isolates a row's own failure, but not that one, which
+ * every row after it would meet too). A tick that ran but cannot say it did its work (a drain or a sweep the wake left no time to start anything, a
  * sweep that ran out of time before it read any tenant's jobs, or a sweep that threw, which SSSB's runners do when they
  * cannot list the tenants or meet the database unavailable) throws `ScheduledTickIncompleteError` after it. Either way
  * the scheduler is told and tries again: `scheduledTickResponse` answers both with a 503.

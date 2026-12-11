@@ -77,8 +77,8 @@ export interface SweepBudget {
 
 /**
  * How one `sweep` ended (safeinsights/sssb#394): the jobs it failed as lost (`failed`), how many tenants' jobs it read
- * (`tenantsRead`), and what stopped it before it had looked at them all: `'items'` (its budget's count), `'time'` (its
- * budget's deadline), or null. A sweep may return its count alone, as before; the tick then cannot tell one that judged
+ * (`tenantsRead`), and what left work it had not judged (a tenant not read, or a job found and not judged): `'items'` (its
+ * budget's count), `'time'` (its budget's deadline), or null when it left none. A sweep may return its count alone, as before; the tick then cannot tell one that judged
  * nothing for want of time from one that found nothing lost.
  */
 export interface SweepOutcome {
