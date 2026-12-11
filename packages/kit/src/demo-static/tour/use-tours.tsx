@@ -4,9 +4,11 @@ import { tours as appTours } from '@sssb/app-config/tours'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ToursAppProps } from '../../components/simulator/tours-app'
-import type { TourMiss } from './contracts'
+import type { TourMiss, TourStep } from './contracts'
 import {
     cancelScript,
+    isDriverPaused,
+    setDriverPaused,
     claimDriver,
     hideCursor,
     isDriving,
@@ -19,6 +21,7 @@ import {
     trackStart,
 } from './driver'
 import { TourOverlay } from './tour-overlay'
+import { TOUR_CONTROL_ATTR } from './tour-stage'
 
 /**
  * The tour ENGINE — step state, spotlights, advance-on-Next, the derail guard, and the run report —
@@ -59,25 +62,119 @@ function readStoredFast(): boolean {
     }
 }
 
-function readResumeMarker(): { tourId: string; idx: number } | null {
+/**
+ * Where a tour stands, kept across a reload: the tour, the step, and the misses so far. A server host reloads on a
+ * snapshot restore, a person switch and a flag flip, and a miss recorded before one must still reach the run report.
+ */
+interface ResumeMarker {
+    tourId: string
+    idx: number
+    misses?: TourMiss[]
+}
+
+function isMiss(value: unknown): value is TourMiss {
+    const miss = value as { action?: unknown; target?: unknown } | null
+    return typeof miss?.action === 'string' && typeof miss.target === 'string'
+}
+
+function readResumeMarker(): ResumeMarker | null {
     try {
         const raw = window.sessionStorage.getItem(RESUME_KEY)
         if (!raw) return null
-        const parsed = JSON.parse(raw) as { tourId?: unknown; idx?: unknown }
+        const parsed = JSON.parse(raw) as { tourId?: unknown; idx?: unknown; misses?: unknown }
         if (typeof parsed.tourId !== 'string' || typeof parsed.idx !== 'number') return null
-        return { tourId: parsed.tourId, idx: parsed.idx }
+        const misses = Array.isArray(parsed.misses) ? parsed.misses.filter(isMiss) : []
+        return { tourId: parsed.tourId, idx: parsed.idx, misses }
     } catch {
         return null
     }
 }
 
-function writeResumeMarker(marker: { tourId: string; idx: number } | null) {
+function writeResumeMarker(marker: ResumeMarker | null) {
     try {
         if (marker) window.sessionStorage.setItem(RESUME_KEY, JSON.stringify(marker))
         else window.sessionStorage.removeItem(RESUME_KEY)
     } catch {
         // A host with storage disabled loses only the resume-after-reload ability.
     }
+}
+
+/** The selector of the click a step's `advance` makes first: a viewer's click on it counts as Next (the click guard). */
+function advanceTarget(step: TourStep | undefined): string | null {
+    const click = step?.advance?.find((action): action is ['click', string] => action[0] === 'click')
+    return click ? click[1] : null
+}
+
+/** Whether a point in the viewport lies on an element `selector` matches, through the shield above it. */
+function pointIsOn(x: number, y: number, selector: string): boolean {
+    if (typeof document.elementsFromPoint !== 'function') return false
+    try {
+        return document.elementsFromPoint(x, y).some((element) => element.closest(selector) !== null)
+    } catch {
+        return false // a selector the browser refuses is a miss the driver reports, never a crash here
+    }
+}
+
+const NAVIGATION_KEYS = new Set([
+    'Tab',
+    'Shift',
+    'PageUp',
+    'PageDown',
+    'Home',
+    'End',
+    'ArrowUp',
+    'ArrowDown',
+    'ArrowLeft',
+    'ArrowRight',
+])
+
+/** Blur whatever the ghost left focused in the app or the panel (never the tour's own controls). */
+function releaseAppFocus() {
+    const active = document.activeElement
+    if (!(active instanceof HTMLElement) || active === document.body) return
+    if (active.closest(`[${TOUR_CONTROL_ATTR}]`)) return
+    active.blur()
+}
+
+/** Whether an event is aimed at the tour's own controls (the bar, the report, a dialog), which the guard leaves be. */
+function atTourControl(event: Event): boolean {
+    return event.target instanceof Element && event.target.closest(`[${TOUR_CONTROL_ATTR}]`) !== null
+}
+
+/**
+ * What the keyboard guard does with a key aimed at the page (never at the tour's own controls) while a tour runs.
+ * - Enter is Next (the ghost may leave focus in an app field, where Enter would submit it), once per press: a held
+ *   Enter's repeats are held, so it cannot run every step's submissions in turn.
+ * - Esc offers to leave.
+ * - Tab passes, and so do the keys that scroll, while focus is on the page itself (on a control they would act: an
+ *   arrow moves a tab list or a radio group).
+ * - A key held with Ctrl, Meta or Alt passes (a reload, a zoom, a copy), but for the ones that act on a control as
+ *   their plain key would: Enter and Space anywhere, an arrow or the like on a control. Whatever a modified key
+ *   would write into a field (a paste, a cut, an undo, an AltGr character) is held by the input guard instead.
+ * - Everything else, which would type into the app or press its buttons, is held.
+ */
+function guardKey(
+    event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'target' | 'repeat' | 'isComposing'>,
+): 'next' | 'prompt' | 'pass' | 'hold' {
+    const target = event.target instanceof Element ? event.target : null
+    if (target?.closest(`[${TOUR_CONTROL_ATTR}]`)) return 'pass'
+    // An input method's keys are never the page's.
+    if (event.isComposing || event.key === 'Process') return 'hold'
+    const onPage = target === null || target === document.body || target === document.documentElement
+    // A modified key is a browser shortcut (a reload, a zoom, a copy), and passes, unless it is one that acts on the
+    // focused control as its plain key would: Enter or Space (Ctrl+Space presses a button) anywhere, or an arrow or
+    // the like on a control (Alt+Down opens a select). What a modified key would write is the input guard's.
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+        if (event.key === 'Enter' || event.key === ' ') return 'hold'
+        return NAVIGATION_KEYS.has(event.key) && !onPage ? 'hold' : 'pass'
+    }
+    if (event.key === 'Enter') return event.repeat ? 'hold' : 'next'
+    if (event.key === 'Escape') return 'prompt'
+    if (event.key === 'Tab' || event.key === 'Shift') return 'pass'
+    if (NAVIGATION_KEYS.has(event.key) || /^F\d{1,2}$/.test(event.key)) return onPage ? 'pass' : 'hold'
+    // Space scrolls a page whose focus is nowhere in particular; on a button or a field it would act.
+    if (event.key === ' ' && onPage) return 'pass'
+    return 'hold'
 }
 
 export interface ToursHandle {
@@ -112,6 +209,11 @@ export function useTours(
     const [derailed, setDerailed] = useState(false)
     const [report, setReport] = useState<{ steps: number; misses: TourMiss[] } | null>(null)
     const [fast, setFast] = useState(false)
+    // The click guard's prompt (safeinsights/sssb#520): up after a stray click or Esc, until Continue or Leave.
+    const [guardPrompt, setGuardPrompt] = useState(false)
+    // A start is building its world (a reset, a preset): the shield is already up, so a click cannot change the world
+    // the tour is about to describe, but there is no step to prompt about yet.
+    const [starting, setStarting] = useState(false)
 
     // Read by the scroll listener, which is registered once and must not be re-registered per step.
     // Synced in an effect rather than written during render: a ref write during render is banned
@@ -133,6 +235,8 @@ export function useTours(
     const tour = appTours.find((candidate) => candidate.id === activeId) ?? null
     const steps = tour?.steps ?? []
     const touring = idx >= 0 && tour !== null
+    // The guard is up while a tour runs, and while a start builds its world before the first step.
+    const guarding = touring || starting
 
     // Mirrors the misses state for end(): next()'s closure predates any miss its own advance script
     // records, so the run report must read the CURRENT list, not the render-time one — a final-step
@@ -142,7 +246,16 @@ export function useTours(
         if (missesRef.current.some((seen) => seen.action === miss.action && seen.target === miss.target)) return
         missesRef.current = [...missesRef.current, miss]
         setMisses(missesRef.current)
+        // Into the resume marker too, so a reload (a person switch on a server host) cannot lose it.
+        const marker = readResumeMarker()
+        if (marker) writeResumeMarker({ ...marker, misses: missesRef.current })
     }, [])
+
+    /** Restore the misses a reload or a remount carried over in the resume marker. */
+    function carryMisses(marker: ResumeMarker) {
+        missesRef.current = marker.misses ?? []
+        setMisses(missesRef.current)
+    }
 
     // The controls below are deliberately PLAIN FUNCTIONS, not useCallbacks: they are event handlers,
     // nothing downstream memoizes on their identity, and a useCallback closing over the tour registry
@@ -160,13 +273,15 @@ export function useTours(
         setActiveId(tourId)
         setIdx(next)
         setDerailed(false)
+        setGuardPrompt(false)
+        setStarting(false)
         setReport(null)
         // The vignette lights AFTER the entry script, not before it: the script is usually what puts
         // the target on screen (it navigates, or opens a panel tab), so lighting first would race it —
         // and did, at presentation speed, where the wait timed out before the cursor had finished
         // walking there. It also paces better: dim, then halo, once the cursor arrives.
         setSpotlight(null)
-        writeResumeMarker({ tourId, idx: next })
+        writeResumeMarker({ tourId, idx: next, misses: missesRef.current })
         stepLocationRef.current = window.location.href
         void runScript(step.script, addMiss).then(() => {
             if (runTokenRef.current !== token) return
@@ -174,6 +289,9 @@ export function useTours(
             // started — a step whose script navigates has moved the story on purpose.
             stepLocationRef.current = window.location.href
             setSpotlight(step.spotlight ?? null)
+            // The ghost leaves focus where it typed. Take it back to the page, so a key the viewer presses next
+            // scrolls rather than reaching the app's field (the guard holds it either way); the value stays.
+            releaseAppFocus()
         })
     }
 
@@ -188,6 +306,8 @@ export function useTours(
         setAdvancing(false)
         setSpotlight(null)
         setDerailed(false)
+        setGuardPrompt(false)
+        setStarting(false)
     }
 
     async function start(tourId: string) {
@@ -204,6 +324,7 @@ export function useTours(
         // clicked. On a server host this reloads, and the resume marker takes over.
         writeResumeMarker({ tourId, idx: 0 })
         if (target.snapshot && onSnapshot) {
+            setStarting(true)
             // A host that could not produce the world answers false; one whose request failed outright
             // (a network error, a throw) is the same miss, never an unhandled rejection that leaves the
             // resume marker pointing at a tour that never began.
@@ -217,6 +338,7 @@ export function useTours(
             // Unmounted, taken over or started again while the host produced the world: this start drives nothing
             // more (an engine mounted meanwhile carries the miss and resumes the tour).
             if (runTokenRef.current !== token) return
+            setStarting(false)
             if (miss) addMiss(miss)
         }
         goto(tourId, 0)
@@ -238,7 +360,9 @@ export function useTours(
         // and on a server host some of them reload the page (a feature flag, a person switch) — writing
         // the marker first is the difference between coming back on the next beat and replaying the
         // action that caused the reload.
-        writeResumeMarker(idx + 1 < tour.steps.length ? { tourId: tour.id, idx: idx + 1 } : null)
+        writeResumeMarker(
+            idx + 1 < tour.steps.length ? { tourId: tour.id, idx: idx + 1, misses: missesRef.current } : null,
+        )
         if (step?.advance) {
             setSpotlight(null) // the vignette lifts before the cursor clicks through it
             await runScript(step.advance, addMiss)
@@ -252,6 +376,20 @@ export function useTours(
 
     function back() {
         if (idx > 0 && !advancing && tour) goto(tour.id, idx - 1)
+    }
+
+    /**
+     * A viewer clicked the page while the tour runs: the click landed on the shield, never on the app. On the step's
+     * own advance target it is Next (the ghost then makes the click); anywhere else it raises the prompt.
+     */
+    function onShieldPoint(x: number, y: number) {
+        if (!touring) return
+        const target = advanceTarget(steps[idx])
+        if (target && !advancing && !guardPrompt && pointIsOn(x, y, target)) {
+            void next()
+            return
+        }
+        setGuardPrompt(true)
     }
 
     function resume() {
@@ -274,6 +412,8 @@ export function useTours(
             setAdvancing(false)
             setSpotlight(null)
             setDerailed(false)
+            setGuardPrompt(false)
+            setStarting(false)
         })
         claimRef.current = claim
         // Mount-only external-system reads: the persisted Fast preference, and a tour interrupted by a
@@ -290,11 +430,15 @@ export function useTours(
             const token = runTokenRef.current
             void starting.then((miss) => {
                 if (runTokenRef.current !== token) return
-                if (miss) addMiss(miss)
                 const current = readResumeMarker()
+                if (current) carryMisses(current)
+                if (miss) addMiss(miss)
                 if (current?.tourId === marker.tourId) goto(current.tourId, current.idx)
             })
-        } else if (marker && resumable) goto(marker.tourId, marker.idx)
+        } else if (marker && resumable) {
+            carryMisses(marker)
+            goto(marker.tourId, marker.idx)
+        }
         return () => {
             // Unmounted: nothing this engine started may drive again. The resume marker stays, so the engine that
             // mounts next (a remounted host) resumes the step.
@@ -323,12 +467,14 @@ export function useTours(
         // The DERAIL GUARD. The template this is ported from wrapped the app's one navigation
         // function; this codebase has two hosts with two routers (hash and Next), so the guard watches
         // the LOCATION instead: if it moves while the driver is idle, the viewer went somewhere the
-        // story did not, and the bar offers them the way back. Post-hoc rather than a confirmation
-        // dialog, which is also less rude — clicking around mid-tour is allowed, it just says so.
+        // story did not, and the bar offers them the way back. The click guard (the shield) now keeps a
+        // viewer's clicks off the app, so what is left for this to see is what the shield cannot: the
+        // browser's Back button and the address bar.
         if (!touring) return
         let last = window.location.href
         const id = setInterval(() => {
-            if (isDriving()) {
+            // A script held by the prompt is not driving: a navigation then is the viewer's (the Back button).
+            if (isDriving() && !isDriverPaused()) {
                 last = window.location.href
                 return
             }
@@ -409,6 +555,100 @@ export function useTours(
         }
     }, [touring, report])
 
+    // The keyboard guard's way to Next: the listener is registered once per tour, and Next must be this render's.
+    const nextRef = useRef(next)
+    useEffect(() => {
+        nextRef.current = next
+    })
+
+    // Read by the keyboard guard, registered once per tour: Enter is not Next while the prompt is asking.
+    const guardPromptRef = useRef(guardPrompt)
+    useEffect(() => {
+        guardPromptRef.current = guardPrompt
+    }, [guardPrompt])
+
+    useEffect(() => {
+        // The KEYBOARD half of the click guard (the shield is the pointer half). Capture phase on the window, so a
+        // key aimed at the page is decided before the app's own handlers see it.
+        if (!guarding) return
+        const onKeyDown = (event: KeyboardEvent) => {
+            const verdict = guardKey(event)
+            if (verdict === 'pass') return
+            event.preventDefault()
+            event.stopPropagation()
+            // With the prompt up, Esc from anywhere is Continue (inside the dialog, its own handler says so), and
+            // nothing else moves the tour.
+            if (guardPromptRef.current) {
+                if (verdict === 'prompt') setGuardPrompt(false)
+                return
+            }
+            if (verdict === 'next') void nextRef.current()
+            if (verdict === 'prompt') setGuardPrompt(true)
+        }
+        // The same key's keyup and keypress, held with it: a browser that clicks a button on Space's keyup, or an
+        // app that listens for either, must not act on a key the guard held.
+        const onKeyOther = (event: KeyboardEvent) => {
+            if (guardKey(event) === 'pass') return
+            event.preventDefault()
+            event.stopPropagation()
+        }
+        // The INPUT guard: what a key with a modifier, a paste, a cut or a drop would write into the field the ghost
+        // left focused. The ghost's own typing sets the value and fires `input`, never these.
+        const onWrite = (event: Event) => {
+            if (atTourControl(event)) return
+            event.preventDefault()
+            event.stopPropagation()
+        }
+        // An input method's composition cannot be cancelled (its `beforeinput` is not cancelable): end it by taking
+        // focus away from the field it began in.
+        const onCompose = (event: Event) => {
+            if (atTourControl(event)) return
+            if (event.target instanceof HTMLElement) event.target.blur()
+        }
+        const writes = ['beforeinput', 'paste', 'cut', 'drop'] as const
+        window.addEventListener('keydown', onKeyDown, true)
+        window.addEventListener('keyup', onKeyOther, true)
+        window.addEventListener('keypress', onKeyOther, true)
+        for (const kind of writes) window.addEventListener(kind, onWrite, true)
+        window.addEventListener('compositionstart', onCompose, true)
+        return () => {
+            window.removeEventListener('compositionstart', onCompose, true)
+            window.removeEventListener('keydown', onKeyDown, true)
+            window.removeEventListener('keyup', onKeyOther, true)
+            window.removeEventListener('keypress', onKeyOther, true)
+            for (const kind of writes) window.removeEventListener(kind, onWrite, true)
+        }
+    }, [guarding])
+
+    useEffect(() => {
+        // The prompt pauses the ghost where it is: a script that went on typing would pull focus out of the dialog,
+        // and one that went on clicking would change the world while the viewer is being asked.
+        setDriverPaused(touring && guardPrompt)
+        return () => setDriverPaused(false)
+    }, [touring, guardPrompt])
+
+    useEffect(() => {
+        // Frames are out of the guard's reach: a key inside one never reaches this window, and Tab can walk into it
+        // (an actor's frame has buttons that act on the world). While a tour runs every frame on the page is inert,
+        // which the driver never needs (it cannot reach into a frame either); the ones this made inert are restored.
+        if (!guarding) return
+        const made = new Set<Element>()
+        const settle = () => {
+            for (const frame of document.querySelectorAll('iframe')) {
+                if (frame.hasAttribute('inert') || frame.closest(`[${TOUR_CONTROL_ATTR}]`)) continue
+                frame.setAttribute('inert', '')
+                made.add(frame)
+            }
+        }
+        settle()
+        const observer = new MutationObserver(settle)
+        observer.observe(document.body, { childList: true, subtree: true })
+        return () => {
+            observer.disconnect()
+            for (const frame of made) frame.removeAttribute('inert')
+        }
+    }, [guarding])
+
     const onFastChange = useCallback((value: boolean) => {
         setFast(value)
         setDriverSpeed(value ? FAST_SPEED : 1)
@@ -441,6 +681,7 @@ export function useTours(
         overlay: (
             <TourOverlay
                 active={touring}
+                shielded={touring || starting}
                 stepIndex={Math.max(idx, 0)}
                 total={steps.length}
                 narration={step ? t.rich(step.textKey, { b: (chunks) => <b>{chunks}</b> }) : null}
@@ -454,6 +695,15 @@ export function useTours(
                 onExit={() => end(idx + 1)}
                 onResume={resume}
                 onDismissReport={() => setReport(null)}
+                onShieldPoint={onShieldPoint}
+                guardPrompt={guardPrompt}
+                onGuardContinue={() => setGuardPrompt(false)}
+                onGuardLeave={() => {
+                    setGuardPrompt(false)
+                    end(idx + 1)
+                }}
+                fast={fast}
+                onFastChange={onFastChange}
             />
         ),
     }

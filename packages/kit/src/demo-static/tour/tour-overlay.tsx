@@ -1,20 +1,23 @@
 'use client'
 
-import { Box, Button, Group, Stack, Text, UnstyledButton } from '@mantine/core'
+import { Box, Button, Group, Stack, Switch, Text, UnstyledButton } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
 import type { TourMiss } from './contracts'
 import { CURSOR_ID, CURSOR_RING_ID } from './driver'
+import { PROMPT_Z, stopPress, TOUR_CONTROL_ATTR, TourDialog, TourShield } from './tour-stage'
 
 /**
  * Everything a running tour puts ON TOP of the app: the ghost cursor the driver moves, the vignette
- * backdrop a spotlight dims the page with, the narration bar, and the end-of-run report.
+ * backdrop a spotlight dims the page with, the shield that keeps a viewer's clicks off the app (./tour-stage.tsx) and
+ * the prompt it raises, the narration bar, and the end-of-run report.
  *
  * Deliberately one component: all four are the same overlay layer, they share a z-index budget, and a
  * host should mount ONE node beside the Simulator panel rather than remember four.
  *
  * Z-INDEX BUDGET (the panel's pill sits at 1000): backdrop 1100, spotlit target 1150 (set inline by
- * the engine), cursor 1300, bar 1200. The cursor stays above the bar so it can visibly travel over it.
+ * the engine), shield 1190, bar 1200, guard prompt 1250, cursor 1300. The cursor stays above the bar so it can
+ * visibly travel over it.
  */
 
 export interface TourOverlayProps {
@@ -42,6 +45,17 @@ export interface TourOverlayProps {
     onExit: () => void
     onResume: () => void
     onDismissReport: () => void
+    /** The shield is up: while a tour runs, and while a start builds its world before the first step. */
+    shielded: boolean
+    /** A viewer's click on the shield, in viewport coordinates: the engine decides whether it is Next or stray. */
+    onShieldPoint: (x: number, y: number) => void
+    /** The guard's prompt is up ("You're in a guided tour"): Continue closes it, Leave ends the tour. */
+    guardPrompt: boolean
+    onGuardContinue: () => void
+    onGuardLeave: () => void
+    /** The Fast switch, here as well as on the Tours tab: the shield covers the panel while a tour runs. */
+    fast: boolean
+    onFastChange: (value: boolean) => void
 }
 
 const barStyle = {
@@ -72,13 +86,20 @@ export function TourOverlay({
     onExit,
     onResume,
     onDismissReport,
+    shielded,
+    onShieldPoint,
+    guardPrompt,
+    onGuardContinue,
+    onGuardLeave,
+    fast,
+    onFastChange,
 }: TourOverlayProps) {
     const t = useTranslations('simulator')
 
     return (
         <>
-            {/* The vignette. Pointer-events off: it dims, it never intercepts — the driver still has to
-                click through it, and so does anyone who wants to poke at the highlighted thing. */}
+            {/* The vignette. Pointer-events off: it dims, it never intercepts. The shield above it takes a viewer's
+                clicks, and one on the step's advance target counts as Next. */}
             {active && spotlit ? (
                 <Box
                     data-testid="tour-spotlight"
@@ -129,8 +150,48 @@ export function TourOverlay({
                 </Box>
             ) : null}
 
+            {/* The click guard (safeinsights/sssb#520): over the app and the Simulator panel, under the bar. */}
+            {shielded ? <TourShield onPoint={onShieldPoint} /> : null}
+
+            {active && guardPrompt ? (
+                <TourDialog
+                    testId="tour-guard"
+                    heading={t('tourGuardTitle')}
+                    zIndex={PROMPT_Z}
+                    onEscape={onGuardContinue}
+                    actions={
+                        <>
+                            <Button size="xs" variant="default" data-testid="tour-guard-leave" onClick={onGuardLeave}>
+                                {t('tourGuardLeave')}
+                            </Button>
+                            <Button
+                                size="xs"
+                                data-testid="tour-guard-continue"
+                                data-autofocus
+                                onClick={onGuardContinue}
+                            >
+                                {t('tourGuardContinue')}
+                            </Button>
+                        </>
+                    }
+                >
+                    <Text size="sm" c="gray.3">
+                        {t('tourGuardBody')}
+                    </Text>
+                </TourDialog>
+            ) : null}
+
             {active ? (
-                <Box component="aside" aria-label={t('tourBarLabel')} data-testid="tour-bar" style={barStyle}>
+                <Box
+                    component="aside"
+                    aria-label={t('tourBarLabel')}
+                    data-testid="tour-bar"
+                    {...{ [TOUR_CONTROL_ATTR]: '' }}
+                    onPointerDown={stopPress}
+                    onMouseDown={stopPress}
+                    onTouchStart={stopPress}
+                    style={barStyle}
+                >
                     <Group gap="md" wrap="nowrap" align="center">
                         <Text
                             size="xs"
@@ -161,6 +222,14 @@ export function TourOverlay({
                             ))}
                         </Stack>
                         <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
+                            <Switch
+                                size="xs"
+                                data-testid="tour-bar-fast"
+                                label={t('tourBarFast')}
+                                checked={fast}
+                                onChange={(event) => onFastChange(event.currentTarget.checked)}
+                                styles={{ label: { color: '#c1c2c5' } }}
+                            />
                             {derailed ? (
                                 <Button size="xs" variant="default" data-testid="tour-resume" onClick={onResume}>
                                     {t('tourResume')}
@@ -193,7 +262,16 @@ export function TourOverlay({
             {/* The run report. It outlives the tour on purpose: a presenter sees "that ran clean", and
                 the CI walkthrough asserts data-misses="0" here after clicking the story to its end. */}
             {report ? (
-                <Box role="status" data-testid="tour-report" data-misses={report.misses.length} style={barStyle}>
+                <Box
+                    role="status"
+                    data-testid="tour-report"
+                    data-misses={report.misses.length}
+                    {...{ [TOUR_CONTROL_ATTR]: '' }}
+                    onPointerDown={stopPress}
+                    onMouseDown={stopPress}
+                    onTouchStart={stopPress}
+                    style={barStyle}
+                >
                     <Group gap="md" wrap="nowrap" align="center">
                         <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
                             <Text size="sm" fw={700} c={report.misses.length === 0 ? 'teal.4' : 'red.4'}>

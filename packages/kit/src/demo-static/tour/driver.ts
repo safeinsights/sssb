@@ -50,6 +50,11 @@ export function setDriverSpeed(scale: number) {
     speedScale = scale
 }
 
+/** The current speed scale: the tour stage scales its own transitions by it, so Fast is fast everywhere. */
+export function driverSpeed(): number {
+    return speedScale
+}
+
 /**
  * The engine that drives the page's cursor: one per page (safeinsights/sssb#516). The latest `useTours` mount claims
  * it, and `stop` idles the engine that held it before, without touching the resume marker. An engine that was idled
@@ -123,10 +128,34 @@ const FIND_TIMEOUT_MS = 2_500
 const EXPECT_TIMEOUT_MS = 8_000
 const POLL_MS = 60
 
-const sleep = (ms: number) =>
-    new Promise((resolve) => setTimeout(resolve, Math.max(1, ms * (fastForwarding ? 0.01 : speedScale))))
 /** A real-time wait, immune to the speed control — used only for polling the DOM. */
 const realSleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// The click guard's prompt is up ("You're in a guided tour"): the script holds where it is, so the ghost neither
+// clicks nor pulls focus out of the prompt while the viewer is being asked.
+let paused = false
+
+/** Hold every running script at its next wait (true), or let it go on (false). The engine pauses for its prompt. */
+export function setDriverPaused(value: boolean) {
+    paused = value
+}
+
+/** Whether the prompt holds the scripts: a held script still counts as driving, but moves nothing. */
+export function isDriverPaused(): boolean {
+    return paused
+}
+
+/** Wait out a pause; answers how long it lasted, so a deadline can move by it rather than expire during it. */
+async function holdWhilePaused(): Promise<number> {
+    const from = Date.now()
+    while (paused) await realSleep(POLL_MS)
+    return Date.now() - from
+}
+
+const sleep = async (ms: number) => {
+    await new Promise((resolve) => setTimeout(resolve, Math.max(1, ms * (fastForwarding ? 0.01 : speedScale))))
+    await holdWhilePaused()
+}
 
 const query = (selector: string): HTMLElement | null => document.querySelector<HTMLElement>(selector)
 const cursor = () => document.getElementById(CURSOR_ID)
@@ -139,12 +168,13 @@ interface ScriptContext {
 /** Poll for a selector until the deadline. Returns null (and stays silent) — callers decide whether a
  *  missing element is a miss, because `panel` legitimately probes for an element that may not be there. */
 async function waitFor(ctx: ScriptContext, selector: string, timeoutMs: number): Promise<HTMLElement | null> {
-    const deadline = Date.now() + timeoutMs
+    let deadline = Date.now() + timeoutMs
     for (;;) {
         const el = query(selector)
         if (el) return el
         if (!ctx.alive() || Date.now() > deadline) return null
         await realSleep(POLL_MS)
+        deadline += await holdWhilePaused()
     }
 }
 
@@ -278,7 +308,7 @@ async function expectAction(ctx: ScriptContext, selector: string) {
 }
 
 async function expectTextAction(ctx: ScriptContext, selector: string, needle: string) {
-    const deadline = Date.now() + EXPECT_TIMEOUT_MS
+    let deadline = Date.now() + EXPECT_TIMEOUT_MS
     for (;;) {
         const el = query(selector)
         if (el?.textContent?.includes(needle)) {
@@ -292,6 +322,7 @@ async function expectTextAction(ctx: ScriptContext, selector: string, needle: st
             return
         }
         await realSleep(POLL_MS)
+        deadline += await holdWhilePaused()
     }
 }
 

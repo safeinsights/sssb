@@ -38,6 +38,31 @@ vi.mock('@sssb/app-config/tours', () => ({
             snapshot: 'reset',
             steps: [{ textKey: 'probe.one', script: [['pause', 200]] }],
         },
+        {
+            // The click guard's tour: the first step's advance clicks the app's button, the second's script does.
+            id: 'guarded',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', advance: [['click', '[data-testid="app-go"]']] },
+                { textKey: 'probe.two', script: [['click', '[data-testid="app-go"]']] },
+            ],
+        },
+        {
+            // A step that waits, then clicks: the prompt must hold the click until the viewer continues.
+            id: 'paused',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['pause', 150_000],
+                        ['click', '[data-testid="app-go"]'],
+                    ],
+                },
+            ],
+        },
     ],
 }))
 
@@ -308,5 +333,415 @@ describe("useTours, started again while the host builds the first start's world"
         await act(() => sleep(100))
         expect(stepScript()).toHaveLength(1)
         expect(document.querySelectorAll('[data-testid="tour-miss"]')).toHaveLength(0)
+    })
+})
+
+describe('useTours, the click guard (safeinsights/sssb#520)', () => {
+    const byTestId = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+    const step = () => byTestId('tour-progress')?.getAttribute('data-step') ?? null
+
+    /** The app under the tour: a button that counts its clicks, and a document listener a click-outside would use. */
+    async function mountGuarded(options: { reducedMotion?: boolean; tour?: string } = {}) {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        // Fast, as the Tours tab's switch would leave it: the engine reads the preference when it mounts.
+        window.localStorage.setItem('app-simulator-tour-fast', 'true')
+        const original = window.matchMedia
+        window.matchMedia = ((query: string) => ({
+            matches: options.reducedMotion === true && query.includes('reduce'),
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        })) as unknown as typeof window.matchMedia
+        const appClicks = vi.fn()
+        const documentClicks = vi.fn()
+        document.addEventListener('mousedown', documentClicks)
+        const handle = {} as { current: ToursHandle }
+        function Probe() {
+            handle.current = useTours()
+            return (
+                <>
+                    <button type="button" data-testid="app-go" onClick={appClicks} />
+                    {handle.current.overlay}
+                </>
+            )
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={messages}>
+                    <MantineProvider>
+                        <Probe />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => {
+            root.unmount()
+            container.remove()
+            document.removeEventListener('mousedown', documentClicks)
+            window.matchMedia = original
+            window.localStorage.removeItem('app-simulator-tour-fast')
+            driver.setDriverSpeed(1)
+        })
+        await act(async () => {
+            handle.current.tab!.onStart(options.tour ?? 'guarded')
+        })
+        await act(() => sleep(100))
+        return { appClicks, documentClicks, handle }
+    }
+
+    /** A viewer's click: it lands on whatever is on top at that point, which while a tour runs is the shield. */
+    async function viewerClick(at: { x: number; y: number } = { x: 40, y: 40 }) {
+        const shield = byTestId('tour-shield')!
+        await act(async () => {
+            shield.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: at.x, clientY: at.y }))
+            shield.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: at.x, clientY: at.y }))
+        })
+    }
+
+    async function press(key: string, target: EventTarget = document.body) {
+        await act(async () => {
+            target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+        })
+    }
+
+    it('takes a stray click on the shield, keeps it from the app, and asks whether to leave', async () => {
+        const { appClicks, documentClicks } = await mountGuarded()
+        expect(byTestId('tour-shield')).not.toBeNull()
+        await viewerClick()
+        expect(byTestId('tour-guard')).not.toBeNull()
+        expect(byTestId('tour-guard')!.getAttribute('role')).toBe('dialog')
+        // No document listener (a menu's click-outside) heard it, and the story did not move. (That the app hears
+        // nothing is the browser test's to show: here the click is dispatched on the shield itself.)
+        expect(appClicks).not.toHaveBeenCalled()
+        expect(documentClicks).not.toHaveBeenCalled()
+        expect(step()).toBe('1')
+
+        // Continue closes the prompt and the tour carries on where it was.
+        await act(async () => {
+            byTestId('tour-guard-continue')!.click()
+        })
+        expect(byTestId('tour-guard')).toBeNull()
+        expect(step()).toBe('1')
+    })
+
+    it("counts a click on the step's advance target as Next, and the ghost makes the click", async () => {
+        const { appClicks } = await mountGuarded()
+        const original = document.elementsFromPoint
+        document.elementsFromPoint = () => [byTestId('tour-shield')!, byTestId('app-go')!, document.body]
+        try {
+            await viewerClick()
+            await act(() => sleep(400))
+        } finally {
+            document.elementsFromPoint = original
+        }
+        expect(byTestId('tour-guard')).toBeNull()
+        // The advance's click (the ghost's) and the second step's script click: never the viewer's own.
+        expect(step()).toBe('2')
+        await act(() => sleep(400))
+        expect(appClicks).toHaveBeenCalledTimes(2)
+    })
+
+    it('lets the driver click through the shield', async () => {
+        const { appClicks } = await mountGuarded()
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await act(() => sleep(600))
+        expect(appClicks).toHaveBeenCalledTimes(2)
+        expect(byTestId('tour-guard')).toBeNull()
+    })
+
+    it('makes Enter Next and Esc the prompt, and Leave ends the tour', async () => {
+        await mountGuarded()
+        await press('Enter')
+        await act(() => sleep(400))
+        expect(step()).toBe('2')
+
+        await press('Escape')
+        expect(byTestId('tour-guard')).not.toBeNull()
+        // Esc inside the prompt is Continue.
+        await press('Escape', byTestId('tour-guard')!)
+        expect(byTestId('tour-guard')).toBeNull()
+
+        await press('Escape')
+        await act(async () => {
+            byTestId('tour-guard-leave')!.click()
+        })
+        expect(byTestId('tour-bar')).toBeNull()
+        expect(byTestId('tour-report')).not.toBeNull()
+    })
+
+    it("holds a key that would type into the app's field, and lets a browser shortcut through", async () => {
+        await mountGuarded()
+        const field = document.createElement('input')
+        document.body.append(field)
+        try {
+            const typed = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true })
+            const reload = new KeyboardEvent('keydown', { key: 'r', metaKey: true, bubbles: true, cancelable: true })
+            await act(async () => {
+                field.dispatchEvent(typed)
+                field.dispatchEvent(reload)
+            })
+            expect(typed.defaultPrevented).toBe(true)
+            expect(reload.defaultPrevented).toBe(false)
+        } finally {
+            field.remove()
+        }
+    })
+
+    it('holds what a modified key, a paste or a drop would write into a field', async () => {
+        await mountGuarded()
+        const field = document.createElement('input')
+        document.body.append(field)
+        try {
+            const events = [
+                new InputEvent('beforeinput', { inputType: 'insertFromPaste', bubbles: true, cancelable: true }),
+                new Event('paste', { bubbles: true, cancelable: true }),
+                new Event('cut', { bubbles: true, cancelable: true }),
+                new Event('drop', { bubbles: true, cancelable: true }),
+            ]
+            await act(async () => {
+                for (const event of events) field.dispatchEvent(event)
+            })
+            expect(events.map((event) => event.defaultPrevented)).toEqual([true, true, true, true])
+        } finally {
+            field.remove()
+        }
+    })
+
+    it("holds a held Enter's repeats, an Enter under the prompt, and an arrow on a control", async () => {
+        await mountGuarded()
+        const repeat = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+        await act(async () => {
+            document.body.dispatchEvent(repeat)
+        })
+        await act(() => sleep(400))
+        expect(repeat.defaultPrevented).toBe(true)
+        expect(step()).toBe('1')
+
+        await press('Escape')
+        expect(byTestId('tour-guard')).not.toBeNull()
+        await press('Enter')
+        await act(() => sleep(400))
+        expect(step()).toBe('1')
+        await act(async () => {
+            byTestId('tour-guard-continue')!.click()
+        })
+
+        const tab = document.createElement('button')
+        tab.setAttribute('role', 'tab')
+        document.body.append(tab)
+        try {
+            const arrow = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+            const scroll = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+            const up = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true })
+            // A modified Space presses a button as Space does, and Alt+Down opens a control: neither is a shortcut.
+            const modifiedSpace = new KeyboardEvent('keydown', {
+                key: ' ',
+                ctrlKey: true,
+                bubbles: true,
+                cancelable: true,
+            })
+            const modifiedSpaceUp = new KeyboardEvent('keyup', {
+                key: ' ',
+                altKey: true,
+                bubbles: true,
+                cancelable: true,
+            })
+            const altDown = new KeyboardEvent('keydown', {
+                key: 'ArrowDown',
+                altKey: true,
+                bubbles: true,
+                cancelable: true,
+            })
+            const zoom = new KeyboardEvent('keydown', { key: '=', metaKey: true, bubbles: true, cancelable: true })
+            await act(async () => {
+                tab.dispatchEvent(arrow)
+                tab.dispatchEvent(up)
+                tab.dispatchEvent(modifiedSpace)
+                tab.dispatchEvent(modifiedSpaceUp)
+                tab.dispatchEvent(altDown)
+                tab.dispatchEvent(zoom)
+                document.body.dispatchEvent(scroll)
+            })
+            expect(arrow.defaultPrevented).toBe(true)
+            expect(up.defaultPrevented).toBe(true)
+            expect(modifiedSpace.defaultPrevented).toBe(true)
+            expect(modifiedSpaceUp.defaultPrevented).toBe(true)
+            expect(altDown.defaultPrevented).toBe(true)
+            expect(zoom.defaultPrevented).toBe(false)
+            expect(scroll.defaultPrevented).toBe(false)
+        } finally {
+            tab.remove()
+        }
+    })
+
+    it('makes every frame on the page inert while the tour runs, and restores only the ones it made so', async () => {
+        const already = document.createElement('iframe')
+        already.setAttribute('inert', '')
+        const frame = document.createElement('iframe')
+        document.body.append(already, frame)
+        try {
+            await mountGuarded()
+            const late = document.createElement('iframe')
+            document.body.append(late)
+            await act(() => sleep(20))
+            expect(frame.hasAttribute('inert')).toBe(true)
+            expect(late.hasAttribute('inert')).toBe(true)
+            await act(async () => {
+                byTestId('tour-exit')!.click()
+            })
+            expect(frame.hasAttribute('inert')).toBe(false)
+            expect(late.hasAttribute('inert')).toBe(false)
+            expect(already.hasAttribute('inert')).toBe(true)
+            late.remove()
+        } finally {
+            already.remove()
+            frame.remove()
+        }
+    })
+
+    it('pauses the ghost while the prompt asks, and lets it go on after Continue', async () => {
+        const { appClicks } = await mountGuarded({ tour: 'paused' })
+        // Fast scales the pause to 3 s. The prompt opens at once, and is still up well past the pause's end: only the
+        // pause can be holding the click then.
+        await viewerClick()
+        expect(driver.isDriverPaused()).toBe(true)
+        await act(() => sleep(4_500))
+        expect(appClicks).not.toHaveBeenCalled()
+        await act(async () => {
+            byTestId('tour-guard-continue')!.click()
+        })
+        expect(driver.isDriverPaused()).toBe(false)
+        await act(() => sleep(1_500))
+        expect(appClicks).toHaveBeenCalledTimes(1)
+    })
+
+    it("keeps a press on the bar from the document, where a menu's click-outside listens", async () => {
+        const { documentClicks } = await mountGuarded()
+        await act(async () => {
+            byTestId('tour-bar-fast')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+        })
+        expect(documentClicks).not.toHaveBeenCalled()
+    })
+
+    it('writes a miss into the resume marker as it is recorded', async () => {
+        await mountGuarded()
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        // The second step's script clicks the app's button; take its hook away first, so the click misses.
+        byTestId('app-go')!.setAttribute('data-testid', 'app-gone')
+        await act(() => sleep(3_000))
+        const marker = JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!) as { misses: unknown[] }
+        expect(marker.misses).toEqual([{ action: 'click', target: '[data-testid="app-go"]' }])
+    })
+
+    it('drops the blur under reduced motion and keeps the dim', async () => {
+        await mountGuarded({ reducedMotion: true })
+        await viewerClick()
+        const backdrop = byTestId('tour-guard-backdrop')!
+        expect(backdrop.getAttribute('data-reduced-motion')).toBe('true')
+        expect(backdrop.style.backdropFilter).toBe('')
+        expect(backdrop.style.background).not.toBe('')
+    })
+
+    it('blurs the page behind the prompt otherwise', async () => {
+        await mountGuarded()
+        await viewerClick()
+        expect(byTestId('tour-guard-backdrop')!.style.backdropFilter).toContain('blur')
+    })
+
+    it('shows no shield and no prompt once the tour has ended', async () => {
+        await mountGuarded()
+        await act(async () => {
+            byTestId('tour-exit')!.click()
+        })
+        expect(byTestId('tour-shield')).toBeNull()
+        await press('Escape')
+        expect(byTestId('tour-guard')).toBeNull()
+    })
+})
+
+describe('useTours, misses across a reload', () => {
+    it('carries the misses the resume marker holds into the resumed run', async () => {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({ tourId: 'probe', idx: 1, misses: [{ action: 'click', target: '#gone' }] }),
+        )
+        function Probe() {
+            return <>{useTours().overlay}</>
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={messages}>
+                    <MantineProvider>
+                        <Probe />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => root.unmount())
+        await act(() => sleep(50))
+        expect(document.querySelectorAll('[data-testid="tour-miss"]')).toHaveLength(1)
+        // And it stays in the marker for the next reload.
+        const marker = JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!) as { misses: unknown[] }
+        expect(marker.misses).toHaveLength(1)
+    })
+})
+
+describe('useTours, the guard while a start builds its world', () => {
+    it('raises the shield and holds keys before the first step, with no prompt to answer yet', async () => {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        const handle = {} as { current: ToursHandle }
+        const built = {} as { current: (produced: boolean) => void }
+        const onSnapshot = () =>
+            new Promise<boolean>((resolve) => {
+                built.current = resolve
+            })
+        function Probe() {
+            handle.current = useTours({ onSnapshot })
+            return <>{handle.current.overlay}</>
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={messages}>
+                    <MantineProvider>
+                        <Probe />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => root.unmount())
+        const shield = () => document.querySelector('[data-testid="tour-shield"]')
+
+        await act(async () => {
+            handle.current.tab!.onStart('staged')
+        })
+        expect(shield()).not.toBeNull()
+        const typed = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true })
+        await act(async () => {
+            document.body.dispatchEvent(typed)
+            shield()!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        })
+        expect(typed.defaultPrevented).toBe(true)
+        expect(document.querySelector('[data-testid="tour-guard"]')).toBeNull()
+
+        await act(async () => {
+            built.current(true)
+        })
+        await act(() => sleep(100))
+        expect(document.querySelector('[data-testid="tour-bar"]')).not.toBeNull()
+        expect(shield()).not.toBeNull()
     })
 })
