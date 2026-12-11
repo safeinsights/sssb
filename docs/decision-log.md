@@ -12764,6 +12764,7 @@ an app split) ran in no shard, and nothing said so. Decisions made here:
   such a value; accepted.
 - **Not changed: both shards still start every `webServer`.** Playwright starts them whatever the project filter. That
   costs time, not coverage, and is left as the issue describes it.
+
 ## The release's notes and changelogs are regenerated, not trusted (2026-12-11, `ci/verify-release-notes-changelogs`)
 
 safeinsights/sssb#337: `verify-release`, run in `push` before the release app's token exists, accepted any text as the

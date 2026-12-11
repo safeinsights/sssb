@@ -213,7 +213,9 @@ function playwrightListing(appDir, flags) {
         }
         const listed = projects.map((p) => ({
             name: typeof p?.name === 'string' ? p.name : '',
-            dependencies: Array.isArray(p?.dependencies) ? p.dependencies.filter((d) => typeof d === 'string') : [],
+            dependencies: Array.isArray(p?.dependencies)
+                ? p.dependencies.filter((/** @type {unknown} */ d) => typeof d === 'string')
+                : [],
             teardown: typeof p?.teardown === 'string' ? p.teardown : null,
         }))
         if (listed.some((p) => p.name === '')) {
@@ -221,7 +223,7 @@ function playwrightListing(appDir, flags) {
                 `sssb ci e2e: ${appDir} declares a Playwright project with no name, which this shard will not select by an empty --project=`,
             )
         }
-        const ran = new Set(reached.filter((name) => typeof name === 'string'))
+        const ran = new Set(reached.filter((/** @type {unknown} */ name) => typeof name === 'string'))
         return { projects: listed, ran: [...new Set(listed.map((p) => p.name))].filter((name) => ran.has(name)) }
     } finally {
         rmSync(dir, { recursive: true, force: true })
