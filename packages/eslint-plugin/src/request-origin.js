@@ -108,9 +108,8 @@ const isExportedRouteHandler = (fn) => {
         if (fn.parent?.type === 'ExportNamedDeclaration') return ROUTE_VERB.test(fn.id?.name ?? '')
         return fn.parent === program && fn.id !== null && exportedAsVerb(fn.id.name)
     }
-    // A function handed to a wrapper whose result is the handler (`export const GET = withPortErrors(async (r) => …)`).
-    let at = outermost(fn)
-    if (at.parent?.type === 'CallExpression' && at.parent.arguments.includes(at)) at = outermost(at.parent)
+    // A wrapper's function is not counted: what the wrapper hands it (a parsed body, a context) is the wrapper's to say.
+    const at = outermost(fn)
     const declarator = at.parent
     if (declarator?.type !== 'VariableDeclarator' || declarator.init !== at || declarator.id.type !== 'Identifier') {
         return false
@@ -137,8 +136,11 @@ export function requestUrlVisitors(context) {
             const variable = scope.set.get(target.name)
             if (!variable) continue
             const [def] = variable.defs
-            // A local named like the request (`const request = await getPersonalDataRequest(id)`) is something else.
-            if (variable.defs.some((d) => d.type === 'Variable')) return false
+            // A local named like the request is the request only when it is taken from one (`const req = ctx.req`,
+            // `const { request } = ctx`); anything else (`const request = await getPersonalDataRequest(id)`) is not.
+            if (variable.defs.some((d) => d.type === 'Variable')) {
+                return variable.defs.length === 1 && REQUEST_NAMED.test(target.name) && takenFromRequest(def)
+            }
             if (REQUEST_NAMED.test(target.name)) return true
             return (
                 inRoute &&
@@ -149,6 +151,17 @@ export function requestUrlVisitors(context) {
             )
         }
         return REQUEST_NAMED.test(target.name)
+    }
+    /** Whether a variable definition takes the request from where it is held: a `.req`/`.request` member, or a key. */
+    const takenFromRequest = (def) => {
+        if (def.node.id.type === 'ObjectPattern') {
+            return def.node.id.properties.some(
+                (p) => p.type === 'Property' && p.value === def.name && REQUEST_MEMBER.test(keyName(p) ?? ''),
+            )
+        }
+        let init = unwrap(def.node.init)
+        if (init?.type === 'AwaitExpression') init = unwrap(init.argument)
+        return REQUEST_MEMBER.test(memberName(init) ?? '')
     }
     /** `<req>.url`, the request's URL as a string. */
     const isRequestUrlString = (node) => {
@@ -210,6 +223,25 @@ export function requestUrlVisitors(context) {
         return variable.references.filter((ref) => !ref.init && ref.isRead()).map((ref) => ref.identifier)
     }
 
+    /** `<x>.headers`, `headers()`, or a name that says headers. */
+    const isHeadersLike = (node) =>
+        memberName(node) === 'headers' ||
+        (node?.type === 'Identifier' && /headers/i.test(node.name)) ||
+        (node?.type === 'CallExpression' &&
+            unwrap(node.callee)?.type === 'Identifier' &&
+            node.callee.name === 'headers')
+    /** An object literal that is a response's headers: a `headers:` property's value, or `new Headers({…})`'s. */
+    const isHeadersObject = (object) => {
+        const at = outermost(object)
+        const parent = at.parent
+        if (parent?.type === 'Property' && parent.value === at) return keyName(parent) === 'headers'
+        return (
+            parent?.type === 'NewExpression' &&
+            unwrap(parent.callee)?.type === 'Identifier' &&
+            parent.callee.name === 'Headers' &&
+            parent.arguments[0] === at
+        )
+    }
     /**
      * Where the value at `node` goes, as a list of `{ kind, node }`: `redirect` (a redirect's first argument, or a
      * `Location` header, directly or as a string), `origin` (its origin, host, protocol, port or `href`, read),
@@ -237,6 +269,7 @@ export function requestUrlVisitors(context) {
                 if (
                     parent.arguments[1] === top &&
                     /^(set|append)$/.test(memberName(unwrap(parent.callee)) ?? '') &&
+                    isHeadersLike(unwrap(unwrap(parent.callee).object)) &&
                     /^location$/i.test(String(unwrap(parent.arguments[0])?.value ?? ''))
                 ) {
                     return [{ kind: 'redirect', node: parent }]
@@ -266,22 +299,34 @@ export function requestUrlVisitors(context) {
                 if (name === 'clone' && use.type === 'CallExpression' && use.callee === parent) {
                     return sinksOf(use, visited)
                 }
-                if (written && (ORIGIN_PART.test(name ?? '') || name === 'href'))
-                    return [{ kind: 'rebased', node: parent }]
+                const assigned = written && use.type === 'AssignmentExpression'
+                if (assigned && /^(host|hostname|href)$/.test(name ?? '')) return [{ kind: 'rebased', node: parent }]
                 if (written || PATH_PART.test(name ?? '')) return [{ kind: 'path', node: parent }]
-                // Its `href` is the whole URL as a string: into a redirect it is one, anywhere else it reads as the origin.
+                // Its `href` is the whole URL as a string. Read off the source itself it reads as the origin, as it always
+                // has, but where it goes into a redirect the proxy may answer; read off an alias it is followed like
+                // any string of the URL (a cache key, a rebuilt request).
                 if (name === 'href') {
+                    const direct = visited.size === 0
                     const onward = stringOf(parent)
-                    return onward.some(({ kind }) => kind === 'redirect') ? onward : [{ kind: 'origin', node: parent }]
+                    const redirected = onward.some(({ kind }) => kind === 'redirect')
+                    if (!direct) return onward
+                    return redirected && (inRoute || inProxy) ? onward : [{ kind: 'origin', node: parent }]
                 }
                 if (ORIGIN_PART.test(name ?? '')) return [{ kind: 'origin', node: parent }]
                 return unknown
             }
+            // A string that starts with it is the URL again; one that carries it later (`'/sign-in?next=' + url`) is a
+            // link of another origin that only names it.
             case 'TemplateLiteral':
-                return stringOf(parent)
+                return parent.expressions[0] === top && parent.quasis[0].value.cooked === ''
+                    ? stringOf(parent)
+                    : unknown
             case 'BinaryExpression': {
                 const other = parent.left === top ? parent.right : parent.left
-                return parent.operator === '+' && isStringLiteral(unwrap(other)) ? stringOf(parent) : unknown
+                const startsIt = parent.left === top || unwrap(other)?.value === ''
+                return parent.operator === '+' && startsIt && isStringLiteral(unwrap(other))
+                    ? stringOf(parent)
+                    : unknown
             }
             case 'NewExpression':
                 return isUrlConstructor(parent) && parent.arguments.length === 2 && parent.arguments[1] === top
@@ -291,7 +336,9 @@ export function requestUrlVisitors(context) {
                 if (parent.value !== top || parent.parent.type !== 'ObjectExpression') return unknown
                 if (keyName(parent) === 'baseUrl') return [{ kind: 'baseUrl', node: parent }]
                 // `headers: { Location: it }`: a redirect written by hand.
-                return /^location$/i.test(keyName(parent) ?? '') ? [{ kind: 'redirect', node: parent }] : unknown
+                return /^location$/i.test(keyName(parent) ?? '') && isHeadersObject(parent.parent)
+                    ? [{ kind: 'redirect', node: parent }]
+                    : unknown
             case 'VariableDeclarator':
                 if (parent.init !== top) return unknown
                 if (parent.id.type === 'ObjectPattern') {
