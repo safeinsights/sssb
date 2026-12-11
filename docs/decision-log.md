@@ -12769,6 +12769,7 @@ safeinsights/sssb#379 left two questions open, and its comments added two cases.
   on every tick the request waits.
 - **Operators only.** The members of the tenant's operator org with standing, but the person being erased. Team admins
   are not told: the fault is the deployment's, not the team's.
+
 ## The RLS coverage check judges privileges, predicates and partitions (2026-12-11, `fix/rls-truncate-coverage`)
 
 safeinsights/sssb#343 and safeinsights/sssb#212 were three gaps in one function, `proveRlsCoverage`
