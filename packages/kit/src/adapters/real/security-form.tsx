@@ -55,8 +55,10 @@ import type {
  * set-up live in this screen's memory: a person who leaves the page before they are replaced keeps the old set, unless
  * the removal before already replaced it (above) or Clerk dropped it (cutover row `auth-dev` checks).
  *
- * AUTHORED — CUTOVER (`auth-dev`): never run against a real Clerk instance. Lives in packages/kit/src/adapters because
- * it imports the vendor SDK; mount it under `RealAuthProviders`, which provides Clerk's hooks.
+ * AUTHORED — CUTOVER (`auth-dev`): run once against a Clerk development instance, in cutover row
+ * `auth-second-factor`'s live run on 2026-12-06 (an authenticator set up and removed, backup codes used); open until
+ * `auth-dev` closes. Lives in packages/kit/src/adapters because it imports the vendor SDK; mount it under
+ * `RealAuthProviders`, which provides Clerk's hooks.
  */
 export function RealSecurityScreen({
     initial,
@@ -90,7 +92,9 @@ export function RealSecondFactorClientBridge({ onClient }: { onClient: (client: 
  * them again is answered by SSSB's own confirm step, never Clerk's modal. One client for the component's life, built
  * once it has mounted: a call before then is refused with an error. Mount it under `RealAuthProviders`.
  *
- * AUTHORED — CUTOVER (`auth-dev`): never run against a real Clerk instance.
+ * AUTHORED — CUTOVER (`auth-dev`): run once against a Clerk development instance, in cutover row
+ * `auth-second-factor`'s live run on 2026-12-06 (step-ups before a sensitive action and a command-line sign-in's
+ * approval passed); open until `auth-dev` closes.
  */
 export function useRealSecondFactorClient(): SecondFactorClient {
     const { user } = useUser()

@@ -11,7 +11,8 @@ import type { SecondFactorOutcome, SecondFactorProof } from '../../ports/second-
  * The real security screen's client with Clerk replaced: a fake user (`createTOTP`, `verifyTOTP`, `disableTOTP`,
  * `createBackupCode`, `reload`), a fake session's verification (`startVerification` and the two attempts), and a fake
  * `useReverification` that asks before running a call Clerk marks as needing a fresh check. The secret, the codes and
- * the password are made up. Never run against a real Clerk instance (cutover row `auth-dev`).
+ * the password are made up. The screen has run once against a real Clerk instance (cutover row `auth-second-factor`,
+ * 2026-12-06); these tests do not.
  */
 
 /** Clerk's API error, as `isClerkAPIResponseError` recognises it. */

@@ -6,8 +6,8 @@ import type { SecurityScreenExtras } from '../../components/auth/security-screen
 /**
  * The real-mode security page's wrapper, with Clerk's hooks, the router and the real screen replaced: what it hands the
  * screen for a pending person and a signed-in one, that a change reads the page again, and that "sign in again" ends
- * this session through Clerk (or the sign-out route) and goes to sign-in with where the person was going. Never run
- * against a real Clerk instance (cutover row `auth-second-factor`).
+ * this session through Clerk (or the sign-out route) and goes to sign-in with where the person was going. The wrapper
+ * has run once against a real Clerk instance (cutover row `auth-second-factor`, 2026-12-06); these tests do not.
  */
 const clerk = vi.hoisted(() => ({
     signOut: vi.fn(async (options: unknown) => void options),

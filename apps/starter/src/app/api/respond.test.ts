@@ -9,7 +9,7 @@ import {
     SecondFactorRequiredError,
     SecondFactorStepUpError,
 } from '@sssb/kit/ports/errors'
-import { requireUuidParam, withPortErrors } from './respond'
+import { withPortErrors } from './respond'
 
 afterEach(() => void vi.restoreAllMocks())
 
@@ -117,15 +117,5 @@ describe('withPortErrors', () => {
         )
         expect(response.status).toBe(409)
         expect(await response.json()).toEqual({ error: 'conflict' })
-    })
-})
-
-describe('requireUuidParam', () => {
-    it('returns a row id, and refuses what cannot be one as a missing row (a 404), never a cast error', () => {
-        const id = '11111111-1111-4111-8111-111111111111'
-        expect(requireUuidParam(id)).toBe(id)
-        for (const bad of ['', 'not-a-uuid', `${id}x`, "1'; drop table x;--"]) {
-            expect(() => requireUuidParam(bad)).toThrow(expect.objectContaining({ name: 'NotFoundError' }))
-        }
     })
 })

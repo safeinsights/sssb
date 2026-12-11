@@ -1,5 +1,161 @@
 # @sssb/kit
 
+## 0.20.2
+
+### Patch Changes
+
+- 2700ec1: ### Mount the person's own personal-data view and copy request from the kit
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** `@sssb/kit/server-lib/personal-data-handlers` ships route handlers that an app mounts with a one-line
+    re-export instead of a copied route: the person's own "Your data" view (`ownDataGET`) and their request for a copy of
+    their data (`askForOwnCopyPOST`). `@sssb/kit/server-lib/route-respond`
+    ships what they answer through: `withPortErrors` (the cross-site guard, then the port errors as HTTP), `mapPortError`,
+    `readJsonObject`, `requireUuidParam` and `refuseOtherMethod`. The conformance suite's `authz-mutations` check follows
+    such a re-export into the kit and judges the kit's own handler by the rules it judges a route by (it reaches
+    `authorize(...)` with the session's caller, and a mutation opens with the cross-site guard), with no exemption, so a
+    route of the same name that an app writes itself is judged on its own body, as before.
+
+    **To adopt.** Replace a route's body with the re-export, under the verb the handler's name ends with:
+
+    ```ts
+    // src/app/api/personal-data/route.ts
+    export { ownDataGET as GET } from '@sssb/kit/server-lib/personal-data-handlers'
+    ```
+
+    ```ts
+    // src/app/api/personal-data/export/route.ts
+    export { askForOwnCopyPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'
+    ```
+
+    A kit handler answers any other method 405 (a `GET` handler also takes `HEAD`, which Next serves with it). It answers through the kit's `withPortErrors`, not your
+    `src/app/api/respond.ts`: a mapping or log line you added to yours does not run on that route. A route whose body you
+    changed (another answer, a check of your own) stays yours: keep it.
+
+    **Now deletable.** A copied personal-data route whose body is `withPortErrors` around `auth.requireUser()`,
+    `requireScope`, `authorize` on the person's own `User`, then `selfViewFor` (the view) or `askForCopy` (a copy), once
+    its file is the one-line re-export.
+
+- 0e5f0d7: ### Mount the rest of the person's own personal-data routes from the kit
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** `@sssb/kit/server-lib/personal-data-handlers` now ships every one of the person's own routes: beside
+    the view and the copy request, `downloadOwnCopyGET` (the link to their copy, with the `?check` step-up),
+    `askToBeErasedPOST` (the address typed in full) and `cancelErasurePOST` (their own while waiting or held; an operator's
+    any). Each keeps what the starter's route did.
+
+    **To adopt.** Replace each route's body with the re-export:
+
+    ```ts
+    // src/app/api/personal-data/export/[id]/download/route.ts
+    export { downloadOwnCopyGET as GET } from '@sssb/kit/server-lib/personal-data-handlers'
+    // src/app/api/personal-data/erase/route.ts
+    export { askToBeErasedPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'
+    // src/app/api/personal-data/requests/[id]/cancel/route.ts
+    export { cancelErasurePOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'
+    ```
+
+    Your own rules (a person who still owns live content, tokens to revoke at erasure) belong in the inventory's `precheck`
+    and `erase` hook. A route whose body you changed stays yours: keep it.
+
+    **Now deletable.** Copied bodies of `src/app/api/personal-data/**/route.ts` that compose `requireScope`,
+    `requestForRoute`, `authorize`, `askForErasure`, `moveErasure` or `redirectToCopy`, and the tests of those bodies (the
+    kit's own tests cover the handlers).
+
+- e8ea3ca: ### Mount the operators' personal-data routes from the kit
+
+    **Kind.** seam
+
+    **Action.** optional
+
+    **What changed.** `@sssb/kit/server-lib/personal-data-operator-handlers` ships the operators' side of personal data,
+    which was only in SSSB's demonstration app: the list of open requests, finding a person by address, approving, pausing,
+    resuming, a copy or an erasure for someone, the held notice's page, and finding an agreement acceptance again by
+    address. A team admin may use the pause and the held notice, nothing else. Each is judged by the authorization scan in
+    the kit, as a route of your own would be, and each refuses a method other than its own (a `GET` handler takes `HEAD`).
+
+    **To adopt.** In an app with operators, mount each as a one-line re-export under `src/app/api/personal-data/`:
+
+    ```ts
+    // requests/route.ts
+    export { openRequestsGET as GET } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // requests/[id]/route.ts
+    export { heldNoticeGET as GET } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // requests/[id]/approve/route.ts
+    export { approveErasurePOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // requests/[id]/pause/route.ts
+    export { pauseErasurePOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // requests/[id]/resume/route.ts
+    export { resumeErasurePOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // find/route.ts
+    export { findPersonPOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // people/export/route.ts
+    export { copyForPersonPOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // people/erase/route.ts
+    export { eraseForPersonPOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    // acceptances/route.ts
+    export { findAcceptancesPOST as POST } from '@sssb/kit/server-lib/personal-data-operator-handlers'
+    ```
+
+    Each file holds its one export. Don't mount them under a fixed org source: they refuse everyone there.
+
+    **Now deletable.** Routes copied from SSSB's demonstration app whose bodies compose `sessionScope` or `requireScope`,
+    `authorize` on `PersonalDataRequest`, then the list, the lookup, `moveErasure`, `pauseRequest`, `askForCopy`,
+    `askForErasure` or `findErasedPseudonyms`, and the tests of those bodies.
+
+## 0.20.1
+
+### Patch Changes
+
+- 9330e5a: ### An in-process job that overruns the deliveries' window by up to 4 seconds no longer keeps erasures from starting
+
+    **Kind.** operator
+
+    **Action.** optional
+
+    **What changed.** When the scheduled tick's earlier work runs past the deliveries' window, its personal-data windows
+    now move later by as much, up to 4 seconds. That work includes a job that the in-process jobs runner runs inline for a
+    schedule or a retry. Erasures may then start until 22 seconds and the erasure log's replay until 24.
+    A due erasure now starts on a tick whose earlier work ended by 22 seconds. A copy of a person's data starts only when the
+    tick reaches it by 21 seconds on the wall clock, as before, and the erasures, the replay and the exports' listing run
+    ahead of it, so on a small deployment that is after a job that ended by about 19 seconds. A copy reached later waits for
+    the next tick. The copy's own deadline, 27 seconds, does not move: in a tick whose windows moved, an export the tick
+    reaches with under 6 seconds left before it makes no copy on that tick and stays due, with no attempt spent, and the
+    tick's server log says so once (`export.deadline`). The run takes a new `exportMinBudgetMs` (a second unless given, as
+    before), and its outcome's `reason` union widens with `'export.deadline'`: code that switches on it exhaustively needs a
+    case for it. The app guide's job rules now say that under the in-process runner a job a schedule or a retry starts runs
+    inside the tick and starves the tick's later work, for as long as that recurs, and that a long one belongs on the
+    CodeBuild runner.
+
+    **To adopt.** If one of your scheduled or retried job kinds takes more than a few seconds under `ports.jobs`
+    `'in-process'`, run the app's jobs on the CodeBuild runner (`ports.jobs` `'codebuild'`, cutover row `job-runner`): the
+    tick's job retries and webhook deliveries still get no time on a tick where such a job runs past their windows, and its
+    personal-data work gets less. Run `pnpm exec sssb guide` to refresh your copy of the guide.
+
+- b82db60: ### The `auth-second-factor` row and the guide say what a live run against Clerk showed
+
+    **Kind.** operator
+
+    **Action.** optional
+
+    **What changed.** A required second factor has now run against a real Clerk instance, on an app's sandbox. The
+    cutover row `auth-second-factor` that `sssb doctor` reads now says it ran live, except for a phone-only person and
+    cancelling the step-up dialog. The guide no longer calls the security page's continue path unverified: Clerk counts a
+    code given there with no new sign-in. It also says that in real mode a pending session's `fetch` was seen to answer 401
+    `unauthorized`, not `second-factor-required`, so a client reads either 401 as a refusal.
+
+    **To adopt.** Run `pnpm exec sssb guide` to refresh your copy of the guide. When you work the row on your own Clerk
+    instance, the proof column of `docs/cutover-checklist.md` in SSSB's repository lists what that run covered and what is
+    left.
+
+    **Now deletable.** Nothing.
+
 ## 0.20.0
 
 ### Minor Changes
