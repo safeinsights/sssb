@@ -8,9 +8,10 @@ import { mergeMessages } from '../i18n/messages'
 import { useDemoWorld } from './world'
 
 /**
- * The static demo's invite twin must refuse what the real invite route refuses. The org screen only
- * offers assignable roles, so nothing in the UI reaches the role check — which is exactly why it needs
- * its own test: a tour script or any other non-UI caller can pass `'admin'` straight in.
+ * The static demo's invite twin must refuse what the real invite route refuses: staff may not offer admin, an admin may
+ * (safeinsights/sssb#123). The org screen only offers the roles the viewer may grant, so nothing in the UI reaches the
+ * role check — which is exactly why it needs its own test: a tour script or any other non-UI caller can pass `'admin'`
+ * straight in.
  */
 
 type World = ReturnType<typeof useDemoWorld>
@@ -43,9 +44,9 @@ afterEach(() => {
 })
 
 describe('demo sendInvite — role assignability', () => {
-    it('refuses an admin invite, even from an org admin, and records nothing', async () => {
+    it('refuses an admin invite from staff, and records nothing', async () => {
         const world = await renderWorld()
-        act(() => world.current.signIn('fixture-lead'))
+        act(() => world.current.signIn('fixture-hand'))
         const before = {
             mail: world.current.mail.allCount,
             audit: world.current.auditEntries.length,
@@ -81,5 +82,15 @@ describe('demo sendInvite — role assignability', () => {
 
         expect(world.current.inviteError).toBeNull()
         expect(world.current.invites.map((i) => i.role)).toEqual(['member'])
+    })
+
+    it('lets an admin invite an admin', async () => {
+        const world = await renderWorld()
+        act(() => world.current.signIn('fixture-lead'))
+
+        await act(() => world.current.sendInvite({ email: 'new.admin@example.test', role: 'admin' }))
+
+        expect(world.current.inviteError).toBeNull()
+        expect(world.current.invites.map((i) => i.role)).toEqual(['admin'])
     })
 })

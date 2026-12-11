@@ -2,6 +2,7 @@ import {
     AuthRequiredError,
     DatabaseUnavailableError,
     ForbiddenError,
+    LastAdminError,
     LlmUnavailableError,
     NotFoundError,
     PreconditionFailedError,
@@ -99,6 +100,8 @@ const ANSWERS: readonly Answer[] = [
     ),
     answer(ForbiddenError, () => Response.json({ error: 'forbidden' }, { status: 403 })),
     answer(NotFoundError, () => Response.json({ error: 'not found' }, { status: 404 })),
+    // A change to a team that would leave it with no admin (a subclass of the next, so it comes first).
+    answer(LastAdminError, () => Response.json({ error: 'last-admin' }, { status: 409 })),
     // A request function that found the thing in another state than it needs (a race lost, a second click).
     answer(PreconditionFailedError, () => Response.json({ error: 'conflict' }, { status: 409 })),
     answer(InvalidPayloadError, () => Response.json({ error: 'invalid-payload' }, { status: 400 })),
@@ -144,7 +147,10 @@ export function requireUuidParam(id: unknown): string {
  * handler refuses any other method first. A `GET` handler also takes `HEAD`, which Next answers by calling the exported
  * `GET` (`autoImplementMethods`, `next/dist/server/route-modules/app-route/helpers/auto-implement-methods.js`).
  */
-export function refuseOtherMethod(request: Request, verb: 'GET' | 'POST'): Response | null {
+export function refuseOtherMethod(
+    request: Request,
+    verb: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+): Response | null {
     const allowed = verb === 'GET' ? ['GET', 'HEAD'] : [verb]
     if (allowed.includes(request.method)) return null
     return Response.json({ error: 'method-not-allowed' }, { status: 405, headers: { allow: allowed.join(', ') } })

@@ -581,3 +581,164 @@ describe('deleting an account', () => {
         }
     })
 })
+
+// Team management (safeinsights/sssb#123): what an admin's change leaves in the simulated world, through the overlays
+// (`team.json`, `org-names.json`) over the static seed. The people changed here are ones no later test reads.
+describe('team management (safeinsights/sssb#123)', () => {
+    const ACTOR = 'fixture-lead'
+
+    test('updateMemberRole changes the role everywhere it is read, persistently, and returns the membership', async () => {
+        const { devSignIn, fakeAuth } = await import('./auth')
+        const result = await fakeAuth.updateMemberRole({
+            orgSlug: 'depot',
+            userId: 'fixture-crew',
+            role: 'staff',
+            actorUserId: ACTOR,
+        })
+        expect(result).toMatchObject({ id: 'fixture-crew', role: 'staff', status: 'active' })
+        expect(await fakeAuth.getMember('depot', 'fixture-crew')).toMatchObject({ role: 'staff' })
+        const listed = (await fakeAuth.listMembers('depot')).find((m) => m.id === 'fixture-crew')
+        expect(listed).toMatchObject({ role: 'staff', status: 'active' })
+        await devSignIn('fixture-crew')
+        expect((await fakeAuth.listMyOrgs()).find((o) => o.slug === 'depot')?.role).toBe('staff')
+        // Read again: the change is in the overlay file, not in memory.
+        const { readFileSync } = await import('node:fs')
+        const { dataDir } = await import('./data-dir')
+        const stored = JSON.parse(readFileSync(`${dataDir('auth')}/team.json`, 'utf8'))
+        expect(stored.roles['fixture-crew']).toEqual({ depot: 'staff' })
+        expect(await fakeAuth.getMember('depot', 'fixture-crew')).toMatchObject({ role: 'staff' })
+    })
+
+    test('updateMemberRole is null for someone who is no active member of that org, and for an unknown id', async () => {
+        const { fakeAuth } = await import('./auth')
+        const base = { role: 'member', actorUserId: ACTOR } as const
+        expect(await fakeAuth.updateMemberRole({ ...base, orgSlug: 'wharf', userId: 'fixture-crew' })).toBeNull()
+        expect(await fakeAuth.updateMemberRole({ ...base, orgSlug: 'depot', userId: 'nobody-at-all' })).toBeNull()
+        expect(await fakeAuth.updateMemberRole({ ...base, orgSlug: 'no-such-org', userId: 'fixture-crew' })).toBeNull()
+    })
+
+    test('updateMemberRole refuses self, the role none and a non-role, as Forbidden', async () => {
+        const { fakeAuth } = await import('./auth')
+        const { ForbiddenError } = await import('../../ports/errors')
+        const change = { orgSlug: 'depot', userId: 'fixture-crew', role: 'member', actorUserId: ACTOR } as const
+        await expect(fakeAuth.updateMemberRole({ ...change, actorUserId: 'fixture-crew' })).rejects.toBeInstanceOf(
+            ForbiddenError,
+        )
+        await expect(fakeAuth.updateMemberRole({ ...change, role: 'none' })).rejects.toBeInstanceOf(ForbiddenError)
+        const bad = { ...change, role: 'overlord' } as unknown as typeof change
+        await expect(fakeAuth.updateMemberRole(bad)).rejects.toBeInstanceOf(ForbiddenError)
+        expect(await fakeAuth.getMember('depot', 'fixture-crew')).toMatchObject({ role: 'staff' })
+    })
+
+    test('removeMember takes the person out of that org only, and returns true', async () => {
+        const { fakeAuth } = await import('./auth')
+        expect(await fakeAuth.getMember('annex', 'fixture-hand')).not.toBeNull()
+        expect(await fakeAuth.removeMember({ orgSlug: 'annex', userId: 'fixture-hand', actorUserId: ACTOR })).toBe(true)
+        expect(await fakeAuth.getMember('annex', 'fixture-hand')).toBeNull()
+        expect((await fakeAuth.listMembers('annex')).some((m) => m.id === 'fixture-hand')).toBe(false)
+        expect(await fakeAuth.getMember('depot', 'fixture-hand')).toMatchObject({ role: 'staff' })
+        // A removed member has no role to change there.
+        expect(
+            await fakeAuth.updateMemberRole({
+                orgSlug: 'annex',
+                userId: 'fixture-hand',
+                role: 'staff',
+                actorUserId: ACTOR,
+            }),
+        ).toBeNull()
+    })
+
+    test('removeMember is false for a non-member and refuses self', async () => {
+        const { fakeAuth } = await import('./auth')
+        const { ForbiddenError } = await import('../../ports/errors')
+        expect(await fakeAuth.removeMember({ orgSlug: 'wharf', userId: 'fixture-crew', actorUserId: ACTOR })).toBe(
+            false,
+        )
+        // `fixture-crew` was never in `annex`: false whatever the earlier cases did.
+        expect(await fakeAuth.removeMember({ orgSlug: 'annex', userId: 'fixture-crew', actorUserId: ACTOR })).toBe(
+            false,
+        )
+        expect(await fakeAuth.removeMember({ orgSlug: 'depot', userId: 'nobody-at-all', actorUserId: ACTOR })).toBe(
+            false,
+        )
+        await expect(
+            fakeAuth.removeMember({ orgSlug: 'depot', userId: ACTOR, actorUserId: ACTOR }),
+        ).rejects.toBeInstanceOf(ForbiddenError)
+        expect(await fakeAuth.getMember('depot', ACTOR)).not.toBeNull()
+    })
+
+    test('revokeInvite revokes a pending invitation, which then leaves listMembers', async () => {
+        const { fakeAuth } = await import('./auth')
+        const invite = await fakeAuth.createInvite({
+            email: 'revoked@example.test',
+            role: 'guest',
+            orgSlug: 'depot',
+            acceptPageUrl: 'http://localhost:3000/en/accept-invite',
+        })
+        expect(await fakeAuth.revokeInvite({ orgSlug: 'depot', inviteId: invite.id })).toMatchObject({
+            id: invite.id,
+            email: 'revoked@example.test',
+            role: 'guest',
+            status: 'invited',
+        })
+        expect((await fakeAuth.listMembers('depot')).some((m) => m.id === invite.id)).toBe(false)
+        // Already gone.
+        expect(await fakeAuth.revokeInvite({ orgSlug: 'depot', inviteId: invite.id })).toBeNull()
+    })
+
+    test("revokeInvite is null for an unknown id, and for another org's invitation, which stays", async () => {
+        const { fakeAuth } = await import('./auth')
+        expect(await fakeAuth.revokeInvite({ orgSlug: 'depot', inviteId: 'no-such-invite' })).toBeNull()
+        const other = await fakeAuth.createInvite({
+            email: 'annex-invitee@example.test',
+            role: 'member',
+            orgSlug: 'annex',
+            acceptPageUrl: 'http://localhost:3000/en/accept-invite',
+        })
+        expect(await fakeAuth.revokeInvite({ orgSlug: 'depot', inviteId: other.id })).toBeNull()
+        expect((await fakeAuth.listMembers('annex')).find((m) => m.id === other.id)).toMatchObject({
+            status: 'invited',
+        })
+    })
+
+    test('updateOrgName renames what listMyOrgs shows, and does nothing for an org the seed lacks', async () => {
+        const { devSignIn, fakeAuth } = await import('./auth')
+        await devSignIn('fixture-crew')
+        expect((await fakeAuth.listMyOrgs()).find((o) => o.slug === 'depot')?.name).toBe('Harbor Depot')
+        await fakeAuth.updateOrgName('depot', 'Depot Renamed')
+        expect((await fakeAuth.listMyOrgs()).find((o) => o.slug === 'depot')?.name).toBe('Depot Renamed')
+        await expect(fakeAuth.updateOrgName('no-such-org', 'Nothing')).resolves.toBeUndefined()
+        const { readFileSync } = await import('node:fs')
+        const { dataDir } = await import('./data-dir')
+        const names = JSON.parse(readFileSync(`${dataDir('auth')}/org-names.json`, 'utf8'))
+        expect(names).toEqual({ depot: 'Depot Renamed' })
+    })
+
+    test('an invitation to an address an account of the tenant holds gives that account the membership', async () => {
+        const { fakeAuth, acceptInvite, listAllPeople } = await import('./auth')
+        // `fixture-crew` belongs to `depot` alone (an earlier case changed its role there): invited into `annex`.
+        const invite = await fakeAuth.createInvite({
+            email: 'Cy.Rigger@example.test',
+            role: 'guest',
+            orgSlug: 'annex',
+            acceptPageUrl: 'http://localhost:3000/en/accept-invite',
+        })
+        const accepted = await acceptInvite(invite.id, { name: 'Someone Else' })
+        expect(accepted.id).toBe('fixture-crew')
+        // Never a second account of one address.
+        expect(listAllPeople().filter((p) => p.email === 'cy.rigger@example.test')).toHaveLength(1)
+        expect((await fakeAuth.getMember('annex', 'fixture-crew'))?.role).toBe('guest')
+        expect(await fakeAuth.getMember('depot', 'fixture-crew')).not.toBeNull()
+
+        // Removed from it and invited back: the same account, with the role the new invitation offers.
+        await fakeAuth.removeMember({ orgSlug: 'annex', userId: 'fixture-crew', actorUserId: ACTOR })
+        const again = await fakeAuth.createInvite({
+            email: 'cy.rigger@example.test',
+            role: 'member',
+            orgSlug: 'annex',
+            acceptPageUrl: 'http://localhost:3000/en/accept-invite',
+        })
+        expect((await acceptInvite(again.id, { name: 'Cy Rigger' })).id).toBe('fixture-crew')
+        expect((await fakeAuth.getMember('annex', 'fixture-crew'))?.role).toBe('member')
+    })
+})

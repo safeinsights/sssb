@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'vitest'
-import { canManageOrg, isAssignableRole, isRestricted, isRole, ROLES } from './roles'
+import {
+    canManageOrg,
+    grantableRoles,
+    isAssignableRole,
+    isRestricted,
+    isRole,
+    mayGrantRole,
+    mayManageMemberWithRole,
+    ROLES,
+} from './roles'
 
 describe('roles', () => {
     test('admin and staff manage orgs; others do not', () => {
@@ -18,6 +27,31 @@ describe('roles', () => {
     test('isAssignableRole is every role but admin — what an invite may grant', () => {
         expect(ROLES.filter(isAssignableRole)).toEqual(['staff', 'member', 'guest', 'restricted'])
         expect(isAssignableRole('superuser')).toBe(false)
+    })
+})
+
+describe('team management ranks (safeinsights/sssb#123)', () => {
+    test('an admin grants every role with standing, admin included; staff the assignable ones; anyone else none', () => {
+        expect(grantableRoles('admin')).toEqual(['admin', 'staff', 'member', 'guest', 'restricted'])
+        expect(grantableRoles('staff')).toEqual(['staff', 'member', 'guest', 'restricted'])
+        for (const role of ['member', 'guest', 'restricted', 'none'] as const) expect(grantableRoles(role)).toEqual([])
+    })
+
+    test('nobody grants none, and staff never grants admin', () => {
+        for (const role of ROLES) expect(mayGrantRole(role, 'none')).toBe(false)
+        expect(mayGrantRole('admin', 'admin')).toBe(true)
+        expect(mayGrantRole('staff', 'admin')).toBe(false)
+        expect(mayGrantRole('admin', 'superuser')).toBe(false)
+    })
+
+    test('an admin may act on anyone, staff on anyone but an admin, nobody else on anyone', () => {
+        for (const target of ROLES) {
+            expect(mayManageMemberWithRole('admin', target)).toBe(true)
+            expect(mayManageMemberWithRole('staff', target)).toBe(target !== 'admin')
+            for (const actor of ['member', 'guest', 'restricted', 'none'] as const) {
+                expect(mayManageMemberWithRole(actor, target)).toBe(false)
+            }
+        }
     })
 })
 

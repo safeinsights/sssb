@@ -21,6 +21,10 @@
             "what": "The auth port's personal-data methods against a real Clerk instance (ADR-0016)"
         },
         {
+            "id": "auth-team",
+            "what": "Team management against a real Clerk instance"
+        },
+        {
             "id": "erasure-log-key",
             "what": "The erasure log's HMAC key, `ERASURE_LOG_KEY` (ADR-0016 decision 7), wherever the app uses storage"
         },

@@ -71,6 +71,15 @@ describe('SSSB public surface', () => {
         expect(Number(stated?.[1])).toBe(published)
     })
 
+    /** The same count where an adopter reads it, which drifted while CLAUDE.md's was held (186 stated, 190 real). */
+    it('is the size docs/adopting-reference.md says it is', () => {
+        const published = Object.keys(exportsMap).filter((key) => key !== '.' && key !== './package.json').length
+        const adopting = readFileSync(path.resolve(process.cwd(), 'docs/adopting-reference.md'), 'utf8')
+        const stated = /lists the\s+(\d+)\s+subpaths your app may/.exec(adopting)
+        expect(stated, 'docs/adopting-reference.md no longer states a published-subpath count').not.toBeNull()
+        expect(Number(stated?.[1])).toBe(published)
+    })
+
     /**
      * The complement: every module under `src/` the map does NOT publish. It was quoted by hand and
      * ungated, and it drifted twice (build-notes: 33 stated, 34 real; then 34 stated while two new
