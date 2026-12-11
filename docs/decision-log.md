@@ -12735,9 +12735,15 @@ never published, because no run before the release commit had the packages at th
   unit suite", but the release commit's own job also runs lint, which runs `prettier --check` over the changelogs and
   notes that `prepare` writes, and typecheck. Running only the unit tests would leave those to the tag. It is the same
   command as the job's, so the two cannot drift. Rejected: `pnpm test:unit` alone.
-- **`pnpm rebuild` before the suite**, because the job installs with `--ignore-scripts`, as `plan` does, and a second
-  `pnpm install` on an up-to-date tree answers "Already up to date" and runs nothing, the root `prepare` included
-  (seen with pnpm 11.14.0). `pnpm rebuild` runs the dependencies' build scripts and the root `prepare` (seen too). Rejected: installing with scripts from the start,
-  which would make the rehearsal's `prepare` run on a different install from `plan`'s.
+- **A fresh install with scripts before the suite, and a clean tree after it.** The job installs with
+  `--ignore-scripts`, as `plan` does, and a second `pnpm install` on an up-to-date tree runs nothing (seen with pnpm
+  11.14.0: "Already up to date"). `pnpm rebuild` over that install looked equivalent and was not. esbuild's postinstall
+  replaces its `bin/esbuild` with the native binary after pnpm wrote a `.bin` shim that runs it with node. So every
+  bundling test (`packages/cdk/src/sssb-app.test.js`) failed on the rehearsed commit, a false red that would have held a
+  real release (found by running the step locally on a rehearsed 0.22.0; the same tests passed after a fresh install).
+  So the step runs `git clean -ffdX` and `pnpm install --frozen-lockfile`, as the suite's own job installs on a fresh
+  checkout. Afterwards `git reset --hard` and `git clean -ffdx` clear everything, so the packing installs with
+  `--ignore-scripts` as `pack` does. Rejected: installing with scripts from the start, which would make the
+  rehearsal's `prepare` run on a different install from `plan`'s.
 - **`release-dry-run` stays advisory on pull requests.** Making it required is a ruleset change, which is JP's call.
   Until then the gate shows red on the PR, and it holds the release on `main` through `checks`' conclusion.

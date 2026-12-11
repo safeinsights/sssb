@@ -232,15 +232,19 @@ jobs:
             # the changelogs and notes in the tree, so a test, lint or type that depends on the version is red on the
             # PR, and on the merge to main red in `checks`, which `plan` waits for before it versions anything. A
             # candidate's release commit gets the same `checks` run before `candidate` packs it, so it runs for one too.
-            # `pnpm rebuild` runs what the install above skipped (its dependencies' build scripts and the root
-            # `prepare`), as the job's own `pnpm install` would; that install skips them to install as `plan` does.
+            # The install above skips scripts, as `plan`'s does; the suite gets a fresh one with them, as its own job's
+            # checkout and `pnpm install` give it. Not `pnpm rebuild` over the first: esbuild's postinstall swaps its
+            # `bin/esbuild` for the native binary after pnpm wrote a shim that runs it with node, which fails every
+            # bundling test (seen with pnpm 11.14.0 and esbuild 0.28.2). Afterwards everything the suite and the install
+            # left is cleared, ignored files included, so `pack`'s own install below starts as on the tag.
             - name: lint, typecheck and unit tests on the release commit
               if: ${{ steps.docs.outputs.docs-only != 'true' && steps.release.outputs.version != '' }}
               env:
                   SHA: ${{ steps.release.outputs.sha }}
               run: |
                   set -euo pipefail
-                  pnpm rebuild
+                  git clean -ffdXq
+                  pnpm install --frozen-lockfile
                   pnpm exec sssb ci lint-typecheck-unit
                   # the packing below packs the release commit as the tag holds it, whatever the suite left in the tree
                   # (the root `prepare` rewrites tracked generated files, for one)
@@ -248,9 +252,9 @@ jobs:
                   if [ -n "$(git status --porcelain --untracked-files=all)" ]; then
                       echo "::notice::the suite left changes in the tree; restored to the release commit before packing"
                       git status --short --untracked-files=all
-                      git reset -q --hard HEAD
-                      git clean -fdq
                   fi
+                  git reset -q --hard HEAD
+                  git clean -ffdxq
             - name: rehearse pack and publish
               if: ${{ steps.docs.outputs.docs-only != 'true' && steps.release.outputs.version != '' }}
               env:

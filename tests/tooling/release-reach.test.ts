@@ -278,16 +278,18 @@ describe('the one way onto npm', () => {
         expect(steps[suite]?.if).toBe(
             "${{ steps.docs.outputs.docs-only != 'true' && steps.release.outputs.version != '' }}",
         )
-        // `pnpm rebuild` first: the job installs with --ignore-scripts, and the suite needs the root `prepare`
+        // a fresh install with scripts first, as the suite's own job has (the job's first install skips them, as `plan`'s
+        // does, and `pnpm rebuild` over it breaks esbuild's bin)
         const suiteRun = steps[suite]?.run ?? ''
-        expect(suiteRun).toMatch(/^\s*pnpm rebuild\s*$/m)
-        expect(suiteRun.indexOf('pnpm rebuild')).toBeLessThan(suiteRun.indexOf('sssb ci lint-typecheck-unit'))
-        // then whatever the suite left in the tree is put back to the release commit, before packing
-        expect(suiteRun).toContain('git reset -q --hard HEAD')
-        expect(suiteRun).toContain('git clean -fdq')
-        expect(suiteRun.indexOf('git reset -q --hard HEAD')).toBeGreaterThan(
-            suiteRun.indexOf('sssb ci lint-typecheck-unit'),
-        )
+        const at = (text: string) => suiteRun.indexOf(text)
+        expect(suiteRun).not.toMatch(/pnpm rebuild/)
+        expect(at('git clean -ffdXq')).toBeGreaterThanOrEqual(0)
+        expect(suiteRun).toMatch(/^\s*pnpm install --frozen-lockfile\s*$/m)
+        expect(at('git clean -ffdXq')).toBeLessThan(at('pnpm install --frozen-lockfile'))
+        expect(at('pnpm install --frozen-lockfile')).toBeLessThan(at('sssb ci lint-typecheck-unit'))
+        // then the tree goes back to the release commit, ignored files included, before packing installs as `pack` does
+        expect(at('git reset -q --hard HEAD')).toBeGreaterThan(at('sssb ci lint-typecheck-unit'))
+        expect(at('git clean -ffdxq')).toBeGreaterThan(at('git reset -q --hard HEAD'))
         expect(steps[suite]).toMatchObject({ env: { SHA: '${{ steps.release.outputs.sha }}' } })
         // packing runs on the same condition, with the version and commit the release step made
         expect(steps[pack]?.if).toBe(steps[suite]?.if)
