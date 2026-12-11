@@ -20,8 +20,10 @@ import { AppHeader } from '@sssb/kit/components/app-header'
 export function AppFrame({ appName, tenantName, nav, bell, orgSwitcher, userMenu, children }: AppFrameProps) {
     const t = useTranslations('nav')
     const [opened, setOpened] = useState(false)
-    // The drawer is the narrow layout's nav: from `md` up the sidebar is, so an open drawer closes there.
+    // The drawer is the narrow layout's nav: from `md` up the sidebar is, so an open drawer closes there, and stays
+    // closed when the window narrows again (React's pattern for adjusting state when a value it reads changes).
     const wide = useMatches({ base: false, md: true })
+    if (wide && opened) setOpened(false)
     const drawerOpen = opened && !wide
     return (
         <>

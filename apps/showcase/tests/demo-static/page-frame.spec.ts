@@ -65,7 +65,9 @@ test('below the breakpoint the nav folds into a drawer the burger opens', async 
     await expect(drawer).toBeHidden()
 })
 
-test('an open drawer closes when the window widens to the sidebar layout', async ({ page }) => {
+test('an open drawer closes when the window widens to the sidebar layout, and stays closed when it narrows again', async ({
+    page,
+}) => {
     await page.setViewportSize({ width: 600, height: 800 })
     await signIn(page, 'person-admin')
     await page.getByTestId('app-menu-burger').click()
@@ -73,4 +75,11 @@ test('an open drawer closes when the window widens to the sidebar layout', async
     await page.setViewportSize({ width: 1280, height: 800 })
     await expect(page.getByTestId('app-drawer-nav')).toBeHidden()
     await expect(page.getByTestId('app-sidebar')).toBeVisible()
+    // Narrow again: the drawer stays closed until the burger opens it. The sidebar hides by CSS at once, but the frame
+    // hears the breakpoint a moment later, so give it that moment before asserting what must stay true.
+    await page.setViewportSize({ width: 600, height: 800 })
+    await expect(page.getByTestId('app-sidebar')).toBeHidden()
+    await page.waitForTimeout(500)
+    await expect(page.getByTestId('app-drawer-nav')).toBeHidden()
+    await expect(page.getByTestId('app-menu-burger')).toHaveAttribute('aria-expanded', 'false')
 })
