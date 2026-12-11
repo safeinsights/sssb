@@ -12757,6 +12757,7 @@ dependency code (`@changesets/*`, `@manypkg/*`, Prettier) running there. That te
   exactly as written.
 - **The comparison is byte for byte** (the staged blob against the expected text's UTF-8), and `git`'s output buffer
   is 256 MiB, since a changelog grows with every release.
+
 ## A tick that meets the database unavailable (2026-12-11, `fix/tick-reports-failure`, safeinsights/sssb#394)
 
 safeinsights/sssb#394 left two questions open. Decisions made here:
