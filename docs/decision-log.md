@@ -12947,6 +12947,7 @@ a visitor. Decisions made here:
   with an allow-list is a CORS or CSRF check, correct code, and the rule cannot tell that read from one that builds a
   link. A header that names the visitor, read from a `const` (or a `let` never written again) bound to `headers()` or
   to the request's `headers`, is reported.
+
 ## Saying when personal-data requests stay due (2026-12-11, `fix/personal-data-overdue`, safeinsights/sssb#485)
 
 safeinsights/sssb#485 left two questions open. Decisions made here:
