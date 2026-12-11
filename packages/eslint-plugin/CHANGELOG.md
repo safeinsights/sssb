@@ -1,5 +1,11 @@
 # @sssb/eslint-plugin
 
+## 0.24.0
+
+No changes in this release.
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.24.0/docs/releases/v0.24.0.md
+
 ## 0.23.0
 
 ### Minor Changes

@@ -1,5 +1,18 @@
 # @sssb/kit
 
+## 0.24.0
+
+### Minor Changes
+
+- `AppHeader` restyles without `!important`
+- The static demo renders your page frame and your pages
+
+### Patch Changes
+
+- The generated app's page frame, one component in both hosts
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.24.0/docs/releases/v0.24.0.md
+
 ## 0.23.0
 
 ### Minor Changes
