@@ -11,8 +11,8 @@
 //                                                $GITHUB_OUTPUT as `e2e=` and `demo-static=`)
 //   sssb ci e2e-shards [--apps <dirs>]           print the e2e shard matrix alone (and write `matrix=`)
 //   sssb ci e2e [--app <dir>] [--project <p>]    run one shard (the app in the working directory by default);
-//                                                `--project '!<p>'` runs the projects a bare run would, but <p> and
-//                                                the teardowns their owners bring along
+//                                                `--project '!<p>'` runs every project a bare run would but <p>;
+//                                                a teardown whose owner it runs is not named, and runs after it
 //   sssb ci demo-static [--app <dir>]            build an app's static demo (each app's, with no --app), check its
 //                                                size, run its e2e
 //   sssb ci synth --filter <selector>            run `synth` in the infra package(s) a pnpm filter selects
