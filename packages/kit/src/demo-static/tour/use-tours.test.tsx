@@ -57,16 +57,37 @@ vi.mock('@sssb/app-config/tours', () => ({
                 {
                     textKey: 'probe.one',
                     script: [
-                        ['pause', 3000],
+                        ['pause', 150_000],
                         ['click', '[data-testid="app-go"]'],
                     ],
                 },
             ],
         },
+        {
+            // The cast switcher: a switch in advance (right), then one in an entry script (a miss), then one to a
+            // person outside the cast (a miss).
+            id: 'cast',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            cast: [
+                { person: 'person-a', roleKey: 'probe.role' },
+                { person: 'person-b', roleKey: 'probe.role' },
+            ],
+            tabs: ['people'],
+            hideSimulator: true,
+            steps: [
+                { textKey: 'probe.one', advance: [['switchTo', 'person-a']] },
+                { textKey: 'probe.two', script: [['switchTo', 'person-b']], advance: [['switchTo', 'person-z']] },
+                { textKey: 'probe.one' },
+            ],
+        },
     ],
 }))
 
-const messages = { ...enFramework, probe: { title: 'Probe', summary: 'Probe', one: 'One', two: 'Two' } }
+const messages = {
+    ...enFramework,
+    probe: { title: 'Probe', summary: 'Probe', one: 'One', two: 'Two', role: 'Has a part' },
+}
 
 const unmounts: Array<() => void> = []
 afterEach(() => {
@@ -743,5 +764,127 @@ describe('useTours, the guard while a start builds its world', () => {
         await act(() => sleep(100))
         expect(document.querySelector('[data-testid="tour-bar"]')).not.toBeNull()
         expect(shield()).not.toBeNull()
+    })
+})
+
+describe('useTours, the cast switcher (safeinsights/sssb#522) and the focus (#521)', () => {
+    const byTestId = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+    const step = () => byTestId('tour-progress')?.getAttribute('data-step') ?? null
+    const missTargets = () => [...document.querySelectorAll('[data-testid="tour-miss"]')].map((n) => n.textContent)
+    /** Wait for the world rather than for a clock: a loaded machine runs the driver's timers late. */
+    async function until(done: () => boolean, ms = 8_000) {
+        const deadline = Date.now() + ms
+        while (!done() && Date.now() < deadline) await act(() => sleep(25))
+    }
+
+    const row = (id: string, name: string) => ({
+        key: `person:${id}`,
+        name,
+        email: `${id}@example.test`,
+        role: 'member',
+        tenantSlug: 'harbor',
+        status: 'active' as const,
+        hasAccount: true,
+        unreadMail: 0,
+    })
+
+    async function mountCast(select: (key: string) => Promise<boolean>) {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        window.localStorage.setItem('app-simulator-tour-fast', 'true')
+        const people = [row('person-a', 'Ada'), row('person-b', 'Bo')]
+        const handle = {} as { current: ToursHandle }
+        function Probe() {
+            handle.current = useTours({ stage: { people: () => people, viewpoint: () => 'person:person-b', select } })
+            return <>{handle.current.overlay}</>
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={messages}>
+                    <MantineProvider>
+                        <Probe />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => {
+            root.unmount()
+            container.remove()
+            window.localStorage.removeItem('app-simulator-tour-fast')
+        })
+        await act(async () => {
+            handle.current.tab!.onStart('cast')
+        })
+        await act(() => sleep(100))
+        return handle
+    }
+
+    it("switches through the host's own path when the cursor picks the tile, and shows the world's people", async () => {
+        const select = vi.fn(async () => true)
+        const seen: Array<string | null> = []
+        await mountCast(select)
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        // The stage is up while the cursor glides to the tile: the cast, as the world has them.
+        await until(() => byTestId('tour-stage-cast') !== null)
+        seen.push(byTestId('tour-cast-person-a')?.textContent ?? null)
+        seen.push(byTestId('tour-cast-person-b')?.getAttribute('data-current') ?? null)
+        await until(() => step() === '2' && byTestId('tour-stage-cast') === null)
+        expect(seen[0]).toContain('Ada')
+        expect(seen[0]).toContain('Has a part')
+        expect(seen[1]).toBe('true')
+        expect(select).toHaveBeenCalledExactlyOnceWith('person:person-a')
+        expect(step()).toBe('2')
+        expect(byTestId('tour-stage-cast')).toBeNull()
+    })
+
+    it('records a miss, and switches nothing, for a switch in an entry script or to someone outside the cast', async () => {
+        const select = vi.fn(async () => true)
+        await mountCast(select)
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => missTargets().length > 0)
+        select.mockClear()
+        // Step 2's entry script switches: a miss. Its advance switches to someone outside the cast: a miss.
+        expect(missTargets()).toEqual([expect.stringContaining('person-b (only in advance)')])
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => step() === '3')
+        expect(missTargets()).toContainEqual(expect.stringContaining('person-z (not in the cast)'))
+        expect(select).not.toHaveBeenCalled()
+    })
+
+    it('records a miss when the host refuses the switch, and takes the stage down', async () => {
+        await mountCast(async () => false)
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => missTargets().length > 0 && byTestId('tour-stage-cast') === null)
+        expect(missTargets()).toContainEqual(expect.stringContaining('person-a (the switch was refused)'))
+        expect(byTestId('tour-stage-cast')).toBeNull()
+    })
+
+    it("narrows the panel to the tour's cast and tabs, hides the pill, and opens it from the bar", async () => {
+        const handle = await mountCast(async () => true)
+        expect(handle.current.focus).toEqual({
+            people: ['person:person-a', 'person:person-b'],
+            tabs: ['people'],
+            pill: 'hidden',
+        })
+        const before = handle.current.expandRequest
+        await act(async () => {
+            byTestId('tour-simulator')!.click()
+        })
+        expect(handle.current.expandRequest).toBe(before + 1)
+        await act(async () => {
+            byTestId('tour-exit')!.click()
+        })
+        expect(handle.current.focus).toBeUndefined()
+        expect(byTestId('tour-simulator')).toBeNull()
     })
 })

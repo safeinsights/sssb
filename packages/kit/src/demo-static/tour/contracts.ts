@@ -48,6 +48,14 @@ export type TourAction =
     | ['scrollTop']
     /** Wait, in milliseconds (scaled by the speed control). */
     | ['pause', number]
+    /**
+     * Become someone in the tour's `cast` (a seed person id), as a beat the viewer watches: the cast switcher shows a
+     * tile for each cast member over the blurred app, the cursor picks this one, and the pick makes the real switch
+     * through the Simulator's own path (the People tab's). `advance` only: the switch is a world change, and on a server
+     * host it reloads the page. In a `script`, or for anyone not in the cast or not in the world, it is a miss and nothing
+     * switches. A quick switch with no tiles stays a `click` on the People tab's row.
+     */
+    | ['switchTo', string]
 
 /** One beat of the story: what the viewer reads, and what the cursor does while they read it. */
 export interface TourStep {
@@ -70,6 +78,14 @@ export interface TourStep {
     spotlight?: string
 }
 
+/** One person a tour uses: the cast switcher's tile, and a row the People tab keeps while the tour runs. */
+export interface TourCastMember {
+    /** A seed person id (`person-admin`). An invited person cannot be cast: their Simulator key is an invite's id. */
+    person: string
+    /** A fully-qualified key into the APP's catalog (see TourStep.textKey): one line on their part in this tour. */
+    roleKey: string
+}
+
 /** A registered tour — what the Simulator Tours tab lists, and what Start runs. */
 export interface TourDefinition {
     /** Stable id: the tab's testids and the resume marker are built from it. */
@@ -84,6 +100,24 @@ export interface TourDefinition {
      * records it as a miss. Omit for a tour that runs from wherever the viewer happens to be.
      */
     snapshot?: string
+    /**
+     * The people the tour uses, in the order the cast switcher shows them (`switchTo`). While the tour runs, the
+     * Simulator's People tab shows only them. Omit it and every person shows, as before.
+     */
+    cast?: TourCastMember[]
+    /**
+     * The Simulator tabs the tour needs (`people`, `mail`, `jobs`, an app tab's id …). While it runs, the panel shows only
+     * these and Tours; a `panel` action naming another one misses, so a list that drifted fails the walkthrough.
+     */
+    tabs?: string[]
+    /** The background work the tour is about, by job KIND (never a row's id, which differs between hosts and runs). While
+     *  it runs, the Jobs tab lists only jobs of these kinds. */
+    focus?: { jobs?: string[] }
+    /**
+     * Hide the Simulator's pill while the tour runs: a tour told through its own overlays has no use for it. The tour
+     * bar's Simulator button stays as the way in, and a `panel` action opens the panel through it.
+     */
+    hideSimulator?: boolean
     steps: TourStep[]
 }
 

@@ -1,6 +1,7 @@
 'use client'
 
-import { Box, FocusTrap, Group, Stack, Text } from '@mantine/core'
+import { Avatar, Box, FocusTrap, Group, SimpleGrid, Stack, Text } from '@mantine/core'
+import { useTranslations } from 'next-intl'
 import { type KeyboardEvent, type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState } from 'react'
 import { driverSpeed } from './driver'
 
@@ -11,9 +12,9 @@ import { driverSpeed } from './driver'
  *   under the tour bar. It is the click guard: a viewer's click lands on it, never on the app, so it cannot change the
  *   world under the story. The driver's clicks pass untouched, because `HTMLElement.click()` dispatches straight to
  *   its element with no hit-testing; the shield only ever sees a real pointer.
- * - The **dialog** (`TourDialog`) is the card the tour shows over it: today the guard's "you're in a guided tour"
- *   prompt, and the stage cards of safeinsights/sssb#522 are to be built on it, so every card has the same semantics:
- *   a labelled `role="dialog"`, focus held inside it, and Esc as the caller says.
+ * - The **dialog** (`TourDialog`) is the card the tour shows over it: the guard's "you're in a guided tour" prompt, and
+ *   the stage's cards (safeinsights/sssb#522; the cast switcher, `TourCastStage`), so every card has the same
+ *   semantics: a labelled `role="dialog"`, focus held inside it, and Esc as the caller says.
  *
  * Nothing here renders outside a tour: the Simulator's own feedback stays inside its panel, as it always has.
  *
@@ -22,6 +23,8 @@ import { driverSpeed } from './driver'
  */
 
 const SHIELD_Z = 1190
+/** A stage card sits on the shield's layer, after it in the page, so above it. */
+export const STAGE_Z = SHIELD_Z
 export const PROMPT_Z = 1250
 
 /** Marks the tour's own controls (the bar, the report, a dialog): the keyboard guard leaves keys aimed at them alone. */
@@ -147,8 +150,8 @@ export interface TourDialogProps {
     /** The card's heading; it also names the dialog. */
     heading: ReactNode
     children?: ReactNode
-    /** The card's buttons, rendered right-aligned under the content. */
-    actions: ReactNode
+    /** The card's buttons, rendered right-aligned under the content. A card the tour drives may have none. */
+    actions?: ReactNode
     /** What Esc does inside the card. */
     onEscape: () => void
     zIndex: number
@@ -244,12 +247,90 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                             {heading}
                         </Text>
                         {children}
-                        <Group justify="flex-end" gap="xs">
-                            {actions}
-                        </Group>
+                        {actions ? (
+                            <Group justify="flex-end" gap="xs">
+                                {actions}
+                            </Group>
+                        ) : null}
                     </Stack>
                 </Box>
             </FocusTrap>
         </Box>
+    )
+}
+
+/** One cast member's tile: who they are in the world, and their part in this tour. */
+export interface CastTile {
+    person: string
+    name: string
+    email: string
+    role: ReactNode
+    /** The person whose world the app shows now (the Simulator's viewpoint). */
+    current: boolean
+}
+
+/**
+ * The cast switcher (`switchTo`): one big tile per cast member over the blurred app. The cursor picks the tile; the
+ * pick is the host's own switch, so the app's state matches what the viewer watched. The tiles are presentational,
+ * never focusable: the tour drives them, and the guard's prompt is the viewer's way out (Esc).
+ */
+export function TourCastStage({
+    tiles,
+    target,
+    onPick,
+    onEscape,
+}: {
+    tiles: CastTile[]
+    target: string
+    onPick: (person: string) => void
+    onEscape: () => void
+}) {
+    const t = useTranslations('simulator')
+    const next = tiles.find((tile) => tile.person === target)
+    return (
+        <TourDialog testId="tour-stage-cast" heading={t('tourCastTitle')} zIndex={STAGE_Z} onEscape={onEscape}>
+            {next ? (
+                <Text size="sm" c="gray.4" aria-live="polite" data-testid="tour-cast-switching">
+                    {t('tourCastSwitching', { name: next.name })}
+                </Text>
+            ) : null}
+            <SimpleGrid cols={Math.min(Math.max(tiles.length, 1), 3)} spacing="sm">
+                {tiles.map((tile) => (
+                    <Stack
+                        key={tile.person}
+                        align="center"
+                        gap={6}
+                        data-testid={`tour-cast-${tile.person}`}
+                        data-current={tile.current ? 'true' : undefined}
+                        onClick={() => onPick(tile.person)}
+                        style={{
+                            border: `1px solid ${tile.current ? '#4dabf7' : '#373a40'}`,
+                            borderRadius: 12,
+                            padding: '18px 12px',
+                            background: 'rgba(255,255,255,0.04)',
+                            textAlign: 'center',
+                            cursor: 'default',
+                        }}
+                    >
+                        {/* Initials and a colour from the name, drawn here: no image, no network. */}
+                        <Avatar name={tile.name} color="initials" size={64} radius="xl" />
+                        <Text fw={700} c="gray.0">
+                            {tile.name}
+                        </Text>
+                        <Text size="xs" c="gray.5" style={{ wordBreak: 'break-all' }}>
+                            {tile.email}
+                        </Text>
+                        <Text size="sm" c="gray.3">
+                            {tile.role}
+                        </Text>
+                        {tile.current ? (
+                            <Text size="xs" fw={700} c="blue.3">
+                                {t('tourCastCurrent')}
+                            </Text>
+                        ) : null}
+                    </Stack>
+                ))}
+            </SimpleGrid>
+        </TourDialog>
     )
 }

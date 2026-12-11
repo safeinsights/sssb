@@ -3,6 +3,8 @@
 import { tours as appTours } from '@sssb/app-config/tours'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Person } from '../../components/simulator/people-app'
+import type { SimulatorFocus } from '../../components/simulator/simulator-panel'
 import type { ToursAppProps } from '../../components/simulator/tours-app'
 import type { TourMiss, TourStep } from './contracts'
 import {
@@ -18,6 +20,7 @@ import {
     requestFastForward,
     runScript,
     setDriverSpeed,
+    type StageBridge,
     trackStart,
 } from './driver'
 import { TourOverlay } from './tour-overlay'
@@ -177,12 +180,45 @@ function guardKey(
     return 'hold'
 }
 
+/**
+ * The host's world, as the tour stage reads it (safeinsights/sssb#522): the same data and the same paths the host's
+ * Simulator panel already uses, so a stage card can only ever show what the world holds and do what the panel does.
+ */
+export interface TourStageSource {
+    /** The People tab's rows. */
+    people: () => Person[]
+    /** The People tab's current viewpoint (a person key), or null. */
+    viewpoint: () => string | null
+    /**
+     * THE People tab's switch, by person key (`person:<id>`). Answers false when the host refused it; a host that
+     * reloads the page on a switch answers a promise that never settles, so nothing runs on the page being replaced.
+     */
+    select: (key: string) => Promise<boolean>
+}
+
 export interface ToursHandle {
     /** Hand to `<SimulatorPanel tours={…}>`. Undefined when the app registers no tours, which is how
      *  the tab disappears entirely for an adopter who wants none. */
     tab: ToursAppProps | undefined
     /** Render once, beside the panel: cursor, vignette, narration bar, run report. */
     overlay: React.ReactNode
+    /** Hand to `<SimulatorPanel focus={…}>`: what the running tour narrows the panel to (its cast, tabs and work). */
+    focus: SimulatorFocus | undefined
+    /** Hand to `<SimulatorPanel expandRequest={…}>`: bumped by the tour bar's Simulator button. */
+    expandRequest: number
+}
+
+/** The cast switcher on stage: who the pick is. */
+interface CastStage {
+    target: string
+}
+
+/** A pick under way: the switch it started settles `resolve`. */
+interface PendingPick {
+    person: string
+    promise: Promise<boolean>
+    resolve: (made: boolean) => void
+    started: boolean
 }
 
 export function useTours(
@@ -196,9 +232,12 @@ export function useTours(
          * CI walkthrough rather than letting a tour quietly begin in the wrong world.
          */
         onSnapshot?: (snapshot: string) => void | boolean | Promise<void | boolean>
+        /** The host's world, for the tour stage's cards (the cast switcher). A host without one records each stage
+         *  action as a miss. */
+        stage?: TourStageSource | undefined
     } = {},
 ): ToursHandle {
-    const { onSnapshot } = options
+    const { onSnapshot, stage: source } = options
     const t = useTranslations()
     const [activeId, setActiveId] = useState<string | null>(null)
     const [idx, setIdx] = useState(-1)
@@ -214,6 +253,16 @@ export function useTours(
     // A start is building its world (a reset, a preset): the shield is already up, so a click cannot change the world
     // the tour is about to describe, but there is no step to prompt about yet.
     const [starting, setStarting] = useState(false)
+    // The tour stage's card (the cast switcher), and the pick it waits for.
+    const [castStage, setCastStage] = useState<CastStage | null>(null)
+    const pickRef = useRef<PendingPick | null>(null)
+    // Read by the driver's stage actions, which run after the render that started them.
+    const sourceRef = useRef(source)
+    useEffect(() => {
+        sourceRef.current = source
+    })
+    // The tour bar's Simulator button: each press asks the panel to open or close.
+    const [expandRequest, setExpandRequest] = useState(0)
 
     // Read by the scroll listener, which is registered once and must not be re-registered per step.
     // Synced in an effect rather than written during render: a ref write during render is banned
@@ -262,6 +311,51 @@ export function useTours(
     // is manual memoization the React Compiler cannot verify (it reports the module-level array as
     // "may be modified later"). `addMiss` above stays memoized because an effect depends on it.
 
+    /** Take the stage down; a pick still waiting is answered "not made", so no script waits on it for ever. */
+    function clearStage() {
+        pickRef.current?.resolve(false)
+        pickRef.current = null
+        setCastStage(null)
+    }
+
+    // What the driver's stage actions (./driver.ts `StageBridge`) reach through: the tour's cast and the host's world.
+    const bridge: StageBridge = {
+        openCast: (person) => {
+            const world = sourceRef.current
+            if (!tour?.cast?.some((member) => member.person === person)) return { miss: 'not in the cast' }
+            if (!world) return { miss: 'this host has no stage' }
+            if (!world.people().some((row) => row.key === `person:${person}`)) return { miss: 'not in the world' }
+            let resolve: (made: boolean) => void = () => undefined
+            const promise = new Promise<boolean>((settle) => {
+                resolve = settle
+            })
+            pickRef.current?.resolve(false)
+            pickRef.current = { person, promise, resolve, started: false }
+            setCastStage({ target: person })
+            return { tile: `[data-testid="tour-cast-${person}"]` }
+        },
+        picked: () => pickRef.current?.promise ?? Promise.resolve(false),
+        closeStage: () => {
+            pickRef.current = null
+            setCastStage(null)
+        },
+    }
+
+    /**
+     * A cast tile was pressed. Only the pick the switcher is waiting for switches, once: the ghost's press, or the
+     * viewer's on the same tile, which means the same. It goes through the host's own switch (the People tab's).
+     */
+    function onPickTile(person: string) {
+        const pick = pickRef.current
+        const world = sourceRef.current
+        if (!pick || pick.person !== person || pick.started || !world) return
+        pick.started = true
+        void Promise.resolve()
+            .then(() => world.select(`person:${person}`))
+            .catch(() => false)
+            .then((made) => pick.resolve(made))
+    }
+
     function goto(tourId: string, next: number) {
         const target = appTours.find((candidate) => candidate.id === tourId)
         const step = target?.steps[next]
@@ -275,6 +369,7 @@ export function useTours(
         setDerailed(false)
         setGuardPrompt(false)
         setStarting(false)
+        clearStage()
         setReport(null)
         // The vignette lights AFTER the entry script, not before it: the script is usually what puts
         // the target on screen (it navigates, or opens a panel tab), so lighting first would race it —
@@ -283,7 +378,7 @@ export function useTours(
         setSpotlight(null)
         writeResumeMarker({ tourId, idx: next, misses: missesRef.current })
         stepLocationRef.current = window.location.href
-        void runScript(step.script, addMiss).then(() => {
+        void runScript(step.script, addMiss, { phase: 'script', stage: bridge }).then(() => {
             if (runTokenRef.current !== token) return
             // The baseline for the derail guard is where the STEP left the viewer, not where it
             // started — a step whose script navigates has moved the story on purpose.
@@ -308,6 +403,7 @@ export function useTours(
         setDerailed(false)
         setGuardPrompt(false)
         setStarting(false)
+        clearStage()
     }
 
     async function start(tourId: string) {
@@ -365,7 +461,7 @@ export function useTours(
         )
         if (step?.advance) {
             setSpotlight(null) // the vignette lifts before the cursor clicks through it
-            await runScript(step.advance, addMiss)
+            await runScript(step.advance, addMiss, { phase: 'advance', stage: bridge })
         }
         // Exit (or anything else that moved the tour) while this awaited: that already settled the tour.
         if (runTokenRef.current !== token) return
@@ -414,6 +510,7 @@ export function useTours(
             setDerailed(false)
             setGuardPrompt(false)
             setStarting(false)
+            clearStage()
         })
         claimRef.current = claim
         // Mount-only external-system reads: the persisted Fast preference, and a tour interrupted by a
@@ -676,8 +773,41 @@ export function useTours(
 
     const step = touring ? steps[idx] : undefined
 
+    // What the running tour narrows the Simulator to (#521): its cast, its tabs, its work, and whether the pill shows.
+    const focus: SimulatorFocus | undefined =
+        touring && tour
+            ? {
+                  ...(tour.cast ? { people: tour.cast.map((member) => `person:${member.person}`) } : {}),
+                  ...(tour.tabs ? { tabs: tour.tabs } : {}),
+                  ...(tour.focus?.jobs ? { jobKinds: tour.focus.jobs } : {}),
+                  ...(tour.hideSimulator ? { pill: 'hidden' as const } : {}),
+              }
+            : undefined
+
+    // The cast switcher's tiles: who each cast member is in the world (name, address), and their part in this tour.
+    const viewpoint = source?.viewpoint() ?? null
+    const castTiles =
+        castStage && tour?.cast && source
+            ? tour.cast.flatMap((member) => {
+                  const row = source.people().find((candidate) => candidate.key === `person:${member.person}`)
+                  return row
+                      ? [
+                            {
+                                person: member.person,
+                                name: row.name ?? row.email,
+                                email: row.email,
+                                role: t(member.roleKey),
+                                current: viewpoint === row.key,
+                            },
+                        ]
+                      : []
+              })
+            : null
+
     return {
         tab,
+        focus,
+        expandRequest,
         overlay: (
             <TourOverlay
                 active={touring}
@@ -704,6 +834,13 @@ export function useTours(
                 }}
                 fast={fast}
                 onFastChange={onFastChange}
+                cast={
+                    castTiles && castStage ? { tiles: castTiles, target: castStage.target, onPick: onPickTile } : null
+                }
+                onStageEscape={() => setGuardPrompt(true)}
+                onToggleSimulator={
+                    touring && tour?.hideSimulator ? () => setExpandRequest((count) => count + 1) : undefined
+                }
             />
         ),
     }
