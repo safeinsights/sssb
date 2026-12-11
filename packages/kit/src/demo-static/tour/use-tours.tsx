@@ -7,6 +7,7 @@ import type { ToursAppProps } from '../../components/simulator/tours-app'
 import type { TourMiss, TourStep } from './contracts'
 import {
     cancelScript,
+    isDriverPaused,
     setDriverPaused,
     claimDriver,
     hideCursor,
@@ -158,11 +159,17 @@ function guardKey(
     if (target?.closest(`[${TOUR_CONTROL_ATTR}]`)) return 'pass'
     // An input method's keys, and a modified Enter (Ctrl+Enter submits a form, as Enter does), are never the page's.
     if (event.isComposing || event.key === 'Process') return 'hold'
-    if (event.ctrlKey || event.metaKey || event.altKey) return event.key === 'Enter' ? 'hold' : 'pass'
+    const onPage = target === null || target === document.body || target === document.documentElement
+    // A modified key is a browser shortcut (a reload, a zoom, a copy), and passes, unless it is one that acts on the
+    // focused control as its plain key would: Enter or Space (Ctrl+Space presses a button) anywhere, or an arrow or
+    // the like on a control (Alt+Down opens a select). What a modified key would write is the input guard's.
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+        if (event.key === 'Enter' || event.key === ' ') return 'hold'
+        return NAVIGATION_KEYS.has(event.key) && !onPage ? 'hold' : 'pass'
+    }
     if (event.key === 'Enter') return event.repeat ? 'hold' : 'next'
     if (event.key === 'Escape') return 'prompt'
     if (event.key === 'Tab' || event.key === 'Shift') return 'pass'
-    const onPage = target === null || target === document.body || target === document.documentElement
     if (NAVIGATION_KEYS.has(event.key) || /^F\d{1,2}$/.test(event.key)) return onPage ? 'pass' : 'hold'
     // Space scrolls a page whose focus is nowhere in particular; on a button or a field it would act.
     if (event.key === ' ' && onPage) return 'pass'
@@ -227,6 +234,8 @@ export function useTours(
     const tour = appTours.find((candidate) => candidate.id === activeId) ?? null
     const steps = tour?.steps ?? []
     const touring = idx >= 0 && tour !== null
+    // The guard is up while a tour runs, and while a start builds its world before the first step.
+    const guarding = touring || starting
 
     // Mirrors the misses state for end(): next()'s closure predates any miss its own advance script
     // records, so the run report must read the CURRENT list, not the render-time one — a final-step
@@ -463,7 +472,8 @@ export function useTours(
         if (!touring) return
         let last = window.location.href
         const id = setInterval(() => {
-            if (isDriving()) {
+            // A script held by the prompt is not driving: a navigation then is the viewer's (the Back button).
+            if (isDriving() && !isDriverPaused()) {
                 last = window.location.href
                 return
             }
@@ -559,7 +569,7 @@ export function useTours(
     useEffect(() => {
         // The KEYBOARD half of the click guard (the shield is the pointer half). Capture phase on the window, so a
         // key aimed at the page is decided before the app's own handlers see it.
-        if (!touring) return
+        if (!guarding) return
         const onKeyDown = (event: KeyboardEvent) => {
             const verdict = guardKey(event)
             if (verdict === 'pass') return
@@ -588,18 +598,26 @@ export function useTours(
             event.preventDefault()
             event.stopPropagation()
         }
+        // An input method's composition cannot be cancelled (its `beforeinput` is not cancelable): end it by taking
+        // focus away from the field it began in.
+        const onCompose = (event: Event) => {
+            if (atTourControl(event)) return
+            if (event.target instanceof HTMLElement) event.target.blur()
+        }
         const writes = ['beforeinput', 'paste', 'cut', 'drop'] as const
         window.addEventListener('keydown', onKeyDown, true)
         window.addEventListener('keyup', onKeyOther, true)
         window.addEventListener('keypress', onKeyOther, true)
         for (const kind of writes) window.addEventListener(kind, onWrite, true)
+        window.addEventListener('compositionstart', onCompose, true)
         return () => {
+            window.removeEventListener('compositionstart', onCompose, true)
             window.removeEventListener('keydown', onKeyDown, true)
             window.removeEventListener('keyup', onKeyOther, true)
             window.removeEventListener('keypress', onKeyOther, true)
             for (const kind of writes) window.removeEventListener(kind, onWrite, true)
         }
-    }, [touring])
+    }, [guarding])
 
     useEffect(() => {
         // The prompt pauses the ghost where it is: a script that went on typing would pull focus out of the dialog,
@@ -612,7 +630,7 @@ export function useTours(
         // Frames are out of the guard's reach: a key inside one never reaches this window, and Tab can walk into it
         // (an actor's frame has buttons that act on the world). While a tour runs every frame on the page is inert,
         // which the driver never needs (it cannot reach into a frame either); the ones this made inert are restored.
-        if (!touring) return
+        if (!guarding) return
         const made = new Set<Element>()
         const settle = () => {
             for (const frame of document.querySelectorAll('iframe')) {
@@ -628,7 +646,7 @@ export function useTours(
             observer.disconnect()
             for (const frame of made) frame.removeAttribute('inert')
         }
-    }, [touring])
+    }, [guarding])
 
     const onFastChange = useCallback((value: boolean) => {
         setFast(value)

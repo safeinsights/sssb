@@ -537,13 +537,41 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
             const arrow = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
             const scroll = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
             const up = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true })
+            // A modified Space presses a button as Space does, and Alt+Down opens a control: neither is a shortcut.
+            const modifiedSpace = new KeyboardEvent('keydown', {
+                key: ' ',
+                ctrlKey: true,
+                bubbles: true,
+                cancelable: true,
+            })
+            const modifiedSpaceUp = new KeyboardEvent('keyup', {
+                key: ' ',
+                altKey: true,
+                bubbles: true,
+                cancelable: true,
+            })
+            const altDown = new KeyboardEvent('keydown', {
+                key: 'ArrowDown',
+                altKey: true,
+                bubbles: true,
+                cancelable: true,
+            })
+            const zoom = new KeyboardEvent('keydown', { key: '=', metaKey: true, bubbles: true, cancelable: true })
             await act(async () => {
                 tab.dispatchEvent(arrow)
                 tab.dispatchEvent(up)
+                tab.dispatchEvent(modifiedSpace)
+                tab.dispatchEvent(modifiedSpaceUp)
+                tab.dispatchEvent(altDown)
+                tab.dispatchEvent(zoom)
                 document.body.dispatchEvent(scroll)
             })
             expect(arrow.defaultPrevented).toBe(true)
             expect(up.defaultPrevented).toBe(true)
+            expect(modifiedSpace.defaultPrevented).toBe(true)
+            expect(modifiedSpaceUp.defaultPrevented).toBe(true)
+            expect(altDown.defaultPrevented).toBe(true)
+            expect(zoom.defaultPrevented).toBe(false)
             expect(scroll.defaultPrevented).toBe(false)
         } finally {
             tab.remove()
@@ -662,5 +690,54 @@ describe('useTours, misses across a reload', () => {
         // And it stays in the marker for the next reload.
         const marker = JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!) as { misses: unknown[] }
         expect(marker.misses).toHaveLength(1)
+    })
+})
+
+describe('useTours, the guard while a start builds its world', () => {
+    it('raises the shield and holds keys before the first step, with no prompt to answer yet', async () => {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        const handle = {} as { current: ToursHandle }
+        const built = {} as { current: (produced: boolean) => void }
+        const onSnapshot = () =>
+            new Promise<boolean>((resolve) => {
+                built.current = resolve
+            })
+        function Probe() {
+            handle.current = useTours({ onSnapshot })
+            return <>{handle.current.overlay}</>
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={messages}>
+                    <MantineProvider>
+                        <Probe />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => root.unmount())
+        const shield = () => document.querySelector('[data-testid="tour-shield"]')
+
+        await act(async () => {
+            handle.current.tab!.onStart('staged')
+        })
+        expect(shield()).not.toBeNull()
+        const typed = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true })
+        await act(async () => {
+            document.body.dispatchEvent(typed)
+            shield()!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        })
+        expect(typed.defaultPrevented).toBe(true)
+        expect(document.querySelector('[data-testid="tour-guard"]')).toBeNull()
+
+        await act(async () => {
+            built.current(true)
+        })
+        await act(() => sleep(100))
+        expect(document.querySelector('[data-testid="tour-bar"]')).not.toBeNull()
+        expect(shield()).not.toBeNull()
     })
 })

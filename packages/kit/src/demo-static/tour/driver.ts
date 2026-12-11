@@ -140,6 +140,11 @@ export function setDriverPaused(value: boolean) {
     paused = value
 }
 
+/** Whether the prompt holds the scripts: a held script still counts as driving, but moves nothing. */
+export function isDriverPaused(): boolean {
+    return paused
+}
+
 /** Wait out a pause; answers how long it lasted, so a deadline can move by it rather than expire during it. */
 async function holdWhilePaused(): Promise<number> {
     const from = Date.now()

@@ -72,22 +72,28 @@ export function stopPress(event: SyntheticEvent) {
     event.nativeEvent.stopImmediatePropagation()
 }
 
-function canScroll(node: Element, deltaY: number): boolean {
-    const { overflowY } = getComputedStyle(node)
-    if (overflowY !== 'auto' && overflowY !== 'scroll') return false
-    if (node.scrollHeight <= node.clientHeight) return false
-    return deltaY > 0 ? node.scrollTop + node.clientHeight < node.scrollHeight : node.scrollTop > 0
+/** Whether a box scrolls along one axis, the way the wheel turned (`delta`'s sign). */
+function canScroll(node: Element, axis: 'x' | 'y', delta: number): boolean {
+    const style = getComputedStyle(node)
+    const overflow = axis === 'y' ? style.overflowY : style.overflowX
+    if (overflow !== 'auto' && overflow !== 'scroll') return false
+    const [position, size, extent] =
+        axis === 'y'
+            ? [node.scrollTop, node.clientHeight, node.scrollHeight]
+            : [node.scrollLeft, node.clientWidth, node.scrollWidth]
+    if (extent <= size) return false
+    return delta > 0 ? position + size < extent : position > 0
 }
 
 /**
  * The scroll box under a point, below the shield: the nearest ancestor of what is there that can scroll the way the
  * wheel turned. Null when there is none, and the page itself scrolls, as it would without the shield.
  */
-function scrollerAt(x: number, y: number, deltaY: number, shield: Element): Element | null {
+function scrollerAt(x: number, y: number, axis: 'x' | 'y', delta: number, shield: Element): Element | null {
     if (typeof document.elementsFromPoint !== 'function') return null
     const below = document.elementsFromPoint(x, y).find((element) => element !== shield)
     for (let node = below ?? null; node && node !== document.body && node !== document.documentElement;) {
-        if (canScroll(node, deltaY)) return node
+        if (canScroll(node, axis, delta)) return node
         node = node.parentElement
     }
     return null
@@ -106,10 +112,14 @@ export function TourShield({ onPoint }: { onPoint: (x: number, y: number) => voi
         const shield = ref.current
         if (!shield) return
         const onWheel = (event: WheelEvent) => {
-            const scroller = scrollerAt(event.clientX, event.clientY, event.deltaY, shield)
+            // Ctrl+wheel (and a trackpad pinch) is the browser's zoom, never a scroll.
+            if (event.ctrlKey) return
+            const axis = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? 'x' : 'y'
+            const delta = axis === 'x' ? event.deltaX : event.deltaY
+            const scroller = scrollerAt(event.clientX, event.clientY, axis, delta, shield)
             if (!scroller) return
             event.preventDefault()
-            scroller.scrollBy({ top: event.deltaY, left: event.deltaX })
+            scroller.scrollBy(axis === 'x' ? { left: delta } : { top: delta })
         }
         shield.addEventListener('wheel', onWheel, { passive: false })
         return () => shield.removeEventListener('wheel', onWheel)
