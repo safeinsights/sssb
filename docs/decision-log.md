@@ -12721,6 +12721,36 @@ wording. Decisions made here:
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
 
+## An app overrides the framework's copy from its own catalog (2026-12-11, `fix/catalog-override`)
+
+safeinsights/sssb#517: an adopter could not change the framework's wording (the sign-in subtitle, written for SSSB's
+developers, and the team switcher's "Switch team"). The server's merge already put the app's catalog last; what
+refused it was the conformance suite's `i18n-partition` check, which held the app's catalog to its own namespaces.
+ADR-0012's addendum of today records the rule; the choices made on the way:
+
+- **An override lives in the app's own catalog, under the framework's namespace.** Rejected: an overrides file or
+  seam export, a second door to the same catalog; a prop per screen, which leaves the emails and every other screen
+  fixed. This reverses the audit-trail decision above that "an app cannot relabel SSSB's verbs": an app can now, by
+  overriding `auditTrail.actions.<verb>`.
+- **One helper with named halves, `composeMessages({ framework, app })`.** Rejected: keeping `mergeMessages(a, b)` at
+  each site, whose order a call site can swap unseen. `mergeMessages` stays published, for an app's own use. The
+  server's two load sites read through one internal module, `packages/kit/src/i18n/load.ts`.
+- **What the check holds an override to.** A key the framework's catalog has (a typo, or a key an upgrade renamed,
+  fails, naming it); the same keys in every locale (else a person reads the app's words in one language and the
+  framework's in the other); no argument or tag the framework does not pass, since next-intl prints a placeholder it
+  gets no value for as it is written (`Hi {who}`, measured with `createTranslator`); each argument formatted as a value
+  the framework passes can be (a number as `number`, `plural` or `selectordinal`, an instant as `date` or `time`, any
+  value as `select`, and anything but an instant as a plain `{name}`); no dot inside a key, which next-intl never finds;
+  and no value that is not a message (a number, or `{}` in a message's place), which it cannot render. An override may drop the framework's
+  arguments and tags. Rejected: requiring the framework's whole signature, which would forbid an override from leaving
+  out a value the framework's wording shows.
+- **The neutral subtitle is "Sign in to continue."** ("Inicia sesión para continuar."). The showcase keeps the old
+  developer-facing text as its own override, which is also the repository's working example. Rejected: removing the
+  subtitle, which changes the sign-in screen's layout for every app.
+- **Each app's static demo builds its catalog in `src/demo-static/messages.ts`, with a test** that every message of the
+  app's catalog is what the demo serves. Rejected: leaving the composition inline in `main.tsx`, which renders on
+  import and so cannot be tested.
+
 ## Team management on the auth port (2026-12-11, `feat/team-management`)
 
 safeinsights/sssb#123: an adopter could not change a member's role from its own team page, and an invitation could not

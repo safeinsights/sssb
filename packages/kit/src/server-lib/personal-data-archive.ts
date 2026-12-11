@@ -1,10 +1,10 @@
-import { loadAppMessages } from '@sssb/app-config/messages'
 import { strToU8, type Zippable, zipSync } from 'fflate'
 import { DEFAULT_LOCALE, type Locale } from '../core/locale'
 import type { PersonalDataExportContribution } from '../core/personal-data'
 import { type InventoryExport, EXPORT_SECTION } from '../db/personal-data-inventory'
 import { type ExportRow, FRAMEWORK_EXPORT_SECTIONS, type FrameworkExport } from '../db/personal-data-export'
-import { loadFrameworkMessages, mergeMessages, type MessageTree } from '../i18n/messages'
+import { loadMessages } from '../i18n/load'
+import { mergeMessages, type MessageTree } from '../i18n/messages'
 
 /**
  * A person's copy of their data, as one zip (safeinsights/sssb#101, ADR-0016 decision 6), built in memory with
@@ -20,8 +20,9 @@ import { loadFrameworkMessages, mergeMessages, type MessageTree } from '../i18n/
  * - `README.html`, which says what each file holds.
  *
  * LABELS come from the catalogs, in the person's locale (the default locale's where a key is missing): the framework's
- * sections and the README from the framework catalog's `personalData` namespace, the app's sections from the app
- * catalog's `personalDataSections.<section>.title` and `.description`; a section with no label is titled by its name.
+ * sections and the README from the framework catalog's `personalData` namespace (or the app's override of a key in
+ * it), the app's sections from the app catalog's `personalDataSections.<section>.title` and `.description`; a
+ * section with no label is titled by its name.
  * Nothing in the archive the framework writes names the product or the framework: it is the person's, about the app.
  */
 
@@ -72,9 +73,7 @@ function lookup(tree: MessageTree, key: string): string | undefined {
 /** The merged catalog for `locale`, over the default locale's (so a missing key reads the default's). */
 async function catalogFor(locale: Locale): Promise<MessageTree> {
     const locales = locale === DEFAULT_LOCALE ? [DEFAULT_LOCALE] : [DEFAULT_LOCALE, locale]
-    const trees = await Promise.all(
-        locales.map(async (each) => mergeMessages(await loadFrameworkMessages(each), await loadAppMessages(each))),
-    )
+    const trees = await Promise.all(locales.map(loadMessages))
     return mergeMessages(...trees)
 }
 

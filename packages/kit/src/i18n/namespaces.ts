@@ -8,9 +8,10 @@
  * SSSB's verb groups and a machine actor; an app's groups are in its `auditGroups`). The app's namespaces register through
  * the seam (src/app-config/messages.ts APP_NAMESPACES) and live in the host's `messages/*.json`.
  *
- * FRAMEWORK and APP namespaces are DISJOINT and together partition the merged catalog — enforced by
- * the conformance suite's `i18n-partition` check (../testing/conformance/i18n.ts), in every app. That partition is PHYSICAL (ADR-0012): two catalogs, deep-merged at
- * every load site (./messages.ts).
+ * FRAMEWORK and APP namespaces are DISJOINT and together partition the composed catalog — enforced by
+ * the conformance suite's `i18n-partition` check (../testing/conformance/i18n.ts), in every app. That partition is PHYSICAL (ADR-0012): two catalogs, composed at
+ * every load site (./messages.ts), the app's over the framework's. The app's catalog may also hold a framework namespace
+ * to override keys in it (safeinsights/sssb#517); the namespace stays the framework's.
  *
  * `jobTimeline` resolves the old `jobs` caveat: the status labels the framework's JobTimeline renders
  * are framework copy, so they split into their own namespace at the catalog split; the app's `jobs`
