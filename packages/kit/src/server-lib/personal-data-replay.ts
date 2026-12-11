@@ -33,6 +33,7 @@ import { tenantSlugForId } from '../db/personal-data-lookups'
 import type { DB } from '../db/schema'
 import type { AuthPort } from '../ports/auth'
 import type { DbPort } from '../ports/db'
+import { DatabaseUnavailableError } from '../ports/errors'
 import {
     type ErasureLogDeps,
     type ErasureLogEntry,
@@ -283,6 +284,8 @@ async function replayTenants(
                 // whole share tick after tick.
                 return perTenant === null ? stale : shuffled(stale, limit, (id) => id).slice(0, perTenant)
             } catch (error) {
+                // The database being unavailable is every tenant's: the tick stops and answers 503 (safeinsights/sssb#394).
+                if (error instanceof DatabaseUnavailableError) throw error
                 // One tenant's listing (the store, or the database) failing must not fail the tick, nor the drains after
                 // the replay: counted, said, and listed again next tick.
                 counts.failed += 1
@@ -310,6 +313,7 @@ async function replayTenants(
                     )
                 } else counts.skipped += 1
             } catch (error) {
+                if (error instanceof DatabaseUnavailableError) throw error
                 if (error instanceof CandidateScanStoppedError) {
                     // The deadline, not a failure: the entry stays stale, the tenant is not clean, and a later replay
                     // reads its values again.
@@ -471,8 +475,9 @@ async function replayEntry(
         } catch (error) {
             // The person has another erasure open (the open index admits one per subject), which erases them by their
             // id: this one takes the addresses alone, under a stand-in. Not where the event failed: the revival was
-            // rolled back with it, and a later tick revives it again.
-            if (userId === null || moving.event) throw error
+            // rolled back with it, and a later tick revives it again. Not the database being unavailable, which says
+            // nothing of another erasure (safeinsights/sssb#394): the tick stops, and a later one revives it.
+            if (userId === null || moving.event || error instanceof DatabaseUnavailableError) throw error
             revived = await reviveAs(`replay-${newErasureToken().slice('erased:'.length)}`)
         }
         return revived ? 'resumed' : 'current'
