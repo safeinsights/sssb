@@ -744,7 +744,8 @@ export async function publishWithRetry({
 
 /**
  * Runs an npm command to completion, then writes its stdout and stderr (not live) and returns both, joined. A command
- * that cannot start returns status null and a made-up `npm error code <errno code>` line, which is not transient.
+ * that fails to run to completion (it cannot start, or is killed past its output limit) returns status null and a
+ * made-up `npm error code <errno code>` line, which is not transient.
  * @param {string[]} args
  */
 export function runNpm(args) {
