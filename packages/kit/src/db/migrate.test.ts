@@ -3,6 +3,7 @@ import type { Migration } from 'kysely/migration'
 import { describe, expect, test } from 'vitest'
 import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
 import { buildPreUpdate, schemaOf } from '../testing/conformance/db'
+import { appRoles } from './app-roles'
 import { migrateRegistryToLatest, migrateToLatest, outOfSequence } from './migrate'
 import { frameworkMigrations } from './migrations/index'
 import type { DB } from './schema'
@@ -94,4 +95,155 @@ describe('migrateToLatest', () => {
             await fresh.destroy()
         },
     )
+})
+
+/**
+ * safeinsights/sssb#345: migration 0001 adopts an `app_user` that already exists, and every `withTenant` runs as it, so
+ * one that bypasses row-level security is refused on every migrate, before the migrations and after them.
+ */
+describe('migrateToLatest refuses an app_user that is not ordinary', () => {
+    async function migratedThen(setup: (db: Kysely<DB>) => Promise<void>): Promise<Kysely<DB>> {
+        const db = new Kysely<DB>({ dialect: new PGliteDialect(openPglite()) })
+        await setup(db)
+        return db
+    }
+
+    test('an adopted app_user with BYPASSRLS, before any migration runs', { timeout: 30_000 }, async () => {
+        const db = await migratedThen(async (db) => {
+            await sql`CREATE ROLE app_user NOLOGIN BYPASSRLS`.execute(db)
+        })
+        await expect(migrateToLatest(db)).rejects.toThrow(/is not an ordinary role \("app_user" BYPASSRLS\)/)
+        const { rows } = await sql<{
+            found: string | null
+        }>`SELECT to_regclass('public.tenants')::text AS found`.execute(db)
+        expect(rows[0]!.found).toBeNull()
+        await db.destroy()
+    })
+
+    test('an app_user made SUPERUSER after migrating, with nothing pending', { timeout: 30_000 }, async () => {
+        const db = await migratedThen(async (db) => {
+            await migrateToLatest(db)
+            await sql`ALTER ROLE app_user SUPERUSER`.execute(db)
+        })
+        await expect(migrateToLatest(db)).rejects.toThrow(/is not an ordinary role \("app_user" SUPERUSER[;)]/)
+        await db.destroy()
+    })
+
+    test(
+        "an app_user that is a member of a predefined role, or of the tables' owner",
+        { timeout: 60_000 },
+        async () => {
+            const maintains = await migratedThen(async (db) => {
+                await migrateToLatest(db)
+                await sql`GRANT pg_read_all_data TO app_user`.execute(db)
+            })
+            await expect(migrateToLatest(maintains)).rejects.toThrow(/member of "pg_read_all_data"/)
+            await maintains.destroy()
+
+            const owns = await migratedThen(async (db) => {
+                await migrateToLatest(db)
+                // NOLOGIN and attribute-free: ordinary in shape, so only the ownership makes it the owner's power.
+                await sql`CREATE ROLE probe_owner NOLOGIN`.execute(db)
+                await sql`ALTER TABLE jobs OWNER TO probe_owner`.execute(db)
+                await sql`GRANT probe_owner TO app_user`.execute(db)
+            })
+            await expect(migrateToLatest(owns)).rejects.toThrow(
+                /"app_user" member of "probe_owner", which owns relation public\.jobs/,
+            )
+            await owns.destroy()
+        },
+    )
+
+    test('a migration that makes app_user more than ordinary fails the migrate', { timeout: 30_000 }, async () => {
+        const db = new Kysely<DB>({ dialect: new PGliteDialect(openPglite()) })
+        await expect(
+            migrateRegistryToLatest(db, {
+                ...frameworkMigrations,
+                '1001_widen': step('ALTER ROLE app_user BYPASSRLS'),
+            }),
+        ).rejects.toThrow(/is not an ordinary role \("app_user" BYPASSRLS\)/)
+        await db.destroy()
+    })
+
+    test(
+        "an app_user that owns a relation itself, or is a member of a schema's owner",
+        { timeout: 60_000 },
+        async () => {
+            const owner = await migratedThen(async (db) => {
+                await migrateToLatest(db)
+                await sql`ALTER TABLE jobs OWNER TO app_user`.execute(db)
+            })
+            await expect(migrateToLatest(owner)).rejects.toThrow(/"app_user" owner of relation public\.jobs/)
+            await owner.destroy()
+
+            const schema = await migratedThen(async (db) => {
+                await migrateToLatest(db)
+                await sql`CREATE ROLE probe_schema_owner NOLOGIN`.execute(db)
+                await sql`CREATE SCHEMA probe_side AUTHORIZATION probe_schema_owner`.execute(db)
+                await sql`GRANT probe_schema_owner TO app_user`.execute(db)
+            })
+            await expect(migrateToLatest(schema)).rejects.toThrow(
+                /"app_user" member of "probe_schema_owner", which owns schema probe_side/,
+            )
+            await schema.destroy()
+        },
+    )
+
+    test(
+        'an app_user that owns a function or a type, or is a member of the role migrating',
+        { timeout: 60_000 },
+        async () => {
+            const owns = await migratedThen(async (db) => {
+                await migrateToLatest(db)
+                await sql`CREATE ROLE probe_function_owner NOLOGIN`.execute(db)
+                await sql`CREATE FUNCTION probe_fn() RETURNS int LANGUAGE sql AS 'SELECT 1'`.execute(db)
+                await sql`ALTER FUNCTION probe_fn() OWNER TO probe_function_owner`.execute(db)
+                await sql`GRANT probe_function_owner TO app_user`.execute(db)
+            })
+            await expect(migrateToLatest(owns)).rejects.toThrow(
+                /"app_user" member of "probe_function_owner", which owns function probe_fn\(\)/,
+            )
+            await owns.destroy()
+
+            const type = await migratedThen(async (db) => {
+                await migrateToLatest(db)
+                await sql`CREATE TYPE probe_mood AS ENUM ('calm')`.execute(db)
+                await sql`ALTER TYPE probe_mood OWNER TO app_user`.execute(db)
+            })
+            await expect(migrateToLatest(type)).rejects.toThrow(/"app_user" owner of type probe_mood/)
+            await type.destroy()
+
+            // A member of the role migrating. pglite migrates as a superuser that owns every table, so the owner scan (and
+            // refusedOf, for a superuser) refuse this too: the migrating-role arm is not pinned on its own here. It is for a
+            // database where that role owns nothing yet.
+            const migrator = await migratedThen(async (db) => {
+                await migrateToLatest(db)
+                await sql`GRANT postgres TO app_user`.execute(db)
+            })
+            await expect(migrateToLatest(migrator)).rejects.toThrow(/"app_user" member of "postgres"/)
+            await migrator.destroy()
+        },
+    )
+
+    test('a role the app names that is not ordinary, which app_user may SET ROLE to', { timeout: 30_000 }, async () => {
+        const named = (await appRoles())[0]
+        expect(named).toBeDefined()
+        const db = await migratedThen(async (db) => {
+            await migrateToLatest(db)
+            await sql.raw(`ALTER ROLE ${named} BYPASSRLS`).execute(db)
+        })
+        await expect(migrateToLatest(db)).rejects.toThrow(new RegExp(`"${named}" BYPASSRLS`))
+        await db.destroy()
+    })
+
+    test('an ordinary app_user, adopted or created, migrates', { timeout: 30_000 }, async () => {
+        const db = await migratedThen(async (db) => {
+            await sql`CREATE ROLE app_user NOLOGIN`.execute(db)
+            await sql`CREATE ROLE probe_other_app NOLOGIN`.execute(db)
+            await sql`GRANT probe_other_app TO app_user`.execute(db)
+        })
+        await migrateToLatest(db)
+        await migrateToLatest(db)
+        await db.destroy()
+    })
 })
