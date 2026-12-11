@@ -50,10 +50,13 @@ const ACTIONS = ['required', 'optional', 'none']
 const BUMPS = ['patch', 'minor']
 const PACKAGE = /^@sssb\/[a-z0-9-]+$/
 /**
- * What, at the start of a line, opens a markdown block other than a paragraph: a bullet or ordered list item, a block
- * quote, a heading, a code fence, a thematic break, an HTML block or a table row.
+ * How a title may start, so that as a changelog's list item (`- <title>`) it is one plain paragraph that Prettier leaves
+ * as written: a letter, a digit that does not open a numbered list (`1.`, `2)`), or inline code (one backtick, never a
+ * fence). Every other start is refused, rather than listing the markdown that could open a block (a bullet, a quote, a
+ * heading, a fence, a rule such as `_ _ _`, HTML, a link definition `[x]: y`, a footnote, a task box): two reviews
+ * each found a marker such a list had missed.
  */
-const BLOCK_START = /^(?:[-+*>#<|=~]|\d{1,9}[.)](?:\s|$)|`{3}|_{3})/
+const TITLE_START = /^(?:\p{L}|\d(?!\d{0,8}[.)](?:\s|$))|`(?!``))/u
 
 /** The heading of the standing upgrade section: every release's notes carry it, so `withUpgradeSection` finds it by it. */
 export const UPGRADE_HEADING = 'Upgrading to this release'
@@ -313,11 +316,11 @@ export function lintChangeset(text, { judgePackages = true } = {}) {
     const first = lines.find((line) => line.trim() !== '')
     if (!first || !/^### \S/.test(first)) problems.push('the body starts with a `### title` line')
     // The title is also a changelog's list item (`- <title>`, `changelogEntry`), where a leading block marker would make
-    // it a nested list, a quote, a heading, a fence or HTML, which Prettier then rewrites: the release commit's
+    // it a nested list, a quote, a heading, a fence or the like, which Prettier then rewrites: the release commit's
     // changelog would fail `pnpm lint` after its tag exists (safeinsights/sssb#337).
-    else if (BLOCK_START.test(first.slice(4))) {
+    else if (!TITLE_START.test(first.slice(4))) {
         problems.push(
-            'the title starts with a markdown block marker (a list bullet or number, a quote, a heading, a fence, a rule, HTML or a table): start it with a word',
+            'the title starts with a letter, a digit that does not number a list, or `inline code`: anything else could open a markdown block in the changelog',
         )
     }
     if (/^#{1,2} /m.test(body)) {

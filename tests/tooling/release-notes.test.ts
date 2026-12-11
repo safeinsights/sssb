@@ -687,6 +687,20 @@ describe('a fence closes only on a bare fence of its own character', () => {
 // safeinsights/sssb#337: Changesets writes no changelog (`changelog: false`), so no dependency's text reaches one;
 // `release.mjs prepare` writes these, and `verify-release` writes them again from the release's parent commit and
 // requires the staged files to be exactly that.
+/** Titles the shape lint accepts that look most like markup: each must stay one paragraph as a changelog item. */
+const TRICKY_TITLES = [
+    '`code` first',
+    '2026 plans',
+    '1.5 times faster',
+    '1234567890. Not a list',
+    'A [link](https://example.invalid)',
+    'Ünicode first',
+    'a*b*c and snake_case_name',
+    'Ends with a backslash \\',
+    'A | B',
+    'x <div> y',
+]
+
 describe('the changelogs, from the same changesets as the notes', () => {
     const files = {
         '.changeset/b-kit-patch.md': changeset({ kind: 'none', action: 'none', bump: 'patch', title: 'B patch' }),
@@ -742,8 +756,9 @@ describe('the changelogs, from the same changesets as the notes', () => {
     })
 
     it('refuses a title that would open a markdown block as a list item, so no release commit fails `pnpm lint`', () => {
-        // Each is a heading Prettier leaves alone, and a list item it rewrites (`- 1. Foo` is a nested list).
-        for (const title of [
+        // Each is a heading Prettier leaves alone, and a list item it rewrites or renders as something else (`- 1. Foo` is a
+        // nested list, `- [x] Foo` a task box, `- [ref]: x` a link definition).
+        const refused = [
             '1. Foo',
             '2) Foo',
             '- foo',
@@ -754,20 +769,23 @@ describe('the changelogs, from the same changesets as the notes', () => {
             '```js',
             '~~~',
             '___',
+            '_ _ _',
+            '__ __ __',
             '<b>x</b>',
             '| a | b |',
-        ]) {
+            '[ref]: x',
+            '[^n]: x',
+            '[ ] Foo',
+            '[x] Foo',
+            '*emphasis* first',
+            '"Quoted" first',
+        ]
+        for (const title of refused) {
             expect(lintChangeset(changeset({ kind: 'none', action: 'none', title })), title).toContain(
-                'the title starts with a markdown block marker (a list bullet or number, a quote, a heading, a fence, a rule, HTML or a table): start it with a word',
+                'the title starts with a letter, a digit that does not number a list, or `inline code`: anything else could open a markdown block in the changelog',
             )
         }
-        for (const title of [
-            '`code` first',
-            '_Emphasis_ first',
-            '2026 plans',
-            '1.5 times faster',
-            'A [link](https://example.invalid)',
-        ]) {
+        for (const title of TRICKY_TITLES) {
             expect(lintChangeset(changeset({ kind: 'none', action: 'none', title })), title).toEqual([])
         }
     })
@@ -781,13 +799,7 @@ describe('the changelogs, from the same changesets as the notes', () => {
             expect(await clean(withChangelogEntry(null, { name, entry })), name).toBe(true)
         }
         // the titles the lint lets through that look most like markup
-        for (const title of [
-            '`code` first',
-            '_Emphasis_ first',
-            '2026 plans',
-            '1.5 times faster',
-            'A [link](https://example.invalid)',
-        ]) {
+        for (const title of TRICKY_TITLES) {
             const entry = changelogEntry(
                 asList({ '.changeset/t.md': changeset({ kind: 'none', action: 'none', title }) }),
                 {

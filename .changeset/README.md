@@ -111,8 +111,8 @@ adopter's tree.
   and a link to the release's notes, which hold the entries in full. The release's `push` job regenerates the notes and
   every changelog from the release's parent commit, and refuses any byte that differs, so nothing a dependency wrote
   in `plan` reaches `main` or the GitHub release. `format` stays `prettier`, for the changeset files `pnpm changeset`
-  writes. Since the title becomes a list item there, it starts with a word: CI refuses a title that starts with a list
-  bullet or number (`1.`), `>`, `#`, a fence, a rule, HTML or `|`, which would make it another markdown block.
+  writes. Since the title becomes a list item there, CI requires it to start with a letter, a digit that does not number a
+  list (`2026 plans`, not `1. Plans`), or `inline code`: anything else could make it another markdown block.
 
 ## Release notes
 
