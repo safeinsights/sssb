@@ -577,7 +577,11 @@ with `job` the job it works). A show action takes only a row its step's own Next
 time; Back shows the same one again), so show a thing in the step right after the Next that caused it; one that never
 arrives, or that the engine cannot tell apart (a Next that reset the world), is a miss. A card stays until the step ends (in an `advance`, until that script ends), and a step with a card has no
 `spotlight`. Both of SSSB's hosts give the engine the world it reads (`useTours`' `stage`: `people`, `viewpoint`,
-`select`, `mail` and `jobs`, the Simulator's own data and paths), so there is nothing to wire.
+`select`, `mail` and `jobs`, the Simulator's own data and paths), so there is nothing to wire. `hideSimulator: true`
+hides the Simulator's pill while the tour runs (the tour bar's Simulator button opens the panel). While a tour runs, a
+shield keeps the viewer's clicks and keys off the app and the panel: a click on what the step's Next would click is
+Next, any other asks whether to leave, Enter is Next and Esc offers to leave; a test of your own that clicks the app
+mid-tour must leave the tour first (`tour-exit`).
 
 **To add a feature slice**: run `/sssb:new-slice` (and the per-capability scaffolds `/sssb:new-entity`,
 `/sssb:new-job`, `/sssb:new-actor`, `/sssb:new-notification-kind`, `/sssb:new-webhook-event`, `/sssb:new-tour`,
