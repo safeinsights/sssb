@@ -175,7 +175,7 @@ The starter's specs check the frame in both hosts with one assertion list:
 - `apps/starter/tests/e2e/page-frame.spec.ts` calls it on the server;
 - `apps/starter/tests/demo-static/page-frame.spec.ts` calls it in the static demo.
 
-A change to the frame changes that one list, and a host that hands the frame different parts fails its spec.
+A change to what the frame shows changes that one list, and a host whose frame shows something else fails its spec.
 
 The security page is outside the frame in both hosts. So a spec that signs out from it goes back to the app first,
 through its `security-home` link, and opens the user menu there.
@@ -183,7 +183,7 @@ through its `security-home` link, and opens the user menu there.
 ## What stays per host
 
 - The wiring of each part: what the bell polls, where the menu signs out, how the nav navigates.
-- Which pages exist. The demo serves all of SSSB's own pages, while your server mounts only those you route, the
-  operators' personal-data pages included.
+- Which pages exist. The demo serves all of SSSB's own pages, while your server mounts only the pages you route: the
+  operators' personal-data pages, for one, are yours to mount.
 - The Simulator: its panel and its first-visit hint sit beside your frame on both hosts, outside it. Placing the hint
   is safeinsights/sssb#544.
