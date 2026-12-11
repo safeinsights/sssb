@@ -12743,8 +12743,14 @@ an app split) ran in no shard, and nothing said so. Decisions made here:
   listed again, and the shard refuses if they reach any of `destructive`'s tests. A dependency on it would reach them
   (the JSON listing does not carry `dependencies`), and so would a name Playwright matches to it (it matches
   case-insensitively, and treats `*` as a glob). Either would race the destructive shard.
-- **The listing is read from a file** (`PLAYWRIGHT_JSON_OUTPUT_FILE`), never stdout, which the config's own code can
-  write to (a `console.log`, a dotenv banner).
+- **The listing comes from a reporter of SSSB's own, written to a file, never from stdout.** stdout carries whatever
+  the config's own code prints (a `console.log`, a dotenv banner). The reporter is a few lines written beside the listing
+  and run by the app's Playwright, and it records each project's `dependencies` and `teardown`, which the JSON reporter
+  leaves out.
+- **A teardown is never named as a project of its own** (round 2). Playwright runs a teardown after the project that
+  names it, so it comes along with its owner. Named as a root, it would run first, on its own. The destructive
+  project's teardown therefore runs in neither shard, as before: the destructive shard's `--no-deps` skips it, which
+  predates this change.
 - **It fails rather than run a shard that leaves something out or races.** That covers a config with no `destructive`
   project, one with nothing else to run, a project with no name (no `--project` flag can select it), the race above,
   and a listing Playwright cannot produce.

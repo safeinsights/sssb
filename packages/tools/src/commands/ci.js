@@ -11,7 +11,8 @@
 //                                                $GITHUB_OUTPUT as `e2e=` and `demo-static=`)
 //   sssb ci e2e-shards [--apps <dirs>]           print the e2e shard matrix alone (and write `matrix=`)
 //   sssb ci e2e [--app <dir>] [--project <p>]    run one shard (the app in the working directory by default);
-//                                                `--project '!<p>'` runs every project of the config but <p>
+//                                                `--project '!<p>'` runs every project a bare run would, but <p>
+//                                                and the teardowns
 //   sssb ci demo-static [--app <dir>]            build an app's static demo (each app's, with no --app), check its
 //                                                size, run its e2e
 //   sssb ci synth --filter <selector>            run `synth` in the infra package(s) a pnpm filter selects
@@ -23,7 +24,7 @@
 // `e2e-shards` and `matrix` import nothing outside Node, so they can run before `pnpm install`, from the package's
 // source; app-checks.yml's `discover` installs first because it runs `pnpm exec`.
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
@@ -113,7 +114,7 @@ function warnLeftOut(root, apps, source) {
 
 /**
  * One shard per app running its own `test:e2e` script, UNLESS the app's Playwright config declares a project
- * literally named `destructive`, in which case it splits in two: every OTHER project the config declares
+ * literally named `destructive`, in which case it splits in two: every OTHER project a bare `playwright test` runs
  * (`--project '!destructive'`, resolved when the shard runs, since only Playwright can read the config's project list;
  * safeinsights/sssb#445), and the destructive one with `--workers=1 --no-deps`, whose specs still share one world with
  * each other. Parallelism is only safe where
@@ -156,62 +157,72 @@ export function e2eShards(root, apps = workspaceApps(root)) {
 }
 
 /**
- * What Playwright lists for an app with these flags (`playwright test --list --reporter=json`, which loads the config
- * and the test files and starts no web server): the names of every project the config declares, and of those whose
- * tests the run would reach, in the config's order. The report is read from a file of its own, never stdout, which the
- * config's own code (a `console.log`, a dotenv banner) can write to. Fails rather than guess when Playwright cannot
- * list them, or a project has no name, which no `--project` can select.
+ * A Playwright reporter that writes, for `--list`, every project the config declares (its name, dependencies and
+ * teardown, which the JSON reporter leaves out) and the projects whose tests the run reaches, to the file
+ * `SSSB_PLAYWRIGHT_LISTING` names. Written beside the listing, run by the app's own Playwright, and printing nothing.
+ */
+const LISTING_REPORTER = `module.exports = class {
+    printsToStdio() { return false }
+    onBegin(config, suite) {
+        const projects = config.projects.map((p) => ({ name: p.name, dependencies: p.dependencies ?? [], teardown: p.teardown ?? null }))
+        const reached = [...new Set(suite.allTests().map((t) => { let s = t.parent; while (s && !s.project()) s = s.parent; return s?.project()?.name }))]
+        require('node:fs').writeFileSync(process.env.SSSB_PLAYWRIGHT_LISTING, JSON.stringify({ projects, reached }))
+    }
+}
+`
+
+/**
+ * What Playwright lists for an app with these flags (`playwright test --list`, which loads the config and the test files
+ * and starts no web server): every project the config declares, with its dependencies and teardown, and the names of
+ * those whose tests the run would reach, in the config's order. Read through `LISTING_REPORTER` from a file of its own,
+ * never stdout, which the config's own code (a `console.log`, a dotenv banner) can write to. Fails rather than guess when
+ * Playwright cannot list them, or a project has no name, which no `--project` can select.
  * @param {string} appDir
  * @param {string[]} flags
- * @returns {{ projects: string[], ran: string[] }}
+ * @returns {{ projects: { name: string, dependencies: string[], teardown: string | null }[], ran: string[] }}
  */
 function playwrightListing(appDir, flags) {
     const dir = mkdtempSync(path.join(tmpdir(), 'sssb-ci-list-'))
-    const file = path.join(dir, 'list.json')
+    const reporter = path.join(dir, 'listing-reporter.cjs')
+    const file = path.join(dir, 'listing.json')
     try {
-        const env = { ...process.env, PLAYWRIGHT_JSON_OUTPUT_FILE: file }
-        delete env['PLAYWRIGHT_JSON_OUTPUT_NAME']
-        delete env['PLAYWRIGHT_JSON_OUTPUT_DIR']
-        const listing = spawnSync('pnpm', ['exec', 'playwright', 'test', '--list', '--reporter=json', ...flags], {
-            cwd: appDir,
-            encoding: 'utf8',
-            env,
-            maxBuffer: 256 * 1024 * 1024,
-        })
-        /** @type {{ config?: { projects?: { name?: unknown }[] }, suites?: unknown[] } | undefined} */
+        writeFileSync(reporter, LISTING_REPORTER)
+        const listing = spawnSync(
+            'pnpm',
+            ['exec', 'playwright', 'test', '--list', `--reporter=${reporter}`, ...flags],
+            {
+                cwd: appDir,
+                encoding: 'utf8',
+                env: { ...process.env, SSSB_PLAYWRIGHT_LISTING: file },
+                maxBuffer: 256 * 1024 * 1024,
+            },
+        )
+        /** @type {{ projects?: unknown, reached?: unknown } | undefined} */
         let report
         try {
             report = JSON.parse(readFileSync(file, 'utf8'))
         } catch {
             report = undefined
         }
-        const projects = report?.config?.projects
-        if (listing.status !== 0 || !Array.isArray(projects)) {
+        const projects = report?.projects
+        const reached = report?.reached
+        if (listing.status !== 0 || !Array.isArray(projects) || !Array.isArray(reached)) {
             throw new UsageError(
                 `sssb ci e2e: Playwright could not list ${appDir}'s projects (exit ${listing.status})\n${listing.stderr ?? ''}`,
             )
         }
-        const names = projects.map((p) => (typeof p.name === 'string' ? p.name : ''))
-        if (names.includes('')) {
+        const listed = projects.map((p) => ({
+            name: typeof p?.name === 'string' ? p.name : '',
+            dependencies: Array.isArray(p?.dependencies) ? p.dependencies.filter((d) => typeof d === 'string') : [],
+            teardown: typeof p?.teardown === 'string' ? p.teardown : null,
+        }))
+        if (listed.some((p) => p.name === '')) {
             throw new UsageError(
                 `sssb ci e2e: ${appDir} declares a Playwright project with no name, which no shard can select`,
             )
         }
-        /** @type {Set<string>} */
-        const reached = new Set()
-        /** @param {unknown} node */
-        const walk = (node) => {
-            if (!node || typeof node !== 'object') return
-            const n = /** @type {{ suites?: unknown[], specs?: { tests?: { projectName?: unknown }[] }[] }} */ (node)
-            for (const spec of n.specs ?? []) {
-                for (const test of spec.tests ?? []) {
-                    if (typeof test.projectName === 'string') reached.add(test.projectName)
-                }
-            }
-            for (const suite of n.suites ?? []) walk(suite)
-        }
-        walk(report)
-        return { projects: [...new Set(names)], ran: [...new Set(names)].filter((name) => reached.has(name)) }
+        const ran = new Set(reached.filter((name) => typeof name === 'string'))
+        return { projects: listed, ran: [...new Set(listed.map((p) => p.name))].filter((name) => ran.has(name)) }
     } finally {
         rmSync(dir, { recursive: true, force: true })
     }
@@ -403,10 +414,14 @@ export async function run(args) {
             // a name that matches it case-insensitively and a `*` in a name all would, and the shard refuses.
             const except = project.slice(1)
             const declared = playwrightListing(appDir, [])
-            if (!declared.projects.includes(except)) {
+            if (!declared.projects.some((p) => p.name === except)) {
                 throw new UsageError(`sssb ci e2e: ${appDir} has no Playwright project named ${except}`)
             }
-            const rest = declared.ran.filter((name) => name !== except)
+            // A teardown is never a root: Playwright runs it after the project that names it, which brings it along
+            // when that project is in the shard. Named as a root it would run first, on its own; and the excluded
+            // project's teardown would run with this shard, beside the tests it tears down.
+            const teardowns = new Set(declared.projects.flatMap((p) => (p.teardown ? [p.teardown] : [])))
+            const rest = declared.ran.filter((name) => name !== except && !teardowns.has(name))
             if (rest.length === 0) {
                 throw new UsageError(
                     `sssb ci e2e: ${appDir} has no Playwright project but ${except} that a bare \`playwright test\` runs, so this shard would run nothing`,

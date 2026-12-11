@@ -448,17 +448,18 @@ describe('sssb ci', () => {
     // safeinsights/sssb#445: the shard beside a destructive one ran `--project chromium` alone, so any other project
     // the config declared (the starter's `second-factor-required`) ran in no shard once an app split. It now runs every
     // project a bare run runs but the destructive one. `pnpm` here is a stand-in on PATH that plays Playwright's
-    // listing (default projects, `--project` flags, dependencies; the report written to PLAYWRIGHT_JSON_OUTPUT_FILE,
-    // with noise on stdout as a config's own logging would leave) and records the run.
+    // listing through the reporter `sssb ci` hands it (default projects, `--project` flags, dependencies, teardowns; the
+    // listing written to SSSB_PLAYWRIGHT_LISTING, with noise on stdout as a config's own logging would leave) and
+    // records the run, the reporter's temporary path written as `<reporter>`.
     describe('`ci e2e --project !<name>`: every project but one', () => {
-        type Project = { name: string; default?: boolean; dependencies?: string[]; match?: string[] }
+        type Project = { name: string; default?: boolean; dependencies?: string[]; teardown?: string; match?: string[] }
         function fakePnpm(projects: Project[], listExit = 0) {
             const bin = makeTestTmpDir('sssb-cli-fake-pnpm-')
             const log = path.join(bin, 'calls.log')
             const script = `#!/usr/bin/env node
 const fs = require('node:fs')
 const args = process.argv.slice(2)
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n')
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args.map((a) => (a.startsWith('--reporter=') && a.endsWith('.cjs') ? '--reporter=<reporter>' : a))) + '\\n')
 if (!args.includes('--list')) process.exit(0)
 const projects = ${JSON.stringify(projects)}
 const wanted = args.filter((a) => a.startsWith('--project=')).map((a) => a.slice('--project='.length))
@@ -467,14 +468,15 @@ let picked = wanted.length === 0
     ? projects.filter((p) => p.default !== false)
     : projects.filter((p) => wanted.some((w) => w === p.name || (p.match ?? []).includes(w)))
 const seen = new Set()
-const add = (p) => { if (seen.has(p.name)) return; seen.add(p.name); for (const d of p.dependencies ?? []) add(projects.find((q) => q.name === d)) }
+const byName = (n) => projects.find((q) => q.name === n)
+const add = (p) => { if (!p || seen.has(p.name)) return; seen.add(p.name); for (const d of p.dependencies ?? []) add(byName(d)); if (p.teardown) add(byName(p.teardown)) }
 picked.forEach(add)
-const report = {
-    config: { projects: projects.map((p) => ({ name: p.name })) },
-    suites: [{ title: 'a.spec.ts', specs: [], suites: [{ title: 'x', specs: [{ title: 't', tests: [...seen].map((n) => ({ projectName: n })) }] }] }],
+const listing = {
+    projects: projects.map((p) => ({ name: p.name, dependencies: p.dependencies ?? [], teardown: p.teardown ?? null })),
+    reached: [...seen],
 }
 process.stdout.write('[dotenv] injecting env from .env\\n')
-if (process.env.PLAYWRIGHT_JSON_OUTPUT_FILE) fs.writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify(report))
+if (process.env.SSSB_PLAYWRIGHT_LISTING) fs.writeFileSync(process.env.SSSB_PLAYWRIGHT_LISTING, JSON.stringify(listing))
 process.exit(${listExit})
 `
             write(path.join(bin, 'pnpm'), script)
@@ -490,7 +492,7 @@ process.exit(${listExit})
             const root = workspace('ci-all-but')
             return app(root, 'apps/alpha', { name: 'alpha' })
         }
-        const LIST = ['exec', 'playwright', 'test', '--list', '--reporter=json']
+        const LIST = ['exec', 'playwright', 'test', '--list', '--reporter=<reporter>']
         const run = (dir: string, env: Record<string, string>) =>
             sssb(dir, ['ci', 'e2e', '--app', dir, '--project', '!destructive'], env)
 
@@ -510,6 +512,20 @@ process.exit(${listExit})
         it('leaves out a project a bare run leaves out (`default: false`), as an app that does not split does', () => {
             const dir = appWith()
             const pnpm = fakePnpm([{ name: 'chromium' }, { name: 'slow', default: false }, { name: 'destructive' }])
+            const result = run(dir, pnpm.env)
+            expect(result.status, result.stderr).toBe(0)
+            expect(pnpm.calls().at(-1)).toEqual(['exec', 'playwright', 'test', '--project=chromium'])
+        })
+
+        it("never names a teardown as a project of its own, and leaves the destructive one's to it", () => {
+            // A teardown runs after the project that names it; named itself, it would run first, on its own.
+            const dir = appWith()
+            const pnpm = fakePnpm([
+                { name: 'chromium', teardown: 'clean-up' },
+                { name: 'clean-up' },
+                { name: 'wipe' },
+                { name: 'destructive', dependencies: ['chromium'], teardown: 'wipe' },
+            ])
             const result = run(dir, pnpm.env)
             expect(result.status, result.stderr).toBe(0)
             expect(pnpm.calls().at(-1)).toEqual(['exec', 'playwright', 'test', '--project=chromium'])
