@@ -247,15 +247,15 @@ index 3f6db15b..153b3457 100644
 -    expect(crafted.items.every((item) => item.title.startsWith(`KP-${stamp}-`))).toBe(true)
  }
 diff --git a/src/app-config/messages.ts b/src/app-config/messages.ts
-index 7ddafd00..6539ae57 100644
+index 4be74939..956be7b3 100644
 --- a/src/app-config/messages.ts
 +++ b/src/app-config/messages.ts
 @@ -7,7 +7,7 @@ import type { MessageTree } from '@sssb/kit/i18n/messages'
   * (disjoint + exhaustive), enforced by the conformance suite's `i18n-partition` check (@sssb/kit/testing), which
   * this app runs against these registrations from src/sssb.conformance.test.ts.
   */
--export const APP_NAMESPACES = ['welcome', 'dashboard', 'items', 'personalDataSections'] as const
-+export const APP_NAMESPACES = ['welcome', 'dashboard'] as const
+-export const APP_NAMESPACES = ['welcome', 'nav', 'dashboard', 'items', 'personalDataSections'] as const
++export const APP_NAMESPACES = ['welcome', 'nav', 'dashboard'] as const
  
  /**
   * The app's catalog for one locale. Framework code (the next-intl request config, the parity tests)
