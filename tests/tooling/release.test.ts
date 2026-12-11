@@ -1,8 +1,18 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+    chmodSync,
+    copyFileSync,
+    cpSync,
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    rmSync,
+    symlinkSync,
+    writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { makeTestTmpDir } from '../support/tmp-dir'
 import {
     bump,
@@ -10,11 +20,16 @@ import {
     candidateNotes,
     check,
     impliedVersion,
+    isTransientPublishFailure,
+    NPM_PUBLISH,
+    NPM_PUBLISH_FLAGS,
     nextCandidate,
     prepare,
     unwrap,
     preflight,
     publishable,
+    publishWithRetry,
+    PUBLISH_RETRY_DELAYS_MS,
     verifyRelease,
     waitForChecks,
 } from '../../scripts/release.mjs'
@@ -993,6 +1008,221 @@ describe('release preflight (the job holding the id-token)', () => {
             const tgz = tarball(root, `${String(manifest.version)}-${String(manifest.private)}.tgz`, manifest)
             await expect(preflight(root, '0.2.0', SHA, [tgz], registry())).rejects.toThrow(reason)
         }
+    })
+})
+
+// safeinsights/sssb#537: v0.21.0's `@sssb/tools` publish failed on Sigstore's transparency log (a 500) after four
+// packages had published, and the release sat half-published until it was re-run by hand.
+describe('release publish (one tarball, retried on transient failures)', () => {
+    const file = '/tmp/kit.tgz'
+    const base = { file, name: '@sssb/kit', version: '0.2.0', sha: SHA }
+    const KIT_ATTESTATION = '/attestations/%40sssb%2Fkit@0.2.0'
+    const failure = (code: string) => ({ status: 1, output: `npm notice ...\nnpm error code ${code}\nnpm error ...\n` })
+    const ok = { status: 0, output: '+ @sssb/kit@0.2.0\n' }
+
+    /** npm answering from a script, one answer per attempt, and recording each command. */
+    function npm(...answers: { status: number | null; output: string }[]) {
+        const calls: string[][] = []
+        return {
+            calls,
+            run: (args: string[]) => {
+                calls.push(args)
+                const answer = answers[calls.length - 1]
+                if (!answer) throw new Error('npm ran more often than the test expected')
+                return answer
+            },
+        }
+    }
+    const waits = () => {
+        const slept: number[] = []
+        return { slept, sleep: async (ms: number) => void slept.push(ms) }
+    }
+    const quiet = () => {}
+
+    it('publishes with the pinned npm and provenance, once, when npm answers at once', async () => {
+        const n = npm(ok)
+        const w = waits()
+        const fetchImpl = vi.fn(registry())
+        expect(await publishWithRetry({ ...base, run: n.run, sleep: w.sleep, fetchImpl, log: quiet })).toBe('published')
+        expect(n.calls).toEqual([[...NPM_PUBLISH, file, ...NPM_PUBLISH_FLAGS]])
+        expect(NPM_PUBLISH_FLAGS).toContain('--provenance')
+        expect(w.slept).toEqual([])
+        expect(fetchImpl).not.toHaveBeenCalled()
+    })
+
+    it('retries a transient failure after its wait, asking npm first, and keeps provenance on every attempt', async () => {
+        const n = npm(failure('TLOG_CREATE_ENTRY_ERROR'), failure('E503'), ok)
+        const w = waits()
+        const fetchImpl = vi.fn(registry())
+        const lines: string[] = []
+        const outcome = await publishWithRetry({
+            ...base,
+            run: n.run,
+            sleep: w.sleep,
+            fetchImpl,
+            log: (l) => lines.push(l),
+        })
+        expect(outcome).toBe('published')
+        expect(n.calls).toHaveLength(3)
+        for (const call of n.calls) expect(call).toEqual([...NPM_PUBLISH, file, ...NPM_PUBLISH_FLAGS])
+        expect(w.slept).toEqual(PUBLISH_RETRY_DELAYS_MS.slice(0, 2))
+        // before each retry, npm was asked what it holds
+        expect(fetchImpl.mock.calls.filter(([url]) => String(url).endsWith(KIT_ATTESTATION))).toHaveLength(2)
+        expect(lines.join('\n')).toMatch(/attempt 1 of 4 failed \(TLOG_CREATE_ENTRY_ERROR\); trying again in 30 s/)
+    })
+
+    it('stops, done, when an attempt it saw fail had in fact landed: npm holds the version from this commit', async () => {
+        const n = npm(failure('E502'))
+        const w = waits()
+        const fetchImpl = registry({ [KIT_ATTESTATION]: attestation(SHA) })
+        expect(await publishWithRetry({ ...base, run: n.run, sleep: w.sleep, fetchImpl, log: quiet })).toBe('already')
+        expect(n.calls).toHaveLength(1)
+    })
+
+    it('fails before a retry when npm holds the version from another commit', async () => {
+        const n = npm(failure('ECONNRESET'))
+        const fetchImpl = registry({ [KIT_ATTESTATION]: attestation(OTHER_SHA) })
+        await expect(
+            publishWithRetry({ ...base, run: n.run, sleep: waits().sleep, fetchImpl, log: quiet }),
+        ).rejects.toThrow(/on npm from b{40}, not this release/)
+        expect(n.calls).toHaveLength(1)
+    })
+
+    it.each(['E403', 'E401', 'EOTP', 'EINVALIDPACKAGENAME', 'E404'])('never retries %s', async (code) => {
+        const n = npm(failure(code))
+        const w = waits()
+        await expect(
+            publishWithRetry({ ...base, run: n.run, sleep: w.sleep, fetchImpl: registry(), log: quiet }),
+        ).rejects.toThrow(new RegExp(`npm publish failed \\(${code}\\), which is not worth retrying`))
+        expect(n.calls).toHaveLength(1)
+        expect(w.slept).toEqual([])
+    })
+
+    it('never retries a failure that names no code, or mixes a transient code with a fatal one', async () => {
+        for (const answer of [
+            { status: 1, output: 'something went wrong\n' },
+            { status: null, output: '' },
+            { status: 1, output: 'npm error code E503\nnpm error code E403\n' },
+        ]) {
+            const n = npm(answer)
+            await expect(
+                publishWithRetry({ ...base, run: n.run, sleep: waits().sleep, fetchImpl: registry(), log: quiet }),
+            ).rejects.toThrow(/not worth retrying/)
+            expect(n.calls).toHaveLength(1)
+        }
+    })
+
+    it('gives up after four attempts, having waited 30, 90 and 270 s', async () => {
+        const n = npm(failure('E500'), failure('E429'), failure('ETIMEDOUT'), failure('EAI_AGAIN'))
+        const w = waits()
+        await expect(
+            publishWithRetry({ ...base, run: n.run, sleep: w.sleep, fetchImpl: registry(), log: quiet }),
+        ).rejects.toThrow(/failed 4 times, the last with EAI_AGAIN/)
+        expect(n.calls).toHaveLength(4)
+        expect(w.slept).toEqual([30_000, 90_000, 270_000])
+    })
+
+    it("reads npm's conflict as done only once the provenance names this commit", async () => {
+        const conflict = {
+            status: 1,
+            output: 'npm error code E403\nnpm error 403 You cannot publish over the previously published versions: 0.2.0.\n',
+        }
+        // the provenance appears on the second look
+        let looks = 0
+        const late = async (url: string | URL | Request) => {
+            if (String(url).endsWith(KIT_ATTESTATION) && ++looks >= 2)
+                return registry({ [KIT_ATTESTATION]: attestation(SHA) })(url)
+            return { status: 200, ok: true, json: async () => ({}) } as Response
+        }
+        const n1 = npm(conflict)
+        expect(
+            await publishWithRetry({ ...base, run: n1.run, sleep: waits().sleep, fetchImpl: late, log: quiet }),
+        ).toBe('already')
+        const n2 = npm({ status: 1, output: 'npm error code EPUBLISHCONFLICT\n' })
+        await expect(
+            publishWithRetry({
+                ...base,
+                run: n2.run,
+                sleep: waits().sleep,
+                fetchImpl: registry({ [KIT_ATTESTATION]: attestation(OTHER_SHA) }),
+                log: quiet,
+            }),
+        ).rejects.toThrow(/on npm from b{40}, not this release/)
+        // a version the registry has but whose provenance never appears: never read as ours
+        const n3 = npm(conflict)
+        const w3 = waits()
+        await expect(
+            publishWithRetry({
+                ...base,
+                run: n3.run,
+                sleep: w3.sleep,
+                fetchImpl: registry({ '/%40sssb%2Fkit/0.2.0': { status: 200, body: {} } }),
+                log: quiet,
+            }),
+        ).rejects.toThrow(/provenance names no commit yet; check it by hand/)
+        expect(n3.calls).toHaveLength(1)
+        expect(w3.slept.length).toBeGreaterThan(0)
+    })
+
+    it('rehearses with --dry-run and never asks npm what it holds', async () => {
+        const n = npm(failure('E503'), ok)
+        const fetchImpl = vi.fn(registry({ [KIT_ATTESTATION]: attestation(SHA) }))
+        expect(
+            await publishWithRetry({ ...base, dryRun: true, run: n.run, sleep: waits().sleep, fetchImpl, log: quiet }),
+        ).toBe('dry-run')
+        expect(n.calls[0]).toEqual([...NPM_PUBLISH, file, ...NPM_PUBLISH_FLAGS, '--dry-run'])
+        expect(fetchImpl).not.toHaveBeenCalled()
+    })
+
+    it('reads the transient codes and nothing else as transient', () => {
+        for (const codes of [
+            ['TLOG_CREATE_ENTRY_ERROR'],
+            ['E500'],
+            ['E503', 'E502'],
+            ['E429'],
+            ['ETIMEDOUT'],
+            ['ECONNRESET'],
+            ['EAI_AGAIN'],
+        ]) {
+            expect(isTransientPublishFailure(codes), codes.join()).toBe(true)
+        }
+        for (const codes of [[], ['E403'], ['EPUBLISHCONFLICT'], ['E400'], ['E5000'], ['E503', 'EOTP']]) {
+            expect(isTransientPublishFailure(codes), codes.join()).toBe(false)
+        }
+    })
+
+    it('runs from the command line with the npm on PATH, as the publish job and the rehearsal run it', () => {
+        const root = workspace([])
+        const kitTgz = tarball(root, 'kit.tgz', { name: '@sssb/kit', version: '0.2.0' })
+        const bin = makeTestTmpDir('sssb-release-npx-')
+        const log = path.join(bin, 'calls.log')
+        writeFileSync(
+            path.join(bin, 'npx'),
+            `#!/usr/bin/env node\nrequire('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n')\n`,
+        )
+        chmodSync(path.join(bin, 'npx'), 0o755)
+        const result = spawnSync(process.execPath, [SCRIPT, 'publish', '0.2.0', SHA, kitTgz, '--dry-run'], {
+            cwd: root,
+            encoding: 'utf8',
+            env: {
+                ...process.env,
+                PATH: `${bin}${path.delimiter}${process.env['PATH'] ?? ''}`,
+                GITHUB_STEP_SUMMARY: '',
+            },
+        })
+        expect(result.stderr).toBe('')
+        expect(result.stdout).toBe('dry-run @sssb/kit@0.2.0\n')
+        expect(readFileSync(log, 'utf8')).toBe(
+            `${JSON.stringify([...NPM_PUBLISH.slice(1), kitTgz, ...NPM_PUBLISH_FLAGS, '--dry-run'])}\n`,
+        )
+        // a tarball at another version is refused before npm runs
+        const wrong = spawnSync(process.execPath, [SCRIPT, 'publish', '0.3.0', SHA, kitTgz, '--dry-run'], {
+            cwd: root,
+            encoding: 'utf8',
+            env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env['PATH'] ?? ''}` },
+        })
+        expect(wrong.status).toBe(1)
+        expect(wrong.stderr).toMatch(/is not a packed package at 0\.3\.0/)
     })
 })
 

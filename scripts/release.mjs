@@ -61,9 +61,9 @@
 //
 // Failures exit 1 with the reason on stderr. Children write to stderr too, so stdout carries only the result.
 import { Buffer } from 'node:buffer'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -613,6 +613,136 @@ export async function preflight(root, version, sha, files, fetchImpl = fetch) {
     return todo
 }
 
+/**
+ * The one npm publish command (`publish` runs it, `release-dry-run` rehearses it with `--dry-run`): npm 11.5.1 or later,
+ * for trusted publishing, pinned exactly, with provenance always. There is no fallback without `--provenance`.
+ */
+export const NPM_PUBLISH = ['npx', '--yes', 'npm@11.21.2', 'publish']
+export const NPM_PUBLISH_FLAGS = ['--access', 'public', '--provenance']
+/** The waits between a publish's attempts (safeinsights/sssb#537): four attempts in all. */
+export const PUBLISH_RETRY_DELAYS_MS = [30_000, 90_000, 270_000]
+/** How often, and how far apart, a publish npm calls a conflict asks npm's provenance whether it is this commit's. */
+const CONFLICT_CHECKS = 5
+const CONFLICT_CHECK_DELAY_MS = 20_000
+
+/**
+ * Whether a failed `npm publish` is worth another attempt, from the `npm error code <CODE>` lines npm prints: Sigstore's
+ * transparency log refusing an entry (`TLOG_CREATE_ENTRY_ERROR`, as v0.21.0's `@sssb/tools` met it), the registry's
+ * 5xx and 429, and the network's own (`ETIMEDOUT`, `ECONNRESET`, `EAI_AGAIN`). Anything else is not: a 403, a
+ * conflict, a validation error, or no code at all, which says npm did not get as far as an answer it could name.
+ * @param {string[]} codes
+ */
+export function isTransientPublishFailure(codes) {
+    const transient = (/** @type {string} */ code) =>
+        /^E5\d\d$/.test(code) ||
+        ['E429', 'TLOG_CREATE_ENTRY_ERROR', 'ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN'].includes(code)
+    return codes.length > 0 && codes.every(transient)
+}
+
+/** npm's answer to a version that is already on the registry, whoever published it. */
+const ALREADY_PUBLISHED = /\bEPUBLISHCONFLICT\b|cannot publish over (?:the )?previously published version/i
+
+/**
+ * THE PUBLISH, ONE TARBALL, retried on transient failures (safeinsights/sssb#537). Runs the pinned npm publish with
+ * provenance; on a failure whose every code is transient it waits (`PUBLISH_RETRY_DELAYS_MS`) and tries again, up to four
+ * attempts. Before each retry it asks npm's provenance which commit the version on npm, if any, was built from: this
+ * commit's means an earlier attempt's upload landed though its answer was lost, and the tarball is done; another
+ * commit's fails. npm calling the publish a conflict is read the same way, after giving the provenance time to appear:
+ * done only if it names this commit. Any other failure stops at once, naming npm's codes. With `dryRun`, npm's
+ * `--dry-run` and no question to npm about what it holds. Returns `published` or `already` (`dry-run` for a rehearsal).
+ * @param {{ file: string, name: string, version: string, sha: string, dryRun?: boolean,
+ *   run?: (args: string[]) => { status: number | null, output: string },
+ *   fetchImpl?: typeof fetch, sleep?: (ms: number) => Promise<unknown>, log?: (line: string) => void,
+ *   delaysMs?: number[] }} options
+ * @returns {Promise<'published' | 'already' | 'dry-run'>}
+ */
+export async function publishWithRetry({
+    file,
+    name,
+    version,
+    sha,
+    dryRun = false,
+    run = runNpm,
+    fetchImpl = fetch,
+    sleep = delay,
+    log = (line) => console.error(line),
+    delaysMs = PUBLISH_RETRY_DELAYS_MS,
+}) {
+    if (!SHA.test(sha)) throw new Error(`not a commit: '${sha}'`)
+    /** The commit npm's provenance names for this version, or why it could not say. */
+    const onNpm = async () => {
+        try {
+            return { commit: await attestedCommit(name, version, fetchImpl) }
+        } catch (error) {
+            return { unknown: error instanceof Error ? error.message : String(error) }
+        }
+    }
+    const attempts = delaysMs.length + 1
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+        if (attempt > 1 && !dryRun) {
+            const found = await onNpm()
+            if (found.commit === sha) {
+                log(`${name}@${version}: on npm from this commit after attempt ${attempt - 1}; done`)
+                return 'already'
+            }
+            if (found.commit)
+                throw new Error(`${name}@${version} is on npm from ${found.commit}, not this release (${sha})`)
+            if (found.unknown)
+                log(`${name}@${version}: npm could not say what it holds (${found.unknown}); publishing again`)
+        }
+        const { status, output } = run([...NPM_PUBLISH, file, ...NPM_PUBLISH_FLAGS, ...(dryRun ? ['--dry-run'] : [])])
+        if (status === 0) return dryRun ? 'dry-run' : 'published'
+        const codes = [...new Set([...output.matchAll(/npm error code (\S+)/g)].map((m) => m[1]))]
+        if (!dryRun && ALREADY_PUBLISHED.test(output)) {
+            // The version is on npm. Ours, if its provenance says so once it can be read.
+            for (let check = 1; check <= CONFLICT_CHECKS; check++) {
+                const found = await onNpm()
+                if (found.commit === sha) {
+                    log(`${name}@${version}: npm holds it already, from this commit; done`)
+                    return 'already'
+                }
+                if (found.commit) {
+                    throw new Error(`${name}@${version} is on npm from ${found.commit}, not this release (${sha})`)
+                }
+                if (check < CONFLICT_CHECKS) await sleep(CONFLICT_CHECK_DELAY_MS)
+            }
+            throw new Error(
+                `${name}@${version}: npm says it is published, but its provenance names no commit yet; check it by hand`,
+            )
+        }
+        const said = codes.length > 0 ? codes.join(', ') : 'no error code'
+        if (!isTransientPublishFailure(codes)) {
+            throw new Error(`${name}@${version}: npm publish failed (${said}), which is not worth retrying`)
+        }
+        if (attempt === attempts) {
+            throw new Error(`${name}@${version}: npm publish failed ${attempts} times, the last with ${said}`)
+        }
+        const wait = delaysMs[attempt - 1] ?? 0
+        log(
+            `${name}@${version}: attempt ${attempt} of ${attempts} failed (${said}); trying again in ${Math.round(wait / 1000)} s`,
+        )
+        await sleep(wait)
+    }
+    throw new Error('unreachable')
+}
+
+/**
+ * Runs an npm command, its output shown as it would be and also returned, stdout and stderr together.
+ * @param {string[]} args
+ */
+function runNpm(args) {
+    const [command = '', ...rest] = args
+    const result = spawnSync(command, rest, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    if (result.stdout) process.stdout.write(result.stdout)
+    if (result.stderr) process.stderr.write(result.stderr)
+    if (result.error)
+        return {
+            status: null,
+            output: `npm error code ${/** @type {NodeJS.ErrnoException} */ (result.error).code ?? 'ESPAWN'}\n`,
+        }
+    return { status: result.status, output: `${result.stdout ?? ''}\n${result.stderr ?? ''}` }
+}
+
 /** The package whose tarball carries the release stamp. */
 const KIT_NAME = '@sssb/kit'
 
@@ -1160,6 +1290,23 @@ async function main(argv) {
     if (command === 'preflight' && rest.length >= 3) {
         const [version, sha, ...files] = rest
         console.log(JSON.stringify(await preflight(root, version, sha, files)))
+        return
+    }
+    if (command === 'publish' && (rest.length === 3 || (rest.length === 4 && rest[3] === '--dry-run'))) {
+        const [version, sha, file] = rest
+        const dryRun = rest[3] === '--dry-run'
+        if (!PLAIN_VERSION.test(version)) throw new Error(`not a release version: '${version}'`)
+        const manifest = packedManifest(file)
+        if (manifest === null || typeof manifest.name !== 'string' || manifest.version !== version) {
+            throw new Error(`${file} is not a packed package at ${version}`)
+        }
+        const summary = process.env.GITHUB_STEP_SUMMARY
+        const log = (/** @type {string} */ line) => {
+            console.error(line)
+            if (summary) appendFileSync(summary, `${line}\n\n`)
+        }
+        const outcome = await publishWithRetry({ file, name: manifest.name, version, sha, dryRun, log })
+        console.log(`${outcome} ${manifest.name}@${version}`)
         return
     }
     if (command === 'verify-release' && rest.length === 1) {
