@@ -124,7 +124,7 @@ export async function teamScreenProps(user: AuthUser): Promise<{
 }
 
 /** The longest team name SSSB accepts. */
-export const TEAM_NAME_MAX_LENGTH = 80
+const TEAM_NAME_MAX_LENGTH = 80
 
 /**
  * A team name as SSSB stores it: trimmed, 1 to {@link TEAM_NAME_MAX_LENGTH} characters, with no control characters
