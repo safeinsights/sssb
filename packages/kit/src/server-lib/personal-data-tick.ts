@@ -13,7 +13,11 @@ export interface PersonalDataTickResult {
     erasures: PersonalDataDrainResult
     /** The replay after a backup restore; null where no erasure log is kept (storage `none`). */
     erasureReplay: ErasureReplayResult | null
-    /** The export half of the drain; an export waiting for its tenant's log to be replayed counts as `deferred`. */
+    /**
+     * The export half of the drain; an export waiting for its tenant's log to be replayed (`export.replay`), or left
+     * unclaimed with too little of the tick left to make its copy (`export.deadline`), counts as `deferred`; the
+     * latter are also warned of, once per tick.
+     */
     exports: PersonalDataDrainResult
 }
 
@@ -45,7 +49,8 @@ export interface PersonalDataTickResult {
  * counts as `deferred`, as does an export whose run released it.
  *
  * A SLOW ERASURE does not take the rest of the tick: given `eraseDeadline` (the scheduled tick passes its start plus
- * `PERSONAL_DATA_ERASE_DEADLINE_MS`, ../db/drain-budget.ts), an erasure's run past it starts no further step or
+ * `PERSONAL_DATA_ERASE_DEADLINE_MS`, moved later with the windows after drains that overran: ../db/drain-budget.ts), an
+ * erasure's run past it starts no further step or
  * provider call and releases its request, due again, which counts as `deferred`; the replay and the exports then run in
  * what is left of their windows.
  */
@@ -61,11 +66,14 @@ export async function runPersonalDataTick(
     const runDeps = Object.create(deps, {
         replayVerdicts: { value: verdicts, enumerable: true },
     }) as PersonalDataRunDeps
+    // Exports left unclaimed with too little of the tick left (`export.deadline`): said once, after the export half.
+    let leftForTime = 0
     const run = async (tenantId: string, requestId: string) => {
         const outcome = await runPersonalDataRequest(db, tenantId, requestId, runDeps, now)
         if (outcome.outcome === 'failed') return 'failed' as const
-        // Left due for a later tick, nothing spent: an export waiting for its tenant's log, an erasure released at its
-        // deadline.
+        if (outcome.outcome === 'skipped' && outcome.reason === 'export.deadline') leftForTime++
+        // Left due for a later tick, nothing spent: an export waiting for its tenant's log, or left unclaimed with too
+        // little of the tick left; an erasure released at its deadline, or left to the replay.
         return outcome.outcome === 'skipped' && outcome.reason !== undefined ? ('deferred' as const) : ('ran' as const)
     }
     const erasures = await runDuePersonalDataRequests(db, now, run, budgets.erasures, ['erase'])
@@ -82,5 +90,12 @@ export async function runPersonalDataTick(
     // Only now, with every erasure a restore undid that the replay reached reopened (`running`): the run cancels an
     // export whose person has one running, and replays its own tenant's log first where the replay left no verdict.
     const exports = await runDuePersonalDataRequests(db, now, run, budgets.exports, ['export'])
+    if (leftForTime > 0) {
+        // Nothing else records it: the run writes nothing to the row, and no attempt is spent, so an export left on
+        // every tick that reaches it late waits for as long as that recurs (safeinsights/sssb#471).
+        console.warn(
+            `SSSB personal data: ${leftForTime} export(s) left due on this tick with too little of it left to make a copy (export.deadline); they stay due, and a tick that reaches them in time makes them`,
+        )
+    }
     return { erasures, erasureReplay, exports }
 }

@@ -9,7 +9,8 @@ import enFramework from '../../i18n/messages/en.json'
  * The real sign-in form with Clerk's hook replaced: where it sends the browser once sign-in completes, and the second
  * step Clerk asks for. `returnTo` comes from the URL, so a value that would leave the origin goes to `/` instead,
  * whatever the page passed. Nothing is submitted before clerk-js has loaded, and a session Clerk created for an attempt
- * whose `finalize` failed is signed out on Back or from the form's Sign out button (safeinsights/sssb#198). Never run against a real Clerk instance (cutover row `auth-dev`).
+ * whose `finalize` failed is signed out on Back or from the form's Sign out button (safeinsights/sssb#198). The form has
+ * run once against a real Clerk instance (cutover row `auth-second-factor`, 2026-12-06); these tests do not.
  */
 type Answer = { error: { code: string } | null }
 type Verification = { strategy?: string; status?: string; expireAt?: Date | string | null }
