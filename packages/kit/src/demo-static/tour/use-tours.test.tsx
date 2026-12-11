@@ -1271,9 +1271,15 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
             window.localStorage.removeItem('app-simulator-tour-fast')
             driver.setDriverSpeed(1)
         })
-        await act(async () => {
+        // Started outside `act`, as a real click is: React renders the reset on its own schedule, after the start's
+        // promise chain has reached the first step (inside `act` the render would come first and prove nothing).
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false
+        try {
             handle.current.tab!.onStart('card-staged')
-        })
+            await sleep(300)
+        } finally {
+            ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        }
         const marker = () =>
             JSON.parse(window.sessionStorage.getItem('app-simulator-tour') ?? '{}') as {
                 baselines?: Record<string, { mail?: string | null }>
