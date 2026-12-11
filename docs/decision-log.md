@@ -12915,6 +12915,7 @@ job was re-run by hand. Decisions made here:
 - **No `workflow_run` backstop that re-runs a failed tag run.** It would be a second workflow holding `actions: write`,
   started by the release's own runs and never reviewed in one of them. The in-step retry covers the failure seen.
   "Re-run failed jobs" stays the answer for anything else, and the preflight already makes it safe.
+
 ## Saying when personal-data requests stay due (2026-12-11, `fix/personal-data-overdue`, safeinsights/sssb#485)
 
 safeinsights/sssb#485 left two questions open. Decisions made here:
