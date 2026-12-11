@@ -1304,7 +1304,7 @@ The generated app carries a security page, `apps/<app>/src/app/[locale]/(account
 `apps/starter/src/app/[locale]/(account)/security/page.tsx`, with a client glue beside it): a person sets up an
 authenticator app (a QR code, its secret as text, a code that proves the app has it), is shown ten backup codes once,
 and can replace the codes or remove the app, proving it is them again first. The header's user menu links to it
-(`onSecurity` in `header-glue.tsx`, and `securityHref` on `RealUserMenu` in the protected layout). The page reads only
+(`onSecurity` in `frame-glue.tsx`, and `securityHref` on `RealUserMenu` in the protected layout). The page reads only
 the session: everything it changes is the signed-in person's own, and its client names no account. It lives in the
 `(account)` group, outside `(protected)`, whose minimal layout turns nobody away, so it carries no header and links back
 to the app itself (`homeHref`).
