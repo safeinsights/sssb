@@ -48,6 +48,21 @@ vi.mock('@sssb/app-config/tours', () => ({
                 { textKey: 'probe.two', script: [['click', '[data-testid="app-go"]']] },
             ],
         },
+        {
+            // A step that waits, then clicks: the prompt must hold the click until the viewer continues.
+            id: 'paused',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['pause', 3000],
+                        ['click', '[data-testid="app-go"]'],
+                    ],
+                },
+            ],
+        },
     ],
 }))
 
@@ -326,7 +341,7 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
     const step = () => byTestId('tour-progress')?.getAttribute('data-step') ?? null
 
     /** The app under the tour: a button that counts its clicks, and a document listener a click-outside would use. */
-    async function mountGuarded(options: { reducedMotion?: boolean } = {}) {
+    async function mountGuarded(options: { reducedMotion?: boolean; tour?: string } = {}) {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
         // Fast, as the Tours tab's switch would leave it: the engine reads the preference when it mounts.
         window.localStorage.setItem('app-simulator-tour-fast', 'true')
@@ -371,7 +386,7 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
             driver.setDriverSpeed(1)
         })
         await act(async () => {
-            handle.current.tab!.onStart('guarded')
+            handle.current.tab!.onStart(options.tour ?? 'guarded')
         })
         await act(() => sleep(100))
         return { appClicks, documentClicks, handle }
@@ -474,6 +489,123 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
         } finally {
             field.remove()
         }
+    })
+
+    it('holds what a modified key, a paste or a drop would write into a field', async () => {
+        await mountGuarded()
+        const field = document.createElement('input')
+        document.body.append(field)
+        try {
+            const events = [
+                new InputEvent('beforeinput', { inputType: 'insertFromPaste', bubbles: true, cancelable: true }),
+                new Event('paste', { bubbles: true, cancelable: true }),
+                new Event('cut', { bubbles: true, cancelable: true }),
+                new Event('drop', { bubbles: true, cancelable: true }),
+            ]
+            await act(async () => {
+                for (const event of events) field.dispatchEvent(event)
+            })
+            expect(events.map((event) => event.defaultPrevented)).toEqual([true, true, true, true])
+        } finally {
+            field.remove()
+        }
+    })
+
+    it("holds a held Enter's repeats, an Enter under the prompt, and an arrow on a control", async () => {
+        await mountGuarded()
+        const repeat = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+        await act(async () => {
+            document.body.dispatchEvent(repeat)
+        })
+        await act(() => sleep(400))
+        expect(repeat.defaultPrevented).toBe(true)
+        expect(step()).toBe('1')
+
+        await press('Escape')
+        expect(byTestId('tour-guard')).not.toBeNull()
+        await press('Enter')
+        await act(() => sleep(400))
+        expect(step()).toBe('1')
+        await act(async () => {
+            byTestId('tour-guard-continue')!.click()
+        })
+
+        const tab = document.createElement('button')
+        tab.setAttribute('role', 'tab')
+        document.body.append(tab)
+        try {
+            const arrow = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+            const scroll = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+            const up = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true })
+            await act(async () => {
+                tab.dispatchEvent(arrow)
+                tab.dispatchEvent(up)
+                document.body.dispatchEvent(scroll)
+            })
+            expect(arrow.defaultPrevented).toBe(true)
+            expect(up.defaultPrevented).toBe(true)
+            expect(scroll.defaultPrevented).toBe(false)
+        } finally {
+            tab.remove()
+        }
+    })
+
+    it('makes every frame on the page inert while the tour runs, and restores only the ones it made so', async () => {
+        const already = document.createElement('iframe')
+        already.setAttribute('inert', '')
+        const frame = document.createElement('iframe')
+        document.body.append(already, frame)
+        try {
+            await mountGuarded()
+            const late = document.createElement('iframe')
+            document.body.append(late)
+            await act(() => sleep(20))
+            expect(frame.hasAttribute('inert')).toBe(true)
+            expect(late.hasAttribute('inert')).toBe(true)
+            await act(async () => {
+                byTestId('tour-exit')!.click()
+            })
+            expect(frame.hasAttribute('inert')).toBe(false)
+            expect(late.hasAttribute('inert')).toBe(false)
+            expect(already.hasAttribute('inert')).toBe(true)
+            late.remove()
+        } finally {
+            already.remove()
+            frame.remove()
+        }
+    })
+
+    it('pauses the ghost while the prompt asks, and lets it go on after Continue', async () => {
+        const { appClicks } = await mountGuarded({ tour: 'paused' })
+        // Fast scales the 30 s pause to 600 ms: the prompt opens during it, and the click waits for the viewer.
+        await viewerClick()
+        await act(() => sleep(1_200))
+        expect(appClicks).not.toHaveBeenCalled()
+        await act(async () => {
+            byTestId('tour-guard-continue')!.click()
+        })
+        await act(() => sleep(600))
+        expect(appClicks).toHaveBeenCalledTimes(1)
+    })
+
+    it("keeps a press on the bar from the document, where a menu's click-outside listens", async () => {
+        const { documentClicks } = await mountGuarded()
+        await act(async () => {
+            byTestId('tour-bar-fast')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+        })
+        expect(documentClicks).not.toHaveBeenCalled()
+    })
+
+    it('writes a miss into the resume marker as it is recorded', async () => {
+        await mountGuarded()
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        // The second step's script clicks the app's button; take its hook away first, so the click misses.
+        byTestId('app-go')!.setAttribute('data-testid', 'app-gone')
+        await act(() => sleep(3_000))
+        const marker = JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!) as { misses: unknown[] }
+        expect(marker.misses).toEqual([{ action: 'click', target: '[data-testid="app-go"]' }])
     })
 
     it('drops the blur under reduced motion and keeps the dim', async () => {

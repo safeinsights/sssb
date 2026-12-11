@@ -7,6 +7,7 @@ import type { ToursAppProps } from '../../components/simulator/tours-app'
 import type { TourMiss, TourStep } from './contracts'
 import {
     cancelScript,
+    setDriverPaused,
     claimDriver,
     hideCursor,
     isDriving,
@@ -113,8 +114,6 @@ function pointIsOn(x: number, y: number, selector: string): boolean {
     }
 }
 
-const FORM_CONTROL =
-    'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="combobox"], [role="listbox"], [role="slider"], [role="spinbutton"]'
 const NAVIGATION_KEYS = new Set([
     'Tab',
     'Shift',
@@ -128,27 +127,45 @@ const NAVIGATION_KEYS = new Set([
     'ArrowRight',
 ])
 
+/** Blur whatever the ghost left focused in the app or the panel (never the tour's own controls). */
+function releaseAppFocus() {
+    const active = document.activeElement
+    if (!(active instanceof HTMLElement) || active === document.body) return
+    if (active.closest(`[${TOUR_CONTROL_ATTR}]`)) return
+    active.blur()
+}
+
+/** Whether an event is aimed at the tour's own controls (the bar, the report, a dialog), which the guard leaves be. */
+function atTourControl(event: Event): boolean {
+    return event.target instanceof Element && event.target.closest(`[${TOUR_CONTROL_ATTR}]`) !== null
+}
+
 /**
- * What the keyboard guard does with a key aimed at the page (never at the tour's own controls) while a tour runs:
- * Enter is Next (the ghost may leave focus in an app field, where Enter would submit it), Esc offers to leave, keys
- * that only move focus or scroll pass, and everything else, which would type into the app or press its buttons, is
- * held back. A key held with Ctrl, Meta or Alt (a reload, the browser's own shortcuts) always passes.
+ * What the keyboard guard does with a key aimed at the page (never at the tour's own controls) while a tour runs.
+ * - Enter is Next (the ghost may leave focus in an app field, where Enter would submit it), once per press: a held
+ *   Enter's repeats are held, so it cannot run every step's submissions in turn.
+ * - Esc offers to leave.
+ * - Tab passes, and so do the keys that scroll, while focus is on the page itself (on a control they would act: an
+ *   arrow moves a tab list or a radio group).
+ * - A key held with Ctrl, Meta or Alt passes (a reload, the browser's own shortcuts). Whatever such a key would
+ *   write into a field (a paste, a cut, an undo, an AltGr character) is held by the input guard instead.
+ * - Everything else, which would type into the app or press its buttons, is held.
  */
 function guardKey(
-    event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'target'>,
+    event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'target' | 'repeat' | 'isComposing'>,
 ): 'next' | 'prompt' | 'pass' | 'hold' {
-    if (event.ctrlKey || event.metaKey || event.altKey) return 'pass'
     const target = event.target instanceof Element ? event.target : null
     if (target?.closest(`[${TOUR_CONTROL_ATTR}]`)) return 'pass'
-    if (event.key === 'Enter') return 'next'
+    // An input method's keys, and a modified Enter (Ctrl+Enter submits a form, as Enter does), are never the page's.
+    if (event.isComposing || event.key === 'Process') return 'hold'
+    if (event.ctrlKey || event.metaKey || event.altKey) return event.key === 'Enter' ? 'hold' : 'pass'
+    if (event.key === 'Enter') return event.repeat ? 'hold' : 'next'
     if (event.key === 'Escape') return 'prompt'
     if (event.key === 'Tab' || event.key === 'Shift') return 'pass'
-    const onControl = target?.closest(FORM_CONTROL) != null
-    if (NAVIGATION_KEYS.has(event.key) || /^F\d{1,2}$/.test(event.key)) return onControl ? 'hold' : 'pass'
+    const onPage = target === null || target === document.body || target === document.documentElement
+    if (NAVIGATION_KEYS.has(event.key) || /^F\d{1,2}$/.test(event.key)) return onPage ? 'pass' : 'hold'
     // Space scrolls a page whose focus is nowhere in particular; on a button or a field it would act.
-    if (event.key === ' ' && (target === null || target === document.body || target === document.documentElement)) {
-        return 'pass'
-    }
+    if (event.key === ' ' && onPage) return 'pass'
     return 'hold'
 }
 
@@ -186,6 +203,9 @@ export function useTours(
     const [fast, setFast] = useState(false)
     // The click guard's prompt (safeinsights/sssb#520): up after a stray click or Esc, until Continue or Leave.
     const [guardPrompt, setGuardPrompt] = useState(false)
+    // A start is building its world (a reset, a preset): the shield is already up, so a click cannot change the world
+    // the tour is about to describe, but there is no step to prompt about yet.
+    const [starting, setStarting] = useState(false)
 
     // Read by the scroll listener, which is registered once and must not be re-registered per step.
     // Synced in an effect rather than written during render: a ref write during render is banned
@@ -244,6 +264,7 @@ export function useTours(
         setIdx(next)
         setDerailed(false)
         setGuardPrompt(false)
+        setStarting(false)
         setReport(null)
         // The vignette lights AFTER the entry script, not before it: the script is usually what puts
         // the target on screen (it navigates, or opens a panel tab), so lighting first would race it —
@@ -258,6 +279,9 @@ export function useTours(
             // started — a step whose script navigates has moved the story on purpose.
             stepLocationRef.current = window.location.href
             setSpotlight(step.spotlight ?? null)
+            // The ghost leaves focus where it typed. Take it back to the page, so a key the viewer presses next
+            // scrolls rather than reaching the app's field (the guard holds it either way); the value stays.
+            releaseAppFocus()
         })
     }
 
@@ -273,6 +297,7 @@ export function useTours(
         setSpotlight(null)
         setDerailed(false)
         setGuardPrompt(false)
+        setStarting(false)
     }
 
     async function start(tourId: string) {
@@ -289,6 +314,7 @@ export function useTours(
         // clicked. On a server host this reloads, and the resume marker takes over.
         writeResumeMarker({ tourId, idx: 0 })
         if (target.snapshot && onSnapshot) {
+            setStarting(true)
             // A host that could not produce the world answers false; one whose request failed outright
             // (a network error, a throw) is the same miss, never an unhandled rejection that leaves the
             // resume marker pointing at a tour that never began.
@@ -302,6 +328,7 @@ export function useTours(
             // Unmounted, taken over or started again while the host produced the world: this start drives nothing
             // more (an engine mounted meanwhile carries the miss and resumes the tour).
             if (runTokenRef.current !== token) return
+            setStarting(false)
             if (miss) addMiss(miss)
         }
         goto(tourId, 0)
@@ -376,6 +403,7 @@ export function useTours(
             setSpotlight(null)
             setDerailed(false)
             setGuardPrompt(false)
+            setStarting(false)
         })
         claimRef.current = claim
         // Mount-only external-system reads: the persisted Fast preference, and a tour interrupted by a
@@ -522,6 +550,12 @@ export function useTours(
         nextRef.current = next
     })
 
+    // Read by the keyboard guard, registered once per tour: Enter is not Next while the prompt is asking.
+    const guardPromptRef = useRef(guardPrompt)
+    useEffect(() => {
+        guardPromptRef.current = guardPrompt
+    }, [guardPrompt])
+
     useEffect(() => {
         // The KEYBOARD half of the click guard (the shield is the pointer half). Capture phase on the window, so a
         // key aimed at the page is decided before the app's own handlers see it.
@@ -531,11 +565,69 @@ export function useTours(
             if (verdict === 'pass') return
             event.preventDefault()
             event.stopPropagation()
+            // With the prompt up, Esc from anywhere is Continue (inside the dialog, its own handler says so), and
+            // nothing else moves the tour.
+            if (guardPromptRef.current) {
+                if (verdict === 'prompt') setGuardPrompt(false)
+                return
+            }
             if (verdict === 'next') void nextRef.current()
             if (verdict === 'prompt') setGuardPrompt(true)
         }
+        // The same key's keyup and keypress, held with it: a browser that clicks a button on Space's keyup, or an
+        // app that listens for either, must not act on a key the guard held.
+        const onKeyOther = (event: KeyboardEvent) => {
+            if (guardKey(event) === 'pass') return
+            event.preventDefault()
+            event.stopPropagation()
+        }
+        // The INPUT guard: what a key with a modifier, a paste, a drop, dictation or an input method would write into
+        // the field the ghost left focused. The ghost's own typing sets the value and fires `input`, never these.
+        const onWrite = (event: Event) => {
+            if (atTourControl(event)) return
+            event.preventDefault()
+            event.stopPropagation()
+        }
+        const writes = ['beforeinput', 'paste', 'cut', 'drop'] as const
         window.addEventListener('keydown', onKeyDown, true)
-        return () => window.removeEventListener('keydown', onKeyDown, true)
+        window.addEventListener('keyup', onKeyOther, true)
+        window.addEventListener('keypress', onKeyOther, true)
+        for (const kind of writes) window.addEventListener(kind, onWrite, true)
+        return () => {
+            window.removeEventListener('keydown', onKeyDown, true)
+            window.removeEventListener('keyup', onKeyOther, true)
+            window.removeEventListener('keypress', onKeyOther, true)
+            for (const kind of writes) window.removeEventListener(kind, onWrite, true)
+        }
+    }, [touring])
+
+    useEffect(() => {
+        // The prompt pauses the ghost where it is: a script that went on typing would pull focus out of the dialog,
+        // and one that went on clicking would change the world while the viewer is being asked.
+        setDriverPaused(touring && guardPrompt)
+        return () => setDriverPaused(false)
+    }, [touring, guardPrompt])
+
+    useEffect(() => {
+        // Frames are out of the guard's reach: a key inside one never reaches this window, and Tab can walk into it
+        // (an actor's frame has buttons that act on the world). While a tour runs every frame on the page is inert,
+        // which the driver never needs (it cannot reach into a frame either); the ones this made inert are restored.
+        if (!touring) return
+        const made = new Set<Element>()
+        const settle = () => {
+            for (const frame of document.querySelectorAll('iframe')) {
+                if (frame.hasAttribute('inert') || frame.closest(`[${TOUR_CONTROL_ATTR}]`)) continue
+                frame.setAttribute('inert', '')
+                made.add(frame)
+            }
+        }
+        settle()
+        const observer = new MutationObserver(settle)
+        observer.observe(document.body, { childList: true, subtree: true })
+        return () => {
+            observer.disconnect()
+            for (const frame of made) frame.removeAttribute('inert')
+        }
     }, [touring])
 
     const onFastChange = useCallback((value: boolean) => {
@@ -570,6 +662,7 @@ export function useTours(
         overlay: (
             <TourOverlay
                 active={touring}
+                shielded={touring || starting}
                 stepIndex={Math.max(idx, 0)}
                 total={steps.length}
                 narration={step ? t.rich(step.textKey, { b: (chunks) => <b>{chunks}</b> }) : null}

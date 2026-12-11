@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
 import type { TourMiss } from './contracts'
 import { CURSOR_ID, CURSOR_RING_ID } from './driver'
-import { PROMPT_Z, TOUR_CONTROL_ATTR, TourDialog, TourShield } from './tour-stage'
+import { PROMPT_Z, stopPress, TOUR_CONTROL_ATTR, TourDialog, TourShield } from './tour-stage'
 
 /**
  * Everything a running tour puts ON TOP of the app: the ghost cursor the driver moves, the vignette
@@ -45,6 +45,8 @@ export interface TourOverlayProps {
     onExit: () => void
     onResume: () => void
     onDismissReport: () => void
+    /** The shield is up: while a tour runs, and while a start builds its world before the first step. */
+    shielded: boolean
     /** A viewer's click on the shield, in viewport coordinates: the engine decides whether it is Next or stray. */
     onShieldPoint: (x: number, y: number) => void
     /** The guard's prompt is up ("You're in a guided tour"): Continue closes it, Leave ends the tour. */
@@ -84,6 +86,7 @@ export function TourOverlay({
     onExit,
     onResume,
     onDismissReport,
+    shielded,
     onShieldPoint,
     guardPrompt,
     onGuardContinue,
@@ -148,7 +151,7 @@ export function TourOverlay({
             ) : null}
 
             {/* The click guard (safeinsights/sssb#520): over the app and the Simulator panel, under the bar. */}
-            {active ? <TourShield onPoint={onShieldPoint} /> : null}
+            {shielded ? <TourShield onPoint={onShieldPoint} /> : null}
 
             {active && guardPrompt ? (
                 <TourDialog
@@ -184,6 +187,9 @@ export function TourOverlay({
                     aria-label={t('tourBarLabel')}
                     data-testid="tour-bar"
                     {...{ [TOUR_CONTROL_ATTR]: '' }}
+                    onPointerDown={stopPress}
+                    onMouseDown={stopPress}
+                    onTouchStart={stopPress}
                     style={barStyle}
                 >
                     <Group gap="md" wrap="nowrap" align="center">
@@ -261,6 +267,9 @@ export function TourOverlay({
                     data-testid="tour-report"
                     data-misses={report.misses.length}
                     {...{ [TOUR_CONTROL_ATTR]: '' }}
+                    onPointerDown={stopPress}
+                    onMouseDown={stopPress}
+                    onTouchStart={stopPress}
                     style={barStyle}
                 >
                     <Group gap="md" wrap="nowrap" align="center">

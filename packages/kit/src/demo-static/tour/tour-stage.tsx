@@ -29,15 +29,21 @@ export const TOUR_CONTROL_ATTR = 'data-tour-control'
 
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
 
-/** Whether the viewer asked for less motion. Read from the media query, and followed when it changes. */
+function readReducedMotion(): boolean {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia(REDUCED_MOTION).matches
+        : false
+}
+
+/**
+ * Whether the viewer asked for less motion. Read when the component first renders (a dialog only ever mounts on the
+ * client, so its first frame already knows), and followed when it changes.
+ */
 function usePrefersReducedMotion(): boolean {
-    const [reduced, setReduced] = useState(false)
+    const [reduced, setReduced] = useState(readReducedMotion)
     useEffect(() => {
         if (typeof window.matchMedia !== 'function') return
         const query = window.matchMedia(REDUCED_MOTION)
-        // Syncing with an external system (the media query), which is what setting state from an effect is for.
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setReduced(query.matches)
         const onChange = (event: MediaQueryListEvent) => setReduced(event.matches)
         query.addEventListener('change', onChange)
         return () => query.removeEventListener('change', onChange)
@@ -45,10 +51,46 @@ function usePrefersReducedMotion(): boolean {
     return reduced
 }
 
-/** Stops a pointer event here: nothing under the shield, and no document listener (a menu's click-outside), sees it. */
+/**
+ * Stops a pointer event here: nothing under the shield, and no document listener (a menu's click-outside), sees it.
+ * Immediate, because React may listen on the document itself (Next hydrates the whole document), where a plain
+ * `stopPropagation` would still let the document's later listeners run.
+ */
 function swallow(event: SyntheticEvent) {
     event.preventDefault()
     event.stopPropagation()
+    event.nativeEvent.stopImmediatePropagation()
+}
+
+/**
+ * Stops a press (and a touch, which React listens to passively, so it cannot be cancelled) from reaching the document,
+ * WITHOUT cancelling it: for the tour's own controls, whose buttons still need their focus and their click. A menu the
+ * ghost opened closes on a press its click-outside hears; a press on the bar or a dialog must not close it.
+ */
+export function stopPress(event: SyntheticEvent) {
+    event.stopPropagation()
+    event.nativeEvent.stopImmediatePropagation()
+}
+
+function canScroll(node: Element, deltaY: number): boolean {
+    const { overflowY } = getComputedStyle(node)
+    if (overflowY !== 'auto' && overflowY !== 'scroll') return false
+    if (node.scrollHeight <= node.clientHeight) return false
+    return deltaY > 0 ? node.scrollTop + node.clientHeight < node.scrollHeight : node.scrollTop > 0
+}
+
+/**
+ * The scroll box under a point, below the shield: the nearest ancestor of what is there that can scroll the way the
+ * wheel turned. Null when there is none, and the page itself scrolls, as it would without the shield.
+ */
+function scrollerAt(x: number, y: number, deltaY: number, shield: Element): Element | null {
+    if (typeof document.elementsFromPoint !== 'function') return null
+    const below = document.elementsFromPoint(x, y).find((element) => element !== shield)
+    for (let node = below ?? null; node && node !== document.body && node !== document.documentElement;) {
+        if (canScroll(node, deltaY)) return node
+        node = node.parentElement
+    }
+    return null
 }
 
 /**
@@ -56,13 +98,30 @@ function swallow(event: SyntheticEvent) {
  * step's own advance target (it counts as Next) from a stray one (it opens the prompt).
  */
 export function TourShield({ onPoint }: { onPoint: (x: number, y: number) => void }) {
+    const ref = useRef<HTMLDivElement | null>(null)
+    useEffect(() => {
+        // The wheel still reads: a scroll box under the shield (the Simulator panel's list, an app's own) scrolls as
+        // it would, and the page scrolls when there is none. Non-passive, so a scroll the shield hands on is not
+        // also the page's.
+        const shield = ref.current
+        if (!shield) return
+        const onWheel = (event: WheelEvent) => {
+            const scroller = scrollerAt(event.clientX, event.clientY, event.deltaY, shield)
+            if (!scroller) return
+            event.preventDefault()
+            scroller.scrollBy({ top: event.deltaY, left: event.deltaX })
+        }
+        shield.addEventListener('wheel', onWheel, { passive: false })
+        return () => shield.removeEventListener('wheel', onWheel)
+    }, [])
     return (
         <Box
+            ref={ref}
             aria-hidden
             data-testid="tour-shield"
             onPointerDown={swallow}
             onMouseDown={swallow}
-            onTouchStart={(event) => event.stopPropagation()}
+            onTouchStart={stopPress}
             onClick={(event) => {
                 swallow(event)
                 onPoint(event.clientX, event.clientY)
@@ -101,7 +160,7 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
     useEffect(() => {
         // Hand focus back to whatever held it once the card closes: the viewer's place, not the top of the page.
         const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
-        return () => previous?.focus()
+        return () => previous?.focus({ preventScroll: true })
     }, [])
 
     useEffect(() => {
@@ -129,6 +188,7 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
             {...{ [TOUR_CONTROL_ATTR]: '' }}
             onPointerDown={swallow}
             onMouseDown={swallow}
+            onTouchStart={stopPress}
             onClick={swallow}
             style={{
                 position: 'fixed',
@@ -151,10 +211,12 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                     aria-labelledby={headingId}
                     data-testid={testId}
                     onKeyDown={onKeyDown}
-                    // The backdrop swallows clicks; the card's own buttons must still get theirs.
+                    // The backdrop swallows clicks; the card's own buttons must still get theirs, and no press reaches
+                    // the document.
                     onClick={(event) => event.stopPropagation()}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onMouseDown={(event) => event.stopPropagation()}
+                    onPointerDown={stopPress}
+                    onMouseDown={stopPress}
+                    onTouchStart={stopPress}
                     style={{
                         width: 'min(560px, 100%)',
                         maxHeight: 'calc(100vh - 32px)',
