@@ -57,6 +57,9 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
     'personal-data.erased',
     'personal-data.erasure-cancelled',
     'personal-data.erasure-replayed',
+    // An erasure kept failing (or waited for the replay after a restore for a day) and the operators were told, once
+    // (safeinsights/sssb#379): detail `code`, the failing step's, and `attempts`.
+    'personal-data.erasure-stuck',
     // A person's copy of their data (safeinsights/sssb#101): asked for, made, downloaded by the person, cancelled (an
     // erasure opened, the account or the storage gone, or blocked and not asked for again), and expired (the copy
     // deleted).
@@ -115,6 +118,7 @@ const WHICH_KEY: Partial<Record<FrameworkAuditAction, string>> = {
     'org.binding-refused': 'reason',
     'org.time-zone-set': 'timeZone',
     'personal-data.erasure-paused': 'reason',
+    'personal-data.erasure-stuck': 'code',
     'personal-data.export-cancelled': 'reason',
 }
 

@@ -10,7 +10,9 @@
 //   sssb ci matrix [--apps <dirs>]               print the e2e shards and the static-demo apps (and write both to
 //                                                $GITHUB_OUTPUT as `e2e=` and `demo-static=`)
 //   sssb ci e2e-shards [--apps <dirs>]           print the e2e shard matrix alone (and write `matrix=`)
-//   sssb ci e2e [--app <dir>] [--project <p>]    run one shard (the app in the working directory by default)
+//   sssb ci e2e [--app <dir>] [--project <p>]    run one shard (the app in the working directory by default);
+//                                                `--project '!<p>'` runs every project a bare run would but <p>;
+//                                                a teardown whose owner it runs is not named, and runs after it
 //   sssb ci demo-static [--app <dir>]            build an app's static demo (each app's, with no --app), check its
 //                                                size, run its e2e
 //   sssb ci synth --filter <selector>            run `synth` in the infra package(s) a pnpm filter selects
@@ -22,7 +24,8 @@
 // `e2e-shards` and `matrix` import nothing outside Node, so they can run before `pnpm install`, from the package's
 // source; app-checks.yml's `discover` installs first because it runs `pnpm exec`.
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
     appLabels,
@@ -111,8 +114,10 @@ function warnLeftOut(root, apps, source) {
 
 /**
  * One shard per app running its own `test:e2e` script, UNLESS the app's Playwright config declares a project
- * literally named `destructive`, in which case it splits in two: the `chromium` project, and the destructive one
- * with `--workers=1 --no-deps`, whose specs still share one world with each other. Parallelism is only safe where
+ * literally named `destructive`, in which case it splits in two: every OTHER project a bare `playwright test` runs
+ * (`--project '!destructive'`, resolved when the shard runs, since only Playwright can read the config's project list;
+ * safeinsights/sssb#445), and the destructive one with `--workers=1 --no-deps`, whose specs still share one world with
+ * each other. Parallelism is only safe where
  * the worlds are separate, and separate runners have separate worlds, so shards buy it safely. Discovered from the
  * workspace's apps, never hand-listed, so a renamed or added app needs no edit to the workflow.
  * @param {string} root
@@ -128,7 +133,7 @@ export function e2eShards(root, apps = workspaceApps(root)) {
         const name = labels.get(app) ?? app
         const base = `pnpm exec sssb ci e2e --app ${app}`
         if (/name:\s*['"]destructive['"]/.test(readFileSync(config, 'utf8'))) {
-            shards.push({ name, app, project: 'chromium', run: `${base} --project chromium` })
+            shards.push({ name, app, project: '!destructive', run: `${base} --project '!destructive'` })
             shards.push({
                 name: `${name}-destructive`,
                 app,
@@ -149,6 +154,80 @@ export function e2eShards(root, apps = workspaceApps(root)) {
         taken.add(shard.name)
     }
     return shards
+}
+
+/**
+ * A Playwright reporter that writes, for `--list`, every project the config declares (its name, dependencies and
+ * teardown, which the JSON reporter leaves out) and the projects whose tests the run reaches, to the file
+ * `SSSB_PLAYWRIGHT_LISTING` names. Written to a temporary directory with the listing file, run by the app's own Playwright, and printing nothing.
+ */
+const LISTING_REPORTER = `module.exports = class {
+    printsToStdio() { return false }
+    onBegin(config, suite) {
+        const projects = config.projects.map((p) => ({ name: p.name, dependencies: p.dependencies ?? [], teardown: p.teardown ?? null }))
+        const reached = [...new Set(suite.allTests().map((t) => { let s = t.parent; while (s && !s.project()) s = s.parent; return s?.project()?.name }))]
+        require('node:fs').writeFileSync(process.env.SSSB_PLAYWRIGHT_LISTING, JSON.stringify({ projects, reached }))
+    }
+}
+`
+
+/**
+ * What Playwright lists for an app with these flags (`playwright test --list`, which loads the config and the test files
+ * and starts no web server): every project the config declares, with its dependencies and teardown, and the names of
+ * those whose tests the run would reach, in the config's order. Read through `LISTING_REPORTER` from a file of its own,
+ * never stdout, which the config's own code (a `console.log`, a dotenv banner) can write to. Fails rather than guess when
+ * Playwright cannot list them, or a project has no name, which only an empty `--project=` would select.
+ * @param {string} appDir
+ * @param {string[]} flags
+ * @returns {{ projects: { name: string, dependencies: string[], teardown: string | null }[], ran: string[] }}
+ */
+function playwrightListing(appDir, flags) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'sssb-ci-list-'))
+    const reporter = path.join(dir, 'listing-reporter.cjs')
+    const file = path.join(dir, 'listing.json')
+    try {
+        writeFileSync(reporter, LISTING_REPORTER)
+        const listing = spawnSync(
+            'pnpm',
+            ['exec', 'playwright', 'test', '--list', `--reporter=${reporter}`, ...flags],
+            {
+                cwd: appDir,
+                encoding: 'utf8',
+                env: { ...process.env, SSSB_PLAYWRIGHT_LISTING: file },
+                maxBuffer: 256 * 1024 * 1024,
+            },
+        )
+        /** @type {{ projects?: unknown, reached?: unknown } | undefined} */
+        let report
+        try {
+            report = JSON.parse(readFileSync(file, 'utf8'))
+        } catch {
+            report = undefined
+        }
+        const projects = report?.projects
+        const reached = report?.reached
+        if (listing.status !== 0 || !Array.isArray(projects) || !Array.isArray(reached)) {
+            throw new UsageError(
+                `sssb ci e2e: Playwright could not list ${appDir}'s projects (exit ${listing.status})\n${listing.stderr ?? ''}`,
+            )
+        }
+        const listed = projects.map((p) => ({
+            name: typeof p?.name === 'string' ? p.name : '',
+            dependencies: Array.isArray(p?.dependencies)
+                ? p.dependencies.filter((/** @type {unknown} */ d) => typeof d === 'string')
+                : [],
+            teardown: typeof p?.teardown === 'string' ? p.teardown : null,
+        }))
+        if (listed.some((p) => p.name === '')) {
+            throw new UsageError(
+                `sssb ci e2e: ${appDir} declares a Playwright project with no name, which this shard will not select by an empty --project=`,
+            )
+        }
+        const ran = new Set(reached.filter((/** @type {unknown} */ name) => typeof name === 'string'))
+        return { projects: listed, ran: [...new Set(listed.map((p) => p.name))].filter((name) => ran.has(name)) }
+    } finally {
+        rmSync(dir, { recursive: true, force: true })
+    }
 }
 
 /**
@@ -329,6 +408,45 @@ export async function run(args) {
         const project = takeOption(rest, '--project')
         if (rest.length > 0) throw new UsageError('usage: sssb ci e2e --app <dir> [--project <name>]')
         if (project === undefined) return sh(appDir, ['pnpm', 'run', 'test:e2e'])
+        if (project.startsWith('!')) {
+            // Every project but one: the shard beside an app's destructive one (safeinsights/sssb#445). Taken from
+            // Playwright's own listings, never the config's text: the projects a bare `playwright test` runs (its
+            // `default: false` ones stay out, as they do in an app that does not split), less the one; then listed
+            // again with exactly those flags, which must reach none of the excluded project's tests. A dependency on it,
+            // a name that matches it case-insensitively and a `*` in a name all would, and the shard refuses.
+            const except = project.slice(1)
+            const declared = playwrightListing(appDir, [])
+            if (!declared.projects.some((p) => p.name === except)) {
+                throw new UsageError(`sssb ci e2e: ${appDir} has no Playwright project named ${except}`)
+            }
+            // A teardown runs after the project that names it, when that project runs; Playwright brings it along. So
+            // a teardown whose owner the run reaches is not named itself, and the excluded project's must not run here,
+            // beside the tests it tears down. Nor can the destructive shard run it: its `--no-deps` drops teardowns
+            // too. Rather than leave it in no shard, the shard refuses. A teardown whose owner the run does not reach is
+            // run as a root by a bare run, and is named like any other project.
+            const teardownOf = new Map(declared.projects.flatMap((p) => (p.teardown ? [[p.name, p.teardown]] : [])))
+            const ownTeardown = teardownOf.get(except)
+            if (ownTeardown !== undefined) {
+                throw new UsageError(
+                    `sssb ci e2e: ${appDir}'s ${except} project declares a teardown (${ownTeardown}), which no shard can run after it: its shard runs with --no-deps, and this one runs beside it`,
+                )
+            }
+            const broughtAlong = new Set(declared.ran.flatMap((name) => teardownOf.get(name) ?? []))
+            const rest = declared.ran.filter((name) => name !== except && !broughtAlong.has(name))
+            if (rest.length === 0) {
+                throw new UsageError(
+                    `sssb ci e2e: ${appDir} has no Playwright project but ${except} that a bare \`playwright test\` runs, so this shard would run nothing`,
+                )
+            }
+            const flags = rest.map((name) => `--project=${name}`)
+            if (playwrightListing(appDir, flags).ran.includes(except)) {
+                throw new UsageError(
+                    `sssb ci e2e: in ${appDir}, ${flags.join(' ')} would also run ${except}'s tests (a project depends on it, or a name matches it): this shard runs beside ${except}'s, so it would race it`,
+                )
+            }
+            console.log(`sssb ci e2e: projects ${rest.join(', ')} (every one a bare run runs, but ${except})`)
+            return sh(appDir, ['pnpm', 'exec', 'playwright', 'test', ...flags])
+        }
         const extra = project === 'destructive' ? ['--workers=1', '--no-deps'] : []
         return sh(appDir, ['pnpm', 'exec', 'playwright', 'test', `--project=${project}`, ...extra])
     }

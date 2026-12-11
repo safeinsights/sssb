@@ -72,6 +72,7 @@ export const FRAMEWORK_AUDIT_GROUPS = {
         'personal-data.erased',
         'personal-data.erasure-cancelled',
         'personal-data.erasure-replayed',
+        'personal-data.erasure-stuck',
     ],
 } as const satisfies Readonly<Record<string, readonly FrameworkAuditAction[]>>
 

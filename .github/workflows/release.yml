@@ -166,9 +166,10 @@ jobs:
                   name: release-patch
                   path: ${{ runner.temp }}/release
 
-            # The checker is copied out of the commit first, so a patch that rewrote it would not be the code that
-            # judges it. verify-release works out from HEAD alone which changesets must go and what version they
-            # imply, and anything else in the patch fails here, before a token exists. Its `verified <version>` line
+            # The checker is copied out of the commit first, with the notes module it regenerates the notes and the
+            # changelogs with, so a patch that rewrote either would not be the code that judges it. verify-release works
+            # out from HEAD alone which changesets must go, what version they imply and what notes and changelogs they
+            # give, and anything else in the patch fails here, before a token exists. Its `verified <version>` line
             # is required, not just its exit code.
             - name: apply, check, commit and tag the release
               env:
@@ -177,6 +178,7 @@ jobs:
                   set -euo pipefail
                   [[ "$VERSION" =~ ^0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$ ]] || { echo "::error::not a 0.x release version: '$VERSION'"; exit 1; }
                   cp scripts/release.mjs "$RUNNER_TEMP/release.mjs"
+                  cp scripts/release-notes.mjs "$RUNNER_TEMP/release-notes.mjs"
                   git apply --index "$RUNNER_TEMP/release/release.patch"
                   out=$(node "$RUNNER_TEMP/release.mjs" verify-release "$VERSION")
                   [ "$out" = "verified $VERSION" ] || { echo "::error::verify-release did not report a pass"; exit 1; }
@@ -306,6 +308,9 @@ jobs:
         needs: pack
         if: needs.pack.outputs.count != '0'
         runs-on: ubuntu-latest
+        # Room for every package's four attempts and waits (`release.mjs publish`), under the 360-minute default that
+        # would cancel the job part-way through a publish; a re-run resumes after the preflight either way.
+        timeout-minutes: 120
         # npm's trusted publisher names this environment, and its deployment rule admits `v*` tags only (both JP's
         # settings, listed at the top).
         environment: npm-publish
@@ -334,9 +339,13 @@ jobs:
             # one already on npm from this commit is skipped, so "Re-run failed jobs" resumes a release that stopped
             # part-way. Anything else fails here, with nothing published.
             #
-            # npm runs as `npx npm@11.21.2`: trusted publishing needs npm 11.5.1 or later (docs.npmjs.com/
+            # Each tarball is published by `release.mjs publish`, which runs `npx npm@11.21.2 publish <file> --access
+            # public --provenance` (its NPM_PUBLISH): trusted publishing needs npm 11.5.1 or later (docs.npmjs.com/
             # trusted-publishers), the exact version is pinned rather than floated, and npx checks the fetched npm
-            # against the registry's sha512. Keep it at 11.5.1 or later when bumping.
+            # against the registry's sha512. Keep it at 11.5.1 or later when bumping. A transient failure (Sigstore's
+            # transparency log, the registry's 5xx or 429, the network) is retried after 30, 90 and 270 s, asking npm
+            # first whether an attempt landed; anything else fails at once (safeinsights/sssb#537). Every attempt
+            # publishes with provenance: there is no fallback without it.
             - name: publish
               env:
                   VERSION: ${{ needs.pack.outputs.version }}
@@ -345,7 +354,7 @@ jobs:
                   todo=$(node scripts/release.mjs preflight "$VERSION" "$GITHUB_SHA" "$RUNNER_TEMP"/tarballs/*.tgz)
                   echo "to publish: $todo"
                   for file in $(jq -r '.[].file' <<<"$todo"); do
-                      npx --yes npm@11.21.2 publish "$file" --access public --provenance
+                      node scripts/release.mjs publish "$VERSION" "$GITHUB_SHA" "$file"
                   done
                   echo "Published v$VERSION: $(jq -r '[.[].name] | join(", ")' <<<"$todo")" >> "$GITHUB_STEP_SUMMARY"
 

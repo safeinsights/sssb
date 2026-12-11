@@ -17,15 +17,17 @@
 //                                 the first time.
 //   prepare [--allow-dirty]       The `plan` job. Plans, guards, writes the release notes (assembled from the pending
 //                                 changesets by scripts/release-notes.mjs) to docs/releases/v<version>.md, then runs
-//                                 `changeset version` in the working tree and commits nothing. stdout is one JSON
+//                                 `changeset version` in the working tree, writes each released package's changelog
+//                                 entry (release-notes.mjs, from the same changesets) and commits nothing. stdout is one JSON
 //                                 object, `{"release":false,"reason":…}` or `{"release":true,"version":…,
 //                                 "packages":[…],"notes":"docs/releases/v<version>.md"}`.
 //   verify-release <version>      The `push` job, which holds the release app's key. From HEAD alone, works out
 //                                 the release the pending changesets imply (a candidate's `-rc.N` as Changesets 3
-//                                 numbers it) and fails unless the staged patch is exactly that, notes file included,
-//                                 each consumed changeset deleted (out of pre mode, the `.changeset/pre/` ones too)
-//                                 or, in pre mode, moved unchanged to `.changeset/pre/`; prints `verified <version>`.
-//                                 Needs no installed dependencies.
+//                                 numbers it) and fails unless the staged patch is exactly that, the notes and each
+//                                 released package's changelog as HEAD's changesets give them, each consumed changeset
+//                                 deleted (out of pre mode, the `.changeset/pre/` ones too) or, in pre mode, moved
+//                                 unchanged to `.changeset/pre/`; prints `verified <version>`. Needs no installed
+//                                 dependencies, and scripts/release-notes.mjs beside it.
 //   publishable <version>         The tag's pack job. The packages to publish, as JSON (`[]` were every package
 //                                 private). Fails if a non-private package is outside the fixed group or at another
 //                                 version.
@@ -35,6 +37,13 @@
 //                                 commit is skipped, so a re-run resumes a release that stopped part-way; one from
 //                                 another commit, or a newer `latest`, fails before anything is published. Needs
 //                                 no installed dependencies.
+//   publish <version> <sha> <tarball> [--dry-run]
+//                                 The publish job, once for each tarball `preflight` listed, and CI's
+//                                 `release-dry-run` with `--dry-run`. Runs the pinned npm publish with provenance and
+//                                 retries a failure whose every npm error code is transient (four attempts, 30, 90 and
+//                                 270 s apart), asking npm's provenance first which commit the version on npm comes
+//                                 from: this commit's is done, another's fails. Prints `published`, `already` or
+//                                 `dry-run`, then the package@version. Needs no installed dependencies.
 //   wait-for-checks <sha>         Both halves of a release. Waits for the `checks` workflow's push run on that
 //                                 commit of `main` to pass, and fails on any other conclusion or after an hour;
 //                                 prints `passed <sha>`. Reads GITHUB_REPOSITORY and GH_TOKEN. Needs no installed
@@ -61,9 +70,9 @@
 //
 // Failures exit 1 with the reason on stderr. Children write to stderr too, so stdout carries only the result.
 import { Buffer } from 'node:buffer'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -319,8 +328,8 @@ export async function check(root) {
         }
     }
     // The release notes are written from these files (scripts/release-notes.mjs), so a body that cannot be read
-    // would fail the release after its plan was already accepted. Loaded here, not at the top: release.yml's `push`
-    // and `publish` jobs run a lone copy of this file with no sibling modules.
+    // would fail the release after its plan was already accepted. Loaded here, not at the top: release.yml's
+    // `publish` job runs a lone copy of this file with no sibling modules (`push` copies release-notes.mjs beside it).
     const { lintChangesets } = await import('./release-notes.mjs')
     problems.push(...lintChangesets(root, { judgePackages: false }))
     // A changeset naming an ignored package beside the group is one Changesets refuses to plan at all ("mixed
@@ -358,7 +367,13 @@ async function npmLatest(name, fetchImpl) {
 }
 
 function git(root, args) {
-    return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 2] })
+    // A changelog is hundreds of KB and grows with every release; the default 1 MiB would fail a release one day.
+    return execFileSync('git', args, {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 2],
+        maxBuffer: 256 * 1024 * 1024,
+    })
 }
 
 /** The newest plain `vX.Y.Z` tag in the repository, or null. */
@@ -447,10 +462,23 @@ export async function prepare(root, { allowDirty = false, fetchImpl = fetch } = 
     // before anything is changed, so a changeset that is not a readable entry stops the release instead of failing it
     // after its plan was accepted. The package names and bumps are judged by `check` above, as in `check` itself.
     // The notes are a new file in the release commit, which verifyRelease accepts at exactly this path.
-    const { releaseNotes } = await import('./release-notes.mjs')
+    const { changelogEntry, readChangesets, releaseNotes, withChangelogEntry } = await import('./release-notes.mjs')
     const { markdown } = releaseNotes(root, { version, judgePackages: false })
     mkdirSync(path.join(root, 'docs', 'releases'), { recursive: true })
     writeFileSync(path.join(root, notesPath(version)), markdown)
+    // THE CHANGELOGS, from the same changesets, read before `changeset version` consumes them. Changesets writes none
+    // (`changelog` is false in .changeset/config.json): what it would write runs dependency code (its changelog module
+    // and Prettier), which `verifyRelease` could not regenerate to compare. These it regenerates byte for byte
+    // (safeinsights/sssb#337).
+    const pendingNow = readChangesets(root)
+    const changelogs = releases.map((r) => {
+        const pkg = ws.packages.find((p) => p.packageJson.name === r.name)
+        if (!pkg) throw new Error(`the plan releases ${r.name}, which is not a package of the workspace`)
+        const file = path.join(root, pkg.relativeDir, 'CHANGELOG.md')
+        const previous = existsSync(file) ? readFileSync(file, 'utf8') : null
+        const entry = changelogEntry(pendingNow, { name: r.name, version })
+        return { file, text: withChangelogEntry(previous, { name: r.name, entry }) }
+    })
 
     // This repository's own CLI, resolved here rather than at load (the publish job has no node_modules), so a
     // fixture workspace without node_modules can be versioned too.
@@ -474,6 +502,7 @@ export async function prepare(root, { allowDirty = false, fetchImpl = fetch } = 
     // Consumed means deleted, or in pre mode moved to `.changeset/pre/`: either way, no longer pending.
     if (after.pending.length > 0) wrong.push(`changesets remain: ${after.pending.map((c) => c.id).join(', ')}`)
     if (wrong.length > 0) throw new Error(`after \`changeset version\` to ${version}: ${wrong.join('; ')}`)
+    for (const { file, text } of changelogs) writeFileSync(file, text)
     return { release: true, version, packages: releases.map((r) => r.name).sort(), notes: notesPath(version) }
 }
 
@@ -611,6 +640,147 @@ export async function preflight(root, version, sha, files, fetchImpl = fetch) {
     }
     if (problems.length > 0) throw new Error(problems.join('\n'))
     return todo
+}
+
+/**
+ * The one npm publish command (`publish` runs it, `release-dry-run` rehearses it with `--dry-run`): npm 11.5.1 or later,
+ * for trusted publishing, pinned exactly, with provenance always. There is no fallback without `--provenance`.
+ */
+export const NPM_PUBLISH = ['npx', '--yes', 'npm@11.21.2', 'publish']
+export const NPM_PUBLISH_FLAGS = ['--access', 'public', '--provenance']
+/** The waits between a publish's attempts (safeinsights/sssb#537): four attempts in all. */
+export const PUBLISH_RETRY_DELAYS_MS = [30_000, 90_000, 270_000]
+/** When npm answers a publish with a conflict: how many times, and how far apart, its provenance is asked whether the
+ * version is this commit's. */
+const CONFLICT_CHECKS = 5
+const CONFLICT_CHECK_DELAY_MS = 20_000
+
+/**
+ * Whether a failed `npm publish` is worth another attempt, from the `npm error code <CODE>` lines npm prints: Sigstore's
+ * transparency log refusing an entry (`TLOG_CREATE_ENTRY_ERROR`, as v0.21.0's `@sssb/tools` met it), the registry's
+ * 5xx and 429, and the network's own (`ETIMEDOUT`, `ERR_SOCKET_TIMEOUT`, `ECONNRESET`, `ECONNREFUSED`, `EAI_AGAIN`).
+ * Anything else is not: a 403, a conflict, a validation error, or a failure that names no code.
+ * @param {string[]} codes
+ */
+export function isTransientPublishFailure(codes) {
+    const transient = (/** @type {string} */ code) =>
+        /^E5\d\d$/.test(code) ||
+        [
+            'E429',
+            'TLOG_CREATE_ENTRY_ERROR',
+            'ETIMEDOUT',
+            'ERR_SOCKET_TIMEOUT',
+            'ECONNRESET',
+            'ECONNREFUSED',
+            'EAI_AGAIN',
+        ].includes(code)
+    return codes.length > 0 && codes.every(transient)
+}
+
+/** npm's answer to a version that is already on the registry, whoever published it. */
+const ALREADY_PUBLISHED = /\bEPUBLISHCONFLICT\b|cannot publish over (?:the )?previously published version/i
+
+/**
+ * THE PUBLISH, ONE TARBALL, retried on transient failures (safeinsights/sssb#537). Runs the pinned npm publish with
+ * provenance; on a failure whose every code is transient it waits (`PUBLISH_RETRY_DELAYS_MS`) and tries again, up to four
+ * attempts. Before each retry it asks npm's provenance which commit the version on npm, if any, was built from: this
+ * commit's means an earlier attempt's upload landed though its answer was lost, and the tarball is done; another
+ * commit's fails. npm calling the publish a conflict is read the same way, after giving the provenance time to appear:
+ * done only if it names this commit. Any other failure stops at once, naming npm's codes. With `dryRun`, npm's
+ * `--dry-run` and no question to npm about what it holds. Returns `published` or `already` (`dry-run` for a rehearsal).
+ * @param {{ file: string, name: string, version: string, sha: string, dryRun?: boolean,
+ *   run?: (args: string[]) => { status: number | null, output: string },
+ *   fetchImpl?: typeof fetch, sleep?: (ms: number) => Promise<unknown>, log?: (line: string) => void,
+ *   delaysMs?: number[] }} options
+ * @returns {Promise<'published' | 'already' | 'dry-run'>}
+ */
+export async function publishWithRetry({
+    file,
+    name,
+    version,
+    sha,
+    dryRun = false,
+    run = runNpm,
+    fetchImpl = fetch,
+    sleep = delay,
+    log = (line) => console.error(line),
+    delaysMs = PUBLISH_RETRY_DELAYS_MS,
+}) {
+    if (!SHA.test(sha)) throw new Error(`not a commit: '${sha}'`)
+    /** The commit npm's provenance names for this version, or why it could not say. */
+    const onNpm = async () => {
+        try {
+            return { commit: await attestedCommit(name, version, fetchImpl) }
+        } catch (error) {
+            return { unknown: error instanceof Error ? error.message : String(error) }
+        }
+    }
+    const attempts = delaysMs.length + 1
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+        if (attempt > 1 && !dryRun) {
+            const found = await onNpm()
+            if (found.commit === sha) {
+                log(`${name}@${version}: on npm from this commit after attempt ${attempt - 1}; done`)
+                return 'already'
+            }
+            if (found.commit)
+                throw new Error(`${name}@${version} is on npm from ${found.commit}, not this release (${sha})`)
+            if (found.unknown)
+                log(`${name}@${version}: npm could not say what it holds (${found.unknown}); publishing again`)
+        }
+        const { status, output } = run([...NPM_PUBLISH, file, ...NPM_PUBLISH_FLAGS, ...(dryRun ? ['--dry-run'] : [])])
+        if (status === 0) return dryRun ? 'dry-run' : 'published'
+        const codes = [...new Set([...output.matchAll(/npm error code (\S+)/g)].map((m) => m[1]))]
+        if (!dryRun && ALREADY_PUBLISHED.test(output)) {
+            // The version is on npm. Ours, if its provenance says so once it can be read.
+            for (let check = 1; check <= CONFLICT_CHECKS; check++) {
+                const found = await onNpm()
+                if (found.commit === sha) {
+                    log(`${name}@${version}: npm holds it already, from this commit; done`)
+                    return 'already'
+                }
+                if (found.commit) {
+                    throw new Error(`${name}@${version} is on npm from ${found.commit}, not this release (${sha})`)
+                }
+                if (check < CONFLICT_CHECKS) await sleep(CONFLICT_CHECK_DELAY_MS)
+            }
+            throw new Error(
+                `${name}@${version}: npm says it is published, but its provenance names no commit yet; check it by hand`,
+            )
+        }
+        const said = codes.length > 0 ? codes.join(', ') : 'no error code'
+        if (!isTransientPublishFailure(codes)) {
+            throw new Error(`${name}@${version}: npm publish failed (${said}), which is not worth retrying`)
+        }
+        if (attempt === attempts) {
+            throw new Error(`${name}@${version}: npm publish failed ${attempts} times, the last with ${said}`)
+        }
+        const wait = delaysMs[attempt - 1] ?? 0
+        log(
+            `${name}@${version}: attempt ${attempt} of ${attempts} failed (${said}); trying again in ${Math.round(wait / 1000)} s`,
+        )
+        await sleep(wait)
+    }
+    throw new Error('unreachable')
+}
+
+/**
+ * Runs an npm command to completion, then writes its stdout and stderr (not live) and returns both, joined. A command
+ * that fails to run to completion (it cannot start, or is killed past its output limit) returns status null and a
+ * made-up `npm error code <errno code>` line, which is not transient.
+ * @param {string[]} args
+ */
+export function runNpm(args) {
+    const [command = '', ...rest] = args
+    const result = spawnSync(command, rest, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    if (result.stdout) process.stdout.write(result.stdout)
+    if (result.stderr) process.stderr.write(result.stderr)
+    if (result.error)
+        return {
+            status: null,
+            output: `npm error code ${/** @type {NodeJS.ErrnoException} */ (result.error).code ?? 'ESPAWN'}\n`,
+        }
+    return { status: result.status, output: `${result.stdout ?? ''}\n${result.stderr ?? ''}` }
 }
 
 /** The package whose tarball carries the release stamp. */
@@ -775,7 +945,7 @@ export function candidateNotes(root, version, repo, sha, assets) {
     }
     // The file's "Upgrading to this release" cannot name the commit it is part of; here the SHA is in hand, so it is
     // written in. The module is loaded here, synchronously (Node 24 `require`s an ES module), and not imported at the
-    // top: the push and publish jobs run a lone copy of this file.
+    // top: the `publish` job runs a lone copy of this file.
     const { upgradeSection, withUpgradeSection } = createRequire(import.meta.url)('./release-notes.mjs')
     const notes = withUpgradeSection(committed, upgradeSection({ version, sha, repo }))
     const url = (/** @type {string} */ file) => `https://github.com/${repo}/releases/download/v${version}/${file}`
@@ -885,7 +1055,7 @@ export function releaseNotes(root, version, repo, sha, asset) {
     if (!committed.startsWith(`# Release notes: v${version}\n`)) {
         throw new Error(`${notesPath(version)} is not the release notes of v${version}`)
     }
-    // Loaded here, as in `candidateNotes`, not imported at the top: the push and publish jobs run a lone copy of this file.
+    // Loaded here, as in `candidateNotes`, not imported at the top: the `publish` job runs a lone copy of this file.
     const { upgradeSection, withUpgradeSection } = createRequire(import.meta.url)('./release-notes.mjs')
     const notes = withUpgradeSection(committed, upgradeSection({ version, sha, repo }))
     const url = `https://github.com/${repo}/releases/download/v${version}/${DEMO_ASSET}`
@@ -953,10 +1123,12 @@ export function changesetReleases(text, where) {
  * packages/ (where `check` keeps the group) moved
  * to the one version those changesets imply. The index may then differ from HEAD by exactly that: the
  * changesets deleted (in pre mode, each also added unchanged as `.changeset/pre/<name>.md`, where Changesets moves
- * it), each of those manifests changed in its version line and nowhere else, plain-file changelogs beside them, and
- * one new plain file, the release notes `docs/releases/v<version>.md`, which must begin `# Release notes: v<version>`
- * and is required. The version must also be newer than every `vX.Y.Z` tag, judged by the release it leads to, and
- * its own tag must not exist yet. Needs no installed dependency.
+ * it), each of those manifests changed in its version line and nowhere else, beside each a plain-file changelog that
+ * is exactly HEAD's with the entry HEAD's changesets give it, and one new plain file, the release notes
+ * `docs/releases/v<version>.md`, exactly as HEAD's changesets assemble them; the notes and every changelog are
+ * required. Both are regenerated with scripts/release-notes.mjs, which must sit beside this file (safeinsights/sssb#337).
+ * The version must also be newer than every `vX.Y.Z` tag, judged by the release it leads to, and its own tag must not
+ * exist yet. Needs no installed dependency.
  */
 export function verifyRelease(root, version) {
     const problems = []
@@ -972,15 +1144,33 @@ export function verifyRelease(root, version) {
         problems.push('the tree holds changes that are not staged')
     }
     const inFixedGroup = fixedGroupMatcher(root, 'HEAD')
+    // The release notes and the changelogs are regenerated from HEAD with scripts/release-notes.mjs, which the job
+    // copies beside this file before it applies the patch, as it copies this one (safeinsights/sssb#337). Without it
+    // nothing is accepted: the notes and changelogs are text a dependency could have written.
+    let notesModule
+    try {
+        notesModule = createRequire(import.meta.url)('./release-notes.mjs')
+    } catch (error) {
+        throw new Error(
+            'verify-release regenerates the notes and changelogs with release-notes.mjs, which must sit beside ' +
+                `release.mjs: ${error instanceof Error ? error.message : String(error)}`,
+            { cause: error },
+        )
+    }
+    const { assembleNotes, changelogEntry, readChangesets, withChangelogEntry } = notesModule
 
     // What HEAD says the release is: the public group's release, or, in pre mode, the private group's candidate.
     const released = new Map()
+    const releasedName = new Map()
     for (const file of tracked.filter((f) => MANIFEST.test(f))) {
         const manifest = JSON.parse(atHead(file))
         if (!inFixedGroup(manifest.name)) continue
         const priv = isPrivate(manifest, file)
         if (pre && !priv) problems.push(`${file} is public, and a release candidate is cut only of the private group`)
-        if (pre || !priv) released.set(file, manifest.version)
+        if (pre || !priv) {
+            released.set(file, manifest.version)
+            releasedName.set(file, manifest.name)
+        }
     }
     // Pending is `.changeset/<name>.md`; in pre mode the ones already consumed sit in `.changeset/pre/` and are not. Out
     // of pre mode (from P14) Changesets releases those too, and the release deletes them as it deletes the others.
@@ -1011,7 +1201,27 @@ export function verifyRelease(root, version) {
     const deleted = new Set()
     const moved = new Set()
     const bumped = new Set()
+    const changelogs = new Set()
     let notes = false
+    // What `prepare` writes, from HEAD's pending changesets: computed only for a version of the right shape, since the
+    // notes and the changelogs name it. A malformed changeset is a problem here as it is in `prepare`.
+    let headChangesets = null
+    if (shape.test(version)) {
+        try {
+            headChangesets = readChangesets(root, { at: 'HEAD' })
+        } catch (error) {
+            problems.push(error instanceof Error ? error.message : String(error))
+        }
+    }
+    // Compared as bytes: decoded as UTF-8, an invalid sequence would read as U+FFFD and could equal one in the text.
+    const stagedIs = (/** @type {string} */ file, /** @type {string} */ expected) =>
+        Buffer.from(expected, 'utf8').equals(
+            execFileSync('git', ['show', `:${file}`], {
+                cwd: root,
+                stdio: ['ignore', 'pipe', 2],
+                maxBuffer: 256 * 1024 * 1024,
+            }),
+        )
     const plain = (mode) => mode === '100644'
     const raw = git(root, ['diff', '--cached', '--raw', '--no-renames', '-z', 'HEAD']).split('\0').filter(Boolean)
     for (let i = 0; i < raw.length; i += 2) {
@@ -1032,23 +1242,48 @@ export function verifyRelease(root, version) {
             moved.add(original)
             continue
         }
-        // The release notes: one new plain file, at exactly this path. Its words come from reviewed changesets, and
-        // this lone copy cannot regenerate them to compare (it has no sibling module), so what is checked is that it is
-        // the notes of THIS version. The package changelogs below are accepted on the same terms.
+        // The release notes: one new plain file, at exactly this path, holding exactly what HEAD's changesets give for
+        // this version (safeinsights/sssb#337). Its words come from reviewed changesets; any other byte came from
+        // somewhere else, and `github-release` would publish it as the release's notes.
         if (file === notesPath(version) && status === 'A' && plain(newMode)) {
-            const staged = git(root, ['show', `:${file}`])
-            if (!staged.startsWith(`# Release notes: v${version}\n`)) {
-                problems.push(`${file} must be the release notes of v${version}`)
+            if (headChangesets !== null) {
+                let expected = null
+                try {
+                    expected = assembleNotes(headChangesets, { version, judgePackages: false }).markdown
+                } catch (error) {
+                    problems.push(error instanceof Error ? error.message : String(error))
+                }
+                if (expected !== null && !stagedIs(file, expected)) {
+                    problems.push(`${file} must be exactly the release notes HEAD's changesets give v${version}`)
+                }
             }
             notes = true
             continue
         }
+        // A released package's changelog: exactly HEAD's (or none) with the entry HEAD's changesets give it for this
+        // version, as `prepare` writes it. Added only where HEAD has none.
         if (
             CHANGELOG.test(file) &&
             released.has(`${dir}/package.json`) &&
             plain(newMode) &&
-            (status === 'A' || (status === 'M' && plain(oldMode)))
+            ((status === 'A' && !tracked.includes(file)) || (status === 'M' && plain(oldMode)))
         ) {
+            if (headChangesets !== null) {
+                const name = releasedName.get(`${dir}/package.json`)
+                let expected = null
+                try {
+                    const entry = changelogEntry(headChangesets, { name, version })
+                    expected = withChangelogEntry(status === 'M' ? atHead(file) : null, { name, entry })
+                } catch (error) {
+                    problems.push(error instanceof Error ? error.message : String(error))
+                }
+                if (expected !== null && !stagedIs(file, expected)) {
+                    problems.push(
+                        `${file} must be exactly ${name}'s changelog with the entry HEAD's changesets give v${version}`,
+                    )
+                }
+            }
+            changelogs.add(file)
             continue
         }
         if (status === 'M' && released.has(file) && plain(oldMode) && plain(newMode)) {
@@ -1077,7 +1312,11 @@ export function verifyRelease(root, version) {
         if (!deleted.has(file)) problems.push(`${file} is not consumed`)
         else if (pre && !moved.has(file)) problems.push(`${file} is deleted, not moved to .changeset/pre/`)
     }
-    for (const file of released.keys()) if (!bumped.has(file)) problems.push(`${file} is not moved to ${version}`)
+    for (const file of released.keys()) {
+        if (!bumped.has(file)) problems.push(`${file} is not moved to ${version}`)
+        const changelog = `${path.posix.dirname(file)}/CHANGELOG.md`
+        if (!changelogs.has(changelog)) problems.push(`${changelog} has no entry for ${version}`)
+    }
     // Judged by the release it leads to: `0.2.0-rc.0` must still be ahead of every release, as `0.2.0` would be.
     const tag = latestStableTag(root)
     const target = version.split('-')[0]
@@ -1160,6 +1399,23 @@ async function main(argv) {
     if (command === 'preflight' && rest.length >= 3) {
         const [version, sha, ...files] = rest
         console.log(JSON.stringify(await preflight(root, version, sha, files)))
+        return
+    }
+    if (command === 'publish' && (rest.length === 3 || (rest.length === 4 && rest[3] === '--dry-run'))) {
+        const [version, sha, file] = rest
+        const dryRun = rest[3] === '--dry-run'
+        if (!PLAIN_VERSION.test(version)) throw new Error(`not a release version: '${version}'`)
+        const manifest = packedManifest(file)
+        if (manifest === null || typeof manifest.name !== 'string' || manifest.version !== version) {
+            throw new Error(`${file} is not a packed package at ${version}`)
+        }
+        const summary = process.env.GITHUB_STEP_SUMMARY
+        const log = (/** @type {string} */ line) => {
+            console.error(line)
+            if (summary) appendFileSync(summary, `${line}\n\n`)
+        }
+        const outcome = await publishWithRetry({ file, name: manifest.name, version, sha, dryRun, log })
+        console.log(`${outcome} ${manifest.name}@${version}`)
         return
     }
     if (command === 'verify-release' && rest.length === 1) {

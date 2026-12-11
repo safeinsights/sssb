@@ -68,6 +68,22 @@ describe('NotificationPrefsSection', () => {
         expect(container.textContent).toContain('When a report is ready.')
     })
 
+    // Nobody may turn the operators' stuck-erasure alarm off, so no switch is shown for it, even where the caller's own
+    // list names it (or the default list does, as this file's mock of the kinds in use does).
+    it('never offers a switch for the stuck-erasure alarm', async () => {
+        const fromDefault = await mount(<NotificationPrefsSection prefs={[]} onToggle={async () => {}} />)
+        expect(toggles(fromDefault).some((id) => id?.startsWith('pref-personal-data.erasure-stuck'))).toBe(false)
+        const fromCaller = await mount(
+            <NotificationPrefsSection
+                prefs={[]}
+                onToggle={async () => {}}
+                kinds={['personal-data.erasure-stuck', 'org.invited']}
+                channels={['email']}
+            />,
+        )
+        expect(toggles(fromCaller)).toEqual(['pref-org.invited-email'])
+    })
+
     it('leaves out a channel its caller passes that the app does not deliver on', async () => {
         const container = await mount(
             <NotificationPrefsSection

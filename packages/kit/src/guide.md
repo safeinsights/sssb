@@ -41,6 +41,13 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - Read `process.env` only in `adapters/real/` (and never the run mode there), in Next's instrumentation hooks, in
   tests and in the app-root tool configs (Playwright, Vite). Every other module imports the resolved value: deployment
   parameters from `config/params.ts`, the run mode from `isSimulated`.
+- The fences hold in `src/` and `config/`, so a module there loads no code they do not lint
+  (`sssb/no-unfenced-import`): nothing of the app's from beside them (a `lib/`, `infra/`, `tests/`, a script, a root
+  tool config), whether by a path or an alias of the app's own, nothing by a path beside the app, and no test, story or
+  instrumentation hook. A module chosen when the code runs is refused, but for a template of data files (the app's
+  catalog for a locale, as `src/app-config/messages.ts` loads it by a template). Code a route uses lives
+  under `src/`. Type-only imports, data files (a catalog's `.json`, a stylesheet, an image), packages, and a test's or a
+  story's own helpers are fine.
 - Deployment and service parameters exist only in `config/params.ts`. Secret values never enter the repository.
 - A real-mode production build needs `CLERK_AUTHORIZED_PARTIES`, the origins the app is served from (cutover row
   `auth-dev`): unset, Clerk would accept a session token minted for any origin its instance serves. Without it the
@@ -51,7 +58,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   own bind address and port, never the visitor's host. Outside a request, in a job, it needs the server's `PUBLIC_ORIGIN`. Key what depends on
   the visitor's address (a rate limit, a lockout, an audit record's "from") on `clientAddress(request)`, and treat its
   `undefined` as unknown; never on `X-Forwarded-For`'s first entry, `X-Real-IP` or `CF-Connecting-IP`, which the visitor
-  writes. `sssb/no-raw-request-origin` flags a direct read.
+  writes. `sssb/no-raw-request-origin` flags a direct read, its origin read anywhere, and, in a route handler, a
+  redirect to the request's URL (`const u = request.nextUrl.clone(); u.pathname = '/x'; Response.redirect(u)`), which
+  in the proxy Next keeps on the visitor's host.
 - Declare which of SSSB's optional ports the app uses in `config/params.ts`'s `ports` (`llm`, `email`, `inboundEmail`,
   `jobs`, `storage`). A port the app does not use is `none`, never configured with placeholder values.
 - A job handler never reads the seed (`@sssb/app-config/seed`), which a deployment does not have: it finds people with
@@ -106,8 +115,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 
 ## Data
 
-- Tenant-scoped queries run only inside `db.withTenant()`. `getDb()` is banned in every module under `src`
-  (`sssb/no-raw-db-handle`); tests are exempt, except a route's or a screen's. A module that truly needs the raw
+- Tenant-scoped queries run only inside `db.withTenant()`. `getDb()` is banned in every module under `src` and
+  `config` (`sssb/no-raw-db-handle`); tests are exempt, except a route's or a screen's. A module that truly needs the raw
   client is a named entry, with its reason, in the app's `lint-exceptions.mjs`: a path relative to the app, one
   existing file per entry, never a glob or a directory.
 - A list that can grow pages through `@sssb/kit/db/keyset`, never a hand-rolled `LIMIT`/`OFFSET`. Parse the cursor
@@ -119,6 +128,13 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   are listed in `src/app-config/db/migrations/index.ts`. A new tenant table copies the RLS pattern of
   `src/app-config/db/migrations/1001_items.ts`, the generated app's first migration (once you have removed it, read it
   in SSSB's repository at your release), and its isolation proofs go in `src/app-config/db/rls-proofs.ts`.
+  Grant `app_user` only the row privileges a route needs (SELECT, INSERT, UPDATE, DELETE), never `GRANT ALL`: TRUNCATE
+  ignores row-level security, and the RLS coverage check fails it, TRIGGER, REFERENCES and MAINTAIN. It also holds
+  each permissive policy's expressions to that migration's predicate,
+  `tenant_id = NULLIF(current_setting('app.current_tenant', true), '')::uuid`, alone or ANDed with more. A policy
+  that isolates another way (through a join) is named with its reason in `rlsPolicyExceptions`, exported from
+  `src/app-config/db/rls-proofs.ts` (`RlsPolicyExceptions`, `@sssb/kit/db/rls-proofs`), and proved there. Never grant
+  a partition to `app_user`: query its parent, whose policies apply.
 - A role is cluster-wide, so a migration that creates one of the app's own creates it only where it does not exist
   yet: a `DO` block that runs `CREATE ROLE reviewer NOLOGIN` only when
   `NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'reviewer')`. Keep it an ordinary role, before and after every
@@ -127,7 +143,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   but `app_user` and the app's other named roles (`GRANT reviewer TO app_user` is fine;
   `GRANT pg_read_all_data TO reviewer` is not). Leave the framework's `app_user` ordinary too, since every later owner
   gets ADMIN on it as well: never change its attributes, give it no parameter privilege, database or tablespace, and grant it only
-  the app's named roles, never a `pg_*` one. Name your role in `appRoles`, exported beside `appMigrations` from
+  the app's named roles, never a `pg_*` one; every migrate refuses an `app_user` that is not ordinary, owns a relation,
+  schema, function or type, or is a member of a role that owns one or migrates, and a named role that is not ordinary, and says why. Name your role in `appRoles`, exported beside `appMigrations` from
   `src/app-config/db/migrations/index.ts`: `export const appRoles = ['reviewer'] as const`. The contract tests' owner
   pass grants a later database owner ADMIN on exactly those roles and `app_user`, as Aurora's master user holds on a
   role it created, and refuses a role that is not ordinary; the conformance suite's `app-roles` check fails a role the
@@ -168,7 +185,13 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   own erasure) and the person's cancel of a request they started, while it is `requested` or `held`. The service
   refuses anyone pausing their own erasure, and checks a team admin's pause itself; who may cancel is the ability
   check's alone. The scheduled tick does the erasing, so a request moves on only where something ticks. Once an erasure
-  runs, it deletes the notices its hold sent (`personal-data.erasure-held`), from every inbox.
+  runs, it deletes the notices its hold sent (`personal-data.erasure-held`), from every inbox. An erasure that has been
+  tried five times without finishing, its last run failing at a step, or that has waited a day for the replay after a
+  backup restore, is still retried, and its next run tells the tenant's operators once (`personal-data.erasure-stuck`, naming the
+  request and the failing step's code), records `personal-data.erasure-stuck` (with how many were told), and logs a warning
+  on every run after one of its failures while it stays stuck: alert on that line (`SSSB personal data: erasure <id> keeps failing`) to be paged. Nobody can turn
+  the notice off, and the preferences grid does not offer it. Under a fixed org source there are no operators, so only
+  the event and the warning say it.
 - Copies of people's data are stored under `personal-data/` in the app's bucket. `SssbApp` gives its bucket a lifecycle
   rule that expires them after 8 days, which removes a copy a database restore left without its row; a bucket you bring
   yourself needs the same rule on that prefix, and none on `personal-data-log/`, the erasure log.
@@ -259,6 +282,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   runs, or in a `try` whose `catch` does not rethrow. `await` the helper that authorizes, and let `withPortErrors`
   answer the 403. Over many items, `await Promise.all(items.map(...))`; `Promise.allSettled` does not count, and
   neither does a `.then(...)` chained after it.
+- The check knows SSSB's `authorize` by the file it resolves to, never by how the import is spelled: the file
+  `@sssb/kit/authz/authorize` resolves to from the app's directory through its installed `@sssb/kit`. Import it by that
+  name. A tsconfig `paths` entry that sends `@sssb/kit/*` (or one module of it) to a file of your own makes every
+  handler fail, and so does an app whose own package is named `@sssb/kit`; one that cannot resolve the kit at all fails
+  the check with one line that says so. The same holds for SSSB's `auth` and `requirePersonCaller`.
 - A route may instead be one line that re-exports a handler SSSB's kit declares,
   `export { askForOwnCopyPOST as POST } from '@sssb/kit/server-lib/personal-data-handlers'`: the check follows the
   re-export and judges the kit's own handler by these same rules, in the kit's source, with no exemption. Mount each

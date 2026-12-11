@@ -27,6 +27,7 @@ function request(over: Partial<PersonalDataRequest>): PersonalDataRequest {
         completedAt: null,
         accountOutcome: null,
         step3Done: null,
+        replayWaitingSince: null,
         ...over,
     }
 }

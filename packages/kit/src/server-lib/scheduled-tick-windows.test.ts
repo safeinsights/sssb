@@ -9,6 +9,8 @@ import type { JobsPort } from '../ports/jobs'
 // record their budget and start nothing; the database is the fake one, whose first query (the wake) moves the clock.
 const seen = vi.hoisted(() => ({
     deadlines: {} as Record<string, number>,
+    /** The tick's own report of how far the personal-data windows moved (`personalDataShiftMs`, #485). */
+    shiftMs: undefined as number | undefined,
     t: 0,
     wakeMs: 0,
     /** Where the schedules drain leaves the clock, when a test has it run long (an in-process job run inline). */
@@ -74,8 +76,8 @@ vi.mock('./personal-data-tick', () => ({
         seen.deadlines['erasures'] = budgets.erasures.deadline
         seen.deadlines['replay'] = budgets.replay.deadline
         seen.deadlines['exports'] = budgets.exports.deadline
-        const none = { ran: 0, failed: 0, deferred: 0, stoppedBy: null }
-        return { erasures: none, erasureReplay: null, exports: none }
+        const none = { ran: 0, failed: 0, deferred: 0, stoppedBy: null, overdue: 0, closedBeforeListing: false }
+        return { erasures: none, erasureReplay: null, exports: none, exportsLeftForTime: 0 }
     },
 }))
 
@@ -138,10 +140,15 @@ async function tickAfterWake(
     seen.schedulesEndAt = schedulesEndAt
     seen.deliveriesEndAt = deliveriesEndAt
     await freshTick()
-    await runScheduledTick({ clock: () => seen.t, ...(budget && { budget }) }).catch((error: unknown) => {
-        // A wake past every window starts nothing, and says so; the deadlines it handed out are still the ones to check.
-        if (!(error instanceof ScheduledTickIncompleteError)) throw error
-    })
+    seen.shiftMs = undefined
+    const result = await runScheduledTick({ clock: () => seen.t, ...(budget && { budget }) }).catch(
+        (error: unknown) => {
+            // A wake past every window starts nothing, and says so; the deadlines it handed out are still the ones to check.
+            if (!(error instanceof ScheduledTickIncompleteError)) throw error
+            return error.result
+        },
+    )
+    seen.shiftMs = result.personalDataShiftMs
     return seen.deadlines
 }
 
@@ -240,6 +247,8 @@ describe("the personal-data work's windows after drains that ran long (#471)", (
             }
             expect(windows).toEqual(personalAfter(endedAt))
             const shift = windows.erasures! - PERSONAL.erasures
+            // The tick's answer says how far they moved (#485).
+            expect(seen.shiftMs).toBe(shift)
             // The erasures' deadline moves with them; the export's copy deadline, the server's limit less the copy's
             // tail, never does.
             expect(seen.eraseLessExportDeadline).toBe(ERASE_DEADLINE_MS + shift - EXPORT_DEADLINE_MS)

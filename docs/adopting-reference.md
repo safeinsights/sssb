@@ -478,7 +478,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 192 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 159 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 160 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -499,7 +499,7 @@ explicitly. The app's `typecheck` covers `apps/<app>/infra/` (`tsc -p infra`), a
 ### When a lint fence must let one of your modules through
 
 Some fences take named exceptions. Today one does: `sssb/no-raw-db-handle`, which bans `getDb()` in every
-module under your app's `src` (tests are exempt, except a route's or a screen's; tenant-scoped data goes through
+module under your app's `src` and `config` (tests are exempt, except a route's or a screen's; tenant-scoped data goes through
 `db.withTenant()`, ADR-0004). If a module of yours truly
 needs the raw client, say a maintenance job that runs as the system across every tenant, list it in your app's
 own `apps/<app>/lint-exceptions.mjs`. The fences themselves are `@sssb/eslint-plugin`, an installed package you never
@@ -727,9 +727,14 @@ the tenant for the transaction; each tenant table's policy compares the row's `t
   suite's `rls-pglite` check) and on real Postgres in `pnpm test:contract` (`contract-rls`), each failing the run unless
   you opt it out by name. It does three things:
     - **Coverage** (`packages/kit/src/db/rls-coverage.ts`): every relation `app_user` can reach must be a table with
-      row-level security, `FORCE` and a policy that reads the tenant setting. A table of yours is held to that once a
-      migration grants `app_user` access to it, whether or not you wrote proofs for it. Coverage reads the policy's
-      text, not what it does: a policy that mentions the setting and filters nothing passes it.
+      row-level security, `FORCE` and policies whose every permissive expression is the tenant predicate,
+      `tenant_id = NULLIF(current_setting('app.current_tenant', true), '')::uuid`, alone or ANDed with more; it may
+      grant `app_user` SELECT, INSERT, UPDATE and DELETE and nothing else (never `GRANT ALL`: TRUNCATE ignores
+      row-level security); and a partition `app_user` is granted directly is held to the same, since a query naming it
+      applies its own policies. A table of yours is held to that once a migration grants `app_user` access to it,
+      whether or not you wrote proofs for it. A policy that isolates another way is named, with its reason, in
+      `rlsPolicyExceptions` beside `appRlsProofs` (`RlsPolicyExceptions` from `@sssb/kit/db/rls-proofs`), and is then
+      held only to reading the setting: its proof is yours.
     - **SSSB's proofs** show its own tables isolate, by reading and writing across two tenants.
     - **Your proofs** (`apps/<app>/src/app-config/db/rls-proofs.ts`, a section per table) are the only thing that shows
       your tables isolate. A table without one is covered, not proven.
@@ -858,7 +863,10 @@ it with the rest of the app and nothing deletes it; the showcase carries the sam
   (`wakeMs`). It answers **503** with `Retry-After: 5` when the wake failed or did not answer by then
   (`{ ok: false, error: 'database-unavailable', reason }`, nothing ran), and when the tick ran but cannot say it did its
   work (`{ ok: false, error: 'tick-incomplete', starved, sweepFailed, … }`, with the counts): a wake of a second or more
-  left a drain no time to start anything (`starved` names it), or the jobs port's sweep threw. Running the tick again is
+  left a drain no time to start anything, or left the sweep none to read a tenant's jobs (`starved` names it), or the
+  jobs port's sweep threw, as SSSB's runners do when they cannot list the tenants. A drain that meets the database
+  unavailable on a row (a throttled statement on the RDS Data API) stops the tick there, and it answers the first 503:
+  the rows after it would meet it too, so none of them is counted failed or backed off (safeinsights/sssb#394). Running the tick again is
   safe, and `SssbApp`'s tick function does it once, after the `Retry-After`; a scheduler of your own should too.
   `runScheduledTick` itself throws in those cases (`DatabaseUnavailableError`, `ScheduledTickIncompleteError`), so a
   route that still calls it directly answers 500, not 200 (which `SssbApp`'s function tries again too). The Data API
