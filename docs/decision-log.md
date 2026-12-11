@@ -13075,3 +13075,22 @@ a few smaller things. Decisions made here:
   sight.
 - **`docs/adopting-reference.md`'s published-subpath count is gated**, as CLAUDE.md's is. It had drifted (186 stated,
   190 real) while CLAUDE.md's was held.
+
+## The showcase's sidebar frame is not Mantine's `AppShell` (2026-12-11, `feat/showcase-sidebar-frame`)
+
+safeinsights/sssb#514's plan had the showcase's sidebar frame, and the recipe, use Mantine's `AppShell` in `static`
+mode. Built that way, review round 1 found it nests landmarks: `AppShell.Header`, `AppShell.Navbar` and `AppShell.Main`
+render `header`, `nav` and `main`, inside which sit `AppHeader`'s `header` and every screen's `main`. Axe failed the
+page five ways, so the server's accessibility spec would have failed. The sections have no typed way to render as a
+plain element. Below the breakpoint, `static` mode also positions the navbar `fixed` at full width, over the page and
+the Simulator panel. Decisions:
+
+- **The frame is `AppHeader`, a `Box component="nav"` column shown from `md` up, and a `Drawer` below it**, built from
+  the drawer's parts (its own header is a `header` element, a second banner). One landmark of each kind, which the
+  showcase's static-demo spec now checks with axe, with the drawer shut and open. Rejected: `AppShell` with its
+  sections forced to `div` by an untyped prop, which an adopter copying the recipe would have to repeat.
+- **The nav is links** (`Button component="a"`, the address from each host through `hrefFor`), not buttons that
+  navigate in a handler. The links open in a new tab, read as links, and the one line that differs between the hosts
+  is the address.
+- **The demo's size budget stays** at what main set: the frame without `AppShell` costs about 9 KB, not the 31 KB
+  `AppShell` did.
