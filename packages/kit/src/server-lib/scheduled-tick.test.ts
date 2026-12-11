@@ -666,13 +666,45 @@ describe('runScheduledTick', () => {
         // The tick starts at 0 and its wake answers at once (no cold wake); every later reading is 5 seconds.
         let readings = 0
         const clock = () => (readings++ < 2 ? 0 : 5_000)
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         const late = await runScheduledTick({ budget: { personalDataWindowMs: 4_000 }, clock })
-        expect(late.personalData).toEqual({ ran: 0, failed: 0, deferred: 0, stoppedBy: 'time' })
+        expect(late.personalData).toEqual({
+            ran: 0,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: 'time',
+            overdue: 0,
+            closedBeforeListing: true,
+        })
         expect(await erasureState(id)).toBe('held')
+        // Its window had closed before it started, so it listed and counted nothing: said, every tick it happens (#485).
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("the erasures' window had closed before this tick"))
+        warn.mockClear()
 
         const result = await runScheduledTick()
-        expect(result.personalData).toEqual({ ran: 1, failed: 0, deferred: 0, stoppedBy: null })
+        expect(result.personalData).toEqual({
+            ran: 1,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: null,
+            overdue: 0,
+            closedBeforeListing: false,
+        })
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('window had closed'))
         expect(await erasureState(id), 'the first pass ran; the settle pass is 15 minutes away').toBe('settling')
+    })
+
+    test('says what was overdue, how far its windows moved and how many exports it left for time, and warns of the overdue (#485)', async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        // A hold that ended two days ago, which no tick ran.
+        const id = await insertErasure(new Date(Date.now() - 2 * DAY_MS), true, 'fixture-overdue')
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+        const result = await runScheduledTick()
+        expect(result.personalData).toMatchObject({ ran: 1, overdue: 1 })
+        expect(result).toMatchObject({ personalDataShiftMs: 0, exportsLeftForTime: 0 })
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('1 request(s) have been due for a day or more'))
+        expect(await erasureState(id), 'run all the same').toBe('settling')
     })
 
     test('replays the erasure log after the erasures, in a window of its own (safeinsights/sssb#101)', async () => {
@@ -712,17 +744,33 @@ describe('runScheduledTick', () => {
         let readings = 0
         const clock = () => (readings++ < 2 ? 0 : 5_000)
         const late = await runScheduledTick({ budget: { personalDataExportsWindowMs: 4_000 }, clock })
-        expect(late.personalDataExports).toEqual({ ran: 0, failed: 0, deferred: 0, stoppedBy: 'time' })
+        expect(late.personalDataExports).toEqual({
+            ran: 0,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: 'time',
+            overdue: 0,
+            closedBeforeListing: true,
+        })
         expect(late.personalData, 'the erasure half does not run an export').toEqual({
             ran: 0,
             failed: 0,
             deferred: 0,
             stoppedBy: null,
+            overdue: 0,
+            closedBeforeListing: false,
         })
         expect(await erasureState(id)).toBe('requested')
 
         const result = await runScheduledTick()
-        expect(result.personalDataExports).toEqual({ ran: 1, failed: 0, deferred: 0, stoppedBy: null })
+        expect(result.personalDataExports).toEqual({
+            ran: 1,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: null,
+            overdue: 0,
+            closedBeforeListing: false,
+        })
         expect(await erasureState(id), 'the provider does not know the person').toBe('cancelled')
     })
 
@@ -814,6 +862,8 @@ describe('runScheduledTick', () => {
         try {
             const late = await runScheduledTick({ clock: () => (ticks++ < 2 ? 0 : 20_000) })
             expect(late.personalDataExports).toMatchObject({ ran: 0, failed: 0, deferred: 2 })
+            // Said apart in the answer too, with how far the windows moved (#485).
+            expect(late).toMatchObject({ exportsLeftForTime: 2, personalDataShiftMs: 4_000 })
         } finally {
             wall.mockRestore()
         }
