@@ -12736,8 +12736,8 @@ never published, because no run before the release commit had the packages at th
   notes that `prepare` writes, and typecheck. Running only the unit tests would leave those to the tag. It is the same
   command as the job's, so the two cannot drift. Rejected: `pnpm test:unit` alone.
 - **`pnpm rebuild` before the suite**, because the job installs with `--ignore-scripts`, as `plan` does, and a second
-  `pnpm install` on an up-to-date tree runs neither the dependencies' build scripts nor the root `prepare` (seen with
-  pnpm 11.14.0: "Already up to date"). `pnpm rebuild` runs both. Rejected: installing with scripts from the start,
+  `pnpm install` on an up-to-date tree answers "Already up to date" and runs nothing, the root `prepare` included
+  (seen with pnpm 11.14.0). `pnpm rebuild` runs the dependencies' build scripts and the root `prepare` (seen too). Rejected: installing with scripts from the start,
   which would make the rehearsal's `prepare` run on a different install from `plan`'s.
 - **`release-dry-run` stays advisory on pull requests.** Making it required is a ruleset change, which is JP's call.
   Until then the gate shows red on the PR, and it holds the release on `main` through `checks`' conclusion.
