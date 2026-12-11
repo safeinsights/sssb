@@ -173,7 +173,7 @@ export function DemoShell({
         // The hash is read as it is now, never from the route: a second change can arrive before the first is heard.
         const requested = () => window.location.hash.replace(/^#\/?/, '')
         const elsewhere = (wanted: string) =>
-            wanted !== 'security' && matchHashRoute('accept-invite/:id', wanted) === null
+            matchHashRoute('security', wanted) === null && matchHashRoute('accept-invite/:id', wanted) === null
         const keep = () => {
             const wanted = requested()
             if (leaving.current || !elsewhere(wanted)) return
@@ -237,7 +237,7 @@ export function DemoShell({
         const picked = world.allPeople.find((p) => p.id === personId)
         if (!picked || !appRoute) return undefined
         try {
-            return appRoute(route, picked) === null ? undefined : route
+            return (appRoute(route, picked) ?? null) === null ? undefined : route
         } catch {
             // An app route that cannot answer for a person not yet signed in: the dashboard, as for any other route.
             return undefined
@@ -263,7 +263,7 @@ export function DemoShell({
     )
 
     const screen = (() => {
-        if (route === '') return welcome
+        if (path === '') return welcome
 
         const accepting = matchHashRoute('accept-invite/:id', route)
         if (accepting) {
