@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type { DbPort } from '../ports/db'
 import { DatabaseUnavailableError } from '../ports/errors'
-import type { JobsPort, SubmittedJob } from '../ports/jobs'
+import type { JobsPort, SubmittedJob, SweepOutcome } from '../ports/jobs'
 
 // The registry is the one thing `runScheduledTick` takes from '../adapters/index' (a real import trips
 // server-only in a test env), so hand it the fake database and a jobs port that records what the tick spawns.
@@ -12,6 +12,10 @@ const state = vi.hoisted(() => ({
     simulated: true,
     sweeps: [] as string[],
     startThrows: false,
+    /** What the runner's start throws, when a test gives it an error of its own. */
+    startError: undefined as Error | undefined,
+    /** What the sweep answers: its count (0) unless a test gives it an outcome. */
+    sweepAnswer: 0 as number | SweepOutcome,
     sweepBudget: undefined as unknown,
     /** Runs inside the sweep: a test moves its clock there, or makes the sweep throw. */
     onSweep: undefined as (() => void) | undefined,
@@ -24,6 +28,7 @@ vi.mock('../adapters/index', async () => {
     const { fakeDb } = await import('../adapters/fake/db')
     const jobs: JobsPort = {
         async start(job) {
+            if (state.startError) throw state.startError
             if (state.startThrows) throw new Error('the runner refused it')
             state.sweeps.push('start')
             state.calls.push(job)
@@ -33,7 +38,7 @@ vi.mock('../adapters/index', async () => {
             state.sweeps.push('sweep')
             state.sweepBudget = budget
             state.onSweep?.()
-            return 0
+            return state.sweepAnswer
         },
     }
     const { fakeAuth } = await import('../adapters/fake/auth')
@@ -68,6 +73,8 @@ afterEach(async () => {
     state.sweeps.length = 0
     state.simulated = true
     state.startThrows = false
+    state.startError = undefined
+    state.sweepAnswer = 0
     state.onSweep = undefined
     state.onStart = undefined
     state.db = undefined
@@ -543,6 +550,43 @@ describe('runScheduledTick', () => {
         expect(firedFor(id)).toBe(1)
     })
 
+    test('a drain that meets the database unavailable stops the tick, which answers 503, not a 200 counting it failed (#394)', async () => {
+        const { scheduledTickResponse } = await import('./scheduled-tick')
+        await insertSchedule(new Date(Date.now() - 60_000))
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        // The runner's start stands in for any database call of a spawn; before #394 it was counted in `failed`.
+        state.startError = new DatabaseUnavailableError('throttled', 'fixture: throttled')
+
+        const response = await scheduledTickResponse()
+        expect(response.status).toBe(503)
+        expect(response.headers.get('retry-after')).toBe('5')
+        expect(await response.json()).toEqual({ ok: false, error: 'database-unavailable', reason: 'throttled' })
+    })
+
+    test('a sweep that ran out of time before it read any tenant, after a cold wake, is reported starved (#394)', async () => {
+        const { ScheduledTickIncompleteError, runScheduledTick } = await import('./scheduled-tick')
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        state.sweepAnswer = { failed: 0, tenantsRead: 0, stoppedBy: 'time' }
+        let t = 0
+        state.db = await slowFirstQuery(() => {
+            t = 1_500
+        })
+        const error = await runScheduledTick({ clock: () => t }).catch((caught: unknown) => caught)
+        expect(error).toBeInstanceOf(ScheduledTickIncompleteError)
+        expect(error).toMatchObject({ starved: ['sweep'], sweepFailed: false })
+
+        // One that read a tenant judged something; and after a warm wake, running out of time is the bound working.
+        state.sweepAnswer = { failed: 0, tenantsRead: 1, stoppedBy: 'time' }
+        t = 0
+        state.db = await slowFirstQuery(() => {
+            t = 1_500
+        })
+        await expect(runScheduledTick({ clock: () => t })).resolves.toMatchObject({ wakeMs: 1_500 })
+        state.sweepAnswer = { failed: 0, tenantsRead: 0, stoppedBy: 'time' }
+        state.db = undefined
+        await expect(runScheduledTick()).resolves.toBeDefined()
+    })
+
     test('a budget field given as undefined means its default, not a broken tick', async () => {
         const { runScheduledTick } = await import('./scheduled-tick')
         const id = await insertSchedule(new Date(Date.now() - 60_000))
@@ -622,13 +666,45 @@ describe('runScheduledTick', () => {
         // The tick starts at 0 and its wake answers at once (no cold wake); every later reading is 5 seconds.
         let readings = 0
         const clock = () => (readings++ < 2 ? 0 : 5_000)
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         const late = await runScheduledTick({ budget: { personalDataWindowMs: 4_000 }, clock })
-        expect(late.personalData).toEqual({ ran: 0, failed: 0, deferred: 0, stoppedBy: 'time' })
+        expect(late.personalData).toEqual({
+            ran: 0,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: 'time',
+            overdue: 0,
+            closedBeforeListing: true,
+        })
         expect(await erasureState(id)).toBe('held')
+        // Its window had closed before it started, so it listed and counted nothing: said, every tick it happens (#485).
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("the erasures' window had closed before this tick"))
+        warn.mockClear()
 
         const result = await runScheduledTick()
-        expect(result.personalData).toEqual({ ran: 1, failed: 0, deferred: 0, stoppedBy: null })
+        expect(result.personalData).toEqual({
+            ran: 1,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: null,
+            overdue: 0,
+            closedBeforeListing: false,
+        })
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('window had closed'))
         expect(await erasureState(id), 'the first pass ran; the settle pass is 15 minutes away').toBe('settling')
+    })
+
+    test('says what was overdue, how far its windows moved and how many exports it left for time, and warns of the overdue (#485)', async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        // A hold that ended two days ago, which no tick ran.
+        const id = await insertErasure(new Date(Date.now() - 2 * DAY_MS), true, 'fixture-overdue')
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+        const result = await runScheduledTick()
+        expect(result.personalData).toMatchObject({ ran: 1, overdue: 1 })
+        expect(result).toMatchObject({ personalDataShiftMs: 0, exportsLeftForTime: 0 })
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('1 request(s) have been due for a day or more'))
+        expect(await erasureState(id), 'run all the same').toBe('settling')
     })
 
     test('replays the erasure log after the erasures, in a window of its own (safeinsights/sssb#101)', async () => {
@@ -668,17 +744,33 @@ describe('runScheduledTick', () => {
         let readings = 0
         const clock = () => (readings++ < 2 ? 0 : 5_000)
         const late = await runScheduledTick({ budget: { personalDataExportsWindowMs: 4_000 }, clock })
-        expect(late.personalDataExports).toEqual({ ran: 0, failed: 0, deferred: 0, stoppedBy: 'time' })
+        expect(late.personalDataExports).toEqual({
+            ran: 0,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: 'time',
+            overdue: 0,
+            closedBeforeListing: true,
+        })
         expect(late.personalData, 'the erasure half does not run an export').toEqual({
             ran: 0,
             failed: 0,
             deferred: 0,
             stoppedBy: null,
+            overdue: 0,
+            closedBeforeListing: false,
         })
         expect(await erasureState(id)).toBe('requested')
 
         const result = await runScheduledTick()
-        expect(result.personalDataExports).toEqual({ ran: 1, failed: 0, deferred: 0, stoppedBy: null })
+        expect(result.personalDataExports).toEqual({
+            ran: 1,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: null,
+            overdue: 0,
+            closedBeforeListing: false,
+        })
         expect(await erasureState(id), 'the provider does not know the person').toBe('cancelled')
     })
 
@@ -770,6 +862,8 @@ describe('runScheduledTick', () => {
         try {
             const late = await runScheduledTick({ clock: () => (ticks++ < 2 ? 0 : 20_000) })
             expect(late.personalDataExports).toMatchObject({ ran: 0, failed: 0, deferred: 2 })
+            // Said apart in the answer too, with how far the windows moved (#485).
+            expect(late).toMatchObject({ exportsLeftForTime: 2, personalDataShiftMs: 4_000 })
         } finally {
             wall.mockRestore()
         }

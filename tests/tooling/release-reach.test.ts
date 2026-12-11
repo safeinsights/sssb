@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
+import { NPM_PUBLISH, NPM_PUBLISH_FLAGS } from '../../scripts/release.mjs'
 
 /**
  * WHAT CAN REACH NPM (ADR-0014 P14). From P14 the fixed group is public, so a plain `vX.Y.Z` tag publishes it. This
@@ -45,7 +46,12 @@ const publishCommands = (script: string) =>
         .replace(/\\\n\s*/g, ' ')
         .split('\n')
         .map((line) => line.trim())
-        .filter((line) => /\b(npm|pnpm|yarn)\b.*\bpublish\b|changeset\s+publish/.test(line) && !/^\s*#/.test(line))
+        .filter(
+            (line) =>
+                /\b(npm|pnpm|yarn)\b.*\bpublish\b|changeset\s+publish|release\.mjs\S*\s+['"]?publish\b|publishWithRetry/.test(
+                    line,
+                ) && !/^\s*#/.test(line),
+        )
 
 describe('the one way onto npm', () => {
     it('release.yml starts only on a push to main or a release tag: never on a PR, another branch, or by hand', () => {
@@ -63,8 +69,9 @@ describe('the one way onto npm', () => {
         expect(publish.if).toBe("needs.pack.outputs.count != '0'")
         expect(environment(publish)).toBe('npm-publish')
         expect(publish.permissions).toEqual({ contents: 'read', 'id-token': 'write' })
+        // through release.mjs, which runs the pinned npm with provenance and retries a transient failure (#537)
         expect(publishCommands(runs(publish))).toEqual([
-            'npx --yes npm@11.21.2 publish "$file" --access public --provenance',
+            'node scripts/release.mjs publish "$VERSION" "$GITHUB_SHA" "$file"',
         ])
         expect(runs(publish)).toMatch(/release\.mjs preflight "\$VERSION" "\$GITHUB_SHA"/)
 
@@ -235,20 +242,101 @@ describe('the one way onto npm', () => {
             expect(script).toMatch(command)
         }
         expect(publishCommands(script)).toEqual([
-            'npx --yes npm@11.21.2 publish "$file" --access public --provenance --dry-run',
+            'node scripts/release.mjs publish "$version" "$sha" "$file" --dry-run',
         ])
         // the checker is copied before `prepare` runs anything that could rewrite it, as `push` copies it from a fresh
         // checkout; and what is rehearsed is this commit with `main` in it, as a merge would release it
         expect(script.indexOf('cp scripts/release.mjs "$RUNNER_TEMP/release.mjs"')).toBeGreaterThanOrEqual(0)
         expect(script.indexOf('cp scripts/release.mjs')).toBeLessThan(script.indexOf('release.mjs prepare'))
+        // and so is the notes module it regenerates the notes and changelogs with (safeinsights/sssb#337)
+        const copyNotes = 'cp scripts/release-notes.mjs "$RUNNER_TEMP/release-notes.mjs"'
+        expect(script.indexOf(copyNotes)).toBeGreaterThanOrEqual(0)
+        expect(script.indexOf(copyNotes)).toBeLessThan(script.indexOf('release.mjs prepare'))
+        // as `push` copies both out of the commit before it applies the patch
+        const push = runs(release.jobs.push)
+        for (const copy of ['cp scripts/release.mjs "$RUNNER_TEMP/release.mjs"', copyNotes]) {
+            expect(push.indexOf(copy), copy).toBeGreaterThanOrEqual(0)
+            expect(push.indexOf(copy), copy).toBeLessThan(push.indexOf('git apply --index'))
+        }
         expect(job.steps?.find((s) => s.name === 'take in main, as a merge to main would')?.run).toContain(
             'merge -q --no-edit origin/main',
         )
-        // the npm it rehearses with is the one `publish` publishes with
+        // it rehearses through the command `publish` publishes with, and that runs the pinned npm with provenance
         expect(runs(release.jobs.publish)).toContain(
-            'npx --yes npm@11.21.2 publish "$file" --access public --provenance',
+            'node scripts/release.mjs publish "$VERSION" "$GITHUB_SHA" "$file"',
         )
+        expect(NPM_PUBLISH).toEqual(['npx', '--yes', 'npm@11.21.2', 'publish'])
+        expect(NPM_PUBLISH_FLAGS).toEqual(['--access', 'public', '--provenance'])
         expect(script).not.toMatch(/git push|gh release|gh api/)
+    })
+
+    // safeinsights/sssb#253: v0.9.0's release commit failed `lint-typecheck-unit` after its tag was pushed, because no
+    // run before it had the packages at the bumped version. The rehearsal runs that job's command on its release
+    // commit: after the commit (so at the bumped version), before packing, whenever a release was rehearsed.
+    it("runs the release commit's lint, typecheck and unit job on the rehearsed release commit, before packing", () => {
+        const checks = read('checks.yml')
+        const steps = (checks.jobs['release-dry-run']?.steps ?? []) as (Step & {
+            id?: string
+            if?: string
+            env?: Record<string, string>
+            'continue-on-error'?: unknown
+        })[]
+        const index = (pattern: RegExp) => steps.findIndex((s) => pattern.test(s.run ?? ''))
+        const commit = index(/commit -q --no-verify -m "chore: release v\$version"/)
+        const suite = index(/^\s*pnpm exec sssb ci lint-typecheck-unit\s*$/m)
+        const pack = index(/release\.mjs publishable/)
+        expect(commit).toBeGreaterThanOrEqual(0)
+        expect(suite).toBeGreaterThan(commit)
+        expect(pack).toBeGreaterThan(suite)
+        const plan = steps[commit]!
+        // the commit step hands on the version only once the release commit exists
+        expect(plan.id).toBe('release')
+        const run = plan.run ?? ''
+        expect(run.indexOf('echo "version=$version" >> "$GITHUB_OUTPUT"')).toBeGreaterThan(run.indexOf('git tag'))
+        // the suite runs exactly when a release commit was made, a candidate's included, and is skipped otherwise
+        expect(steps[suite]?.if).toBe(
+            "${{ steps.docs.outputs.docs-only != 'true' && steps.release.outputs.version != '' }}",
+        )
+        // a fresh install with scripts first, as the suite's own job has (the job's first install skips them, as `plan`'s
+        // does, and `pnpm rebuild` over it breaks esbuild's bin)
+        const suiteRun = steps[suite]?.run ?? ''
+        const at = (text: string) => suiteRun.indexOf(text)
+        expect(suiteRun).not.toMatch(/pnpm rebuild/)
+        expect(at('git clean -ffdXq')).toBeGreaterThanOrEqual(0)
+        expect(suiteRun).toMatch(/^\s*pnpm install --frozen-lockfile\s*$/m)
+        expect(at('git clean -ffdXq')).toBeLessThan(at('pnpm install --frozen-lockfile'))
+        expect(at('pnpm install --frozen-lockfile')).toBeLessThan(at('sssb ci lint-typecheck-unit'))
+        // then the tree goes back to the release commit, ignored files included, before packing installs as `pack` does
+        expect(at('git reset -q --hard HEAD')).toBeGreaterThan(at('sssb ci lint-typecheck-unit'))
+        expect(at('git clean -ffdxq')).toBeGreaterThan(at('git reset -q --hard HEAD'))
+        expect(steps[suite]).toMatchObject({ env: { SHA: '${{ steps.release.outputs.sha }}' } })
+        // the suite is not swallowed by the usual patterns: errors stay on, and neither the step nor the job continues on
+        // error, which would leave `checks` green for `plan` with the suite red
+        expect(suiteRun.trimStart().startsWith('set -euo pipefail')).toBe(true)
+        expect(suiteRun).not.toMatch(SWALLOWED_FAILURE)
+        expect(
+            (checks.jobs['release-dry-run'] as { 'continue-on-error'?: unknown })['continue-on-error'],
+        ).toBeUndefined()
+        // HEAD must still be the release commit before it is restored, or packing would pack another
+        const guard = '[ "$(git rev-parse HEAD)" = "$SHA" ]'
+        expect(at(guard)).toBeGreaterThan(at('sssb ci lint-typecheck-unit'))
+        expect(at(guard)).toBeLessThan(at('git reset -q --hard HEAD'))
+        // packing installs for itself, as `pack` does on the tag, and packs the unpushed rehearsed commit
+        const packRun = steps[pack]?.run ?? ''
+        expect(packRun).toMatch(/^\s*pnpm install --frozen-lockfile --ignore-scripts\s*$/m)
+        expect(packRun.indexOf('pnpm install --frozen-lockfile --ignore-scripts')).toBeLessThan(
+            packRun.indexOf('release.mjs publishable'),
+        )
+        expect(packRun).toContain('SSSB_CREATE_UNPUSHED_PIN=1 pnpm pack --pack-destination')
+        // packing runs on the same condition, with the version and commit the release step made
+        expect(steps[pack]?.if).toBe(steps[suite]?.if)
+        expect(steps[pack]).toMatchObject({
+            env: { VERSION: '${{ steps.release.outputs.version }}', SHA: '${{ steps.release.outputs.sha }}' },
+        })
+        expect(steps[suite]?.['continue-on-error']).toBeUndefined()
+        // and the release workflow's own lint-typecheck-unit runs the same command
+        const reusable = read('app-checks.yml')
+        expect(runs(reusable.jobs['lint-typecheck-unit']!)).toMatch(/pnpm exec sssb ci lint-typecheck-unit\b/)
     })
 })
 

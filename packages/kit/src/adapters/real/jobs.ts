@@ -6,7 +6,8 @@ import {
 } from '@aws-sdk/client-codebuild'
 import { shuffled } from '../../db/drain-budget'
 import type { DbPort } from '../../ports/db'
-import type { JobsPort, SubmittedJob } from '../../ports/jobs'
+import { DatabaseUnavailableError } from '../../ports/errors'
+import type { JobsPort, SubmittedJob, SweepOutcome } from '../../ports/jobs'
 import { JOB_COMPLETION_TOKEN_ENV, jobCompletionToken } from '../../service-auth/job-completion'
 
 /**
@@ -88,7 +89,9 @@ const ENDED = new Set(['SUCCEEDED', 'FAILED', 'FAULT', 'STOPPED', 'TIMED_OUT'])
  * the sweep's read and its write is already terminal, and the state machine refuses the failure. Without `failLost` (a
  * caller that builds the real ports itself) the runner has no sweep, as before. A job with no
  * `runner_ref` (written before the column existed, or held by another runner) is never judged. A sweep that cannot
- * reach CodeBuild (no permission, throttling) logs and fails nothing more; the tick carries on.
+ * reach CodeBuild (no permission, throttling) logs and fails nothing more; the tick carries on. One that cannot list the
+ * tenants, or meets the database unavailable, throws, and the tick reports it (`sweepFailed`, safeinsights/sssb#394); it
+ * answers how it ended (`SweepOutcome`), so the tick can tell one that read no tenant for want of time.
  *
  * THE BOUND (safeinsights/sssb#252). Given a budget, the sweep looks at the tenants, and at each tenant's builds, in a
  * fresh random order, and starts nothing (no tenant's listing, no BatchGetBuilds call, no failure) once it has failed
@@ -149,16 +152,23 @@ export function createRealJobs(
         async sweep(now, budget) {
             const quietSince = new Date(now.getTime() - CODEBUILD_LOST_AFTER_MS)
             let failed = 0
+            let tenantsRead = 0
             // Bounded by the tick's budget (safeinsights/sssb#252): no tenant looked at, no build asked about and no job
-            // failed after its deadline, and no more failed than its count.
+            // failed after its deadline, and no more failed than its count. `stoppedBy` says which bound left work.
             const clock = budget?.clock ?? Date.now
-            const spent = () => budget !== undefined && (failed >= budget.maxItems || clock() >= budget.deadline)
+            let stoppedBy: SweepOutcome['stoppedBy'] = null
+            const spent = () => {
+                if (budget === undefined) return false
+                stoppedBy = failed >= budget.maxItems ? 'items' : clock() >= budget.deadline ? 'time' : null
+                return stoppedBy !== null
+            }
+            // A sweep that cannot list the tenants judged nothing: it throws, for the tick to report
+            // (safeinsights/sssb#394), rather than answer a count of 0 that looks like nothing was lost.
             let tenants: { id: string }[]
             try {
                 tenants = await db.getDb().selectFrom('tenants').select('id').execute()
             } catch (error) {
-                console.warn(`SSSB jobs: the CodeBuild sweep could not list tenants: ${messageOf(error)}`)
-                return 0
+                throw new Error(`the CodeBuild sweep could not list tenants: ${messageOf(error)}`, { cause: error })
             }
             // In a fresh random order under a bound, so a sweep it stops short does not always leave the same tenants.
             for (const tenant of budget ? shuffled(tenants, budget, (t) => t.id) : tenants) {
@@ -175,9 +185,12 @@ export function createRealJobs(
                             .execute(),
                     )
                 } catch (error) {
+                    // The database being unavailable is every tenant's: the sweep stops, for the tick to report.
+                    if (error instanceof DatabaseUnavailableError) throw error
                     console.warn(`SSSB jobs: the CodeBuild sweep skipped tenant ${tenant.id}: ${messageOf(error)}`)
                     continue
                 }
+                tenantsRead += 1
                 // Each loss is failed as soon as it is known, so time a slow read phase spends never throws away work
                 // already found: first the losses that need no CodeBuild call, then each batch's as it is read.
                 const failAll = async (lost: { id: string; error: string }[]) => {
@@ -186,6 +199,7 @@ export function createRealJobs(
                         try {
                             if (await failLost({ tenantId: tenant.id, jobId: id, error, now })) failed += 1
                         } catch (failure) {
+                            if (failure instanceof DatabaseUnavailableError) throw failure
                             console.warn(
                                 `SSSB jobs: the CodeBuild sweep could not fail job ${id}: ${messageOf(failure)}`,
                             )
@@ -251,7 +265,7 @@ export function createRealJobs(
                     await failAll(lost)
                 }
             }
-            return failed
+            return { failed, tenantsRead, stoppedBy }
         },
     }
 }

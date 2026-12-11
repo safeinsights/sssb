@@ -30,8 +30,13 @@ the interesting reports are about that shape being wrong:
 
     **The word "every" above is enforced, not asserted.** `packages/kit/src/db/rls-coverage.ts` reads
     the database catalog after the registered migrations have run and fails if **anything `app_user`
-    can reach** — in any schema, of any relation kind — lacks RLS, lacks `FORCE`, has no policy, or
-    has a policy that never reads the tenant setting. It asks about reachability rather than about a
+    can reach** — in any schema, of any relation kind — lacks RLS, lacks `FORCE`, has no policy, has a
+    permissive policy that does not hold rows to the tenant predicate
+    (`tenant_id = NULLIF(current_setting('app.current_tenant', true), '')::uuid`, alone or ANDed with
+    more; an app names a policy that isolates another way, with its reason, and proves it), or grants
+    `app_user` any table privilege but `SELECT`, `INSERT`, `UPDATE` and `DELETE` (`TRUNCATE` ignores
+    row-level security). A partition granted to `app_user` directly is held to the same, since a
+    query naming it applies its own policies rather than its parent's. It asks about reachability rather than about a
     `tenant_id` column on purpose: a naming convention is not a mechanism, and a table keyed on
     `org_id`, a table in another schema, and a view over a protected table were each demonstrated to
     leak while a convention-based check stayed green. Reachability is the INHERITED kind: privileges
@@ -52,6 +57,14 @@ the interesting reports are about that shape being wrong:
     and see the `db-role-not-superuser` row in `docs/cutover-checklist.md`. A report that RLS is
     bypassable by a superuser connection is a known non-finding; a report that SSSB encourages
     deploying as one is very much in scope.
+
+    `app_user`, the role every `withTenant` transaction runs as, is checked for you: migration 0001
+    adopts an `app_user` that already exists on the server, so every migrate refuses one that is
+    not ordinary (`SUPERUSER`, `BYPASSRLS` or another attribute, a member of a predefined or
+    attributed role, the owner of a relation, schema, function or type outside the system schemas, or a
+    member of a role that owns one or migrates; `packages/kit/src/db/app-roles.ts`), and an app's named role that
+    is not, before the migrations and after them. It is a check at each migrate: a role altered
+    between deploys is refused at the next one.
 
     **Three framework tables are deliberately exempt from tenant isolation on READS**, and a report
     that any tenant can read them is a known non-finding. All are INFRA tables read while resolving who
@@ -79,8 +92,8 @@ the interesting reports are about that shape being wrong:
     The coverage check proves all of this from the catalog. An exempt table may hold no privilege but
     `SELECT` unless its entry declares the write, and each declared write must be held, on a table with
     row-level security enabled and an owner whose privileges `app_user` does not hold, admitted by some
-    permissive policy, and every permissive policy that admits it must read the tenant setting in each
-    expression that write evaluates. It reads the ACLs —
+    permissive policy, and every permissive policy that admits it must hold rows to the tenant
+    predicate in each expression that write evaluates. It reads the ACLs —
     table grants **and column grants**, every privilege other than `SELECT` — rather than
     `has_table_privilege`, because that function reports table-level privileges only, and a
     column-level `GRANT UPDATE (name)` was demonstrated to let `app_user` rewrite every row of the

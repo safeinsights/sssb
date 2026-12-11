@@ -53,7 +53,23 @@ describe('the kinds a person can receive', () => {
         const silent = await load(undefined, 'none')
         expect(silent.NOTIFICATION_KINDS_IN_USE).not.toContain('personal-data.erasure-held')
         expect(silent.NOTIFICATION_KINDS_IN_USE).toEqual(
-            silent.NOTIFICATION_KINDS.filter((kind) => kind !== 'personal-data.erasure-held'),
+            silent.NOTIFICATION_KINDS.filter(
+                (kind) => kind !== 'personal-data.erasure-held' && kind !== 'personal-data.erasure-stuck',
+            ),
         )
+    })
+
+    // Nobody may turn the operators' stuck-erasure alarm off, so no grid offers it (safeinsights/sssb#379's release review).
+    it('never offer the stuck-erasure alarm, whatever the policy', async () => {
+        for (const policy of ['team-admins', 'none'] as const) {
+            const loaded = await load(undefined, policy)
+            expect(loaded.NOTIFICATION_KINDS).toContain('personal-data.erasure-stuck')
+            expect(loaded.NOTIFICATION_KINDS_IN_USE).not.toContain('personal-data.erasure-stuck')
+        }
+    })
+
+    it('still deliver the stuck-erasure alarm on only the channels the app delivers on', async () => {
+        const narrow = await load(['in_app', 'email'])
+        expect(narrow.resolveEnabledChannels([], 'personal-data.erasure-stuck')).toEqual(['in_app', 'email'])
     })
 })

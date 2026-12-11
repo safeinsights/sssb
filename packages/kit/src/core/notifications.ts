@@ -57,6 +57,9 @@ export const NOTIFICATION_CHANNELS_IN_USE: readonly NotificationChannel[] = (() 
  * - `personal-data.erasure-held` — a person's erasure is held before it runs (safeinsights/sssb#101); addressed, as
  *   the app's `notifyDuringHold` says, to the admins of each of the person's teams and the tenant's operators, or to
  *   the operators only. Its payload names the person by address only, which their erasure replaces.
+ * - `personal-data.erasure-stuck` — a person's erasure keeps failing, or has waited a day for the replay after a backup
+ *   restore (safeinsights/sssb#379); addressed to the tenant's operators, once per request. Its payload names the
+ *   request and the failing step's code, never the person.
  * - `personal-data.export-ready` — a person's copy of their data is ready (safeinsights/sssb#101); addressed to that
  *   person alone. Its email links to the page the person downloads it from (`personalDataPagePath`), never the copy.
  * App kinds register through the seam (src/app-config/notifications.ts).
@@ -65,6 +68,7 @@ export const FRAMEWORK_NOTIFICATION_KINDS = [
     'org.invited',
     'job.completed',
     'personal-data.erasure-held',
+    'personal-data.erasure-stuck',
     'personal-data.export-ready',
 ] as const
 type FrameworkNotificationKind = (typeof FRAMEWORK_NOTIFICATION_KINDS)[number]
@@ -83,14 +87,27 @@ export function isNotificationKind(value: string): value is NotificationKind {
 }
 
 /**
+ * The kinds nobody may turn off: an operators' safety alarm, `personal-data.erasure-stuck` (safeinsights/sssb#379). A
+ * preference row for one is ignored (`resolveEnabledChannels`), and the preferences grid does not offer it.
+ */
+const MANDATORY_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(['personal-data.erasure-stuck'])
+
+/** Whether nobody may turn `kind` off (`personal-data.erasure-stuck`): the preferences grid never offers it. */
+export function isMandatoryNotificationKind(kind: NotificationKind): boolean {
+    return MANDATORY_KINDS.has(kind)
+}
+
+/**
  * The kinds the preferences grid offers by default (safeinsights/sssb#515): every
- * registered kind, less `personal-data.erasure-held` where the app's personal-data policy sends no notice during the
+ * registered kind, less one nobody may turn off (`personal-data.erasure-stuck`), less `personal-data.erasure-held` where the app's personal-data policy sends no notice during the
  * hold (`notifyDuringHold: 'none'`). Derived only from client-safe seam modules: `job.completed`, which only an app
  * job kind sends, stays, since the jobs seam carries the server's handlers and never reaches a client bundle; a screen
  * that knows the app has no job kinds passes `kinds` to the grid.
  */
 export const NOTIFICATION_KINDS_IN_USE: readonly NotificationKind[] = NOTIFICATION_KINDS.filter(
-    (kind) => kind !== 'personal-data.erasure-held' || personalData.policy.notifyDuringHold !== 'none',
+    (kind) =>
+        !MANDATORY_KINDS.has(kind) &&
+        (kind !== 'personal-data.erasure-held' || personalData.policy.notifyDuringHold !== 'none'),
 )
 
 /** Per-kind payload shapes for the framework kinds. Kept small and serializable (jsonb). */
@@ -104,6 +121,11 @@ interface FrameworkNotificationPayloadMap {
      * `YYYY-MM-DD` (UTC).
      */
     'personal-data.erasure-held': { requestId: string; email: string; holdUntil: string }
+    /**
+     * `code`: the failing step's (`subject`, `step-3.auth`, ...), or `erase.deadline` or `erase.replay`; `attempts`: the
+     * attempts spent so far. No address: the request id is what an operator looks it up by.
+     */
+    'personal-data.erasure-stuck': { requestId: string; code: string; attempts: number }
     /** `expiresAt`: the last day the copy can be downloaded, `YYYY-MM-DD` (UTC). */
     'personal-data.export-ready': { requestId: string; expiresAt: string }
 }
@@ -174,9 +196,11 @@ export interface NotificationPrefRow {
  * "on", so a brand-new user (no rows) receives on every channel — the least-surprising default for a
  * template, and the cheapest to persist (rows exist only to record deviations). A stray row with a
  * kind/channel outside the registry is ignored defensively. A channel the app does not deliver on
- * (`NOTIFICATION_CHANNELS_IN_USE`) is never enabled.
+ * (`NOTIFICATION_CHANNELS_IN_USE`) is never enabled. A kind nobody may turn off (`personal-data.erasure-stuck`) goes
+ * out on every channel the app delivers on, whatever the rows say.
  */
 export function resolveEnabledChannels(prefs: NotificationPrefRow[], kind: NotificationKind): NotificationChannel[] {
+    if (MANDATORY_KINDS.has(kind)) return [...NOTIFICATION_CHANNELS_IN_USE]
     const disabled = new Set(prefs.filter((p) => p.kind === kind && p.enabled === false).map((p) => p.channel))
     return NOTIFICATION_CHANNELS_IN_USE.filter((channel) => !disabled.has(channel))
 }
@@ -243,6 +267,19 @@ function copyKeys(kind: NotificationKind, payload: NotificationPayload): Notific
                 smsKey: 'smsPersonalDataErasureHeld',
                 subjectKey: 'subjectPersonalDataErasureHeld',
                 values: { email: p.email, holdUntil: p.holdUntil },
+            }
+        }
+        case 'personal-data.erasure-stuck': {
+            const p = payload as FrameworkNotificationPayloadMap['personal-data.erasure-stuck']
+            // Two causes read differently: the replay after a restore that has not reached it, and the person's
+            // address that the identity provider could not place (several accounts hold it, or it was unreachable).
+            const variant = p.code === 'erase.replay' ? 'Replay' : p.code === 'subject' ? 'Subject' : ''
+            return {
+                titleKey: 'titlePersonalDataErasureStuck',
+                bodyKey: `bodyPersonalDataErasureStuck${variant}`,
+                smsKey: 'smsPersonalDataErasureStuck',
+                subjectKey: 'subjectPersonalDataErasureStuck',
+                values: { requestId: p.requestId, code: p.code, attempts: String(p.attempts) },
             }
         }
         case 'personal-data.export-ready': {

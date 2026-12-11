@@ -6,6 +6,7 @@ import { type ReactNode, useState } from 'react'
 import {
     NOTIFICATION_CHANNELS_IN_USE,
     NOTIFICATION_KINDS_IN_USE,
+    isMandatoryNotificationKind,
     type NotificationChannel,
     type NotificationKind,
     type NotificationPrefRow,
@@ -69,6 +70,9 @@ export function NotificationPrefsSection({
     /** The line under the heading, in place of the framework's. */
     hint?: ReactNode
 }) {
+    // A kind nobody may turn off (`personal-data.erasure-stuck`) is not offered, even in a caller's own list: its switch
+    // could only sit on.
+    const shown = kinds.filter((kind) => !isMandatoryNotificationKind(kind))
     // A channel the app does not deliver on is never enabled, so its switch could only sit off: it is not offered.
     const channels = offered.filter((channel) => NOTIFICATION_CHANNELS_IN_USE.includes(channel))
     const t = useTranslations('notifications')
@@ -96,7 +100,7 @@ export function NotificationPrefsSection({
                     </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
-                    {kinds.map((kind) => (
+                    {shown.map((kind) => (
                         <Table.Tr key={kind}>
                             <Table.Td>{tRoot(kindLabelPath(kind))}</Table.Td>
                             {channels.map((channel) => {

@@ -1,5 +1,14 @@
 # @sssb/eslint-plugin
 
+## 0.23.0
+
+### Minor Changes
+
+- The fences hold for what src/ loads from beside it
+- `sssb/no-raw-request-origin` follows the request's URL to redirects
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.23.0/docs/releases/v0.23.0.md
+
 ## 0.22.1
 
 No changes in this release.

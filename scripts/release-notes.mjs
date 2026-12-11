@@ -29,8 +29,9 @@
 // tests/tooling/changesets.test.ts, and by `release.mjs check` on every PR and `release.mjs prepare` before
 // `changeset version` deletes the files.
 //
-// DEPENDENCY-FREE, and loaded by `release.mjs` only when it needs it: release.yml's `push` and `publish` jobs run a
-// lone copy of release.mjs with no node_modules, so that file must not import this one statically.
+// DEPENDENCY-FREE, and loaded by `release.mjs` only when it needs it: release.yml's `publish` job runs a lone copy of
+// release.mjs with no node_modules (`push` copies this file beside it), so that file must not import this one
+// statically.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -49,6 +50,14 @@ const KINDS = SECTIONS.map((s) => s.kind)
 const ACTIONS = ['required', 'optional', 'none']
 const BUMPS = ['patch', 'minor']
 const PACKAGE = /^@sssb\/[a-z0-9-]+$/
+/**
+ * How a title may start, so that as a changelog's list item (`- <title>`) it is one plain paragraph that Prettier leaves
+ * as written: a letter, a digit that does not open a numbered list (`1.`, `2)`), or inline code (one backtick, never a
+ * fence). Every other start is refused, rather than listing the markdown that could open a block (a bullet, a quote, a
+ * heading, a fence, a rule such as `_ _ _`, HTML, a link definition `[x]: y`, a footnote, a task box): two reviews
+ * each found a marker such a list had missed.
+ */
+const TITLE_START = /^(?:\p{L}|\d(?!\d{0,8}[.)](?:\s|$))|`(?!``))/u
 
 /** The heading of the standing upgrade section: every release's notes carry it, so `withUpgradeSection` finds it by it. */
 export const UPGRADE_HEADING = 'Upgrading to this release'
@@ -307,6 +316,14 @@ export function lintChangeset(text, { judgePackages = true } = {}) {
     // The title is the body's first line, a fence included: the notes cut the entry from there.
     const first = lines.find((line) => line.trim() !== '')
     if (!first || !/^### \S/.test(first)) problems.push('the body starts with a `### title` line')
+    // The title is also a changelog's list item (`- <title>`, `changelogEntry`), where a leading block marker would make
+    // it a nested list, a quote, a heading, a fence or the like, which Prettier then rewrites: the release commit's
+    // changelog would fail `pnpm lint` after its tag exists (safeinsights/sssb#337).
+    else if (!TITLE_START.test(first.slice(4)) || first.includes('\r')) {
+        problems.push(
+            'the title starts with a letter, a digit that does not number a list, or `inline code`: anything else could open a markdown block in the changelog',
+        )
+    }
     if (/^#{1,2} /m.test(body)) {
         problems.push('the body has no `#` or `##` heading outside a code block: the title is `###`')
     }
@@ -459,6 +476,48 @@ export function assembleNotes(changesets, { version, since, corrections = [], ju
         for (const e of corrected) out.push('', ...render(e))
     }
     return { markdown: out.join('\n').trimEnd() + '\n', entries: entries.length, empty }
+}
+
+/**
+ * A released package's changelog entry, from the same changesets as the notes (safeinsights/sssb#337): its version
+ * heading, the titles of the entries that name the package, under the bump each gives it, and a link to the release's
+ * notes, which hold the entries in full. Changesets writes no changelog (`.changeset/config.json`'s `changelog` is
+ * false): `release.mjs prepare` writes these, and `verify-release` writes them again from the release's parent commit
+ * and requires the staged files to be exactly that, so no dependency's text reaches a changelog. No dates, no commit
+ * hashes and no formatter, so the same changesets always give the same bytes. Throws as `assembleNotes` does on a
+ * malformed changeset.
+ * @param {{ file: string, text: string }[]} changesets
+ * @param {{ name: string, version: string, repo?: string }} options
+ * @returns {string} markdown ending in one newline, starting at its `##` heading
+ */
+export function changelogEntry(changesets, { name, version, repo = RELEASE_REPOSITORY }) {
+    const problems = lintAll(changesets, false)
+    if (problems.length > 0) throw new ChangesetProblems(problems)
+    const entries = [...changesets]
+        .sort(byFile)
+        .flatMap(({ file, text }) => entryOf(file, text) ?? [])
+        .flatMap((e) => e.packages.filter((p) => p.name === name).map((p) => ({ title: e.title, bump: p.bump })))
+    const out = [`## ${version}`]
+    for (const bump of ['major', 'minor', 'patch']) {
+        const titles = entries.filter((e) => e.bump === bump).map((e) => `- ${e.title}`)
+        if (titles.length > 0) out.push('', `### ${bump[0].toUpperCase()}${bump.slice(1)} Changes`, '', ...titles)
+    }
+    if (out.length === 1) out.push('', 'No changes in this release.')
+    out.push('', `The release notes: https://github.com/${repo}/blob/v${version}/docs/releases/v${version}.md`)
+    return out.join('\n') + '\n'
+}
+
+/**
+ * A package's changelog with a new entry: above the newest version heading (`## <major>.<minor>`), or after the whole
+ * of a changelog that has none, or as a new file headed by the package's name.
+ * @param {string | null} previous the changelog before the release, null when there is none
+ * @param {{ name: string, entry: string }} options
+ */
+export function withChangelogEntry(previous, { name, entry }) {
+    if (previous === null || previous.trim() === '') return `# ${name}\n\n${entry}`
+    const at = previous.search(/^## \d+\.\d+/m)
+    if (at < 0) return `${previous.trimEnd()}\n\n${entry}`
+    return `${previous.slice(0, at)}${entry}\n${previous.slice(at)}`
 }
 
 /** Thrown when changesets have the wrong shape; `problems` is one line per problem, each naming its file. */

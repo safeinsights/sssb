@@ -19,6 +19,11 @@ export interface PersonalDataTickResult {
      * latter are also warned of, once per tick.
      */
     exports: PersonalDataDrainResult
+    /**
+     * Exports to make left unclaimed this tick with too little of it left for the copy (`export.deadline`): counted in
+     * `exports.deferred` too, and said apart here, since such an export writes nothing to its row (safeinsights/sssb#485).
+     */
+    exportsLeftForTime: number
 }
 
 /**
@@ -97,5 +102,24 @@ export async function runPersonalDataTick(
             `SSSB personal data: ${leftForTime} export(s) left due on this tick with too little of it left to make a copy (export.deadline); they stay due, and a tick that reaches them in time makes them`,
         )
     }
-    return { erasures, erasureReplay, exports }
+    // A half whose window had closed before it started lists nothing, so it counts nothing overdue either: said on
+    // every tick it happens, since on a deployment where every tick does, due requests are never run
+    // (safeinsights/sssb#485; the app guide's jobs rules).
+    const closed = [
+        ...(erasures.closedBeforeListing ? ['erasures'] : []),
+        ...(exports.closedBeforeListing ? ['exports'] : []),
+    ]
+    if (closed.length > 0) {
+        console.warn(
+            `SSSB personal data: the ${closed.join(' and ')}' window had closed before this tick reached them, so it ran and counted none; due requests wait for a tick that reaches them in time`,
+        )
+    }
+    const overdue = erasures.overdue + exports.overdue
+    if (overdue > 0) {
+        // Every tick while it lasts, so an alarm on the server's log can watch for it (safeinsights/sssb#485).
+        console.warn(
+            `SSSB personal data: ${overdue} request(s) have been due for a day or more (erasures ${erasures.overdue}, exports ${exports.overdue}); each is run on a tick that has time for it`,
+        )
+    }
+    return { erasures, erasureReplay, exports, exportsLeftForTime: leftForTime }
 }
