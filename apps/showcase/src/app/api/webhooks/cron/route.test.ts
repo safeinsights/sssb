@@ -94,6 +94,8 @@ describe('POST /api/webhooks/cron', () => {
                 failed: expect.any(Number),
                 deferred: expect.any(Number),
                 stoppedBy: body.personalData.stoppedBy,
+                overdue: expect.any(Number),
+                closedBeforeListing: expect.any(Boolean),
             },
             erasureReplay: null,
             personalDataExports: {
@@ -101,7 +103,11 @@ describe('POST /api/webhooks/cron', () => {
                 failed: expect.any(Number),
                 deferred: expect.any(Number),
                 stoppedBy: body.personalDataExports.stoppedBy,
+                overdue: expect.any(Number),
+                closedBeforeListing: expect.any(Boolean),
             },
+            exportsLeftForTime: expect.any(Number),
+            personalDataShiftMs: expect.any(Number),
             wakeMs: expect.any(Number),
         })
     })
