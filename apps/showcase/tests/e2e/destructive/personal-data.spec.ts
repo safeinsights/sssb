@@ -1,3 +1,4 @@
+import { inflateRawSync } from 'node:zlib'
 import { expect, test, type Page } from '@playwright/test'
 import { pickOrg } from '../support/org-switcher'
 import { signInAs } from '../support/people'
@@ -101,6 +102,27 @@ async function askToBeErased(page: Page, email: string) {
     await page.getByTestId('your-data-erase-submit').click()
 }
 
+/**
+ * One file of a zip, read with Node's own inflate: the archive's local headers carry each entry's method, sizes and name
+ * (the copy is written whole, with no data descriptors), so the entry's bytes follow its header. Null when it is not
+ * there.
+ */
+function zipEntry(zip: Buffer, name: string): string | null {
+    let at = 0
+    while (at + 30 <= zip.length && zip.readUInt32LE(at) === 0x04034b50) {
+        const method = zip.readUInt16LE(at + 8)
+        const size = zip.readUInt32LE(at + 18)
+        const nameLength = zip.readUInt16LE(at + 26)
+        const extraLength = zip.readUInt16LE(at + 28)
+        const entryName = zip.toString('utf8', at + 30, at + 30 + nameLength)
+        const start = at + 30 + nameLength + extraLength
+        const data = zip.subarray(start, start + size)
+        if (entryName === name) return (method === 8 ? inflateRawSync(data) : data).toString('utf8')
+        at = start + size
+    }
+    return null
+}
+
 const requestRow = (page: Page, state: string) =>
     page.locator(`[data-testid="personal-data-request-row"][data-state="${state}"]`)
 
@@ -122,6 +144,17 @@ test('a person asks for a copy and downloads it; an operator is refused it', asy
     const download = await page.request.get(url, { maxRedirects: 0 })
     expect(download.status()).toBe(303)
     expect(download.headers()['location']).toBeTruthy()
+
+    // The copy holds what the people directory recorded of her when she signed in (safeinsights/sssb#474): her name and
+    // verified address, filed under her team.
+    const zip = await page.request.get(download.headers()['location']!)
+    expect(zip.ok()).toBeTruthy()
+    const directory = zipEntry(Buffer.from(await zip.body()), 'sections/peopleDirectory.json')
+    expect(directory).not.toBeNull()
+    const section = JSON.parse(directory!) as { teams: { rows: { name: string | null; email: string | null }[] }[] }
+    expect(section.teams.flatMap((team) => team.rows)).toContainEqual(
+        expect.objectContaining({ name: 'Marisol Vega', email: MARISOL }),
+    )
 
     // An operator may ask for someone's copy, never download it: the same 404 a missing copy gets.
     await asPerson(page, 'person-operator')

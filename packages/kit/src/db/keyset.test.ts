@@ -1,6 +1,15 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { encodeKeysetCursor } from '../core/keyset'
-import { keysetPage, parseDbKeysetCursor, type KeysetOrderColumn } from './keyset'
+import type { SelectQueryBuilder, Transaction } from 'kysely'
+import type { DbPort } from '../ports/db'
+import {
+    keysetPage,
+    parseDbKeysetCursor,
+    type KeysetOrderColumn,
+    type KeysetPagedTableName,
+    type KeysetTableName,
+} from './keyset'
+import type { DB } from './schema'
 
 // Compile-time only: `tsc` (the root program covers this file) is the assertion, and nothing here
 // touches a database. The SQL behaviour of `orderBy` is proven where a real engine is — the app half
@@ -21,6 +30,42 @@ describe('KeysetOrderColumn', () => {
         expectTypeOf(keysetPage<'dockets', { id: string }>)
             .parameter(3)
             .toEqualTypeOf<KeysetOrderColumn<'dockets'> | undefined>()
+    })
+})
+
+// A table with no `created_at` (`audit_events`, ordered by `at`) is pageable only with an explicit `orderBy`
+// (safeinsights/sssb#473). Before, it was not a pageable table at all, and an app paging its audit trail needed a cast.
+describe('keysetPage over a table with no created_at', () => {
+    it('admits the table’s NOT NULL timestamp as its order, and only its NOT NULL columns', () => {
+        type AuditOrder = KeysetOrderColumn<'audit_events'>
+        expectTypeOf<'at'>().toExtend<AuditOrder>()
+        // Nullable: refused, as for any table.
+        expectTypeOf<'subject_id'>().not.toExtend<AuditOrder>()
+        // Not a column of this table.
+        expectTypeOf<'created_at'>().not.toExtend<AuditOrder>()
+        expectTypeOf<'audit_events'>().toExtend<KeysetPagedTableName>()
+        expectTypeOf<'audit_events'>().not.toExtend<KeysetTableName>()
+    })
+
+    it('requires orderBy at the call, and still lets a created_at table leave it out', () => {
+        // Never run: the compiler is the assertion.
+        const unrun = (
+            db: DbPort,
+            audit: (trx: Transaction<DB>) => SelectQueryBuilder<DB, 'audit_events', { id: string }>,
+            dockets: (trx: Transaction<DB>) => SelectQueryBuilder<DB, 'dockets', { id: string }>,
+        ) => {
+            const request = { tenantId: '', after: null, limit: 1 }
+            // @ts-expect-error -- audit_events has no created_at for the pager to default to
+            void keysetPage(db, request, audit)
+            // @ts-expect-error -- a nullable column is no order, on this table as on any
+            void keysetPage(db, request, audit, 'subject_id')
+            void keysetPage(db, request, audit, 'at')
+            void keysetPage(db, request, dockets)
+            void keysetPage(db, request, dockets, 'last_touched_at')
+            // An inline arrow with no orderBy, the shape every existing caller has, still infers its table.
+            void keysetPage(db, request, (trx) => trx.selectFrom('dockets').select('id'))
+        }
+        expect(typeof unrun).toBe('function')
     })
 })
 

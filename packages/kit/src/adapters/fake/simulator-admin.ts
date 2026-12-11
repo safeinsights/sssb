@@ -7,6 +7,7 @@ import { ForbiddenError, NotFoundError } from '../../ports/errors'
 import { writeFileAtomicSync, writeJsonAtomicSync } from './atomic-write'
 import { dataDir } from './data-dir'
 import { closeFakeDb } from './db'
+import { forgetSightings } from '../people-directory'
 import { ERASURE_LOG_KEY_FILE } from './erasure-log-key'
 
 /**
@@ -176,6 +177,8 @@ export async function resetWorld(): Promise<void> {
 async function resetUnlocked(): Promise<void> {
     await closeFakeDb()
     wipeLiveDirsPreservingDevSecret()
+    // The directory's rows went with the world: what this process remembers writing must be written again.
+    forgetSightings()
 }
 
 /**
@@ -264,6 +267,8 @@ export async function restoreSnapshot(name: string): Promise<void> {
 
         await closeFakeDb()
         wipeLiveDirsPreservingDevSecret({ restoring: true })
+        // The restored world holds the directory as it was: what this process remembers writing may not be there.
+        forgetSightings()
         for (const dir of LIVE_DIRS) {
             const dirSrc = path.join(/*turbopackIgnore: true*/ src, dir)
             if (existsSync(/*turbopackIgnore: true*/ dirSrc)) {

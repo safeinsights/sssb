@@ -402,6 +402,24 @@ describe('a copy', () => {
         ],
         jobs: [],
         inbound: [],
+        directory: [
+            {
+                personId: 'team-member',
+                orgSlug: 'depot',
+                name: 'Member Person',
+                email: 'team-member@example.test',
+                firstSeenAt: 'first',
+                lastSeenAt: 'last',
+            },
+            {
+                personId: 'someone-else',
+                orgSlug: 'depot',
+                name: 'Someone Else',
+                email: null,
+                firstSeenAt: 'first',
+                lastSeenAt: 'last',
+            },
+        ],
     }
 
     it('is a zip of the account, one file per section filed by team, and a README', () => {
@@ -420,6 +438,20 @@ describe('a copy', () => {
         }
         expect(activity.teams).toMatchObject([{ team: { slug: 'depot' }, rows: [{ action: 'x' }] }])
         expect(activity.rows).toEqual([])
+        // The person's own directory rows, under the server's column names, and no one else's.
+        const directory = JSON.parse(files['sections/peopleDirectory.json'] ?? '') as {
+            teams: { team: { slug: string }; rows: unknown[] }[]
+        }
+        expect(directory.teams).toMatchObject([{ team: { slug: 'depot' } }])
+        expect(directory.teams[0]!.rows).toEqual([
+            {
+                org_id: 'depot',
+                name: 'Member Person',
+                email: 'team-member@example.test',
+                first_seen_at: 'first',
+                last_seen_at: 'last',
+            },
+        ])
         expect(files['README.html']).toContain('readme.made 2026-03-01')
     })
 

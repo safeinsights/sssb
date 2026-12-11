@@ -179,5 +179,10 @@
             "rejected": "turned down an escalation",
             "cancelled": "withdrew an escalation"
         }
+    },
+    "auditGroups": {
+        "tickets": "Tickets",
+        "attachments": "Attachments",
+        "escalations": "Escalations"
     }
 }

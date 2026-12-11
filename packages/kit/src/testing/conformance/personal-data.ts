@@ -87,12 +87,14 @@ const REPLACEMENT = /^erased:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 const REPLACEMENT_LENGTH = 'erased:'.length + 36
 
 /**
- * What `sssb_erase_person` (migration 0023) may do to a framework row that names the person, beyond replacing what
- * named them: delete it (their own notifications and preferences), or blank more of it (the words of mail they sent).
+ * What `sssb_erase_person` (migration 0023, replaced by 0024 and 0028) may do to a framework row that names the person,
+ * beyond replacing what named them: delete it (their own notifications, preferences and directory rows), or blank more
+ * of it (the words of mail they sent).
  */
 const FRAMEWORK_ERASURE: Readonly<Record<string, { deletes?: true; blanks?: readonly string[] }>> = {
     notifications: { deletes: true },
     notification_prefs: { deletes: true },
+    people_directory: { deletes: true },
     inbound_emails: { blanks: ['subject', 'body_text', 'body_html', 'error'] },
 }
 
@@ -425,7 +427,7 @@ async function prepare(): Promise<Prepared> {
     const { frameworkMigrations, migrations } = await familySuite.migrations()
     const { personalData } = await import('@sssb/app-config/personal-data')
     const seed = await import('@sssb/app-config/seed')
-    const { seedDb } = await import('../../db/seed')
+    const { seedDb, seedPeopleDirectory } = await import('../../db/seed')
     const { client, db } = pglite()
     try {
         await migrateRegistryToLatest(db, frameworkMigrations)
@@ -439,6 +441,8 @@ async function prepare(): Promise<Prepared> {
 
         const stored = new Map<string, { body: Uint8Array; contentType: string }>()
         await seedDb(db, { storage: memoryStorage(stored), email: { send: () => Promise.resolve() } })
+        // Every seed person in their teams' directory, so each erasure below deletes rows there too.
+        await seedPeopleDirectory(db)
         const tenants = new Map<string, { id: string; orgId: string | null }>()
         const orgs = await db.selectFrom('organizations').select(['tenant_id', 'id', 'slug']).orderBy('slug').execute()
         for (const tenant of await db.selectFrom('tenants').select(['id', 'slug']).execute()) {
