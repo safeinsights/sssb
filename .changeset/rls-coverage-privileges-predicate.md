@@ -20,7 +20,8 @@ or whose schema's owner, `app_user` is a member of fails (the owner may disable 
 replace the table), and a privilege held through a role `app_user` may only `SET ROLE` to counts as held.
 
 **To adopt.** Run your unit and contract suites. Replace a `GRANT ALL` to `app_user` with the row privileges your
-routes need. Write each policy as the starter's first migration does. A policy that isolates another way (through a
+routes need. Write each policy as `src/app-config/db/migrations/1001_items.ts` does, the generated app's first
+migration (once you have removed Items, read it in SSSB's repository at your release). A policy that isolates another way (through a
 join, say) is named with its reason in a new optional export of `src/app-config/db/rls-proofs.ts`,
 `export const rlsPolicyExceptions: RlsPolicyExceptions = { 'public.notes': { notes_by_org: '<why it isolates>' } }`
 (`RlsPolicyExceptions` from `@sssb/kit/db/rls-proofs`), and proved in `appRlsProofs`. Revoke a direct grant on a

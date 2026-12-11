@@ -71,6 +71,17 @@ describe('resolveEnabledChannels — opt-out / default-on', () => {
         expect(resolveEnabledChannels(prefs, 'job.completed')).toEqual([])
     })
 
+    // An operators' safety alarm: a person's own rows never silence it (safeinsights/sssb#379's release review).
+    it('ignores every row for personal-data.erasure-stuck, which nobody may turn off', () => {
+        const prefs: NotificationPrefRow[] = NOTIFICATION_CHANNELS.map((channel) => ({
+            kind: 'personal-data.erasure-stuck' as const,
+            channel,
+            enabled: false,
+        }))
+        expect(resolveEnabledChannels(prefs, 'personal-data.erasure-stuck')).toEqual(['in_app', 'email', 'sms'])
+        expect(isChannelEnabled(prefs, 'personal-data.erasure-stuck', 'email')).toBe(true)
+    })
+
     it('isChannelEnabled is the single-channel view of the resolver', () => {
         const prefs: NotificationPrefRow[] = [{ kind: 'org.invited', channel: 'email', enabled: false }]
         expect(isChannelEnabled(prefs, 'org.invited', 'email')).toBe(false)

@@ -729,7 +729,7 @@
                 "erased": "erased a person's data",
                 "erasure-cancelled": "cancelled an erasure",
                 "erasure-replayed": "erased a person again after a restore",
-                "erasure-stuck": "found an erasure that keeps failing and told the operators",
+                "erasure-stuck": "found an erasure that keeps failing and reported it",
                 "export-requested": "asked for a copy of a person's data",
                 "exported": "made a copy of a person's data",
                 "export-downloaded": "downloaded a copy of their data",

@@ -520,10 +520,18 @@ async function notifyHold(
  * `-stuck` event, the mark that they went out, so a later run of the same request tells nobody again. The request
  * keeps being retried: nothing here moves it.
  *
+ * A warning is logged on every run that starts after a stuck request's failure, this one and each after it (the
+ * caller logs one where the tick has no time left to report), so an alarm on the server's log sees the request for as
+ * long as it stays stuck: the notice goes out once, and can go where nobody reads it (a deployment whose channels reach
+ * nobody, safeinsights/sssb#568). The warning says how many operators were told; the event records it (`told`), and
+ * is the mark that the request was reported, told to anyone or not. The notice's kind is not opt-out: an operator's
+ * preferences never turn it off (`resolveEnabledChannels`), and no preferences grid offers it.
+ *
  * Best-effort, and never thrown: a failure here (listing the operators, a notice not delivered, the event) is logged
- * and leaves the event unwritten, so the next run of the request tries again. A warning is logged each time it
- * reports, whether or not anyone could be told: under a fixed org source there are no operators and under
- * `notify: null` no notice is sent, and the event is written all the same.
+ * and leaves the event unwritten, so the next run of the request tries again; a notice that fails after others went out
+ * tells those others again then (safeinsights/sssb#568). Under a fixed org source there are no operators and under
+ * `notify: null` no notice is sent: the event is written with `told: 0`, and the warning says nobody was told, and
+ * why.
  */
 async function reportStuckErasure(
     db: DbPort,
@@ -533,10 +541,16 @@ async function reportStuckErasure(
     stuck: { code: string; attempts: number },
 ): Promise<void> {
     try {
-        if (await recorded(db, tenantId, request.id, VERB.stuck)) return
-        console.warn(
-            `SSSB personal data: erasure ${request.id} keeps failing (${stuck.code}, ${stuck.attempts} attempt(s)); telling the tenant's operators. It is still retried.`,
-        )
+        if (await recorded(db, tenantId, request.id, VERB.stuck)) {
+            console.warn(
+                `SSSB personal data: erasure ${request.id} keeps failing (${stuck.code}, ${stuck.attempts} attempt(s)); it was reported on an earlier run. It is still retried.`,
+            )
+            return
+        }
+        // As `notifyHold`: a caller outside the type checker that leaves `notify` out must not have the request marked
+        // reported with nobody told.
+        if (deps.notify === undefined)
+            throw new Error('SSSB personal data: `notify` is required (null: nobody is told)')
         const operators = (await tenantOrgs(db, tenantId)).find((org) => org.slug === staffOrgSlug)
         const members = operators && deps.notify ? await deps.auth.listMembers(operators.slug) : ([] as Membership[])
         const chosen = members.filter(
@@ -557,8 +571,18 @@ async function reportStuckErasure(
                 if (!reached) throw new Error('a notice could not be sent')
             }
         }
+        const told = operators && deps.notify ? chosen.length : 0
+        console.warn(
+            `SSSB personal data: erasure ${request.id} keeps failing (${stuck.code}, ${stuck.attempts} attempt(s)); ${
+                told > 0
+                    ? `told ${told} of the tenant's operators`
+                    : deps.notify
+                      ? 'told nobody: the tenant has no operator to tell'
+                      : 'told nobody: notices are off (notify: null)'
+            }. It is still retried.`,
+        )
         await audit(db, tenantId, request, VERB.stuck, null, {
-            detail: { code: stuck.code, attempts: stuck.attempts },
+            detail: { code: stuck.code, attempts: stuck.attempts, told },
         })
     } catch (error) {
         // The database being unavailable too: the run's own next statement meets it and stops the tick
@@ -569,6 +593,16 @@ async function reportStuckErasure(
             }`,
         )
     }
+}
+
+/**
+ * The warning of a stuck request's run that has no time left to report it (`reportStuckErasure` logs every other run's):
+ * a log line needs none, and an alarm on the log keeps seeing the request.
+ */
+function warnStuckWithoutTime(requestId: string, stuck: { code: string; attempts: number }): void {
+    console.warn(
+        `SSSB personal data: erasure ${requestId} keeps failing (${stuck.code}, ${stuck.attempts} attempt(s)); no time left in this tick to report it. It is still retried.`,
+    )
 }
 
 /**
@@ -1383,13 +1417,10 @@ export async function runPersonalDataRequest(
         // and a release that gave its attempt back never hold a failure's code. It is still retried.
         const before = claimed.attempts - 1
         const lastFailure = claimed.lastError
-        if (
-            lastFailure !== null &&
-            FAILURE_CODES.has(lastFailure) &&
-            before >= ERASURE_STUCK_ATTEMPTS &&
-            timeLeft(STUCK_REPORT_MIN_MS)
-        ) {
-            await reportStuckErasure(db, deps, tenantId, request, { code: lastFailure, attempts: before })
+        if (lastFailure !== null && FAILURE_CODES.has(lastFailure) && before >= ERASURE_STUCK_ATTEMPTS) {
+            if (timeLeft(STUCK_REPORT_MIN_MS)) {
+                await reportStuckErasure(db, deps, tenantId, request, { code: lastFailure, attempts: before })
+            } else warnStuckWithoutTime(request.id, { code: lastFailure, attempts: before })
         }
         step = 'subject'
         // A replay after a backup restore of an erasure that finished once (./personal-data-replay.ts): the provider was
@@ -1412,15 +1443,10 @@ export async function runPersonalDataRequest(
                 lastError: ERASE_REPLAY,
                 replayWaitingSince: waitingSince,
             })
-            if (
-                released &&
-                now.getTime() - waitingSince.getTime() >= ERASURE_STUCK_AFTER_MS &&
-                timeLeft(STUCK_REPORT_MIN_MS)
-            ) {
-                await reportStuckErasure(db, deps, tenantId, released, {
-                    code: ERASE_REPLAY,
-                    attempts: released.attempts,
-                })
+            if (released && now.getTime() - waitingSince.getTime() >= ERASURE_STUCK_AFTER_MS) {
+                const stuck = { code: ERASE_REPLAY, attempts: released.attempts }
+                if (timeLeft(STUCK_REPORT_MIN_MS)) await reportStuckErasure(db, deps, tenantId, released, stuck)
+                else warnStuckWithoutTime(released.id, stuck)
             }
             return released
                 ? { outcome: 'skipped', state: request.state, reason: ERASE_REPLAY }

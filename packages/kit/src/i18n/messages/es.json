@@ -729,7 +729,7 @@
                 "erased": "borró los datos de una persona",
                 "erasure-cancelled": "canceló un borrado",
                 "erasure-replayed": "volvió a borrar a una persona tras una restauración",
-                "erasure-stuck": "encontró un borrado que sigue fallando y avisó a los operadores",
+                "erasure-stuck": "encontró un borrado que sigue fallando y lo notificó",
                 "export-requested": "pidió una copia de los datos de una persona",
                 "exported": "preparó una copia de los datos de una persona",
                 "export-downloaded": "descargó una copia de sus datos",

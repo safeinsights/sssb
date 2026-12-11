@@ -1547,14 +1547,63 @@ describe('an erasure that has started is finished', () => {
                         })
                     }
                     expect(await stuckEvents()).toEqual([
-                        { detail: { code: 'step-4.hook', attempts: ERASURE_STUCK_ATTEMPTS }, org_id: orgs['steward'] },
+                        {
+                            detail: { code: 'step-4.hook', attempts: ERASURE_STUCK_ATTEMPTS, told: 2 },
+                            org_id: orgs['steward'],
+                        },
                     ])
                 }
                 when = new Date(row.nextRunAt!)
             }
-            expect(warn).toHaveBeenCalledWith(expect.stringContaining('keeps failing'))
+            // A warning on EVERY stuck run, not only the one that told the operators, so a log-based alarm sees it for as
+            // long as it stays stuck (the release review of #379): runs six and seven here.
+            const stuckWarnings = warn.mock.calls
+                .map((call) => String(call[0]))
+                .filter((line) => line.includes(request.id) && line.includes('It is still retried'))
+            expect(stuckWarnings).toHaveLength(2)
+            expect(stuckWarnings[0]).toContain("told 2 of the tenant's operators")
+            expect(stuckWarnings[1]).toContain('it was reported on an earlier run')
         },
     )
+
+    it('marks a stuck erasure reported only once it could tell, and says who was told and why not (#379)', async () => {
+        const inventory = withPolicy(
+            { holdDays: 0 },
+            {
+                erase: async () => {
+                    throw new Error('outside tool down')
+                },
+            },
+        )
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const { request } = await operatorRequest(person, inventory)
+        const stuckEvents = () =>
+            db
+                .selectFrom('audit_events')
+                .select('detail')
+                .where('action', '=', 'personal-data.erasure-stuck')
+                .where('subject_id', '=', request.id)
+                .execute()
+        const linesOf = () => warn.mock.calls.map(([line]) => String(line)).filter((line) => line.includes(request.id))
+        let when = T0
+        for (let attempt = 1; attempt <= ERASURE_STUCK_ATTEMPTS; attempt++) {
+            await runPersonalDataRequest(port, harbor, request.id, deps(inventory), when)
+            when = new Date((await reread(request.id)).nextRunAt!)
+        }
+        // A caller that leaves `notify` out: nobody is told, so the request is not marked reported, and the run says why.
+        const noNotify: Partial<PersonalDataDeps> = { ...deps(inventory) }
+        delete noNotify.notify
+        await runPersonalDataRequest(port, harbor, request.id, noNotify as PersonalDataDeps, when)
+        expect(await stuckEvents()).toEqual([])
+        expect(linesOf().some((line) => line.includes('`notify` is required'))).toBe(true)
+        when = new Date((await reread(request.id)).nextRunAt!)
+        // Notices off: marked reported, with nobody told, and the warning says so and why.
+        await runPersonalDataRequest(port, harbor, request.id, { ...deps(inventory), notify: null }, when)
+        expect(await stuckEvents()).toEqual([
+            { detail: { code: 'step-4.hook', attempts: ERASURE_STUCK_ATTEMPTS + 1, told: 0 } },
+        ])
+        expect(linesOf().some((line) => line.includes('told nobody: notices are off (notify: null)'))).toBe(true)
+    })
 
     it('a run that meets the database unavailable is released, its attempt given back, and throws it (#394)', async () => {
         let throttled = true
@@ -1626,7 +1675,7 @@ describe('an erasure that has started is finished', () => {
     it('reports a request that never fits in a tick (its releases keep their attempt), once a run has time (#379)', async () => {
         const { request } = await operatorRequest(person, zero)
         const late = { ...deps(zero), eraseDeadline: Date.now() - 1 }
-        vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         // The first release gives its attempt back; every one after it keeps it, as `erase.deadline.kept`.
         for (let run = 0; run <= ERASURE_STUCK_ATTEMPTS; run++) {
             await runPersonalDataRequest(port, harbor, request.id, late, at(run * DAY_MS))
@@ -1642,13 +1691,22 @@ describe('an erasure that has started is finished', () => {
                 .where('action', '=', 'personal-data.erasure-stuck')
                 .where('subject_id', '=', request.id)
                 .execute()
-        // Past its deadline a run tells nobody; the first with time does, and the erasure goes on.
+        // Past its deadline a run tells nobody, but still warns (a log line needs no time); the first with time tells
+        // them, and the erasure goes on.
         expect(await stuckEvents()).toEqual([])
+        await runPersonalDataRequest(port, harbor, request.id, late, at((ERASURE_STUCK_ATTEMPTS + 1) * DAY_MS))
+        expect(await stuckEvents()).toEqual([])
+        expect(
+            warn.mock.calls.some(
+                ([line]) => String(line).includes(request.id) && String(line).includes('no time left in this tick'),
+            ),
+        ).toBe(true)
         expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), at(30 * DAY_MS))).outcome).toBe(
             'settling',
         )
         expect(await stuckEvents()).toEqual([
-            { detail: { code: 'erase.deadline.kept', attempts: ERASURE_STUCK_ATTEMPTS } },
+            // the extra run past its deadline kept its attempt too
+            { detail: { code: 'erase.deadline.kept', attempts: ERASURE_STUCK_ATTEMPTS + 1, told: 2 } },
         ])
     })
 

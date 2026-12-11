@@ -6,7 +6,7 @@
 
 **Kind.** seam
 
-**Action.** optional
+**Action.** required
 
 **What changed.** The app's fences (the raw db handle, `process.env`, the request's own origin, vendor SDKs and SSSB's
 real adapters) hold only in `src/` and `config/`. Before this, a module beside them could do what they forbid and hand

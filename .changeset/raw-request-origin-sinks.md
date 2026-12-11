@@ -6,7 +6,7 @@
 
 **Kind.** seam
 
-**Action.** optional
+**Action.** required
 
 **What changed.** Behind `SssbApp`, the request's own URL names the server's bind address, not the visitor's host.
 The rule used to catch only the direct forms: the origin of `new URL(request.url)` or `request.nextUrl`,
