@@ -63,8 +63,9 @@ export const FAILED_KEY_MS = 5 * 60 * 1_000
 /**
  * After a write the database could not take (no answer in time, a connection or resource error), how long nothing is
  * tried in this process at all: a database that is down or resuming is not asked on every request. A write the
- * database refused for its data holds off that person alone, and so does the app's rule throwing, unless its error's
- * code says the database could not answer.
+ * database refused for its data holds off that person alone, and so does the app's rule throwing, unless its error
+ * says the database could not answer ({@link ruleSaysUnavailable}). A sighting that runs over its second, the rule's
+ * time included, is taken for a database that could not answer.
  */
 export const FAILED_PROCESS_MS = 30 * 1_000
 /** How many sightings, and failures, a process remembers; the oldest is forgotten first. */
@@ -261,7 +262,8 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
         const reported = (failedUntil.get(key) ?? 0) > at
         bounded(failedUntil, key, at + FAILED_KEY_MS)
         if (error instanceof RuleThrew) {
-            // The app's code, not the write: one person's broken rule never stops everyone else's sightings.
+            // The app's code, not the write: a rule that throws for one person stops nobody else's sightings, unless its
+            // error says the database could not answer.
             if (ruleSaysUnavailable(error.thrown)) pausedUntil = at + FAILED_PROCESS_MS
             if (!reported) log(`[people-directory] peopleDirectoryRecords threw: ${describeFailure(error.thrown)}`)
             return
@@ -395,10 +397,12 @@ const NETWORK_ERRNOS: ReadonlySet<string> = new Set([
 /**
  * Whether an error from the app's rule says that the database could not answer: SSSB's own `DatabaseUnavailableError`
  * (the Data API transport's resuming, throttled or timed-out call, which carries no code), or, on it or a `cause`
- * under it, a SQLSTATE of a connection, resource or operator class, or a socket's errno. Anything else (a `TypeError`,
- * a plain `Error`, Node's `ERR_INVALID_URL`, an app's own code) is the rule's own and says nothing of the database.
+ * under it, a SQLSTATE of a connection, resource or operator class, or one of {@link NETWORK_ERRNOS}. Anything else
+ * (a `TypeError`, a plain `Error`, Node's `ERR_INVALID_URL`, an app's own code) is the rule's own and says nothing of
+ * the database.
  * ({@link unavailable} reads a write's error with no code the other way: only the driver and the deadline throw there.)
- * Matched by name, not by class: the dev server loads several copies of the ports.
+ * Matched by name, not by class, so it holds whichever copy of the errors module threw it (the dev server loads
+ * several copies of a module, as {@link EPOCH} says).
  */
 function ruleSaysUnavailable(error: unknown): boolean {
     let current: unknown = error

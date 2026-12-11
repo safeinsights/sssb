@@ -22,7 +22,7 @@ import type { DB } from './schema'
  *   has no published subpath), never an org taken from a request. The tenant is `withTenant`'s, so RLS holds every
  *   page to it, and every query here names it too, as the people directory's do (./people-directory.ts): a pool role
  *   that skips row-level security (a superuser owner skips even forced RLS, migration 0028) still reads one tenant,
- *   and the page query still leads with 0029's index. The org is a conjunct of the one query `keysetPage` re-runs on
+ *   and the page query names both leading columns of 0029's index. The org is a conjunct of the one query `keysetPage` re-runs on
  *   every page, so a cursor can only narrow it.
  * - **Order.** Newest first by `at`, the id breaking ties, fixed here and never chosen by a caller. The index is
  *   migration 0029's `audit_events_org_at_id_idx`.

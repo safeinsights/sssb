@@ -30,7 +30,8 @@ screen").
 - **A new conformance check, `audit-seam`.**
 
 The audit seam (`src/app-config/audit.ts`) takes two optional exports, `auditVerbGroups` and `auditListSubject`. An app
-that exports neither needs no change. Three things now break an app's build, each only where the app already has it:
+that exports neither needs no change. Three things now break an app's build or its conformance suite, each only where
+the app already has it:
 
 - `AppSubjectType` naming one of SSSB's subjects fails to compile in `@sssb/kit/core/abilities`. An `AuditEvent` of
   the app's own would otherwise be decided by SSSB's rule.
@@ -38,8 +39,8 @@ that exports neither needs no change. Three things now break an app's build, eac
 - Code of the app's that is exhaustive over `SubjectType` (a `Record<SubjectType, …>`, or a `switch` checked with
   `never`) needs a case for `AuditEvent`.
 
-**To adopt.** Your build breaks on this release only if your app has one of these three. Check for each before you
-upgrade:
+**To adopt.** Your build or your conformance suite breaks on this release only if your app has one of these three.
+Check for each before you upgrade:
 
 - Your `AppSubjectType` names `AuditEvent`, or another of SSSB's subjects. Rename yours.
 - Your catalog has an `auditList` namespace. Rename it.
