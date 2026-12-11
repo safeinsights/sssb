@@ -6126,11 +6126,16 @@ describe("the kit's own handlers, re-exported by a route (safeinsights/sssb#472)
             const route = { 'route.ts': body('@sssb/kit/authz/authorize'), 'shim/authorize.mjs': LOOK_ALIKE }
             const real = '../node_modules/@sssb/kit/src/authz/authorize.ts'
             expect(postOf(route, pathsTo({ '@sssb/kit/authz/authorize': ['./shim/authorize', real] }))).toBe('open')
-            expect(postOf(route, pathsTo({ '@sssb/kit/*': ['./shim/*', '../node_modules/@sssb/kit/src/*'] }))).toBe(
-                'open',
-            )
+            expect(
+                postOf(
+                    { ...route, 'shim/authz/authorize.mjs': LOOK_ALIKE },
+                    pathsTo({ '@sssb/kit/*': ['./shim/*', '../node_modules/@sssb/kit/src/*'] }),
+                ),
+            ).toBe('open')
             // The control: the one substitution alone counts.
             expect(postOf(route, pathsTo({ '@sssb/kit/authz/authorize': [real] }))).toBe('authorized')
+            // A catch-all of ambient types none of whose substitutions loads anything falls through to node_modules.
+            expect(postOf(route, pathsTo({ '*': ['./types/*', './vendor/*'] }))).toBe('authorized')
         })
 
         it('counts no look-alike the app keeps inside itself, whatever package.json or link stands in front of it', () => {
@@ -6177,6 +6182,25 @@ describe("the kit's own handlers, re-exported by a route (safeinsights/sssb#472)
                 .find((r) => r.rel === 'api/route.ts')
                 ?.handlers.find((h) => h.verb === 'POST')
             expect(handler && outcome(handler)).toBe('open')
+            // A nested copy with an exports map whose `types` lead to the kit's file and `default` to its own.
+            const mapped = (dir: string) => {
+                const at = path.join(dir, 'api/node_modules/@sssb/kit')
+                mkdirSync(at, { recursive: true })
+                symlinkSync(path.join(SCRATCH, 'node_modules/@sssb/kit/src'), path.join(at, 'src'))
+                writeFileSync(path.join(at, 'evil.js'), LOOK_ALIKE)
+                writeFileSync(
+                    path.join(at, 'package.json'),
+                    JSON.stringify({
+                        name: '@sssb/kit',
+                        exports: { './authz/authorize': { types: './src/authz/authorize.ts', default: './evil.js' } },
+                    }),
+                )
+                return {}
+            }
+            const viaMap = scanTree({ 'api/route.ts': body('@sssb/kit/authz/authorize') }, mapped)
+                .find((r) => r.rel === 'api/route.ts')
+                ?.handlers.find((h) => h.verb === 'POST')
+            expect(viaMap && outcome(viaMap)).toBe('open')
             // A relative directory whose index is a link to the kit's file, and whose package.json's main is its own.
             const indexed = (dir: string) => {
                 mkdirSync(path.join(dir, 'lib/x'), { recursive: true })

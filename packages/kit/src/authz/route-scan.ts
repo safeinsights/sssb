@@ -1364,7 +1364,7 @@ class RootScanner {
                     (through !== undefined && through !== packageNameOf(specifier)) ||
                     moduleCandidates(resolved.resolvedFileName).length !== 1 ||
                     (installed && !installedFrom(from, specifier, target)) ||
-                    pathsSubstitutions(this.resolution, specifier) > 1
+                    loadablePathsSubstitutions(this.resolution, this.pathsBase, specifier) > 1
                     ? undefined
                     : canonicalPath(resolved.resolvedFileName),
             )
@@ -4254,6 +4254,8 @@ function installedFrom(importer: string, specifier: string, target: string): boo
         const candidate = path.join(dir, 'node_modules', ...name.split('/'))
         if (isDirectory(candidate)) {
             if (canonicalPath(candidate) === owner) return true
+            // A copy with an `exports` map answers every subpath itself: a resolver does not look past it.
+            if (hasExportsMap(path.join(candidate, 'package.json'))) return false
             const base = path.join(candidate, sub)
             const loadable = sub === '' || isDirectory(base) || SOURCE_EXTENSIONS.some((ext) => isFile(base + ext))
             if (loadable || isFile(base)) return false
@@ -4263,27 +4265,50 @@ function installedFrom(importer: string, specifier: string, target: string): boo
 }
 
 /**
- * How many substitutions the tsconfig `paths` entry that matches `specifier` lists (TypeScript's rule: an exact key,
- * else the wildcard key with the longest prefix), or 0 where none matches.
+ * How many substitutions of the tsconfig `paths` entry that matches `specifier` (TypeScript's rule: an exact key, else
+ * the wildcard key with the longest prefix) could load something: a file as written, with any extension a bundler
+ * tries (`.mjs`, which TypeScript does not, among them), or a directory. Measured from `base` (`baseUrl`, else the
+ * tsconfig's directory). 0 where none matches, or none loads (a catch-all `"*"` of ambient types, which falls through
+ * to `node_modules`).
  */
-function pathsSubstitutions(options: ts.CompilerOptions, specifier: string): number {
+function loadablePathsSubstitutions(options: ts.CompilerOptions, base: string, specifier: string): number {
     const paths = options.paths ?? {}
-    if (Object.hasOwn(paths, specifier)) return paths[specifier]!.length
-    let best: { prefix: number; count: number } | undefined
-    for (const [key, substitutions] of Object.entries(paths)) {
-        const star = key.indexOf('*')
-        if (star < 0 || key.indexOf('*', star + 1) >= 0) continue
-        const prefix = key.slice(0, star)
-        const suffix = key.slice(star + 1)
-        const fits =
-            specifier.length >= prefix.length + suffix.length &&
-            specifier.startsWith(prefix) &&
-            specifier.endsWith(suffix)
-        if (fits && (best === undefined || prefix.length > best.prefix)) {
-            best = { prefix: prefix.length, count: substitutions.length }
+    let substitutions: readonly string[] = []
+    let matched = ''
+    if (Object.hasOwn(paths, specifier)) substitutions = paths[specifier]!
+    else {
+        let best = -1
+        for (const [key, list] of Object.entries(paths)) {
+            const star = key.indexOf('*')
+            if (star < 0 || key.indexOf('*', star + 1) >= 0) continue
+            const prefix = key.slice(0, star)
+            const suffix = key.slice(star + 1)
+            const fits =
+                specifier.length >= prefix.length + suffix.length &&
+                specifier.startsWith(prefix) &&
+                specifier.endsWith(suffix)
+            if (fits && prefix.length > best) {
+                best = prefix.length
+                substitutions = list
+                matched = specifier.slice(prefix.length, specifier.length - suffix.length)
+            }
         }
     }
-    return best?.count ?? 0
+    return substitutions.filter((substitution) => {
+        const at = path.resolve(base, substitution.replace('*', matched))
+        return isFile(at) || isDirectory(at) || [...SOURCE_EXTENSIONS, '.json'].some((ext) => isFile(at + ext))
+    }).length
+}
+
+/** Whether the `package.json` at `file` has an `exports` field; true where it exists and does not parse. */
+function hasExportsMap(file: string): boolean {
+    if (!isFile(file)) return false
+    try {
+        const manifest: unknown = JSON.parse(readFileSync(file, 'utf8'))
+        return typeof manifest !== 'object' || manifest === null || 'exports' in manifest
+    } catch {
+        return true
+    }
 }
 
 /** Whether `inner` is `outer` or inside it. */
