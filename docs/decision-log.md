@@ -12764,6 +12764,7 @@ true), '')::uuid`, compared as `pg_get_expr` renders it (one rendering on pglite
   policy on one of SSSB's own tables. Left as they were, both pre-existing: a tenant-blind permissive policy scoped `TO` a role `app_user` is
   not a member of still fails (the check does not read `polroles`, which errs toward refusing), and `SECURITY DEFINER`
   functions are outside the check (filed, safeinsights/sssb#538).
+
 ## The authorization scan knows the kit by its file (2026-12-11, `fix/authz-scan-resolved-file`)
 
 safeinsights/sssb#478; ADR-0012's addendum of the same date. Decisions made here:
