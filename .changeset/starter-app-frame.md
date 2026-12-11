@@ -28,7 +28,8 @@ and SSSB's Claude Code command `/sssb:new-notification-kind` names the frame.
    operators' personal-data entry to your nav, so put it in your nav yourself if your app has that page.
 
 A frame that leaves `AppHeader` out keeps `data-testid="active-tenant"` on the tenant's name, which the generated
-app's e2e specs read.
+app's e2e specs read. With a frame, the static demo's security page carries no header, as the server's never has: a
+static-demo spec that opens the user menu there goes back to the app first (its `security-home` link).
 
 **Now deletable.** A static-demo layout kept by hand beside the server's (a second header or sidebar written for
 `DemoShell`), and a header glue that renders the header next to the page instead of around it.
