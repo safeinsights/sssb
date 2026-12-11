@@ -517,6 +517,15 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   to change either.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
+- The signed-in page frame (the header, a sidebar, whatever surrounds the page) is one component,
+  `src/components/app-frame.tsx`, taking `AppFrameProps` (`@sssb/kit/components/app-frame`). The protected layout
+  renders it through its client glue, `src/app/[locale]/(protected)/frame-glue.tsx`, and the static demo passes it to
+  `DemoShell` as `frame`. Change the layout there, never in one host. Each host wires the parts it hands over, so a part
+  is written once and wired twice: a nav, say, is one router-agnostic component of links that takes a function from a
+  page to its address, which the glue answers with a server path (`/${locale}/<page>`) and the static demo with a hash
+  route (`#/<page>`), passing it as `nav`. A frame that leaves `AppHeader` out keeps `data-testid="active-tenant"` on the tenant's name. A page of yours under
+  `(protected)` gets its twin in the demo through `DemoShell`'s `appRoute` (read the route with `matchHashRoute`, from
+  `@sssb/kit/demo-static/hash-route`).
 - An audit row is shown through `describeAuditEvent` (`@sssb/kit/core/audit`): label each of your audit verbs in your
   catalog's `auditActions` namespace (`auditActions.<verb>`), as plain text, and name actors from
   `loadAuditActors(deps, user, { ids })` (`@sssb/kit/server-lib/audit-actors`), `ids` being the actors of the rows your

@@ -1,0 +1,74 @@
+'use client'
+
+import { useTranslations } from 'next-intl'
+import type { ReactNode } from 'react'
+import { OrgSwitcher, type SwitcherOrg } from '@sssb/kit/components/auth/org-switcher'
+import { UserMenu, type MenuUser } from '@sssb/kit/components/auth/user-menu'
+import { AppFrame } from '@/components/app-frame'
+
+/**
+ * The page frame, wired to this app's server: the org switcher posts to the app's route, and the user menu signs out
+ * through it, or, in real mode, through the layout's `RealUserMenu`, which signs out through the auth provider's client.
+ * The static demo wires the same parts to its simulated world and renders the same `AppFrame`. No nav (there is one
+ * screen) and no bell (nothing here produces notifications yet). `appName` comes from this app's catalog: one shared
+ * framework catalog cannot name two products, so SSSB's carries no product name and every app supplies its own.
+ */
+export function FrameGlue({
+    user,
+    userMenu,
+    orgs,
+    activeSlug,
+    tenantName,
+    locale,
+    children,
+}: {
+    user: MenuUser
+    userMenu?: ReactNode
+    orgs: SwitcherOrg[]
+    activeSlug: string
+    tenantName: string
+    locale: string
+    children: ReactNode
+}) {
+    const t = useTranslations('welcome')
+    return (
+        <AppFrame
+            appName={t('appName')}
+            tenantName={tenantName}
+            orgSwitcher={
+                <OrgSwitcher
+                    orgs={orgs}
+                    activeSlug={activeSlug}
+                    onSwitch={(orgSlug) => {
+                        void fetch('/api/auth/org', {
+                            method: 'POST',
+                            headers: { 'content-type': 'application/json' },
+                            body: JSON.stringify({ orgSlug }),
+                        }).then((response) => {
+                            if (response.ok) window.location.reload()
+                        })
+                    }}
+                />
+            }
+            userMenu={
+                userMenu ?? (
+                    <UserMenu
+                        user={user}
+                        onProfile={() => window.location.assign(`/${locale}/profile`)}
+                        onSecurity={() => window.location.assign(`/${locale}/security`)}
+                        onSignOut={() => {
+                            void fetch('/api/auth/signout', {
+                                method: 'POST',
+                                headers: { 'content-type': 'application/json' },
+                            }).then((response) => {
+                                if (response.ok) window.location.assign(`/${locale}`)
+                            })
+                        }}
+                    />
+                )
+            }
+        >
+            {children}
+        </AppFrame>
+    )
+}

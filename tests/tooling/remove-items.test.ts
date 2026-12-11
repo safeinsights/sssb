@@ -163,6 +163,7 @@ describe('sssb remove-items', () => {
             expect(existsSync(path.join(app, gone)), gone).toBe(false)
         // The e2e directory keeps a spec (an app with none fails `sssb check-e2e`): the Simulator's, which names no item.
         expect(readdirSync(path.join(app, 'tests/e2e'))).toEqual([
+            'page-frame.spec.ts',
             'profile.spec.ts',
             'second-factor-required.spec.ts',
             'security.spec.ts',
