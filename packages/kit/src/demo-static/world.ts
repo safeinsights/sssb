@@ -1713,26 +1713,31 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         if (own) {
             const role = invite.role as PersonRole
             const ownsTeam = own.memberships.some((m) => m.orgSlug === invite.orgSlug)
-            setTeam((prev) => ({
+            // The overlay as it will be, computed once: the signed-in person is set from it, never from this render's
+            // `team`, which still lacks the membership just re-joined (and may still hold its removal).
+            const next: DemoTeamOverlay = {
                 removed: {
-                    ...prev.removed,
-                    [own.id]: (prev.removed[own.id] ?? []).filter((s) => s !== invite.orgSlug),
+                    ...team.removed,
+                    [own.id]: (team.removed[own.id] ?? []).filter((s) => s !== invite.orgSlug),
                 },
                 roles: ownsTeam
-                    ? { ...prev.roles, [own.id]: { ...(prev.roles[own.id] ?? {}), [invite.orgSlug]: role } }
-                    : prev.roles,
+                    ? { ...team.roles, [own.id]: { ...(team.roles[own.id] ?? {}), [invite.orgSlug]: role } }
+                    : team.roles,
                 added: {
-                    ...prev.added,
+                    ...team.added,
                     [own.id]: [
-                        ...(prev.added[own.id] ?? []).filter((m) => m.orgSlug !== invite.orgSlug),
+                        ...(team.added[own.id] ?? []).filter((m) => m.orgSlug !== invite.orgSlug),
                         { orgSlug: invite.orgSlug, role },
                     ],
                 },
-            }))
+            }
+            setTeam(next)
             setInvites((prev) => prev.filter((i) => i.id !== invite.id))
             setInvitedViewpoint(null)
-            setPerson(withTeamOverlay(own, team))
+            setPerson(withTeamOverlay(own, next))
             setActiveOrgSlug(invite.orgSlug)
+            // As the new-person path does: the accept route is used up, so the screen leaves it.
+            go('dashboard')
             return
         }
         const newPerson: SeedPerson = {
