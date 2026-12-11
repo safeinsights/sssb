@@ -12179,3 +12179,10 @@ next step and cancelled the new mount's script, which the driver's single cursor
   the second mount, which would leave the visible, newer host without a tour.
 - **A remount mid-advance loses the rest of that advance script**, as a reload does: the marker already points at the
   next step. The tours docs now say not to key `DemoShell` by person.
+- **A start the host is still building a world for survives the remount** (`trackStart` and `pendingStart` in the same
+  module). A tour whose start preset signs someone in can itself remount such a host; the new mount waits for the world
+  before it resumes the first step, and carries the snapshot's miss into its own run report, which the CI walkthrough
+  reads. Rejected: resuming at once, which ran the step in a half-built world and lost the miss.
+- **The latest start wins, and an idled engine reclaims the driver before it drives** (`reclaimDriver`). A second Start
+  while the first's world is building drops the first; an engine another mount idled, whose Tours tab is still on
+  screen, stops that other engine when the viewer starts a tour from it, so the page still shows one tour.
