@@ -261,3 +261,52 @@ describe("useTours, remounted while the host builds a tour's world", () => {
         expect(document.querySelectorAll('[data-testid="tour-miss"]')).toHaveLength(1)
     })
 })
+
+describe("useTours, started again while the host builds the first start's world", () => {
+    it('runs the latest start alone: the first neither begins the step nor reports its miss', async () => {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        const handle = {} as { current: ToursHandle }
+        const builds: Array<(produced: boolean) => void> = []
+        const onSnapshot = () => new Promise<boolean>((resolve) => builds.push(resolve))
+        function Probe() {
+            handle.current = useTours({ onSnapshot })
+            return <>{handle.current.overlay}</>
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={messages}>
+                    <MantineProvider>
+                        <Probe />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => root.unmount())
+        const stepScript = () =>
+            vi
+                .mocked(driver.runScript)
+                .mock.calls.filter(([script]) => script?.[0]?.[0] === 'pause' && script[0][1] === 200)
+
+        await act(async () => {
+            handle.current.tab!.onStart('staged')
+        })
+        await act(async () => {
+            handle.current.tab!.onStart('staged')
+        })
+        // The second start's reset ends the first's build unfinished; then the second's world is built.
+        await act(async () => {
+            builds[0]!(false)
+        })
+        await act(() => sleep(100))
+        expect(stepScript()).toHaveLength(0)
+        await act(async () => {
+            builds[1]!(true)
+        })
+        await act(() => sleep(100))
+        expect(stepScript()).toHaveLength(1)
+        expect(document.querySelectorAll('[data-testid="tour-miss"]')).toHaveLength(0)
+    })
+})

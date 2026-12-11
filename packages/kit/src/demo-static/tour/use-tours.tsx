@@ -193,7 +193,10 @@ export function useTours(
     async function start(tourId: string) {
         const target = appTours.find((candidate) => candidate.id === tourId)
         if (!target) return
-        const token = runTokenRef.current
+        // The latest start wins: a start, or a mount's resume, still waiting on an earlier world drives nothing more. An
+        // engine another mount idled takes the driver back before it touches the world.
+        const token = (runTokenRef.current += 1)
+        if (claimRef.current) reclaimDriver(claimRef.current)
         missesRef.current = []
         setMisses([])
         setReport(null)
@@ -211,8 +214,8 @@ export function useTours(
                     .catch(() => false as const)
                     .then((produced) => (produced === false ? { action: 'snapshot', target: snapshot } : null)),
             )
-            // Unmounted (or taken over) while the host produced the world: the engine now driving carries the miss
-            // and resumes the tour.
+            // Unmounted, taken over or started again while the host produced the world: this start drives nothing
+            // more (an engine mounted meanwhile carries the miss and resumes the tour).
             if (runTokenRef.current !== token) return
             if (miss) addMiss(miss)
         }
