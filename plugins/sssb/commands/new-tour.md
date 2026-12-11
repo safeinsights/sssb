@@ -62,6 +62,13 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
     (a step whose Next reset the world). Its card stays up until the step ends (Next takes it down before
     the step's `advance` runs), and a step with a card has no `spotlight` (that is a miss too).
 
+    `hideSimulator: true` hides the Simulator's pill while the tour runs, for a tour told through these cards: the tour
+    bar's Simulator button opens the panel, and a `panel` action still works through it.
+
+    While a tour runs, a shield keeps the viewer's clicks and keys off the app and the Simulator panel: a click on the
+    element the step's Next would click counts as Next, any other click asks whether to leave, Enter is Next and Esc
+    offers to leave. A test of your own that clicks the app while a tour runs must leave the tour first (`tour-exit`).
+
 7. **Reload safety** (the server host only, the Simulator on `pnpm dev`): a snapshot restore, a feature-flag flip and a
    person switch all reload the page there. The engine resumes from a
    sessionStorage marker written at the `advance` boundary, so anything that reloads belongs in `advance`, and

@@ -909,10 +909,14 @@ describe('useTours, the cast switcher (safeinsights/sssb#522) and the focus (#52
         await until(() => byTestId('tour-stage-cast') !== null)
         seen.push(byTestId('tour-cast-person-a')?.textContent ?? null)
         seen.push(byTestId('tour-cast-person-b')?.getAttribute('data-current') ?? null)
+        // A dialog with nothing to press still holds the focus: it rests on the dialog itself.
+        await until(() => document.activeElement?.getAttribute('data-testid') === 'tour-stage-cast', 1_000)
+        seen.push(document.activeElement?.getAttribute('data-testid') ?? null)
         await until(() => step() === '2' && byTestId('tour-stage-cast') === null)
         expect(seen[0]).toContain('Ada')
         expect(seen[0]).toContain('Has a part')
         expect(seen[1]).toBe('true')
+        expect(seen[2]).toBe('tour-stage-cast')
         expect(select).toHaveBeenCalledExactlyOnceWith('person:person-a')
         expect(step()).toBe('2')
         expect(byTestId('tour-stage-cast')).toBeNull()
@@ -1184,6 +1188,24 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         })
         await until(() => card() === null)
         expect(byTestId('tour-stage-job-card')).toBeNull()
+    })
+
+    it("keeps a job's card up when a full page of newer jobs pushes it off the host's list", async () => {
+        const world = { jobs: [job('j-old', 'completed')], onSend: () => world.jobs.unshift(job('j-mine', 'running')) }
+        await mountCards('card-job', world)
+        await next()
+        const card = () => byTestId('tour-stage-job')
+        await until(() => card() !== null)
+        // Fifty newer jobs arrive, and the host lists only the newest fifty: the read says nothing about the job.
+        await act(async () => {
+            world.jobs.splice(
+                0,
+                world.jobs.length,
+                ...Array.from({ length: 50 }, (_, index) => ({ ...job(`j-other-${index}`, 'queued'), kind: 'other' })),
+            )
+        })
+        await act(() => sleep(1_500))
+        expect(card()!.getAttribute('data-status')).toBe('running')
     })
 
     it('shows only the entries its actor logs after the card opens, with the title from the app', async () => {

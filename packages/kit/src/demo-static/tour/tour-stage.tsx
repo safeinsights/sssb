@@ -229,6 +229,10 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                     aria-modal="true"
                     aria-labelledby={headingId}
                     data-testid={testId}
+                    // Focusable itself, so a card with nothing to press (the cast switcher) still takes the focus the
+                    // trap holds: it then rests on the dialog, which its heading names.
+                    tabIndex={-1}
+                    data-autofocus={actions ? undefined : true}
                     onKeyDown={onKeyDown}
                     // The backdrop swallows clicks; the card's own buttons must still get theirs, and no press reaches
                     // the document.
@@ -431,6 +435,8 @@ export function TourStageCard({
                     srcDoc={email.html}
                     sandbox=""
                     tabIndex={-1}
+                    // Out of reach entirely, as every other frame is while a tour runs: no focus, no pointer, no keys.
+                    inert
                     title={t('tourEmailFrameTitle')}
                     data-testid="tour-stage-email-body"
                     style={{

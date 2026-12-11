@@ -44,7 +44,13 @@ function hasExactKeys(value: object, required: string[], optional: string[] = []
     )
 }
 
-/** The bus's message, or null for anything else: the exact shape, every field a string. */
+/** The longest field a message may carry: an actor's log line is short, and a card shows it whole. */
+const MAX_FIELD = 500
+
+/** A received field, cut to `MAX_FIELD`: a frame's message is never trusted for its size. */
+const bounded = (text: string) => (text.length > MAX_FIELD ? text.slice(0, MAX_FIELD) : text)
+
+/** The bus's message, or null for anything else: the exact shape, every field a string, each cut to its bound. */
 function readMessage(data: unknown): { actor: string; entry: ActorLogEntry } | null {
     if (typeof data !== 'object' || data === null || !hasExactKeys(data, ['type', 'actor', 'entry'])) return null
     const message = data as { type: unknown; actor: unknown; entry: unknown }
@@ -54,7 +60,8 @@ function readMessage(data: unknown): { actor: string; entry: ActorLogEntry } | n
     const { at, line, note } = entry as { at: unknown; line: unknown; note?: unknown }
     if (typeof at !== 'string' || typeof line !== 'string') return null
     if (note !== undefined && typeof note !== 'string') return null
-    return { actor: message.actor, entry: note === undefined ? { at, line } : { at, line, note } }
+    const kept = { at: bounded(at), line: bounded(line) }
+    return { actor: bounded(message.actor), entry: note === undefined ? kept : { ...kept, note: bounded(note) } }
 }
 
 /** Whether a message came from a frame this window holds directly: never this window itself, nor anyone else's. */

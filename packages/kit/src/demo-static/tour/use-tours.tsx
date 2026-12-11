@@ -1061,10 +1061,7 @@ export function useTours(
                             closeCard()
                             return
                         }
-                        if (!row) {
-                            closeCard()
-                            return
-                        }
+                        if (!row) return
                         setCard((current) => {
                             const shown = cardJob(current)
                             if (!current || shown?.id !== followedJob) return current

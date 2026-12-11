@@ -48,6 +48,16 @@ describe('the actor-log bus', () => {
         ])
     })
 
+    it('cuts every field a frame posts to its bound', () => {
+        const heard = listen()
+        const long = 'x'.repeat(10_000)
+        post({ type: 'sssb-actor-log', actor: long, entry: { at: long, line: long, note: long } })
+        const [actor, received] = heard.mock.calls[0] as [string, { at: string; line: string; note: string }]
+        expect([actor, received.at, received.line, received.note].map((field) => field.length)).toEqual([
+            500, 500, 500, 500,
+        ])
+    })
+
     it('refuses a message that is not from a frame of its own: none, this window itself, or a frame elsewhere', () => {
         const heard = listen()
         const message = { type: 'sssb-actor-log', actor: 'fixture-actor', entry }
