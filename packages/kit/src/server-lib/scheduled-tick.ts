@@ -112,6 +112,16 @@ export interface ScheduledTickResult {
     /** What the personal-data drain's export half, after the replay, did, and left (safeinsights/sssb#388). */
     personalDataExports: PersonalDataDrainResult
     /**
+     * Exports to make the export half left unclaimed with too little of the tick left for the copy (`export.deadline`),
+     * also counted in `personalDataExports.deferred` (safeinsights/sssb#485).
+     */
+    exportsLeftForTime: number
+    /**
+     * How far the personal-data work's windows, and its erasures' deadline, moved later because the drains before it ran
+     * past the deliveries' window: 0 to 4000 milliseconds (safeinsights/sssb#471, #485).
+     */
+    personalDataShiftMs: number
+    /**
      * How long the tick's first database call, the wake, took, in milliseconds on the tick's clock: a few on a database
      * that is up, the resume on one that was paused (safeinsights/sssb#361).
      */
@@ -408,6 +418,8 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         personalData: personal.erasures,
         erasureReplay: personal.erasureReplay,
         personalDataExports: personal.exports,
+        exportsLeftForTime: personal.exportsLeftForTime,
+        personalDataShiftMs: shift,
         wakeMs,
     }
 

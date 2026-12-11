@@ -12922,3 +12922,38 @@ safeinsights/sssb#394 left two questions open. Decisions made here:
 - **The sweep's outcome is not added to the tick's JSON.** It is read only to judge `starved`; the failed jobs' own
   errors say what it did, as before. Under the `pg` driver no error is a `DatabaseUnavailableError`, so there a lost
   connection still counts as each row's failure; the issue's cases are the RDS Data API's.
+
+## Saying when personal-data requests stay due (2026-12-11, `fix/personal-data-overdue`, safeinsights/sssb#485)
+
+safeinsights/sssb#485 left two questions open. Decisions made here:
+
+- **"Overdue" is a request the drain lists whose `next_run_at` is a day or more past, one bound for both kinds**
+  (`PERSONAL_DATA_OVERDUE_MS` in `db/personal-data-drain.ts`). A run that moves a request on, or backs it off after a
+  failure, writes a later `next_run_at`, so what stays a day past it is a request no tick ran: windows always spent
+  before it, an export left for time (`export.deadline`, which writes nothing), or one waiting for its tenant's log
+  (`export.replay`). An erasure that keeps failing, or waits for the replay, is safeinsights/sssb#379's notice. A day
+  is past every backoff (six hours at most) and every hold's end is its own `next_run_at`. Rejected: a budget field or a
+  deployment parameter, which no deployment has asked to tune and every caller would have to thread through; and a bound
+  per kind, since nothing tells an erasure's urgency from an export's here.
+- **Counted from the drain's own listing, not by a query of its own.** The listing already reads each tenant's due rows
+  oldest `next_run_at` first, up to its bound, so the overdue ones are the first it reads; the count is a lower bound (a
+  tenant the listing did not reach, or past its bound, is not counted) and costs nothing more per tenant. Rejected: a
+  count query per tenant per tick, a transaction each on the RDS Data API, in a tick whose drains are already bounded by
+  how many tenants they can list.
+- **Said on every tick, in the answer and as one warning**, so an alarm can be put on either. Rejected: an audit event
+  or a notice, which would repeat for as long as the request waits.
+- **A half whose window had closed before it listed any tenant is warned of on every tick it happens** (review round
+  1), as the drain itself reports it (`closedBeforeListing`), not inferred from zero counts (review round 2: a drain
+  that spent its window listing tenants with nothing due reads the same, and would warn on every tick of a deployment
+  with more tenants than a window lists). It lists nothing, so it counts nothing overdue: on a deployment where every tick's drains before it run past the
+  personal-data windows (a long in-process job, the app guide's jobs rules), due requests would otherwise wait for good
+  in silence. The warning is the signal there. Rejected: listing (to count) past the window, which spends a transaction
+  per tenant in a tick that has already overrun.
+- **A request resumed after its hold ended is due from its resume** (`resumeRequest` writes `next_run_at` as the later
+  of the hold's end and now, the route's clock, which is the world clock in a simulated world), so a long pause is not counted as days overdue. Left as it is: a release on the database
+  being unavailable (safeinsights/sssb#394) writes `next_run_at` now, which restarts an overdue request's day; the
+  outage itself answers the tick with a 503.
+- **`sssb tick` prints nothing more.** It is the dev loop's command; the route's JSON, which it does not reformat,
+  already carries the counts. Rejected: printing the personal-data counts, which a dev world rarely has.
+- **The shift and the exports left for time are top-level fields of the answer** (`personalDataShiftMs`,
+  `exportsLeftForTime`), not inside `personalDataExports`, whose shape is the drain's own and shared with the erasures.

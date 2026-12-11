@@ -602,7 +602,7 @@ describe('the moves', () => {
         )
         // A paused request is not run, even past its hold.
         expect((await runPersonalDataRequest(port, harbor, request.id, deps(), at(5 * DAY_MS))).outcome).toBe('skipped')
-        const resumed = await resumeRequest(deps(), input(request.id))
+        const resumed = await resumeRequest(deps(), { ...input(request.id), now: T0 })
         expect(resumed.state).toBe('held')
         expect(resumed.holdUntil).toBe(request.holdUntil)
         expect(resumed.nextRunAt).toBe(request.holdUntil)
@@ -627,6 +627,16 @@ describe('the moves', () => {
         ).request
         await pauseRequest(deps(), { ...input(waiting.id), by: 'operator', reason: 'check' })
         expect((await resumeRequest(deps(), input(waiting.id))).state).toBe('requested')
+
+        // Resumed past its hold's end: due from the resume, not counted as waiting since the hold ended (#485).
+        await pauseRequest(deps(), { ...input(request.id), by: 'operator', reason: 'again' })
+        const late = at(30 * DAY_MS)
+        const resumedLate = await resumeRequest(deps(), { ...input(request.id), now: late })
+        expect(resumedLate).toMatchObject({
+            state: 'held',
+            holdUntil: request.holdUntil,
+            nextRunAt: late.toISOString(),
+        })
     })
 
     it('a team admin pauses only a held erasure of a member of their team, as that team; an operator any requested or held one', async () => {

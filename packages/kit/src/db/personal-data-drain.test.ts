@@ -7,7 +7,7 @@ import { family } from './family'
 import { migrateRegistryToLatest } from './migrate'
 import { migrations } from './migrations'
 import type { PersonalDataRequestState } from './personal-data'
-import { runDuePersonalDataRequests } from './personal-data-drain'
+import { PERSONAL_DATA_OVERDUE_MS, runDuePersonalDataRequests } from './personal-data-drain'
 import type { DB } from './schema'
 
 // The drain's listing and its bound on pglite; the fairness it inherits is ./drain-budget.test.ts's. What runs a
@@ -112,7 +112,14 @@ describe('runDuePersonalDataRequests', () => {
         expect(ran.map(([, id]) => id).sort()).toEqual([...due].sort())
         expect(ran.find(([, id]) => id === due[3])![0]).toBe(tenants['lakeside'])
         expect(ran.find(([, id]) => id === due[6])![0]).toBe(tenants['lakeside'])
-        expect(result).toEqual({ ran: 10, failed: 0, deferred: 0, stoppedBy: null })
+        expect(result).toEqual({
+            ran: 10,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: null,
+            overdue: 0,
+            closedBeforeListing: false,
+        })
     })
 
     it('starts only the kinds it is asked for: the tick runs erasures before the replay and exports after it', async () => {
@@ -127,6 +134,8 @@ describe('runDuePersonalDataRequests', () => {
             failed: 0,
             deferred: 0,
             stoppedBy: null,
+            overdue: 0,
+            closedBeforeListing: false,
         })
         expect(erasures.ran.map(([, id]) => id).sort()).toEqual([erase, settling].sort())
 
@@ -175,6 +184,40 @@ describe('runDuePersonalDataRequests', () => {
         expect(new Set(ran.map(([tenantId]) => tenantId))).toEqual(new Set([tenants['harbor'], tenants['lakeside']]))
     })
 
+    it('counts the due requests it lists that have been due a day or more, run or not (#485)', async () => {
+        const day = (days: number) => new Date(T0.getTime() - days * PERSONAL_DATA_OVERDUE_MS)
+        await request('harbor', 'held', day(2)) // a hold that ended two days ago, never run
+        await request('lakeside', 'requested', day(1), 'export') // an export asked for a day ago, left for time
+        await request('harbor', 'running', new Date(T0.getTime() - PERSONAL_DATA_OVERDUE_MS + 1)) // not quite a day
+        await request('harbor', 'held', new Date(T0.getTime() + 1)) // not yet due
+        const { run } = recorder()
+        const result = await runDuePersonalDataRequests(port, T0, run, undefined, ['erase', 'export'])
+        expect(result).toMatchObject({ ran: 3, overdue: 2 })
+        // Counted by kind, as the tick runs them.
+        const erasures = await runDuePersonalDataRequests(port, T0, recorder().run, undefined, ['erase'])
+        expect(erasures.overdue).toBe(1)
+    })
+
+    it('says its window closed before it listed a tenant only when it listed none, not when listing used it up (#485)', async () => {
+        // Nothing due anywhere; listing the first tenant takes the whole window.
+        let t = 0
+        const slow: DbPort = {
+            ...port,
+            withTenant: (tenantId, fn) => {
+                t = 1_000
+                return port.withTenant(tenantId, fn)
+            },
+        }
+        const listedSome = await runDuePersonalDataRequests(
+            slow,
+            T0,
+            recorder().run,
+            { maxItems: 10, deadline: 10, clock: () => t },
+            ['erase'],
+        )
+        expect(listedSome).toMatchObject({ ran: 0, deferred: 0, stoppedBy: 'time', closedBeforeListing: false })
+    })
+
     it('starts nothing once its window has passed', async () => {
         await request('harbor', 'held', PAST)
         const { ran, run } = recorder()
@@ -183,7 +226,14 @@ describe('runDuePersonalDataRequests', () => {
             'export',
         ])
         expect(ran).toEqual([])
-        expect(result).toEqual({ ran: 0, failed: 0, deferred: 0, stoppedBy: 'time' })
+        expect(result).toEqual({
+            ran: 0,
+            failed: 0,
+            deferred: 0,
+            stoppedBy: 'time',
+            overdue: 0,
+            closedBeforeListing: true,
+        })
     })
 })
 
