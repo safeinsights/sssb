@@ -12721,6 +12721,116 @@ wording. Decisions made here:
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
 
+## The release commit's checks run before the tag is cut (2026-12-11, `ci/release-unit-at-bumped-version`)
+
+safeinsights/sssb#253: v0.9.0's release commit failed `sssb / lint-typecheck-unit` after its tag was pushed, so it
+never published, because no run before the release commit had the packages at the bumped version. CI's
+`release-dry-run` already cuts that commit in its own checkout. Decisions made here:
+
+- **The suite runs in `release-dry-run`, as a step between the rehearsed commit and the packing**, not in a job of its
+  own. A new job would repeat the checkout, the merge with `main`, the install and `prepare`, or take the commit as an
+  artifact from the rehearsal. In the job, a red suite also fails `checks` on the merge to `main`, which `plan` waits
+  for, so no release commit is cut. The job's timeout goes from 30 to 75 minutes, its ceiling; `plan`'s wait for
+  `checks` (`waitForChecks`) gives up after 60 minutes, so a rehearsal that ran past that would hold the release even
+  if it later passed. On this PR's run the whole job took 14 minutes. Rejected: a job of its own.
+- **It runs the whole of `sssb ci lint-typecheck-unit`, not only the unit tests.** The issue asked for "at least the
+  unit suite", but the release commit's own job also runs lint, which runs `prettier --check` over the changelogs and
+  notes that `prepare` writes, and typecheck. Running only the unit tests would leave those to the tag. It is the same
+  command as the job's, so the two cannot drift. Rejected: `pnpm test:unit` alone.
+- **A fresh install with scripts before the suite, and a clean tree after it.** The job installs with
+  `--ignore-scripts`, as `plan` does, and a second `pnpm install` on an up-to-date tree runs nothing (seen with pnpm
+  11.14.0: "Already up to date"). `pnpm rebuild` over that install looked equivalent and was not. esbuild's postinstall
+  replaces its `bin/esbuild` with the native binary after pnpm wrote a `.bin` shim that runs it with node. So every
+  bundling test failed on the rehearsed commit (15 of `packages/cdk/src/sssb-app.test.js`'s 119), a false red that would
+  have held a real release (found by running the step locally on a rehearsed 0.22.0; the same tests passed after a fresh install).
+  So the step runs `git clean -ffdX` and `pnpm install --frozen-lockfile`, as the suite's own job installs on a fresh
+  checkout. Afterwards `git reset --hard` and `git clean -ffdx` clear everything, so the packing installs with
+  `--ignore-scripts` as `pack` does. Rejected: installing with scripts from the start, which would make the
+  rehearsal's `prepare` run on a different install from `plan`'s.
+- **`release-dry-run` stays advisory on pull requests.** Making it required is a ruleset change, which is JP's call.
+  Until then the gate shows red on the PR, and it holds the release on `main` through `checks`' conclusion.
+
+## CI's first e2e shard runs every project but the destructive one (2026-12-11, `ci/e2e-shards-every-project`)
+
+safeinsights/sssb#445: `sssb ci e2e-shards` splits an app whose Playwright config declares a `destructive` project.
+The first shard ran `--project chromium` alone, so any further project (the starter's `second-factor-required`, once
+an app split) ran in no shard, and nothing said so. Decisions made here:
+
+- **The first shard is "every project but `destructive`", resolved when the shard runs.** The matrix entry's
+  `project` is `!destructive`. `sssb ci e2e` lists the config's projects with `playwright test --list` through a reporter
+  of SSSB's own (below), which loads the config and starts no web server, and runs `--project=<name>` for each of the others. The listing
+  happens there, not in `e2e-shards`, because only Playwright can read a TypeScript config's project list, and
+  `e2e-shards` and `matrix` import nothing outside Node, so they can run before an install. The matrix and the run
+  come from the same installed `@sssb/tools`, so the reusable workflow, which passes `--project "$PROJECT"` as
+  before, needs no change, and a workflow pinned at an older commit works with it.
+    - Rejected: reading the names out of the config's text, as `e2eShards` detects `destructive`. That is fine for one
+      literal name, but not for a list a config may build any way.
+    - Rejected: failing when a project would run in no shard. Running it is what the adopter wants.
+- **The shard is what a bare run runs, less `destructive`, and it is checked against a second listing** (both found
+  in review). The projects come from the tests of a bare `--list`, not from the config's whole list, so a
+  `default: false` project stays out, as it does in an app that does not split. Then the chosen `--project` flags are
+  listed again, and the shard refuses if they reach any of `destructive`'s tests. A dependency on it would reach them
+  (the JSON listing does not carry `dependencies`), and so would a name Playwright matches to it (it matches
+  case-insensitively, and treats `*` as a glob). Either would race the destructive shard.
+- **The listing comes from a reporter of SSSB's own, written to a file, never from stdout.** stdout carries whatever
+  the config's own code prints (a `console.log`, a dotenv banner). The reporter is a few lines written beside the listing
+  and run by the app's Playwright, and it records each project's `dependencies` and `teardown`, which the JSON reporter
+  leaves out.
+- **A teardown is left to its owner when the run reaches the owner, and the destructive project may declare none**
+  (rounds 2 and 3). Playwright runs a teardown after the project that names it, when that project runs. So a
+  teardown whose owner the bare run reaches is not named: named as a root it would run first, on its own. A teardown
+  whose owner the bare run does not reach (a `default: false` owner, or one with no tests) is run as a root by a bare
+  run, and is named like any other project. The destructive project's own teardown can run in neither shard: this one
+  runs beside the destructive tests, and the destructive shard's `--no-deps` drops teardowns too. So a destructive
+  project that declares a teardown fails the shard, naming it, rather than having its teardown run nowhere unseen.
+  Rejected: running it in the destructive shard by name, which `--no-deps` could not order after the destructive
+  tests. One test runs the listing's reporter on the workspace's own Playwright, since a stand-in cannot model what
+  Playwright does with teardowns.
+- **It fails rather than run a shard that leaves something out or races.** That covers a config with no `destructive`
+  project, one with nothing else to run, a project with no name (only an empty `--project=` would select it, which the shard does not rely on), the race above,
+  and a listing Playwright cannot produce.
+- **A project literally named `!x` can no longer be passed to `sssb ci e2e --project`.** `e2e-shards` never produces
+  such a value; accepted.
+- **Not changed: both shards still start every `webServer`.** Playwright starts them whatever the project filter. That
+  costs time, not coverage, and is left as the issue describes it.
+
+## The release's notes and changelogs are regenerated, not trusted (2026-12-11, `ci/verify-release-notes-changelogs`)
+
+safeinsights/sssb#337: `verify-release`, run in `push` before the release app's token exists, accepted any text as the
+release notes (if it began with the right heading) and as each package's `CHANGELOG.md`. `plan` writes both, with
+dependency code (`@changesets/*`, `@manypkg/*`, Prettier) running there. That text lands on `main` unreviewed, and
+`github-release` publishes the notes. Decisions made here:
+
+- **The notes are regenerated from HEAD's changesets and compared byte for byte.** `push` copies
+  `scripts/release-notes.mjs` beside the checker, from the same checkout and before it applies the patch. The module
+  is dependency-free, so the lone copy can assemble the notes itself. Without the module, `verify-release` accepts
+  nothing.
+- **Changesets writes no changelog any more; SSSB's own code does, and the check regenerates it exactly.** The
+  issue's open question was whether Changesets' changelog can be regenerated without dependencies. It cannot: the
+  changelog module and Prettier both run there, and Prettier's markdown output cannot be predicted from the input. So
+  `changelog` is `false` in `.changeset/config.json`. `prepare` writes each released package's entry with
+  `changelogEntry` and `withChangelogEntry` from `release-notes.mjs`: the version, the titles of the changesets that
+  name the package under the bump each gives it ("No changes in this release." for a group member none names), and a
+  link to the release's notes on its tag. `verify-release` builds the same text from HEAD's changelog and changesets,
+  and requires every released package's changelog to be exactly that. The entries carry no commit hashes and no bodies
+  any more. The bodies are in the notes, which are the adopter's document (ADR-0014 part 10), and the link leads there.
+    - Rejected: comparing the new entry's text, normalised, against the changesets. Any normalisation loose enough to
+      absorb Prettier's rewriting leaves room for text that is not in a changeset.
+    - Rejected: keeping Changesets' changelog and replicating its assembly. That ties the check to Changesets' internals
+      and still leaves Prettier.
+- **The changelogs already on `main` stay as Changesets wrote them.** A new entry goes above the newest `## x.y`
+  heading, so a release's changelog is HEAD's unchanged plus one entry.
+- **A changeset title starts with a letter, a digit that does not number a list, or inline code.** The title becomes
+  a list item (`- <title>`). There `### 1. Foo` would be a nested list, and `_ _ _` a rule, `[ref]: x` a link
+  definition, `[x] Foo` a task box. Prettier rewrites some of these, so the release commit's changelog would fail
+  `pnpm lint` after its tag exists; the rest render as something other than a title. The shape lint refuses such a
+  title on the PR that writes it. A list of forbidden markers was tried first, and each of two review rounds found a
+  marker it missed, so it is an allowlist. No title in the changesets' history or in `docs/releases/` falls outside it.
+  Rejected: escaping the marker in the changelog, which would need a rule for every marker that Prettier leaves alone
+  exactly as written.
+- **The comparison is byte for byte** (the staged blob against the expected text's UTF-8), and `git`'s output buffer
+  is 256 MiB, since a changelog grows with every release.
+
 ## Every migrate refuses an `app_user` that is not ordinary (2026-12-11, `fix/app-user-ordinary`)
 
 Migration 0001 creates `app_user` only where it does not exist, and adopts an existing one as it is; with `BYPASSRLS`,
@@ -12940,6 +13050,85 @@ job was re-run by hand. Decisions made here:
 - **No `workflow_run` backstop that re-runs a failed tag run.** It would be a second workflow holding `actions: write`,
   started by the release's own runs and never reviewed in one of them. The in-step retry covers the failure seen.
   "Re-run failed jobs" stays the answer for anything else, and the preflight already makes it safe.
+
+## `sssb/no-raw-request-origin` follows the request's URL (2026-12-11, `fix/raw-request-origin-sinks`)
+
+safeinsights/sssb#242. The abandoned branch `fix/raw-request-origin-redirects` (`a851796`) was the base: its visitor
+(`packages/eslint-plugin/src/request-origin.js`), with the last review's findings fixed. It was gated on false
+positives before any review: its rule cases, every reviewer snippet among them, and a corpus with no crash (SSSB's two
+apps, the kit and its fixture; Next's own `dist/server`, `dist/client` and `dist/shared`). Its first review round
+found the false positives that had sunk the abandoned branch, in a new shape, and the rule was narrowed to what reaches
+a visitor. Decisions made here:
+
+- **Follow variables.** The issue's open question: flagging only `nextUrl.clone()` and redirects would miss the two
+  documented idioms (`const u = request.nextUrl.clone(); u.pathname = '/x'; return NextResponse.redirect(u)`, and the
+  same on `new URL(request.url)`), which hold the URL in a variable. Rejected: the narrower rule, which catches neither.
+- **A string of the URL is followed, never reported for existing.** The issue lists `String(new URL(request.url))`,
+  `.toString()`, a template and `+ ''` as misses; each is now reported where the string reaches a redirect, a base or
+  a `baseUrl`, as the string `request.url` always was. Rejected: reporting every string of the whole URL, which flagged
+  cache keys, a rebuilt `Request`, logger calls and checks (`u.toString().includes('/api/')`), all the server's own.
+- **A redirect is reported only in a route handler's file** (a `route.*` under `src/app`). Next keeps a proxy's
+  same-origin redirect on the visitor's host, and a redirect in another module may be a proxy's helper (a locale or an
+  auth middleware) the rule cannot tell from a route's. Rejected: every file but the proxy, which flagged Next's
+  documented redirect idiom in every helper the proxy calls.
+- **Every source needs the request**, by a parameter or free name like one, `.req`/`.request`, or, in a route
+  handler's file, an exported handler's first parameter (through a wrapper or an export specifier too). A local
+  variable named like the request is something else (`const request = await getRequest(id)`).
+- **A URL whose host is written over counts nothing**: `u.host = publicHost; NextResponse.redirect(u)` is the fix. A
+  protocol or a port written does not count, since the host is still the server's.
+- **What the shipped rule caught, it still catches**, but for the deliberate changes the changeset lists: an `href`
+  read off the source itself is the origin as before (an alias's `href` is a string, followed), a local taken from
+  the request (`const req = ctx.req`) is the request, and a wrapper's function's parameter is not (what a wrapper hands
+  its function is the wrapper's to say). A `Location` key counts only in a headers object, and a string that only
+  carries the URL later (`'/sign-in?next=' + url`) is another link.
+- **In the proxy only an origin and a `baseUrl` are reported.** A string of a URL built on the request's, which the
+  shipped rule flagged there, now passes.
+- **Rejected (the issue's comment): `origin` and `referer` among the visitor's headers.** Reading `Origin` to compare it
+  with an allow-list is a CORS or CSRF check, correct code, and the rule cannot tell that read from one that builds a
+  link. A header that names the visitor, read from a `const` (or a `let` never written again) bound to `headers()` or
+  to the request's `headers`, is reported.
+
+## The fences' edge: what src/ may import from beside it (2026-12-11, `fix/fence-laundering`)
+
+safeinsights/sssb#336. Decisions made here:
+
+- **One rule at the edge, not three fences widened over the whole app.** `sssb/no-unfenced-import` stops a module in
+  `src/` or `config/` (its tests and stories aside) from importing code of the app from outside the two, and the
+  tenancy and request-origin bans now hold in `config/`, as the `process.env` ban already did. The issue's open
+  question answered yes: this is simpler, and it closes the vendor carve-outs too (nothing on the module graph reaches
+  `infra/` or `tests/contract/`). Rejected: widening `no-raw-db-handle`, `no-process-env` and `no-raw-request-origin`
+  to every file of the app with carve-outs for tool configs, `instrumentation*`, tests and `infra/`. It would fail a
+  script or a tool config that reads the environment or the raw client off the request path, and it still needs this
+  rule for the carve-outs.
+- **What counts as code.** Every landing but a data file (`.json`, a stylesheet, an image, a font, a video, text,
+  YAML, CSV, XML, PDF) that no code file shadows (`raw.json` is code where `raw.json.ts` exists), so a catalog import
+  (`messages/en.json`) passes and an extensionless or unknown landing is code. Markdown is code, since an MDX loader
+  compiles it. Type-only imports (every specifier `type` included) and a `.d.ts` load nothing and pass. Rejected: an
+  allow-list of code extensions, which would let an extension nobody listed through.
+- **A path is judged beside the app too; a package is not.** A relative or absolute path that leaves the app (a
+  workspace-root `shared/`) is refused as code no fence lints. A bare specifier that resolves out of the app (a
+  workspace package of the adopter's own, `@sssb/kit` through SSSB's own `paths`) passes: the generated workspace gives
+  sibling packages no fences of their own, which is filed as safeinsights/sssb#560. Rejected: refusing every
+  workspace package by name, which would refuse SSSB's own apps' `@app/seed` and every adopter's shared package.
+- **Aliases are resolved with the app's own TypeScript and tsconfig** (`paths`, `baseUrl`, package.json `imports`),
+  loaded from the app's directory as `@sssb/tools` loads the app's tools; `@/` stays the fallback where that does not
+  resolve (a file not yet written). Rejected: following `@/` alone, which left `@lib/*`, `~/*` and `#lib/*` open.
+- **The app is the nearest directory with a `package.json` and a `src/`.** Rejected: climbing to an outer app whose
+  `src/` holds it, which a stray `package.json` with a `src/` above a workspace (`~/src/…`) turned into a silent pass
+  for everything; a nested package inside an app's `src/` is an app of its own here, and the app's code around it is
+  beside it, which a path is refused as. In a long-lived ESLint process (an editor) the app's tsconfig is read again
+  when it or the app's `package.json` changes, not when a base it `extends` does.
+- **A test, a story or an instrumentation hook under `src/` is refused as an import of a module that is none of
+  them**: the fences exempt them, so one would relay what they forbid. - **A load chosen when the code runs is refused**, unless it can load only data files: a template or glob of a data
+  extension over a directory a path names, with no code file answering to that extension and no link in it (the apps'
+  ``import(`../../messages/${locale}.json`)``). Specifiers a bundler folds (`+` and templates of strings, a `const`, a
+  TypeScript `as`) are judged as written out. Rejected, after three review rounds each found another gap in it:
+  judging a dynamic load by the directory its static start names, which never saw what the directory held (tests,
+  stories, hooks, links out) or what an alias, a ternary or `.concat` chose.
+- **How the app is found.** The nearest directory above the file with a `package.json` and a `src/`, as
+  `sssb/no-path-into-kit` finds it, so the rule takes no options and an app created after the config loaded is covered.
+  Rejected: passing the preset's `root` as an option, which `sssb check-fences` compares exactly and which differs
+  between a workspace config (`apps/*`) and the app's own.
 
 ## Saying when personal-data requests stay due (2026-12-11, `fix/personal-data-overdue`, safeinsights/sssb#485)
 

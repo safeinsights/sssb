@@ -41,6 +41,13 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - Read `process.env` only in `adapters/real/` (and never the run mode there), in Next's instrumentation hooks, in
   tests and in the app-root tool configs (Playwright, Vite). Every other module imports the resolved value: deployment
   parameters from `config/params.ts`, the run mode from `isSimulated`.
+- The fences hold in `src/` and `config/`, so a module there loads no code they do not lint
+  (`sssb/no-unfenced-import`): nothing of the app's from beside them (a `lib/`, `infra/`, `tests/`, a script, a root
+  tool config), whether by a path or an alias of the app's own, nothing by a path beside the app, and no test, story or
+  instrumentation hook. A module chosen when the code runs is refused, but for a template of data files (the app's
+  catalog for a locale, as `src/app-config/messages.ts` loads it by a template). Code a route uses lives
+  under `src/`. Type-only imports, data files (a catalog's `.json`, a stylesheet, an image), packages, and a test's or a
+  story's own helpers are fine.
 - Deployment and service parameters exist only in `config/params.ts`. Secret values never enter the repository.
 - A real-mode production build needs `CLERK_AUTHORIZED_PARTIES`, the origins the app is served from (cutover row
   `auth-dev`): unset, Clerk would accept a session token minted for any origin its instance serves. Without it the
@@ -51,7 +58,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   own bind address and port, never the visitor's host. Outside a request, in a job, it needs the server's `PUBLIC_ORIGIN`. Key what depends on
   the visitor's address (a rate limit, a lockout, an audit record's "from") on `clientAddress(request)`, and treat its
   `undefined` as unknown; never on `X-Forwarded-For`'s first entry, `X-Real-IP` or `CF-Connecting-IP`, which the visitor
-  writes. `sssb/no-raw-request-origin` flags a direct read.
+  writes. `sssb/no-raw-request-origin` flags a direct read, its origin read anywhere, and, in a route handler, a
+  redirect to the request's URL (`const u = request.nextUrl.clone(); u.pathname = '/x'; Response.redirect(u)`), which
+  in the proxy Next keeps on the visitor's host.
 - Declare which of SSSB's optional ports the app uses in `config/params.ts`'s `ports` (`llm`, `email`, `inboundEmail`,
   `jobs`, `storage`). A port the app does not use is `none`, never configured with placeholder values.
 - A job handler never reads the seed (`@sssb/app-config/seed`), which a deployment does not have: it finds people with
@@ -106,8 +115,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 
 ## Data
 
-- Tenant-scoped queries run only inside `db.withTenant()`. `getDb()` is banned in every module under `src`
-  (`sssb/no-raw-db-handle`); tests are exempt, except a route's or a screen's. A module that truly needs the raw
+- Tenant-scoped queries run only inside `db.withTenant()`. `getDb()` is banned in every module under `src` and
+  `config` (`sssb/no-raw-db-handle`); tests are exempt, except a route's or a screen's. A module that truly needs the raw
   client is a named entry, with its reason, in the app's `lint-exceptions.mjs`: a path relative to the app, one
   existing file per entry, never a glob or a directory.
 - A list that can grow pages through `@sssb/kit/db/keyset`, never a hand-rolled `LIMIT`/`OFFSET`. Parse the cursor
