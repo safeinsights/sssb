@@ -24,7 +24,6 @@ import type { SimulatorExtraTab } from '@sssb/kit/components/simulator/simulator
 import { type AssistantFixture, replayAssistant } from '@sssb/kit/demo-static/assistant-replay'
 import { LlmUnavailableError } from '@sssb/kit/ports/errors'
 import type { DemoInboundHandler } from '@sssb/kit/demo-static/contracts'
-import { go } from '@sssb/kit/demo-static/hash-route'
 import { DemoShell } from '@sssb/kit/demo-static/shell'
 import { useDemoWorld } from '@sssb/kit/demo-static/world'
 import { defineAbilitiesFor } from '@sssb/kit/core/abilities'
@@ -668,7 +667,7 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
             appName={tWelcome('appName')}
             welcome={<WelcomeScreen dashboardHref="#/dashboard" />}
             frame={AppFrame}
-            nav={<AppNav showPersonalData={world.personalData.isOperator} onNavigate={go} />}
+            nav={<AppNav showPersonalData={world.personalData.isOperator} hrefFor={(target) => `#/${target}`} />}
             dashboard={renderDashboard}
             extraTabs={extraTabs}
         />

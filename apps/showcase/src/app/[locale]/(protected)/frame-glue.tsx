@@ -87,9 +87,7 @@ export function FrameGlue({
         }).then(() => refresh())
     }, [refresh])
 
-    const nav = (
-        <AppNav showPersonalData={operator} onNavigate={(target) => window.location.assign(`/${locale}/${target}`)} />
-    )
+    const nav = <AppNav showPersonalData={operator} hrefFor={(target) => `/${locale}/${target}`} />
 
     return (
         <AppFrame
