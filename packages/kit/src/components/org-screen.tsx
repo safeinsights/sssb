@@ -183,7 +183,7 @@ export function OrgScreen({
                                         <Table.Td>
                                             {member.name ?? '—'}
                                             {viewer?.id === member.id && (
-                                                <Text span size="sm" c="dimmed" ml={6}>
+                                                <Text span size="sm" c="gray.7" ml={6}>
                                                     {t('you')}
                                                 </Text>
                                             )}
