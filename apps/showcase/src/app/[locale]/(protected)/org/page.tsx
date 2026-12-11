@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation'
 import { auth, isSimulated } from '@sssb/kit/adapters/index'
 import { authorize, canInActiveOrg } from '@sssb/kit/authz/authorize'
 import { canManageOrg, ORG_ASSIGNABLE_ROLES } from '@sssb/kit/core/roles'
+import { canReadAuditList } from '@sssb/kit/server-lib/audit-list'
 import { OrgGlue } from './org-glue'
 
 export default async function OrgPage({ params }: { params: Promise<{ locale: string }> }) {
@@ -28,6 +29,7 @@ export default async function OrgPage({ params }: { params: Promise<{ locale: st
             canManage={canManageOrg(user.role)}
             simulated={isSimulated}
             locale={locale}
+            activityHref={canReadAuditList(user) ? `/${locale}/org/activity` : null}
         />
     )
 }
