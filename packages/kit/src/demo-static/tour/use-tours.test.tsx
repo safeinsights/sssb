@@ -859,14 +859,34 @@ describe('useTours, the cast switcher (safeinsights/sssb#522) and the focus (#52
         expect(select).not.toHaveBeenCalled()
     })
 
-    it('records a miss when the host refuses the switch, and takes the stage down', async () => {
+    it('stays on the step when the host refuses the switch, records the miss, and takes the stage down', async () => {
         await mountCast(async () => false)
         await act(async () => {
             byTestId('tour-next')!.click()
         })
         await until(() => missTargets().length > 0 && byTestId('tour-stage-cast') === null)
+        await until(() => byTestId('tour-next')?.getAttribute('data-loading') !== 'true')
         expect(missTargets()).toContainEqual(expect.stringContaining('person-a (the switch was refused)'))
+        // The next step is about someone the viewer has not become: the story stays, and a reload resumes here.
+        expect(step()).toBe('1')
+        expect(JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!)).toMatchObject({ idx: 0 })
+    })
+
+    it('lets go of a switch still under way when the viewer leaves, so nothing waits on it', async () => {
+        // The server host's switch never answers once it has reloaded the page; here it never answers at all.
+        const select = vi.fn(() => new Promise<boolean>(() => {}))
+        await mountCast(select)
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => select.mock.calls.length > 0)
+        await act(async () => {
+            byTestId('tour-exit')!.click()
+        })
+        await until(() => !driver.isDriving())
+        expect(driver.isDriving()).toBe(false)
         expect(byTestId('tour-stage-cast')).toBeNull()
+        expect(missTargets()).toEqual([])
     })
 
     it("narrows the panel to the tour's cast and tabs, hides the pill, and opens it from the bar", async () => {

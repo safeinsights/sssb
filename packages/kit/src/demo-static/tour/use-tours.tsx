@@ -213,14 +213,6 @@ interface CastStage {
     target: string
 }
 
-/** A pick under way: the switch it started settles `resolve`. */
-interface PendingPick {
-    person: string
-    promise: Promise<boolean>
-    resolve: (made: boolean) => void
-    started: boolean
-}
-
 export function useTours(
     options: {
         /**
@@ -255,7 +247,10 @@ export function useTours(
     const [starting, setStarting] = useState(false)
     // The tour stage's card (the cast switcher), and the pick it waits for.
     const [castStage, setCastStage] = useState<CastStage | null>(null)
-    const pickRef = useRef<PendingPick | null>(null)
+    // A switch under way answers `cancelled` through this when the stage comes down first.
+    const cancelSwitchRef = useRef<(() => void) | null>(null)
+    // Set when the step's own switch was refused: the story must not move on as someone it is not.
+    const switchRefusedRef = useRef(false)
     // Read by the driver's stage actions, which run after the render that started them.
     const sourceRef = useRef(source)
     useEffect(() => {
@@ -311,10 +306,10 @@ export function useTours(
     // is manual memoization the React Compiler cannot verify (it reports the module-level array as
     // "may be modified later"). `addMiss` above stays memoized because an effect depends on it.
 
-    /** Take the stage down; a pick still waiting is answered "not made", so no script waits on it for ever. */
+    /** Take the stage down; a switch still under way is answered `cancelled`, so no script waits on it for ever. */
     function clearStage() {
-        pickRef.current?.resolve(false)
-        pickRef.current = null
+        cancelSwitchRef.current?.()
+        cancelSwitchRef.current = null
         setCastStage(null)
     }
 
@@ -325,35 +320,28 @@ export function useTours(
             if (!tour?.cast?.some((member) => member.person === person)) return { miss: 'not in the cast' }
             if (!world) return { miss: 'this host has no stage' }
             if (!world.people().some((row) => row.key === `person:${person}`)) return { miss: 'not in the world' }
-            let resolve: (made: boolean) => void = () => undefined
-            const promise = new Promise<boolean>((settle) => {
-                resolve = settle
-            })
-            pickRef.current?.resolve(false)
-            pickRef.current = { person, promise, resolve, started: false }
             setCastStage({ target: person })
             return { tile: `[data-testid="tour-cast-${person}"]` }
         },
-        picked: () => pickRef.current?.promise ?? Promise.resolve(false),
+        switchPerson: (person) => {
+            const world = sourceRef.current
+            if (!world) return Promise.resolve('refused')
+            const cancelled = new Promise<'cancelled'>((settle) => {
+                cancelSwitchRef.current = () => settle('cancelled')
+            })
+            const switched = Promise.resolve()
+                .then(() => world.select(`person:${person}`))
+                .catch(() => false)
+                .then((made) => (made ? ('made' as const) : ('refused' as const)))
+            return Promise.race([switched, cancelled]).then((outcome) => {
+                if (outcome === 'refused') switchRefusedRef.current = true
+                return outcome
+            })
+        },
         closeStage: () => {
-            pickRef.current = null
+            cancelSwitchRef.current = null
             setCastStage(null)
         },
-    }
-
-    /**
-     * A cast tile was pressed. Only the pick the switcher is waiting for switches, once: the ghost's press, or the
-     * viewer's on the same tile, which means the same. It goes through the host's own switch (the People tab's).
-     */
-    function onPickTile(person: string) {
-        const pick = pickRef.current
-        const world = sourceRef.current
-        if (!pick || pick.person !== person || pick.started || !world) return
-        pick.started = true
-        void Promise.resolve()
-            .then(() => world.select(`person:${person}`))
-            .catch(() => false)
-            .then((made) => pick.resolve(made))
     }
 
     function goto(tourId: string, next: number) {
@@ -459,12 +447,20 @@ export function useTours(
         writeResumeMarker(
             idx + 1 < tour.steps.length ? { tourId: tour.id, idx: idx + 1, misses: missesRef.current } : null,
         )
+        switchRefusedRef.current = false
         if (step?.advance) {
             setSpotlight(null) // the vignette lifts before the cursor clicks through it
             await runScript(step.advance, addMiss, { phase: 'advance', stage: bridge })
         }
         // Exit (or anything else that moved the tour) while this awaited: that already settled the tour.
         if (runTokenRef.current !== token) return
+        // The step's switch was refused: the next step's story is about someone the viewer has not become, so stay
+        // here (the miss says why) and put the resume marker back, so Next tries again.
+        if (switchRefusedRef.current) {
+            writeResumeMarker({ tourId: tour.id, idx, misses: missesRef.current })
+            setAdvancing(false)
+            return
+        }
         setAdvancing(false)
         if (idx >= tour.steps.length - 1) end(tour.steps.length)
         else goto(tour.id, idx + 1)
@@ -834,9 +830,7 @@ export function useTours(
                 }}
                 fast={fast}
                 onFastChange={onFastChange}
-                cast={
-                    castTiles && castStage ? { tiles: castTiles, target: castStage.target, onPick: onPickTile } : null
-                }
+                cast={castTiles && castStage ? { tiles: castTiles, target: castStage.target } : null}
                 onStageEscape={() => setGuardPrompt(true)}
                 onToggleSimulator={
                     touring && tour?.hideSimulator ? () => setExpandRequest((count) => count + 1) : undefined

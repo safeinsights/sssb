@@ -270,19 +270,18 @@ export interface CastTile {
 }
 
 /**
- * The cast switcher (`switchTo`): one big tile per cast member over the blurred app. The cursor picks the tile; the
- * pick is the host's own switch, so the app's state matches what the viewer watched. The tiles are presentational,
- * never focusable: the tour drives them, and the guard's prompt is the viewer's way out (Esc).
+ * The cast switcher (`switchTo`): one big tile per cast member over the blurred app. The cursor picks the tile, and
+ * the engine then makes the host's own switch, so the app's state matches what the viewer watched. The tiles are
+ * presentational, never focusable or clickable: the tour drives them, and the guard's prompt is the viewer's way out
+ * (Esc).
  */
 export function TourCastStage({
     tiles,
     target,
-    onPick,
     onEscape,
 }: {
     tiles: CastTile[]
     target: string
-    onPick: (person: string) => void
     onEscape: () => void
 }) {
     const t = useTranslations('simulator')
@@ -302,7 +301,6 @@ export function TourCastStage({
                         gap={6}
                         data-testid={`tour-cast-${tile.person}`}
                         data-current={tile.current ? 'true' : undefined}
-                        onClick={() => onPick(tile.person)}
                         style={{
                             border: `1px solid ${tile.current ? '#4dabf7' : '#373a40'}`,
                             borderRadius: 12,

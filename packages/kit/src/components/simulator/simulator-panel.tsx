@@ -268,12 +268,16 @@ export function SimulatorPanel({
         window.addEventListener('load', onLoad, { once: true })
         return () => window.removeEventListener('load', onLoad)
     }, [])
-    const mountState = { activeTab, collapsed, pageLoaded }
+    // The tab the panel shows: the one chosen, unless a running tour's focus hides it (a tab remembered from before the
+    // tour, say). Then its first tab, so the content never belongs to a tab whose button is gone.
+    const tabInFocus = (id: string) => !focus?.tabs || id === 'tours' || focus.tabs.includes(id)
+    const shownTab = tabInFocus(activeTab) ? activeTab : (focus?.tabs?.[0] ?? 'people')
+    const mountState = { activeTab: shownTab, collapsed, pageLoaded }
     // A kept-mounted tab hidden behind the collapsed pill still needs its panel in the DOM, at the
     // SAME tree position it had while expanded — an iframe that moves is an iframe that reloads.
     const keepPanel = !collapsed || extraTabs.some((tab) => tabMount(tab, mountState) === 'hidden')
     // A core tab's content shows only in an expanded panel (the hidden kept-alive panel holds nothing else).
-    const showing = (tab: string) => !collapsed && activeTab === tab
+    const showing = (tab: string) => !collapsed && shownTab === tab
 
     // Host `extraTabs` slot in between Hooks and Errors — where Actors sat when it was hard-coded — so
     // visual order and the `simulator-tab-<id>` testids are preserved as app tabs register.
@@ -293,7 +297,10 @@ export function SimulatorPanel({
     // A running tour's focus: its tabs (and Tours), its cast, its kinds of work. Each counts what it left out.
     const focusTabs = focus?.tabs ? [...focus.tabs, 'tours'] : undefined
     const { shown: tabs, hidden: hiddenTabs } = narrow(allTabs, focusTabs, (tab) => tab.id)
-    const { shown: shownPeople, hidden: hiddenPeople } = narrow(people, focus?.people, (row) => row.key, true)
+    // The person the app shows now stays listed, cast or not: the People tab never hides who you are.
+    const focusPeople =
+        focus?.people && viewpoint && !focus.people.includes(viewpoint) ? [...focus.people, viewpoint] : focus?.people
+    const { shown: shownPeople, hidden: hiddenPeople } = narrow(people, focusPeople, (row) => row.key, true)
     const { shown: shownJobs, hidden: hiddenJobs } = narrow(jobs?.jobs ?? [], focus?.jobKinds, (job) => job.kind)
     const focusOthers = (count: number) =>
         count > 0 ? (
@@ -363,19 +370,27 @@ export function SimulatorPanel({
     useEffect(() => {
         if (expandRequest === seenRequest.current) return
         seenRequest.current = expandRequest
-        toggle()
+        toggle(false)
         // Only a new request toggles; `toggle` reads the state it is called with.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [expandRequest])
+
+    // The host polls the tab it was told about: tell it about the one the panel shows.
+    useEffect(() => {
+        if (shownTab !== activeTab) onTabChange?.(shownTab)
+        // Only when what shows changes.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [shownTab])
 
     function dismissCoach() {
         setCoachDismissed(true)
         window.localStorage.setItem(COACH_KEY, 'true')
     }
 
-    function toggle() {
+    /** Open or close. `moveFocus` false for the tour bar's button: focus stays on the bar, never in the guarded panel. */
+    function toggle(moveFocus = true) {
         const next = !collapsed
-        focusAfterToggle.current = true
+        focusAfterToggle.current = moveFocus
         setCollapsed(next)
         window.localStorage.setItem(COLLAPSED_KEY, String(next))
         if (!coachDismissed) dismissCoach()
@@ -497,7 +512,7 @@ export function SimulatorPanel({
                     ref={pillRef}
                     data-testid="simulator-pill"
                     data-hydrated={hydrated ? 'true' : undefined}
-                    onClick={toggle}
+                    onClick={() => toggle()}
                     style={{
                         position: 'fixed',
                         bottom: 76,
@@ -622,7 +637,7 @@ export function SimulatorPanel({
                             ref={collapseRef}
                             data-testid="simulator-collapse"
                             aria-label={t('collapseAriaLabel')}
-                            onClick={toggle}
+                            onClick={() => toggle()}
                             style={{
                                 fontSize: 12,
                                 fontWeight: 600,
@@ -666,7 +681,7 @@ export function SimulatorPanel({
                             fontSize: 12,
                             fontWeight: 700,
                             color: '#f8f9fa',
-                            background: activeTab === tab.id ? 'rgba(255,255,255,0.12)' : 'transparent',
+                            background: shownTab === tab.id ? 'rgba(255,255,255,0.12)' : 'transparent',
                             borderRadius: 6,
                             padding: '6px 8px',
                         }}

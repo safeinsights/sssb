@@ -452,18 +452,21 @@ export function SimulatorHost({
      * reloading, and a tour's switch (`switchTo`) must not run its next step on the document being replaced.
      */
     function handleSelect(person: string): Promise<boolean> {
-        return post('viewpoint', { person, locale })
-            .then(async (response) => {
+        return post('viewpoint', { person, locale }).then(
+            async (response) => {
                 if (!response.ok) return false
-                const { redirectTo } = (await response.json()) as { redirectTo: unknown }
-                // A full reload: the theme and the header are per-user server output. Only ever to a path on this
-                // origin: the server answers no other, and this is the client's own check.
-                const path = sameOriginPath(redirectTo)
-                if (!path) return false
-                window.location.assign(path)
+                // The server has switched: from here on the page reloads whatever the answer says, so it never shows
+                // the person it no longer is. A full reload, as the theme and the header are per-user server output,
+                // and only ever to a path on this origin (the server answers no other; this is the client's check).
+                const body = (await response.json().catch(() => null)) as { redirectTo?: unknown } | null
+                const path = sameOriginPath(body?.redirectTo)
+                if (path) window.location.assign(path)
+                else window.location.reload()
                 return untilReload()
-            })
-            .catch(() => false)
+            },
+            // The request never reached the server (it stopped): nothing switched.
+            () => false,
+        )
     }
 
     function handleMailSeen() {

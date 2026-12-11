@@ -47,11 +47,15 @@ const job = (id: string, kind: string) => ({
     timeline: [],
 })
 
-async function renderPanel(focus: SimulatorFocus | undefined) {
+async function renderPanel(
+    focus: SimulatorFocus | undefined,
+    options: { viewpoint?: string; storedTab?: string } = {},
+) {
     const messages = mergeMessages(enFramework, await loadAppMessages('en'))
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     // Expanded on the People tab, as the panel remembers it.
     window.localStorage.setItem('app-simulator-collapsed', 'false')
+    if (options.storedTab) window.localStorage.setItem('app-simulator-tab', options.storedTab)
     const request = {} as { current: () => void }
     function Host() {
         const [expandRequest, setExpandRequest] = useState(0)
@@ -59,7 +63,7 @@ async function renderPanel(focus: SimulatorFocus | undefined) {
         return (
             <SimulatorPanel
                 people={people}
-                viewpoint={null}
+                viewpoint={options.viewpoint ?? null}
                 signedIn={false}
                 onSelect={() => {}}
                 mail={{
@@ -71,6 +75,7 @@ async function renderPanel(focus: SimulatorFocus | undefined) {
                     onSeen: () => {},
                 }}
                 jobs={{ jobs: [job('j1', 'fixture-dredge'), job('j2', 'fixture-tow')], held: false }}
+                tours={{ tours: [], activeId: null, fast: false, onFastChange: () => {}, onStart: () => {} }}
                 focus={focus}
                 expandRequest={expandRequest}
             />
@@ -113,6 +118,8 @@ describe('SimulatorPanel: a running tour focus', () => {
         expect(byTestId('simulator-tab-people')).not.toBeNull()
         expect(byTestId('simulator-tab-jobs')).not.toBeNull()
         expect(byTestId('simulator-tab-mail')).toBeNull()
+        // Tours always stays, so the tour that is running can be seen in its own tab.
+        expect(byTestId('simulator-tab-tours')).not.toBeNull()
         expect(others()).toEqual(['1 other hidden during this tour'])
 
         await act(async () => {
@@ -121,6 +128,24 @@ describe('SimulatorPanel: a running tour focus', () => {
         const text = byTestId('simulator-panel')!.textContent ?? ''
         expect(text).toContain('fixture-tow')
         expect(text).not.toContain('fixture-dredge')
+    })
+
+    it('keeps the person the app shows now, cast or not', async () => {
+        const { container } = await renderPanel(
+            { people: ['person:person-depot'] },
+            { viewpoint: 'person:person-wharf' },
+        )
+        const rows = [...container.querySelectorAll('[data-testid^="people-person-"]')].map((row) =>
+            row.getAttribute('data-testid'),
+        )
+        expect(rows).toEqual(['people-person-depot', 'people-person-wharf'])
+    })
+
+    it("never shows a hidden tab's content: a remembered tab outside the focus gives way to the tour's first", async () => {
+        const { byTestId } = await renderPanel({ tabs: ['jobs', 'people'] }, { storedTab: 'mail' })
+        const panel = byTestId('simulator-panel')!
+        expect(byTestId('simulator-tab-mail')).toBeNull()
+        expect(panel.textContent).toContain('fixture-tow')
     })
 
     it('shows everything with no focus', async () => {

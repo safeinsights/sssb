@@ -167,8 +167,11 @@ const cursor = () => document.getElementById(CURSOR_ID)
 export interface StageBridge {
     /** Open the cast switcher with `person` as the pick: the selector of their tile, or why the tour cannot. */
     openCast: (person: string) => { tile: string } | { miss: string }
-    /** The switch the tile's pick started: true once made, false when refused. Never settles while the page reloads. */
-    picked: () => Promise<boolean>
+    /**
+     * Switch to `person` through the host's own path (the People tab's). `made`, `refused`, or `cancelled` when the
+     * stage came down first (Exit, Back, another engine). Never settles while the host reloads the page for it.
+     */
+    switchPerson: (person: string) => Promise<'made' | 'refused' | 'cancelled'>
     /** Take the stage down. */
     closeStage: () => void
 }
@@ -304,13 +307,15 @@ async function switchToAction(ctx: ScriptContext, person: string) {
     }
     try {
         await sleep(700) // the viewer sees who is on stage before the cursor arrives
-        if (!(await pressAt(ctx, 'switchTo', opened.tile))) return
-        const made = await ctx.stage.picked()
-        if (!made) {
-            if (ctx.alive()) ctx.miss('switchTo', `${person} (the switch was refused)`)
-            return
-        }
-        await sleep(700) // the new person's world shows behind the stage before it lifts
+        // The cursor picks the tile (glide and ripple), and the pick is the host's own switch.
+        const tile = await moveTo(ctx, 'switchTo', opened.tile)
+        if (!tile) return
+        await ripple()
+        await sleep(500)
+        if (!ctx.alive()) return
+        const outcome = await ctx.stage.switchPerson(person)
+        if (outcome === 'refused' && ctx.alive()) ctx.miss('switchTo', `${person} (the switch was refused)`)
+        if (outcome === 'made') await sleep(700) // the new person's world shows behind the stage before it lifts
     } finally {
         ctx.stage.closeStage()
     }
