@@ -12163,3 +12163,26 @@ wording. Decisions made here:
 - **An empty changeset** (`.changeset/pd-tick-release-review.md`): what this PR changes for an adopter (the warning, the
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
+
+## One tour engine per page (2026-12-11, `fix/tour-remount`)
+
+safeinsights/sssb#516: an app that keyed a provider above `DemoShell` by person remounted the shell on every switch,
+and a tour running through the remount was then driven by two engines: the unmounted one's pending Next went on to its
+next step and cancelled the new mount's script, which the driver's single cursor cannot tell apart.
+
+- **The latest mount owns the driver** (`claimDriver` and `releaseDriver` in
+  `packages/kit/src/demo-static/tour/driver.ts`, which already owns the one cursor and the one script token). An
+  unmounting engine bumps its run token, so no continuation of its scripts drives again, and if it still owns the
+  driver it cancels its script and hides the cursor. The new mount resumes from the resume marker, as after a reload;
+  a second engine mounted beside a live one stops the first. Rejected: the old engine handing its live state to the
+  new one, which would need a channel between hook instances for a case the reload path already covers; and refusing
+  the second mount, which would leave the visible, newer host without a tour.
+- **A remount mid-advance loses the rest of that advance script**, as a reload does: the marker already points at the
+  next step. The tours docs now say not to key `DemoShell` by person.
+- **A start the host is still building a world for survives the remount** (`trackStart` and `pendingStart` in the same
+  module). A tour whose start preset signs someone in can itself remount such a host; the new mount waits for the world
+  before it resumes the first step, and carries the snapshot's miss into its own run report, which the CI walkthrough
+  reads. Rejected: resuming at once, which ran the step in a half-built world and lost the miss.
+- **The latest start wins, and an idled engine reclaims the driver before it drives** (`reclaimDriver`). A second Start
+  while the first's world is building drops the first; an engine another mount idled, whose Tours tab is still on
+  screen, stops that other engine when the viewer starts a tour from it, so the page still shows one tour.

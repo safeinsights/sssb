@@ -608,7 +608,10 @@ it goes red. The demo's build also drops every Mantine style rule no shipped com
 match (`packages/tools/src/prune-mantine-css.js`, inside the `@sssb/tools/vite` preset), so a Mantine component you add needs no CSS import. The same file is
 the ONLY door for your shell, too: the `nav`, `welcome` and `dashboard` it passes `DemoShell` are what
 the demo shows, so a navigation you build for the real app is absent from the twin until you pass it
-there.
+there. Mount `DemoShell` once, and never key it (or a provider above it) by the signed-in person: switching person
+would remount it, and with it every screen's state and the Simulator's tour engine. A tour running through such a
+remount resumes its step on the new mount, as after a reload, since only one engine drives the cursor on a page
+(safeinsights/sssb#516); the state the step's script had built on screen is gone.
 
 **Why the seam holds for an app SSSB has never seen**: in SSSB's repository, `apps/starter/tsconfig.json` includes
 the whole of `packages/kit/src` (minus tests and stories), so `pnpm typecheck` there compiles the ENTIRE framework
