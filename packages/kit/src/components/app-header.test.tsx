@@ -118,6 +118,14 @@ describe('AppHeader', () => {
         expect(partOf(root, 'tenant').style.fontSize).toBe('')
     })
 
+    it('puts no prop on the root it does not declare', () => {
+        // As a caller that spreads a bag of props into it might, outside TypeScript's view.
+        const extra = { 'data-leak': 'yes', title: 'leak' } as unknown as Partial<AppHeaderProps>
+        const { root } = render(extra)
+        expect(root.getAttribute('data-leak')).toBeNull()
+        expect(root.getAttribute('title')).toBeNull()
+    })
+
     it('leaves the other parts their look when only some are bare', () => {
         const { root } = render({ bare: ['appName'] })
         expect(partOf(root, 'appName').style.fontWeight).toBe('')

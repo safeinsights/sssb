@@ -513,7 +513,7 @@ export function DemoShell({
     // SSSB's own links on the bell, for the kinds it sends; the app's resolver is asked first.
     const kitNotificationHref = (item: NotificationItem): string | null => {
         if (item.kind === 'personal-data.erasure-held') {
-            return `#/personal-data/held/${(item.payload as { requestId: string }).requestId}`
+            return `#/personal-data/held/${encodeURIComponent((item.payload as { requestId: string }).requestId)}`
         }
         // A copy that is ready is downloaded from the profile, as the app's own bell links it.
         return item.kind === 'personal-data.export-ready' ? '#/profile' : null

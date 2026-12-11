@@ -64,11 +64,19 @@ export function AppHeader({
     classNames,
     styles,
     bare = false,
-    ...rootProps
+    bg,
+    c,
+    p,
+    px,
+    py,
 }: AppHeaderProps) {
     // The app's root style props, those it actually set: `px={undefined}` forwarded by a wrapper is no prop at all.
-    const rootStyleProps = Object.fromEntries(Object.entries(rootProps).filter(([, value]) => value !== undefined))
-    const set = (...names: Array<keyof typeof rootProps>) => names.some((name) => name in rootStyleProps)
+    // Only the style props it declares, and only those the app set: anything else a caller spreads in stays off the
+    // element, and `px={undefined}` forwarded by a wrapper is no prop at all.
+    const rootStyleProps = Object.fromEntries(
+        Object.entries({ bg, c, p, px, py }).filter(([, value]) => value !== undefined),
+    )
+    const set = (...names: Array<'bg' | 'c' | 'p' | 'px' | 'py'>) => names.some((name) => name in rootStyleProps)
     const looks = (name: AppHeaderPart) => (bare === true ? false : bare === false ? true : !bare.includes(name))
     // A part's attributes: the look unless it is bare, then its own `styles`, its class, and `data-part`.
     const part = (name: AppHeaderPart, structure: CSSProperties, look: CSSProperties) => ({
