@@ -1743,6 +1743,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             setInvitedViewpoint(null)
             setPerson(withTeamOverlay(own, next))
             setActiveOrgSlug(invite.orgSlug)
+            // The clickwrap on join, as the server's accept route records it for an existing account too.
+            recordJoinAcceptances(own.id, joinTenant)
             // As the new-person path does: the accept route is used up, so the screen leaves it.
             go('dashboard')
             return
@@ -1762,18 +1764,23 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setInvitedViewpoint(null)
         setPerson(newPerson)
         setActiveOrgSlug(invite.orgSlug)
+        recordJoinAcceptances(newPerson.id, joinTenant)
+        go('dashboard')
+    }
+
+    /** Twin of `recordJoinAcceptances` (../server-lib/accept-invite.ts): joining accepts the tenant's current agreements. */
+    function recordJoinAcceptances(userId: string, tenantSlug: string) {
         setAcceptances((prev) => [
             ...prev,
             ...agreements
-                .filter((a) => a.tenantSlug === joinTenant)
+                .filter((a) => a.tenantSlug === tenantSlug)
                 .map((a) => ({
                     agreementId: a.id,
-                    userId: newPerson.id,
+                    userId,
                     version: a.version,
                     acceptedAt: new Date().toISOString(),
                 })),
         ])
-        go('dashboard')
     }
 
     function completeSignIn(picked: SeedPerson) {

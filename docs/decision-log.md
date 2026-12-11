@@ -12854,7 +12854,7 @@ a few smaller things. Decisions made here:
 
 - **SSSB ships the accept-invitation page, as a server component an app renders** (`AcceptInvitationPage`,
   `@sssb/kit/server-lib/accept-invite-page`).
-    - It is the first kit server component a page renders that reads data before any `authorize` (the invitation, its
+    - Like `DisplayTimeZone` (`@sssb/kit/server-lib/display-time-zone`), it is a kit server component an app renders that reads data before any `authorize` (the invitation, its
       team's name).
     - The page judged by the authorization scan reads nothing itself, so no app exemption records the reason. That reason
       is the framework's own `auth/accept-invite/route.ts` entry: holding the invitation is what authorizes accepting it,
