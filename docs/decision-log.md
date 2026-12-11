@@ -12179,7 +12179,7 @@ grant admin. The maintainer approved the design; these are its decisions.
   two admins demoting each other at the same moment, stays open: Clerk offers no compare-and-set on membership metadata,
   and the cutover row `auth-team` names it.
 - **One answer.** A handler that acts on one member or invitation refuses a non-manager (403) before reading anything.
-  It then reads the target in the session's active team and authorizes against it. A missing target, another team's,
+  It then reads the target from the session's active team's member list and authorizes against it. A missing target, another team's,
   oneself, a rank the caller may not act on and a role they may not grant all get the same 404.
 - **Step-up.** Changing a role and removing a member ask for a recent second factor (ten minutes) where the deployment
   requires one, as inviting already did. Withdrawing an invitation and renaming don't. Rejected: asking on all four,
@@ -12201,3 +12201,28 @@ grant admin. The maintainer approved the design; these are its decisions.
   build time, since a preset has no inviter whose rank could allow admin.
 - **The static demo removes a person removed from their last team from every list.** The demo has no screen for a
   signed-in person in no team, and every seed person has a membership.
+
+Decided during the review rounds:
+
+- **The target is read from the team's member list, not `getMember`.** `getMember` answers null for a banned account
+  and, under a single tenancy, for one claiming another tenant, yet the list shows both, so they could neither be
+  removed nor demoted. And only an admin for whom `getMember` answers counts toward the last-admin guard, since an admin
+  who can never act leaves no one to manage the team.
+- **A change carries the role it was decided on** (`expectedRole`), and the configured port refuses it (409 `conflict`)
+  when the member holds another by then. Otherwise a staff member's removal could land on someone an admin had just
+  promoted to admin. Only the configured port checks it; every composed port is one.
+- **`none` is refused** as an invitation's role, and as a new role, in the handlers and in the configured port.
+- **An accepted invitation joins the account that holds the address**, in the simulated world and the static demo as
+  in Clerk. With removal, re-inviting someone becomes ordinary, and a second account of one address would split their
+  mail and confuse a personal-data request by address. An invitee also no longer gets the person-level `restricted`
+  flag: the role says it, as a Clerk invitation writes only the role.
+- **Kept as they are, each a choice:**
+    - The operator org has no ranks: a member of it holds manage-all, which passes every rule, team management included,
+      as it passes everything else.
+    - A `Membership` create that names no `grantRole` keeps its old meaning, so an app's existing invite route that checks
+      the role itself keeps working. SSSB's handler always names it.
+    - A user-level `restricted` flag does not stop an admin or staff member from managing the team, as it never stopped
+      them inviting.
+    - The pending invitations a demoted admin sent are not withdrawn: `Membership` does not record who invited.
+    - The static demo asks for a recent second factor before its twin's rank checks, where the server checks first. No
+      screen reaches the difference.

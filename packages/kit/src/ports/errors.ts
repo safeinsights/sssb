@@ -71,8 +71,8 @@ export class PreconditionFailedError extends Error {
 }
 
 /**
- * Thrown by the auth port when changing a member's role, or removing them, would leave their team with no active admin
- * (safeinsights/sssb#123). A precondition, so an app's `respond.ts` that answers `PreconditionFailedError` answers this
+ * Thrown by SSSB's configured auth port when changing a member's role, or removing them, would leave their team with no
+ * active admin who has standing (safeinsights/sssb#123). A precondition, so an app's `respond.ts` that answers `PreconditionFailedError` answers this
  * too; SSSB's `mapPortError` answers it first, 409 `{ error: 'last-admin' }`, so the team screen can say why.
  */
 export class LastAdminError extends PreconditionFailedError {

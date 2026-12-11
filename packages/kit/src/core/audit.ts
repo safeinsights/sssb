@@ -45,7 +45,7 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
     // An org admin set or cleared the org's display time zone (safeinsights/sssb#454, ../db/org-time-zone.ts): subject
     // `Org`, the row's id; detail `timeZone`, the IANA name, or null when cleared.
     'org.time-zone-set',
-    // An org admin renamed the team (safeinsights/sssb#123, ../db/org-name.ts): subject `Org`, the row's id; no detail,
+    // A team's manager renamed it (safeinsights/sssb#123, ../db/org-name.ts): subject `Org`, the row's id; no detail,
     // since the row holds the name and an audit row is never rewritten.
     'org.renamed',
     // A personal-data erasure's life (safeinsights/sssb#101, `@sssb/kit/server-lib/personal-data`), each with the

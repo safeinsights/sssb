@@ -14,8 +14,12 @@
   and Clerk adapters.
 - `@sssb/kit/server-lib/team-handlers` mounts them as routes, and `OrgScreen` shows controls for them.
 - An admin may now invite an admin.
-- Staff still cannot grant admin or act on an admin, and the auth port refuses to take a team's last admin away (a 409
-  `last-admin`).
+- Staff may not grant admin, nor change, remove or withdraw the invitation of an admin. Nobody acts on themselves, and
+  the auth port refuses to take a team's last admin away (a 409 `last-admin`).
+- No invitation offers the role `none` any more.
+- In the simulated world, accepting an invitation to an address an account of the tenant already holds adds the
+  membership to that account, as Clerk does, rather than making a second person. An invitee no longer gets the
+  person-level `restricted` flag: the `restricted` role still restricts them.
 
 **To adopt.**
 
@@ -27,7 +31,9 @@
     export { changeMemberRolePUT as PUT, removeMemberDELETE as DELETE } from '@sssb/kit/server-lib/team-handlers'
     ```
 
-    Then pass `viewer`, `grantableRoles(user.role)` and the spread of `useTeamActions(...)` to `OrgScreen`.
+    Then render a page as the generated app's `src/app/[locale]/(protected)/org/` does: it authorizes the read, then
+    hands `teamScreenProps(user)` (`@sssb/kit/server-lib/team`) and the spread of `useTeamActions(...)`
+    (`@sssb/kit/components/team-actions`) to `OrgScreen`.
 
 - Rename a team with `renameTeam` (`@sssb/kit/server-lib/team`), never by writing its row alone.
 

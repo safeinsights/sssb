@@ -129,7 +129,7 @@ function readErasure(): ErasureOverlay {
 /**
  * What team management has done to the simulated world's memberships (safeinsights/sssb#123), as an overlay, since a
  * seed person is static: `roles`, a member's role in an org as an admin changed it; `removed`, the orgs a member was
- * taken out of. Under `auth/` with the people, so a world reset wipes it, and kept over a Snapshot's restore, as the
+ * taken out of; `added`, the orgs an existing account joined by accepting an invitation. Under `auth/` with the people, so a world reset wipes it, and kept over a Snapshot's restore, as the
  * identity provider's own record would be (`RESTORE_KEPT_AUTH_FILES`, ./simulator-admin.ts). Read on every lookup, as
  * the provider is asked afresh, so a change reaches the member's next request.
  */

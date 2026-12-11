@@ -40,7 +40,7 @@ export function isRole(value: string): value is Role {
 
 /**
  * Is `value` a role every org manager may grant (`ORG_ASSIGNABLE_ROLES`)? Narrower than `isRole`, which accepts
- * `'admin'`, and than `mayGrantRole` for an admin, who may grant admin too. What a demo preset's invitation is held to.
+ * `'admin'`, and than `mayGrantRole` for an admin, who may grant admin too.
  */
 export function isAssignableRole(value: string): value is Role {
     return (ORG_ASSIGNABLE_ROLES as readonly string[]).includes(value)

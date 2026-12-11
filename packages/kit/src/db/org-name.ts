@@ -9,7 +9,8 @@ import { recordAuditEvent } from './audit'
  * this row, so a rename at the identity provider is not one until the row follows: `renameTeam`
  * (`@sssb/kit/server-lib/team`) renames both (safeinsights/sssb#123).
  *
- * It does not authorize: the route that calls it has (`authorize(user, user.orgSlug, 'update', { type: 'Org', … })`).
+ * It does not authorize: the route that calls it has (`renameTeamPUT` in `@sssb/kit/server-lib/team-handlers`:
+ * `authorize(user, scope.orgId, 'update', { type: 'Org', orgId: scope.orgId })`).
  * True when the row was renamed, false when the tenant has no such org (nothing is written or recorded).
  */
 export async function setOrgName(

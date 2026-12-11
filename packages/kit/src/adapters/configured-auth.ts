@@ -612,11 +612,12 @@ export function configuredAuth(
      * from them when `losesAdmin`):
      * - the role the caller authorized against (`expectedRole`) must still be theirs (`PreconditionFailedError`, a 409),
      *   so a change decided against a member cannot land on the admin an admin promoted them to meanwhile;
-     * - taking the role from the org's last admin is refused (`LastAdminError`): a team nobody could manage again but an
-     *   operator. Only an admin who still has standing counts (`getMember`: not a banned account, nor, under a single
+     * - taking the role from the org's last admin is refused (`LastAdminError`): a team nobody in it could manage again,
+     *   and SSSB's handlers act only in the caller's active team, so no operator elsewhere could either. Only an admin who still has standing counts (`getMember`: not a banned account, nor, under a single
      *   tenancy, one claiming another tenant), so one who could never act is no admin left.
      * Two admins demoting each other at the same moment can still both pass (the provider offers no compare-and-set),
-     * which the decision log records. A target who is no active member is left to the adapter, which answers null.
+     * which the decision log records. A target who is no active member is left to the adapter, which answers null (false
+     * for a removal).
      */
     const checkTarget = async (
         orgSlug: string,

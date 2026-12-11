@@ -24,8 +24,9 @@ export interface TeamScope {
 /**
  * Gives the active member `userId` the role `to` (`from` is the role they held, read by the caller before it authorized,
  * for the audit row). Returns their membership as it now is, or throws `NotFoundError` when they stopped being a member
- * meanwhile. The port refuses the actor's own membership, the role `none`, and the last admin's demotion
- * (`LastAdminError`, a 409).
+ * meanwhile. The port refuses the actor's own membership and the role `none` (`ForbiddenError`); SSSB's configured port
+ * also refuses the last admin's demotion (`LastAdminError`) and a change when the member no longer holds `from`
+ * (`PreconditionFailedError`), each a 409.
  */
 export async function changeMemberRole(
     scope: TeamScope,
@@ -54,7 +55,8 @@ export async function changeMemberRole(
 
 /**
  * Takes the active member `userId` (holding `role`, for the audit row) out of the team, or throws `NotFoundError` when
- * they were no member of it by then. Their account and their other teams stay.
+ * they were no member of it by then. Their account and their other teams stay. Refused as `changeMemberRole` is: oneself,
+ * the last admin, and a member who no longer holds `role`.
  */
 export async function removeTeamMember(
     scope: TeamScope,
@@ -130,8 +132,8 @@ export async function teamScreenProps(user: AuthUser): Promise<{
 const TEAM_NAME_MAX_LENGTH = 80
 
 /**
- * A team name as SSSB stores it: trimmed, 1 to {@link TEAM_NAME_MAX_LENGTH} characters, with no control characters
- * (a line break would break an email's subject); null for anything else.
+ * A team name as SSSB stores it: trimmed, 1 to {@link TEAM_NAME_MAX_LENGTH} characters, with no control, format or
+ * separator character (a line break would break an email's subject); null for anything else.
  */
 export function normalTeamName(value: unknown): string | null {
     if (typeof value !== 'string') return null

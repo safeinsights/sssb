@@ -408,10 +408,12 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 
     If a route of your own calls the auth port's `updateMemberRole`, `removeMember` or `revokeInvite`, it keeps the
     handlers' rules itself:
-    - it reads the target in the session's active team (`auth.getMember`, or the invitation in `auth.listMembers`);
+    - it reads the target in the session's active team's `auth.listMembers` (the active member, or the pending
+      invitation), which lists a member whose account lost its standing too;
     - it authorizes `update` or `delete` on `Membership` with the target's `ownerId` and `memberRole` and, for a change,
       the `grantRole`;
     - it answers a refusal as a missing target;
+    - it passes the role it read as `expectedRole`, so the change is refused (a 409) if an admin changed it meanwhile;
     - it asks for a recent second factor before it changes or removes a role.
 
     A team's name lives in its row and in its identity provider's organization, so rename both with `renameTeam`

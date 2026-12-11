@@ -709,8 +709,10 @@ export const realAuth: AuthPort = {
 
     /**
      * The role is the membership's `publicMetadata.role`, where `createInvite` writes it and every read takes it from
-     * (`roleFrom`); Clerk merges the update into the membership's metadata. Clerk's own organization role (`org:member`)
-     * is left alone: SSSB reads none of it, and the custom UI is the only one. AUTHORED — CUTOVER (`auth-team`).
+     * (`roleFrom`); Clerk merges the update into the membership's metadata. Clerk's own organization role is left alone
+     * (`org:member` for an invitee, `org:admin` for whoever created the organization): SSSB reads none of it, though Clerk's
+     * own API may let an `org:admin` act on the organization, which the cutover row says to check. AUTHORED — CUTOVER
+     * (`auth-team`).
      */
     async updateMemberRole(change: MemberRoleChange): Promise<Membership | null> {
         refuseTeamChange(change)

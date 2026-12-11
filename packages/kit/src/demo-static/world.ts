@@ -334,7 +334,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     // everywhere the seed list used to stand alone: People, the sign-in picker, the org member list.
     const [dynamicPeople, setDynamicPeople] = useState<SeedPerson[]>([])
     // Twin of the fake identity provider's team overlay (`team.json`, ../adapters/fake/auth.ts; safeinsights/sssb#123):
-    // roles an admin changed, and the teams people were removed from. And of its renamed teams (`org-names.json`).
+    // roles an admin changed, the teams people were removed from or joined. And of its renamed teams (`org-names.json`).
     const [team, setTeam] = useState<DemoTeamOverlay>(EMPTY_TEAM)
     const [orgNames, setOrgNames] = useState<Record<string, string>>({})
     const [teamError, setTeamError] = useState<string | null>(null)

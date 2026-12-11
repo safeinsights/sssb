@@ -113,7 +113,7 @@ export type AbilitySubject = AppSubjectFields & {
     /**
      * A `Membership`'s current role: the role the member holds, or the role an invitation offers (safeinsights/sssb#123).
      * Changing a member's role, removing them and revoking an invitation are judged against it, so a manager below admin
-     * cannot act on an admin. Read from the identity provider (`auth.getMember`, `auth.listMembers`), never the client.
+     * cannot act on an admin. Read from the identity provider (the team's `auth.listMembers`), never from the client.
      */
     memberRole?: Role | null
     /**

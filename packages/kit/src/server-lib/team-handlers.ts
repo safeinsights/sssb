@@ -40,10 +40,12 @@ import {
  * staff); staff never acts on an admin or grants admin; nobody acts on themselves.
  *
  * A handler that acts on one member or invitation first refuses everyone who manages no team (403, before the target is
- * read), then reads the target in the active team and authorizes against it: a target that does not exist, is another
- * team's, is the caller, or outranks them is one answer, 404, so no id can be probed. Changing a role and removing a
- * member, like an invitation, ask for a recent second factor (ten minutes) where the deployment requires one of the
- * caller: a role outlives the session. A change that would leave the team without an admin is a 409, `last-admin`.
+ * read), then reads the target from the active team's member list and authorizes against it: a target that does not
+ * exist, is another team's, is the caller, outranks them, or (for a change) would get a role they may not grant is one
+ * answer, 404, so no id can be probed. Changing a role and removing a member, like an invitation, ask for a recent second
+ * factor (ten minutes) where the deployment requires one of the caller: a role outlives the session. The auth port then
+ * refuses, as a 409, a change that would leave the team without an admin (`last-admin`), and one decided against a role
+ * the member no longer holds (`conflict`: an admin promoted them meanwhile).
  */
 
 /** How recent a second factor, in minutes, granting or taking a role asks of the caller, as an invitation always has. */
@@ -184,8 +186,9 @@ export async function revokeInviteDELETE(request: Request, context: IdParams): P
 
 /**
  * Gives the active team's member `[id]` the role `{ role }` (mount as `PUT` at `src/app/api/org/members/[id]/route.ts`)
- * and answers `{ membership }`. 400 for a body with no role; 404 for no such member, oneself, a member the caller may not
- * act on (staff: an admin) and a role they may not grant (staff: admin); 409 `last-admin`.
+ * and answers `{ membership }`. 400 `invalid-role` for a body whose `role` is no role a membership holds (`none`
+ * included); 404 for no such member, oneself, a member the caller may not act on (staff: an admin) and a role they may
+ * not grant (staff: admin); 409 `last-admin`, or `conflict` when the member's role changed since it was read.
  */
 export async function changeMemberRolePUT(request: Request, context: IdParams): Promise<Response> {
     return withPortErrors(request, async () => {
@@ -222,7 +225,8 @@ export async function changeMemberRolePUT(request: Request, context: IdParams): 
 
 /**
  * Takes the active team's member `[id]` out of it (mount as `DELETE` at `src/app/api/org/members/[id]/route.ts`): 204.
- * 404 for no such member, oneself and a member the caller may not act on (staff: an admin); 409 `last-admin`. Their
+ * 404 for no such member, oneself and a member the caller may not act on (staff: an admin); 409 `last-admin`, or
+ * `conflict` when the member's role changed since it was read. Their
  * account and other teams stay, and every credential of theirs loses its standing here at once.
  */
 export async function removeMemberDELETE(request: Request, context: IdParams): Promise<Response> {
@@ -252,8 +256,9 @@ export async function removeMemberDELETE(request: Request, context: IdParams): P
 
 /**
  * Renames the active team to `{ name }` (mount as `PUT` at `src/app/api/org/route.ts`): at the identity provider and in
- * its row (`renameTeam`), and answers `{ name }` as stored. 400 `invalid-name` for an empty, over-long or multi-line
- * name. The team's admins may (`Org` update); under a fixed org source no one but an operator, so an app there renames
+ * its row (`renameTeam`), and answers `{ name }` as stored. 400 `invalid-name` for an empty or over-long name, or one
+ * holding a control, format or separator character (`normalTeamName`). The team's managers (admin, staff) may (`Org`
+ * update); under a fixed org source no one but an operator, so an app there renames
  * through a route of its own that authorizes its own people.
  */
 export async function renameTeamPUT(request: Request): Promise<Response> {

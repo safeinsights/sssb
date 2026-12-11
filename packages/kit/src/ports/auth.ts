@@ -278,9 +278,11 @@ export interface AuthPort {
     // ---- Team management (safeinsights/sssb#123) ----
     // None of these authorizes anything: the route that calls one has decided it may (`@sssb/kit/server-lib/team-handlers`
     // authorizes on `Membership` and `Org`, after reading the target). Each acts on `orgSlug` alone, which the route takes
-    // from the session's active org, never from the request. SSSB's configured port checks the org is bound to its
-    // provider organization, refuses each but the rename under a fixed org source (there are no memberships to manage),
-    // and refuses a change that would leave the org with no active admin (`LastAdminError`).
+    // from the session's active org, never from the request. SSSB's configured port (never the adapters alone) checks the
+    // org is bound to its provider organization (a slug two tenants share, under a multi tenancy, is no bound org), refuses
+    // each but the rename under a fixed org source (there are no memberships to manage), and refuses a change that would
+    // leave the org with no active admin who has standing (`LastAdminError`) or that was decided against a role the
+    // member no longer holds (`expectedRole`, `PreconditionFailedError`).
 
     /**
      * Gives the ACTIVE member `userId` of `orgSlug` the role `role`, and returns their membership as it now is; null when
