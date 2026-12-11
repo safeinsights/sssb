@@ -291,8 +291,8 @@ describe('the one way onto npm', () => {
         expect(at('git reset -q --hard HEAD')).toBeGreaterThan(at('sssb ci lint-typecheck-unit'))
         expect(at('git clean -ffdxq')).toBeGreaterThan(at('git reset -q --hard HEAD'))
         expect(steps[suite]).toMatchObject({ env: { SHA: '${{ steps.release.outputs.sha }}' } })
-        // the suite cannot go red quietly: errors stay on, and neither the step nor the job continues on error, which
-        // would leave `checks` green for `plan` with the suite red
+        // the suite is not swallowed by the usual patterns: errors stay on, and neither the step nor the job continues on
+        // error, which would leave `checks` green for `plan` with the suite red
         expect(suiteRun.trimStart().startsWith('set -euo pipefail')).toBe(true)
         expect(suiteRun).not.toMatch(SWALLOWED_FAILURE)
         expect(

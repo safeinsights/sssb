@@ -12730,7 +12730,9 @@ never published, because no run before the release commit had the packages at th
 - **The suite runs in `release-dry-run`, as a step between the rehearsed commit and the packing**, not in a job of its
   own. A new job would repeat the checkout, the merge with `main`, the install and `prepare`, or take the commit as an
   artifact from the rehearsal. In the job, a red suite also fails `checks` on the merge to `main`, which `plan` waits
-  for, so no release commit is cut. The job's timeout goes from 30 to 75 minutes. Rejected: a job of its own.
+  for, so no release commit is cut. The job's timeout goes from 30 to 75 minutes, its ceiling; `plan`'s wait for
+  `checks` (`waitForChecks`) gives up after 60 minutes, so a rehearsal that ran past that would hold the release even
+  if it later passed. On this PR's run the whole job took 14 minutes. Rejected: a job of its own.
 - **It runs the whole of `sssb ci lint-typecheck-unit`, not only the unit tests.** The issue asked for "at least the
   unit suite", but the release commit's own job also runs lint, which runs `prettier --check` over the changelogs and
   notes that `prepare` writes, and typecheck. Running only the unit tests would leave those to the tag. It is the same
@@ -12739,14 +12741,15 @@ never published, because no run before the release commit had the packages at th
   `--ignore-scripts`, as `plan` does, and a second `pnpm install` on an up-to-date tree runs nothing (seen with pnpm
   11.14.0: "Already up to date"). `pnpm rebuild` over that install looked equivalent and was not. esbuild's postinstall
   replaces its `bin/esbuild` with the native binary after pnpm wrote a `.bin` shim that runs it with node. So every
-  bundling test (`packages/cdk/src/sssb-app.test.js`) failed on the rehearsed commit, a false red that would have held a
-  real release (found by running the step locally on a rehearsed 0.22.0; the same tests passed after a fresh install).
+  bundling test failed on the rehearsed commit (15 of `packages/cdk/src/sssb-app.test.js`'s 119), a false red that would
+  have held a real release (found by running the step locally on a rehearsed 0.22.0; the same tests passed after a fresh install).
   So the step runs `git clean -ffdX` and `pnpm install --frozen-lockfile`, as the suite's own job installs on a fresh
   checkout. Afterwards `git reset --hard` and `git clean -ffdx` clear everything, so the packing installs with
   `--ignore-scripts` as `pack` does. Rejected: installing with scripts from the start, which would make the
   rehearsal's `prepare` run on a different install from `plan`'s.
 - **`release-dry-run` stays advisory on pull requests.** Making it required is a ruleset change, which is JP's call.
   Until then the gate shows red on the PR, and it holds the release on `main` through `checks`' conclusion.
+
 ## A tick that meets the database unavailable (2026-12-11, `fix/tick-reports-failure`, safeinsights/sssb#394)
 
 safeinsights/sssb#394 left two questions open. Decisions made here:
