@@ -12833,5 +12833,4 @@ safeinsights/sssb#336. Decisions made here:
 - **How the app is found.** The nearest directory above the file with a `package.json` and a `src/`, as
   `sssb/no-path-into-kit` finds it, so the rule takes no options and an app created after the config loaded is covered.
   Rejected: passing the preset's `root` as an option, which `sssb check-fences` compares exactly and which differs
-  between a workspace config (`apps/*`) and the app's own. Only the app's `@/` alias is followed; another alias of the
-  app's own is not.
+  between a workspace config (`apps/*`) and the app's own.
