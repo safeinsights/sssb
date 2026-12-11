@@ -42,6 +42,8 @@ const h = vi.hoisted(() => ({
     // Team management (safeinsights/sssb#123): each write Clerk was asked for, the invitation Clerk serves by id, and the
     // calls Clerk answers 404 for.
     teamCalls: [] as { name: string; args: unknown }[],
+    /** The user filters an org's membership list was read with. */
+    memberListFilters: [] as unknown[],
     invitation: null as unknown,
     notFoundCalls: new Set<string>(),
 }))
@@ -97,9 +99,11 @@ vi.mock('@clerk/nextjs/server', () => {
                     },
                     getOrganizationMembershipList: async (params: {
                         organizationId?: string
+                        userId?: string[]
                         limit?: number
                         offset?: number
                     }) => {
+                        h.memberListFilters.push(params.userId)
                         if (params.organizationId && h.deletedOrgIds.has(params.organizationId))
                             throw { clerkError: true, status: 404 }
                         return paged(h.orgMembers, params)
@@ -203,6 +207,7 @@ beforeEach(() => {
     h.listedOrgIds = []
     h.deletedOrgIds = new Set()
     h.teamCalls = []
+    h.memberListFilters = []
     h.invitation = null
     h.notFoundCalls = new Set()
     render.scope = null
@@ -691,6 +696,8 @@ describe('team management (safeinsights/sssb#123)', () => {
                 },
             ])
             expect(result).toMatchObject({ role: 'staff', status: 'active' })
+            // Asked of Clerk filtered to the member, as `getMember` asks: never a whole team's list read for one write.
+            expect(h.memberListFilters).toEqual([['user_1']])
         })
 
         it.each([

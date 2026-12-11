@@ -367,7 +367,7 @@ export function DemoShell({
                         onRemove={(memberId) => granting(() => world.removeMember(memberId))}
                         onRevoke={world.revokeInvite}
                         memberError={world.teamError}
-                        {...(canManage && { onRename: world.renameTeam, renameError: world.teamError })}
+                        {...(canManage && { onRename: world.renameTeam, renameError: world.renameError })}
                         onInvite={async (invite) => {
                             setInviteRefused(false)
                             try {

@@ -391,7 +391,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   authorize there, and hand the component the rows. A person the page's `authorize` refuses gets its `ForbiddenError`
   instead of the page, so a page a person without standing may open checks `canInActiveOrg` first and sends them
   where they have something to see.
-- Team management is the kit's (safeinsights/sssb#123). Mount its handlers, one line each, from
+- Team management is the kit's. Mount its handlers, one line each, from
   `@sssb/kit/server-lib/team-handlers` under `src/app/api/org/`, as the generated app does:
     - `invites/route.ts`: `inviteToTeamPOST` as POST;
     - `invites/[id]/route.ts`: `revokeInviteDELETE` as DELETE;

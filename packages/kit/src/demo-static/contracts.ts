@@ -308,6 +308,8 @@ export interface DemoWorld {
     // Team management (safeinsights/sssb#123): the twins of the team handlers, each refusing what the server refuses
     // (rank, oneself, the last admin) with a localized `teamError` before it rejects.
     teamError: string | null
+    /** A refused rename, said apart from the member actions' `teamError`. */
+    renameError: string | null
     changeMemberRole: (memberId: string, role: string) => Promise<void>
     removeMember: (memberId: string) => Promise<void>
     revokeInvite: (inviteId: string) => Promise<void>

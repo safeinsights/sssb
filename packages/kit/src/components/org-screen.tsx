@@ -4,7 +4,7 @@ import { Badge, Button, Card, Container, Group, Select, Stack, Table, Text, Text
 import { useForm } from '@mantine/form'
 import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { isRole, mayManageMemberWithRole } from '../core/roles'
 
 export interface OrgMember {
@@ -49,10 +49,24 @@ function Confirm({
     onCancel: () => void
 }) {
     const t = useTranslations('org')
+    const confirmRef = useRef<HTMLButtonElement>(null)
+    useEffect(() => {
+        confirmRef.current?.focus()
+    }, [])
     return (
         <Group gap="xs" wrap="wrap">
-            <Text size="sm">{text}</Text>
-            <Button size="xs" color="red" loading={busy} onClick={onConfirm} data-testid="confirm-action">
+            <Text size="sm" role="status">
+                {text}
+            </Text>
+            {/* Focus moves here, so the button that opened it is not lost from under a keyboard and the prompt is read. */}
+            <Button
+                size="xs"
+                color="red"
+                loading={busy}
+                onClick={onConfirm}
+                ref={confirmRef}
+                data-testid="confirm-action"
+            >
                 {t('confirm')}
             </Button>
             <Button size="xs" variant="default" disabled={busy} onClick={onCancel} data-testid="cancel-action">
@@ -114,22 +128,27 @@ export function OrgScreen({
         validate: { email: (value) => (/.+@.+\..+/.test(value) ? null : t('emailInvalid')) },
     })
 
-    // The row action in flight (`<kind>:<id>`) and the row asking for confirmation.
-    const [working, setWorking] = useState<string | null>(null)
+    // The row actions in flight (`<kind>:<id>`), each its own, and the row asking for confirmation.
+    const [working, setWorking] = useState<ReadonlySet<string>>(() => new Set())
     const [confirming, setConfirming] = useState<string | null>(null)
     const [newName, setNewName] = useState(orgName)
     const [renaming, setRenaming] = useState(false)
     const [renamed, setRenamed] = useState(false)
 
     const run = (key: string, action: () => Promise<void>) => {
-        setWorking(key)
+        setWorking((prev) => new Set(prev).add(key))
         action()
             .catch(() => {
                 // the caller surfaced the failure through `memberError`
             })
             .finally(() => {
-                setWorking(null)
-                setConfirming(null)
+                // Only this action's own marks: another row's action may still be running, or asking.
+                setWorking((prev) => {
+                    const next = new Set(prev)
+                    next.delete(key)
+                    return next
+                })
+                setConfirming((current) => (current === key ? null : current))
             })
     }
 
@@ -198,7 +217,7 @@ export function OrgScreen({
                                                     w={140}
                                                     size="xs"
                                                     allowDeselect={false}
-                                                    disabled={working === `role:${member.id}`}
+                                                    disabled={working.has(`role:${member.id}`)}
                                                     data-testid={`member-role-${member.email}`}
                                                     onChange={(value) => {
                                                         if (value && value !== member.role) {
@@ -218,7 +237,7 @@ export function OrgScreen({
                                                     confirming === key ? (
                                                         <Confirm
                                                             text={t('removeConfirm', { name: who })}
-                                                            busy={working === key}
+                                                            busy={working.has(key)}
                                                             onConfirm={() => run(key, () => onRemove(member.id))}
                                                             onCancel={() => setConfirming(null)}
                                                         />
@@ -242,7 +261,7 @@ export function OrgScreen({
                         </Table.Tbody>
                     </Table>
                     {memberError ? (
-                        <Text mt="sm" c="red.8" size="sm" data-testid="member-error">
+                        <Text mt="sm" c="red.8" size="sm" role="alert" data-testid="member-error">
                             {memberError}
                         </Text>
                     ) : null}
@@ -282,7 +301,7 @@ export function OrgScreen({
                                                         confirming === key ? (
                                                             <Confirm
                                                                 text={t('revokeConfirm', { email: member.email })}
-                                                                busy={working === key}
+                                                                busy={working.has(key)}
                                                                 onConfirm={() => run(key, () => onRevoke(member.id))}
                                                                 onCancel={() => setConfirming(null)}
                                                             />
@@ -399,7 +418,7 @@ export function OrgScreen({
                                 </Text>
                             ) : null}
                             {renameError ? (
-                                <Text mt="sm" c="red.8" size="sm" data-testid="rename-error">
+                                <Text mt="sm" c="red.8" size="sm" role="alert" data-testid="rename-error">
                                     {renameError}
                                 </Text>
                             ) : null}

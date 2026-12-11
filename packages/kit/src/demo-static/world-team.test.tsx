@@ -78,7 +78,7 @@ describe('demo team management', () => {
         expect(depotRole(world, 'fixture-crew')).toBe('member')
     })
 
-    it('with two admins one may demote the other, and the last one left can only be acted on by themselves, which is refused', async () => {
+    it('with two admins one may demote the other; the one left is refused acting on themselves', async () => {
         const world = await renderWorld()
         act(() => world.current.signIn('fixture-lead'))
         await act(() => world.current.changeMemberRole('fixture-hand', 'admin'))
@@ -86,6 +86,25 @@ describe('demo team management', () => {
         await act(() => world.current.changeMemberRole('fixture-lead', 'member'))
         expect(depotRole(world, 'fixture-lead')).toBe('member')
         expect(await attempt(() => world.current.removeMember('fixture-hand'))).toBeInstanceOf(Error)
+        expect(depotRole(world, 'fixture-hand')).toBe('admin')
+    })
+
+    it("a person removed from a team is not returned to it, nor acts there with another team's role", async () => {
+        const world = await renderWorld()
+        act(() => world.current.signIn('fixture-hand'))
+        expect(world.current.activeOrgSlug).toBe('depot')
+        act(() => world.current.selectPerson('fixture-lead'))
+        act(() => world.current.setActiveOrgSlug('annex'))
+        await act(() => world.current.changeMemberRole('fixture-hand', 'admin'))
+        act(() => world.current.setActiveOrgSlug('depot'))
+        await act(() => world.current.removeMember('fixture-hand'))
+        act(() => world.current.selectPerson('fixture-hand'))
+        expect(world.current.activeOrgSlug).toBe('annex')
+        // Even placed in the team by hand, they hold no role there: nothing of the team's is theirs to change.
+        act(() => world.current.setActiveOrgSlug('depot'))
+        expect(await attempt(() => world.current.removeMember('fixture-crew'))).toBeInstanceOf(Error)
+        expect(await attempt(() => world.current.renameTeam('Taken Over'))).toBeInstanceOf(Error)
+        expect(depotRole(world, 'fixture-crew')).toBe('member')
     })
 
     it('revokes a pending invitation and renames the team', async () => {

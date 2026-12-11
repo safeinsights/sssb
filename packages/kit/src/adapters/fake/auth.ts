@@ -362,7 +362,9 @@ export async function acceptInvite(
         // Ambient site is the tenant that owns the org they were invited into.
         tenantSlug: findOrg(invite.orgSlug)?.tenantSlug ?? '',
         memberships: [{ orgSlug: invite.orgSlug, role: invite.role }],
-        restricted: invite.role === 'restricted',
+        // The role says it (`isRestricted` reads it), as a Clerk invitation writes only the role: a person-level flag here
+        // would keep a promoted member restricted in every team, which no deployment does.
+        restricted: false,
     }
     await writeJsonAtomic(peopleFile(), [...listDynamicPeople(), person])
     await writeJsonAtomic(

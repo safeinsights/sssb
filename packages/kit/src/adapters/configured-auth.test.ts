@@ -3,7 +3,14 @@ import { describe, expect, it, vi } from 'vitest'
 import { abilityActorFromUser } from '../authz/authorize'
 import { defineAbilitiesFor } from '../core/abilities'
 import type { AuthPort, AuthUser, SecondFactorPerson } from '../ports/auth'
-import { AuthRequiredError, ForbiddenError, LastAdminError, SecondFactorRequiredError } from '../ports/errors'
+import {
+    AuthRequiredError,
+    ForbiddenError,
+    LastAdminError,
+    PreconditionFailedError,
+    SecondFactorRequiredError,
+} from '../ports/errors'
+import type { Role } from '../core/roles'
 import type { AuthSettings } from './auth-tenancy'
 import { secondFactorState } from '../core/second-factor'
 import {
@@ -873,6 +880,11 @@ describe('team management (safeinsights/sssb#123)', () => {
         base['revokeInvite'] = vi.fn(async () => ({ id: 'inv_1', status: 'invited' }))
         base['updateOrgName'] = vi.fn(async () => {})
         vi.mocked(made.base.listMembers).mockResolvedValue(members as never)
+        // Each active member has standing as the list says, unless a case takes it away (a banned account).
+        vi.mocked(made.base.getMember).mockImplementation(async (orgSlug, userId) => {
+            const member = members.find((m) => m.status === 'active' && m.id === userId)
+            return member ? { role: member.role as Role, restricted: false, providerOrgId: `org_${orgSlug}` } : null
+        })
         return made
     }
 
@@ -957,6 +969,15 @@ describe('team management (safeinsights/sssb#123)', () => {
                 expect(base.removeMember).toHaveBeenCalledWith(REMOVAL)
             })
 
+            it('is not helped by an admin with no standing (a banned account): they could never act', async () => {
+                const { auth, base } = teamSetup([row('user_target', 'admin'), row('user_banned', 'admin')])
+                vi.mocked(base.getMember).mockResolvedValue(null)
+                await expect(auth.updateMemberRole(ROLE_CHANGE)).rejects.toBeInstanceOf(LastAdminError)
+                await expect(auth.removeMember(REMOVAL)).rejects.toBeInstanceOf(LastAdminError)
+                expect(base.updateMemberRole).not.toHaveBeenCalled()
+                expect(base.removeMember).not.toHaveBeenCalled()
+            })
+
             it('is not helped by an invited admin: an invitation is no admin yet', async () => {
                 const { auth, base } = teamSetup([row('user_target', 'admin'), row('inv_9', 'admin', 'invited')])
                 await expect(auth.updateMemberRole(ROLE_CHANGE)).rejects.toBeInstanceOf(LastAdminError)
@@ -970,6 +991,32 @@ describe('team management (safeinsights/sssb#123)', () => {
                 await auth.updateMemberRole({ ...ROLE_CHANGE, role: 'admin' })
                 expect(base.updateMemberRole).toHaveBeenCalledOnce()
             })
+        })
+
+        it('refuses a change decided against a role the member no longer holds (a promotion meanwhile)', async () => {
+            const { auth, base } = teamSetup([row('user_target', 'admin'), row('user_peer', 'admin')])
+            await expect(
+                auth.updateMemberRole({ ...ROLE_CHANGE, role: 'guest', expectedRole: 'member' }),
+            ).rejects.toBeInstanceOf(PreconditionFailedError)
+            await expect(auth.removeMember({ ...REMOVAL, expectedRole: 'member' })).rejects.toBeInstanceOf(
+                PreconditionFailedError,
+            )
+            notCalled(base)
+            await auth.removeMember({ ...REMOVAL, expectedRole: 'admin' })
+            expect(base.removeMember).toHaveBeenCalledOnce()
+        })
+
+        it('offers no invitation to the role none', async () => {
+            const { auth, base } = teamSetup([])
+            await expect(
+                auth.createInvite({
+                    email: 'x@example.test',
+                    role: 'none',
+                    orgSlug: 'depot',
+                    acceptPageUrl: 'https://a.test/en/accept-invite',
+                }),
+            ).rejects.toBeInstanceOf(ForbiddenError)
+            expect(base.createInvite).not.toHaveBeenCalled()
         })
 
         it('demotes a non-admin freely, whoever the admins are', async () => {

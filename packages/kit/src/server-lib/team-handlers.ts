@@ -1,10 +1,10 @@
 import { publicOrigin } from '../adapters/edge-headers'
 import { auth, db } from '../adapters/index'
 import { authorize } from '../authz/authorize'
-import { isRole, type Role } from '../core/roles'
+import { hasStanding, isRole, type Role } from '../core/roles'
 import { orgIdForSlug, orgNameForSlugs } from '../db/org-lookup'
 import { tenantIdForSlug } from '../db/tenant-lookup'
-import type { AuthUser } from '../ports/auth'
+import type { AuthUser, Membership } from '../ports/auth'
 import { ForbiddenError, NotFoundError } from '../ports/errors'
 import { sendOrgInvite } from './invite'
 import { readJsonObject, refuseOtherMethod, withPortErrors } from './route-respond'
@@ -75,9 +75,24 @@ function asMissing(error: unknown): unknown {
     return error instanceof ForbiddenError ? new NotFoundError() : error
 }
 
-/** A body's `role`, when it is a role at all (whether the caller may grant it is the ability rule's), or null. */
+/**
+ * A body's `role`, when it is a role a membership can hold (never `none`, a fixed org source's placement), or null;
+ * whether the caller may grant it is the ability rule's.
+ */
 function roleOf(body: Record<string, unknown>): Role | null {
-    return typeof body['role'] === 'string' && isRole(body['role']) ? body['role'] : null
+    const role = body['role']
+    return typeof role === 'string' && isRole(role) && hasStanding(role) ? role : null
+}
+
+/**
+ * The active team's active member `id` as its member list shows them, or `NotFoundError`. The list, not `getMember`:
+ * a member with no standing to act (a banned account, or under a single tenancy one claiming another tenant) is still
+ * the team's to remove or change, and the list is what the screen shows. The configured port checks the binding.
+ */
+async function activeMember(scope: TeamScope, id: string): Promise<Membership> {
+    const member = (await auth.listMembers(scope.orgSlug)).find((m) => m.status === 'active' && m.id === id)
+    if (!member) throw new NotFoundError()
+    return member
 }
 
 /** Asks for a recent second factor where the deployment requires one of the caller. */
@@ -182,8 +197,7 @@ export async function changeMemberRolePUT(request: Request, context: IdParams): 
         authorize(user, scope.orgId, 'manage', { type: 'Membership', orgId: scope.orgId })
         const role = roleOf(await readJsonObject(request))
         if (!role) return Response.json({ error: 'invalid-role' }, { status: 400 })
-        const member = await auth.getMember(scope.orgSlug, id)
-        if (!member) throw new NotFoundError()
+        const member = await activeMember(scope, id)
         try {
             authorize(user, scope.orgId, 'update', {
                 type: 'Membership',
@@ -219,8 +233,7 @@ export async function removeMemberDELETE(request: Request, context: IdParams): P
         const id = await idParam(context)
         const scope = await activeTeam(user)
         authorize(user, scope.orgId, 'manage', { type: 'Membership', orgId: scope.orgId })
-        const member = await auth.getMember(scope.orgSlug, id)
-        if (!member) throw new NotFoundError()
+        const member = await activeMember(scope, id)
         try {
             authorize(user, scope.orgId, 'delete', {
                 type: 'Membership',

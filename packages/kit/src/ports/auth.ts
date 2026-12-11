@@ -139,6 +139,12 @@ export interface MemberRoleChange {
     role: Role
     /** The person making the change: never the member themselves. */
     actorUserId: string
+    /**
+     * The role the caller read the member holding when it decided the change may happen. SSSB's configured port refuses
+     * the change (`PreconditionFailedError`) when the member holds another by now: a manager below admin authorized
+     * against a member must never reach one an admin promoted meanwhile.
+     */
+    expectedRole?: Role
 }
 
 /** `AuthPort.removeMember`'s input. */
@@ -147,6 +153,8 @@ export interface MemberRemoval {
     userId: string
     /** The person removing them: never the member themselves. */
     actorUserId: string
+    /** The role the caller read them holding, as for `MemberRoleChange.expectedRole`. */
+    expectedRole?: Role
 }
 
 /** `AuthPort.revokeInvite`'s input. */

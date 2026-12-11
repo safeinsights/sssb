@@ -2,9 +2,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 
-// Team management's handlers (safeinsights/sssb#123) against the fake adapters, unmocked: the same throwaway data
-// directory, mocked cookie jar and stubbed translator as ./invite.test.ts, with people signed in through the fake's own
-// `devSignIn`. The fixture's `depot` team holds `fixture-lead` (admin), `fixture-hand` (staff) and `fixture-crew`
+// Team management's handlers (safeinsights/sssb#123) against the simulated world's auth port as an app gets it
+// (`simulatedAuth`: the fake under the configured port's tenancy, binding and team checks) and the fake database,
+// unmocked: the same throwaway data directory, mocked cookie jar and stubbed translator as ./invite.test.ts, with
+// people signed in through the fake's own `devSignIn`. The fixture's `depot` team holds `fixture-lead` (admin), `fixture-hand` (staff) and `fixture-crew`
 // (member); `annex` is another team of the same tenant, `wharf` another tenant's.
 const tmp = makeTestTmpDir('app-team-handlers-')
 beforeAll(() => {
@@ -27,7 +28,7 @@ vi.mock('next/headers', () => ({
 }))
 vi.mock('../adapters/index', async () => ({
     isSimulated: true,
-    auth: (await import('../adapters/fake/auth')).fakeAuth,
+    auth: (await import('../adapters/fake/simulated-auth')).simulatedAuth(),
     db: (await import('../adapters/fake/db')).fakeDb,
     email: (await import('../adapters/fake/email')).fakeEmail,
     analytics: (await import('../adapters/fake/analytics')).fakeAnalytics,
@@ -158,7 +159,7 @@ describe('changeMemberRolePUT', () => {
         await resetTeam()
         await signInAs('fixture-crew')
         const { fakeAuth } = await import('../adapters/fake/auth')
-        const read = vi.spyOn(fakeAuth, 'getMember')
+        const read = vi.spyOn(fakeAuth, 'listMembers')
         for (const id of ['fixture-lead', 'nobody-here']) expect((await changeRole(id, 'guest')).status).toBe(403)
         expect(read).not.toHaveBeenCalled()
     })
@@ -167,23 +168,37 @@ describe('changeMemberRolePUT', () => {
         await resetTeam()
         await signInAs('fixture-lead')
         expect((await changeRole('fixture-crew', 'superuser')).status).toBe(400)
+        // `none` is a fixed org source's placement, never a membership's role.
+        expect((await changeRole('fixture-crew', 'none')).status).toBe(400)
         expect((await changeRole('../annex', 'guest')).status).toBe(404)
     })
 
     test('a recent second factor is asked for where the deployment requires one of the caller', async () => {
         await resetTeam()
         await signInAs('fixture-lead')
+        const { auth } = await import('../adapters/index')
+        vi.spyOn(auth, 'secondFactorCoversPerson').mockResolvedValue(true)
+        const response = await changeRole('fixture-crew', 'guest')
+        expect(response.status).toBe(403)
+        expect(await response.json()).toMatchObject({ error: 'second-factor-step-up', maxAgeMinutes: 10 })
+        expect(await roleIn('depot', 'fixture-crew')).toBe('member')
+    })
+
+    test('a change decided against a role the member no longer holds is a 409, and changes nothing', async () => {
+        await resetTeam()
+        await signInAs('fixture-hand')
         const { fakeAuth } = await import('../adapters/fake/auth')
-        const port = fakeAuth as { secondFactorCoversPerson?: () => Promise<boolean> }
-        port.secondFactorCoversPerson = async () => true
-        try {
-            const response = await changeRole('fixture-crew', 'guest')
-            expect(response.status).toBe(403)
-            expect(await response.json()).toMatchObject({ error: 'second-factor-step-up', maxAgeMinutes: 10 })
-            expect(await roleIn('depot', 'fixture-crew')).toBe('member')
-        } finally {
-            delete port.secondFactorCoversPerson
-        }
+        // An admin promotes the member between the staff member's read and their write.
+        const list = fakeAuth.listMembers.bind(fakeAuth)
+        let reads = 0
+        vi.spyOn(fakeAuth, 'listMembers').mockImplementation(async (orgSlug) => {
+            const members = await list(orgSlug)
+            reads += 1
+            return reads === 1 ? members : members.map((m) => (m.id === 'fixture-crew' ? { ...m, role: 'admin' } : m))
+        })
+        const response = await remove('fixture-crew')
+        expect(response.status).toBe(409)
+        expect(await roleIn('depot', 'fixture-crew')).toBe('member')
     })
 
     test("the port's last-admin refusal is a 409 the screen can name", async () => {

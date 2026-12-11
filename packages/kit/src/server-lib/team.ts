@@ -36,6 +36,8 @@ export async function changeMemberRole(
         userId: input.userId,
         role: input.to,
         actorUserId: input.actorUserId,
+        // Refused (a 409) when the member holds another role by now than the one the caller authorized against.
+        expectedRole: input.from,
     })
     if (!membership) throw new NotFoundError()
     await recordAuditEvent(db, {
@@ -62,6 +64,7 @@ export async function removeTeamMember(
         orgSlug: scope.orgSlug,
         userId: input.userId,
         actorUserId: input.actorUserId,
+        expectedRole: input.role,
     })
     if (!removed) throw new NotFoundError()
     await recordAuditEvent(db, {
@@ -134,8 +137,9 @@ export function normalTeamName(value: unknown): string | null {
     if (typeof value !== 'string') return null
     const name = value.trim()
     if (name === '' || [...name].length > TEAM_NAME_MAX_LENGTH) return null
-    // eslint-disable-next-line no-control-regex
-    if (/[\u0000-\u001f\u007f-\u009f]/.test(name)) return null
+    // Control and format characters (bidirectional overrides and zero-width ones among them) and line or paragraph
+    // separators: they can reorder or blank what a switcher or an email shows around the name.
+    if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name)) return null
     return name
 }
 

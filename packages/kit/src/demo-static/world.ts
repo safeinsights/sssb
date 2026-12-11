@@ -334,6 +334,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const [team, setTeam] = useState<DemoTeamOverlay>(EMPTY_TEAM)
     const [orgNames, setOrgNames] = useState<Record<string, string>>({})
     const [teamError, setTeamError] = useState<string | null>(null)
+    const [renameError, setRenameError] = useState<string | null>(null)
     // The Simulator viewpoint when NO ONE is signed in (an invited-but-unregistered person's
     // "desktop": signed-out main pane + their inbox in the panel). Cleared whenever a real
     // person signs in; real sign-ins always derive their viewpoint from `person` instead.
@@ -1490,7 +1491,14 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         const target = findOrg(orgSlug)
         // Never fall back to the ambient team: an invite always names the one it is for.
         if (!target) return false
-        const taken = [...allPeople.map((p) => p.email), ...invites.map((i) => i.email)]
+        // The team's name as a rename left it, as the server's invitation reads the team's row.
+        const teamName = orgNames[target.slug] ?? target.name
+        // The team's own members and invitations, as the server's duplicate check reads them: a person of another team,
+        // or one removed from this one, may be invited.
+        const taken = [
+            ...allPeople.filter((p) => p.memberships.some((m) => m.orgSlug === orgSlug)).map((p) => p.email),
+            ...invites.filter((i) => i.orgSlug === orgSlug).map((i) => i.email),
+        ]
         if (taken.some((existing) => existing.toLowerCase() === email.toLowerCase())) return false
         // crypto.randomUUID keeps twin ids collision-free (and symmetric with the fake adapter) — a
         // length-based id could be reused after an accept shrinks the list, making a stale email link
@@ -1498,8 +1506,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         const id = crypto.randomUUID()
         const html = buildInviteEmailHtml(
             {
-                heading: tEmail('inviteHeading', { org: target.name }),
-                body: tEmail('inviteBody', { inviter: inviter.name, org: target.name, role }),
+                heading: tEmail('inviteHeading', { org: teamName }),
+                body: tEmail('inviteBody', { inviter: inviter.name, org: teamName, role }),
                 button: tEmail('inviteButton'),
                 linkFallback: tEmail('inviteLinkFallback'),
             },
@@ -1510,7 +1518,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             {
                 id: `email-${prev.length}`,
                 to: email,
-                subject: tEmail('inviteSubject', { org: target.name }),
+                subject: tEmail('inviteSubject', { org: teamName }),
                 html,
                 at: new Date().toISOString(),
             },
@@ -1530,7 +1538,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         )
         // Notify the inviting team's OTHER admins (the invitee has no account yet, so they can't hold
         // an in-app row — see the decision log).
-        notifyAdminsOf(target.slug, 'org.invited', { email, role, orgName: target.name }, inviter.id)
+        notifyAdminsOf(target.slug, 'org.invited', { email, role, orgName: teamName }, inviter.id)
         pushNotice(tSimulator('noticeNewMail', { email }))
         return true
     }
@@ -1543,7 +1551,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         // straight in. The error is set before throwing because the org screen swallows the rejection
         // and shows only `inviteError`. (A demo preset's invite never gets here: it is held to the same
         // rule at build time, by the `invite` kind's check in @sssb/kit/core/presets.ts.)
-        if (!person || !mayGrantRole(roleInOrg(person, activeOrgSlug), role)) {
+        if (!person || !mayGrantRole(activeMemberRole(), role)) {
             setInviteError(tOrg('inviteFailed'))
             throw new Error('role not assignable')
         }
@@ -1561,7 +1569,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      * refusal is said in `teamError` before it throws, as the screen swallows the rejection.
      */
     function refuseTeamAction(targetId: string, targetRole: string, grant?: string): Role {
-        const actorRole = person ? roleInOrg(person, activeOrgSlug) : 'none'
+        const actorRole = activeMemberRole()
         const allowed =
             person !== null &&
             targetId !== person.id &&
@@ -1574,6 +1582,15 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             throw new Error('not allowed')
         }
         return actorRole
+    }
+
+    /**
+     * The signed-in person's role in the active team, read from the world's people as the overlay leaves them, or
+     * `none` when they are no member of it: never `roleInOrg`'s fallback to another team's role.
+     */
+    function activeMemberRole(): Role {
+        const self = person ? allPeople.find((p) => p.id === person.id) : undefined
+        return self?.memberships.find((m) => m.orgSlug === activeOrgSlug)?.role ?? 'none'
     }
 
     /** The active team's members, as the overlay leaves them. */
@@ -1641,12 +1658,14 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
 
     /** Twin of PUT /api/org: the team's managers rename it (the `Org` update rule). */
     async function renameTeam(raw: string) {
-        setTeamError(null)
+        setRenameError(null)
         const name = raw.trim()
-        if (!person || !canManageOrg(roleInOrg(person, activeOrgSlug))) throw new Error('not allowed')
-        // eslint-disable-next-line no-control-regex
-        if (name === '' || [...name].length > 80 || /[\u0000-\u001f\u007f-\u009f]/.test(name)) {
-            setTeamError(tOrg('renameInvalid'))
+        if (!person || !canManageOrg(activeMemberRole())) {
+            setRenameError(tOrg('actionFailed'))
+            throw new Error('not allowed')
+        }
+        if (name === '' || [...name].length > 80 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name)) {
+            setRenameError(tOrg('renameInvalid'))
             throw new Error('invalid-name')
         }
         setOrgNames((prev) => ({ ...prev, [activeOrgSlug]: name }))
@@ -1666,7 +1685,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             locale: 'en',
             tenantSlug: joinTenant,
             memberships: [{ orgSlug: invite.orgSlug, role: invite.role as PersonRole }],
-            restricted: invite.role === 'restricted',
+            // The role says it, as a Clerk invitation writes only the role: a person-level flag would outlive a promotion.
+            restricted: false,
         }
         setDynamicPeople((prev) => [...prev, newPerson])
         setInvites((prev) => prev.filter((i) => i.id !== invite.id))
@@ -1806,7 +1826,10 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         // The Simulator's control stands in for a sign-in with the code, for a person who has a factor to give one with.
         secondFactors.standIn(target.id)
         setInvitedViewpoint(null)
-        setActiveOrgSlug(remembered?.org ?? firstMembership(target).orgSlug)
+        // A team they were removed from since is not theirs to return to (the fake's `resolveMembership` falls back the same).
+        const rememberedOrg =
+            remembered && target.memberships.some((m) => m.orgSlug === remembered.org) ? remembered.org : undefined
+        setActiveOrgSlug(rememberedOrg ?? firstMembership(target).orgSlug)
         go(remembered?.route ?? 'dashboard')
     }
 
@@ -1859,6 +1882,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setTeam(EMPTY_TEAM)
         setOrgNames({})
         setTeamError(null)
+        setRenameError(null)
         setInvitedViewpoint(null)
         setEvents([])
         setAuditEntries([])
@@ -2060,7 +2084,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         // Orgs this person belongs to (drives the OrgSwitcher) — orgs never span tenants, so this
         // never crosses the person's own ambient site.
         orgsForActivePerson: person
-            ? organizations.filter((o) => person.memberships.some((m) => m.orgSlug === o.slug))
+            ? organizations
+                  .filter((o) => person.memberships.some((m) => m.orgSlug === o.slug))
+                  .map((o) => ({ ...o, name: orgNames[o.slug] ?? o.name }))
             : [],
         roleInOrg,
         signIn,
@@ -2112,6 +2138,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         sendInvite,
         acceptInvite,
         teamError,
+        renameError,
         changeMemberRole,
         removeMember,
         revokeInvite,

@@ -22,7 +22,7 @@
         },
         {
             "id": "auth-team",
-            "what": "Team management against a real Clerk instance (safeinsights/sssb#123)"
+            "what": "Team management against a real Clerk instance"
         },
         {
             "id": "erasure-log-key",

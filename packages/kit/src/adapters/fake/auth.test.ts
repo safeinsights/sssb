@@ -654,7 +654,8 @@ describe('team management (safeinsights/sssb#123)', () => {
         expect(await fakeAuth.removeMember({ orgSlug: 'wharf', userId: 'fixture-crew', actorUserId: ACTOR })).toBe(
             false,
         )
-        expect(await fakeAuth.removeMember({ orgSlug: 'annex', userId: 'fixture-hand', actorUserId: ACTOR })).toBe(
+        // `fixture-crew` was never in `annex`: false whatever the earlier cases did.
+        expect(await fakeAuth.removeMember({ orgSlug: 'annex', userId: 'fixture-crew', actorUserId: ACTOR })).toBe(
             false,
         )
         expect(await fakeAuth.removeMember({ orgSlug: 'depot', userId: 'nobody-at-all', actorUserId: ACTOR })).toBe(

@@ -1,5 +1,5 @@
 import { bindingHolds } from '../core/org-binding'
-import { hasStanding, isRestricted, isRole } from '../core/roles'
+import { hasStanding, isRestricted, isRole, type Role } from '../core/roles'
 import type { Locale } from '../core/locale'
 import {
     hasSecondFactor,
@@ -26,6 +26,7 @@ import {
     AuthRequiredError,
     ForbiddenError,
     LastAdminError,
+    PreconditionFailedError,
     SecondFactorRequiredError,
 } from '../ports/errors'
 import { type AuthSettings, fixedOrgProblem } from './auth-tenancy'
@@ -607,15 +608,34 @@ export function configuredAuth(
     }
 
     /**
-     * Refuses taking the admin role from `userId`, or `userId` from the org, when they are its last active admin: a team
-     * nobody can manage again but an operator. Read from the provider's member list just before the change; two admins
-     * demoting each other at the same moment can still both pass it (the provider offers no compare-and-set), which the
-     * decision log records.
+     * Read from the provider's member list just before a change to `userId`'s membership (one that takes the admin role
+     * from them when `losesAdmin`):
+     * - the role the caller authorized against (`expectedRole`) must still be theirs (`PreconditionFailedError`, a 409),
+     *   so a change decided against a member cannot land on the admin an admin promoted them to meanwhile;
+     * - taking the role from the org's last admin is refused (`LastAdminError`): a team nobody could manage again but an
+     *   operator. Only an admin who still has standing counts (`getMember`: not a banned account, nor, under a single
+     *   tenancy, one claiming another tenant), so one who could never act is no admin left.
+     * Two admins demoting each other at the same moment can still both pass (the provider offers no compare-and-set),
+     * which the decision log records. A target who is no active member is left to the adapter, which answers null.
      */
-    const refuseLastAdmin = async (orgSlug: string, userId: string): Promise<void> => {
+    const checkTarget = async (
+        orgSlug: string,
+        userId: string,
+        expectedRole: Role | undefined,
+        losesAdmin: boolean,
+    ): Promise<void> => {
         const active = (await base.listMembers(orgSlug)).filter((m) => m.status === 'active')
-        if (active.find((m) => m.id === userId)?.role !== 'admin') return
-        if (!active.some((m) => m.role === 'admin' && m.id !== userId)) throw new LastAdminError()
+        const target = active.find((m) => m.id === userId)
+        if (!target) return
+        if (expectedRole !== undefined && target.role !== expectedRole) {
+            throw new PreconditionFailedError('the member holds another role than the one the change was decided on')
+        }
+        if (target.role !== 'admin' || !losesAdmin) return
+        for (const other of active) {
+            if (other.role !== 'admin' || other.id === userId) continue
+            if ((await port.getMember(orgSlug, other.id))?.role === 'admin') return
+        }
+        throw new LastAdminError()
     }
 
     const port: AuthPort = {
@@ -702,20 +722,22 @@ export function configuredAuth(
             if (!(await boundBySlug(invite.orgSlug, tenantOfCredential))) {
                 throw new ForbiddenError(`no organization of the identity provider is bound to org: ${invite.orgSlug}`)
             }
+            // `none` is a fixed org source's placement, never a membership: no invitation offers it.
+            if (!hasStanding(invite.role)) throw new ForbiddenError('not a role a membership can hold')
             return base.createInvite(invite)
         },
 
         async updateMemberRole(change): Promise<Membership | null> {
             refuseTeamChange(change)
             await teamOrg(change.orgSlug)
-            if (change.role !== 'admin') await refuseLastAdmin(change.orgSlug, change.userId)
+            await checkTarget(change.orgSlug, change.userId, change.expectedRole, change.role !== 'admin')
             return base.updateMemberRole(change)
         },
 
         async removeMember(removal): Promise<boolean> {
             refuseTeamChange(removal)
             await teamOrg(removal.orgSlug)
-            await refuseLastAdmin(removal.orgSlug, removal.userId)
+            await checkTarget(removal.orgSlug, removal.userId, removal.expectedRole, true)
             return base.removeMember(removal)
         },
 
