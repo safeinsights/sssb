@@ -12757,6 +12757,7 @@ dependency code (`@changesets/*`, `@manypkg/*`, Prettier) running there. That te
   exactly as written.
 - **The comparison is byte for byte** (the staged blob against the expected text's UTF-8), and `git`'s output buffer
   is 256 MiB, since a changelog grows with every release.
+
 ## The RLS coverage check judges privileges, predicates and partitions (2026-12-11, `fix/rls-truncate-coverage`)
 
 safeinsights/sssb#343 and safeinsights/sssb#212 were three gaps in one function, `proveRlsCoverage`
