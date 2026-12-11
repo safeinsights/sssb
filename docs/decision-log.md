@@ -12720,3 +12720,23 @@ wording. Decisions made here:
 - **An empty changeset** (`.changeset/pd-tick-release-review.md`): what this PR changes for an adopter (the warning, the
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
+
+## Every migrate refuses an `app_user` that is not ordinary (2026-12-11, `fix/app-user-ordinary`)
+
+Migration 0001 creates `app_user` only where it does not exist, and adopts an existing one as it is; with `BYPASSRLS`,
+every `withTenant` read another tenant's rows and every gate stayed green (safeinsights/sssb#345). Decisions made here:
+
+- **The check runs in `migrateRegistryToLatest`, before the migrations and after them, every time**, not as a
+  numbered migration, which Kysely runs once. Before: an adopted role is refused before anything is built on it.
+  After: a migration that widens the role fails the migrate. Rejected: a framework migration, which would never run
+  again on a database that had run it, so a role altered later would go unseen.
+- **The rule is `refusedOf`'s for `app_user`** (the conformance suite's and the owner pass's), plus membership, at any
+  depth, of any role that owns a relation outside the system schemas or of the role migrating: such a role need not be
+  attributed (a NOLOGIN owner is ordinary in shape), but its member is not held by a policy that is enabled and not
+  forced (`organizations`), and may `SET ROLE` to it. Rejected: SUPERUSER and BYPASSRLS alone, the issue's minimum,
+  which leaves the owner's membership and `pg_*` memberships (`pg_read_all_data` reads every table, the owner-only ones no grant names included, where the coverage check, which reads grants, cannot see it) open. The app's
+  named roles are not checked at migrate time: their attributes do not pass to `app_user` through membership, and the
+  `app-roles` conformance check holds them.
+- **The role's name stays `app_user`.** The issue's open question, a configurable name so two products on one server
+  need not share it, is a seam and deployment change with its own migration path; it is filed rather than built. The
+  error message names the shared-server case.

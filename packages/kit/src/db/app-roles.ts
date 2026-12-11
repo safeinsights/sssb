@@ -182,6 +182,50 @@ export async function refusedOf(db: Kysely<DB>, named: readonly string[]): Promi
     return found
 }
 
+/**
+ * Refuses, on every migrate, an `app_user` that is not ordinary (safeinsights/sssb#345). Migration 0001 creates
+ * `app_user` only where it does not exist, and otherwise adopts the role as it finds it, and every `withTenant`
+ * transaction runs as that role: one that bypasses row-level security (SUPERUSER, BYPASSRLS), or holds the tables'
+ * owner's privileges, turns tenant isolation off with every test green, since the tests' servers never see it.
+ *
+ * It holds `app_user` to `refusedOf`'s rule (named roles: the app's `appRoles`), and refuses besides its membership, at
+ * any depth, of any role that owns a relation outside the system schemas, or of the role migrating: a member of the
+ * owner is not held by a policy that is enabled and not forced, and may `SET ROLE` to the owner. A role it is a member of
+ * but cannot reach that way still counts, as `refusedOf`'s walk does. Nothing is checked before 0001 has created the
+ * role. `migrateRegistryToLatest` calls it before the migrations, so an adopted role is refused before anything is
+ * built on it, and after them, so a migration that makes it more than ordinary fails the migrate.
+ */
+export async function refuseUnordinaryAppUser(db: Kysely<DB>): Promise<void> {
+    const found = (await refusedOf(db, await appRoles())).find((role) => role.rolname === FRAMEWORK_ROLE)
+    if (found === undefined) return
+    const { rows: owners } = await sql<{ rolname: string }>`
+        SELECT DISTINCT r.rolname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_roles r ON r.oid = c.relowner
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+          AND r.rolname <> ${FRAMEWORK_ROLE}
+          AND pg_has_role(${FRAMEWORK_ROLE}, c.relowner, 'MEMBER')
+        UNION
+        SELECT current_user::text
+        WHERE current_user <> ${FRAMEWORK_ROLE} AND pg_has_role(${FRAMEWORK_ROLE}, current_user, 'MEMBER')
+        ORDER BY 1`.execute(db)
+    const refused = [
+        ...found.refused,
+        ...owners
+            .filter((owner) => !found.refused.includes(`member of "${owner.rolname}"`))
+            .map((owner) => `member of "${owner.rolname}", which owns the tables or migrates them`),
+    ]
+    if (refused.length === 0) return
+    throw new Error(
+        `SSSB: the role ${FRAMEWORK_ROLE} on this server is not an ordinary role (${refused.join(', ')}). Every ` +
+            `withTenant transaction runs as ${FRAMEWORK_ROLE}, so row-level security would not keep tenants apart. ` +
+            `It must be ${ORDINARY_APP_USER}, and a member of no role that owns the tables. Correct it (ALTER ROLE ` +
+            `${FRAMEWORK_ROLE} NOSUPERUSER NOBYPASSRLS ..., REVOKE <role> FROM ${FRAMEWORK_ROLE}), or migrate on a ` +
+            `server where no other product already uses a role of that name; then migrate again.`,
+    )
+}
+
 /** The roles `refusedOf` found more than ordinary, as one clause: `"a" (LOGIN), "b" (member of "c")`. */
 export function shownRefused(found: readonly FoundRole[]): string {
     return found
