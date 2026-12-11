@@ -12163,3 +12163,41 @@ wording. Decisions made here:
 - **An empty changeset** (`.changeset/pd-tick-release-review.md`): what this PR changes for an adopter (the warning, the
   guide's sentence) is described in the pending `pd-tick-windows-shift` entry it corrects, which no release has carried
   yet, and the `changeset-required` gate counts only an added file.
+
+## Team management on the auth port (2026-12-11, `feat/team-management`)
+
+safeinsights/sssb#123: an adopter could not change a member's role from its own team page, and an invitation could not
+grant admin. The maintainer approved the design; these are its decisions.
+
+- **Rank.** An admin grants any role with standing, admin included, and acts on anyone. Staff, the other manager role,
+  grants the assignable roles and acts only on members and invitations below admin. Nobody changes, removes or revokes
+  their own membership. The rules live in `Membership`'s ability rule, read from the target's `memberRole` and the
+  `grantRole`, so the server and the static demo share them (`grantableRoles`, `mayManageMemberWithRole` in
+  `core/roles.ts`). Rejected: staff acting on admins, which lets one staff member remove every admin.
+- **The last admin.** The configured port refuses a demotion or removal that would leave a team with no active admin
+  (`LastAdminError`, answered 409 `last-admin`). Under the rank rule only an operator or a race reaches it. The race,
+  two admins demoting each other at the same moment, stays open: Clerk offers no compare-and-set on membership metadata,
+  and the cutover row `auth-team` names it.
+- **One answer.** A handler that acts on one member or invitation refuses a non-manager (403) before reading anything.
+  It then reads the target in the session's active team and authorizes against it. A missing target, another team's,
+  oneself, a rank the caller may not act on and a role they may not grant all get the same 404.
+- **Step-up.** Changing a role and removing a member ask for a recent second factor (ten minutes) where the deployment
+  requires one, as inviting already did. Withdrawing an invitation and renaming don't. Rejected: asking on all four,
+  since a withdrawal only takes access away.
+- **A team's name lives in two places**: the identity provider's organization (what the switcher shows) and the team's
+  row (what everything without a session reads). `renameTeam` writes the provider first and then the row, and repeating
+  it repairs a failure between the two. The non-member name lookup the issue asked about stays on the database
+  (`orgNameForSlugs`, `orgForId`): no new port method. Rejected: a port method answering from the provider, which a
+  digest or an email would then call once per team.
+- **The four port methods are required.** A stand-in `AuthPort` adds them, which the changeset says. Rejected: optional
+  methods with a 501 fallback, which would leave every handler a path that silently manages nothing.
+- **The self-refusal is in every adapter as well as the configured port**, from an explicit `actorUserId`. The port
+  authorizes nothing, but a call that acts on its own caller is refused wherever it arrives.
+- **Where it mounts.** The kit ships the handlers (`@sssb/kit/server-lib/team-handlers`), a client hook for the screen
+  (`@sssb/kit/components/team-actions`) and the page's data (`teamScreenProps`). The starter mounts the page and the
+  routes under `org`, the code's word, as the showcase already did; the copy still says "team". The showcase's invite
+  route moved from `api/org/invite` to `api/org/invites`, beside the invitation it can now revoke.
+- **Demo presets keep the assignable roles.** A preset's invitation is still checked against `ORG_ASSIGNABLE_ROLES` at
+  build time, since a preset has no inviter whose rank could allow admin.
+- **The static demo removes a person removed from their last team from every list.** The demo has no screen for a
+  signed-in person in no team, and every seed person has a membership.

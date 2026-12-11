@@ -391,6 +391,32 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   authorize there, and hand the component the rows. A person the page's `authorize` refuses gets its `ForbiddenError`
   instead of the page, so a page a person without standing may open checks `canInActiveOrg` first and sends them
   where they have something to see.
+- Team management is the kit's (safeinsights/sssb#123). Mount its handlers, one line each, from
+  `@sssb/kit/server-lib/team-handlers` under `src/app/api/org/`, as the generated app does:
+    - `invites/route.ts`: `inviteToTeamPOST` as POST;
+    - `invites/[id]/route.ts`: `revokeInviteDELETE` as DELETE;
+    - `members/[id]/route.ts`: `changeMemberRolePUT` as PUT and `removeMemberDELETE` as DELETE;
+    - `route.ts`: `renameTeamPUT` as PUT.
+
+    The generated app's team page, `src/app/[locale]/(protected)/org/`, shows them through `OrgScreen` and
+    `useTeamActions` (`@sssb/kit/components/team-actions`). Who may do what is `Membership`'s and `Org`'s rule:
+    - a team's managers act;
+    - an admin acts on anyone and grants any role but `none`, admin included;
+    - staff never acts on an admin and never grants admin;
+    - nobody acts on themselves;
+    - the auth port refuses to take the team's last admin away (`LastAdminError`, a 409 `last-admin`).
+
+    If a route of your own calls the auth port's `updateMemberRole`, `removeMember` or `revokeInvite`, it keeps the
+    handlers' rules itself:
+    - it reads the target in the session's active team (`auth.getMember`, or the invitation in `auth.listMembers`);
+    - it authorizes `update` or `delete` on `Membership` with the target's `ownerId` and `memberRole` and, for a change,
+      the `grantRole`;
+    - it answers a refusal as a missing target;
+    - it asks for a recent second factor before it changes or removes a role.
+
+    A team's name lives in its row and in its identity provider's organization, so rename both with `renameTeam`
+    (`@sssb/kit/server-lib/team`), never the row alone. Whatever reads a team's name without a session reads the row.
+
 - In `appAbilityRules`, grant org-scoped access through the `sameOrg` you are handed, never by a role alone: `sameOrg` is
   false for a person without standing, and a rule that grants because a role is not some other role would grant
   `none` too.
@@ -458,7 +484,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   (`@sssb/kit/ports/errors`) unless the session passed a second factor that recently. Called without the guard it is
   the stricter choice: it asks every person on that route for a recent factor, the setting off included, and sends one
   with no authenticator app to set one up first. Nothing holds your own routes to it: SSSB's own helpers step up only
-  personal data (below). Answer it
+  team management (above) and personal data (below). Answer it
   in `src/app/api/respond.ts` with 403 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol }` (`enrol` is true for a
   person with no authenticator app: nothing set up, or a phone alone, which a step-up cannot ask for), before the
   `ForbiddenError` line, and make the call from the browser through

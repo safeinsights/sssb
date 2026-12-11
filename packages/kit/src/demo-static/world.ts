@@ -1535,7 +1535,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         return true
     }
 
-    /** Twin of POST /api/org/invite: the signed-in person invites into the active team. */
+    /** Twin of POST /api/org/invites: the signed-in person invites into the active team. */
     async function sendInvite({ email, role }: { email: string; role: string }) {
         setInviteError(null)
         // The same allowlist the real invite route enforces. The org screen only offers assignable
