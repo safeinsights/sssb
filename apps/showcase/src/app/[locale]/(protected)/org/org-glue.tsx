@@ -1,5 +1,7 @@
 'use client'
 
+import { Anchor } from '@mantine/core'
+import { useTranslations } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { OrgScreen, type OrgMember } from '@sssb/kit/components/org-screen'
@@ -17,6 +19,7 @@ export function OrgGlue({
     canManage,
     simulated,
     locale,
+    activityHref,
 }: {
     orgName: string
     members: OrgMember[]
@@ -25,8 +28,11 @@ export function OrgGlue({
     canManage: boolean
     simulated: boolean
     locale: string
+    /** The team's activity page, for those who may read it. */
+    activityHref: string | null
 }) {
     const { run, dialog } = useStepUp({ simulated, locale })
+    const tActivity = useTranslations('auditList')
     const router = useRouter()
     // Inviting, changing a role, removing, revoking and renaming (safeinsights/sssb#123): the server-rendered member list
     // is read again after each.
@@ -72,6 +78,11 @@ export function OrgGlue({
             {...(canManage && { onRename, renameError })}
         >
             {dialog}
+            {activityHref ? (
+                <Anchor href={activityHref} data-testid="org-activity-link">
+                    {tActivity('title')}
+                </Anchor>
+            ) : null}
             {canManage && orgTimeZone !== undefined ? (
                 <OrgTimeZoneCard
                     initial={orgTimeZone}

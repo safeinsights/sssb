@@ -2,6 +2,7 @@ import { setRequestLocale } from 'next-intl/server'
 import { redirect } from 'next/navigation'
 import { auth, isSimulated } from '@sssb/kit/adapters/index'
 import { authorize, canInActiveOrg } from '@sssb/kit/authz/authorize'
+import { canReadAuditList } from '@sssb/kit/server-lib/audit-list'
 import { teamScreenProps } from '@sssb/kit/server-lib/team'
 import { OrgGlue } from './org-glue'
 
@@ -17,5 +18,12 @@ export default async function OrgPage({ params }: { params: Promise<{ locale: st
     authorize(user, user.orgSlug, 'read', { type: 'Membership', orgId: user.orgSlug })
 
     // The team's name is its row's, which a rename updates (safeinsights/sssb#123), never the seed's.
-    return <OrgGlue {...await teamScreenProps(user)} simulated={isSimulated} locale={locale} />
+    return (
+        <OrgGlue
+            {...await teamScreenProps(user)}
+            simulated={isSimulated}
+            locale={locale}
+            activityHref={canReadAuditList(user) ? `/${locale}/org/activity` : null}
+        />
+    )
 }

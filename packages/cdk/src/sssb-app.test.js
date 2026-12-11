@@ -23,6 +23,7 @@ import { FORWARDED_HOST_SOURCE } from './forwarded-host.js'
 import { databaseNameFor, SssbApp } from './index.js'
 import {
     AUTH_ACCOUNT_ERASURE_CHOICES,
+    AUTH_PEOPLE_DIRECTORY_CHOICES,
     AUTH_ORG_SOURCE_CHOICES,
     AUTH_SECOND_FACTOR_CHOICES,
     AUTH_TENANCY_CHOICES,
@@ -380,6 +381,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
         expect(kit.AUTH_ORG_SOURCE_CHOICES).toEqual(AUTH_ORG_SOURCE_CHOICES)
         expect(kit.FIXED_ORG_ROLES).toEqual(FIXED_ORG_ROLES)
         expect(kit.AUTH_ACCOUNT_ERASURE_CHOICES).toEqual(AUTH_ACCOUNT_ERASURE_CHOICES)
+        expect(kit.AUTH_PEOPLE_DIRECTORY_CHOICES).toEqual(AUTH_PEOPLE_DIRECTORY_CHOICES)
         expect(kit.AUTH_SECOND_FACTOR_CHOICES).toEqual(AUTH_SECOND_FACTOR_CHOICES)
         const kitRoles = await import(pathToFileURL(path.join(kitDirOf(appDir), 'src/core/roles.ts')).href)
         expect(kitRoles.ROLES).toEqual(ROLES)
@@ -392,6 +394,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
             defaultRole: 'restricted',
             accountErasure: 'delete',
             secondFactor: { some: { people: true } },
+            peopleDirectory: 'off',
         })
         const { all } = synthesize({ appDir, slug: APP_SLUG, transport: 'pg', bundle: false, auth })
         const env = {
@@ -404,6 +407,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
             AUTH_ACCOUNT_ERASURE: 'delete',
             AUTH_SECOND_FACTOR: 'some',
             AUTH_SECOND_FACTOR_PEOPLE: 'app',
+            AUTH_PEOPLE_DIRECTORY: 'off',
         }
         expect(lambdaFunction(all, 'Server').env).toMatchObject(env)
         // What the server is handed, the framework reads as given.
@@ -413,6 +417,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
             tenantMetadataKey: 'siteSlug',
             accountErasure: 'delete',
             secondFactor: { kind: 'some', orgs: [], roles: [], people: true },
+            peopleDirectory: 'off',
         })
         // Scoped to orgs and roles under the provider's organizations, read back as given.
         const scoped = authEnvironment({ secondFactor: { some: { orgs: ['ops', 'depot'], roles: ['admin'] } } })
@@ -955,6 +960,8 @@ describe('the synth assertions fail', () => {
             /params\.auth\.accountErasure must be keep or delete/,
         )
         expect(withAuth({ accountErasure: 'delete' })).not.toThrow()
+        expect(withAuth({ peopleDirectory: 'never' })).toThrow(/params\.auth\.peopleDirectory must be sign-in or off/)
+        expect(withAuth({ peopleDirectory: 'off' })).not.toThrow()
         expect(withAuth({ tenancy: 'single', tenantSlug: 'harbor' })).not.toThrow()
         expect(withAuth({ ...single, orgSource: 'fixed', homeOrgSlug: 'depot' })).not.toThrow()
     })

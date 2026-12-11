@@ -737,3 +737,34 @@ describe('defineAbilitiesFor', () => {
         )
     })
 })
+
+// A team's audit trail, read as a list (safeinsights/sssb#473): its admins and staff, and operators through the staff
+// org; never a member, a person without standing, another org's admin, or a machine; and nothing but a read.
+describe('AuditEvent', () => {
+    const trail = { type: 'AuditEvent' as const, orgId: ORG_A }
+
+    test('its admins and staff may read the trail of their own org', () => {
+        for (const role of ['admin', 'staff'] as const) {
+            expect(defineAbilitiesFor(actor({ role })).can('read', trail)).toBe(true)
+            expect(defineAbilitiesFor(actor({ role })).can('read', { ...trail, orgId: ORG_B })).toBe(false)
+        }
+    })
+
+    test('a member, a guest, a restricted person and a person without standing may not', () => {
+        for (const role of ['member', 'guest', 'restricted', 'none'] as const)
+            expect(defineAbilitiesFor(actor({ role, restricted: role === 'restricted' })).can('read', trail)).toBe(
+                false,
+            )
+    })
+
+    test('an operator may, through the staff org', () => {
+        expect(defineAbilitiesFor(actor({ role: 'member', manageAll: true })).can('read', trail)).toBe(true)
+    })
+
+    test('no one may do anything else to it, and no machine may read it', () => {
+        for (const action of ACTIONS.filter((a) => a !== 'read'))
+            expect(defineAbilitiesFor(actor({ role: 'admin' })).can(action, trail)).toBe(false)
+        for (const kind of ['service-key', 'fixture-intake'] as const)
+            expect(defineAbilitiesFor(machine(kind)).can('read', trail)).toBe(false)
+    })
+})

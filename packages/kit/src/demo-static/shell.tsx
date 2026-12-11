@@ -1,6 +1,6 @@
 import { findOrg, findTenant, type SeedPerson } from '@sssb/app-config/seed'
 import { presets } from '@sssb/app-config/presets'
-import { Badge, Button, Group } from '@mantine/core'
+import { Anchor, Badge, Button, Group } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { AcceptancesSection } from '../components/agreements/acceptances-section'
@@ -30,6 +30,7 @@ import { resolveWorldStart } from '../core/presets'
 import { canManageOrg, grantableRoles } from '../core/roles'
 import { WEBHOOK_EVENT_KINDS } from '../core/webhook-events'
 import { scrubEvent } from '../observability/scrub'
+import { AUDIT_ROUTE, AuditListRoute } from './audit-list-route'
 import { go } from './hash-route'
 import { PersonalDataHeldNoticeRoute, PersonalDataOperatorsRoute } from './personal-data-screens'
 import { useTours } from './tour/use-tours'
@@ -103,6 +104,7 @@ export function DemoShell({
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
     const tOrg = useTranslations('org')
+    const tActivity = useTranslations('auditList')
     // An invitation the step-up refused: the world did not run, so it has no error of its own to show.
     const [inviteRefused, setInviteRefused] = useState(false)
     const { person, tenant, org, activeOrgSlug, name, route } = world
@@ -268,7 +270,28 @@ export function DemoShell({
             const requestId = route.slice('personal-data/held/'.length)
             return <PersonalDataHeldNoticeRoute key={requestId} data={pd} requestId={requestId} />
         }
-        switch (route) {
+        // The team's activity (`org/activity?…`), for those who may manage the team; anyone else gets the team page,
+        // as the server's page sends them.
+        const [path, search = ''] = route.split('?')
+        const isActivity = path === AUDIT_ROUTE
+        if (isActivity && canManageOrg(world.roleInOrg(person, activeOrgSlug))) {
+            return (
+                <AuditListRoute
+                    key={`${tenant.slug}/${activeOrgSlug}`}
+                    entries={world.auditEntries}
+                    members={world.allPeople
+                        .filter(
+                            (p) =>
+                                p.tenantSlug === tenant.slug && p.memberships.some((m) => m.orgSlug === activeOrgSlug),
+                        )
+                        .map((p) => ({ id: p.id, name: p.name, email: p.email, status: 'active' }))}
+                    tenantSlug={tenant.slug}
+                    orgSlug={activeOrgSlug}
+                    search={search}
+                />
+            )
+        }
+        switch (isActivity ? 'org' : route) {
             case 'signin':
                 return welcome
             case 'dashboard':
@@ -378,6 +401,11 @@ export function DemoShell({
                             }
                         }}
                     >
+                        {canManage ? (
+                            <Anchor href={`#/${AUDIT_ROUTE}`} data-testid="org-activity-link">
+                                {tActivity('title')}
+                            </Anchor>
+                        ) : null}
                         {canManage ? (
                             <WebhookEndpointsCard
                                 endpoints={world.endpoints

@@ -562,7 +562,47 @@ async function proveErasePerson(context: RlsProofContext) {
                 next_attempt_at: new Date('2026-08-03T13:00:00.000Z'),
             })
             .execute()
+        // Their directory rows (0028), in this team and in another under a binding that is no longer the team's: both
+        // deleted. The other person's row beside theirs: kept. An earlier account's row holding their second address,
+        // in another case: the address cleared, the row kept.
+        const [elsewhereOrg] = await db
+            .insertInto('organizations')
+            .values({ tenant_id: tenantId, slug: `erasee-elsewhere-${tag}-${tenantId.slice(0, 8)}`, name: 'Left' })
+            .returning('id')
+            .execute()
+        const directoryRow = (userId: string, email: string, org = orgId, binding: string | null = null) => ({
+            tenant_id: tenantId,
+            org_id: org,
+            user_id: userId,
+            provider_org_id: binding,
+            name: userId === person.id ? 'Erasee' : 'Keeper',
+            email,
+        })
+        const [ownDirectory] = await db
+            .insertInto('people_directory')
+            .values(directoryRow(person.id, person.email))
+            .returning('id')
+            .execute()
+        const [staleDirectory] = await db
+            .insertInto('people_directory')
+            .values(directoryRow(person.id, person.second, elsewhereOrg!.id, `org_stale_${tag}`))
+            .returning('id')
+            .execute()
+        const [otherDirectory] = await db
+            .insertInto('people_directory')
+            .values(directoryRow(other.id, other.email))
+            .returning('id')
+            .execute()
+        const [earlierDirectory] = await db
+            .insertInto('people_directory')
+            .values(directoryRow(`proof-earlier-${tag}`, person.second.toUpperCase()))
+            .returning('id')
+            .execute()
         return {
+            ownDirectory: ownDirectory!.id,
+            staleDirectory: staleDirectory!.id,
+            otherDirectory: otherDirectory!.id,
+            earlierDirectory: earlierDirectory!.id,
             own: own!.id,
             ownPref: ownPref!.id,
             naming: naming!.id,
@@ -598,6 +638,7 @@ async function proveErasePerson(context: RlsProofContext) {
     const TABLES = [
         'notifications',
         'notification_prefs',
+        'people_directory',
         'agreement_acceptances',
         'audit_events',
         'jobs',
@@ -675,6 +716,7 @@ async function proveErasePerson(context: RlsProofContext) {
         JSON.stringify({
             notifications: 2,
             notification_prefs: 1,
+            people_directory: 3,
             agreement_acceptances: 3,
             audit_events: 6,
             jobs: 2,
@@ -697,6 +739,22 @@ async function proveErasePerson(context: RlsProofContext) {
     expect(ownLeft.length).toBe(0)
     const prefsLeft = await db.selectFrom('notification_prefs').select('id').where('id', '=', alpha.ownPref).execute()
     expect(prefsLeft.length).toBe(0)
+    const directoryLeft = await db
+        .selectFrom('people_directory')
+        .select('id')
+        .where('id', 'in', [alpha.ownDirectory, alpha.staleDirectory])
+        .execute()
+    expect(`their directory rows deleted: ${directoryLeft.length === 0}`).toBe('their directory rows deleted: true')
+    const earlierAccount = await one(
+        db.selectFrom('people_directory').selectAll().where('id', '=', alpha.earlierDirectory).executeTakeFirst(),
+    )
+    expect(`${earlierAccount.name} ${String(earlierAccount.email)}`).toBe('Keeper null')
+    const otherKept = await db
+        .selectFrom('people_directory')
+        .select('user_id')
+        .where('id', '=', alpha.otherDirectory)
+        .execute()
+    expect(otherKept[0]?.user_id).toBe(other.id)
     // evidence: kept, under the pseudonym
     const acceptance = await one(
         db.selectFrom('agreement_acceptances').selectAll().where('id', '=', alpha.acceptance).executeTakeFirst(),
@@ -825,6 +883,9 @@ async function proveErasePerson(context: RlsProofContext) {
         `jobs:${alpha.deepPayload}`,
         `personal_data_requests:${running}`,
         `notification_prefs:${alpha.ownPref}`,
+        `people_directory:${alpha.ownDirectory}`,
+        `people_directory:${alpha.staleDirectory}`,
+        `people_directory:${alpha.earlierDirectory}`,
         `notifications:${alpha.naming}`,
         `agreement_acceptances:${alpha.acceptance}`,
         `audit_events:${alpha.byThem}`,

@@ -1,3 +1,4 @@
+import type { DemoSighting } from './directory-twin'
 import type { SeedOrg, SeedPerson, SeedTenant, PersonRole } from '@sssb/app-config/seed'
 import type { Dispatch, SetStateAction } from 'react'
 import type { ActorLog, BuilderDriver, ServiceDriver } from '../components/simulator/actor-runtime'
@@ -365,6 +366,8 @@ export interface DemoWorld {
     smsMessages: SmsMessageRow[]
     events: AnalyticsEvent[]
     auditEntries: AuditEntry[]
+    /** Where the demo's people directory has seen people: the twin of the table's rows. */
+    directory: readonly DemoSighting[]
     schedules: ScheduleRowLike[]
     jobsHeld: boolean
     runPendingJobs: () => void

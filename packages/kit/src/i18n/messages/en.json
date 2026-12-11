@@ -225,6 +225,8 @@
         "peopleInvitedBadge": "invited",
         "peopleOrgRole": "{org} · {role}",
         "peopleAuthenticatorCode": "Code {code}",
+        "peopleLastSeenHere": "Last seen here {when}",
+        "peopleLastSeenIn": "Last seen in {org} {when}",
         "peopleHint": "Click a person to sign in as them; choosing an invited person only switches whose world you see.",
         "snapshotsTab": "Snapshots",
         "snapshotsResetHeading": "Reset the world",
@@ -542,6 +544,10 @@
             "inboundMail": {
                 "title": "Mail you sent in",
                 "description": "The email you sent to the app's addresses."
+            },
+            "peopleDirectory": {
+                "title": "Your name in each team",
+                "description": "The name and verified email address the app recorded from your own sessions, in each team you used, and when it first and last saw you there."
             }
         },
         "readme": {
@@ -723,5 +729,39 @@
                 "export-expired": "deleted an expired copy of a person's data"
             }
         }
+    },
+    "auditList": {
+        "actor": {
+            "machine": "A service credential"
+        },
+        "groups": {
+            "team": "Team",
+            "jobs": "Jobs and schedules",
+            "integrations": "Webhooks and inbound email",
+            "personal-data": "Data erasures"
+        },
+        "title": "Activity",
+        "filtersLabel": "Filter activity",
+        "group": "Type of activity",
+        "allGroups": "All activity",
+        "anyone": "Anyone",
+        "selectedActor": "Selected person",
+        "from": "From",
+        "to": "To",
+        "search": "Search",
+        "apply": "Apply filters",
+        "clear": "Clear filters",
+        "columnWhen": "When",
+        "columnWhat": "What happened",
+        "open": "Open",
+        "empty": "No activity yet.",
+        "emptyFiltered": "Nothing matches these filters.",
+        "loadMore": "Show more",
+        "loading": "Loading activity…",
+        "failed": "The activity could not be loaded. Change or clear the filters and try again.",
+        "actorLabel": "Person",
+        "shown": "{count, plural, one {# entry} other {# entries}} shown",
+        "searchTooShort": "Type at least two characters.",
+        "selectedGroup": "Selected type"
     }
 }
