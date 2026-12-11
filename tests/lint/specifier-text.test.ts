@@ -1,5 +1,12 @@
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { cutQueryOrHash, isRouteFile } from '../../packages/eslint-plugin/src/specifier-text.js'
+
+// The plugin is plain JavaScript; its published modules carry a `.d.ts`, this internal one does not. It is loaded by its
+// file URL with the type it has, so no declaration file ships only for this test.
+const { cutQueryOrHash, isRouteFile } = (await import(
+    pathToFileURL(path.join(process.cwd(), 'packages/eslint-plugin/src/specifier-text.js')).href
+)) as { cutQueryOrHash(text: string): string; isRouteFile(filename: string): boolean }
 
 /**
  * The text helpers the fences run on what a linted file controls (packages/eslint-plugin/src/specifier-text.js): right
