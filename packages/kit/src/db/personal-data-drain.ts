@@ -64,9 +64,10 @@ export type PersonalDataRunCount = 'ran' | 'failed' | 'deferred'
  * How long a request may stay due before the drain counts it overdue (safeinsights/sssb#485): a day. A request is due
  * from its `next_run_at`; one a run moved on, or backed off after a failure, has a later one, so what stays due past a
  * day is one that no tick ran: a tick whose windows were always spent before it, an export left for time on every tick
- * that reached it (`export.deadline`, which writes nothing), or an erasure waiting for the replay after a backup restore
- * (`erase.replay`, which keeps the time of the first run that left it). An erasure that keeps failing is the operators'
- * notice's (safeinsights/sssb#379).
+ * that reached it (`export.deadline`, which writes nothing), or one waiting for its tenant's erasure log to be replayed
+ * (`export.replay`, which keeps its `next_run_at`). An erasure a run released due at once (`erase.deadline`,
+ * `erase.replay`) is due from that run, and one that keeps failing or waits for the replay is the operators' notice's
+ * (safeinsights/sssb#379).
  */
 export const PERSONAL_DATA_OVERDUE_MS = 24 * 60 * 60_000
 
