@@ -223,6 +223,8 @@ interface RelationRow {
      * may TRUNCATE, ALTER (DISABLE ROW LEVEL SECURITY included) and DROP the relation, whatever its ACL says.
      */
     app_user_owns: boolean
+    /** `app_user` is a member of the owner of its SCHEMA, who may drop it, and replace it, whoever owns it. */
+    app_user_owns_schema: boolean
     /** It has a `tenant_id` column of type `uuid` itself, not a domain or another type that may carry its own `=`. */
     tenant_uuid: boolean
 }
@@ -287,13 +289,14 @@ export async function proveRlsCoverage(
                c.relforcerowsecurity                                              AS forced,
                c.relispartition                                                   AS is_partition,
                pg_has_role('app_user', c.relowner, 'MEMBER')                      AS app_user_owns,
+               pg_has_role('app_user', n.nspowner, 'MEMBER')                      AS app_user_owns_schema,
                EXISTS (SELECT FROM pg_attribute att
                        WHERE att.attrelid = c.oid AND att.attname = 'tenant_id' AND NOT att.attisdropped
                          AND att.atttypid = 'uuid'::regtype)                      AS tenant_uuid
         FROM reachable r
         JOIN pg_class c ON c.oid = r.oid
         JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+        WHERE n.nspname <> 'information_schema' AND NOT starts_with(n.nspname, 'pg_')
         ORDER BY n.nspname, c.relname
     `.execute(db)
 
@@ -346,15 +349,26 @@ export async function proveRlsCoverage(
         }
     }
 
+    const ownedSchemas = new Set<string>()
     for (const row of rows) {
         const key = name(row)
+        if (row.app_user_owns_schema && !ownedSchemas.has(row.schema_name)) {
+            ownedSchemas.add(row.schema_name)
+            failures.push(
+                `app_user is a member of the owner of the schema ${row.schema_name}, so it may drop and replace ` +
+                    `${key} and everything beside it; let a role app_user is not a member of own the schema`,
+            )
+        }
         // Ownership is beyond every grant and every policy that is not forced: the owner may DISABLE ROW LEVEL SECURITY.
-        // An exempt relation's owner is the privileged seeding path; app_user is never it either.
+        // An exempt relation's owner is the privileged seeding path; app_user is never it either. Ownership is the one
+        // line for such a relation (an index or a sequence the role owns would add one about its kind), since no
+        // policy, grant or kind makes it safe.
         if (row.app_user_owns) {
             failures.push(
                 `app_user is a member of the owner of ${key}, so it may act as the owner (TRUNCATE, ALTER ... DISABLE ` +
                     `ROW LEVEL SECURITY, DROP); let a role app_user is not a member of own it`,
             )
+            continue
         }
         if (RLS_EXEMPT[key] !== undefined) continue
 
@@ -419,7 +433,7 @@ export async function proveRlsCoverage(
         CROSS JOIN LATERAL aclexplode(c.relacl) a
         WHERE (a.grantee = 0 OR pg_has_role('app_user', a.grantee, 'MEMBER'))
           AND a.privilege_type <> 'SELECT'
-          AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+          AND n.nspname <> 'information_schema' AND NOT starts_with(n.nspname, 'pg_')
         UNION ALL
         SELECT n.nspname, c.relname, c.relkind::text, a.privilege_type, 'column'
         FROM pg_class c
@@ -428,7 +442,7 @@ export async function proveRlsCoverage(
         CROSS JOIN LATERAL aclexplode(att.attacl) a
         WHERE (a.grantee = 0 OR pg_has_role('app_user', a.grantee, 'MEMBER'))
           AND a.privilege_type <> 'SELECT'
-          AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+          AND n.nspname <> 'information_schema' AND NOT starts_with(n.nspname, 'pg_')
     `.execute(db)
 
     const held = new Set<string>()

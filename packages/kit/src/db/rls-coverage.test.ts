@@ -408,7 +408,9 @@ describe('the RLS coverage check, on ownership and membership', () => {
             await sql`ALTER TABLE probe_owned OWNER TO app_user`.execute(db)
         })
         expect(owned).toContain('app_user is a member of the owner of public.probe_owned')
-        expect(owned).toContain('public.probe_owned is reachable by app_user but has no ROW LEVEL SECURITY')
+        // Ownership is the one line: no RLS, grant or kind would make it safe.
+        expect(owned).not.toContain('public.probe_owned is reachable by app_user but has no ROW LEVEL SECURITY')
+        expect(owned).not.toContain('probe_owned_pkey is a')
 
         const throughRole = await coverageFailures(async (db) => {
             await isolatedTable(db)
@@ -481,5 +483,27 @@ describe('the RLS coverage check, on what the predicate compares', () => {
         )
         expect(failures).toContain('public.jobs has a permissive policy `tenant_isolation` that does not hold rows')
         expect(failures).toContain('names the policy `tenant_isolation` on public.jobs, which excuses nothing here')
+    }, 60_000)
+})
+
+describe('the RLS coverage check, on who owns the schema', () => {
+    it('fails a table in a schema whose owner app_user is a member of, once per schema', async () => {
+        const failures = await coverageFailures(async (db) => {
+            await sql`CREATE ROLE probe_schema_owner NOLOGIN`.execute(db)
+            await sql`CREATE SCHEMA probe_side AUTHORIZATION probe_schema_owner`.execute(db)
+            await sql`GRANT probe_schema_owner TO app_user`.execute(db)
+            await sql`GRANT USAGE ON SCHEMA probe_side TO app_user`.execute(db)
+            for (const table of ['first', 'second']) {
+                await sql
+                    .raw(`CREATE TABLE probe_side.${table} (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)`)
+                    .execute(db)
+                await sql.raw(`GRANT SELECT ON probe_side.${table} TO app_user`).execute(db)
+                await sql.raw(`ALTER TABLE probe_side.${table} ENABLE ROW LEVEL SECURITY`).execute(db)
+                await sql.raw(`ALTER TABLE probe_side.${table} FORCE ROW LEVEL SECURITY`).execute(db)
+                await sql.raw(`CREATE POLICY t ON probe_side.${table} USING (tenant_id = ${TENANT})`).execute(db)
+            }
+        })
+        expect(failures).toContain('app_user is a member of the owner of the schema probe_side')
+        expect(failures.split('owner of the schema probe_side')).toHaveLength(2)
     }, 60_000)
 })
