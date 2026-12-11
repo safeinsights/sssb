@@ -26,7 +26,7 @@ describe(RULE, () => {
     it.each(forms('../../../../lib/raw'))('refuses a module beside src/ by %s', async (_, code) => {
         const findings = await fired(ROUTE, code)
         expect(findings).toHaveLength(1)
-        expect(findings[0]!.message).toContain('loads lib/raw, code of the app outside src/ and config/')
+        expect(findings[0]!.message).toContain("loads lib/raw, code outside the app's src/ and config/")
     })
 
     it.each([
@@ -53,6 +53,8 @@ describe(RULE, () => {
             "import { x } from '@/domain/x'\nexport { x }\n",
             "import { APP_SLUG } from '../../../../config/app'\nexport { APP_SLUG }\n",
             "import type { T } from '../../../../lib/raw'\nexport type U = T\n",
+            "import { type T } from '../../../../lib/raw'\nexport type U = T\n",
+            "import clip from '../../../../public/intro.mp4'\nexport { clip }\n",
             "export type { T } from '../../../../infra/stack'\n",
             "export type T = import('../../../../lib/raw').T\n",
             "import { type T } from '@/domain/x'\nexport type U = T\n",
@@ -66,14 +68,44 @@ describe(RULE, () => {
         }
     })
 
-    it("leaves a path out of the app alone (a workspace package's is its own)", async () => {
-        expect(await fired(ROUTE, "export { x } from '../../../../../../packages/zz/src/x'\n")).toEqual([])
+    it('refuses a path out of the app too, and leaves a package or alias that resolves out of it alone', async () => {
+        const findings = await fired(ROUTE, "export { x } from '../../../../../lib/raw'\n")
+        expect(findings).toHaveLength(1)
+        expect(findings[0]!.message).toContain('(beside the app)')
+        // A package (a workspace package of the adopter's own included) and SSSB's own `paths` to the kit.
+        expect(await fired(ROUTE, "export { auth } from '@sssb/kit/adapters/index'\n")).toEqual([])
+    })
+
+    it('refuses a test or a story under src/, which the fences exempt, and leaves one test to another', async () => {
+        for (const to of ['@/domain/zz.test', '../../../domain/zz.stories', '../../../components/zz.stories.tsx']) {
+            const findings = await fired(ROUTE, `export { x } from '${to}'\n`)
+            expect(findings, to).toHaveLength(1)
+            expect(findings[0]!.message).toContain('a test or a story, which the fences exempt')
+        }
+        expect(await fired(`${APP}/src/domain/zz.test.ts`, "export { x } from './yy.test'\n")).toEqual([])
+    })
+
+    it('reads the dynamic forms: a template prefix, a const, createRequire, require.context and import.meta.glob', async () => {
+        for (const code of [
+            'export const load = (n: string) => import(`../../../../lib/${n}`)\n',
+            "const where = '../../../../lib/raw'\nexport const load = () => import(where)\n",
+            "import { createRequire } from 'node:module'\nexport const raw = createRequire(import.meta.url)('../../../../lib/raw')\n",
+            "export const all = require.context('../../../../lib')\n",
+            "export const all = import.meta.glob('../../../../lib/*.ts', { eager: true })\n",
+            "export const all = import.meta.glob(['../../../domain/*.ts', '../../../../infra/**/*.ts'])\n",
+        ]) {
+            expect(await fired(ROUTE, code), code).toHaveLength(1)
+        }
+        // A template whose prefix stays under src/, and a glob there, are fine.
+        expect(await fired(ROUTE, 'export const load = (n: string) => import(`../../../domain/${n}`)\n')).toEqual([])
+        expect(await fired(ROUTE, "export const all = import.meta.glob('../../../domain/*.ts')\n")).toEqual([])
     })
 
     it('leaves tests and stories, and modules outside src/ and config/, free to import their helpers', async () => {
         for (const file of [
             `${APP}/src/domain/zz.test.ts`,
             `${APP}/src/components/zz.stories.tsx`,
+            `${APP}/src/types/zz.d.ts`,
             `${APP}/tests/e2e/zz.spec.ts`,
             `${APP}/infra/zz.ts`,
             `${APP}/scripts/zz.ts`,

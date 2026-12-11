@@ -271,6 +271,74 @@ describe('a module beside src/ that would launder what the fences forbid', () =>
         }
     })
 
+    // The app's own TypeScript reads its tsconfig's aliases: a scratch app gets the repo's, as an installed app has its own.
+    const withTypescript = (appDir: string) => {
+        mkdirSync(path.join(appDir, 'node_modules'), { recursive: true })
+        symlinkSync(
+            path.dirname(createRequire(path.join(repoRoot, 'package.json')).resolve('typescript/package.json')),
+            path.join(appDir, 'node_modules/typescript'),
+        )
+        return appDir
+    }
+    const UNFENCED = /^src\/app\/api\/zz\/route\.ts:1: sssb\/no-unfenced-import reports it/
+
+    it.each([
+        ['a tsconfig paths alias', { '@lib/*': ['./lib/*'] }, '@lib/raw', {}],
+        ['a baseUrl', undefined, 'lib/raw', { baseUrl: '.' }],
+        ['a root alias', { '~/*': ['./*'] }, '~/lib/raw', {}],
+    ] as const)('fails a route that imports one through %s', async (_case, paths, from, more) => {
+        const tsconfig = {
+            compilerOptions: { module: 'esnext', moduleResolution: 'bundler', ...more, ...(paths ? { paths } : {}) },
+        }
+        const appDir = withTypescript(
+            scratchApp('', {
+                'tsconfig.json': JSON.stringify(tsconfig),
+                'lib/raw.ts': LAUNDERS,
+                'src/app/api/zz/route.ts': ROUTE(from),
+            }),
+        )
+        expect(await problemsOf(appDir)).toContainEqual(expect.stringMatching(UNFENCED))
+    })
+
+    it("fails one through the package.json's imports", async () => {
+        const appDir = withTypescript(
+            scratchApp('', {
+                'package.json': JSON.stringify({ name: 'scratch', private: true, imports: { '#lib/*': './lib/*.ts' } }),
+                'tsconfig.json': JSON.stringify({ compilerOptions: { module: 'esnext', moduleResolution: 'bundler' } }),
+                'lib/raw.ts': LAUNDERS,
+                'src/app/api/zz/route.ts': ROUTE('#lib/raw'),
+            }),
+        )
+        expect(await problemsOf(appDir)).toContainEqual(expect.stringMatching(UNFENCED))
+    })
+
+    it('fails code named like data, a directory beside the app, and a nested package inside src/', async () => {
+        const named = scratchApp('', {
+            'lib/raw.json.ts': LAUNDERS,
+            'src/app/api/zz/route.ts': ROUTE('../../../../lib/raw.json'),
+        })
+        expect(await problemsOf(named)).toContainEqual(expect.stringMatching(UNFENCED))
+        // A directory beside the app, one `../` further out.
+        const workspace = realpathSync(makeTestTmpDir('check-fences-ws-'))
+        mkdirSync(path.join(workspace, 'shared'), { recursive: true })
+        writeFileSync(path.join(workspace, 'shared/raw.ts'), LAUNDERS)
+        const app = scratchApp('', {
+            'src/app/api/zz/route.ts': ROUTE(path.relative(path.join('/a/src/app/api/zz'), '/x')),
+        })
+        const beside = path.relative(path.join(app, 'src/app/api/zz'), path.join(workspace, 'shared/raw'))
+        writeFileSync(path.join(app, 'src/app/api/zz/route.ts'), ROUTE(beside))
+        expect(await problemsOf(app)).toContainEqual(expect.stringMatching(UNFENCED))
+        // A package.json and a src/ of their own inside src/ do not make a second app there.
+        const nested = scratchApp('', {
+            'lib/raw.ts': LAUNDERS,
+            'src/shim/package.json': '{}',
+            'src/shim/src/route.ts': ROUTE('../../../lib/raw'),
+        })
+        expect(await problemsOf(nested)).toContainEqual(
+            expect.stringMatching(/^src\/shim\/src\/route\.ts:1: sssb\/no-unfenced-import reports it/),
+        )
+    })
+
     it('fails when a later block turns the new fence off', async () => {
         const problems = await problemsOf(scratchApp("{ rules: { 'sssb/no-unfenced-import': 'off' } }"))
         expect(problems.join('\n')).toMatch(/sssb\/no-unfenced-import is switched off or down/)
