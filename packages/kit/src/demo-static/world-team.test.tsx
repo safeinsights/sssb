@@ -107,6 +107,19 @@ describe('demo team management', () => {
         expect(depotRole(world, 'fixture-crew')).toBe('member')
     })
 
+    it('a member removed and invited back is the same person again, never a second one of one address', async () => {
+        const world = await renderWorld()
+        act(() => world.current.signIn('fixture-lead'))
+        await act(() => world.current.removeMember('fixture-crew'))
+        await act(() => world.current.sendInvite({ email: 'cy.rigger@example.test', role: 'guest' }))
+        const id = world.current.invites[0]!.id
+        act(() => world.current.acceptInvite(id, 'Someone Else'))
+        expect(world.current.allPeople.filter((p) => p.email === 'cy.rigger@example.test').map((p) => p.id)).toEqual([
+            'fixture-crew',
+        ])
+        expect(depotRole(world, 'fixture-crew')).toBe('guest')
+    })
+
     it('revokes a pending invitation and renames the team', async () => {
         const world = await renderWorld()
         act(() => world.current.signIn('fixture-lead'))

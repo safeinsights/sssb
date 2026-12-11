@@ -713,4 +713,32 @@ describe('team management (safeinsights/sssb#123)', () => {
         const names = JSON.parse(readFileSync(`${dataDir('auth')}/org-names.json`, 'utf8'))
         expect(names).toEqual({ depot: 'Depot Renamed' })
     })
+
+    test('an invitation to an address an account of the tenant holds gives that account the membership', async () => {
+        const { fakeAuth, acceptInvite, listAllPeople } = await import('./auth')
+        // `fixture-crew` belongs to `depot` alone (an earlier case changed its role there): invited into `annex`.
+        const invite = await fakeAuth.createInvite({
+            email: 'Cy.Rigger@example.test',
+            role: 'guest',
+            orgSlug: 'annex',
+            acceptPageUrl: 'http://localhost:3000/en/accept-invite',
+        })
+        const accepted = await acceptInvite(invite.id, { name: 'Someone Else' })
+        expect(accepted.id).toBe('fixture-crew')
+        // Never a second account of one address.
+        expect(listAllPeople().filter((p) => p.email === 'cy.rigger@example.test')).toHaveLength(1)
+        expect((await fakeAuth.getMember('annex', 'fixture-crew'))?.role).toBe('guest')
+        expect(await fakeAuth.getMember('depot', 'fixture-crew')).not.toBeNull()
+
+        // Removed from it and invited back: the same account, with the role the new invitation offers.
+        await fakeAuth.removeMember({ orgSlug: 'annex', userId: 'fixture-crew', actorUserId: ACTOR })
+        const again = await fakeAuth.createInvite({
+            email: 'cy.rigger@example.test',
+            role: 'member',
+            orgSlug: 'annex',
+            acceptPageUrl: 'http://localhost:3000/en/accept-invite',
+        })
+        expect((await acceptInvite(again.id, { name: 'Cy Rigger' })).id).toBe('fixture-crew')
+        expect((await fakeAuth.getMember('annex', 'fixture-crew'))?.role).toBe('member')
+    })
 })

@@ -242,18 +242,22 @@ function makeWebhookSecret(): string {
 interface DemoTeamOverlay {
     roles: Record<string, Record<string, PersonRole>>
     removed: Record<string, string[]>
+    /** Memberships an existing person gained by accepting an invitation (the fake's `added`). */
+    added: Record<string, { orgSlug: string; role: PersonRole }[]>
 }
 
-const EMPTY_TEAM: DemoTeamOverlay = { roles: {}, removed: {} }
+const EMPTY_TEAM: DemoTeamOverlay = { roles: {}, removed: {}, added: {} }
 
 /** A person's memberships as team management left them. */
 function withTeamOverlay(person: SeedPerson, team: DemoTeamOverlay): SeedPerson {
     const removed = team.removed[person.id]
     const roles = team.roles[person.id]
-    if (!removed && !roles) return person
+    const added = team.added[person.id]
+    if (!removed && !roles && !added) return person
+    const own = person.memberships.map((m) => m.orgSlug)
     return {
         ...person,
-        memberships: person.memberships
+        memberships: [...person.memberships, ...(added ?? []).filter((m) => !own.includes(m.orgSlug))]
             .filter((m) => !removed?.includes(m.orgSlug))
             .map((m) => (roles?.[m.orgSlug] ? { ...m, role: roles[m.orgSlug]! } : m)),
     }
@@ -1678,6 +1682,39 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         const invite = invites.find((i) => i.id === inviteId)
         if (!invite) return
         const joinTenant = findOrg(invite.orgSlug)?.tenantSlug ?? ''
+        // An existing person of the tenant with the invited address gains the membership (the fake's `acceptInvite`), as
+        // Clerk adds it to the account: never a second person of one address.
+        const own = [...people, ...dynamicPeople].find(
+            (p) =>
+                !erasedIds.has(p.id) &&
+                p.tenantSlug === joinTenant &&
+                p.email.toLowerCase() === invite.email.toLowerCase(),
+        )
+        if (own) {
+            const role = invite.role as PersonRole
+            const ownsTeam = own.memberships.some((m) => m.orgSlug === invite.orgSlug)
+            setTeam((prev) => ({
+                removed: {
+                    ...prev.removed,
+                    [own.id]: (prev.removed[own.id] ?? []).filter((s) => s !== invite.orgSlug),
+                },
+                roles: ownsTeam
+                    ? { ...prev.roles, [own.id]: { ...(prev.roles[own.id] ?? {}), [invite.orgSlug]: role } }
+                    : prev.roles,
+                added: {
+                    ...prev.added,
+                    [own.id]: [
+                        ...(prev.added[own.id] ?? []).filter((m) => m.orgSlug !== invite.orgSlug),
+                        { orgSlug: invite.orgSlug, role },
+                    ],
+                },
+            }))
+            setInvites((prev) => prev.filter((i) => i.id !== invite.id))
+            setInvitedViewpoint(null)
+            setPerson(withTeamOverlay(own, team))
+            setActiveOrgSlug(invite.orgSlug)
+            return
+        }
         const newPerson: SeedPerson = {
             id: `person-invited-${invite.id.slice(0, 8)}`,
             name: acceptedName,

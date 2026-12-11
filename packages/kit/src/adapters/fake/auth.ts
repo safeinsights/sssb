@@ -136,6 +136,11 @@ function readErasure(): ErasureOverlay {
 interface TeamOverlay {
     roles: Record<string, Record<string, Role>>
     removed: Record<string, string[]>
+    /**
+     * Memberships an existing account gained by accepting an invitation (the account kept, as Clerk adds a membership
+     * to the account that holds the invited address rather than making another).
+     */
+    added: Record<string, { orgSlug: string; role: Role }[]>
 }
 
 function teamFile(): string {
@@ -144,9 +149,9 @@ function teamFile(): string {
 
 function readTeam(): TeamOverlay {
     const file = teamFile()
-    if (!existsSync(file)) return { roles: {}, removed: {} }
+    if (!existsSync(file)) return { roles: {}, removed: {}, added: {} }
     const stored = JSON.parse(readFileSync(file, 'utf8')) as Partial<TeamOverlay>
-    return { roles: stored.roles ?? {}, removed: stored.removed ?? {} }
+    return { roles: stored.roles ?? {}, removed: stored.removed ?? {}, added: stored.added ?? {} }
 }
 
 /** The simulated provider's org names as a rename left them (`updateOrgName`), over the seed's. Kept as `team.json` is. */
@@ -167,7 +172,8 @@ function overlaidMemberships(
 ): SeedPerson['memberships'] {
     const removed = team.removed[person.id] ?? []
     const roles = team.roles[person.id] ?? {}
-    return person.memberships
+    const own = person.memberships.map((m) => m.orgSlug)
+    return [...person.memberships, ...(team.added[person.id] ?? []).filter((m) => !own.includes(m.orgSlug))]
         .filter((m) => !left?.includes(m.orgSlug) && !removed.includes(m.orgSlug))
         .map((m) => (roles[m.orgSlug] ? { ...m, role: roles[m.orgSlug]! } : m))
 }
@@ -353,6 +359,36 @@ export async function acceptInvite(
     // The same bound updateProfile keeps, so a person cannot get a name at sign-up that they could not set later.
     if (!isProfileName(name)) throw new ForbiddenError('invalid name')
 
+    // An account that already holds the address in the team's tenant (a member removed and invited back, or one of
+    // another team) gains the membership, as Clerk adds it to the account rather than making another: two accounts of
+    // one address would share an inbox and confuse a personal-data request by address.
+    const tenantSlug = findOrg(invite.orgSlug)?.tenantSlug ?? ''
+    const existing = listAllPeople().find(
+        (p) => p.tenantSlug === tenantSlug && p.email.toLowerCase() === invite.email.toLowerCase(),
+    )
+    if (existing) {
+        const team = readTeam()
+        team.removed[existing.id] = (team.removed[existing.id] ?? []).filter((slug) => slug !== invite.orgSlug)
+        if (team.roles[existing.id]) delete team.roles[existing.id]![invite.orgSlug]
+        team.added[existing.id] = [
+            ...(team.added[existing.id] ?? []).filter((m) => m.orgSlug !== invite.orgSlug),
+            { orgSlug: invite.orgSlug, role: invite.role },
+        ]
+        // A membership of their own record (one they were removed from) comes back with the role the invitation offers.
+        const own = [...people, ...listDynamicPeople()].find((p) => p.id === existing.id)
+        if (own?.memberships.some((m) => m.orgSlug === invite.orgSlug)) {
+            team.roles[existing.id] = { ...(team.roles[existing.id] ?? {}), [invite.orgSlug]: invite.role }
+        }
+        writeJsonAtomicSync(teamFile(), team)
+        await writeJsonAtomic(
+            invitesFile(),
+            readInvites().filter((i) => i.id !== inviteId),
+        )
+        await writeSession(existing.id, invite.orgSlug)
+        await writeViewpointCookie(`person:${existing.id}`)
+        return { id: existing.id, tenantSlug: existing.tenantSlug }
+    }
+
     const person: SeedPerson = {
         id: `person-invited-${inviteId.slice(0, 8)}`,
         name,
@@ -360,7 +396,7 @@ export async function acceptInvite(
         // The new person starts life in the language they accepted the invite in.
         locale: LOCALES.includes(profile.locale as Locale) ? (profile.locale as Locale) : 'en',
         // Ambient site is the tenant that owns the org they were invited into.
-        tenantSlug: findOrg(invite.orgSlug)?.tenantSlug ?? '',
+        tenantSlug,
         memberships: [{ orgSlug: invite.orgSlug, role: invite.role }],
         // The role says it (`isRestricted` reads it), as a Clerk invitation writes only the role: a person-level flag here
         // would keep a promoted member restricted in every team, which no deployment does.
