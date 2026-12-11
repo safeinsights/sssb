@@ -846,27 +846,30 @@ const pathIntoKit = {
 // THE FENCES' EDGE (safeinsights/sssb#336). The app's fences on the raw db handle, process.env and the request's own
 // origin hold in src/ and config/, and the vendor and real-adapter bans spare the infra/ and tests/contract/
 // carve-outs. None of that holds if a module in src/ loads code the fences do not lint: a `lib/` beside src/, a file
-// under infra/ or tests/, a root tool config, a directory beside the app, or a test or story file under src/ (which
-// the fences exempt, as they exempt Next's instrumentation hooks). So a module in src/ or config/ (its tests, stories
+// under infra/ or tests/, a root tool config, a directory beside the app, or a test, a story or one of Next's
+// instrumentation hooks under src/ (which the fences exempt). So a module in src/ or config/ (its tests, stories, hooks
 // and `.d.ts` files aside, which no request runs) loads none, by a declaration, a re-export, import(), require(),
-// `import m = require(…)`, `createRequire(…)(…)`, `require.context(…)`, `import.meta.webpackContext(…)` or
-// `import.meta.glob(…)`, a specifier folded as a bundler folds it (a `+` or a template of strings, a `const`) or, where
-// part of it is dynamic, the directory its static start names. Left alone: a
-// type-only import (`import type`, or every specifier `type` unless the app compiles with verbatimModuleSyntax), which
-// loads nothing; a data file (a catalog's `.json`,
-// a stylesheet, an image, a font, a video) that no code file shadows (`raw.json` is code where `raw.json.ts` exists);
-// anything installed under node_modules; and a package or alias that resolves out of the app (a workspace package of
-// the adopter's own, `@sssb/kit` through SSSB's own `paths`), which is the package's own to fence. A path (relative,
-// absolute or a `file:` URL) is judged where it really lands, inside the app or out of it: both readings of the
-// specifier (readingsOf) and every file a resolver could load (landingsOf). Any other specifier is resolved with the
-// app's own TypeScript and tsconfig (its `paths`, `baseUrl` and package.json `imports`), and the app's `@/` alias is
-// its src/ where that does not resolve. The app is the nearest directory above the file with a package.json and a
-// src/ beside it.
+// `import m = require(…)` or `createRequire(…)(…)`. A specifier is judged as written out, folded as a bundler would
+// (a `+` or a template of strings, a `const` bound to one, a TypeScript `as` or `!`); one chosen when the code runs
+// (a variable, a template with a dynamic part, a ternary, `require.context(…)`, `import.meta.webpackContext(…)`,
+// `import.meta.glob(…)`) is refused, since no fence can judge what it loads, unless it can load only data files: a
+// template or glob of a data extension (`../messages/${locale}.json`) over a directory a path names, in which no code
+// file answers to that extension and nothing is a link. Left alone: a type-only import (`import type`, or every
+// specifier `type` unless the app compiles with verbatimModuleSyntax), which loads nothing; a data file (a catalog's
+// `.json`, a stylesheet, an image, a font, a video) that no code file shadows (`raw.json` is code where `raw.json.ts`
+// exists); anything installed under node_modules; and a package or alias that resolves out of the app (a workspace
+// package of the adopter's own, safeinsights/sssb#560; `@sssb/kit` through SSSB's own `paths`), which is the
+// package's own to fence. A path (relative, absolute or a `file:` URL) is judged where it really lands, inside the app
+// or out of it: both readings of the specifier (readingsOf) and every file a resolver could load (landingsOf). Any
+// other specifier is resolved with the app's own TypeScript and tsconfig (its `paths`, `baseUrl` and package.json
+// `imports`), and the app's `@/` alias is its src/ where that does not resolve. The app is the nearest directory above
+// the file with a package.json and a src/ beside it.
 const FENCED_APP_DIRS = ['src', 'config']
 const NOT_CODE =
     /\.(?:json|css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|eot|txt|ya?ml|csv|xml|pdf|mp[34]|webm|ogg|wav|m4a|mov)$/i
 const RELAY = /\.(?:test(?:\.tsx?)?|stories(?:\.[jt]sx?)?)$/i
 const INSTRUMENTATION = /^instrumentation(?:-client)?(?:\.(?:ts|tsx|js|jsx))?$/
+const DATA_CONTEXT_LIMIT = 2000
 /** The app's TypeScript and compiler options, by app directory and tsconfig mtime; null where either is missing. */
 const appResolutionCache = new Map()
 const mtimeOf = (file) => {
@@ -916,6 +919,10 @@ const unfencedImport = {
                 "`{{specifier}}` loads {{landing}}, code outside the app's src/ and config/. The app's fences (the raw " +
                 "db handle, process.env, the request's own origin, vendor SDKs and SSSB's real adapters) do not hold " +
                 'there, so what it does reaches this module unchecked. Move it under src/ (or config/).',
+            dynamic:
+                '`{{specifier}}` loads a module chosen when it runs, which no fence can judge. A module in src/ or ' +
+                'config/ loads code only by a specifier written out in full; one chosen at run time may load only ' +
+                "data files (a template of a catalog's `.json` names).",
             relay:
                 '`{{specifier}}` loads {{landing}}, a test, a story or an instrumentation hook, which the fences ' +
                 'exempt: what it does reaches ' +
@@ -952,7 +959,9 @@ const unfencedImport = {
         })()
         if (app === undefined) return {}
         const fenced = FENCED_APP_DIRS.map((dir) => join(app.real, dir))
-        const importerIsRelay = RELAY.test(filename)
+        const importerIsRelay =
+            RELAY.test(filename) ||
+            (dirname(native(filename)) === join(app.real, 'src') && INSTRUMENTATION.test(basename(filename)))
         // A landing that is not code: a data file no code file shadows. A landing a probed extension was taken off
         // (`lib/raw` for `lib/raw.ts`), a directory, and a data name a code file answers to (`raw.json.ts`) are code.
         const isCode = (landing) => {
@@ -973,8 +982,10 @@ const unfencedImport = {
             if (!inApp && !outOfApp) return undefined
             return isCode(at) ? { messageId: 'outside', landing: inApp ? rel : `${rel} (beside the app)` } : undefined
         }
-        /** The app's own resolution of a bare specifier or alias: the real file it lands on, or undefined. */
-        /** Each bare specifier's resolution, for this file only: a file created or moved is seen by the next lint. */
+        /**
+         * The app's own resolution of a bare specifier or alias, the real file it lands on, or undefined: kept for this
+         * file only, so a file created or moved is seen by the next lint.
+         */
         const resolutions = new Map()
         const resolved = (specifier) => {
             const resolution = appResolution(app.dir)
@@ -1020,11 +1031,12 @@ const unfencedImport = {
             if (found) context.report({ node, messageId: found.messageId, data: { specifier, landing: found.landing } })
         }
         /**
-         * What a specifier expression is made of, as webpack folds it: `{ text, whole }` where `text` is its static
+         * What a specifier expression is made of, folded as a bundler would: `{ text, whole }` where `text` is its static
          * start (all of it when `whole`), and `tail` the static text after its last dynamic part. Literals, templates,
          * `+` of strings and a `const` bound to one are followed, each binding once (`seen`), so a cycle ends.
          */
         const staticOf = (node, seen = new Set()) => {
+            while (node && /^TS(As|Satisfies|NonNull|TypeAssertion)Expression$/.test(node.type)) node = node.expression
             const literal = literalSpecifier(node)
             if (typeof literal === 'string') return { text: literal, whole: true, tail: literal }
             if (node?.type === 'TemplateLiteral') {
@@ -1060,39 +1072,52 @@ const unfencedImport = {
             }
             return { text: '', whole: false, tail: '' }
         }
-        /** A code file under `dir` whose name ends in `suffix` and a code extension, which a context would also load. */
-        const shadowsUnder = (dir, suffix, depth = 0) => {
-            if (depth > 8 || !isDirectoryAt(dir)) return false
-            let entries
-            try {
-                entries = readdirSync(dir, { withFileTypes: true })
-            } catch {
+        /**
+         * Whether everything a context over `dir` could load is data: no code file whose name ends in `suffix` and a
+         * code extension, no symlink (which a bundler follows), and no more than DATA_CONTEXT_LIMIT entries walked (dot
+         * directories and node_modules skipped). Anything it cannot read, or that runs past the limit, is not data.
+         */
+        const onlyDataUnder = (dir, suffix) => {
+            let budget = DATA_CONTEXT_LIMIT
+            const walk = (at) => {
+                let entries
+                try {
+                    entries = readdirSync(at, { withFileTypes: true })
+                } catch {
+                    return false
+                }
+                for (const entry of entries) {
+                    if (--budget < 0 || entry.isSymbolicLink()) return false
+                    if (entry.isDirectory()) {
+                        if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue
+                        if (!walk(join(at, entry.name))) return false
+                    } else if (RESOLVED_EXTENSIONS.some((ext) => entry.name.endsWith(`${suffix}${ext}`))) return false
+                }
                 return true
             }
-            return entries.some((entry) =>
-                entry.isDirectory()
-                    ? entry.name !== 'node_modules' && shadowsUnder(join(dir, entry.name), suffix, depth + 1)
-                    : RESOLVED_EXTENSIONS.some((ext) => entry.name.endsWith(`${suffix}${ext}`)),
-            )
+            return isDirectoryAt(dir) && walk(dir)
         }
-        // A whole specifier as it is; a partial one as the directory its static start names (a bundler loads every
-        // file under it that matches), unless what it ends in is a data file's extension and no code file there
-        // answers to it (`../messages/${locale}.json`).
+        /**
+         * What a load's specifier is: `{ specifier }` when it is written out (folded as a bundler folds it), `{ data }`
+         * when it is chosen at run time but can load only data files (a template of a catalog's `.json` names, under a
+         * directory a path names, in which nothing but data answers to that suffix), and `{ dynamic }` otherwise.
+         */
         const specifierOf = (node) => {
             const { text, whole, tail } = staticOf(node)
-            if (whole) return text.trim() || undefined
-            const dir = text.includes('/') ? text.slice(0, text.lastIndexOf('/') + 1) : undefined
-            if (!dir) return undefined
-            const end = tail.replace(/[?#].*$/, '')
-            if (NOT_CODE.test(end)) {
-                const target = pathTarget(filename, dir.trim())
-                if (target && !shadowsUnder(target, end)) return undefined
-            }
-            return dir.trim()
+            if (whole) return { specifier: text.trim() }
+            const dir = text.includes('/') ? text.slice(0, text.lastIndexOf('/') + 1).trim() : ''
+            const end = /\.[^./]+$/.exec(tail.replace(/[?#].*$/, ''))?.[0] ?? ''
+            const target = dir ? pathTarget(filename, dir) : undefined
+            if (NOT_CODE.test(end) && target && onlyDataUnder(target, end)) return { data: true }
+            return { dynamic: true }
         }
+        const dynamic = (node, specifier) =>
+            context.report({ node, messageId: 'dynamic', data: { specifier: specifier || '…' } })
         const check = (node, source) => {
-            const specifier = specifierOf(source)
-            if (specifier) report(node, specifier)
+            if (source === undefined || source === null) return
+            const found = specifierOf(source)
+            if (found.specifier) report(node, found.specifier)
+            else if (found.dynamic) dynamic(node, context.sourceCode.getText(source))
         }
         // A glob's static directory: what comes before its first wildcard, cut at the last `/`.
         const globDirectory = (pattern) => {
@@ -1115,14 +1140,15 @@ const unfencedImport = {
         return {
             ...declarationVisitors((declaration, source) => typeOnly(declaration) || check(declaration, source)),
             ...loads,
-            // `createRequire(…)('…')`, and webpack's `require.context('dir')`.
+            // `createRequire(…)('…')`, a module as require() loads it.
             'CallExpression[callee.type="CallExpression"][callee.callee.name="createRequire"]': (node) =>
                 check(node, node.arguments[0]),
+            // A context loads whatever its filter matches under a directory, chosen when it runs: never judged.
             'CallExpression[callee.object.name="require"][callee.property.name="context"]': (node) =>
-                check(node, node.arguments[0]),
+                dynamic(node, 'require.context(…)'),
             'CallExpression[callee.object.type="MetaProperty"][callee.property.name="webpackContext"]': (node) =>
-                check(node, node.arguments[0]),
-            // Vite's `import.meta.glob('…')` (or a list of patterns): the static directory of each.
+                dynamic(node, 'import.meta.webpackContext(…)'),
+            // Vite's `import.meta.glob('…')` (or a list of patterns): only a glob of data files passes, as a template.
             'CallExpression[callee.object.type="MetaProperty"][callee.property.name=/^glob(Eager)?$/]': (node) => {
                 const [first] = node.arguments
                 const patterns = first?.type === 'ArrayExpression' ? first.elements : [first]
@@ -1130,10 +1156,11 @@ const unfencedImport = {
                     const text = literalSpecifier(pattern)
                     const glob = typeof text === 'string' ? text.trim().replace(/[?#].*$/, '') : ''
                     const dir = glob && !glob.startsWith('!') ? globDirectory(glob) : undefined
-                    const end = /\.[^./*]+$/.exec(glob)?.[0] ?? ''
+                    const end = /\.[^./*}]+$/.exec(glob)?.[0] ?? ''
                     const target = dir === undefined ? undefined : pathTarget(filename, dir)
-                    if (dir && NOT_CODE.test(end) && target && !shadowsUnder(target, end)) continue
-                    if (dir) report(node, dir)
+                    if (!(NOT_CODE.test(end) && target && onlyDataUnder(target, end))) {
+                        dynamic(node, typeof text === 'string' ? text : 'import.meta.glob(…)')
+                    }
                 }
             },
         }

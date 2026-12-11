@@ -335,6 +335,11 @@ describe('a module beside src/ that would launder what the fences forbid', () =>
                 '    return Response.json(await import(`../../../../lib/${n}.json`))\n}\n',
         })
         expect(await problemsOf(catalog)).toEqual([])
+        // A link under it may lead anywhere a bundler follows: not data.
+        symlinkSync('../src', path.join(catalog, 'lib/more'))
+        expect(await problemsOf(catalog)).toContainEqual(
+            expect.stringMatching(/^src\/app\/api\/zz\/route\.ts:3: sssb\/no-unfenced-import reports it/),
+        )
         // Under verbatimModuleSyntax an import of types alone still runs the module.
         const verbatim = withTypescript(
             scratchApp('', {

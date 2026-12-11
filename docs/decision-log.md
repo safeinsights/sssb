@@ -12824,8 +12824,12 @@ safeinsights/sssb#336. Decisions made here:
   beside it, which a path is refused as. In a long-lived ESLint process (an editor) the app's tsconfig is read again
   when it or the app's `package.json` changes, not when a base it `extends` does.
 - **A test, a story or an instrumentation hook under `src/` is refused as an import of a module that is none of
-  them**: the fences exempt them, so one would relay what they forbid. The dynamic forms are read where their directory is static: a template's prefix, a
-  `const` bound to a literal, `createRequire(…)(…)`, `require.context(…)` and `import.meta.glob(…)`.
+  them**: the fences exempt them, so one would relay what they forbid. - **A load chosen when the code runs is refused**, unless it can load only data files: a template or glob of a data
+  extension over a directory a path names, with no code file answering to that extension and no link in it (the apps'
+  ``import(`../../messages/${locale}.json`)``). Specifiers a bundler folds (`+` and templates of strings, a `const`, a
+  TypeScript `as`) are judged as written out. Rejected, after three review rounds each found another gap in it:
+  judging a dynamic load by the directory its static start names, which never saw what the directory held (tests,
+  stories, hooks, links out) or what an alias, a ternary or `.concat` chose.
 - **How the app is found.** The nearest directory above the file with a `package.json` and a `src/`, as
   `sssb/no-path-into-kit` finds it, so the rule takes no options and an app created after the config loaded is covered.
   Rejected: passing the preset's `root` as an option, which `sssb check-fences` compares exactly and which differs

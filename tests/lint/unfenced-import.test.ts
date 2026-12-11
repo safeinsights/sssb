@@ -91,41 +91,53 @@ describe(RULE, () => {
         expect(await fired(`${APP}/src/domain/zz.test.ts`, "export { x } from './yy.test'\n")).toEqual([])
     })
 
-    it('reads the dynamic forms: a template prefix, a const, createRequire, require.context and import.meta.glob', async () => {
+    it('reads a specifier folded as a bundler folds it, and refuses a load chosen when it runs', async () => {
+        const kinds = async (code: string) =>
+            (await fired(ROUTE, code)).map((f) => f.message.split(' ')[1]?.slice(0, 5))
+        // Written out, through a fold: judged where it lands.
         for (const code of [
-            'export const load = (n: string) => import(`../../../../lib/${n}`)\n',
             "const where = '../../../../lib/raw'\nexport const load = () => import(where)\n",
             "import { createRequire } from 'node:module'\nexport const raw = createRequire(import.meta.url)('../../../../lib/raw')\n",
-            "export const all = require.context('../../../../lib')\n",
-            "export const all = import.meta.glob('../../../../lib/*.ts', { eager: true })\n",
-            "export const all = import.meta.glob(['../../../domain/*.ts', '../../../../infra/**/*.ts'])\n",
-        ]) {
-            expect(await fired(ROUTE, code), code).toHaveLength(1)
-        }
-        // What a bundler folds to a constant, or reads as a context: a `+` of strings, a template of literals, a
-        // const bound to either, `import.meta.webpackContext`, and a data extension behind a query.
-        for (const code of [
             "export const load = () => import('../../../../lib/' + 'raw')\n",
             "export const raw = require('../../../../lib/' + 'raw')\n",
             "const where = '../../../../lib/' + 'raw'\nexport const load = () => import(where)\n",
             "export const load = () => import(`${'../../../../lib/raw'}`)\n",
             "export const load = () => import(`..${'/../../../lib/raw'}`)\n",
-            "export const load = (n: string) => import('../../../../lib/' + n)\n",
-            "export const all = import.meta.webpackContext('../../../../lib')\n",
-            "const n = 'raw'\nexport const load = (m: string) => import(`../../../../lib/${m}.ts?.json`)\n",
-            'export const load = (m: string) => import(`../../../../lib/${m}.ts#.json`)\n',
+            "const P = '../../../../lib/raw' as const\nexport const load = () => import(P)\n",
+            "export const load = () => import('../../../../lib/raw' as string)\n",
         ]) {
-            expect(await fired(ROUTE, code), code).toHaveLength(1)
+            const findings = await fired(ROUTE, code)
+            expect(findings, code).toHaveLength(1)
+            expect(findings[0]!.message, code).toContain('loads lib/raw')
         }
-        // A cycle of consts ends, and loads nothing it can name.
-        expect(await fired(ROUTE, 'const a = b\nconst b = a\nexport const x = () => import(a)\n')).toEqual([])
-        // A template whose prefix stays under src/, and a glob there, are fine; so are a catalog's and a glob of data.
+        // Chosen when it runs, whatever directory it names: refused, inside src/ as outside.
+        for (const code of [
+            'export const load = (n: string) => import(`../../../../lib/${n}`)\n',
+            'export const load = (n: string) => import(`../../../domain/${n}`)\n',
+            "export const load = (n: string) => import('../../../../lib/' + n)\n",
+            'export const load = (n: string) => import(n)\n',
+            "export const load = (c: boolean) => import(c ? './x' : '../../../../lib/raw')\n",
+            "export const load = () => import('../../../../lib/'.concat('raw'))\n",
+            "let where = '../../../../lib/'\nwhere += 'raw'\nexport const load = () => import(where)\n",
+            "export const all = require.context('../../../domain')\n",
+            "export const all = import.meta.webpackContext('../../../domain')\n",
+            "export const all = import.meta.glob('../../../domain/*.ts', { eager: true })\n",
+            'export const load = (m: string) => import(`../../../../lib/${m}.ts?.json`)\n',
+            'export const load = (m: string) => import(`~/lib/${m}`)\n',
+            'const a = b\nconst b = a\nexport const x = () => import(a)\n',
+        ]) {
+            const findings = await fired(ROUTE, code)
+            expect(findings.length, code).toBeGreaterThan(0)
+            expect(findings[0]!.message, code).toContain('loads a module chosen when it runs')
+        }
+        expect(
+            await kinds("export const all = import.meta.glob(['../../../domain/*.ts', '../../../../infra/**/*.ts'])\n"),
+        ).toHaveLength(2)
+        // A template or a glob of a catalog's `.json` names, over a directory of data alone, passes.
         expect(
             await fired(ROUTE, 'export const load = (l: string) => import(`../../../../messages/${l}.json`)\n'),
         ).toEqual([])
         expect(await fired(ROUTE, "export const all = import.meta.glob('../../../../messages/*.json')\n")).toEqual([])
-        expect(await fired(ROUTE, 'export const load = (n: string) => import(`../../../domain/${n}`)\n')).toEqual([])
-        expect(await fired(ROUTE, "export const all = import.meta.glob('../../../domain/*.ts')\n")).toEqual([])
     })
 
     it('leaves tests and stories, and modules outside src/ and config/, free to import their helpers', async () => {
