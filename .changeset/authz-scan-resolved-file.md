@@ -6,7 +6,7 @@
 
 **Kind.** seam
 
-**Action.** optional
+**Action.** required
 
 **What changed.** The conformance suite's `authz-mutations` check counts SSSB's `authorize`, `auth` and
 `requirePersonCaller` only where an import lands on the file `@sssb/kit` resolves to from the app's directory, through

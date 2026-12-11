@@ -1650,16 +1650,24 @@ describe('the replay after a backup restore', () => {
                 .where('action', '=', 'personal-data.erasure-stuck')
                 .where('subject_id', '=', request.id)
                 .execute()
-        vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         for (const after of [ERASURE_STUCK_AFTER_MS - 1, ERASURE_STUCK_AFTER_MS, ERASURE_STUCK_AFTER_MS + 60_000]) {
             const when = new Date(now.getTime() + after)
             expect((await runPersonalDataRequest(restored.port, harbor, request.id, restoredDeps, when)).outcome).toBe(
                 'skipped',
             )
             expect(await stuckEvents(), `after ${after} ms`).toEqual(
-                after < ERASURE_STUCK_AFTER_MS ? [] : [{ detail: { code: 'erase.replay', attempts: 0 } }],
+                after < ERASURE_STUCK_AFTER_MS
+                    ? []
+                    : [{ detail: expect.objectContaining({ code: 'erase.replay', attempts: 0 }) }],
             )
         }
+        // A warning on each run that finds it stuck, the one that reported it and the one after.
+        const stuckWarnings = warn.mock.calls
+            .map(([line]) => String(line))
+            .filter((line) => line.includes(request.id) && line.includes('It is still retried'))
+        expect(stuckWarnings).toHaveLength(2)
+        expect(stuckWarnings[1]).toContain('it was reported on an earlier run')
         expect(await restored.db.selectFrom('inbound_emails').select('from_email').execute()).toEqual([
             { from_email: 'FIRST@EXAMPLE.TEST' },
         ])

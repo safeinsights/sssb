@@ -92,6 +92,11 @@ export function isNotificationKind(value: string): value is NotificationKind {
  */
 const MANDATORY_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(['personal-data.erasure-stuck'])
 
+/** Whether nobody may turn `kind` off (`personal-data.erasure-stuck`): the preferences grid never offers it. */
+export function isMandatoryNotificationKind(kind: NotificationKind): boolean {
+    return MANDATORY_KINDS.has(kind)
+}
+
 /**
  * The kinds the preferences grid offers by default (safeinsights/sssb#515): every
  * registered kind, less one nobody may turn off (`personal-data.erasure-stuck`), less `personal-data.erasure-held` where the app's personal-data policy sends no notice during the

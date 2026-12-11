@@ -188,8 +188,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   runs, it deletes the notices its hold sent (`personal-data.erasure-held`), from every inbox. An erasure that has been
   tried five times without finishing, its last run failing at a step, or that has waited a day for the replay after a
   backup restore, is still retried, and its next run tells the tenant's operators once (`personal-data.erasure-stuck`, naming the
-  request and the failing step's code), records `personal-data.erasure-stuck`, and logs a warning on every run while
-  it stays stuck: alert on that line (`SSSB personal data: erasure <id> keeps failing`) to be paged. Nobody can turn
+  request and the failing step's code), records `personal-data.erasure-stuck` (with how many were told), and logs a warning
+  on every run after one of its failures while it stays stuck: alert on that line (`SSSB personal data: erasure <id> keeps failing`) to be paged. Nobody can turn
   the notice off, and the preferences grid does not offer it. Under a fixed org source there are no operators, so only
   the event and the warning say it.
 - Copies of people's data are stored under `personal-data/` in the app's bucket. `SssbApp` gives its bucket a lifecycle
