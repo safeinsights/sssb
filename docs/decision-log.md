@@ -12728,8 +12728,8 @@ The first shard ran `--project chromium` alone, so any further project (the star
 an app split) ran in no shard, and nothing said so. Decisions made here:
 
 - **The first shard is "every project but `destructive`", resolved when the shard runs.** The matrix entry's
-  `project` is `!destructive`. `sssb ci e2e` lists the config's projects with `playwright test --list --reporter=json`,
-  which loads the config and starts no web server, and runs `--project=<name>` for each of the others. The listing
+  `project` is `!destructive`. `sssb ci e2e` lists the config's projects with `playwright test --list` through a reporter
+  of SSSB's own (below), which loads the config and starts no web server, and runs `--project=<name>` for each of the others. The listing
   happens there, not in `e2e-shards`, because only Playwright can read a TypeScript config's project list, and
   `e2e-shards` and `matrix` import nothing outside Node, so they can run before an install. The matrix and the run
   come from the same installed `@sssb/tools`, so the reusable workflow, which passes `--project "$PROJECT"` as
@@ -12758,7 +12758,7 @@ an app split) ran in no shard, and nothing said so. Decisions made here:
   tests. One test runs the listing's reporter on the workspace's own Playwright, since a stand-in cannot model what
   Playwright does with teardowns.
 - **It fails rather than run a shard that leaves something out or races.** That covers a config with no `destructive`
-  project, one with nothing else to run, a project with no name (no `--project` flag can select it), the race above,
+  project, one with nothing else to run, a project with no name (only an empty `--project=` would select it, which the shard does not rely on), the race above,
   and a listing Playwright cannot produce.
 - **A project literally named `!x` can no longer be passed to `sssb ci e2e --project`.** `e2e-shards` never produces
   such a value; accepted.

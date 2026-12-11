@@ -11,7 +11,8 @@
 //                                                $GITHUB_OUTPUT as `e2e=` and `demo-static=`)
 //   sssb ci e2e-shards [--apps <dirs>]           print the e2e shard matrix alone (and write `matrix=`)
 //   sssb ci e2e [--app <dir>] [--project <p>]    run one shard (the app in the working directory by default);
-//                                                `--project '!<p>'` runs every project a bare run would, but <p>
+//                                                `--project '!<p>'` runs the projects a bare run would, but <p> and
+//                                                the teardowns their owners bring along
 //   sssb ci demo-static [--app <dir>]            build an app's static demo (each app's, with no --app), check its
 //                                                size, run its e2e
 //   sssb ci synth --filter <selector>            run `synth` in the infra package(s) a pnpm filter selects
@@ -158,7 +159,7 @@ export function e2eShards(root, apps = workspaceApps(root)) {
 /**
  * A Playwright reporter that writes, for `--list`, every project the config declares (its name, dependencies and
  * teardown, which the JSON reporter leaves out) and the projects whose tests the run reaches, to the file
- * `SSSB_PLAYWRIGHT_LISTING` names. Written beside the listing, run by the app's own Playwright, and printing nothing.
+ * `SSSB_PLAYWRIGHT_LISTING` names. Written to a temporary directory with the listing file, run by the app's own Playwright, and printing nothing.
  */
 const LISTING_REPORTER = `module.exports = class {
     printsToStdio() { return false }
@@ -175,7 +176,7 @@ const LISTING_REPORTER = `module.exports = class {
  * and starts no web server): every project the config declares, with its dependencies and teardown, and the names of
  * those whose tests the run would reach, in the config's order. Read through `LISTING_REPORTER` from a file of its own,
  * never stdout, which the config's own code (a `console.log`, a dotenv banner) can write to. Fails rather than guess when
- * Playwright cannot list them, or a project has no name, which no `--project` can select.
+ * Playwright cannot list them, or a project has no name, which only an empty `--project=` would select.
  * @param {string} appDir
  * @param {string[]} flags
  * @returns {{ projects: { name: string, dependencies: string[], teardown: string | null }[], ran: string[] }}
@@ -217,7 +218,7 @@ function playwrightListing(appDir, flags) {
         }))
         if (listed.some((p) => p.name === '')) {
             throw new UsageError(
-                `sssb ci e2e: ${appDir} declares a Playwright project with no name, which no shard can select`,
+                `sssb ci e2e: ${appDir} declares a Playwright project with no name, which this shard will not select by an empty --project=`,
             )
         }
         const ran = new Set(reached.filter((name) => typeof name === 'string'))
