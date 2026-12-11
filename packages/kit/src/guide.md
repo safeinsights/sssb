@@ -51,9 +51,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   own bind address and port, never the visitor's host. Outside a request, in a job, it needs the server's `PUBLIC_ORIGIN`. Key what depends on
   the visitor's address (a rate limit, a lockout, an audit record's "from") on `clientAddress(request)`, and treat its
   `undefined` as unknown; never on `X-Forwarded-For`'s first entry, `X-Real-IP` or `CF-Connecting-IP`, which the visitor
-  writes. `sssb/no-raw-request-origin` flags a direct read, and the request's URL followed to a redirect, a string or
-  an origin (`const u = request.nextUrl.clone(); u.pathname = '/x'; Response.redirect(u)`); in the proxy, where Next
-  keeps a same-origin redirect on the visitor's host, only a string or an origin of it.
+  writes. `sssb/no-raw-request-origin` flags a direct read, its origin read anywhere, and, in a route handler, a
+  redirect to the request's URL (`const u = request.nextUrl.clone(); u.pathname = '/x'; Response.redirect(u)`), which
+  in the proxy Next keeps on the visitor's host.
 - Declare which of SSSB's optional ports the app uses in `config/params.ts`'s `ports` (`llm`, `email`, `inboundEmail`,
   `jobs`, `storage`). A port the app does not use is `none`, never configured with placeholder values.
 - A job handler never reads the seed (`@sssb/app-config/seed`), which a deployment does not have: it finds people with

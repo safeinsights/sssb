@@ -123,9 +123,9 @@ ruleTester.run('sssb/no-raw-request-origin', sssb.rules['no-raw-request-origin']
             filename,
             errors: [{ messageId: 'origin' }],
         })),
-        // The proxy keeps every other form.
+        // The proxy keeps the origin and the baseUrl forms.
         {
-            code: "const link = new URL('/en', request.url).toString()",
+            code: "const host = new URL('/en', request.url).host",
             filename: 'apps/any-app/src/proxy.ts',
             errors: [{ messageId: 'origin' }],
         },
@@ -261,6 +261,40 @@ tsRuleTester.run('sssb/no-raw-request-origin, followed', sssb.rules['no-raw-requ
             "const base = request.url; return NextResponse.redirect(new URL('/dash', base))",
             "return NextResponse.rewrite(new URL('/x', request.url), { headers })",
         ].map((code) => ({ code: inFunction(code), filename: PROXY })),
+        // Round 1's false positives (safeinsights/sssb#566): the URL as a string for the server's own use (a cache key,
+        // a rebuilt request, a log line, a check), a redirect in a module that is not a route handler's file (a
+        // proxy's helper), an origin written over before use, an exported GET outside a route file, and a local
+        // named like the request.
+        ...[
+            'const k = new URL(request.url).toString(); return memo.has(k)',
+            'return memo.get(`${request.method}:${request.nextUrl}`)',
+            'const u = request.nextUrl.clone(); return handler(new Request(u.toString(), request))',
+            'log.warn(`bad request ${request.nextUrl}`)',
+            "if (request.nextUrl.clone().toString().includes('/api/')) return null",
+            'const s = String(new URL(request.url)); return s.length',
+            'const pub = new URL(publicOrigin(request)); const u = request.nextUrl.clone(); u.protocol = pub.protocol; u.host = pub.host; return NextResponse.redirect(u)',
+            "const u = request.nextUrl.clone(); u.href = publicOrigin(request) + '/x'; return NextResponse.redirect(u)",
+            'const request = await getPersonalDataRequest(id); return NextResponse.redirect(request.url)',
+        ].map((code) => ({ code: inFunction(code), filename: ROUTE })),
+        {
+            code: "export function withLocale(req) { const url = req.nextUrl.clone(); url.pathname = '/en' + url.pathname; return NextResponse.redirect(url) }",
+            filename: 'apps/any-app/src/lib/proxy/locale.ts',
+        },
+        {
+            code: 'export function withAuth(request) { return NextResponse.redirect(request.nextUrl.clone()) }',
+            filename: 'apps/any-app/src/middlewares/with-auth.ts',
+        },
+        {
+            code: 'export async function GET(cfg) { return fetch(new URL(cfg.path, cfg.url)) }\nexport function POST(page) { return page.nextUrl.toString() }',
+            filename: 'apps/any-app/src/lib/http.ts',
+        },
+        { code: inFunction('return new NextRequest(request.nextUrl.toString(), { headers: h })'), filename: PROXY },
+        { code: inFunction('return inner(new Request(`${request.nextUrl}`, request))'), filename: PROXY },
+        // A string of it built in the proxy, for any use but its origin.
+        {
+            code: inFunction("const link = new URL('/en', request.url).toString(); res.headers.set('x-url', link)"),
+            filename: PROXY,
+        },
         // Headers held under a name that does not say so, read for a header that names nothing of the visitor.
         { code: "const h = await headers(); h.get('content-type')", filename: ROUTE },
         { code: "const m = new Map(); m.get('host')", filename: ROUTE },
@@ -272,8 +306,8 @@ tsRuleTester.run('sssb/no-raw-request-origin, followed', sssb.rules['no-raw-requ
             'const url = new URL(request.url); return Response.redirect(url!)',
             'const url = new URL(request.url); return Response.redirect(url as unknown as string)',
             'const u = request.nextUrl!; return NextResponse.redirect(u)',
-            'const u = new URL(request.url) as URL; return String(u)',
-            'const u = new URL(request.url) satisfies URL; return u.toString()',
+            'const u = new URL(request.url) as URL; return Response.redirect(String(u))',
+            'const u = new URL(request.url) satisfies URL; return Response.redirect(u.toString())',
             'const u = request.nextUrl; return (u as URL).href',
             'const u = request.nextUrl; return u?.origin',
             // Concatenated with a string.
@@ -303,6 +337,25 @@ tsRuleTester.run('sssb/no-raw-request-origin, followed', sssb.rules['no-raw-requ
             'const { port } = new URL(request.url)',
             "return NextResponse.redirect(new URL('/x', request.url))",
         ].map((code) => ({ code: inFunction(code), filename: ROUTE, errors: [{ messageId: 'origin' as const }] })),
+        // Round 1's misses (safeinsights/sssb#566): a hand-written redirect, a clone of an alias, a string of the URL
+        // into a redirect.
+        ...[
+            'return new Response(null, { status: 303, headers: { Location: request.url } })',
+            "const res = new Response(null, { status: 302 }); res.headers.set('Location', request.url); return res",
+            "const url = request.nextUrl; const u = url.clone(); u.pathname = '/x'; return Response.redirect(u)",
+            'const s = String(new URL(request.url)); return Response.redirect(s)',
+            "const s = `${request.nextUrl}`; return NextResponse.redirect(s + '?x=1')",
+        ].map((code) => ({ code: inFunction(code), filename: ROUTE, errors: [{ messageId: 'origin' as const }] })),
+        // Its handler written through a wrapper, or exported by a specifier.
+        ...[
+            'export const GET = withPortErrors(async (r) => Response.redirect(r.url))',
+            'function handler(r) { return Response.redirect(r.url) }\nexport { handler as GET }',
+        ].map((code) => ({ code, filename: ROUTE, errors: [{ messageId: 'origin' as const }] })),
+        {
+            code: inFunction("let h = request.headers; return h.get('x-forwarded-for')"),
+            filename: ROUTE,
+            errors: [{ messageId: 'header' as const }],
+        },
         // A route handler's first parameter is the request, by any name.
         ...[
             'export function POST(r) { return new URL(r.url).origin }',

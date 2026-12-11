@@ -4,33 +4,34 @@
 // URL built on them is wrong wherever a visitor or a third party sees it. Its path and search parameters are right.
 //
 // A selector cannot follow a variable or a TypeScript wrapper, so this is a visitor over the scope manager's references
-// (safeinsights/sssb#242). It starts from a SOURCE on the REQUEST: an object named like one (`req`, `request`,
-// `nextRequest`, `_req`, `ctx.request`), or the first parameter of a route handler the file exports (`export function
-// POST(r)`). Another object's `.url` or `.nextUrl` (a webhook's, a form field's, a router's `state.nextUrl`) is someone
-// else's URL, and never a source.
-// - the request's whole URL: a one-argument `new URL(<req>.url)` or `new URL(<req>.nextUrl)`, `<req>.nextUrl`, and
-//   `<req>.nextUrl.clone()`, Next's idiom for a redirect with a new path;
+// (safeinsights/sssb#242). It reports only where the URL reaches a visitor or a third party, never the URL's mere
+// existence as a string: a cache key, a rebuilt request, a log line or a check on it is the server's own business.
+// It starts from a SOURCE on the REQUEST: a parameter or a free name named like one (`req`, `request`, `nextRequest`,
+// `_req`), a `.req`/`.request` member (`ctx.request`), or, in a route handler's file, the first parameter of a handler
+// it exports (`export function POST(r)`, a wrapper's function, `export { handler as GET }`). A local named like the
+// request (`const request = await getRequest(id)`) and another object's `.url` or `.nextUrl` are someone else's URL.
+// - the request's whole URL: a one-argument `new URL(<req>.url)` or `new URL(<req>.nextUrl)`, `<req>.nextUrl` (or a
+//   `nextUrl` destructured from it), and a `clone()` of any of these, Next's idiom for a redirect with a new path;
 // - `<req>.url`, the same URL as a string;
 // - `new URL(path, <the request's URL>)`, an absolute URL on the server's own host.
-// What it reports (a SINK), through `!`, `as`, `satisfies`, `<T>`, `?.` and parentheses on either side, and through any
-// chain of `const` aliases (or a `let`/`var` never written again):
-// - a `redirect`, `rewrite` or `permanentRedirect` (by member or by name) handed it, or a string of it, as its first
-//   argument, except in the app's proxy (PROXY_FILE), where Next relativizes a same-origin Location however it was
-//   built (`next/dist/server/web/adapter.js`); a route handler's sends the visitor to the server's bind address;
-// - a string of the whole URL: `String(u)`, `u.toString()`, `u.toJSON()`, `${u}`, `u + ''` (a `+` with a string literal
-//   or template on the other side), `u.href`; but not one handed straight to `console.*`, a log line no visitor follows;
-// - its `origin`, `host`, `hostname`, `protocol` or `port`, read by member or destructuring;
-// - `new URL(path, u)`, and `baseUrl: u` (or `baseUrl: request.url`), the argument SSSB's `sendOrgInvite` and
-//   `applyDemoPreset` take.
-// `new URL(path, <the request's URL>)` (on the URL or the string, directly or through an alias) is reported where it is
-// made, except in the proxy, where only a string of it, its origin or a `baseUrl` of it is: a proxy builds its
-// redirects that way, and hands them to a redirect, a helper of its own or a variable reassigned on a branch.
-// Not reported: the string `request.url` anywhere but a redirect, `new URL(path, it)` or `baseUrl` (a log line, nearly
-// always), a whole URL's path and search parameters, read or written, and a whole URL handed to anything else (a
-// function of the app's own, a `fetch`, `JSON.stringify`). Still uncaught, as any alias the rule cannot see: a whole URL
-// returned, stored in an object, an array or a class field, a default parameter, a variable reassigned (`let u = ...;
-// u = ...`) or first assigned outside its declaration, a destructured `nextUrl`, a copy (`new URL(u)`), a computed
-// member (`u['origin']`), and a request under another name (`incoming.url`) outside a route handler's parameters.
+// It follows each through `!`, `as`, `satisfies`, `<T>`, `?.` and parentheses, a chain of `const` aliases (or a `let`/
+// `var` never written again), a `clone()`, and a string made of it (`String(u)`, `u.toString()`, `${u}`, `u + ''`), and
+// reports (a SINK):
+// - a redirect, in a route handler's file (a `route.*` under `src/app`): a `redirect`, `rewrite` or
+//   `permanentRedirect` handed it as its first argument, or a `Location` header (`headers: { Location: it }`,
+//   `headers.set('Location', it)`). A route handler's sends the visitor to the server's bind address. Not in the
+//   proxy, where Next relativizes a same-origin Location (`next/dist/server/web/adapter.js`), nor in another module,
+//   which may be a proxy's helper the rule cannot tell from a route's;
+// - its `origin`, `host`, `hostname`, `protocol` or `port` read, by member or destructuring, and its `href` read for
+//   anything but a redirect, anywhere;
+// - `baseUrl: it`, the argument SSSB's `sendOrgInvite` and `applyDemoPreset` take, anywhere;
+// - `new URL(path, it)`, reported where it is made, but in the proxy, where only its origin or a `baseUrl` of it is.
+// Nothing at all once its origin, host, protocol, port or `href` is written over (`u.host = publicHost`). Not reported:
+// a whole URL's path and search parameters, read or written; a string of it handed to `console.*` or anything but a
+// sink above; the URL handed to a function of the app's own. Still uncaught, as any alias the rule cannot see: a URL
+// returned, stored in an object, an array or a class field, a default parameter, a variable reassigned or first
+// assigned outside its declaration, a copy (`new URL(u)`), a computed member (`u['origin']`), and a request under
+// another name outside a route handler's parameters.
 import { PROXY_FILE, visitorHeaderPattern } from './patterns.js'
 
 const REQUEST_NAMED = /^_?(req|request|nextRequest)$/i
@@ -39,7 +40,8 @@ const ROUTE_VERB = /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/
 const REDIRECT_NAME = /^(redirect|rewrite|permanentRedirect)$/
 const ORIGIN_PART = /^(origin|host|hostname|protocol|port)$/
 const PATH_PART = /^(pathname|search|searchParams|hash)$/
-const BAD_ANYWHERE = new Set(['string', 'origin', 'baseUrl'])
+/** A route handler's file, where a redirect goes to the visitor as it is written (a `route.*` under `src/app`). */
+const ROUTE_FILE = /(^|[\\/])src[\\/]app[\\/](.*[\\/])?route\.[cm]?[jt]sx?$/
 const WRAPPERS = new Set([
     'TSNonNullExpression',
     'TSAsExpression',
@@ -85,17 +87,36 @@ const isStringLiteral = (node) =>
 
 /** Whether `fn` is a function the file exports under an HTTP verb's name: a route handler Next hands the request. */
 const isExportedRouteHandler = (fn) => {
+    const program = (() => {
+        let at = fn
+        while (at.parent) at = at.parent
+        return at
+    })()
+    /** Whether the module-level name `name` is exported under a verb's name (`export { handler as GET }`). */
+    const exportedAsVerb = (name) =>
+        program.body.some(
+            (statement) =>
+                statement.type === 'ExportNamedDeclaration' &&
+                !statement.source &&
+                statement.specifiers.some(
+                    (specifier) =>
+                        specifier.local.name === name &&
+                        ROUTE_VERB.test(specifier.exported.name ?? specifier.exported.value ?? ''),
+                ),
+        )
     if (fn.type === 'FunctionDeclaration') {
-        return fn.parent?.type === 'ExportNamedDeclaration' && ROUTE_VERB.test(fn.id?.name ?? '')
+        if (fn.parent?.type === 'ExportNamedDeclaration') return ROUTE_VERB.test(fn.id?.name ?? '')
+        return fn.parent === program && fn.id !== null && exportedAsVerb(fn.id.name)
     }
-    const declarator = outermost(fn).parent
-    return (
-        declarator?.type === 'VariableDeclarator' &&
-        declarator.init === outermost(fn) &&
-        declarator.id.type === 'Identifier' &&
-        ROUTE_VERB.test(declarator.id.name) &&
-        declarator.parent?.parent?.type === 'ExportNamedDeclaration'
-    )
+    // A function handed to a wrapper whose result is the handler (`export const GET = withPortErrors(async (r) => …)`).
+    let at = outermost(fn)
+    if (at.parent?.type === 'CallExpression' && at.parent.arguments.includes(at)) at = outermost(at.parent)
+    const declarator = at.parent
+    if (declarator?.type !== 'VariableDeclarator' || declarator.init !== at || declarator.id.type !== 'Identifier') {
+        return false
+    }
+    if (declarator.parent?.parent?.type === 'ExportNamedDeclaration') return ROUTE_VERB.test(declarator.id.name)
+    return declarator.parent?.parent === program && exportedAsVerb(declarator.id.name)
 }
 
 /**
@@ -104,6 +125,7 @@ const isExportedRouteHandler = (fn) => {
  */
 export function requestUrlVisitors(context) {
     const inProxy = PROXY_FILE.test(context.filename)
+    const inRoute = ROUTE_FILE.test(context.filename)
     const { sourceCode } = context
 
     /** Whether `node` is the request: named like it, or by any name a route handler's one parameter it was handed. */
@@ -111,19 +133,22 @@ export function requestUrlVisitors(context) {
         const target = unwrap(node)
         if (target?.type === 'MemberExpression') return REQUEST_MEMBER.test(memberName(target) ?? '')
         if (target?.type !== 'Identifier') return false
-        if (REQUEST_NAMED.test(target.name)) return true
         for (let scope = sourceCode.getScope(target); scope; scope = scope.upper) {
             const variable = scope.set.get(target.name)
             if (!variable) continue
             const [def] = variable.defs
+            // A local named like the request (`const request = await getPersonalDataRequest(id)`) is something else.
+            if (variable.defs.some((d) => d.type === 'Variable')) return false
+            if (REQUEST_NAMED.test(target.name)) return true
             return (
+                inRoute &&
                 variable.defs.length === 1 &&
                 def.type === 'Parameter' &&
                 def.node.params[0] === def.name &&
                 isExportedRouteHandler(def.node)
             )
         }
-        return false
+        return REQUEST_NAMED.test(target.name)
     }
     /** `<req>.url`, the request's URL as a string. */
     const isRequestUrlString = (node) => {
@@ -186,10 +211,13 @@ export function requestUrlVisitors(context) {
     }
 
     /**
-     * Where the value at `node` goes, as a list of `{ kind, node }`: `redirect` (a redirect's first argument, directly or
-     * as a string), `string`, `origin`, `base` (the base of a `new URL(path, it)`), `baseUrl`, `path` (its path or search
-     * parameters, read or written), `log` or `unknown`. A variable's initial value is followed to each of its references,
-     * each declarator once (`visited`), so no chain of aliases is walked twice.
+     * Where the value at `node` goes, as a list of `{ kind, node }`: `redirect` (a redirect's first argument, or a
+     * `Location` header, directly or as a string), `origin` (its origin, host, protocol, port or `href`, read),
+     * `rebased` (its origin, host, protocol, port or `href` written: the URL no longer names the server), `base` (the
+     * base of a `new URL(path, it)`), `baseUrl`, `path` (its path or search parameters, read or written), `log` or
+     * `unknown`. A string of the URL is followed on to where the string goes, as the URL is. A variable's initial
+     * value is followed to each of its references, each declarator once (`visited`), so no chain of aliases is walked
+     * twice.
      */
     const sinksOf = (node, visited = new Set()) => {
         const top = outermost(node)
@@ -198,15 +226,21 @@ export function requestUrlVisitors(context) {
         const stringOf = (stringNode) => {
             const at = outermost(stringNode)
             const call = at.parent
-            if (call?.type !== 'CallExpression' || !call.arguments.includes(at))
-                return [{ kind: 'string', node: stringNode }]
-            if (isConsoleCall(call)) return [{ kind: 'log', node: stringNode }]
-            return call.arguments[0] === at && isRedirectCallee(call.callee)
-                ? [{ kind: 'redirect', node: call }]
-                : [{ kind: 'string', node: stringNode }]
+            if (call?.type === 'CallExpression' && call.arguments.includes(at) && isConsoleCall(call)) {
+                return [{ kind: 'log', node: stringNode }]
+            }
+            return sinksOf(stringNode, visited)
         }
         switch (parent?.type) {
             case 'CallExpression':
+                // `headers.set('Location', it)`: a redirect written by hand.
+                if (
+                    parent.arguments[1] === top &&
+                    /^(set|append)$/.test(memberName(unwrap(parent.callee)) ?? '') &&
+                    /^location$/i.test(String(unwrap(parent.arguments[0])?.value ?? ''))
+                ) {
+                    return [{ kind: 'redirect', node: parent }]
+                }
                 if (parent.arguments[0] !== top) return unknown
                 if (isRedirectCallee(parent.callee)) return [{ kind: 'redirect', node: parent }]
                 if (
@@ -228,8 +262,18 @@ export function requestUrlVisitors(context) {
                 if (name === 'toString' || name === 'toJSON') {
                     return use.type === 'CallExpression' && use.callee === parent ? stringOf(use) : unknown
                 }
+                // A clone of an alias is the same URL again.
+                if (name === 'clone' && use.type === 'CallExpression' && use.callee === parent) {
+                    return sinksOf(use, visited)
+                }
+                if (written && (ORIGIN_PART.test(name ?? '') || name === 'href'))
+                    return [{ kind: 'rebased', node: parent }]
                 if (written || PATH_PART.test(name ?? '')) return [{ kind: 'path', node: parent }]
-                if (name === 'href') return stringOf(parent)
+                // Its `href` is the whole URL as a string: into a redirect it is one, anywhere else it reads as the origin.
+                if (name === 'href') {
+                    const onward = stringOf(parent)
+                    return onward.some(({ kind }) => kind === 'redirect') ? onward : [{ kind: 'origin', node: parent }]
+                }
                 if (ORIGIN_PART.test(name ?? '')) return [{ kind: 'origin', node: parent }]
                 return unknown
             }
@@ -244,11 +288,10 @@ export function requestUrlVisitors(context) {
                     ? [{ kind: 'base', node: parent }]
                     : unknown
             case 'Property':
-                return parent.value === top &&
-                    parent.parent.type === 'ObjectExpression' &&
-                    keyName(parent) === 'baseUrl'
-                    ? [{ kind: 'baseUrl', node: parent }]
-                    : unknown
+                if (parent.value !== top || parent.parent.type !== 'ObjectExpression') return unknown
+                if (keyName(parent) === 'baseUrl') return [{ kind: 'baseUrl', node: parent }]
+                // `headers: { Location: it }`: a redirect written by hand.
+                return /^location$/i.test(keyName(parent) ?? '') ? [{ kind: 'redirect', node: parent }] : unknown
             case 'VariableDeclarator':
                 if (parent.init !== top) return unknown
                 if (parent.id.type === 'ObjectPattern') {
@@ -273,14 +316,17 @@ export function requestUrlVisitors(context) {
         seen.add(node)
         context.report({ node, messageId: 'origin' })
     }
-    /** `new URL(path, <the request's URL>)`, made directly or on an alias of the URL or its string. */
-    const urlOnRequest = (node) => {
-        if (!inProxy || sinksOf(node).some(({ kind }) => BAD_ANYWHERE.has(kind))) report(node)
-    }
-    /** What a source's sinks report; `whole` for the whole URL, false for its string. */
-    const judgeSinks = (node, whole) => {
-        for (const sink of sinksOf(node)) {
-            if (sink.kind === 'redirect' ? !inProxy : whole ? BAD_ANYWHERE.has(sink.kind) : sink.kind === 'baseUrl') {
+    /**
+     * What the request's URL (or its string) at `node` is reported for: a redirect in a route handler's file (in the
+     * proxy Next keeps a same-origin redirect on the visitor's host, and elsewhere the scan cannot tell a proxy's helper
+     * from a route's), its origin read or a `baseUrl`, anywhere; and a `new URL(path, it)` made on an alias, as one made
+     * directly. Nothing, once its origin is written over (`u.host = publicHost`).
+     */
+    const judgeSinks = (node) => {
+        const sinks = sinksOf(node)
+        if (sinks.some(({ kind }) => kind === 'rebased')) return
+        for (const sink of sinks) {
+            if (sink.kind === 'redirect' ? inRoute : sink.kind === 'origin' || sink.kind === 'baseUrl') {
                 report(sink.node)
             } else if (sink.kind === 'base' && sink.node.arguments[1] !== outermost(node)) {
                 // A `new URL(path, <the URL>)` made directly is its own source; one made on an alias is not.
@@ -288,13 +334,26 @@ export function requestUrlVisitors(context) {
             }
         }
     }
+    /**
+     * `new URL(path, <the request's URL>)`, made directly or on an alias of the URL or its string: an absolute URL on
+     * the server's own host, reported where it is made, but in the proxy, where only its origin or a `baseUrl` of it is
+     * (its redirects stay on the visitor's host), and once its origin is written over.
+     */
+    const urlOnRequest = (node) => {
+        const sinks = sinksOf(node)
+        if (sinks.some(({ kind }) => kind === 'rebased')) return
+        if (!inProxy) return report(node)
+        if (sinks.some(({ kind }) => kind === 'origin' || kind === 'baseUrl')) report(node)
+    }
     // THE HEADERS UNDER ANOTHER NAME (the header half's selector knows `<x>.headers`, `headers()` and a name that says
     // header): a variable bound to `headers()`, `await headers()` or the request's `headers`, read for a header that
     // names the visitor (`const h = await headers(); h.get('host')`).
     const isHeadersHolder = (id) => {
         if (id?.type !== 'Identifier' || /header/i.test(id.name)) return false
         const declarator = declaratorOf(id)
-        if (declarator?.id.type !== 'Identifier' || declarator.parent?.kind !== 'const') return false
+        if (declarator?.id.type !== 'Identifier' || declarator.parent?.kind === 'var') return false
+        // A `let` counts while nothing writes it again.
+        if (referencesOf(declarator)[0] === undefined) return false
         let init = unwrap(declarator.init)
         if (init?.type === 'AwaitExpression') init = unwrap(init.argument)
         if (init?.type === 'CallExpression') return init.callee.type === 'Identifier' && init.callee.name === 'headers'
@@ -326,15 +385,14 @@ export function requestUrlVisitors(context) {
             }
         },
         MemberExpression(node) {
-            if (isRequestUrlString(node)) judgeSinks(node, false)
-            else if (isWholeUrl(node)) judgeSinks(node, true)
+            if (isRequestUrlString(node) || isWholeUrl(node)) judgeSinks(node)
         },
         NewExpression(node) {
             if (isUrlOnRequest(node)) urlOnRequest(node)
-            else if (isWholeUrl(node)) judgeSinks(node, true)
+            else if (isWholeUrl(node)) judgeSinks(node)
         },
         CallExpression(node) {
-            if (isWholeUrl(node)) judgeSinks(node, true)
+            if (isWholeUrl(node)) judgeSinks(node)
         },
     }
 }
