@@ -160,9 +160,34 @@ const sleep = async (ms: number) => {
 const query = (selector: string): HTMLElement | null => document.querySelector<HTMLElement>(selector)
 const cursor = () => document.getElementById(CURSOR_ID)
 
+/**
+ * What the engine lends the driver for the stage's actions, which need more than the page: the tour's cast, the
+ * host's world, and the overlay that shows them (./tour-stage.tsx).
+ */
+export interface StageBridge {
+    /** Open the cast switcher with `person` as the pick: the selector of their tile, or why the tour cannot. */
+    openCast: (person: string) => { tile: string } | { miss: string }
+    /**
+     * Switch to `person` through the host's own path (the People tab's). `made`, `refused`, or `cancelled` when the
+     * stage came down first (Exit, Back, another engine). Never settles while the host reloads the page for it.
+     */
+    switchPerson: (person: string) => Promise<'made' | 'refused' | 'cancelled'>
+    /** Take the stage down. */
+    closeStage: () => void
+    /** A switch in this step's advance did not happen: the engine keeps the story on the step (Next tries again). */
+    holdStep: () => void
+}
+
+/** Where a script runs: on a step's entry (`script`), or when the viewer presses Next (`advance`). */
+export type ScriptPhase = 'script' | 'advance'
+
 interface ScriptContext {
     alive: () => boolean
     miss: (action: string, target: string) => void
+    phase: ScriptPhase
+    stage: StageBridge | undefined
+    /** Set by an action after which the rest of the script must not run (a switch that did not happen). */
+    halted: boolean
 }
 
 /** Poll for a selector until the deadline. Returns null (and stays silent) — callers decide whether a
@@ -243,14 +268,73 @@ function setNativeValue(el: HTMLElement, value: string) {
     else (el as HTMLInputElement).value = value
 }
 
-async function clickAction(ctx: ScriptContext, selector: string) {
-    const el = await moveTo(ctx, 'click', selector)
-    if (!el) return
+/**
+ * THE dispatch seam: every click the ghost makes goes through here, after `resolve` (the one place a selector becomes
+ * an element). A target the page cannot reach directly (a frame's, safeinsights/sssb#536) slots in at these two.
+ */
+function press(el: HTMLElement) {
+    el.click()
+}
+
+/** Glide to a target, ripple, and press it. Answers whether the press landed. */
+async function pressAt(ctx: ScriptContext, action: string, selector: string): Promise<boolean> {
+    const el = await moveTo(ctx, action, selector)
+    if (!el) return false
     await ripple()
     await sleep(500) // let the viewer register the click before anything on screen changes
-    if (!ctx.alive()) return // Back/Exit was pressed: this click must not land
-    el.click()
-    await sleep(720) // breathing room after the change
+    if (!ctx.alive()) return false // Back/Exit was pressed: this click must not land
+    press(el)
+    return true
+}
+
+async function clickAction(ctx: ScriptContext, selector: string) {
+    if (await pressAt(ctx, 'click', selector)) await sleep(720) // breathing room after the change
+}
+
+/**
+ * The cast switcher (`switchTo`): tiles over the blurred app, the cursor picks one, and the pick switches person
+ * through the host's own path. The engine owns the tiles and the switch; this drives the pick and waits for it.
+ */
+async function switchToAction(ctx: ScriptContext, person: string) {
+    if (ctx.phase !== 'advance') {
+        ctx.miss('switchTo', `${person} (only in advance)`)
+        return
+    }
+    // From here on, a switch that did not happen stops the script and holds the step: what follows it, and the next
+    // step's story, are about someone the viewer has not become.
+    const failed = (why: string) => {
+        if (!ctx.alive()) return
+        ctx.miss('switchTo', `${person} (${why})`)
+        ctx.halted = true
+        ctx.stage?.holdStep()
+    }
+    if (!ctx.stage) {
+        failed('this host has no stage')
+        return
+    }
+    const opened = ctx.stage.openCast(person)
+    if ('miss' in opened) {
+        failed(opened.miss)
+        return
+    }
+    try {
+        await sleep(700) // the viewer sees who is on stage before the cursor arrives
+        // The cursor picks the tile (glide and ripple), and the pick is the host's own switch.
+        const tile = await moveTo(ctx, 'switchTo', opened.tile)
+        if (!tile) {
+            if (ctx.alive()) ctx.halted = true
+            ctx.stage.holdStep()
+            return
+        }
+        await ripple()
+        await sleep(500)
+        if (!ctx.alive()) return
+        const outcome = await ctx.stage.switchPerson(person)
+        if (outcome === 'refused') failed('the switch was refused')
+        if (outcome === 'made') await sleep(700) // the new person's world shows behind the stage before it lifts
+    } finally {
+        ctx.stage.closeStage()
+    }
 }
 
 async function typeAction(ctx: ScriptContext, selector: string, text: string) {
@@ -290,7 +374,13 @@ async function panelAction(ctx: ScriptContext, tab?: string) {
         return
     }
     if (!expanded()) {
-        await clickAction(ctx, '[data-testid="simulator-pill"]')
+        // A tour that hides the pill opens the panel through the tour bar's Simulator button instead.
+        await clickAction(
+            ctx,
+            query('[data-testid="simulator-pill"]')
+                ? '[data-testid="simulator-pill"]'
+                : '[data-testid="tour-simulator"]',
+        )
         // The panel mounts on click; wait for it rather than racing the render.
         await waitFor(ctx, '[data-testid="simulator-panel"]', FIND_TIMEOUT_MS)
     }
@@ -363,6 +453,9 @@ async function runAction(ctx: ScriptContext, action: TourAction) {
         }
         case 'pause':
             await sleep(action[1])
+            return
+        case 'switchTo':
+            return switchToAction(ctx, action[1])
     }
 }
 
@@ -370,7 +463,11 @@ async function runAction(ctx: ScriptContext, action: TourAction) {
  * Run one script to completion. Never throws: a tour that dies mid-step strands the viewer, so an
  * action that blows up is reported through `onMiss` and the story carries on.
  */
-export async function runScript(script: readonly TourAction[] | undefined, onMiss: (miss: TourMiss) => void) {
+export async function runScript(
+    script: readonly TourAction[] | undefined,
+    onMiss: (miss: TourMiss) => void,
+    options: { phase?: ScriptPhase; stage?: StageBridge | undefined } = {},
+) {
     if (!script || script.length === 0) {
         hideCursor()
         return
@@ -379,12 +476,15 @@ export async function runScript(script: readonly TourAction[] | undefined, onMis
     const ctx: ScriptContext = {
         alive: () => mine === token,
         miss: (action, target) => onMiss({ action, target }),
+        phase: options.phase ?? 'script',
+        stage: options.stage,
+        halted: false,
     }
     driving += 1
     try {
         await sleep(350) // let the step's screen render before the cursor arrives
         for (const action of script) {
-            if (!ctx.alive()) return
+            if (!ctx.alive() || ctx.halted) return
             try {
                 await runAction(ctx, action)
             } catch (error) {

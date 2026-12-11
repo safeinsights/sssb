@@ -181,6 +181,16 @@ export function DemoShell({
             if (start.kind === 'preset') return loadPreset(start.preset.id)
             return start.kind === 'reset'
         },
+        // The tour stage reads the People tab's own rows and switches through its own path, in memory here.
+        stage: {
+            people: () => world.people,
+            viewpoint: () => world.viewpoint,
+            select: async (key) => {
+                if (!world.people.some((row) => row.key === key)) return false
+                world.selectPerson(key)
+                return true
+            },
+        },
     })
 
     const signInScreen = (
@@ -602,6 +612,8 @@ export function DemoShell({
                     busyPreset,
                 }}
                 tours={tours.tab}
+                focus={tours.focus}
+                expandRequest={tours.expandRequest}
             />
             {tours.overlay}
         </div>

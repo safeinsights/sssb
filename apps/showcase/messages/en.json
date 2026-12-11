@@ -114,7 +114,9 @@
     "tours": {
         "ticketTitle": "A ticket, end to end",
         "ticketSummary": "Mail becomes work, work gets handed over, an outside process does its part, and the decision leaves as a signed fact. About five minutes.",
-        "ticketStep1": "You are looking at a whole product running from one file, with a simulated world around it. The dark panel on the right is the <b>Simulator</b>: the control room for that world, not part of the product. Its People tab lists everyone who lives here, so press Next to become Dana Okoye, who runs the frontline support desk.",
+        "ticketCastAdmin": "Runs the frontline support desk: triages the queue, hands out the work, and answers for the desk.",
+        "ticketCastStaff": "An agent on the desk: picks up what is assigned to them and hears about it by email.",
+        "ticketStep1": "You are looking at a whole product running from one file, with a simulated world around it. The dark panel on the right is the <b>Simulator</b>: the control room for that world, not part of the product. Its People tab lists the people in this story, so press Next to become Dana Okoye, who runs the frontline support desk.",
         "ticketStep2": "Dana's desk does not open empty. Five tickets, two of them unclaimed, and <b>NW-1028</b> has been waiting four days. A demo should start inside a situation rather than build one from nothing.",
         "ticketStep3": "A support desk is really a mailbox that becomes work, and the Simulator can post mail <b>into</b> the app. This one comes from Dana's own address on purpose: a stranger's mail is filed and ignored, because writing in by email grants exactly what the screen grants. Read it, then press Next to send it.",
         "ticketStep4": "The intake log says <b>handled</b>, and the desk has a new ticket: NW-1042, open, unassigned, its body the text of the email. Nobody typed it into the product.",

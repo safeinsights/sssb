@@ -53,14 +53,24 @@ export const tours: TourDefinition[] = [
         summaryKey: 'tours.ticketSummary',
         // Restore the seeded desk first, so the story always starts from the same shift.
         snapshot: 'reset',
+        // Who the story is about: the cast switcher's tiles, and the only rows the People tab keeps while it runs.
+        cast: [
+            { person: 'person-admin', roleKey: 'tours.ticketCastAdmin' },
+            { person: 'person-staff', roleKey: 'tours.ticketCastStaff' },
+        ],
+        // The Simulator tabs the story visits (Tours always stays); the rest wait until it ends.
+        tabs: ['people', 'mail', 'jobs', 'actors', 'hooks', 'snapshots'],
+        // The background work it is about: the bundle analysis the partner service runs.
+        focus: { jobs: ['analyze-bundle'] },
         steps: [
             {
                 textKey: 'tours.ticketStep1',
                 script: [['panel', 'people']],
                 // Becoming someone is a world change, so it waits for Next like every other one — and
                 // on the server host it is also a reload (the viewpoint POST redirects), which is the
-                // other reason it cannot sit in an entry script: the resume would click it again.
-                advance: [['click', '[data-testid="people-person-admin"]']],
+                // other reason it cannot sit in an entry script: the resume would switch again. The
+                // cast switcher makes it a beat the viewer watches, through the People tab's own switch.
+                advance: [['switchTo', 'person-admin']],
             },
             {
                 textKey: 'tours.ticketStep2',

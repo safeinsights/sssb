@@ -5,7 +5,15 @@ import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
 import type { TourMiss } from './contracts'
 import { CURSOR_ID, CURSOR_RING_ID } from './driver'
-import { PROMPT_Z, stopPress, TOUR_CONTROL_ATTR, TourDialog, TourShield } from './tour-stage'
+import {
+    type CastTile,
+    PROMPT_Z,
+    stopPress,
+    TOUR_CONTROL_ATTR,
+    TourCastStage,
+    TourDialog,
+    TourShield,
+} from './tour-stage'
 
 /**
  * Everything a running tour puts ON TOP of the app: the ghost cursor the driver moves, the vignette
@@ -56,6 +64,12 @@ export interface TourOverlayProps {
     /** The Fast switch, here as well as on the Tours tab: the shield covers the panel while a tour runs. */
     fast: boolean
     onFastChange: (value: boolean) => void
+    /** The cast switcher, while a `switchTo` is on stage: its tiles, the pick, and what a tile's press does. */
+    cast: { tiles: CastTile[]; target: string } | null
+    /** Esc on a stage card: the guard's prompt, as anywhere else in a tour. */
+    onStageEscape: () => void
+    /** The bar's Simulator button, for a tour that hides the pill: opens or closes the panel. */
+    onToggleSimulator?: (() => void) | undefined
 }
 
 const barStyle = {
@@ -93,6 +107,9 @@ export function TourOverlay({
     onGuardLeave,
     fast,
     onFastChange,
+    cast,
+    onStageEscape,
+    onToggleSimulator,
 }: TourOverlayProps) {
     const t = useTranslations('simulator')
 
@@ -152,6 +169,9 @@ export function TourOverlay({
 
             {/* The click guard (safeinsights/sssb#520): over the app and the Simulator panel, under the bar. */}
             {shielded ? <TourShield onPoint={onShieldPoint} /> : null}
+
+            {/* The stage (safeinsights/sssb#522): a card on the shield's layer. Esc there is the guard's prompt. */}
+            {active && cast ? <TourCastStage tiles={cast.tiles} target={cast.target} onEscape={onStageEscape} /> : null}
 
             {active && guardPrompt ? (
                 <TourDialog
@@ -230,6 +250,16 @@ export function TourOverlay({
                                 onChange={(event) => onFastChange(event.currentTarget.checked)}
                                 styles={{ label: { color: '#c1c2c5' } }}
                             />
+                            {onToggleSimulator ? (
+                                <Button
+                                    size="xs"
+                                    variant="default"
+                                    data-testid="tour-simulator"
+                                    onClick={onToggleSimulator}
+                                >
+                                    {t('tourBarSimulator')}
+                                </Button>
+                            ) : null}
                             {derailed ? (
                                 <Button size="xs" variant="default" data-testid="tour-resume" onClick={onResume}>
                                     {t('tourResume')}

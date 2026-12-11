@@ -241,6 +241,12 @@ export function SimulatorHost({
             if (start.kind === 'preset') return handleLoadPreset(start.preset.id)
             return handleRestoreSnapshot(start.name)
         },
+        // The tour stage reads the People tab's own rows and switches through its own path.
+        stage: {
+            people: () => summary.people,
+            viewpoint: () => summary.viewpoint,
+            select: handleSelect,
+        },
     })
 
     const personEmail = summary.people.find((person) => person.key === summary.viewpoint)?.email ?? null
@@ -441,15 +447,26 @@ export function SimulatorHost({
         void refreshAgreements()
     }, [expanded, activeTab, refreshSnapshots, refreshFlags, refreshAgreements])
 
-    function handleSelect(person: string) {
-        void post('viewpoint', { person, locale }).then(async (response) => {
-            if (!response.ok) return
-            const { redirectTo } = (await response.json()) as { redirectTo: unknown }
-            // A full reload: the theme and the header are per-user server output. Only ever to a path on this origin:
-            // the server answers no other, and this is the client's own check.
-            const path = sameOriginPath(redirectTo)
-            if (path) window.location.assign(path)
-        })
+    /**
+     * Switch person. Answers false when the server refused, and on success a promise that never settles: the page is
+     * reloading, and a tour's switch (`switchTo`) must not run its next step on the document being replaced.
+     */
+    function handleSelect(person: string): Promise<boolean> {
+        return post('viewpoint', { person, locale }).then(
+            async (response) => {
+                if (!response.ok) return false
+                // The server has switched: from here on the page reloads whatever the answer says, so it never shows
+                // the person it no longer is. A full reload, as the theme and the header are per-user server output,
+                // and only ever to a path on this origin (the server answers no other; this is the client's check).
+                const body = (await response.json().catch(() => null)) as { redirectTo?: unknown } | null
+                const path = sameOriginPath(body?.redirectTo)
+                if (path) window.location.assign(path)
+                else window.location.reload()
+                return untilReload()
+            },
+            // The request never reached the server (it stopped): nothing switched.
+            () => false,
+        )
     }
 
     function handleMailSeen() {
@@ -728,7 +745,7 @@ export function SimulatorHost({
                     people={summary.people}
                     viewpoint={summary.viewpoint}
                     signedIn={summary.signedIn}
-                    onSelect={handleSelect}
+                    onSelect={(person) => void handleSelect(person)}
                     authenticatorCode={authenticatorCode}
                     onRefresh={refresh}
                     onExpandedChange={(value) => {
@@ -809,6 +826,8 @@ export function SimulatorHost({
                         busyPreset,
                     }}
                     tours={tours.tab}
+                    focus={tours.focus}
+                    expandRequest={tours.expandRequest}
                 />
             </SimulatorWorldContext.Provider>
             {tours.overlay}
