@@ -6,8 +6,9 @@
 // No rule reads a file when this module loads. The internal rules that need SSSB's repository (the package's
 // manifest, the repo root) take it as an option and read it when they run, so importing the plugin works in any
 // adopter's config.
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import reactPlugin from 'eslint-plugin-react'
 import {
@@ -842,6 +843,330 @@ const pathIntoKit = {
     },
 }
 
+// THE FENCES' EDGE (safeinsights/sssb#336). The app's fences on the raw db handle, process.env and the request's own
+// origin hold in src/ and config/, and the vendor and real-adapter bans spare the infra/ and tests/contract/
+// carve-outs. None of that holds if a module in src/ loads code the fences do not lint: a `lib/` beside src/, a file
+// under infra/ or tests/, a root tool config, a directory beside the app, or a test, a story or one of Next's
+// instrumentation hooks under src/ (which the fences exempt). So a module in src/ or config/ (its tests, stories, hooks
+// and `.d.ts` files aside, which no request runs) loads none, by a declaration, a re-export, import(), require(),
+// `import m = require(…)` or `createRequire(…)(…)`. A specifier is judged as written out, folded as a bundler would
+// (a `+` or a template of strings, a `const` bound to one, a TypeScript `as` or `!`); one chosen when the code runs
+// (a variable, a template with a dynamic part, a ternary, `require.context(…)`, `import.meta.webpackContext(…)`,
+// `import.meta.glob(…)`) is refused, since no fence can judge what it loads, unless it can load only data files: a
+// template or glob of a data extension (`../messages/${locale}.json`) over a directory a path names, in which no code
+// file answers to that extension and nothing is a link. Left alone: a type-only import (`import type`, or every
+// specifier `type` unless the app compiles with verbatimModuleSyntax), which loads nothing; a data file (a catalog's
+// `.json`, a stylesheet, an image, a font, a video) that no code file shadows (`raw.json` is code where `raw.json.ts`
+// exists); anything installed under node_modules; and a package or alias that resolves out of the app (a workspace
+// package of the adopter's own, safeinsights/sssb#560; `@sssb/kit` through SSSB's own `paths`), which is the
+// package's own to fence. A path (relative, absolute or a `file:` URL) is judged where it really lands, inside the app
+// or out of it: both readings of the specifier (readingsOf) and every file a resolver could load (landingsOf). Any
+// other specifier is resolved with the app's own TypeScript and tsconfig (its `paths`, `baseUrl` and package.json
+// `imports`), and the app's `@/` alias is its src/ where that does not resolve. The app is the nearest directory above
+// the file with a package.json and a src/ beside it.
+const FENCED_APP_DIRS = ['src', 'config']
+const NOT_CODE =
+    /\.(?:json|css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|eot|txt|ya?ml|csv|xml|pdf|mp[34]|webm|ogg|wav|m4a|mov)$/i
+const RELAY = /\.(?:test(?:\.tsx?)?|stories(?:\.[jt]sx?)?)$/i
+const INSTRUMENTATION = /^instrumentation(?:-client)?(?:\.(?:ts|tsx|js|jsx))?$/
+const DATA_CONTEXT_LIMIT = 2000
+/** The app's TypeScript and compiler options, by app directory and tsconfig mtime; null where either is missing. */
+const appResolutionCache = new Map()
+const mtimeOf = (file) => {
+    try {
+        return statSync(file).mtimeMs
+    } catch {
+        return -1
+    }
+}
+const appResolution = (appDir) => {
+    const tsconfig = join(appDir, 'tsconfig.json')
+    const mtimeMs = mtimeOf(tsconfig)
+    // The manifest too: its `imports` are aliases. (A changed `extends` base is read again only by a new process.)
+    const stamp = `${mtimeMs}:${mtimeOf(join(appDir, 'package.json'))}`
+    const cached = appResolutionCache.get(appDir)
+    if (cached && cached.stamp === stamp) return cached.value
+    let value
+    try {
+        const ts = createRequire(join(appDir, 'package.json'))('typescript')
+        const options =
+            mtimeMs < 0
+                ? { moduleResolution: ts.ModuleResolutionKind.Bundler, module: ts.ModuleKind.ESNext }
+                : ts.parseJsonConfigFileContent(
+                      ts.readConfigFile(tsconfig, ts.sys.readFile).config ?? {},
+                      ts.sys,
+                      appDir,
+                  ).options
+        value = { ts, options: { ...options, allowJs: true } }
+    } catch {
+        value = null
+    }
+    appResolutionCache.set(appDir, { stamp, value })
+    return value
+}
+/** @type {import('eslint').Rule.RuleModule} */
+const unfencedImport = {
+    meta: {
+        type: 'problem',
+        docs: {
+            description:
+                "A module in an app's src/ or config/ loads no code the fences do not lint: none of the app's from " +
+                'outside them, none beside the app, and no test or story.',
+        },
+        schema: [],
+        messages: {
+            outside:
+                "`{{specifier}}` loads {{landing}}, code outside the app's src/ and config/. The app's fences (the raw " +
+                "db handle, process.env, the request's own origin, vendor SDKs and SSSB's real adapters) do not hold " +
+                'there, so what it does reaches this module unchecked. Move it under src/ (or config/).',
+            dynamic:
+                '`{{specifier}}` loads a module chosen when it runs, which no fence can judge. A module in src/ or ' +
+                'config/ loads code only by a specifier written out in full; one chosen at run time may load only ' +
+                "data files (a template of a catalog's `.json` names).",
+            relay:
+                '`{{specifier}}` loads {{landing}}, a test, a story or an instrumentation hook, which the fences ' +
+                'exempt: what it does reaches ' +
+                'this module unchecked. Move what this module needs into a module of its own.',
+        },
+    },
+    create(context) {
+        const filename = resolve(context.filename)
+        if (/\.d\.[cm]?ts$/i.test(filename)) return {}
+        // Real paths on the file system's own spelling (realpathSync.native), compared as they are: on a case-sensitive
+        // file system `Src/` is not `src/`, and the preset's globs do not lint it.
+        const native = (file) => {
+            const missing = []
+            let existing = file
+            while (!existsSync(existing) && dirname(existing) !== existing) {
+                missing.unshift(basename(existing))
+                existing = dirname(existing)
+            }
+            try {
+                return join(realpathSync.native(existing), ...missing)
+            } catch {
+                return file
+            }
+        }
+        const isUnderDir = (file, dir) => file === dir || file.startsWith(`${dir}/`) || file.startsWith(`${dir}\\`)
+        const isApp = (dir) => existsSync(join(dir, 'package.json')) && isDirectoryAt(join(dir, 'src'))
+        // The nearest one: a nested package with a src/ of its own inside an app's src/ is an app here, and the app's
+        // own code around it is then beside it, which a path is refused as.
+        const app = (() => {
+            for (let dir = dirname(filename); ; dir = dirname(dir)) {
+                if (isApp(dir)) return { dir, real: native(dir) }
+                if (dirname(dir) === dir) return undefined
+            }
+        })()
+        if (app === undefined) return {}
+        const fenced = FENCED_APP_DIRS.map((dir) => join(app.real, dir))
+        const importerIsRelay =
+            RELAY.test(filename) ||
+            (dirname(native(filename)) === join(app.real, 'src') && INSTRUMENTATION.test(basename(filename)))
+        // A landing that is not code: a data file no code file shadows. A landing a probed extension was taken off
+        // (`lib/raw` for `lib/raw.ts`), a directory, and a data name a code file answers to (`raw.json.ts`) are code.
+        const isCode = (landing) => {
+            const bare = landing.replace(/[?#].*$/, '')
+            return !NOT_CODE.test(bare) || RESOLVED_EXTENSIONS.some((ext) => isFileAt(`${bare}${ext}`))
+        }
+        /** The finding for one landing (a real path), or undefined. `outOfApp`: a path, judged outside the app too. */
+        const judge = (landing, outOfApp) => {
+            const at = native(landing)
+            const inApp = isUnderDir(at, app.real)
+            const rel = relative(inApp ? app.real : dirname(app.real), at).replaceAll('\\', '/') || '.'
+            if (NODE_MODULES_SEGMENT.test(rel)) return undefined
+            const bare = at.replace(/[?#].*$/, '')
+            // Next's instrumentation hooks may read process.env, so they relay it as a test or a story would.
+            const hook = dirname(bare) === join(app.real, 'src') && INSTRUMENTATION.test(basename(bare))
+            if ((RELAY.test(bare) || hook) && !importerIsRelay) return { messageId: 'relay', landing: rel }
+            if (inApp && fenced.some((dir) => isUnderDir(at, dir))) return undefined
+            if (!inApp && !outOfApp) return undefined
+            return isCode(at) ? { messageId: 'outside', landing: inApp ? rel : `${rel} (beside the app)` } : undefined
+        }
+        /**
+         * The app's own resolution of a bare specifier or alias, the real file it lands on, or undefined: kept for this
+         * file only, so a file created or moved is seen by the next lint.
+         */
+        const resolutions = new Map()
+        const resolved = (specifier) => {
+            const resolution = appResolution(app.dir)
+            if (!resolution) return undefined
+            const key = specifier
+            if (!resolutions.has(key)) {
+                const found = resolution.ts.resolveModuleName(
+                    specifier,
+                    filename,
+                    resolution.options,
+                    resolution.ts.sys,
+                )
+                resolutions.set(key, found.resolvedModule?.resolvedFileName)
+            }
+            return resolutions.get(key)
+        }
+        const finding = (specifier) => {
+            if (NODE_MODULES_SEGMENT.test(specifier)) return undefined
+            for (const reading of readingsOf(specifier)) {
+                const target = pathTarget(filename, reading)
+                if (target) {
+                    for (const landing of landingsOf(target)) {
+                        const found = judge(landing, true)
+                        if (found) return found
+                    }
+                    continue
+                }
+                const file = resolved(reading)
+                if (file) {
+                    const found = judge(file, false)
+                    if (found) return found
+                } else if (reading.startsWith('@/')) {
+                    for (const landing of landingsOf(resolve(app.dir, 'src', reading.slice(2)))) {
+                        const found = judge(landing, false)
+                        if (found) return found
+                    }
+                }
+            }
+            return undefined
+        }
+        const report = (node, specifier) => {
+            const found = finding(specifier)
+            if (found) context.report({ node, messageId: found.messageId, data: { specifier, landing: found.landing } })
+        }
+        /**
+         * What a specifier expression is made of, folded as a bundler would: `{ text, whole }` where `text` is its static
+         * start (all of it when `whole`), and `tail` the static text after its last dynamic part. Literals, templates,
+         * `+` of strings and a `const` bound to one are followed, each binding once (`seen`), so a cycle ends.
+         */
+        const staticOf = (node, seen = new Set()) => {
+            while (node && /^TS(As|Satisfies|NonNull|TypeAssertion)Expression$/.test(node.type)) node = node.expression
+            const literal = literalSpecifier(node)
+            if (typeof literal === 'string') return { text: literal, whole: true, tail: literal }
+            if (node?.type === 'TemplateLiteral') {
+                let text = ''
+                for (let k = 0; k < node.quasis.length; k++) {
+                    text += node.quasis[k].value.cooked ?? ''
+                    if (k === node.expressions.length) return { text, whole: true, tail: text }
+                    const part = staticOf(node.expressions[k], seen)
+                    text += part.text
+                    if (!part.whole) return { text, whole: false, tail: node.quasis.at(-1).value.cooked ?? '' }
+                }
+            }
+            if (node?.type === 'BinaryExpression' && node.operator === '+') {
+                const left = staticOf(node.left, seen)
+                if (!left.whole) return { ...left, tail: staticOf(node.right, seen).tail }
+                const right = staticOf(node.right, seen)
+                return { text: left.text + right.text, whole: right.whole, tail: right.tail }
+            }
+            if (node?.type === 'Identifier') {
+                const variable = context.sourceCode
+                    .getScope(node)
+                    .references.find((r) => r.identifier === node)?.resolved
+                const def = variable?.defs.length === 1 ? variable.defs[0] : undefined
+                if (
+                    def?.type === 'Variable' &&
+                    def.parent?.kind === 'const' &&
+                    def.node.id.type === 'Identifier' &&
+                    !seen.has(def.node)
+                ) {
+                    seen.add(def.node)
+                    return staticOf(def.node.init, seen)
+                }
+            }
+            return { text: '', whole: false, tail: '' }
+        }
+        /**
+         * Whether everything a context over `dir` could load is data: no code file whose name ends in `suffix` and a
+         * code extension, no symlink (which a bundler follows), and no more than DATA_CONTEXT_LIMIT entries walked (dot
+         * directories and node_modules skipped). Anything it cannot read, or that runs past the limit, is not data.
+         */
+        const onlyDataUnder = (dir, suffix) => {
+            let budget = DATA_CONTEXT_LIMIT
+            const walk = (at) => {
+                let entries
+                try {
+                    entries = readdirSync(at, { withFileTypes: true })
+                } catch {
+                    return false
+                }
+                for (const entry of entries) {
+                    if (--budget < 0 || entry.isSymbolicLink()) return false
+                    if (entry.isDirectory()) {
+                        if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue
+                        if (!walk(join(at, entry.name))) return false
+                    } else if (RESOLVED_EXTENSIONS.some((ext) => entry.name.endsWith(`${suffix}${ext}`))) return false
+                }
+                return true
+            }
+            return isDirectoryAt(dir) && walk(dir)
+        }
+        /**
+         * What a load's specifier is: `{ specifier }` when it is written out (folded as a bundler folds it), `{ data }`
+         * when it is chosen at run time but can load only data files (a template of a catalog's `.json` names, under a
+         * directory a path names, in which nothing but data answers to that suffix), and `{ dynamic }` otherwise.
+         */
+        const specifierOf = (node) => {
+            const { text, whole, tail } = staticOf(node)
+            if (whole) return { specifier: text.trim() }
+            const dir = text.includes('/') ? text.slice(0, text.lastIndexOf('/') + 1).trim() : ''
+            const end = /\.[^./]+$/.exec(tail.replace(/[?#].*$/, ''))?.[0] ?? ''
+            const target = dir ? pathTarget(filename, dir) : undefined
+            if (NOT_CODE.test(end) && target && onlyDataUnder(target, end)) return { data: true }
+            return { dynamic: true }
+        }
+        const dynamic = (node, specifier) =>
+            context.report({ node, messageId: 'dynamic', data: { specifier: specifier || '…' } })
+        const check = (node, source) => {
+            if (source === undefined || source === null) return
+            const found = specifierOf(source)
+            if (found.specifier) report(node, found.specifier)
+            else if (found.dynamic) dynamic(node, context.sourceCode.getText(source))
+        }
+        // A glob's static directory: what comes before its first wildcard, cut at the last `/`.
+        const globDirectory = (pattern) => {
+            const cut = pattern.search(/[*?{[]/)
+            const head = cut < 0 ? pattern : pattern.slice(0, cut)
+            return head.includes('/') ? head.slice(0, head.lastIndexOf('/') + 1) : undefined
+        }
+        // Every specifier `type` is erased whole, unless the app compiles with verbatimModuleSyntax, which keeps the
+        // import (`import {} from …`) and so runs the module.
+        const verbatim = appResolution(app.dir)?.options.verbatimModuleSyntax === true
+        const typeOnly = (node) =>
+            node.importKind === 'type' ||
+            node.exportKind === 'type' ||
+            (!verbatim &&
+                node.specifiers?.length > 0 &&
+                node.specifiers.every((s) => s.importKind === 'type' || s.exportKind === 'type'))
+        // A type-position `import('…')` loads nothing, like `import type`.
+        const loads = declarationlessVisitors((source) => check(source, source))
+        delete loads.TSImportType
+        return {
+            ...declarationVisitors((declaration, source) => typeOnly(declaration) || check(declaration, source)),
+            ...loads,
+            // `createRequire(…)('…')`, a module as require() loads it.
+            'CallExpression[callee.type="CallExpression"][callee.callee.name="createRequire"]': (node) =>
+                check(node, node.arguments[0]),
+            // A context loads whatever its filter matches under a directory, chosen when it runs: never judged.
+            'CallExpression[callee.object.name="require"][callee.property.name="context"]': (node) =>
+                dynamic(node, 'require.context(…)'),
+            'CallExpression[callee.object.type="MetaProperty"][callee.property.name="webpackContext"]': (node) =>
+                dynamic(node, 'import.meta.webpackContext(…)'),
+            // Vite's `import.meta.glob('…')` (or a list of patterns): only a glob of data files passes, as a template.
+            'CallExpression[callee.object.type="MetaProperty"][callee.property.name=/^glob(Eager)?$/]': (node) => {
+                const [first] = node.arguments
+                const patterns = first?.type === 'ArrayExpression' ? first.elements : [first]
+                for (const pattern of patterns) {
+                    const text = literalSpecifier(pattern)
+                    const glob = typeof text === 'string' ? text.trim().replace(/[?#].*$/, '') : ''
+                    const dir = glob && !glob.startsWith('!') ? globDirectory(glob) : undefined
+                    const end = /\.[^./*}]+$/.exec(glob)?.[0] ?? ''
+                    const target = dir === undefined ? undefined : pathTarget(filename, dir)
+                    if (!(NOT_CODE.test(end) && target && onlyDataUnder(target, end))) {
+                        dynamic(node, typeof text === 'string' ? text : 'import.meta.glob(…)')
+                    }
+                }
+            },
+        }
+    },
+}
+
 /** Every sssb/* rule, by its id without the prefix. */
 export const rules = {
     // app-side: the preset enables these (./app-config.js)
@@ -860,6 +1185,7 @@ export const rules = {
     'no-raw-db-handle': rawDbHandle,
     'no-direct-mkdtemp': directMkdtemp,
     'no-path-into-kit': pathIntoKit,
+    'no-unfenced-import': unfencedImport,
     // SSSB-internal: SSSB's own repository enables these over packages/kit
     'no-app-import': appImport,
     'no-dynamic-app-import': appImportDynamic,
