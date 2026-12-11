@@ -12769,6 +12769,7 @@ safeinsights/sssb#379 left two questions open, and its comments added two cases.
   on every tick the request waits.
 - **Operators only.** The members of the tenant's operator org with standing, but the person being erased. Team admins
   are not told: the fault is the deployment's, not the team's.
+
 ## The authorization scan knows the kit by its file (2026-12-11, `fix/authz-scan-resolved-file`)
 
 safeinsights/sssb#478; ADR-0012's addendum of the same date. Decisions made here:
