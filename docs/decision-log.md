@@ -12992,6 +12992,43 @@ safeinsights/sssb#394 left two questions open. Decisions made here:
   errors say what it did, as before. Under the `pg` driver no error is a `DatabaseUnavailableError`, so there a lost
   connection still counts as each row's failure; the issue's cases are the RDS Data API's.
 
+## `sssb/no-raw-request-origin` follows the request's URL (2026-12-11, `fix/raw-request-origin-sinks`)
+
+safeinsights/sssb#242. The abandoned branch `fix/raw-request-origin-redirects` (`a851796`) was the base: its visitor
+(`packages/eslint-plugin/src/request-origin.js`), with the last review's findings fixed. It was gated on false
+positives before any review: its rule cases, every reviewer snippet among them, and a corpus with no crash (SSSB's two
+apps, the kit and its fixture; Next's own `dist/server`, `dist/client` and `dist/shared`). Its first review round
+found the false positives that had sunk the abandoned branch, in a new shape, and the rule was narrowed to what reaches
+a visitor. Decisions made here:
+
+- **Follow variables.** The issue's open question: flagging only `nextUrl.clone()` and redirects would miss the two
+  documented idioms (`const u = request.nextUrl.clone(); u.pathname = '/x'; return NextResponse.redirect(u)`, and the
+  same on `new URL(request.url)`), which hold the URL in a variable. Rejected: the narrower rule, which catches neither.
+- **A string of the URL is followed, never reported for existing.** The issue lists `String(new URL(request.url))`,
+  `.toString()`, a template and `+ ''` as misses; each is now reported where the string reaches a redirect, a base or
+  a `baseUrl`, as the string `request.url` always was. Rejected: reporting every string of the whole URL, which flagged
+  cache keys, a rebuilt `Request`, logger calls and checks (`u.toString().includes('/api/')`), all the server's own.
+- **A redirect is reported only in a route handler's file** (a `route.*` under `src/app`). Next keeps a proxy's
+  same-origin redirect on the visitor's host, and a redirect in another module may be a proxy's helper (a locale or an
+  auth middleware) the rule cannot tell from a route's. Rejected: every file but the proxy, which flagged Next's
+  documented redirect idiom in every helper the proxy calls.
+- **Every source needs the request**, by a parameter or free name like one, `.req`/`.request`, or, in a route
+  handler's file, an exported handler's first parameter (through a wrapper or an export specifier too). A local
+  variable named like the request is something else (`const request = await getRequest(id)`).
+- **A URL whose host is written over counts nothing**: `u.host = publicHost; NextResponse.redirect(u)` is the fix. A
+  protocol or a port written does not count, since the host is still the server's.
+- **What the shipped rule caught, it still catches**, but for the deliberate changes the changeset lists: an `href`
+  read off the source itself is the origin as before (an alias's `href` is a string, followed), a local taken from
+  the request (`const req = ctx.req`) is the request, and a wrapper's function's parameter is not (what a wrapper hands
+  its function is the wrapper's to say). A `Location` key counts only in a headers object, and a string that only
+  carries the URL later (`'/sign-in?next=' + url`) is another link.
+- **In the proxy only an origin and a `baseUrl` are reported.** A string of a URL built on the request's, which the
+  shipped rule flagged there, now passes.
+- **Rejected (the issue's comment): `origin` and `referer` among the visitor's headers.** Reading `Origin` to compare it
+  with an allow-list is a CORS or CSRF check, correct code, and the rule cannot tell that read from one that builds a
+  link. A header that names the visitor, read from a `const` (or a `let` never written again) bound to `headers()` or
+  to the request's `headers`, is reported.
+
 ## The fences' edge: what src/ may import from beside it (2026-12-11, `fix/fence-laundering`)
 
 safeinsights/sssb#336. Decisions made here:
