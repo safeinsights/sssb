@@ -11,8 +11,8 @@
 **What changed.** The conformance suite's `authz-mutations` check counts SSSB's `authorize`, `auth` and
 `requirePersonCaller` only where an import lands on the file `@sssb/kit` resolves to from the app's directory, through
 the app's installed `@sssb/kit`. How the import is spelled no longer counts. A tsconfig `paths` entry that sends
-`@sssb/kit/authz/authorize` (or `@sssb/kit/*`) to a file of the app's own no longer passes the check. An app that
-cannot resolve `@sssb/kit` at all now fails with one line that says so. A relative import of the installed kit's own
+`@sssb/kit/authz/authorize` (or `@sssb/kit/*`) to a file of the app's own no longer passes the check, which says so in
+one line, as it does for an app that cannot resolve `@sssb/kit` at all. A relative import of the installed kit's own
 file counts, which it did not before.
 
 **To adopt.** Nothing, if your app imports `authorize` as `@sssb/kit/authz/authorize` and has `@sssb/kit` installed.

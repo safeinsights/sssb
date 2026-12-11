@@ -103,13 +103,14 @@ import { parentDomainProblem } from '../server-lib/cross-site'
  * the scan, Vitest or a loader such as `tsx`, can move it), and could load no other file. How the import lands:
  *
  * - a RELATIVE specifier (`../authz/authorize`, as the kit's own source writes it) by its own path alone
- *   (`lexicalFile`): the file, or the path with a source extension or an `index` added, exactly one of which exists, in
- *   no directory that has a `package.json` (whose `types` could name the kit's file and its `main` another);
+ *   (`lexicalFile`): the file, or the path with a source extension or an `index` added, exactly one of which exists,
+ *   and never a directory with a `package.json` of its own (whose `main` a bundler loads in place of its `index`);
  * - a BARE specifier only when it names the module's own package (`@sssb/kit/…`), resolved with the app's own
  *   resolution, its tsconfig's `paths` included, as its build reads them (`importedFile`): never through another
  *   package's `package.json`, never with another file beside the one TypeScript reads (`moduleCandidates`), never
- *   through a `paths` entry with more than one substitution (a bundler may take one TypeScript skipped), and, from a
- *   `node_modules`, only where no nearer copy of the package could answer it (`installedFrom`).
+ *   through a `paths` entry with more than one substitution that loads something (a bundler may take one TypeScript
+ *   skipped: `loadablePathsSubstitutions`), and, from a `node_modules`, only where no nearer copy of the package could
+ *   answer it (`installedFrom`).
  *
  * So an app whose `paths` send `@sssb/kit/authz/authorize` (or `@sssb/kit/*`) to a file of its own gets no `authorize`
  * at all, and the conformance suite says why in one line (`kitResolutionProblem`); SSSB's apps, whose `paths` send
@@ -1312,9 +1313,10 @@ class RootScanner {
     /**
      * Whether `specifier`, imported by `from`, is the module `spelled` (`@sssb/kit/authz/authorize`), by the file it
      * lands on, never by its spelling (see the header, "A MODULE IS ITS FILE"). Fails closed: a module that does not
-     * resolve from the app, one that resolves into a package holding the app (unless `insideKit`), a bare specifier of
-     * another package's name, one that does not land on the same real file, and one that could load more than one file
-     * (a bundler may pick an `authorize.js` beside the `authorize.ts` TypeScript reads) all answer false. Every path is compared on
+     * resolve from the app, one that resolves to the app's own code (`isAppsOwn`, unless `insideKit`), a bare specifier
+     * of another package's name, one that does not land on the same real file, and one that could load another file
+     * (`lexicalFile`, `importedFile`: a bundler may pick an `authorize.js` beside the `authorize.ts` TypeScript reads)
+     * all answer false. Every path is compared on
      * the file system's own spelling (`canonicalPath`), so an app directory written in another case, or a drive letter
      * in another case, does not turn a linked kit's handler red.
      */
@@ -1348,7 +1350,8 @@ class RootScanner {
      * (`moduleCandidates`), or comes from a `node_modules` where a nearer copy of the package could answer it
      * (`installedFrom`: a nested `node_modules/@sssb/kit` of the app's own, whose `package.json` TypeScript may follow to
      * the kit's file while a bundler loads its own), or comes through a tsconfig `paths` entry with more than one
-     * substitution (a bundler may take one TypeScript skipped: an `.mjs` it tries and TypeScript does not) (cached).
+     * substitution that loads something (`loadablePathsSubstitutions`: a bundler may take one TypeScript skipped, an
+     * `.mjs` it tries and TypeScript does not) (cached).
      */
     private importedFile(importer: string, specifier: string, target: string): string | undefined {
         const key = `${importer}\0${specifier}\0${target}`
@@ -4242,9 +4245,10 @@ function isAppsOwn(appReal: string, file: string): boolean {
 
 /**
  * Whether the bare `specifier`, imported by `importer` (a real path), is answered from the package directory that holds
- * `target`: walking up from the importer as Node does, every `node_modules/<package>` met before that one must hold
- * nothing the specifier's subpath could load (no file by a source extension, no directory), since a resolver may stop
- * at a nearer one. False where the walk never meets it.
+ * `target`: walking up from the importer as Node does, every `node_modules/<package>` met before that one must have no
+ * `exports` map (which answers every subpath itself) and hold nothing the specifier's subpath could load (no file as
+ * written or by a source extension, no directory), since a resolver may stop at a nearer one. False where the walk
+ * never meets it.
  */
 function installedFrom(importer: string, specifier: string, target: string): boolean {
     const name = packageNameOf(specifier)
@@ -4318,8 +4322,9 @@ function isWithin(inner: string, outer: string): boolean {
 
 /**
  * Why `authorize` can count in no handler of the app at `appDir`, or undefined when it can (safeinsights/sssb#478):
- * `@sssb/kit/authz/authorize` does not resolve from it through its installed packages (`pinnedResolve`), or resolves
- * into a package whose directory holds the app. Every handler then fails for want of `authorize`; this says why once.
+ * `@sssb/kit/authz/authorize` does not resolve from it through its installed packages (`pinnedResolve`), resolves to
+ * the app's own code (`isAppsOwn`), or the app's `tsconfig` sends that name to another file. Every handler then fails
+ * for want of `authorize` (or every one that imports it by that name); this says why once.
  */
 export function kitResolutionProblem(appDir: string, tsconfig?: string): string | undefined {
     const spelled = '@sssb/kit/authz/authorize'

@@ -1391,17 +1391,18 @@ safeinsights/sssb#478. The scan no longer matches `authorize`, SSSB's `auth` or 
 specifier an import writes. An import counts only when it lands, by real path, on the file the module resolves to from
 the app's directory through its installed packages, located with TypeScript's resolver under fixed options
 (`pinnedResolve`, `packages/kit/src/authz/route-scan.ts`), so neither a tsconfig's `paths` nor the process running the
-scan moves it. A relative specifier lands by its own path alone (no directory's `package.json` is read); a bare one only
-when it names the module's own package, resolved with the app's own resolution (its `paths` included), never through
-another package's `package.json`. Nothing counts where the module does not resolve from the app (the
-`authz-mutations` check says so once), or where it resolves into a package that holds the app, unless the root is
-SSSB's own fixture (`ScanRoot.insideKit`).
+scan moves it. A relative specifier lands by its own path alone, and never on a directory with a `package.json` of its
+own; a bare one only when it names the module's own package, resolved with the app's own resolution (its `paths`
+included), never through another package's `package.json`. Nothing counts where the module does not resolve from the
+app (the `authz-mutations` check says so once), or where it resolves to the app's own code (in a package that holds
+the app, or inside the app outside its `node_modules`), unless the root is SSSB's own fixture (`ScanRoot.insideKit`).
 
 This replaces the first addendum of 2026-12-10's narrow identity match (a relative import from inside the kit's
 `src`) and its "an app's own file … counts by its spelling alone". The rejected "identity through the app's own
 resolver" there is taken up with its objection met: a package whose `types` names the kit's file and whose `main` is
-its own is never read, by either rule. Nor is a directory's `package.json`, a `paths` entry with a fallback
-substitution, a nearer `node_modules` copy of the kit, or a module inside the app outside its `node_modules`. Left, by
+its own is never read, by either rule. Nor is a directory's `package.json`, a `paths` entry with a second
+substitution that loads something, a nearer `node_modules` copy of the kit, or a module inside the app outside its
+`node_modules`. Left, by
 a route written to fool the scan: a `paths` entry that sends the kit's own spelling to a directory whose `package.json`
 names the kit's file as its `types`, and an alias the scan never reads (a bundler's own `resolve.alias`). The
 `authz-mutations` check also says in one line when the app's tsconfig sends `@sssb/kit/authz/authorize` elsewhere.

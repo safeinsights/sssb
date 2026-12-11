@@ -12741,10 +12741,16 @@ safeinsights/sssb#478; ADR-0012's addendum of the same date. Decisions made here
   could hand `authorize` any actor, the same hole as a look-alike `authorize`. The allow-lists (`INERT_IMPORTS`,
   `PAGE_IMPORTS`, `PAGE_MEMBERS`, the port errors' module) mix SSSB's modules with Next's and next-intl's, so moving
   them is a change of its own (safeinsights/sssb#529).
+- **The review's look-alikes are refused by the shape a bundler reads, not by the file TypeScript lands on.** A relative
+  directory with a `package.json` of its own, a nearer `node_modules/@sssb/kit` (one with an `exports` map, or one that
+  holds the subpath), a `paths` entry with a second substitution that loads something, and a kit file inside the app
+  outside its `node_modules`, all count nothing. Rejected: refusing every `paths` entry with two substitutions, which
+  failed a catch-all `"*"` of ambient types that falls through to `node_modules`.
 - **The scan's tests install a stand-in kit** (`packages/kit/test-fixture/scratch-kit.ts`) above their scratch apps,
   holding only the three modules matched by file. Rejected: a test-only option that restores spelling, which would
   leave the cases testing a rule no app runs; and linking the real kit, which would put its screens out of a page's
   sight in every page case.
+
 ## A tick that meets the database unavailable (2026-12-11, `fix/tick-reports-failure`, safeinsights/sssb#394)
 
 safeinsights/sssb#394 left two questions open. Decisions made here:
