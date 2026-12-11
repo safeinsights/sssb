@@ -1,0 +1,72 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { publishActorLog, subscribeActorLog } from './actor-log-bus'
+
+/**
+ * The actor-log bus: an actor's shell publishes each entry it logs, and a tour's actor card hears it, in the same
+ * document or from a same-origin frame. A message from anywhere else, or of any other shape, is never an entry.
+ */
+
+const offs: Array<() => void> = []
+afterEach(() => {
+    for (const off of offs.splice(0)) off()
+})
+
+function listen() {
+    const heard = vi.fn()
+    offs.push(subscribeActorLog(heard))
+    return heard
+}
+
+/** A message as a frame's `postMessage` delivers it to this window. */
+function post(data: unknown, origin = window.location.origin) {
+    window.dispatchEvent(new MessageEvent('message', { data, origin }))
+}
+
+const entry = { at: '2026-12-11T10:00:00.000Z', line: 'POST /api/service/jobs/claim → 200', note: 'Claimed a job' }
+
+describe('the actor-log bus', () => {
+    it('delivers an entry published in this document, and nothing after the unsubscribe', () => {
+        const heard = vi.fn()
+        const off = subscribeActorLog(heard)
+        publishActorLog('fixture-actor', entry)
+        off()
+        publishActorLog('fixture-actor', entry)
+        expect(heard).toHaveBeenCalledExactlyOnceWith('fixture-actor', entry)
+    })
+
+    it("hears an entry a frame of this page's own origin posts", () => {
+        expect(window.location.origin).not.toBe('null')
+        const heard = listen()
+        post({ type: 'sssb-actor-log', actor: 'fixture-actor', entry })
+        post({ type: 'sssb-actor-log', actor: 'fixture-actor', entry: { at: entry.at, line: entry.line } })
+        expect(heard.mock.calls).toEqual([
+            ['fixture-actor', entry],
+            ['fixture-actor', { at: entry.at, line: entry.line }],
+        ])
+    })
+
+    it('refuses a message from another origin, or from an opaque one', () => {
+        const heard = listen()
+        post({ type: 'sssb-actor-log', actor: 'fixture-actor', entry }, 'https://elsewhere.example.test')
+        post({ type: 'sssb-actor-log', actor: 'fixture-actor', entry }, 'null')
+        expect(heard).not.toHaveBeenCalled()
+    })
+
+    it('refuses a message of any other shape', () => {
+        const heard = listen()
+        const foreign: unknown[] = [
+            null,
+            'sssb-actor-log',
+            { type: 'app-mail-link', actor: 'fixture-actor', entry },
+            { type: 'sssb-actor-log', actor: 7, entry },
+            { type: 'sssb-actor-log', actor: 'fixture-actor' },
+            { type: 'sssb-actor-log', actor: 'fixture-actor', entry, extra: true },
+            { type: 'sssb-actor-log', actor: 'fixture-actor', entry: { ...entry, html: '<b>x</b>' } },
+            { type: 'sssb-actor-log', actor: 'fixture-actor', entry: { at: entry.at } },
+            { type: 'sssb-actor-log', actor: 'fixture-actor', entry: { at: entry.at, line: 42 } },
+            { type: 'sssb-actor-log', actor: 'fixture-actor', entry: { ...entry, note: { text: 'x' } } },
+        ]
+        for (const data of foreign) post(data)
+        expect(heard).not.toHaveBeenCalled()
+    })
+})
