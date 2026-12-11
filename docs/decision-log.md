@@ -12749,6 +12749,49 @@ never published, because no run before the release commit had the packages at th
   rehearsal's `prepare` run on a different install from `plan`'s.
 - **`release-dry-run` stays advisory on pull requests.** Making it required is a ruleset change, which is JP's call.
   Until then the gate shows red on the PR, and it holds the release on `main` through `checks`' conclusion.
+## CI's first e2e shard runs every project but the destructive one (2026-12-11, `ci/e2e-shards-every-project`)
+
+safeinsights/sssb#445: `sssb ci e2e-shards` splits an app whose Playwright config declares a `destructive` project.
+The first shard ran `--project chromium` alone, so any further project (the starter's `second-factor-required`, once
+an app split) ran in no shard, and nothing said so. Decisions made here:
+
+- **The first shard is "every project but `destructive`", resolved when the shard runs.** The matrix entry's
+  `project` is `!destructive`. `sssb ci e2e` lists the config's projects with `playwright test --list` through a reporter
+  of SSSB's own (below), which loads the config and starts no web server, and runs `--project=<name>` for each of the others. The listing
+  happens there, not in `e2e-shards`, because only Playwright can read a TypeScript config's project list, and
+  `e2e-shards` and `matrix` import nothing outside Node, so they can run before an install. The matrix and the run
+  come from the same installed `@sssb/tools`, so the reusable workflow, which passes `--project "$PROJECT"` as
+  before, needs no change, and a workflow pinned at an older commit works with it.
+    - Rejected: reading the names out of the config's text, as `e2eShards` detects `destructive`. That is fine for one
+      literal name, but not for a list a config may build any way.
+    - Rejected: failing when a project would run in no shard. Running it is what the adopter wants.
+- **The shard is what a bare run runs, less `destructive`, and it is checked against a second listing** (both found
+  in review). The projects come from the tests of a bare `--list`, not from the config's whole list, so a
+  `default: false` project stays out, as it does in an app that does not split. Then the chosen `--project` flags are
+  listed again, and the shard refuses if they reach any of `destructive`'s tests. A dependency on it would reach them
+  (the JSON listing does not carry `dependencies`), and so would a name Playwright matches to it (it matches
+  case-insensitively, and treats `*` as a glob). Either would race the destructive shard.
+- **The listing comes from a reporter of SSSB's own, written to a file, never from stdout.** stdout carries whatever
+  the config's own code prints (a `console.log`, a dotenv banner). The reporter is a few lines written beside the listing
+  and run by the app's Playwright, and it records each project's `dependencies` and `teardown`, which the JSON reporter
+  leaves out.
+- **A teardown is left to its owner when the run reaches the owner, and the destructive project may declare none**
+  (rounds 2 and 3). Playwright runs a teardown after the project that names it, when that project runs. So a
+  teardown whose owner the bare run reaches is not named: named as a root it would run first, on its own. A teardown
+  whose owner the bare run does not reach (a `default: false` owner, or one with no tests) is run as a root by a bare
+  run, and is named like any other project. The destructive project's own teardown can run in neither shard: this one
+  runs beside the destructive tests, and the destructive shard's `--no-deps` drops teardowns too. So a destructive
+  project that declares a teardown fails the shard, naming it, rather than having its teardown run nowhere unseen.
+  Rejected: running it in the destructive shard by name, which `--no-deps` could not order after the destructive
+  tests. One test runs the listing's reporter on the workspace's own Playwright, since a stand-in cannot model what
+  Playwright does with teardowns.
+- **It fails rather than run a shard that leaves something out or races.** That covers a config with no `destructive`
+  project, one with nothing else to run, a project with no name (only an empty `--project=` would select it, which the shard does not rely on), the race above,
+  and a listing Playwright cannot produce.
+- **A project literally named `!x` can no longer be passed to `sssb ci e2e --project`.** `e2e-shards` never produces
+  such a value; accepted.
+- **Not changed: both shards still start every `webServer`.** Playwright starts them whatever the project filter. That
+  costs time, not coverage, and is left as the issue describes it.
 
 ## The release's notes and changelogs are regenerated, not trusted (2026-12-11, `ci/verify-release-notes-changelogs`)
 
