@@ -79,6 +79,14 @@ describe('real-auth-provider', () => {
         expect(realAuthProviderGaps(appDir).gaps).toEqual(['src/app/invite/page.tsx'])
     })
 
+    it("sees SSSB's accept page, which loads the invite form in real mode", () => {
+        const appDir = app({
+            'layout.tsx': PLAIN_LAYOUT,
+            'accept/page.tsx': `import { AcceptInvitationPage } from '@sssb/kit/server-lib/accept-invite-page'\nexport default AcceptInvitationPage\n`,
+        })
+        expect(realAuthProviderGaps(appDir).gaps).toEqual(['src/app/accept/page.tsx'])
+    })
+
     it('sees the refused-account form', () => {
         const appDir = app({
             'layout.tsx': PLAIN_LAYOUT,

@@ -21,8 +21,10 @@
 
 - Render it from `src/app/[locale]/accept-invite/page.tsx`:
   `return <AcceptInvitationPage locale={locale} search={await searchParams} />`.
-- Keep your simulated route (`src/app/api/auth/accept-invite/route.ts`): it opens with the simulated-mode 404 and
-  calls `acceptInvite` from `@sssb/kit/adapters/fake/auth`, as the generated app's does.
+- Add a simulated accept route if your app has none, or keep yours (`src/app/api/auth/accept-invite/route.ts`): it
+  opens with the simulated-mode 404 and calls `acceptInvite` from `@sssb/kit/adapters/fake/auth`, as the generated
+  app's does.
+- Pass `legal` to it, as to SSSB's other auth screens.
 
 **Now deletable.** A hand-written accept page and its client glue that read the invitation, post the name and record
 the tenant's agreements.

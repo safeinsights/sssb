@@ -412,7 +412,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
     - `route.ts`: `renameTeamPUT` as PUT.
 
     The generated app's team page, `src/app/[locale]/(protected)/org/`, shows them through `OrgScreen` and
-    `useTeamActions` (`@sssb/kit/components/team-actions`). Who may do what is `Membership`'s and `Org`'s rule:
+    `useTeamActions` (`@sssb/kit/components/team-actions`). An invitation's link lands on `src/app/[locale]/accept-invite/page.tsx`,
+    which renders `AcceptInvitationPage` (`@sssb/kit/server-lib/accept-invite-page`), and in simulated mode posts to
+    `src/app/api/auth/accept-invite/route.ts`, which opens with the simulated-mode 404 and calls `acceptInvite`
+    (`@sssb/kit/adapters/fake/auth`): an app that invites mounts both. Who may do what is `Membership`'s and `Org`'s rule:
     - a team's managers act;
     - an admin acts on anyone and grants any role but `none`, admin included;
     - staff never acts on an admin and never grants admin;

@@ -1720,9 +1720,16 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                     ...team.removed,
                     [own.id]: (team.removed[own.id] ?? []).filter((s) => s !== invite.orgSlug),
                 },
-                roles: ownsTeam
-                    ? { ...team.roles, [own.id]: { ...(team.roles[own.id] ?? {}), [invite.orgSlug]: role } }
-                    : team.roles,
+                // The role the invitation offers, never one a change left on a membership since removed (the fake drops it
+                // the same): a membership of their own record by the override, an added one by its own role.
+                roles: {
+                    ...team.roles,
+                    [own.id]: ownsTeam
+                        ? { ...(team.roles[own.id] ?? {}), [invite.orgSlug]: role }
+                        : Object.fromEntries(
+                              Object.entries(team.roles[own.id] ?? {}).filter(([slug]) => slug !== invite.orgSlug),
+                          ),
+                },
                 added: {
                     ...team.added,
                     [own.id]: [

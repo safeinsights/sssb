@@ -1,4 +1,6 @@
+import { findOrg } from '@sssb/app-config/seed'
 import { getTranslations } from 'next-intl/server'
+import type { ReactNode } from 'react'
 import { db, isSimulated } from '../adapters/index'
 import { findInvite } from '../adapters/fake/auth'
 import { AcceptInviteGlue } from '../components/auth/accept-invite-glue'
@@ -25,7 +27,16 @@ export interface AcceptInviteSearch {
  *   with `import()`, which needs `RealAuthProviders` in the locale layout, as SSSB's sign-in does. It lands the person
  *   on `/<locale>/dashboard`.
  */
-export async function AcceptInvitationPage({ locale, search }: { locale: string; search: AcceptInviteSearch }) {
+export async function AcceptInvitationPage({
+    locale,
+    search,
+    legal,
+}: {
+    locale: string
+    search: AcceptInviteSearch
+    /** The app's terms, privacy notice and copyright, below the card in both modes (the guide's UI rule on `legal`). */
+    legal?: ReactNode
+}) {
     if (!isSimulated) {
         const [{ RealAcceptInviteForm }, t] = await Promise.all([
             import('../adapters/real/accept-invite-form'),
@@ -34,6 +45,7 @@ export async function AcceptInvitationPage({ locale, search }: { locale: string;
         return (
             <AcceptInviteShell
                 title={t('ticketTitle')}
+                legal={legal}
                 body={
                     <RealAcceptInviteForm
                         ticket={search.__clerk_ticket ?? null}
@@ -52,10 +64,16 @@ export async function AcceptInvitationPage({ locale, search }: { locale: string;
     }
 
     const invite = search.invite ? findInvite(search.invite) : undefined
-    const org = invite ? (await listOrgsForWorld(db)).find((o) => o.slug === invite.orgSlug) : undefined
+    // The team's row in the tenant the fake's `acceptInvite` joins the person to (the seed's), whose name a rename keeps
+    // current: a slug is unique only within its tenant.
+    const tenantSlug = invite ? findOrg(invite.orgSlug)?.tenantSlug : undefined
+    const org =
+        invite && tenantSlug
+            ? (await listOrgsForWorld(db)).find((o) => o.slug === invite.orgSlug && o.tenantSlug === tenantSlug)
+            : undefined
     const state: AcceptInviteState =
         invite && org
             ? { kind: 'valid', inviteId: invite.id, orgName: org.name, role: invite.role, email: invite.email }
             : { kind: 'invalid' }
-    return <AcceptInviteGlue locale={locale} state={state} />
+    return <AcceptInviteGlue locale={locale} state={state} legal={legal} />
 }

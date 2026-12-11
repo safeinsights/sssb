@@ -1,7 +1,7 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { AcceptInviteScreen, type AcceptInviteState } from './accept-invite-screen'
 
 /**
@@ -10,7 +10,15 @@ import { AcceptInviteScreen, type AcceptInviteState } from './accept-invite-scre
  * them in, and the page moves to the dashboard. Rendered by `AcceptInvitationPage`
  * (`@sssb/kit/server-lib/accept-invite-page`) in simulated mode.
  */
-export function AcceptInviteGlue({ locale, state }: { locale: string; state: AcceptInviteState }) {
+export function AcceptInviteGlue({
+    locale,
+    state,
+    legal,
+}: {
+    locale: string
+    state: AcceptInviteState
+    legal?: ReactNode
+}) {
     const t = useTranslations('acceptInvite')
     const [error, setError] = useState<string | null>(null)
 
@@ -35,6 +43,7 @@ export function AcceptInviteGlue({ locale, state }: { locale: string; state: Acc
             error={error}
             onAccept={handleAccept}
             onSignIn={() => window.location.assign(`/${locale}/signin`)}
+            legal={legal}
         />
     )
 }

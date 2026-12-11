@@ -138,6 +138,28 @@ describe('demo team management', () => {
         expect(world.current.roleInOrg(world.current.person!, 'depot')).toBe('guest')
     })
 
+    it('a re-joined added membership has the role its new invitation offers, not one a change left on it', async () => {
+        const world = await renderWorld()
+        const annexRole = () =>
+            world.current.allPeople.find((p) => p.id === 'fixture-crew')?.memberships.find((m) => m.orgSlug === 'annex')
+                ?.role
+        const inviteCrewAsGuest = async () => {
+            act(() => world.current.setActiveOrgSlug('annex'))
+            await act(() => world.current.sendInvite({ email: 'cy.rigger@example.test', role: 'guest' }))
+            const id = world.current.invites.find((i) => i.orgSlug === 'annex')!.id
+            await settle(() => world.current.acceptInvite(id, 'Cy Rigger'))
+            act(() => world.current.selectPerson('person:fixture-lead'))
+            act(() => world.current.setActiveOrgSlug('annex'))
+        }
+        act(() => world.current.signIn('fixture-lead'))
+        await inviteCrewAsGuest()
+        await act(() => world.current.changeMemberRole('fixture-crew', 'admin'))
+        expect(annexRole()).toBe('admin')
+        await act(() => world.current.removeMember('fixture-crew'))
+        await inviteCrewAsGuest()
+        expect(annexRole()).toBe('guest')
+    })
+
     it('revokes a pending invitation and renames the team', async () => {
         const world = await renderWorld()
         act(() => world.current.signIn('fixture-lead'))

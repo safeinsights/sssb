@@ -1349,6 +1349,9 @@ The generated app carries a team page, `apps/<app>/src/app/[locale]/(protected)/
   rename the home team: rename it through a route of your own that authorizes your own people.
 - **To adopt it in an app generated before it existed:**
     - copy the starter's `(protected)/org/` directory and its routes, `apps/starter/src/app/api/org/`;
+    - copy its accept page and accept route too, unless your app already accepts invitations
+      (`apps/starter/src/app/[locale]/accept-invite/page.tsx`, `apps/starter/src/app/api/auth/accept-invite/route.ts`):
+      without them an invitation's link lands on a 404;
     - link the page from your navigation;
     - delete an invite route of your own, whose path the new one replaces (`/api/org/invites`).
 

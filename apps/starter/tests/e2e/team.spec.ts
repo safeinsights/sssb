@@ -51,6 +51,8 @@ test('an invitation sent from the team page is accepted from its mail link, into
     await page.getByTestId('accept-name').fill('Jo Joiner')
     await page.getByTestId('accept-submit').click()
     await page.waitForURL('**/en/dashboard')
+    // Accepting signed the invitee in: the dashboard is theirs, not the inviter's.
+    await expect(page.getByTestId('signed-in-as')).toContainText('Jo Joiner')
 
     // The invitee is now a member of the team: the team page lists them, and no longer as an invitation.
     await page.goto('/en/org')

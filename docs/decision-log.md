@@ -12846,3 +12846,26 @@ Decided during the review rounds:
     - The pending invitations a demoted admin sent are not withdrawn: `Membership` does not record who invited.
     - The static demo asks for a recent second factor before its twin's rank checks, where the server checks first. No
       screen reaches the difference.
+
+## The int-kit-fit release review's fixes (2026-12-11, `fix/kit-fit-release-review`)
+
+The whole-branch review of `int-kit-fit` found that the generated app could send invitations it could not accept, and
+a few smaller things. Decisions made here:
+
+- **SSSB ships the accept-invitation page, as a server component an app renders** (`AcceptInvitationPage`,
+  `@sssb/kit/server-lib/accept-invite-page`).
+    - It is the first kit server component a page renders that reads data before any `authorize` (the invitation, its
+      team's name).
+    - The page judged by the authorization scan reads nothing itself, so no app exemption records the reason. That reason
+      is the framework's own `auth/accept-invite/route.ts` entry: holding the invitation is what authorizes accepting it,
+      before any membership exists.
+    - Rejected: an app-side page with a `reads-only` exemption, which every app would have to copy and keep in step.
+- **The simulated accept route stays the app's own**, a few lines over `@sssb/kit/server-lib/accept-invite`.
+    - The framework's exemption for that path is a `calls acceptInvite` gate, and a re-exported kit handler is judged in
+      the kit's source with no exemption, where it could not pass.
+    - Rejected: widening the exemption to kit handlers.
+- **`real-auth-provider` counts the kit page as reaching the invite form** (`FORMS` in
+  `packages/kit/src/testing/conformance/auth-provider.ts`). The page loads the form in real mode, out of the check's
+  sight.
+- **`docs/adopting-reference.md`'s published-subpath count is gated**, as CLAUDE.md's is. It had drifted (186 stated,
+  190 real) while CLAUDE.md's was held.
