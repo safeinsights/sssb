@@ -1,0 +1,59 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+/**
+ * What the app delivers on and what a person can receive (safeinsights/sssb#515), read from the seam: each case loads
+ * the module afresh over a seam that declares (or omits) the optional exports.
+ */
+
+async function load(channels: unknown, hold = 'team-admins') {
+    vi.resetModules()
+    // A mocked module throws on a missing export, so "no export" is an undefined one, which the core reads the same.
+    vi.doMock('@sssb/app-config/notifications', async (importOriginal) => ({
+        ...(await importOriginal<Record<string, unknown>>()),
+        notificationChannels: channels,
+    }))
+    vi.doMock('@sssb/app-config/personal-data', async (importOriginal) => {
+        const actual = await importOriginal<typeof import('@sssb/app-config/personal-data')>()
+        const policy = { ...actual.personalData.policy, notifyDuringHold: hold }
+        return { ...actual, personalData: { ...actual.personalData, policy } }
+    })
+    return import('./notifications')
+}
+
+afterEach(() => {
+    vi.doUnmock('@sssb/app-config/notifications')
+    vi.doUnmock('@sssb/app-config/personal-data')
+})
+
+describe('the channels an app delivers on', () => {
+    it('are every channel when the seam declares none, as before the setting existed', async () => {
+        const core = await load(undefined)
+        expect(core.NOTIFICATION_CHANNELS_IN_USE).toEqual(['in_app', 'email', 'sms'])
+        expect(core.resolveEnabledChannels([], 'org.invited')).toEqual(['in_app', 'email', 'sms'])
+    })
+
+    it("are the seam's, in the registry's order, and the fan-out's resolver enables no other", async () => {
+        const core = await load(['email', 'in_app'])
+        expect(core.NOTIFICATION_CHANNELS_IN_USE).toEqual(['in_app', 'email'])
+        expect(core.resolveEnabledChannels([], 'org.invited')).toEqual(['in_app', 'email'])
+        expect(core.isChannelEnabled([], 'org.invited', 'sms')).toBe(false)
+    })
+
+    it('are every channel when the declaration is not a list of channels', async () => {
+        for (const bad of ['in_app', ['in_app', 'pager'], [1]]) {
+            expect((await load(bad)).NOTIFICATION_CHANNELS_IN_USE).toEqual(['in_app', 'email', 'sms'])
+        }
+    })
+})
+
+describe('the kinds a person can receive', () => {
+    it("leave out the held-erasure notice where the app's policy sends none during the hold", async () => {
+        const sends = await load(undefined, 'team-admins')
+        expect(sends.NOTIFICATION_KINDS_IN_USE).toContain('personal-data.erasure-held')
+        const silent = await load(undefined, 'none')
+        expect(silent.NOTIFICATION_KINDS_IN_USE).not.toContain('personal-data.erasure-held')
+        expect(silent.NOTIFICATION_KINDS_IN_USE).toEqual(
+            silent.NOTIFICATION_KINDS.filter((kind) => kind !== 'personal-data.erasure-held'),
+        )
+    })
+})

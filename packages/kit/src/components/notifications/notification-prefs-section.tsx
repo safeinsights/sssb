@@ -2,10 +2,10 @@
 
 import { Card, Switch, Table, Text, Title } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import {
-    NOTIFICATION_CHANNELS,
-    NOTIFICATION_KINDS,
+    NOTIFICATION_CHANNELS_IN_USE,
+    NOTIFICATION_KINDS_IN_USE,
     type NotificationChannel,
     type NotificationKind,
     type NotificationPrefRow,
@@ -44,13 +44,30 @@ const CHANNEL_LABEL: Record<NotificationChannel, string> = {
  * OPT-OUT default: a switch is ON unless the user's stored prefs disable that (kind, channel) — the
  * SHARED core resolver (isChannelEnabled) decides, so the UI and the fan-out agree by construction.
  * Reused verbatim by the static-demo twin.
+ *
+ * WHAT IT OFFERS (safeinsights/sssb#515): the kinds a person can receive in this app and the channels the app delivers
+ * on, as the seam declares them (`NOTIFICATION_KINDS_IN_USE`, `NOTIFICATION_CHANNELS_IN_USE`), unless the caller
+ * passes its own `kinds` and `channels`: an app that groups its kinds renders one section per group, each with its
+ * own `title` and `hint`.
  */
 export function NotificationPrefsSection({
     prefs,
     onToggle,
+    kinds = NOTIFICATION_KINDS_IN_USE,
+    channels = NOTIFICATION_CHANNELS_IN_USE,
+    title,
+    hint,
 }: {
     prefs: NotificationPrefRow[]
     onToggle: (kind: NotificationKind, channel: NotificationChannel, enabled: boolean) => Promise<void>
+    /** The kinds to offer, in this order. Default: every kind a person can receive in this app. */
+    kinds?: readonly NotificationKind[]
+    /** The channels to offer, in this order. Default: the channels the app delivers on. */
+    channels?: readonly NotificationChannel[]
+    /** The section's heading, in place of the framework's. */
+    title?: ReactNode
+    /** The line under the heading, in place of the framework's. */
+    hint?: ReactNode
 }) {
     const t = useTranslations('notifications')
     // Root translator for kind labels: an app-registered kind's label lives in the app's catalog.
@@ -60,16 +77,16 @@ export function NotificationPrefsSection({
     return (
         <Card withBorder padding="lg" radius="md" data-testid="notification-prefs">
             <Title order={2} size="h3" mb="xs">
-                {t('prefsSection')}
+                {title ?? t('prefsSection')}
             </Title>
             <Text c="gray.7" size="sm" mb="md">
-                {t('prefsHint')}
+                {hint ?? t('prefsHint')}
             </Text>
             <Table>
                 <Table.Thead>
                     <Table.Tr>
                         <Table.Th>{t('prefsKindColumn')}</Table.Th>
-                        {NOTIFICATION_CHANNELS.map((channel) => (
+                        {channels.map((channel) => (
                             <Table.Th key={channel} ta="center">
                                 {t(CHANNEL_LABEL[channel])}
                             </Table.Th>
@@ -77,10 +94,10 @@ export function NotificationPrefsSection({
                     </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
-                    {NOTIFICATION_KINDS.map((kind) => (
+                    {kinds.map((kind) => (
                         <Table.Tr key={kind}>
                             <Table.Td>{tRoot(kindLabelPath(kind))}</Table.Td>
-                            {NOTIFICATION_CHANNELS.map((channel) => {
+                            {channels.map((channel) => {
                                 const key = `${kind}:${channel}`
                                 return (
                                     <Table.Td key={channel} ta="center">
