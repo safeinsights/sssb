@@ -2,8 +2,14 @@
 
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
-import { AcceptInviteScreen, type AcceptInviteState } from '@sssb/kit/components/auth/accept-invite-screen'
+import { AcceptInviteScreen, type AcceptInviteState } from './accept-invite-screen'
 
+/**
+ * The simulated world's accept-invitation screen, wired to the app's accept route (`/api/auth/accept-invite`): the
+ * name, and the locale the page is in, so the new person starts life in the language they accepted in. Accepting signs
+ * them in, and the page moves to the dashboard. Rendered by `AcceptInvitationPage`
+ * (`@sssb/kit/server-lib/accept-invite-page`) in simulated mode.
+ */
 export function AcceptInviteGlue({ locale, state }: { locale: string; state: AcceptInviteState }) {
     const t = useTranslations('acceptInvite')
     const [error, setError] = useState<string | null>(null)
@@ -14,7 +20,6 @@ export function AcceptInviteGlue({ locale, state }: { locale: string; state: Acc
         const response = await fetch('/api/auth/accept-invite', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            // locale rides along so the new person starts life in the language they accepted in.
             body: JSON.stringify({ inviteId: state.inviteId, name: values.name, locale }),
         })
         if (response.ok) {
