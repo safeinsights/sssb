@@ -139,7 +139,7 @@ jobs:
             - run: bash .github/scripts/check-bidi.sh
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
               if: steps.docs.outputs.docs-only != 'true'
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               if: steps.docs.outputs.docs-only != 'true'
               with:
                   node-version-file: .nvmrc
@@ -168,7 +168,7 @@ jobs:
               with:
                   persist-credentials: false
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version-file: .nvmrc
                   cache: pnpm
@@ -241,7 +241,7 @@ jobs:
                       fi
                   fi
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version-file: .nvmrc
                   cache: pnpm
@@ -337,7 +337,7 @@ jobs:
                   git checkout --detach "$SHA"
                   [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::the checkout is not the rehearsed release commit"; exit 1; }
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version-file: .nvmrc
                   cache: pnpm
@@ -379,7 +379,7 @@ jobs:
                   git checkout --detach "$SHA"
                   [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::the checkout is not the rehearsed release commit"; exit 1; }
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version-file: .nvmrc
                   cache: pnpm
@@ -420,7 +420,7 @@ jobs:
                   git checkout --detach "$SHA"
                   [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::the checkout is not the rehearsed release commit"; exit 1; }
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version-file: .nvmrc
                   cache: pnpm
@@ -513,7 +513,7 @@ jobs:
               run: echo "The pull request changes only documentation (docs-only.sh), so this job skips the generated workspace and its gates."
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
               if: steps.docs.outputs.docs-only != 'true'
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               if: steps.docs.outputs.docs-only != 'true'
               with:
                   node-version-file: .nvmrc
@@ -587,7 +587,7 @@ jobs:
               run: echo "The pull request changes only documentation (docs-only.sh), so this job skips the multi-app workspace and its checks."
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
               if: steps.docs.outputs.docs-only != 'true'
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               if: steps.docs.outputs.docs-only != 'true'
               with:
                   node-version-file: .nvmrc
@@ -676,7 +676,7 @@ jobs:
               run: echo "The pull request changes only documentation (docs-only.sh), so this job skips the licence scan."
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
               if: steps.docs.outputs.docs-only != 'true'
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               if: steps.docs.outputs.docs-only != 'true'
               with:
                   node-version-file: .nvmrc
@@ -753,7 +753,7 @@ jobs:
             # commits add as UTF-16 or UTF-32, which the scan cannot (safeinsights/sssb#902). Run from the
             # source tree: Node's own modules only, no install. Then the default rules `@sssb/tools` ships for its second
             # pass are held to what this very binary embeds (scripts/gitleaks-defaults.mjs).
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version-file: .nvmrc
             - name: secret-scan allowlist probe
