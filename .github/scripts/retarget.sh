@@ -37,7 +37,7 @@ int-pr=true)
     echo "The base moved from $from to $base, an integration branch: the integration fast path applies to it, as to any pull request into it."
     ;;
 int-pr=false)
-    echo "::error::The base moved from $from to $base, which is not an integration branch, so the passes this commit holds were judged on the old base (the integration fast path skips adoption-probe and pack-and-consume, and the docs-only and changeset checks read the base too). Push a commit to the pull request (or close and reopen it): GitHub runs the checks on a push, and re-running this job or an older run reuses the old event."
+    echo "::error::The base moved from $from to $base, which is not an integration branch, so the passes this commit holds were judged on the old base (the integration fast path skips adoption-probe and pack-and-consume, and the docs-only and changeset checks read the base too). Push a commit to the pull request: GitHub runs the checks on a push, against the new base, and a re-run of this job or of an older run reuses the old event."
     exit 1
     ;;
 *)
