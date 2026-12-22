@@ -19,6 +19,7 @@ import { CreateError } from '../../packages/create/src/args.js'
 import { FIRST_APP_PORT, firstAppSlot, generate } from '../../packages/create/src/generate.js'
 import { buildTemplate, filesUnder, fromStored, ROOT_FILES } from '../../packages/create/src/template.js'
 import { run as checkGitleaks } from '../../packages/tools/src/commands/check-gitleaks.js'
+import { planPins } from '../../packages/tools/src/commands/pin.js'
 import { verifyGateProblems } from '../../scripts/pack-and-consume/checks.mjs'
 import { makeTestTmpDir } from '../support/tmp-dir'
 import { jobsWithoutTimeout } from '../support/workflow-timeouts'
@@ -474,7 +475,10 @@ describe('@sssb/create: the generated workspace', () => {
     // the shapes that widen what gitleaks skips fail it.
     it('runs sssb check-gitleaks after the scan, and the generated config passes it while a widened one fails', async () => {
         const workflow = parseYaml(read(ws, '.github/workflows/checks.yml')) as {
-            jobs: Record<string, { steps: { name?: string; run?: string; uses?: string; with?: object }[] }>
+            jobs: Record<
+                string,
+                { steps: { name?: string; run?: string; uses?: string; with?: object; env?: Record<string, string> }[] }
+            >
         }
         const steps = workflow.jobs['secret-scan'].steps
         const scan = steps.findIndex((s) => s.run?.includes('./gitleaks git'))
@@ -519,7 +523,7 @@ describe('@sssb/create: the generated workspace', () => {
             `if grep -q 'control: every file' "$config"; then echo '[]' > "$report"; else echo '${finding}' > "$report"; fi`,
             '',
         ].join('\n')
-        const runStep = (files: Record<string, string>) => {
+        const runStep = (files: Record<string, string>, stepEnv = steps[check]!.env ?? {}) => {
             const root = makeTestTmpDir('create-gitleaks-ws-')
             for (const [name, text] of Object.entries(files)) writeFileSync(path.join(root, name), text)
             // a checkout, whose history the step's UTF-16 pass reads over the scan's range (here HEAD, as on a push)
@@ -548,6 +552,7 @@ describe('@sssb/create: the generated workspace', () => {
                 encoding: 'utf8',
                 env: {
                     ...process.env,
+                    ...stepEnv,
                     PATH: `${bin}:${process.env.PATH}`,
                     RUNNER_TEMP: temp,
                     GITHUB_WORKSPACE: root,
@@ -588,6 +593,41 @@ describe('@sssb/create: the generated workspace', () => {
         expect(refused.out).toMatch(/is not a registry version/)
         expect(refused.npm).toBe('')
 
+        // The floor (safeinsights/sssb#1114): the generator's own version, the release whose check-gitleaks has every
+        // pass this workflow was written for. A pull request that lowers the range below it, to a release without a
+        // later pass, is refused before anything is fetched, naming both; one at the floor or above runs.
+        expect(steps[check]!.env).toEqual({ SSSB_TOOLS_FLOOR: VERSION })
+        const [major, minor, patch] = VERSION.split('.').map(Number) as [number, number, number]
+        const below = [`^${major}.${minor}.${patch - 1}`, `~${major}.${minor - 1}.9`, '^0.1.0'].filter(
+            (lowered) => !/-/.test(lowered),
+        )
+        for (const lowered of below) {
+            const low = runStep({
+                'package.json': pkg.replace(`"@sssb/tools": "${spec}"`, `"@sssb/tools": "${lowered}"`),
+                '.gitleaks.toml': config,
+            })
+            expect(low.status, lowered).toBe(1)
+            expect(low.out).toContain(
+                `package.json's @sssb/tools (${lowered}) is below the secret scan's floor, ${VERSION}`,
+            )
+            expect(low.npm, lowered).toBe('')
+        }
+        for (const raised of [`~${VERSION}`, `^${major}.${minor}.${patch + 1}`, `^${major + 1}.0.0`]) {
+            const ok = runStep({
+                'package.json': pkg.replace(`"@sssb/tools": "${spec}"`, `"@sssb/tools": "${raised}"`),
+                '.gitleaks.toml': config,
+            })
+            expect(ok.status, raised).toBe(0)
+            expect(ok.npm.trim()).toBe(`pack @sssb/tools@${raised} --silent`)
+        }
+        // A floor that is not a version refuses every range, never none.
+        for (const floor of ['', '0.39', '0.39.0; true']) {
+            const bad = runStep({ 'package.json': pkg, '.gitleaks.toml': config }, { SSSB_TOOLS_FLOOR: floor })
+            expect(bad.status, floor).toBe(1)
+            expect(bad.out).toMatch(/SSSB_TOOLS_FLOOR is not a version/)
+            expect(bad.npm).toBe('')
+        }
+
         // package.json is read as data: `require` would run a package.json.js, or a package.json directory's index.js.
         const planted = `require('node:fs').writeFileSync('ran', 'x'); module.exports = ${JSON.stringify(JSON.parse(pkg))}`
         const js = runStep({ 'package.json.js': planted, '.gitleaks.toml': config })
@@ -599,6 +639,38 @@ describe('@sssb/create: the generated workspace', () => {
         // And without gitleaks, as pack and consume runs it.
         const lines: string[] = []
         expect(await checkGitleaks(['--no-scan', '--root', ws], { log: (line) => lines.push(line) })).toBe(0)
+        // Each run of the step makes a checkout and runs Node twice: about twenty runs, slow on a loaded machine.
+    }, 120_000)
+
+    it("lets `sssb pin` raise the secret scan's floor it writes, and nothing else in the step", () => {
+        // The floor's source of truth is the generator's own version (VERSION, asserted above), which every release
+        // raises, so a release that adds a pass to check-gitleaks needs no second constant to remember. After an
+        // upgrade, `sssb pin` carries it to the root's range; this holds the generator's line to the shape pin edits.
+        const file = '.github/workflows/checks.yml'
+        const text = read(ws, file)
+        const plan = planPins({
+            commit: 'b'.repeat(40),
+            version: '9.0.0',
+            repository: 'safeinsights/sssb',
+            workflows: [{ file, text }],
+            settings: null,
+            toolsSpec: '^9.1.2',
+        })
+        expect(plan.refusals).toEqual([])
+        const step = (yaml: string) =>
+            (
+                parseYaml(yaml) as {
+                    jobs: Record<string, { steps: { name?: string; run?: string; env?: Record<string, string> }[] }>
+                }
+            ).jobs['secret-scan']!.steps.find((s) => s.run?.includes('check-gitleaks ./gitleaks'))!
+        const before = step(text)
+        const after = step(plan.files[0]!.text)
+        expect(before.env).toEqual({ SSSB_TOOLS_FLOOR: VERSION })
+        expect(after.env).toEqual({ SSSB_TOOLS_FLOOR: '9.1.2' })
+        expect(after.run).toBe(before.run)
+        expect(plan.files[0]!.changes.filter((c) => c.floor)).toEqual([
+            expect.objectContaining({ from: VERSION, to: '9.1.2' }),
+        ])
     })
 
     it("enables SSSB's Claude Code plugin from its marketplace, pinned to the workflow's commit", () => {

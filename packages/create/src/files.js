@@ -587,15 +587,31 @@ jobs:
             # registry version package.json names (read as data: \`require\` would run a package.json.js), and its
             # command run from there: it loads only Node's own modules. No package-manager cache either: setup-node turns
             # one on when package.json's packageManager names npm, and runs npm in the checkout.
+            # A pull request could lower that range, in the same pull request, to a release that predates one of the
+            # check's passes, and its own check would then run without it. So the step refuses a range whose lower bound
+            # is below SSSB_TOOLS_FLOOR: the release of @sssb/create that wrote this file, which \`pnpm exec sssb pin\`
+            # raises to the installed @sssb/tools at each upgrade. Lowering the floor is an edit to this file.
             - uses: ${c.meta.actions['actions/setup-node']}
               with:
                   node-version-file: .nvmrc
                   package-manager-cache: false
             - name: gitleaks allowlist check (sssb check-gitleaks)
+              env:
+                  SSSB_TOOLS_FLOOR: ${c.meta.version}
               run: |
                   spec=$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).devDependencies?.['@sssb/tools'] ?? ''")
                   if ! [[ "$spec" =~ ^[~^]?[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
                       echo "package.json's @sssb/tools is not a registry version (^x.y.z, ~x.y.z or x.y.z): $spec" >&2
+                      exit 1
+                  fi
+                  if ! [[ "$SSSB_TOOLS_FLOOR" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
+                      echo "SSSB_TOOLS_FLOOR is not a version (x.y.z): $SSSB_TOOLS_FLOOR" >&2
+                      exit 1
+                  fi
+                  IFS=. read -r have_major have_minor have_patch <<< "\${spec#[~^]}"
+                  IFS=. read -r floor_major floor_minor floor_patch <<< "$SSSB_TOOLS_FLOOR"
+                  if (( 10#$have_major != 10#$floor_major ? 10#$have_major < 10#$floor_major : 10#$have_minor != 10#$floor_minor ? 10#$have_minor < 10#$floor_minor : 10#$have_patch < 10#$floor_patch )); then
+                      echo "package.json's @sssb/tools ($spec) is below the secret scan's floor, $SSSB_TOOLS_FLOOR: a release before it may lack a pass of sssb check-gitleaks. Raise the range to $SSSB_TOOLS_FLOOR or later" >&2
                       exit 1
                   fi
                   tarball=$(cd "$RUNNER_TEMP" && npm pack "@sssb/tools@$spec" --silent)

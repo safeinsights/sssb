@@ -16,6 +16,12 @@
 //
 // The edit is made on the file's text, so what else is in the file, its formatting included, is untouched. The pin is a
 // commit's SHA, never the release's tag, which can be moved (ADR-0014 part 7).
+//
+// It also raises the secret scan's floor (`SSSB_TOOLS_FLOOR`, the lowest `@sssb/tools` the generated `secret-scan` job
+// runs `sssb check-gitleaks` from; safeinsights/sssb#1114) to the lower bound of the root `package.json`'s `@sssb/tools`
+// range, so a release's new pass of the check binds the workspace's pull requests once it upgrades. Never lowered: a
+// floor above the range stays, and the run says the scan refuses that range. Never above the range either, so the step
+// does not refuse the range the upgrade just wrote.
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { readJson, takeAppDir, UsageError, workspaceApps, workspaceRootOf } from '../app.js'
@@ -25,8 +31,9 @@ import { githubRepositoryOf, isInRepoKit, sourceRepository, stampedCommit, WORKF
 const SETTINGS = '.claude/settings.json'
 
 /**
- * @typedef {{ file: string, line?: number, what: string, from: string | null, to: string, comment?: true }} Change one
- *   pin: where it is, and the ref it had (null: none) and has; `comment`: only the version in its trailing comment moved
+ * @typedef {{ file: string, line?: number, what: string, from: string | null, to: string, comment?: true, floor?: true }}
+ *   Change one pin: where it is, and the ref it had (null: none) and has; `comment`: only the version in its trailing
+ *   comment moved; `floor`: the secret scan's `SSSB_TOOLS_FLOOR`, a version rather than a commit
  * @typedef {{ file: string, text: string }} SourceFile a file of the workspace, by the path shown for it, and its text
  * @typedef {{ file: string, text: string, changes: Change[] }} Edited a file with the pins in it, `text` as it will be
  *   (the text it was, when no pin in it moves)
@@ -74,6 +81,80 @@ function raiseWorkflowPins(workflows, repository, commit, version) {
         if (changes.length > 0) edited.push({ file, text: lines.join('\n'), changes })
     }
     return edited
+}
+
+/** A `SSSB_TOOLS_FLOOR: x.y.z` line in a workflow's `env`: 1 up to the version, 2 the version, 3 what follows it. */
+const FLOOR_LINE = /^(\s*SSSB_TOOLS_FLOOR:[ \t]*['"]?)(\d+\.\d+\.\d+)(['"]?[ \t]*(?:#.*)?\r?)$/
+
+/** What the floor is called in the run's output. */
+const FLOOR = "SSSB_TOOLS_FLOOR (the secret scan's @sssb/tools floor)"
+
+/**
+ * -1, 0 or 1 as `a` is below, at or above `b`, both `x.y.z`.
+ * @param {string} a
+ * @param {string} b
+ */
+function compareVersions(a, b) {
+    const [x, y] = [a, b].map((v) => v.split('.').map(Number))
+    for (let i = 0; i < 3; i++) if (x?.[i] !== y?.[i]) return (x?.[i] ?? 0) < (y?.[i] ?? 0) ? -1 : 1
+    return 0
+}
+
+/**
+ * The workflows' secret-scan floors raised to the lower bound of `toolsSpec`, the root `package.json`'s `@sssb/tools`
+ * range, and never lowered.
+ * @param {SourceFile[]} workflows
+ * @param {string | null} toolsSpec
+ * @returns {{ texts: Map<string, string>, changes: Map<string, Change[]>, notes: string[] }} the text and the changes of
+ *   each workflow that holds a floor
+ */
+export function raiseFloors(workflows, toolsSpec) {
+    const bound = /^[~^]?(\d+\.\d+\.\d+)$/.exec(toolsSpec ?? '')?.[1] ?? null
+    /** @type {Map<string, string>} */
+    const texts = new Map()
+    /** @type {Map<string, Change[]>} */
+    const changes = new Map()
+    /** @type {string[]} */
+    const notes = []
+    let found = false
+    for (const { file, text } of workflows) {
+        /** @type {Change[]} */
+        const here = []
+        const lines = text.split('\n').map((line, index) => {
+            const match = FLOOR_LINE.exec(line)
+            if (!match) return line
+            found = true
+            const [, prefix = '', floor = '', rest = ''] = match
+            const where = `${file}:${index + 1}`
+            if (bound === null) {
+                notes.push(
+                    `${where}: ${FLOOR} left at ${floor}: package.json's @sssb/tools (${toolsSpec ?? 'none'}) is not a ` +
+                        'registry version (^x.y.z, ~x.y.z or x.y.z), so there is nothing to raise it to',
+                )
+                return line
+            }
+            const order = compareVersions(bound, floor)
+            if (order < 0) {
+                notes.push(
+                    `${where}: ${FLOOR} left at ${floor}, above package.json's @sssb/tools (${toolsSpec}): a floor is never ` +
+                        `lowered, and the secret scan refuses that range until it is ${floor} or later`,
+                )
+                return line
+            }
+            here.push({ file, line: index + 1, what: FLOOR, from: floor, to: bound, floor: true })
+            return order === 0 ? line : `${prefix}${bound}${rest}`
+        })
+        if (here.length > 0) {
+            texts.set(file, lines.join('\n'))
+            changes.set(file, here)
+        }
+    }
+    if (!found && workflows.some(({ text }) => text.includes('check-gitleaks')))
+        notes.push(
+            `no ${FLOOR} in .github/workflows, though a workflow runs sssb check-gitleaks: add it to that step's env, ` +
+                "as SSSB's release notes for it say, so a pull request cannot run the check from an older @sssb/tools",
+        )
+    return { texts, changes, notes }
 }
 
 /**
@@ -233,18 +314,36 @@ function raiseMarketplacePins({ file, text }, repository, commit) {
  *   repository: string,
  *   workflows: SourceFile[],
  *   settings: SourceFile | null,
+ *   toolsSpec?: string | null,
  * }} input `version`: the installed kit's, which a workflow pin's comment may name; `settings`: null when the workspace
- *   has no `.claude/settings.json`
+ *   has no `.claude/settings.json`; `toolsSpec`: the root `package.json`'s `@sssb/tools` range, which the secret scan's
+ *   floor is raised to (left out: no floor is read)
  * @returns {{ files: Edited[], refusals: string[], notes: string[] }} `files`: each file that holds a pin, `text` as it
  *   will be; nothing is to be written when `refusals` is not empty
  */
-export function planPins({ commit, version, repository, workflows, settings }) {
+export function planPins({ commit, version, repository, workflows, settings, toolsSpec }) {
     /** @type {string[]} */
     const refusals = []
+    const floors =
+        toolsSpec === undefined
+            ? { texts: new Map(), changes: new Map(), notes: [] }
+            : raiseFloors(workflows, toolsSpec)
     /** @type {string[]} */
-    const notes = []
-    const files = raiseWorkflowPins(workflows, repository, commit, version)
-    if (files.length === 0)
+    const notes = [...floors.notes]
+    const pinned = raiseWorkflowPins(
+        workflows.map(({ file, text }) => ({ file, text: floors.texts.get(file) ?? text })),
+        repository,
+        commit,
+        version,
+    )
+    /** @type {Edited[]} */
+    const files = workflows.flatMap(({ file }) => {
+        const pins = pinned.find((edited) => edited.file === file)
+        const floor = floors.changes.get(file) ?? []
+        if (!pins && floor.length === 0) return []
+        return [{ file, text: pins?.text ?? floors.texts.get(file), changes: [...floor, ...(pins?.changes ?? [])] }]
+    })
+    if (pinned.length === 0)
         refusals.push(
             `no workflow under .github/workflows calls a reusable workflow of ${repository}, so there is no workflow pin to raise`,
         )
@@ -351,12 +450,15 @@ export async function run(args) {
 
     const settingsText = readIfThere(path.join(root, ...SETTINGS.split('/')))
     const workflows = workflowFiles(root)
+    // What the generated secret-scan step reads, as it reads it: the root's devDependencies.
+    const tools = readJson(path.join(root, 'package.json')).devDependencies?.['@sssb/tools']
     const plan = planPins({
         commit,
         version,
         repository,
         workflows,
         settings: settingsText === null ? null : { file: SETTINGS, text: settingsText },
+        toolsSpec: typeof tools === 'string' ? tools : null,
     })
     if (plan.refusals.length > 0) {
         throw new UsageError(
@@ -377,6 +479,8 @@ export async function run(args) {
         ]),
     )
     let moved = 0
+    /** @type {string | null} */
+    let floorRaised = null
     /** @type {string[]} */
     const marketplaces = []
     for (const { file, text, changes } of plan.files) {
@@ -384,7 +488,13 @@ export async function run(args) {
         for (const change of changes) {
             const where = `${file}${change.line === undefined ? '' : `:${change.line}`} (${change.what})`
             const was = change.from === null ? 'no ref' : change.from
-            if (change.comment) {
+            if (change.floor) {
+                if (change.from === change.to) console.log(`  ${where}: already ${change.to}`)
+                else {
+                    console.log(`  ${where}: ${was} -> ${change.to}`)
+                    floorRaised = change.to
+                }
+            } else if (change.comment) {
                 console.log(`  ${where}: already ${change.to}; the version in its comment is now ${version}`)
                 moved++
             } else if (change.from === change.to) console.log(`  ${where}: already ${change.to}`)
@@ -397,7 +507,13 @@ export async function run(args) {
         if (changed) writeFileSync(path.join(root, ...file.split('/')), text)
     }
     for (const note of plan.notes) console.log(`  ${note}`)
-    if (moved === 0) console.log('Every pin was already the release commit: nothing changed.')
+    if (floorRaised !== null)
+        console.log(
+            `Raised the secret scan's floor to @sssb/tools ${floorRaised}: a pull request that lowers the range below it ` +
+                'fails secret-scan.',
+        )
+    if (moved === 0)
+        console.log(`Every pin was already the release commit${floorRaised === null ? ': nothing changed' : ''}.`)
     else {
         console.log(`Raised ${moved} pin(s) to ${commit}. Review the diff, then commit it with the package versions.`)
         if (marketplaces.length > 0) {
