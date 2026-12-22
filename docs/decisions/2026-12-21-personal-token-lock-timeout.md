@@ -14,9 +14,11 @@ SQLSTATE 55P03, and each path answers `late`: the routes' 503, the device approv
   makes no longer wait useful: a person waiting at a page or a CLI is better told to try again. Ten seconds is also how
   long a frozen holder of the lock may sit idle before Postgres cuts it off (`idle_in_transaction_session_timeout`).
   The two clocks start at different moments, so a mint waiting behind a frozen one may answer `late` just before the
-  frozen one is cut off; the person tries again. An app on 0.39.0 set its own 15 s `lock_timeout` before
-  `revokePersonalTokensIn`, to bound the app's own wait behind a mint whose waits were unbounded. Every lock wait of a
-  mint or approval is now bounded (next point), so that wait is bounded too, and the app's `lock_timeout` can go.
+  frozen one is cut off; the person tries again. An app on 0.39.0 could set its own `lock_timeout` before
+  `revokePersonalTokensIn`, to bound its own wait behind a mint whose waits were unbounded. Every lock wait of a mint
+  or approval is now bounded (next point), and an idle one is cut off, so that wait ends, though not within one fixed
+  time: a `lock_timeout` set only so that it could not hang can go, and one for a fixed answer time, or for two of the
+  app's own transactions revoking one person, stays (the wave-7 review, docs/decisions/2026-12-22-wave7-review.md).
 - **The bound carries over to the transaction's later lock waits, and that is wanted.** `lock_timeout` set with
   `set_config(…, true)` holds for the rest of the transaction. So a row the mint's statements must wait for (the cap's
   least-recently-used update, a row an app's transaction holds) bounds that wait at ten seconds too, and answers `late`
