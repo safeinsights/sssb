@@ -21,10 +21,13 @@ gives signatures; decided while building it:
 3. **Opened one level, where nothing else would show it.** A parameter whose type is written inline (a component's
    props, an options bag like `loadPeopleNames`' `deps`) is listed field by field (`deps.db: DbPort`). So is a type the
    module declares and does not export, when an exported one is built on it (`AbilityActor` on `PersonActorFields`):
-   no other entry would show its fields. Any other same-file private type a signature names is shown on a `where` line
-   under the entry, whatever its length (`clientAddress(request: HasHeaders)`, then `where HasHeaders: { ... }`). A
-   reference to an exported type is left as its name, since that type has an entry of its own.
-4. **Size.** The index grows from 160,864 to 286,144 bytes (1,980 to 3,469 lines), measured on `int-p2-wave7` with
+   no other entry would show its fields. Any other same-file private type a signature names, an interface's members
+   included, is shown on a `where` line under the entry as its declaration, generics and all, whatever the entry's
+   length (`clientAddress(request: HasHeaders)`, then `where HasHeaders = { readonly headers: Pick<Headers, 'get'> }`),
+   or its members a line each when that is too long; a private type it names in turn is shown the same way, at most 12
+   types and 100 lines an entry (`DB` reaches the type bound: its tables' private row types). A reference to an
+   exported type is left as its name, since that type has an entry of its own.
+4. **Size.** The index grows from 160,864 to 293,655 bytes (1,980 to 3,585 lines), measured on `int-p2-wave7` with
    and without this change. It is read by search, not loaded,
    so the size buys lines that answer a search; the bound keeps one entry from swamping a section.
 5. **A component's destructured props are called `props`, an options object's `options`.** A binding pattern has no
@@ -32,6 +35,9 @@ gives signatures; decided while building it:
 6. **A `const` is shown by its declared type first.** `const sendSms: SmsChannel = async (message) => ...` is
    `sendSms: SmsChannel`: the type is the contract, and the function value's own parameters are often untyped there.
    A const with no type shows its function value's signature, or a short literal value.
-7. **Left as they are:** a value and a type of one name in one module would be shown as one entry's overloads, a
-   default parameter before a required one is marked optional, and two destructured parameters of one function are
-   both named `options`. None occurs in the kit today.
+7. **Only a function's declarations are overloads.** A value and a type of one name, or merged interfaces, keep the
+   first declaration's signature.
+8. **Left as they are**, none occurring in the kit today: a default parameter before a required one is marked optional;
+   two destructured parameters of one function are both named `options`; a class with overloaded constructors shows
+   the first public one; and the folding onto one line also folds a line break or a `{ }` inside a string, template or
+   regular-expression literal of a short constant's value.
