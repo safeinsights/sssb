@@ -590,7 +590,7 @@ jobs:
             # A pull request could lower that range, in the same pull request, to a release that predates one of the
             # check's passes, and its own check would then run without it. So the step refuses a range whose lower bound
             # is below SSSB_TOOLS_FLOOR: the release of @sssb/create that wrote this file, which \`pnpm exec sssb pin\`
-            # raises to the installed @sssb/tools at each upgrade. Lowering the floor is an edit to this file.
+            # raises to the lower bound of that range at each upgrade. Lowering the floor is an edit to this file.
             - uses: ${c.meta.actions['actions/setup-node']}
               with:
                   node-version-file: .nvmrc
@@ -600,11 +600,12 @@ jobs:
                   SSSB_TOOLS_FLOOR: ${c.meta.version}
               run: |
                   spec=$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).devDependencies?.['@sssb/tools'] ?? ''")
-                  if ! [[ "$spec" =~ ^[~^]?[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
+                  # Each part at most nine digits, so the comparison below cannot overflow the shell's integers.
+                  if ! [[ "$spec" =~ ^[~^]?[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}$ ]]; then
                       echo "package.json's @sssb/tools is not a registry version (^x.y.z, ~x.y.z or x.y.z): $spec" >&2
                       exit 1
                   fi
-                  if ! [[ "$SSSB_TOOLS_FLOOR" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
+                  if ! [[ "$SSSB_TOOLS_FLOOR" =~ ^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}$ ]]; then
                       echo "SSSB_TOOLS_FLOOR is not a version (x.y.z): $SSSB_TOOLS_FLOOR" >&2
                       exit 1
                   fi

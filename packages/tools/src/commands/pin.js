@@ -84,7 +84,7 @@ function raiseWorkflowPins(workflows, repository, commit, version) {
 }
 
 /** A `SSSB_TOOLS_FLOOR: x.y.z` line in a workflow's `env`: 1 up to the version, 2 the version, 3 what follows it. */
-const FLOOR_LINE = /^(\s*SSSB_TOOLS_FLOOR:[ \t]*['"]?)(\d+\.\d+\.\d+)(['"]?[ \t]*(?:#.*)?\r?)$/
+const FLOOR_LINE = /^(\s*SSSB_TOOLS_FLOOR:[ \t]*['"]?)(\d{1,9}\.\d{1,9}\.\d{1,9})(['"]?[ \t]*(?:#.*)?\r?)$/
 
 /** What the floor is called in the run's output. */
 const FLOOR = "SSSB_TOOLS_FLOOR (the secret scan's @sssb/tools floor)"
@@ -109,7 +109,9 @@ function compareVersions(a, b) {
  *   each workflow that holds a floor
  */
 export function raiseFloors(workflows, toolsSpec) {
-    const bound = /^[~^]?(\d+\.\d+\.\d+)$/.exec(toolsSpec ?? '')?.[1] ?? null
+    // As the step reads it: each part at most nine digits. Written without leading zeros, as npm reads it.
+    const parts = /^[~^]?(\d{1,9})\.(\d{1,9})\.(\d{1,9})$/.exec(toolsSpec ?? '')
+    const bound = parts ? parts.slice(1).map(Number).join('.') : null
     /** @type {Map<string, string>} */
     const texts = new Map()
     /** @type {Map<string, Change[]>} */
@@ -122,7 +124,16 @@ export function raiseFloors(workflows, toolsSpec) {
         const here = []
         const lines = text.split('\n').map((line, index) => {
             const match = FLOOR_LINE.exec(line)
-            if (!match) return line
+            if (!match) {
+                if (/\bSSSB_TOOLS_FLOOR\b/.test(line) && !/^\s*#/.test(line)) {
+                    found = true
+                    notes.push(
+                        `${file}:${index + 1}: a ${FLOOR} line this command cannot edit (\`${line.trim()}\`): write it ` +
+                            '`SSSB_TOOLS_FLOOR: x.y.z` on a line of its own, or raise it by hand',
+                    )
+                }
+                return line
+            }
             found = true
             const [, prefix = '', floor = '', rest = ''] = match
             const where = `${file}:${index + 1}`
@@ -451,7 +462,12 @@ export async function run(args) {
     const settingsText = readIfThere(path.join(root, ...SETTINGS.split('/')))
     const workflows = workflowFiles(root)
     // What the generated secret-scan step reads, as it reads it: the root's devDependencies.
-    const tools = readJson(path.join(root, 'package.json')).devDependencies?.['@sssb/tools']
+    let tools
+    try {
+        tools = readJson(path.join(root, 'package.json')).devDependencies?.['@sssb/tools']
+    } catch {
+        tools = null
+    }
     const plan = planPins({
         commit,
         version,
@@ -513,7 +529,11 @@ export async function run(args) {
                 'fails secret-scan.',
         )
     if (moved === 0)
-        console.log(`Every pin was already the release commit${floorRaised === null ? ': nothing changed' : ''}.`)
+        console.log(
+            floorRaised === null
+                ? 'Every pin was already the release commit: nothing changed.'
+                : 'Every pin was already the release commit. Review the diff, then commit it with the package versions.',
+        )
     else {
         console.log(`Raised ${moved} pin(s) to ${commit}. Review the diff, then commit it with the package versions.`)
         if (marketplaces.length > 0) {

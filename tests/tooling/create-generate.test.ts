@@ -621,7 +621,8 @@ describe('@sssb/create: the generated workspace', () => {
             expect(ok.npm.trim()).toBe(`pack @sssb/tools@${raised} --silent`)
         }
         // A floor that is not a version refuses every range, never none.
-        for (const floor of ['', '0.39', '0.39.0; true']) {
+        // and so does a part of ten digits or more, which the shell's arithmetic would wrap (2^64 + 40 reads as 40).
+        for (const floor of ['', '0.39', '0.39.0; true', '0.1234567890.0']) {
             const bad = runStep({ 'package.json': pkg, '.gitleaks.toml': config }, { SSSB_TOOLS_FLOOR: floor })
             expect(bad.status, floor).toBe(1)
             expect(bad.out).toMatch(/SSSB_TOOLS_FLOOR is not a version/)

@@ -478,7 +478,9 @@ describe("sssb pin: the secret scan's @sssb/tools floor (safeinsights/sssb#1114)
         const out = sssb(ws, ['pin'])
         expect(out.status).toBe(0)
         expect(out.stdout).toContain('0.2.0 -> 0.3.0')
-        expect(out.stdout).toContain('Every pin was already the release commit.')
+        expect(out.stdout).toContain(
+            'Every pin was already the release commit. Review the diff, then commit it with the package versions.',
+        )
         expect(out.stdout).not.toContain('nothing changed')
         expect(read(ws, WORKFLOW_FILE)).toContain("SSSB_TOOLS_FLOOR: '0.3.0'")
     })
@@ -515,6 +517,39 @@ describe("sssb pin: the secret scan's @sssb/tools floor (safeinsights/sssb#1114)
         expect(out.status).toBe(0)
         expect(out.stdout).toContain('no SSSB_TOOLS_FLOOR')
         expect(out.stdout).toContain('add it to that step')
+    })
+
+    it.each([
+        ['a flow map', '{ SSSB_TOOLS_FLOOR: 0.2.0 }'],
+        ['a space before the colon', 'SSSB_TOOLS_FLOOR : 0.2.0'],
+        ['a placeholder', 'SSSB_TOOLS_FLOOR: 0.x.y'],
+    ])('says it cannot edit a floor line written as %s, rather than that there is none', (_, line) => {
+        const workflow = WORKFLOW + floorStep('0.2.0').replace('SSSB_TOOLS_FLOOR: 0.2.0', line)
+        const { ws } = workspace('floor-odd', { workflow, tools: '^0.3.0' })
+        const out = sssb(ws, ['pin'])
+        expect(out.status).toBe(0)
+        expect(out.stdout).toContain('line this command cannot edit')
+        expect(out.stdout).not.toContain('no SSSB_TOOLS_FLOOR')
+        expect(read(ws, WORKFLOW_FILE)).toContain(line)
+    })
+
+    it('reads a range with leading zeros as npm does, and a part of ten digits as no version', () => {
+        const plan = (toolsSpec: string) =>
+            planPins({
+                commit: NEW,
+                version: '0.3.0',
+                repository: 'safeinsights/sssb',
+                workflows: [{ file: WORKFLOW_FILE, text: WORKFLOW + floorStep('0.2.0') }],
+                settings: null,
+                toolsSpec,
+            })
+        expect(plan('^0.003.01').files[0]!.text).toContain('SSSB_TOOLS_FLOOR: 0.3.1\n')
+        // At the floor already, written another way: no change to report.
+        const same = plan('^0.02.0').files[0]!.changes.filter((c) => c.floor)
+        expect(same).toEqual([expect.objectContaining({ from: '0.2.0', to: '0.2.0' })])
+        expect(plan('^0.2.0').files[0]!.text).toBe(plan('^0.02.0').files[0]!.text)
+        const long = plan('^0.1234567890.0')
+        expect(long.notes.join('\n')).toContain('is not a registry version')
     })
 
     it('keeps a CRLF workflow’s line endings and a trailing comment', () => {
