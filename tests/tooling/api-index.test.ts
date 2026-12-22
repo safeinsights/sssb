@@ -45,20 +45,99 @@ describe("@sssb/kit's API index", () => {
             ?.split('\n') ?? []
 
     it("lists a module's exports with the first sentence of their JSDoc", () => {
-        expect(section('authz/authorize')).toContainEqual(expect.stringMatching(/^- `authorize` \(function\): \S/))
+        expect(section('authz/authorize')).toContainEqual(
+            expect.stringMatching(/^- `authorize[(<][^`]*` \(function\): \S/),
+        )
     })
 
     it('follows `export *`, and describes a name a module imports and exports again from where it was declared', () => {
-        expect(section('core/webhook-signing')).toContainEqual(
-            expect.stringMatching(/^- `hmacSha256Hex` \(function\): \S/),
-        )
+        expect(section('core/webhook-signing')).toContainEqual(expect.stringMatching(/^- `hmacSha256Hex\(/))
         // `import type { EnrolledFactor } ...; export type { EnrolledFactor }`: a type, never a const.
-        expect(section('ports/second-factor')).toContainEqual(expect.stringMatching(/^- `EnrolledFactor` \(type\): \S/))
+        expect(section('ports/second-factor')).toContainEqual(
+            expect.stringMatching(/^- `EnrolledFactor[ `][^(]*\(type\): \S/),
+        )
     })
 
     it('describes the built subpath from its source, and a data file by what it is', () => {
         expect(section('testing/e2e').join('\n')).toMatch(/Built to/)
         expect(section('guide.md').join('\n')).toMatch(/Markdown document/)
+    })
+
+    it("gives a function's parameters and return type, and an interface's fields, on the entry's line (safeinsights/sssb#1160)", () => {
+        expect(section('core/time-zone')).toContainEqual(
+            expect.stringMatching(
+                /^- `formatInstant\(value: string \| number \| Date, options: FormatInstantOptions\): string` \(function\): \S/,
+            ),
+        )
+        expect(section('core/people-directory')).toContainEqual(
+            expect.stringMatching(
+                /^- `DirectoryEntry \{ id: string; name: string \| null; email: string \| null \}` \(interface\): \S/,
+            ),
+        )
+    })
+
+    it("gives the shapes an adopter's agent opened the kit's sources for (the 2026-12-21 agent trial)", () => {
+        const shell = section('demo-static/shell')
+        expect(shell).toContainEqual(expect.stringMatching(/^- `DemoShell\(props: DemoShellProps\)` \(function\)/))
+        expect(shell).toContain(
+            '  - `appRoute?: (route: string, person: SeedPerson, at: DemoShellAppRouteContext) => ReactElement | null`',
+        )
+        expect(section('demo-static/hash-route')).toContainEqual(
+            expect.stringMatching(
+                /^- `matchHashRoute<P extends string>\(pattern: P, route: string\): HashRouteMatch<P> \| null`/,
+            ),
+        )
+        // A long parameter list is written one parameter a line, an inline options type one field a line.
+        const names = section('server-lib/people-names')
+        const at = names.findIndex((line) => line.startsWith('- `loadPeopleNames('))
+        expect(names[at]).toMatch(
+            /^- `loadPeopleNames\(deps, user, ids, options\?\): Promise<PeopleNames>` \(function\)/,
+        )
+        expect(names.slice(at + 1, at + 6)).toEqual([
+            '  - `deps.db: DbPort`',
+            "  - `deps.auth: Pick<AuthPort, 'listMembers'>`",
+            '  - `user: AuthUser`',
+            '  - `ids: readonly string[]`',
+            '  - `options?: PeopleNamesOptions`',
+        ])
+        // A type built on a same-file type the module does not export shows that type's fields.
+        const abilities = section('core/abilities')
+        const actor = abilities.findIndex((line) => line.startsWith('- `AbilityActor` (type)'))
+        expect(abilities.slice(actor + 1, actor + 6)).toEqual(
+            expect.arrayContaining(['  - `userId: string`', '  - `role: Role`', '  - `activeOrgId: string`']),
+        )
+    })
+
+    it('bounds what one entry prints, and says what it left out', () => {
+        /** The script's own `entryLines`, run as the script is: in a process of its own. */
+        const entryLines = (...args: unknown[]): string[] => {
+            const run = spawnSync(
+                process.execPath,
+                [
+                    '--input-type=module',
+                    '-e',
+                    "const { entryLines } = await import('./packages/kit/scripts/api-index.mjs'); " +
+                        'process.stdout.write(JSON.stringify(entryLines(...JSON.parse(process.argv[1]))))',
+                    JSON.stringify(args),
+                ],
+                { cwd: REPO, encoding: 'utf8' },
+            )
+            expect(run.status, run.stderr).toBe(0)
+            return JSON.parse(run.stdout) as string[]
+        }
+        const many = Array.from({ length: 100 }, (_, i) => `m${i}: string`)
+        const lines = entryLines('Big', 'interface', '', [
+            { suffix: ` { ${many.join('; ')} }`, head: '', lines: many, more: 20 },
+        ])
+        expect(lines[0]).toBe('- `Big` (interface)')
+        expect(lines).toHaveLength(102)
+        expect(lines.at(-1)).toBe('  - ... and 20 more')
+        // A signature that holds a backtick keeps its code span whole.
+        expect(entryLines('Key', 'type', '', [{ suffix: ' = `k:${string}`', head: '', lines: [], more: 0 }])).toEqual([
+            '- `` Key = `k:${string}` `` (type)',
+        ])
+        // Every member line the real index prints fits its bound.
+        for (const line of index.split('\n').filter((l) => l.startsWith('  - `'))) expect(line.length).toBeLessThan(220)
     })
 
     it('keeps text inside code spans as written, so a grep for it finds it', () => {
