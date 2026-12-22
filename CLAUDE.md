@@ -231,7 +231,8 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   it unless the policy names it with a reason; `pnpm install` first, then `node scripts/licence-scan.mjs`) — see
   `.github/workflows/checks.yml` and `.github/workflows/app-checks.yml`.
 - Unit tests are colocated (`*.test.ts(x)`), run by Vitest — `vitest.config.ts` has ONE PROJECT PER APP (one for each
-  app the root's `sssb.apps` names, by `@sssb/tools/vitest`'s `workspaceAppProjects`, as a generated workspace's configs)
+  app the root's `sssb.apps` names, by `@sssb/tools/vitest`'s `workspaceAppProjects`, as a generated workspace's configs, each with a `<app>-routes`
+  project beside it that runs the app's route tests in Node, since happy-dom drops the `sec-*` headers they send)
   because `@sssb/app-config/*` is a bare specifier and a single alias can only name one app, PLUS a `kit`
   project that runs the packages' suites against the framework's own seam (`packages/kit/test-fixture`). SSSB's
   conformance suite (`@sssb/kit/testing`; its checks and fixed test names are `packages/kit/src/testing/checks.json`)

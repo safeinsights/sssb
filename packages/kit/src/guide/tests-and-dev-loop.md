@@ -11,6 +11,11 @@ Read this before writing tests, running the app in development, or ticking sched
   file sits in. Where a check that sets its own timeout (`rls-pglite`, `migration-order`, `app-roles`, `personal-data`,
   `demo-presets`) times out on a slow or loaded machine, raise the suite's `timeoutMs` (the least time each of those tests gets, in
   milliseconds; every other check keeps your Vitest `testTimeout`) rather than opting the check out.
+- Route tests run in Node, not happy-dom: the preset gives every test under `src/app/api`, and a `route.test.ts` beside
+  a route file, a Vitest project of its own, `<app>-routes`. happy-dom drops the `sec-*` request headers (and `cookie`,
+  `origin`), so a test that sends `sec-fetch-site: cross-site` would get a 200 from the cross-site guard there, with no
+  pragma to say why. A page's or a layout's test runs in happy-dom as before. To run both of an app's projects by name,
+  `vitest run --project '<app>*'`; `--project <app>` alone leaves the route tests out.
 - A spec that opens a menu or a panel right after a navigation presses again until it is open: before React hydrates
   the page, a press reaches no handler, and `next dev` compiles a page on its first visit. Press only while it is closed
   (`aria-expanded` is not `true`), since a press on an opening menu closes it. The generated app's `openUserMenu`

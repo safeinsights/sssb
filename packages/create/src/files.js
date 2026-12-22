@@ -294,15 +294,15 @@ const at = (relative: string) => fileURLToPath(new URL(relative, import.meta.url
 
 /**
  * The contract tests: each app's tests/contract (SSSB's contract runner, @sssb/kit/testing/contract) against real
- * Postgres, a database of the app's own. The preset's project for every app the root package.json's \`sssb.apps\`
- * names, narrowed to tests/contract, in Node, one file at a time, because every app's embedded Postgres takes the one
+ * Postgres, a database of the app's own. The preset's one project for every app the root package.json's \`sssb.apps\`
+ * names (\`routeProjects: false\`: a project of route tests would run these files twice), narrowed to tests/contract, in Node, one file at a time, because every app's embedded Postgres takes the one
  * port (CONTRACT_DATABASE_URL names a server instead; CI passes its service container's). The unit config never
  * reaches tests/contract.
  */
 export default defineConfig(async (): Promise<ViteUserConfig> => ({
     test: {
         fileParallelism: false,
-        projects: (await workspaceAppProjects({ root: at('.') })).map((project) => ({
+        projects: (await workspaceAppProjects({ root: at('.'), routeProjects: false })).map((project) => ({
             ...project,
             test: { ...project.test, environment: 'node', include: ['tests/contract/**/*.test.ts'] },
         })),

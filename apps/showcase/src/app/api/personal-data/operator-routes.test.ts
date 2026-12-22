@@ -1,5 +1,3 @@
-// @vitest-environment node
-// happy-dom (the default here) drops the forbidden `sec-*` request headers the cross-site guard reads.
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import { noteSessionOrg } from '@sssb/kit/testing/session-org'
