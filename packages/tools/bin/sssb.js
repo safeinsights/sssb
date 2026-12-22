@@ -81,7 +81,7 @@ const COMMANDS = {
     pin: {
         load: () => import('../src/commands/pin.js'),
         summary:
-            "raise the workflow's pin and the plugin marketplace's ref to the installed @sssb/kit's release commit",
+            "raise the workflow's pin and the plugin marketplace's ref to the installed @sssb/kit's release commit, and the secret scan's @sssb/tools floor to the root's range",
     },
     'check-e2e': {
         load: () => import('../src/commands/check-e2e.js'),
