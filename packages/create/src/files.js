@@ -255,8 +255,8 @@ export const ROOT_TSCONFIG = formatJson({
 })
 
 /**
- * The workspace's unit run: a Vitest project per app the root's `sssb.apps` names, from SSSB's preset, so a second app
- * joins it by its entry there (`sssb add-app` writes one).
+ * The workspace's unit run: two Vitest projects per app the root's `sssb.apps` names (its own, and `<app>-routes` for its
+ * route tests, in Node), from SSSB's preset, so a second app joins it by its entry there (`sssb add-app` writes one).
  */
 export const VITEST_CONFIG = `import { fileURLToPath } from 'node:url'
 import { workspaceAppProjects } from '@sssb/tools/vitest'
@@ -265,9 +265,10 @@ import { defineConfig, type ViteUserConfig } from 'vitest/config'
 const at = (relative: string) => fileURLToPath(new URL(relative, import.meta.url))
 
 /**
- * ONE PROJECT PER APP, from SSSB's preset (@sssb/tools/vitest), for every app the root package.json's \`sssb.apps\`
+ * PROJECTS PER APP, from SSSB's preset (@sssb/tools/vitest), for every app the root package.json's \`sssb.apps\`
  * names: the framework reads the app's registrations through the bare specifier \`@sssb/app-config/*\`, which one
- * project can resolve for one app only, so each app's project passes its own seam. Each app's conformance suite
+ * project can resolve for one app only, so each app's projects pass its own seam. A second project, \`<app>-routes\`,
+ * runs the app's route tests in Node, where happy-dom would drop the \`sec-*\` headers they send. Each app's conformance suite
  * (src/sssb.conformance.test.ts) runs in its project like any other test; \`pnpm exec sssb doctor\` fails if this
  * config stops running it.
  */
@@ -294,15 +295,15 @@ const at = (relative: string) => fileURLToPath(new URL(relative, import.meta.url
 
 /**
  * The contract tests: each app's tests/contract (SSSB's contract runner, @sssb/kit/testing/contract) against real
- * Postgres, a database of the app's own. The preset's project for every app the root package.json's \`sssb.apps\`
- * names, narrowed to tests/contract, in Node, one file at a time, because every app's embedded Postgres takes the one
+ * Postgres, a database of the app's own. The preset's one project for every app the root package.json's \`sssb.apps\`
+ * names (\`routeProjects: false\`: a project of route tests would run these files twice), narrowed to tests/contract, in Node, one file at a time, because every app's embedded Postgres takes the one
  * port (CONTRACT_DATABASE_URL names a server instead; CI passes its service container's). The unit config never
  * reaches tests/contract.
  */
 export default defineConfig(async (): Promise<ViteUserConfig> => ({
     test: {
         fileParallelism: false,
-        projects: (await workspaceAppProjects({ root: at('.') })).map((project) => ({
+        projects: (await workspaceAppProjects({ root: at('.'), routeProjects: false })).map((project) => ({
             ...project,
             test: { ...project.test, environment: 'node', include: ['tests/contract/**/*.test.ts'] },
         })),
@@ -587,15 +588,32 @@ jobs:
             # registry version package.json names (read as data: \`require\` would run a package.json.js), and its
             # command run from there: it loads only Node's own modules. No package-manager cache either: setup-node turns
             # one on when package.json's packageManager names npm, and runs npm in the checkout.
+            # A pull request could lower that range, in the same pull request, to a release that predates one of the
+            # check's passes, and its own check would then run without it. So the step refuses a range whose lower bound
+            # is below SSSB_TOOLS_FLOOR: the release of @sssb/create that wrote this file, which \`pnpm exec sssb pin\`
+            # raises to the lower bound of that range at each upgrade. Lowering the floor is an edit to this file.
             - uses: ${c.meta.actions['actions/setup-node']}
               with:
                   node-version-file: .nvmrc
                   package-manager-cache: false
             - name: gitleaks allowlist check (sssb check-gitleaks)
+              env:
+                  SSSB_TOOLS_FLOOR: ${c.meta.version}
               run: |
                   spec=$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).devDependencies?.['@sssb/tools'] ?? ''")
-                  if ! [[ "$spec" =~ ^[~^]?[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
+                  # Each part at most nine digits, so the comparison below cannot overflow the shell's integers.
+                  if ! [[ "$spec" =~ ^[~^]?[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}$ ]]; then
                       echo "package.json's @sssb/tools is not a registry version (^x.y.z, ~x.y.z or x.y.z): $spec" >&2
+                      exit 1
+                  fi
+                  if ! [[ "$SSSB_TOOLS_FLOOR" =~ ^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}$ ]]; then
+                      echo "SSSB_TOOLS_FLOOR is not a version (x.y.z): $SSSB_TOOLS_FLOOR" >&2
+                      exit 1
+                  fi
+                  IFS=. read -r have_major have_minor have_patch <<< "\${spec#[~^]}"
+                  IFS=. read -r floor_major floor_minor floor_patch <<< "$SSSB_TOOLS_FLOOR"
+                  if (( 10#$have_major != 10#$floor_major ? 10#$have_major < 10#$floor_major : 10#$have_minor != 10#$floor_minor ? 10#$have_minor < 10#$floor_minor : 10#$have_patch < 10#$floor_patch )); then
+                      echo "package.json's @sssb/tools ($spec) is below the secret scan's floor, $SSSB_TOOLS_FLOOR: a release before it may lack a pass of sssb check-gitleaks. Raise the range to $SSSB_TOOLS_FLOOR or later" >&2
                       exit 1
                   fi
                   tarball=$(cd "$RUNNER_TEMP" && npm pack "@sssb/tools@$spec" --silent)

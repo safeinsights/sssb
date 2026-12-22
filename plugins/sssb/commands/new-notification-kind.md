@@ -40,8 +40,8 @@ register:
 4. **Test**: assert produce → fan-out (the reference app's
    `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app-config/notifications.test.ts`). That test
    is the server's proof. On `pnpm dev` the generated app's bell shows the kind's in-app notice: its frame glue
-   (`src/app/[locale]/(protected)/frame-glue.tsx`) reads the feed from `src/app/api/notifications/` (SSSB's handlers)
-   and passes `bell` to `src/components/app-frame.tsx`. If the kind's notice leads somewhere, add its page to the
+   (`src/app/[locale]/(protected)/frame-glue.tsx`) reads the feed from `src/app/api/notifications/` (SSSB's
+   handlers, from `@sssb/kit/server-lib/notification-handlers`) and passes `bell` to `src/components/app-frame.tsx`. If the kind's notice leads somewhere, add its page to the
    glue's `notificationHref`. The generated app has no preferences on its profile screen: to offer them, add the
    reference app's route,
    `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app/api/notification-prefs/route.ts`.

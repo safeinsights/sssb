@@ -231,7 +231,8 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   it unless the policy names it with a reason; `pnpm install` first, then `node scripts/licence-scan.mjs`) — see
   `.github/workflows/checks.yml` and `.github/workflows/app-checks.yml`.
 - Unit tests are colocated (`*.test.ts(x)`), run by Vitest — `vitest.config.ts` has ONE PROJECT PER APP (one for each
-  app the root's `sssb.apps` names, by `@sssb/tools/vitest`'s `workspaceAppProjects`, as a generated workspace's configs)
+  app the root's `sssb.apps` names, by `@sssb/tools/vitest`'s `workspaceAppProjects`, as a generated workspace's configs, each with a `<app>-routes`
+  project beside it that runs the app's route tests in Node, since happy-dom drops the `sec-*` headers they send)
   because `@sssb/app-config/*` is a bare specifier and a single alias can only name one app, PLUS a `kit`
   project that runs the packages' suites against the framework's own seam (`packages/kit/test-fixture`). SSSB's
   conformance suite (`@sssb/kit/testing`; its checks and fixed test names are `packages/kit/src/testing/checks.json`)
@@ -268,6 +269,10 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   the showcase's Simulator (Jobs tab) starts and stops it inside the dev server
   (`apps/showcase/src/app/api/simulator/ticker`, 404 outside a simulated `next dev`: kit's `isSimulatedDevServer`).
   The playwright configs blank the variable and refuse to load while a ticking dev server's marker is live.
+- **A capability an app must wire adds its entry to `tests/tooling/capability-wiring.ts`** in the change that ships
+  it: a one-line kit handler, a plugin command, or the open issue that will give it one (`gap`), and where the starter
+  wires it. Its test fails a kit route handler (an export of a published subpath named for an HTTP verb) that no entry
+  names, and an entry the tree does not bear out.
 - **A PR that changes what ships to adopters adds a changeset** (`.changeset/README.md` has the template and what
   counts): every `@sssb/*` package's shipped files and `apps/starter`, the generator's template. It is the release-note entry, with a "Now deletable" part,
   and `changeset-required` in CI fails the PR without one. Adopters would see no difference: an empty changeset. A

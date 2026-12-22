@@ -1,5 +1,3 @@
-// @vitest-environment node
-// happy-dom (the default here) drops the forbidden `sec-*` request headers the guard reads.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
     AuthRequiredError,

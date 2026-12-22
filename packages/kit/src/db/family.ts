@@ -52,8 +52,12 @@ export interface DbFamily {
      * transaction SSSB does not own (an app's, handed to a function of SSSB's), whose pace is the app's to set, and
      * which may already hold locks of its own; the function that takes it there says why that cannot hang
      * (`revokePersonalTokensIn`, ./personal-tokens.ts).
+     *
+     * With `{ waitMs }` (a whole number of milliseconds, and the idle bound) the wait itself is bounded too: the same
+     * statement sets the transaction's `lock_timeout` before it waits, so a lock held longer fails the statement with
+     * SQLSTATE 55P03 (`lock_not_available`), and every later lock the transaction waits on (a row's) is bounded alike.
      */
-    lockKey(trx: Transaction<DB>, key: string, options?: { boundIdle?: boolean }): Promise<void>
+    lockKey(trx: Transaction<DB>, key: string, options?: { boundIdle?: boolean; waitMs?: number }): Promise<void>
     /**
      * The clock every EXPIRY is judged on, as a value to compare or write: `now()` in Postgres, the transaction's start.
      * Under the simulated database it is the Simulator's world clock instead (`setWorldClock`), bound as a timestamp,
@@ -201,6 +205,22 @@ const postgresFamily: DbFamily = {
     json: jsonb,
     lockRow: (query) => query.forUpdate(),
     lockKey: async (trx, key, options) => {
+        const waitMs = options?.waitMs
+        if (waitMs !== undefined) {
+            if (!Number.isInteger(waitMs) || waitMs < 1 || options?.boundIdle === false) {
+                throw new Error('family.lockKey: waitMs is a whole number above 0, and comes with the idle bound')
+            }
+            // The bound is set before the wait begins, in the same statement: the lock's argument reads the setting, so the
+            // lock cannot be taken before it. The setting is a bound parameter, `<n>ms`.
+            await sql`
+                SELECT pg_catalog.set_config('idle_in_transaction_session_timeout', '10s', true) AS timeout
+                FROM pg_catalog.set_config('lock_timeout', ${`${waitMs}ms`}, true) AS bound(setting),
+                    LATERAL pg_catalog.pg_advisory_xact_lock(
+                        pg_catalog.hashtextextended(${key}, 0 * pg_catalog.length(bound.setting))
+                    )
+            `.execute(trx)
+            return
+        }
         if (options?.boundIdle === false) {
             // The key is a bound parameter. A text column, not the lock's `void`, which the RDS Data API cannot return.
             await sql`

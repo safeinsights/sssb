@@ -1,5 +1,3 @@
-// @vitest-environment node
-// happy-dom (the default here) drops the content-length a PUT target signs.
 import { createHash, randomBytes } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { createFakeStorage, fakeStorage } from '@sssb/kit/adapters/fake/storage'

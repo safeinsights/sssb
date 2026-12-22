@@ -7,7 +7,7 @@ import { useState } from 'react'
 const LABEL_MAX = 100
 const CODE_MAX = 16
 const EXPIRY_CHOICES = ['30', '90', '365', 'never'] as const
-const KNOWN_ERRORS = ['too-many', 'invalid-label', 'invalid-expiry', 'team-changed'] as const
+const KNOWN_ERRORS = ['too-many', 'invalid-label', 'invalid-expiry', 'team-changed', 'late'] as const
 
 /**
  * The page of the device login (RFC 8628, safeinsights/sssb#108 phase 3): a person signed in TYPES the code a
