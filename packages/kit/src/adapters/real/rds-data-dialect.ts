@@ -576,13 +576,20 @@ class RdsDataDriver implements Driver {
      *   pages do not say that a throttled statement did not run, so a throttled one is not sent again.
      * - In a transaction, only until a statement has succeeded in it. After that the session existed, and a pause has
      *   ended it and the work in it: there is no transaction left to go on with.
-     * - A commit or a rollback, never.
+     * - A rollback after a throttle (safeinsights/sssb#358). Sending a rollback twice changes nothing: if the first one
+     *   ended the transaction, the second is answered that the transaction is not found, which `rollbackTransaction`
+     *   counts as done. Not sending it again would leave the transaction open, holding its locks (a claim's `FOR UPDATE`
+     *   rows, the migration lock), until the Data API ends it after three idle minutes. Any other failure of a rollback
+     *   is final, as before.
+     * - A commit, never: one whose first attempt went through would be answered that the transaction is not found, and
+     *   its outcome lost.
      */
     private mayResend(command: RdsDataCommand, error: unknown): boolean {
         if (command instanceof BeginTransactionCommand) {
             const reason = unavailableReason(error)
             return reason === 'resuming' || reason === 'throttled'
         }
+        if (command instanceof RollbackTransactionCommand) return unavailableReason(error) === 'throttled'
         if (!(command instanceof ExecuteStatementCommand) || !wasCancelledUnrun(error)) return false
         const { transactionId } = command.input
         return transactionId === undefined || !this.#usedTransactions.has(transactionId)
