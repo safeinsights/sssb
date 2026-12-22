@@ -133,8 +133,8 @@ ends as the signal asked.
   `pnpm-workspace.yaml` (each app's seam, `apps/*/src/app-config`, among its packages; SSSB's `allowBuilds`
   approvals, `dedupePeerDependents: false`, a `peerDependencyRules` entry that silences the eslint 10 warning
   from `eslint-plugin-react` and `eslint-plugin-jsx-a11y` (delete it when both declare eslint 10), and SSSB's
-  `minimumReleaseAge` with `@sssb/*` exempt), the Vitest configs on `@sssb/tools/vitest` (`vitest.config.ts` and
-  `vitest.contract.config.ts`, a project for each app `sssb.apps` names), `tsconfig.json`, `eslint.config.mjs` (for the root's own files), knip, jscpd,
+  `minimumReleaseAge` with `@sssb/*` exempt), the Vitest configs on `@sssb/tools/vitest` (`vitest.config.ts`, two projects for each app `sssb.apps` names, `<app>` and `<app>-routes`, its route tests in
+  Node, and `vitest.contract.config.ts`, one for each app, with `routeProjects: false`), `tsconfig.json`, `eslint.config.mjs` (for the root's own files), knip, jscpd,
   gitleaks, git-ignore and Prettier-ignore configs, and lint-staged's. `.editorconfig`, `.nvmrc`,
   `.prettierrc.json`, the two husky hooks, `commitlint.config.mjs` and `.github/scripts/secret-scan-range.sh` are copied from SSSB's root as they are.
 - **CI**: `.github/workflows/checks.yml`, on pushes to `main` and on pull requests, with three jobs. `sssb` calls
@@ -2024,7 +2024,7 @@ in them. The steps say why each is there:
    (`.claude/settings.json`, the `sssb` marketplace's `ref`), so a pin left behind runs the old release's checks and commands
    against the new packages. The installed kit records the commit as `commit` in its `dist/release.json`, and the command
    writes it to both, printing each pin it changed with the commit it replaced; run again, it changes nothing. It edits the
-   two files' text and nothing else in them but the version in a workflow comment (`# @sssb/create 0.2.0`, `# v0.2.0`) after the pin. It refuses, and writes nothing, when there is no commit to read (SSSB's own
+   two files' text and nothing else in them but the version in a workflow comment (`# @sssb/create 0.2.0`, `# v0.2.0`) after the pin and the secret scan's `SSSB_TOOLS_FLOOR`, which it only raises. It refuses, and writes nothing, when there is no commit to read (SSSB's own
    repository, where the kit is source, or a kit packed by hand without a stamp) or when a file is not the shape it
    edits: no workflow calls SSSB's reusable workflow, or `.claude/settings.json` is not JSON or declares no marketplace
    from SSSB's repository. When it refuses, make the two edits by hand, to the release's commit: the one `sssb doctor` names beside a pin that differs, or, for a kit with no stamp,
