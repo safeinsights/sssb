@@ -170,8 +170,9 @@ export function raiseFloors(workflows, toolsSpec) {
     }
     if (!found && workflows.some(({ text }) => text.includes('check-gitleaks')))
         notes.push(
-            `no ${FLOOR} in .github/workflows, though a workflow runs sssb check-gitleaks: add it to that step's env, ` +
-                "as SSSB's release notes for it say, so a pull request cannot run the check from an older @sssb/tools",
+            `no ${FLOOR} in .github/workflows, though a workflow runs sssb check-gitleaks: replace that step with the ` +
+                "one in SSSB's 0.40.0 release notes, its env and the script lines that read it (an env alone checks " +
+                'nothing), so a pull request cannot run the check from an older @sssb/tools',
         )
     return { texts, changes, notes }
 }

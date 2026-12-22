@@ -2028,14 +2028,16 @@ in them. The steps say why each is there:
    repository, where the kit is source, or a kit packed by hand without a stamp) or when a file is not the shape it
    edits: no workflow calls SSSB's reusable workflow, or `.claude/settings.json` is not JSON or declares no marketplace
    from SSSB's repository. When it refuses, make the two edits by hand, to the release's commit: the one `sssb doctor` names beside a pin that differs, or, for a kit with no stamp,
-   which doctor cannot compare, the one the release's tag `v<version>` names; the pin takes the SHA, never the tag, and set
-   the secret scan's `SSSB_TOOLS_FLOOR` to the lower bound of your `@sssb/tools` range, as the command would. A workspace with no `.claude/settings.json` has no second pin, and the command raises
+   which doctor cannot compare, the one the release's tag `v<version>` names; the pin takes the SHA, never the tag, and raise
+   the secret scan's `SSSB_TOOLS_FLOOR`, where the workflow declares one, to the lower bound of your `@sssb/tools` range, as the command would. A workspace with no `.claude/settings.json` has no second pin, and the command raises
    the first alone. It also raises the secret scan's floor, `SSSB_TOOLS_FLOOR` in the `secret-scan` job's check step, to
    the lower bound of your root `package.json`'s `@sssb/tools` range, and never lowers it: the check then refuses any
-   range below that. A workflow generated before the floor has none, and the command says so: add the step's `env` and
-   its refusal as the release notes that brought it show (safeinsights/sssb#1114). Then each person updates their installed plugin: `claude plugin marketplace update sssb`, then
+   range below that. A workflow generated before the floor has none, and the command says so: the floor is 0.40.0's optional
+   scaffold entry, which replaces the whole check step, its `env` and the script lines that read it, since an `env` alone
+   checks nothing (safeinsights/sssb#1114). Then each person updates their installed plugin: `claude plugin marketplace update sssb`, then
    `claude plugin update sssb@sssb --scope project`, and restarts Claude Code (the update applies on restart).
-5. **Apply each entry's "To adopt"**, section by section:
+5. **Apply each required entry's "To adopt"**, and each optional one's you choose, section by section (an optional
+   entry asks nothing of you: leaving it breaks nothing):
     - **Seam changes**: what your app must say or satisfy to build (next section). `pnpm typecheck` and `pnpm lint`
       point at most of them, the conformance suite and `sssb doctor` at the rest.
     - **Framework migrations**: they run with your app's own migrations, in order; an entry says what to order

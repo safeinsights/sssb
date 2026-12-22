@@ -13,7 +13,9 @@ each one changed. This command is the release you are on; where it and the new r
    version, and each opens with "Upgrading to this release", the steps below as commands with its version. Sort each
    entry by its Action and section:
     - **`required`**: the work. You apply its To adopt in step 6.
-    - **`optional`**: a choice. List them for the person, with what each offers; apply only those they choose.
+    - **`optional`**: a choice. List them for the person, with what each offers; apply only those they choose. With
+      no one to choose, apply none and list them in your report: an optional entry asks nothing, so leaving it breaks
+      nothing.
     - **Operator actions**: things done on a deployment (a variable to set, a secret, a resource), often "before you
       deploy". You cannot do them: list them for the person as what must be done before the upgraded app is deployed,
       and never work around one in code.
@@ -39,7 +41,8 @@ each one changed. This command is the release you are on; where it and the new r
 5. **Raise the pins**: `pnpm exec sssb pin` moves the CI workflow's pin and the plugin marketplace's to the release's
    commit (if it refuses, the notes say which lines to edit by hand: name the commit's SHA, never a tag), and raises
    the secret scan's `SSSB_TOOLS_FLOOR` to the lower bound of the root `package.json`'s `@sssb/tools` range. If it says
-   the workflow has no floor, add it to the `secret-scan` job's check step as the release notes show. Each person
+   the workflow has no floor, the floor is 0.40.0's optional scaffold entry: if it is chosen (step 1), replace the whole
+   check step with the one that entry gives, since a floor in the step's `env` alone checks nothing. Each person
    then updates the plugin and restarts Claude Code; until then the old commands run:
 
     ```sh
