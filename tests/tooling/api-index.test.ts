@@ -151,6 +151,18 @@ describe("@sssb/kit's API index", () => {
         expect(data.slice(entry + 1, entry + 3)).toEqual(['  - `{`', '  - `    [T in keyof Tables & string]: {`'])
     })
 
+    it('says an async function with no written return type answers a promise (wave-7 review)', () => {
+        expect(section('testing/e2e')).toContainEqual(
+            expect.stringMatching(/^- `pressNext\(page: TourPage\): Promise<\.\.\.>` \(function\): \S/),
+        )
+    })
+
+    it('cuts a const value too long for its line, rather than leaving it out (wave-7 review)', () => {
+        // `FrameworkAuditAction` is `(typeof FRAMEWORK_AUDIT_ACTIONS)[number]`: the value is what names its verbs.
+        const line = section('core/audit').find((l) => l.startsWith('- `FRAMEWORK_AUDIT_ACTIONS'))
+        expect(line).toMatch(/^- `FRAMEWORK_AUDIT_ACTIONS = \['membership\.invited', .* \.\.\.` \(const\): \S/)
+    })
+
     it("shows an overloaded function by its overloads, never its implementation's signature", () => {
         const authz = section('authz/authorize')
         const at = authz.findIndex((line) => line.startsWith('- `authorize('))
