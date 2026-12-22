@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '@sssb/tools/testing/tmp-dir'
 import { seedPeople } from '../../../../tests/people'

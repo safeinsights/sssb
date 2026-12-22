@@ -271,8 +271,13 @@ describe('@sssb/create: the generated workspace', () => {
         )
         expect(readJson(ws, 'package.json').sssb).toEqual({ apps: ['apps/acme'] })
         // The Vitest configs read the one list of apps, sssb.apps, rather than keeping a copy (`sssb add-app` adds to it).
-        for (const config of ['vitest.config.ts', 'vitest.contract.config.ts']) {
-            expect(read(ws, config)).toContain("workspaceAppProjects({ root: at('.') })")
+        // The contract run takes the one project of each app: a project for its route tests would run those files twice.
+        const call = {
+            'vitest.config.ts': "{ root: at('.') }",
+            'vitest.contract.config.ts': "{ root: at('.'), routeProjects: false }",
+        }
+        for (const [config, options] of Object.entries(call)) {
+            expect(read(ws, config)).toContain(`workspaceAppProjects(${options})`)
             expect(read(ws, config)).not.toContain('acme')
         }
         expect(readJson(ws, 'knip.json').workspaces).toHaveProperty(['apps/acme'])

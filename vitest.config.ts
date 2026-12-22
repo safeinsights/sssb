@@ -18,8 +18,8 @@ const at = (relative: string) => fileURLToPath(new URL(relative, import.meta.url
  */
 
 /**
- * ONE PROJECT PER APP, from the preset every SSSB app uses (@sssb/tools/vitest), the reason this file has projects
- * at all. `@sssb/app-config/*` is the seam the framework resolves app vocabulary through (ADR-0012), and it is a
+ * PROJECTS PER APP (the app's own, and `<app>-routes`, its route tests in Node), from the preset every SSSB app uses
+ * (@sssb/tools/vitest), the reason this file has projects at all. `@sssb/app-config/*` is the seam the framework resolves app vocabulary through (ADR-0012), and it is a
  * BARE SPECIFIER: a single global alias can only ever point at one app. With two apps a shared alias would silently
  * bind the framework's tests to whichever app happened to be listed first, and the other app's registrations would
  * never execute. So each app gets its own project, rooted at the app, with its own seam passed explicitly, and each
