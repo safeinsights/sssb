@@ -538,7 +538,8 @@ describe("sssb pin: the secret scan's @sssb/tools floor (safeinsights/sssb#1114)
         const out = sssb(ws, ['pin'])
         expect(out.status).toBe(0)
         expect(out.stdout).toContain('no SSSB_TOOLS_FLOOR')
-        expect(out.stdout).toContain('add it to that step')
+        expect(out.stdout).toContain('replace that step')
+        expect(out.stdout).toContain('an env alone checks nothing')
     })
 
     it.each([
