@@ -1,5 +1,17 @@
 # @sssb/tools
 
+## 0.40.0
+
+### Minor Changes
+
+- Route tests run in Node
+
+### Patch Changes
+
+- `sssb pin` raises the secret scan's `@sssb/tools` floor
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.40.0/docs/releases/v0.40.0.md
+
 ## 0.39.0
 
 ### Patch Changes

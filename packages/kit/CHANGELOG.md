@@ -1,5 +1,15 @@
 # @sssb/kit
 
+## 0.40.0
+
+### Patch Changes
+
+- The API index gives each export's signature
+- A throttled Data API rollback is sent again, so its transaction no longer holds its locks for three minutes
+- A mint or a login approval answers late after ten seconds behind the person's lock
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.40.0/docs/releases/v0.40.0.md
+
 ## 0.39.0
 
 ### Minor Changes
