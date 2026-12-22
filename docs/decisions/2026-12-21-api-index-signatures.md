@@ -28,7 +28,9 @@ gives signatures; decided while building it:
    or its members a line each when that is too long; a private type it names in turn is shown the same way, at most 12
    types and 100 `where` lines per signature, beside its own 100 (`DB` reaches the type bound: its tables' private row
    types, 122 lines under its entry). A reference to an
-   exported type is left as its name, since that type has an entry of its own.
+   exported type is left as its name. A type exported from a published subpath has an entry of its own there; one
+   exported only from a module that is not published (`TourPage` in the e2e helpers) has none, which the wave-7 review
+   filed as safeinsights/sssb#1197.
 4. **Size.** The index grows from 160,864 to 293,655 bytes (1,980 to 3,585 lines), measured on `int-p2-wave7` with
    and without this change. It is read by search, not loaded,
    so the size buys lines that answer a search; the bound keeps one entry from swamping a section.
