@@ -1,8 +1,8 @@
 // @ts-check
 // THE API INDEX (safeinsights/sssb#854): writes `dist/api-index.md`, which ships with the package (`dist` is in the
 // `files` allowlist). For every published subpath, a key of `package.json`'s `exports` map but `.` and `./package.json`,
-// it lists the names the module exports (re-exports followed through relative specifiers) with the first sentence of
-// each one's JSDoc, so an adopter's agent reads one file for signatures' whereabouts instead of grepping the sources.
+// it lists the names the module exports (re-exports followed through relative specifiers), each with its signature
+// (below) and the first sentence of its JSDoc, so an adopter's agent reads one file instead of the kit's sources.
 //
 //   node packages/kit/scripts/api-index.mjs                write dist/api-index.md
 //   node packages/kit/scripts/api-index.mjs --out <file>   write it there instead
@@ -491,7 +491,7 @@ export function buildIndex() {
         '# @sssb/kit API index',
         '',
         `Generated when \`@sssb/kit\` is packed (its \`scripts/api-index.mjs\`), from the package's \`exports\` map and its JSDoc; do not edit. ${subpaths.length} published subpaths, each a key of \`exports\`, imported as \`@sssb/kit/<subpath>\`; nothing else in the package is surface.`,
-        'Each section lists what the module exports with the first sentence of its JSDoc, names alphabetically. Search it from the app directory (`grep -n "notifyMember" node_modules/@sssb/kit/dist/api-index.md`) before opening a source file, then open the one module named.',
+        "Each section lists what the module exports, names alphabetically, each with its signature as declared (a function's parameters and return type, an interface's or a type's fields, a component's props) and the first sentence of its JSDoc. A signature too long for one line is written one parameter or member a line beneath the name, at most 100 of them. Search it from the app directory (`grep -n \"notifyMember\" node_modules/@sssb/kit/dist/api-index.md`) before opening a source file, then open the one module named.",
         '',
     ]
     for (const key of subpaths) {

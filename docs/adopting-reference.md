@@ -518,8 +518,8 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`), each
-the module it names; `node_modules/@sssb/kit/dist/api-index.md`, generated when the package is packed, lists them and
-says how many there are. The
+the module it names; `node_modules/@sssb/kit/dist/api-index.md`, generated when the package is packed, lists them,
+says how many there are, and gives each export's signature. The
 other modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
