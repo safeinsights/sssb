@@ -151,6 +151,12 @@ function privateTypes(source) {
     return found
 }
 
+/** A member's line under `prefix` (`props.`), after its modifiers: `readonly props.url: string`. @param {string} prefix @param {string} text */
+function prefixed(prefix, text) {
+    const modifiers = /^((?:readonly|static|abstract|public|protected|private) )+/.exec(text)?.[0] ?? ''
+    return `${modifiers}${prefix}${text.slice(modifiers.length)}`
+}
+
 /**
  * A private interface's member lines, its private bases' members first and any other base said as `extends`.
  * @param {ts.InterfaceDeclaration} decl @param {ts.SourceFile} source @param {string} prefix
@@ -165,9 +171,9 @@ function interfaceMembers(decl, source, prefix) {
                 ? privateTypes(source).get(base.expression.text)
                 : undefined
         if (local && ts.isInterfaceDeclaration(local)) lines.push(...interfaceMembers(local, source, prefix))
-        else lines.push(`${prefix}(extends ${flat(base, source)})`)
+        else lines.push(`${prefix ? `${prefix.slice(0, -1)} ` : ''}extends ${flat(base, source)}`)
     }
-    lines.push(...decl.members.map((m) => `${prefix}${flat(m, source)}`))
+    lines.push(...decl.members.map((m) => prefixed(prefix, flat(m, source))))
     return lines
 }
 
@@ -179,7 +185,7 @@ function interfaceMembers(decl, source, prefix) {
  */
 function membersOf(type, source, prefix = '') {
     if (ts.isParenthesizedTypeNode(type)) return membersOf(type.type, source, prefix)
-    if (ts.isTypeLiteralNode(type)) return type.members.map((m) => `${prefix}${flat(m, source)}`)
+    if (ts.isTypeLiteralNode(type)) return type.members.map((m) => prefixed(prefix, flat(m, source)))
     if (ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && !type.typeArguments) {
         const local = privateTypes(source).get(type.typeName.text)
         if (local && ts.isInterfaceDeclaration(local)) return interfaceMembers(local, source, prefix)
@@ -205,36 +211,63 @@ function printedLines(type, source) {
         .filter((l) => l.trim())
 }
 
+/** The most same-file private types one entry's `where` lines show, and the most lines they take. */
+const WHERE_TYPES_MAX = 12
+
+/** The same-file private types a type opens into its members, so a `where` line need not show them. @param {ts.TypeNode} type */
+function openedNames(type) {
+    if (ts.isParenthesizedTypeNode(type)) return openedNames(type.type)
+    if (ts.isIntersectionTypeNode(type)) return type.types.flatMap(openedNames)
+    return ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && !type.typeArguments
+        ? [type.typeName.text]
+        : []
+}
+
 /**
- * `where` lines for the same-file private types `nodes` name and the signature has not opened: each as
- * `where Name: …` on one line, or its members a line each (`Name.field: T`) when it is too long.
- * @param {(ts.Node | undefined)[]} nodes @param {ts.SourceFile} source @param {Set<string>} opened
+ * `where` lines for the same-file private types `nodes` name and the signature has not opened, and those those types
+ * name in turn: each as its declaration on one line (`where HasHeaders { readonly headers: Pick<Headers, 'get'> }`,
+ * `where PatternParams<P extends string> = …`), or its members a line each (`where JobContext.db: DbPort`) when that
+ * is too long. At most WHERE_TYPES_MAX types and MEMBERS_MAX lines, then a line saying what was left out.
+ * @param {(ts.Node | undefined)[]} nodes @param {ts.SourceFile} source @param {Iterable<string>} opened
  * @returns {string[]}
  */
 function whereLines(nodes, source, opened) {
+    const skip = new Set(opened)
     /** @type {string[]} */
     const named = []
     /** @param {ts.Node} node */
     const visit = (node) => {
         if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
             const name = node.typeName.text
-            if (privateTypes(source).has(name) && !opened.has(name) && !named.includes(name)) named.push(name)
+            if (privateTypes(source).has(name) && !skip.has(name) && !named.includes(name)) named.push(name)
         }
         ts.forEachChild(node, visit)
     }
     for (const node of nodes) if (node) visit(node)
     /** @type {string[]} */
     const lines = []
-    for (const name of named) {
+    // A private type a shown one names is shown too, once: `named` grows as each declaration is visited.
+    for (let i = 0; i < named.length && i < WHERE_TYPES_MAX; i++) {
+        const name = /** @type {string} */ (named[i])
         const decl = /** @type {ts.InterfaceDeclaration | ts.TypeAliasDeclaration} */ (privateTypes(source).get(name))
+        skip.add(name)
+        visit(decl)
+        // The declaration as written, less its keyword: `HasHeaders { … }`, `Params<P> = …`.
+        const one = `where ${flat(decl, source).replace(/^(?:declare )?(?:interface|type) /, '')}`
         const members = ts.isInterfaceDeclaration(decl)
-            ? interfaceMembers(decl, source, '')
-            : membersOf(decl.type, source)
-        const one = members ? `{ ${members.join('; ')} }` : flat(decl.type, source)
-        if (`where ${name}: ${one}`.length <= MEMBER_MAX || !members) lines.push(`where ${name}: ${one}`)
-        else lines.push(...members.map((m) => `where ${name}.${m}`))
+            ? interfaceMembers(decl, source, `${name}.`)
+            : membersOf(decl.type, source, `${name}.`)
+        if (one.length <= MEMBER_MAX || !members) lines.push(one)
+        else lines.push(...members.map((m) => `where ${m}`))
     }
-    return lines
+    const shown = lines.slice(0, MEMBERS_MAX)
+    const leftTypes = Math.max(0, named.length - WHERE_TYPES_MAX)
+    const leftLines = lines.length - shown.length
+    if (leftTypes || leftLines)
+        shown.push(
+            `where ... ${[leftLines && `${leftLines} more lines`, leftTypes && `${leftTypes} more types`].filter(Boolean).join(' and ')}`,
+        )
+    return shown
 }
 
 /** A parameter's name as a signature shows it. @param {ts.ParameterDeclaration} p @param {string} fn */
@@ -270,8 +303,7 @@ function functionSignature(fn, source, name) {
     const opened = new Set()
     for (const { p, label } of params) {
         const expanded = p.type ? membersOf(p.type, source, `${label.replace(/\?$/, '')}.`) : null
-        if (expanded && p.type && ts.isTypeReferenceNode(p.type) && ts.isIdentifier(p.type.typeName))
-            opened.add(p.type.typeName.text)
+        if (expanded && p.type) for (const n of openedNames(p.type)) opened.add(n)
         if (expanded) lines.push(...expanded)
         else lines.push(p.type ? `${label}: ${flat(p.type, source)}` : label)
     }
@@ -280,7 +312,7 @@ function functionSignature(fn, source, name) {
         `${generics}(${whole})${returns}`,
         `${generics}(${params.map(({ label }) => label).join(', ')})${returns}`,
         lines,
-        whereLines(named, source, new Set()),
+        whereLines(named, source, []),
         whereLines(named, source, opened),
     )
 }
@@ -293,18 +325,21 @@ function functionSignature(fn, source, name) {
  */
 function typeSignature(lead, type, source) {
     const whole = flat(type, source)
+    // Members where it has them, alternatives for a union, else the type on one line where it fits one, and its
+    // printed lines only past that (a mapped type).
     const members =
         membersOf(type, source) ??
-        (ts.isUnionTypeNode(type) ? type.types.map((t) => `| ${flat(t, source)}`) : printedLines(type, source))
-    // A type opened into members is shown by them when it is too long; when it fits, a private type it names is not.
-    const opened = ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) ? [type.typeName.text] : []
-    const opens = !!membersOf(type, source)
+        (ts.isUnionTypeNode(type)
+            ? type.types.map((t) => `| ${flat(t, source)}`)
+            : whole.length <= MEMBER_MAX
+              ? [whole]
+              : printedLines(type, source))
     return signature(
         `${lead}${whole}`,
         lead.trimEnd(),
         members,
-        whereLines([type], source, new Set()),
-        opens ? [] : whereLines([type], source, new Set(opened)),
+        whereLines([type], source, []),
+        whereLines([type], source, membersOf(type, source) ? openedNames(type) : []),
     )
 }
 
@@ -332,7 +367,11 @@ function signatureOf(st, source, name) {
         lines.push(...st.members.map((m) => flat(m, source)))
         const extendsText = shownBases.length ? ` extends ${shownBases.join(', ')}` : ''
         const body = lines.length ? ` { ${lines.join('; ')} }` : ' {}'
-        return signature(`${generics}${extendsText}${body}`, `${generics}${extendsText}`, lines)
+        // The private types its members name; a private base is already opened into its members.
+        const bases = (st.heritageClauses ?? []).flatMap((h) => h.types)
+        const opened = bases.flatMap((b) => (ts.isIdentifier(b.expression) ? [b.expression.text] : []))
+        const where = whereLines([...st.members, ...bases], source, opened)
+        return signature(`${generics}${extendsText}${body}`, `${generics}${extendsText}`, lines, where)
     }
     if (ts.isTypeAliasDeclaration(st))
         return typeSignature(`${genericsOf(st.typeParameters, source)} = `, st.type, source)
@@ -509,8 +548,10 @@ function exportsOf(file) {
         if (!had) entries.set(name, { name, kind, doc, sigs: [...sigs] })
         else {
             if (!had.doc && doc) had.doc = doc
-            // An overload: each declaration of the name adds its signature.
-            for (const sig of sigs) if (!had.sigs.some((s) => s.suffix === sig.suffix)) had.sigs.push(sig)
+            // An overload: each declaration of a function adds its signature. A value and a type of one name, or merged
+            // interfaces, keep the first.
+            if (had.kind === 'function' && kind === 'function')
+                for (const sig of sigs) if (!had.sigs.some((s) => s.suffix === sig.suffix)) had.sigs.push(sig)
         }
     }
     // A function with overloads is shown by its overloads, never by its implementation's signature.
@@ -559,8 +600,9 @@ function exportsOf(file) {
                 const sig = implementation ? null : d.sig !== undefined ? d.sig : signatureOf(st, source, d.name)
                 const sigs = sig ? [sig] : []
                 const known = locals.get(d.name)
-                if (known) for (const s of sigs) known.sigs.push(s)
-                else locals.set(d.name, { kind: d.kind, doc, sigs })
+                if (known) {
+                    if (known.kind === 'function' && d.kind === 'function') for (const s of sigs) known.sigs.push(s)
+                } else locals.set(d.name, { kind: d.kind, doc, sigs })
                 if (exported(st)) add(isDefault(st) ? 'default' : d.name, d.kind, doc, sigs)
             }
         } else if (ts.isExportAssignment(st) && !st.isExportEquals) add('default', 'default', docOf(st), [])

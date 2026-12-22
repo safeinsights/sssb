@@ -128,7 +128,24 @@ describe("@sssb/kit's API index", () => {
         // A same-file type the module does not export, which no other entry shows, on a `where` line.
         const headers = section('adapters/edge-headers')
         const address = headers.findIndex((line) => line.startsWith('- `clientAddress(request: HasHeaders)'))
-        expect(headers[address + 1]).toMatch(/^ {2}- `where HasHeaders: \{ readonly headers: /)
+        expect(headers[address + 1]).toBe("  - `where HasHeaders = { readonly headers: Pick<Headers, 'get'> }`")
+        // An interface's members name one too, and a private type an intersection is built of is followed.
+        expect(section('server-lib/assistant')).toContainEqual(
+            expect.stringMatching(/^ {2}- `where AssistantTool \{ def: LlmToolDef; /),
+        )
+        expect(section('core/notifications')).toContain(
+            '  - `where NotificationPayloadMap = FrameworkNotificationPayloadMap & AppNotificationPayloadMap`',
+        )
+        // An intersection part with no members of its own is said as what the parameter is joined with.
+        expect(section('adapters/real/pending-security-screen')).toContainEqual(
+            expect.stringMatching(/^ {2}- `props & Pick<SecurityScreenProps, /),
+        )
+        // A type too long for a line and with no members to open (a mapped type) is its printed text, a line at a time.
+        const data = section('core/personal-data')
+        const entry = data.findIndex((line) =>
+            line.startsWith('- `PersonalDataTableEntry<Tables = AppTables> =` (type)'),
+        )
+        expect(data.slice(entry + 1, entry + 3)).toEqual(['  - `{`', '  - `    [T in keyof Tables & string]: {`'])
     })
 
     it('bounds what one entry prints, and says what it left out', () => {
