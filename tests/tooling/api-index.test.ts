@@ -130,6 +130,9 @@ describe("@sssb/kit's API index", () => {
         const address = headers.findIndex((line) => line.startsWith('- `clientAddress(request: HasHeaders)'))
         expect(headers[address + 1]).toBe("  - `where HasHeaders = { readonly headers: Pick<Headers, 'get'> }`")
         // An interface's members name one too, and a private type an intersection is built of is followed.
+        expect(section('core/notifications')).toContainEqual(
+            expect.stringMatching(/^ {2}- `where FrameworkNotificationPayloadMap\.'org\.invited': /),
+        )
         expect(section('server-lib/assistant')).toContainEqual(
             expect.stringMatching(/^ {2}- `where AssistantTool \{ def: LlmToolDef; /),
         )
@@ -148,23 +151,54 @@ describe("@sssb/kit's API index", () => {
         expect(data.slice(entry + 1, entry + 3)).toEqual(['  - `{`', '  - `    [T in keyof Tables & string]: {`'])
     })
 
+    it("shows an overloaded function by its overloads, never its implementation's signature", () => {
+        const authz = section('authz/authorize')
+        const at = authz.findIndex((line) => line.startsWith('- `authorize('))
+        expect(authz[at]).toMatch(
+            /^- `authorize\(actor: Actor, action: AbilityAction, subject: AbilitySubject\): void`/,
+        )
+        expect(authz[at + 1]).toMatch(/^ {2}- overload: `authorize\(user: AuthUser, activeOrgId: string, /)
+        expect(authz.join('\n')).not.toContain('authorize(...args')
+    })
+
+    it('shows at most 12 private types under one entry, and says how many more', () => {
+        const schema = section('db/schema')
+        const at = schema.findIndex((line) => line.startsWith('- `DB extends AppTables` (interface)'))
+        const end = schema.findIndex((line, i) => i > at && line.startsWith('- '))
+        const lines = schema.slice(at + 1, end === -1 ? undefined : end)
+        const types = new Set(
+            lines.flatMap((line) => /^ {2}- `where (\w+)/.exec(line)?.[1] ?? []).filter((t) => t !== '...'),
+        )
+        expect(types.size).toBe(12)
+        expect(lines).toContainEqual(expect.stringMatching(/^ {2}- `where \.\.\. \d+ more types`$/))
+    })
+
     it('bounds what one entry prints, and says what it left out', () => {
-        /** The script's own `entryLines`, run as the script is: in a process of its own. */
-        const entryLines = (...args: unknown[]): string[] => {
+        /** One of the script's own exports, run as the script is: in a process of its own. */
+        function runScript<T>(name: 'entryLines' | 'signature', args: unknown[]): T {
             const run = spawnSync(
                 process.execPath,
                 [
                     '--input-type=module',
                     '-e',
-                    "const { entryLines } = await import('./packages/kit/scripts/api-index.mjs'); " +
-                        'process.stdout.write(JSON.stringify(entryLines(...JSON.parse(process.argv[1]))))',
-                    JSON.stringify(args),
+                    "const kit = await import('./packages/kit/scripts/api-index.mjs'); " +
+                        'const [name, args] = JSON.parse(process.argv[1]); ' +
+                        'process.stdout.write(JSON.stringify(kit[name](...args)))',
+                    JSON.stringify([name, args]),
                 ],
                 { cwd: REPO, encoding: 'utf8' },
             )
             expect(run.status, run.stderr).toBe(0)
-            return JSON.parse(run.stdout) as string[]
+            return JSON.parse(run.stdout) as T
         }
+        const entryLines = (...args: unknown[]): string[] => runScript<string[]>('entryLines', args)
+        // The cut itself: a signature keeps 100 of its lines and counts the rest.
+        const cut = runScript<{ lines: string[]; more: number }>('signature', [
+            '',
+            '',
+            Array.from({ length: 120 }, (_, i) => `m${i}: string`),
+        ])
+        expect([cut.lines.length, cut.more]).toEqual([100, 20])
         const many = Array.from({ length: 100 }, (_, i) => `m${i}: string`)
         const lines = entryLines('Big', 'interface', '', [
             { suffix: ` { ${many.join('; ')} }`, head: '', lines: many, more: 20, where: [], whereOpen: [] },

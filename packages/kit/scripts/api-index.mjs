@@ -70,12 +70,14 @@ export function firstSentence(text) {
 // `formatInstant(value: string | number | Date, options: FormatInstantOptions): string`. A longer one is written as the
 // name, then one indented line per parameter or member, at most MEMBERS_MAX of them (a line saying how many more were
 // left out ends the list), each cut at MEMBER_MAX characters: a union one alternative a line, and any other type that
-// has no members (a mapped type) a line of its printed text at a time. Each further overload is written the same way,
-// under an `overload:` line, at most OVERLOADS_MAX overloads in all. A parameter whose type is written inline (a
-// component's props) is opened into its members when the signature is too long for its line. A same-file type the
-// module does not export, which no other entry of the index shows, is opened too: into members where an exported type
-// is built on it (`AbilityActor` on `PersonActorFields`), and otherwise on a `where` line under the entry, whatever
-// the entry's length (`where JobContext: { ... }`).
+// has no members and is longer than MEMBER_MAX (a mapped type) a line of its printed text at a time. Each further
+// overload is written the same way, under an `overload:` line, at most OVERLOADS_MAX overloads in all. A parameter
+// whose type is written inline (a component's props), or is a same-file type the module does not export, is opened
+// into its members when the signature is too long for its line. A same-file type the module does not export has no
+// entry of its own, so it is shown under each entry that names it: opened into members where an exported type is
+// built on it (`AbilityActor` on `PersonActorFields`), and otherwise on a `where` line, whatever the entry's length
+// (`where HasHeaders = { readonly headers: Pick<Headers, 'get'> }`, or `where JobContext.db: DbPort` a member a line).
+// The MEMBERS_MAX bound holds for a signature's own lines and, apart, for its `where` lines.
 // ---------------------------------------------------------------------------------------------------------------------
 const SIGNATURE_MAX = 160
 const MEMBER_MAX = 200
@@ -90,8 +92,9 @@ function printed(node, source) {
 }
 
 /**
- * A node as code on one line. Only the line breaks the printer put in are folded (a template's own text is left as it
- * is), with the separator or trailing comma before them: `{ a: A; b: B }`, `['a', 'b']`.
+ * A node as code on one line: every line break folded, with the separator or trailing comma before a closing bracket,
+ * and `{ }` written `{}`: `{ a: A; b: B }`, `['a', 'b']`. A line break or a `{ }` inside a string, template or regular
+ * expression is folded too, which no export of the kit's shows today.
  * @param {ts.Node} node @param {ts.SourceFile} source
  */
 function flat(node, source) {
@@ -121,7 +124,7 @@ function cut(text, max) {
  * @param {string[]} [whereOpen]
  * @returns {Signature}
  */
-function signature(suffix, head, lines, where = [], whereOpen = where) {
+export function signature(suffix, head, lines, where = [], whereOpen = where) {
     return {
         suffix,
         head,
@@ -225,7 +228,7 @@ function openedNames(type) {
 
 /**
  * `where` lines for the same-file private types `nodes` name and the signature has not opened, and those those types
- * name in turn: each as its declaration on one line (`where HasHeaders { readonly headers: Pick<Headers, 'get'> }`,
+ * name in turn: each as its declaration on one line (`where AssistantTool { def: LlmToolDef; … }`,
  * `where PatternParams<P extends string> = …`), or its members a line each (`where JobContext.db: DbPort`) when that
  * is too long. At most WHERE_TYPES_MAX types and MEMBERS_MAX lines, then a line saying what was left out.
  * @param {(ts.Node | undefined)[]} nodes @param {ts.SourceFile} source @param {Iterable<string>} opened
@@ -369,7 +372,9 @@ function signatureOf(st, source, name) {
         const body = lines.length ? ` { ${lines.join('; ')} }` : ' {}'
         // The private types its members name; a private base is already opened into its members.
         const bases = (st.heritageClauses ?? []).flatMap((h) => h.types)
-        const opened = bases.flatMap((b) => (ts.isIdentifier(b.expression) ? [b.expression.text] : []))
+        const opened = bases.flatMap((b) =>
+            ts.isIdentifier(b.expression) && !b.typeArguments ? [b.expression.text] : [],
+        )
         const where = whereLines([...st.members, ...bases], source, opened)
         return signature(`${generics}${extendsText}${body}`, `${generics}${extendsText}`, lines, where)
     }
