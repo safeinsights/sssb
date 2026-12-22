@@ -5,10 +5,17 @@
  * for a route file to mount in one line, or a plugin command (`plugins/sssb/commands/`) that walks it. Where it has
  * neither yet, `gap` names the open issue that will give it one.
  *
- * `capability-wiring.test.ts` holds it to the tree: each entry has a handler or a command (or a gap, never both),
- * every kit export named here exists, every route handler the kit publishes (an export of a published subpath whose
- * name ends in an HTTP verb, `inviteToTeamPOST`) is named by exactly one entry, and the starter's mounts are real and
- * complete. A new capability adds its entry in the change that ships it.
+ * `capability-wiring.test.ts` holds it to the tree:
+ *   - each entry has a handler or a command, or else a gap, never both;
+ *   - every kit export named here exists, a handler is a route handler (an export named for an HTTP verb,
+ *     `inviteToTeamPOST`) or a kit function a starter route calls in a one-line `export const <VERB> = …`, and a
+ *     command names one of its entry's kit modules or exports;
+ *   - every route handler the kit publishes (an export of a published subpath) is named by exactly one entry, and an
+ *     export form the test cannot read fails it;
+ *   - each mount exists and loads one of its entry's kit modules, a mounted entry's every route handler is mounted
+ *     under its verb by a starter route, every starter route that mounts a kit route handler is listed under that
+ *     handler's entry, and no starter source imports a name an `omitted` entry lists.
+ * A new capability adds its entry in the change that ships it.
  *
  * Out of scope by design: routes whose code is the app's own (its domain's routes, `api/health`, a `service/` route
  * over `withServiceCaller` or the machine-upload helpers, a Simulator actor of its own), and registrations of the app's
@@ -17,7 +24,7 @@
  * their own (sign-in, the security page, the layouts): every generated app has them, and the conformance suite holds
  * the security page (`second-factor-page`).
  *
- * Maintainer-only: this file is SSSB's, never shipped (it is outside `packages/kit`'s `files`).
+ * Maintainer-only: this file is SSSB's and never ships (no package's `files` reaches `tests/`).
  * `docs/decisions/2026-12-21-capability-wiring-registry.md` says why.
  */
 
@@ -32,7 +39,7 @@ export interface Capability {
     readonly id: string
     /** What the capability is, in a line. */
     readonly what: string
-    /** What an app's route file mounts, one line each: a kit route handler, or a kit wrapper over the kit's work. */
+    /** What an app's route file mounts in one line: kit route handlers, or the kit functions a one-line verb export calls. */
     readonly handlers?: readonly KitNames[]
     /** Plugin commands (`plugins/sssb/commands/<name>.md`) that walk the wiring. */
     readonly commands?: readonly string[]
@@ -40,7 +47,7 @@ export interface Capability {
     readonly components?: readonly KitNames[]
     /**
      * Where the starter (`apps/starter`, the generated app's template) wires it, paths relative to the app, each file
-     * naming one of the entry's kit modules; or why it does not.
+     * loading one of the entry's kit modules; or why it does not.
      */
     readonly starter: { readonly mounts: readonly string[] } | { readonly omitted: string }
     /** No handler and no command yet: the open issue in safeinsights/sssb that tracks giving it one. */
@@ -131,7 +138,8 @@ export const capabilities: readonly Capability[] = [
             },
         ],
         starter: {
-            omitted: 'The generated app offers no preferences grid: every kind reaches every channel it declares.',
+            omitted:
+                'The generated app offers no preferences grid: with no stored opt-out, every kind is delivered on every channel the app delivers on.',
         },
     },
     {
@@ -190,7 +198,8 @@ export const capabilities: readonly Capability[] = [
             },
         ],
         starter: {
-            omitted: 'The generated app has no operators: an app with operators mounts them (personal-data topic).',
+            omitted:
+                "The generated app mounts no operators' screens: an app that offers them mounts these (personal-data topic).",
         },
     },
     {
