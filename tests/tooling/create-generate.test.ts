@@ -640,7 +640,7 @@ describe('@sssb/create: the generated workspace', () => {
         // And without gitleaks, as pack and consume runs it.
         const lines: string[] = []
         expect(await checkGitleaks(['--no-scan', '--root', ws], { log: (line) => lines.push(line) })).toBe(0)
-        // Each run of the step makes a checkout and runs Node twice: about twenty runs, slow on a loaded machine.
+        // Each run of the step makes a checkout of its own: some fifteen runs, slow on a loaded machine.
     }, 120_000)
 
     it("lets `sssb pin` raise the secret scan's floor it writes, and nothing else in the step", () => {

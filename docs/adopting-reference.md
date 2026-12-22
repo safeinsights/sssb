@@ -2029,7 +2029,7 @@ in them. The steps say why each is there:
    edits: no workflow calls SSSB's reusable workflow, or `.claude/settings.json` is not JSON or declares no marketplace
    from SSSB's repository. When it refuses, make the two edits by hand, to the release's commit: the one `sssb doctor` names beside a pin that differs, or, for a kit with no stamp,
    which doctor cannot compare, the one the release's tag `v<version>` names; the pin takes the SHA, never the tag, and set
-   the secret scan's `SSSB_TOOLS_FLOOR` to the release's version. A workspace with no `.claude/settings.json` has no second pin, and the command raises
+   the secret scan's `SSSB_TOOLS_FLOOR` to the lower bound of your `@sssb/tools` range, as the command would. A workspace with no `.claude/settings.json` has no second pin, and the command raises
    the first alone. It also raises the secret scan's floor, `SSSB_TOOLS_FLOOR` in the `secret-scan` job's check step, to
    the lower bound of your root `package.json`'s `@sssb/tools` range, and never lowers it: the check then refuses any
    range below that. A workflow generated before the floor has none, and the command says so: add the step's `env` and
