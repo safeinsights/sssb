@@ -23,16 +23,37 @@ name, and GitHub runs no `pull_request` workflow on a base change (checks.yml li
   the first is the fast path's own case, and the second only ever needs less than the full run the pull request had.
   Retargeting also invalidates `changeset-required` and the docs-only fast path's judgement, not only the two fast-path
   jobs; failing the two required names holds the pull request until a push, which re-runs everything.
-- **No `if` anywhere.** GitHub counts `skipped` as a pass (its "Troubleshooting required status checks": "Successful
+- **No `if` anywhere, and nothing that changes how the step runs.** GitHub counts `skipped` as a pass (its "Troubleshooting required status checks": "Successful
   check statuses are `success`, `skipped`, and `neutral`"), and a skipped job shows its `name:` expression unevaluated. So
   the name and the step's exit status separate the cases. The script failing fails the job; no `continue-on-error`.
 - **No concurrency group.** A group shared with `checks.yml` would let an edit cancel the pull request's real run, and a
   group of its own would let a title edit seconds after a retarget cancel the retarget's run (a cancelled check is no
   pass, so the pull request would wait for a push anyway). The jobs take seconds. `edited` also fires on every title and
   body edit; each costs two such jobs.
-- **A re-run does not help, a push does.** Re-running a job re-uses the original event, base included: a re-run of the
-  retarget's red job is red again, a re-run of the old fast-path run is the old answer. The message says push: closing and
-  reopening starts `checks.yml` too, but leaves the red check on the same head commit, and only a new head commit is a clean slate.
+- **A push is the cure; a re-run is not.** Re-running a job re-uses the original event, base included: a re-run of the
+  retarget's red job is red again. The message says push: closing and reopening starts `checks.yml` too, but leaves the
+  red check on the same head commit, and only a new head commit is a clean slate.
+- **The job's name and the script read one condition.** The workflow passes `BASE_CHANGED` (`changes.base != null`, the
+  test the name uses); a base change with no `from` is judged on the new base like any other, never waved through.
+
+**Accepted, with the reason.**
+
+- **A re-run of an OLDER `checks.yml` run puts the fast path's passes back.** The old run's event still names the old
+  base, so "Re-run all jobs" on it takes the fast path again and posts newer green `adoption-probe` and `pack-and-consume`
+  after the retarget's red ones, on the same head commit (a review found it). It is the case-2 shape below (a deliberate
+  re-run of one old run), and costs the same: a red `main` push run after the merge, never a release. What would close
+  it is the fast-path step reading the pull request's CURRENT base from the API (`pull-requests: read` in both jobs, and
+  an API call in each fast-path run, failing closed to the full run) instead of trusting the run's event; with it,
+  `retarget.yml` would still be needed, since nothing else runs on a base change. Filed as a follow-up issue rather than
+  widening two jobs' permissions here.
+- **A retarget between two integration branches, or from `main` into one, passes.** The fast path's own case, but the
+  docs-only fast path and `changeset-required` were judged against the old base, so a docs-only pull request retargeted
+  at an integration branch that lacks the old base's code can land unproved until the push run of the merge. Proof after
+  the merge is the integration design (`2026-12-19-int-pr-fast-path.md`).
+- **Not verifiable offline:** whether GitHub reads `retarget.yml` for a pull request whose head and old base both
+  predate it (a workflow file is read from the pull request's merge commit), and a fork pull request whose runs wait for
+  approval leaves the stale passes visible meanwhile. The live proof below shows the first on a branch cut after this
+  lands; a branch cut before it needs a push anyway, to take in the workflow.
 
 **Open question 1: is a job's computed `name` the check run's name, so the ruleset sees it?** What GitHub's documentation
 establishes: `jobs.<job_id>.name` accepts the `github`, `needs`, `strategy`, `matrix`, `vars` and `inputs` contexts

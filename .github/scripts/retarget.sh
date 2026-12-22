@@ -11,9 +11,15 @@
 #   - any other new base: exit 1, asking for a push. Only a push makes checks.yml run the two jobs in full against the
 #     new base; a re-run of this job, or of an older run, reuses the event it started from and fails or passes the same.
 #
-# Inputs, all environment: EVENT_NAME (github.event_name), BASE_REF (github.base_ref: the base NOW) and BASE_FROM
-# (github.event.changes.base.ref.from: the base BEFORE the edit, empty unless the base changed), passed as environment,
-# never interpolated into the script. Prints what it decided and why; the exit status is the verdict.
+# Inputs, all environment: EVENT_NAME (github.event_name), BASE_CHANGED (`true` exactly when the event carries
+# `changes.base`, the condition the jobs' names use, so the name and this script read one thing), BASE_REF
+# (github.base_ref: the base NOW) and BASE_FROM (github.event.changes.base.ref.from: the base BEFORE the edit, for the
+# message only; a base change with none is judged all the same), passed as environment, never interpolated into the
+# script. Prints what it decided and why; the exit status is the verdict.
+#
+# A re-run of an OLDER checks.yml run is not judged here: it reuses the base that run started with, so "Re-run all jobs"
+# on a pull request's earlier run can put new fast-path passes on the head commit after this job went red (the decision
+# record names it as accepted, and what would close it).
 set -euo pipefail
 
 [ "${EVENT_NAME:-}" = pull_request ] || {
@@ -21,12 +27,12 @@ set -euo pipefail
     exit 1
 }
 
-from=${BASE_FROM:-}
-if [ -z "$from" ]; then
+if [ "${BASE_CHANGED:-}" != true ]; then
     echo "The pull request's base did not change: nothing to do (this job is not reporting under a required check's name)."
     exit 0
 fi
 
+from=${BASE_FROM:-an unknown base}
 base=${BASE_REF:-}
 here=$(dirname "${BASH_SOURCE[0]}")
 # int-pr.sh's own answer, read from its first line: it writes to $GITHUB_OUTPUT too, which this run has no use for.

@@ -72,12 +72,28 @@ describe('retarget.yml', () => {
         expect(JSON.stringify(retarget)).not.toMatch(/continue-on-error/)
     })
 
+    // A `shell:` or `defaults.run.shell` of `true {0}` would turn the script's verdict green with every other case here
+    // still passing: nothing may change how the step runs, and the job is the checkout and the script alone.
+    it('changes nothing about how the script runs, and has no other step', () => {
+        expect(retarget).not.toHaveProperty('defaults')
+        for (const [id, job] of Object.entries(retarget.jobs)) {
+            expect(job, id).not.toHaveProperty('defaults')
+            expect(Object.keys(job).sort(), id).toEqual(['name', 'permissions', 'runs-on', 'steps', 'timeout-minutes'])
+            expect(
+                job.steps!.map((step) => step.uses?.replace(/@.*$/, '') ?? step.run),
+                id,
+            ).toEqual(['actions/checkout', 'bash .github/scripts/retarget.sh'])
+            for (const step of job.steps!) expect(step, id).not.toHaveProperty('shell')
+        }
+    })
+
     it('runs the script with the event, the base now and the base before, as environment', () => {
         for (const [id, job] of Object.entries(retarget.jobs)) {
             const last = job.steps!.at(-1)!
             expect(last.run, id).toBe('bash .github/scripts/retarget.sh')
             expect(last.env, id).toEqual({
                 EVENT_NAME: '${{ github.event_name }}',
+                BASE_CHANGED: '${{ github.event.changes.base != null }}',
                 BASE_REF: '${{ github.base_ref }}',
                 BASE_FROM: '${{ github.event.changes.base.ref.from }}',
             })
@@ -106,7 +122,15 @@ describe('retarget.sh', () => {
     const run = (env: Record<string, string>) => {
         const result = spawnSync('bash', [path.join(ROOT, '.github/scripts/retarget.sh')], {
             // The runner's environment, with the script's inputs only as each case gives them.
-            env: { ...process.env, EVENT_NAME: 'pull_request', BASE_REF: '', BASE_FROM: '', GITHUB_OUTPUT: '', ...env },
+            env: {
+                ...process.env,
+                EVENT_NAME: 'pull_request',
+                BASE_CHANGED: '',
+                BASE_REF: '',
+                BASE_FROM: '',
+                GITHUB_OUTPUT: '',
+                ...env,
+            },
             encoding: 'utf8',
         })
         return { status: result.status, out: result.stdout, err: result.stderr }
@@ -114,7 +138,7 @@ describe('retarget.sh', () => {
 
     it('does nothing on an edit that leaves the base alone', () => {
         for (const base of ['main', 'int-p2-wave7', 'integration']) {
-            expect(run({ BASE_REF: base, BASE_FROM: '' }).status, base).toBe(0)
+            expect(run({ BASE_CHANGED: 'false', BASE_REF: base, BASE_FROM: '' }).status, base).toBe(0)
         }
     })
 
@@ -126,7 +150,7 @@ describe('retarget.sh', () => {
         // A base the fast path never judged on its own: the pull request can still hold passes judged on the old base.
         ['main', 'release'],
     ])('fails a base moved from %s to %s, asking for a push', (from, to) => {
-        const result = run({ BASE_REF: to, BASE_FROM: from })
+        const result = run({ BASE_CHANGED: 'true', BASE_REF: to, BASE_FROM: from })
         expect(result.status).toBe(1)
         expect(result.out).toMatch(/^::error::.*Push a commit/m)
         expect(result.out).toContain(`from ${from} to ${to}`)
@@ -137,7 +161,7 @@ describe('retarget.sh', () => {
         ['int-a', 'int-b'],
         ['main', 'integration'],
     ])('passes a base moved from %s to %s, where the fast path applies as to any pull request into it', (from, to) => {
-        const result = run({ BASE_REF: to, BASE_FROM: from })
+        const result = run({ BASE_CHANGED: 'true', BASE_REF: to, BASE_FROM: from })
         expect(result.status).toBe(0)
         expect(result.out).toContain(`from ${from} to ${to}`)
     })
@@ -146,12 +170,21 @@ describe('retarget.sh', () => {
     it.each(['INT-x', 'Integration', 'int-a/b', 'feature/int-x', 'xint-1', 'integrations', ''])(
         'fails a base moved from int-x to %j, which is no integration branch',
         (to) => {
-            expect(run({ BASE_REF: to, BASE_FROM: 'int-x' }).status).toBe(1)
+            expect(run({ BASE_CHANGED: 'true', BASE_REF: to, BASE_FROM: 'int-x' }).status).toBe(1)
         },
     )
 
+    // The job's name and this script read one condition (BASE_CHANGED); a base change whose `from` is missing is
+    // still judged, on the new base, never waved through.
+    it('judges a base change by the new base even when the old one is missing', () => {
+        expect(run({ BASE_CHANGED: 'true', BASE_REF: 'main', BASE_FROM: '' }).status).toBe(1)
+        expect(run({ BASE_CHANGED: 'true', BASE_REF: 'int-x', BASE_FROM: '' }).status).toBe(0)
+        // Anything but `true` is no base change; the old base alone does not make it one.
+        expect(run({ BASE_CHANGED: '', BASE_REF: 'main', BASE_FROM: 'int-x' }).status).toBe(0)
+    })
+
     it('fails when the event is not a pull request', () => {
-        expect(run({ EVENT_NAME: 'push', BASE_REF: 'int-x', BASE_FROM: 'main' }).status).toBe(1)
-        expect(run({ EVENT_NAME: '', BASE_REF: 'int-x', BASE_FROM: 'main' }).status).toBe(1)
+        expect(run({ EVENT_NAME: 'push', BASE_CHANGED: 'true', BASE_REF: 'int-x', BASE_FROM: 'main' }).status).toBe(1)
+        expect(run({ EVENT_NAME: '', BASE_CHANGED: 'true', BASE_REF: 'int-x', BASE_FROM: 'main' }).status).toBe(1)
     })
 })

@@ -44,6 +44,7 @@ jobs:
               run: bash .github/scripts/retarget.sh
               env:
                   EVENT_NAME: ${{ github.event_name }}
+                  BASE_CHANGED: ${{ github.event.changes.base != null }}
                   BASE_REF: ${{ github.base_ref }}
                   BASE_FROM: ${{ github.event.changes.base.ref.from }}
 
@@ -61,5 +62,6 @@ jobs:
               run: bash .github/scripts/retarget.sh
               env:
                   EVENT_NAME: ${{ github.event_name }}
+                  BASE_CHANGED: ${{ github.event.changes.base != null }}
                   BASE_REF: ${{ github.base_ref }}
                   BASE_FROM: ${{ github.event.changes.base.ref.from }}
