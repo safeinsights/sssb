@@ -27,8 +27,8 @@ touch what a row names, read its topic in full**: each rule there has bitten som
 | the Simulator, the world clock, a hosted demo, a secret field's demo fill, where simulated mode differs from a deployment        | `simulator`               |
 
 `node_modules/@sssb/kit/dist/api-index.md`, from the app's directory, lists every published subpath of `@sssb/kit` with the names it exports, a line each,
-and their signatures (a function's parameters and return type, a type's fields, a component's props): search it
-before you read a source file. SSSB's Claude Code plugin (`/sssb:new-entity`, `/sssb:new-slice`, `/sssb:new-job`,
+and their signatures as declared (a function's parameters and return type, a type's fields, a component's props; a
+long one a line per parameter or field beneath): search it before you read a source file. SSSB's Claude Code plugin (`/sssb:new-entity`, `/sssb:new-slice`, `/sssb:new-job`,
 `/sssb:new-notification-kind` and the rest) walks the common changes file by file.
 
 ## The seam
