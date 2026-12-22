@@ -19,7 +19,10 @@ const KIT_PREFIX = '@sssb/kit/'
 const ROUTE_HANDLER = /^(?:[a-z][A-Za-z0-9]*)?(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/
 const VERB = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/
 
-const exportsMap: Record<string, string> = JSON.parse(readFileSync(path.join(KIT, 'package.json'), 'utf8')).exports
+const exportsMap: Record<string, unknown> = JSON.parse(readFileSync(path.join(KIT, 'package.json'), 'utf8')).exports
+
+/** A published target that is data, never code: no route handler can hide in it. */
+const DATA_TARGET = /\.(?:json|md|css)$/
 
 /** The source file a published subpath resolves to, read from its source where the map points at the build. */
 function sourceOf(target: string): string | null {
@@ -102,9 +105,15 @@ function scanExports(file: string, seen = new Set<string>()): Scanned {
 /** What each published TypeScript subpath of the kit exports, by its specifier (`@sssb/kit/server-lib/team-handlers`). */
 const published = new Map<string, Set<string>>()
 const unreadExports: string[] = []
+/** A published subpath whose source this scan cannot find (a conditional target, a `.js` file of the source's own). */
+const unreadTargets: string[] = []
 for (const [key, target] of Object.entries(exportsMap)) {
-    const file = sourceOf(target)
-    if (!key.startsWith('./') || !file) continue
+    if (!key.startsWith('./') || (typeof target === 'string' && DATA_TARGET.test(target))) continue
+    const file = typeof target === 'string' ? sourceOf(target) : null
+    if (!file || !existsSync(file)) {
+        unreadTargets.push(`${key}: ${JSON.stringify(target)}`)
+        continue
+    }
     const scanned = scanExports(file)
     published.set(KIT_PREFIX + key.slice(2), scanned.names)
     unreadExports.push(...scanned.unread)
@@ -334,7 +343,8 @@ function entryProblems(capability: Capability): string[] {
         }
         const text = readFileSync(file, 'utf8')
         // A whole module or export name, never one inside a longer one (`team` in `team-handlers`).
-        const names = (word: string) => new RegExp(`(?<![\\w/-])${word.replace(/[/-]/g, '\\$&')}(?![\\w/-])`).test(text)
+        const names = (word: string) =>
+            new RegExp(`(?<![\\w/-])${word.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')}(?![\\w/-])`).test(text)
         if (!kitWords.some(names)) {
             problems.push(`${at} names /sssb:${command}, which names none of its kit modules or exports`)
         }
@@ -383,6 +393,7 @@ describe('the capability wiring registry (safeinsights/sssb#864)', () => {
 
     it('reads every export form the kit publishes', () => {
         expect(unreadExports, 'an export form this scan cannot read: teach scanExports it').toEqual([])
+        expect(unreadTargets, 'a published subpath whose source this scan cannot find: teach sourceOf it').toEqual([])
     })
 
     it('wires every capability with a handler or a plugin command, or names the issue that will, and every name exists', () => {

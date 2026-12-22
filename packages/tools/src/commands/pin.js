@@ -86,6 +86,13 @@ function raiseWorkflowPins(workflows, repository, commit, version) {
 /** A `SSSB_TOOLS_FLOOR: x.y.z` line in a workflow's `env`: 1 up to the version, 2 the version, 3 what follows it. */
 const FLOOR_LINE = /^(\s*SSSB_TOOLS_FLOOR:[ \t]*['"]?)(\d{1,9}\.\d{1,9}\.\d{1,9})(['"]?[ \t]*(?:#.*)?\r?)$/
 
+/**
+ * A line that declares the floor as a key, which `FLOOR_LINE` may still fail to read (a flow map, a space before the
+ * colon, a placeholder). The step's own script names the variable too (`$SSSB_TOOLS_FLOOR`, and its messages), and those
+ * lines declare nothing: as `doctor-secret-scan.js` reads a name a script may set.
+ */
+const FLOOR_KEY = /(?<![$\w{])['"]?SSSB_TOOLS_FLOOR['"]?[ \t]*:/
+
 /** What the floor is called in the run's output. */
 const FLOOR = "SSSB_TOOLS_FLOOR (the secret scan's @sssb/tools floor)"
 
@@ -125,7 +132,7 @@ export function raiseFloors(workflows, toolsSpec) {
         const lines = text.split('\n').map((line, index) => {
             const match = FLOOR_LINE.exec(line)
             if (!match) {
-                if (/\bSSSB_TOOLS_FLOOR\b/.test(line) && !/^\s*#/.test(line)) {
+                if (FLOOR_KEY.test(line) && !/^\s*#/.test(line)) {
                     found = true
                     notes.push(
                         `${file}:${index + 1}: a ${FLOOR} line this command cannot edit (\`${line.trim()}\`): write it ` +
@@ -152,7 +159,8 @@ export function raiseFloors(workflows, toolsSpec) {
                 )
                 return line
             }
-            here.push({ file, line: index + 1, what: FLOOR, from: floor, to: bound, floor: true })
+            // At the bound already, however it is written (`0.040.0` is `0.40.0`): reported as already there, unedited.
+            here.push({ file, line: index + 1, what: FLOOR, from: floor, to: order === 0 ? floor : bound, floor: true })
             return order === 0 ? line : `${prefix}${bound}${rest}`
         })
         if (here.length > 0) {
@@ -481,8 +489,9 @@ export async function run(args) {
             [
                 `sssb pin: not raising any pin, because the workspace's files are not what this command edits (${kit}, release commit ${commit}):`,
                 ...plan.refusals.map((refusal) => `  ${refusal}`),
-                'Nothing was changed. Edit the pins by hand, as the release notes say, or put the files back in the shape ' +
-                    '`sssb doctor` reads, then run this again',
+                "Nothing was changed. Edit the pins by hand, as the release notes say, and raise the secret scan's " +
+                    "SSSB_TOOLS_FLOOR to the lower bound of package.json's @sssb/tools range, or put the files back in " +
+                    'the shape `sssb doctor` reads, then run this again',
             ].join('\n'),
         )
     }

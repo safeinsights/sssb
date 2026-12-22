@@ -435,7 +435,10 @@ describe('planPins', () => {
     })
 })
 
-/** The generated secret-scan job's check step, as far as the floor goes, at `floor`. */
+/**
+ * The generated secret-scan job's check step, as far as the floor goes, at `floor`: with script lines that name the
+ * variable as the generated step's do (reading it, and in its messages), which declare no floor.
+ */
 const floorStep = (floor: string, quote = '') =>
     [
         '    secret-scan:',
@@ -445,6 +448,11 @@ const floorStep = (floor: string, quote = '') =>
         '              env:',
         `                  SSSB_TOOLS_FLOOR: ${quote}${floor}${quote}`,
         '              run: |',
+        '                  if ! [[ "$SSSB_TOOLS_FLOOR" =~ ^[0-9]{1,9}$ ]]; then',
+        '                      echo "SSSB_TOOLS_FLOOR is not a version (x.y.z): $SSSB_TOOLS_FLOOR" >&2',
+        '                  fi',
+        '                  IFS=. read -r floor_major floor_minor floor_patch <<< "${SSSB_TOOLS_FLOOR}"',
+        '                  echo "below the floor, $SSSB_TOOLS_FLOOR: raise the range to $SSSB_TOOLS_FLOOR or later" >&2',
         '                  node "$RUNNER_TEMP/package/bin/sssb.js" check-gitleaks ./gitleaks',
         '',
     ].join('\n')
@@ -460,6 +468,8 @@ describe("sssb pin: the secret scan's @sssb/tools floor (safeinsights/sssb#1114)
         )
         expect(out.stdout).toContain("Raised the secret scan's floor to @sssb/tools 0.3.1")
         expect(out.stdout).toContain(`Raised 2 pin(s) to ${NEW}`)
+        // The script's own lines name the variable and declare nothing.
+        expect(out.stdout).not.toContain('cannot edit')
         expect(read(ws, WORKFLOW_FILE)).toBe(
             (WORKFLOW + floorStep('0.3.1')).replace(OLD, NEW).replace('@sssb/create 0.2.0', '@sssb/create 0.3.0'),
         )
@@ -483,6 +493,17 @@ describe("sssb pin: the secret scan's @sssb/tools floor (safeinsights/sssb#1114)
         )
         expect(out.stdout).not.toContain('nothing changed')
         expect(read(ws, WORKFLOW_FILE)).toContain("SSSB_TOOLS_FLOOR: '0.3.0'")
+    })
+
+    it('reports a floor at the bound written with leading zeros as already there, and edits nothing', () => {
+        const workflow = WORKFLOW.replace(OLD, NEW).replace('0.2.0', '0.3.0') + floorStep('0.03.0')
+        const { ws } = workspace('floor-zeros', { workflow, settings: settings(NEW), tools: '^0.3.0' })
+        const out = sssb(ws, ['pin'])
+        expect(out.status).toBe(0)
+        expect(out.stdout).toContain('@sssb/tools floor)): already 0.03.0')
+        expect(out.stdout).not.toContain("Raised the secret scan's floor")
+        expect(out.stdout).toContain('nothing changed')
+        expect(read(ws, WORKFLOW_FILE)).toBe(workflow)
     })
 
     it('never lowers the floor, and says the scan refuses the range below it', () => {
@@ -509,9 +530,10 @@ describe("sssb pin: the secret scan's @sssb/tools floor (safeinsights/sssb#1114)
         expect(read(ws, WORKFLOW_FILE)).toContain('SSSB_TOOLS_FLOOR: 0.2.0')
     })
 
-    it('says a check-gitleaks step written before the floor needs one', () => {
+    it('says a check-gitleaks step with no floor in its env needs one, though its script names the variable', () => {
         const before = WORKFLOW + floorStep('0.2.0').replace(/ {14}env:\n.*\n/, '')
-        expect(before).not.toContain('SSSB_TOOLS_FLOOR')
+        expect(before).not.toContain('env:')
+        expect(before).toContain('$SSSB_TOOLS_FLOOR')
         const { ws } = workspace('floor-missing', { workflow: before, tools: '^0.3.0' })
         const out = sssb(ws, ['pin'])
         expect(out.status).toBe(0)
