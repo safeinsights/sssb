@@ -297,7 +297,9 @@ function genericsOf(params, source) {
  */
 function functionSignature(fn, source, name) {
     const generics = genericsOf(fn.typeParameters, source)
-    const returns = fn.type ? `: ${flat(fn.type, source)}` : ''
+    // An `async` function with no written return type still answers a promise: say so, without a checker to say of what.
+    const isAsync = ts.canHaveModifiers(fn) && !!ts.getModifiers(fn)?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)
+    const returns = fn.type ? `: ${flat(fn.type, source)}` : isAsync ? ': Promise<...>' : ''
     const params = fn.parameters.map((p) => ({ p, label: paramName(p, name) }))
     const whole = params.map(({ p, label }) => (p.type ? `${label}: ${flat(p.type, source)}` : label)).join(', ')
     /** @type {string[]} */
@@ -424,8 +426,10 @@ function constSignature(d, source, name) {
     if (init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init)))
         return functionSignature(init, source, name)
     if (init && (ts.isAsExpression(init) || ts.isLiteralExpression(init) || ts.isArrayLiteralExpression(init))) {
-        const value = flat(init, source)
-        if (value.length <= SIGNATURE_MAX) return signature(` = ${value}`, ` = ${value}`, [])
+        // A value too long for the line is cut at a word, never left out: a type may point at it
+        // (`(typeof FRAMEWORK_AUDIT_ACTIONS)[number]`).
+        const value = cut(flat(init, source), SIGNATURE_MAX)
+        return signature(` = ${value}`, ` = ${value}`, [])
     }
     return null
 }
@@ -617,10 +621,9 @@ function exportsOf(file) {
             const target = spec?.startsWith('.') ? resolveRelative(file, spec) : undefined
             const inner = target ? exportsOf(target) : undefined
             if (!st.exportClause) {
-                if (inner)
-                    for (const e of inner.entries.values())
-                        if (e.name !== 'default') add(e.name, e.kind, e.doc, e.sigs)
-                        else notes.push(`re-exports everything from \`${spec}\``)
+                if (inner) {
+                    for (const e of inner.entries.values()) if (e.name !== 'default') add(e.name, e.kind, e.doc, e.sigs)
+                } else notes.push(`re-exports everything from \`${spec}\``)
             } else if (ts.isNamedExports(st.exportClause)) {
                 for (const el of st.exportClause.elements) {
                     const local = (el.propertyName ?? el.name).text
