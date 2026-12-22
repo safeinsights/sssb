@@ -15,7 +15,8 @@ export function personalTokenLockKey(tenantId: string, userId: string): string {
 /**
  * How long a mint, a command-line approval and a device-login approval wait for the person's lock before they answer
  * `late` (safeinsights/sssb#1143): ten seconds, well under the shortest time limit a server may have (30 s,
- * `params.server.timeoutSeconds`), so the route still answers 503 in time, and as long as a frozen holder of the lock may
+ * `params.server.timeoutSeconds`), so the route still answers 503 in time (on the RDS Data API, a throttled rollback
+ * after it may add the resume budget, 18 s by default: docs/decisions/2026-12-22-wave7-review.md), and as long as a frozen holder of the lock may
  * sit idle before Postgres cuts it off (`family.lockKey`). An app's transaction that holds the lock longer
  * (`revokePersonalTokensIn` then a slow step) makes them `late`, and the person tries again.
  */
