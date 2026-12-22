@@ -649,7 +649,7 @@ export const CLAUDE_MD = `# Agent guide
 
 SSSB's app guide, the rules every app on SSSB follows, from the copy \`pnpm exec sssb guide\` keeps (after an upgrade,
 \`pnpm exec sssb doctor\` fails until it is refreshed, and \`pnpm exec sssb pin\` raises the CI workflow's and the plugin
-marketplace's pins to the release's commit):
+marketplace's pins to the release's commit, and the secret scan's \`@sssb/tools\` floor to the root's range):
 
 @.claude/sssb-guide.md
 
