@@ -1,0 +1,65 @@
+# A pull request whose BASE changed, judged on the integration fast path's two required checks
+# (docs/decisions/2026-12-21-int-pr-retarget.md, safeinsights/sssb#1090).
+#
+# checks.yml skips `adoption-probe` and `pack-and-consume` on a pull request into an integration branch
+# (docs/decisions/2026-12-19-int-pr-fast-path.md), and a required check is judged on the head commit, by name. GitHub
+# runs no `pull_request` workflow when the base changes, so a pull request retargeted from an integration branch at `main`
+# with no new push would keep those skipped, passing checks. This workflow runs on the `edited` activity, which a base
+# change is, and reports under the two required names ONLY then: a job's `name` is computed from the event's `changes`,
+# so a title or body edit makes two jobs of other names, which no ruleset requires. (A job whose `if` is false still
+# reports a check, concluded skipped, which satisfies a required check, and GitHub shows a skipped job's name
+# unevaluated: so no job here has an `if`, and what separates the cases is the name and the step's exit status.) On a
+# base change the jobs run `.github/scripts/retarget.sh`: green for a new base that is an integration branch, red for
+# any other, asking for a push, because a push makes checks.yml run both jobs in full against the new base. The newer
+# check of a name is the one that counts, and a push moves the pull request to a new head commit, so the red one is
+# then no longer on it.
+#
+# Pull requests only: no push may create a check of these names (tests/tooling/retarget-workflow.test.ts).
+# No concurrency group: a title edit seconds after a retarget would cancel the retarget's run, and a cancelled check is no
+# pass, so the pull request would wait for a push; and a group shared with checks.yml would let an edit cancel the pull
+# request's real run. Each run here takes seconds.
+name: retarget
+
+on:
+    pull_request:
+        types: [edited]
+
+# Least privilege: the jobs read the repository, and nothing else.
+permissions: {}
+
+jobs:
+    adoption-probe:
+        # The name the ruleset requires, only for a base change. `changes.base` is an object there and absent for a title
+        # or body edit; an object is truthy in an expression.
+        name: ${{ github.event.changes.base && 'adoption-probe' || 'edit (base unchanged)' }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            contents: read
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: judge the base change
+              run: bash .github/scripts/retarget.sh
+              env:
+                  EVENT_NAME: ${{ github.event_name }}
+                  BASE_REF: ${{ github.base_ref }}
+                  BASE_FROM: ${{ github.event.changes.base.ref.from }}
+
+    pack-and-consume:
+        name: ${{ github.event.changes.base && 'pack-and-consume' || 'edit (base unchanged)' }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            contents: read
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: judge the base change
+              run: bash .github/scripts/retarget.sh
+              env:
+                  EVENT_NAME: ${{ github.event_name }}
+                  BASE_REF: ${{ github.base_ref }}
+                  BASE_FROM: ${{ github.event.changes.base.ref.from }}
