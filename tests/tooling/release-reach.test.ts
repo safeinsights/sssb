@@ -351,11 +351,13 @@ describe('the one way onto npm', () => {
         const others = files.filter((f) => f !== 'release.yml')
         // close-issues-on-integration-merge.yml closes the issues a merged PR names; it holds `issues: write` alone.
         // changeset.yml is the changeset gate, on pull requests only; it reads the repository and nothing else.
+        // retarget.yml judges a pull request's base change, on `edited` only; it too reads the repository and nothing else.
         expect(others.sort()).toEqual([
             'app-checks.yml',
             'changeset.yml',
             'checks.yml',
             'close-issues-on-integration-merge.yml',
+            'retarget.yml',
         ])
         // the reusable workflow starts only when called, from `checks.yml` here or from an adopter's own CI
         expect(Object.keys(read('app-checks.yml').on)).toEqual(['workflow_call'])
