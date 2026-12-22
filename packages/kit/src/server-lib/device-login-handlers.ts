@@ -57,6 +57,8 @@ function refused(error: unknown): Response {
             // A fixed window of a minute: by then the count has started again.
             return Response.json({ error: error.code }, { status: 429, headers: { 'retry-after': '60' } })
         }
+        // The person's lock was held past the bound (an app's transaction): nothing was decided, and a retry may pass.
+        if (error.code === 'late') return Response.json({ error: error.code }, { status: 503 })
         return Response.json({ error: error.code }, { status: 400 })
     }
     throw error
@@ -144,7 +146,8 @@ export async function deviceLoginLookupPOST(request: Request): Promise<Response>
  * session's active team is no longer it. Approving asks for a recent second factor where the deployment requires one
  * of them. Answers 200 `{ decided: true }`;
  * 404 `{ error: 'unknown-code' }`; 400 `invalid-label` or `invalid-expiry`; 429 `too-many`; 403
- * `second-factor-step-up`.
+ * `second-factor-step-up`; 503 `late` when an approval waited for the person's lock past its bound (an app's transaction
+ * held it, `revokePersonalTokensIn`): nothing was decided, and the person may approve again.
  */
 export async function deviceLoginDecidePOST(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {

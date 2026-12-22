@@ -2,7 +2,7 @@ import type { Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
 import { recordAuditEventIn } from './audit'
 import { currentInstant, family } from './family'
-import { personalTokenLockKey } from './personal-token-lock'
+import { lockPersonForTokens, type PersonLockOptions, personalTokenLockTimedOut } from './personal-token-lock'
 import type { DB } from './schema'
 
 /**
@@ -141,16 +141,34 @@ export type DeviceLoginDecision =
  *
  * An approval first takes the person's lock (`personalTokenLockKey`, as their mints do), which orders it with
  * `revokePersonalTokensIn`: an approval committed before it is cancelled by it, and one that waited for it is made
- * after the app's change.
+ * after the app's change. `'late'` when it waited for the lock past its bound (`PERSONAL_TOKEN_LOCK_WAIT_MS`, ./personal-token-lock.ts):
+ * nothing was decided, and the person may decide again.
  */
 export async function decideDeviceLogin(
     db: DbPort,
     tenantId: string,
     userHash: string,
     decision: DeviceLoginDecision,
+    options: PersonLockOptions = {},
+): Promise<boolean | 'late'> {
+    try {
+        return await decideDeviceLoginLocked(db, tenantId, userHash, decision, options)
+    } catch (error) {
+        // Only an approval waits for the person's lock: a denial takes none, so its error is no wait that ran out of ours.
+        if (decision.approve && personalTokenLockTimedOut(error)) return 'late'
+        throw error
+    }
+}
+
+async function decideDeviceLoginLocked(
+    db: DbPort,
+    tenantId: string,
+    userHash: string,
+    decision: DeviceLoginDecision,
+    options: PersonLockOptions,
 ): Promise<boolean> {
     return db.withTenant(tenantId, async (trx) => {
-        if (decision.approve) await family.lockKey(trx, personalTokenLockKey(tenantId, decision.userId))
+        if (decision.approve) await lockPersonForTokens(trx, tenantId, decision.userId, options.lockWaitMs)
         const set = decision.approve
             ? {
                   approved_at: family.currentTime(),

@@ -2,7 +2,7 @@ import type { Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
 import { recordAuditEventIn } from './audit'
 import { currentInstant, family } from './family'
-import { personalTokenLockKey } from './personal-token-lock'
+import { lockPersonForTokens, type PersonLockOptions, personalTokenLockTimedOut } from './personal-token-lock'
 import type { DB } from './schema'
 
 /**
@@ -69,6 +69,21 @@ const APPROVE_DEADLINE_LEAD_MAX_MS = 3 * 60 * 1_000
 export async function insertCliLoginCode(
     db: DbPort,
     code: NewCliLoginCode,
+    options: PersonLockOptions = {},
+): Promise<'stored' | 'erasing' | 'too-many' | 'late'> {
+    try {
+        return await insertCliLoginCodeLocked(db, code, options)
+    } catch (error) {
+        // The person's lock was held past the bound: nothing stored, as a late approval stores nothing.
+        if (personalTokenLockTimedOut(error)) return 'late'
+        throw error
+    }
+}
+
+async function insertCliLoginCodeLocked(
+    db: DbPort,
+    code: NewCliLoginCode,
+    options: PersonLockOptions,
 ): Promise<'stored' | 'erasing' | 'too-many' | 'late'> {
     const { tenantId, orgId, userId } = code
     const now = Date.now()
@@ -77,7 +92,7 @@ export async function insertCliLoginCode(
     // The audit rows counted are stamped by the database port's clock, the Simulator's in a simulated world.
     const since = new Date((db.now?.() ?? new Date(now)).getTime() - DAY_MS)
     return db.withTenant(tenantId, async (trx) => {
-        await family.lockKey(trx, personalTokenLockKey(tenantId, userId))
+        await lockPersonForTokens(trx, tenantId, userId, options.lockWaitMs)
         const source = trx
             .selectNoFrom((eb) => [
                 eb.cast<string>(eb.val(tenantId), 'uuid').as('tenant_id'),

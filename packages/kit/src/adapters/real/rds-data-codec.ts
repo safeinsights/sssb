@@ -582,6 +582,8 @@ const MESSAGE_CODES: readonly [RegExp, string][] = [
     [/permission denied for/, '42501'],
     [/could not serialize access/, '40001'],
     [/deadlock detected/, '40P01'],
+    // A `lock_timeout` that ran out: on an advisory lock's wait as on a row's.
+    [/canceling statement due to lock timeout/, '55P03'],
     [/relation "[^"]+" does not exist/, '42P01'],
 ]
 
