@@ -14,13 +14,24 @@ gives signatures; decided while building it:
    entry's own code span, so a grep for the name returns it whole. A longer one is the name and its parameter names (and
    return type), then one indented line per parameter or member, each cut at 200 characters, at most 100 lines per
    entry (a last line says how many were left out; no entry in the kit reaches it today, `DemoWorld`'s 92 members being
-   the most). A union too long for the line is written one alternative a line.
+   the most). A union too long for the line is written one alternative a line, and any other type with no members (a
+   mapped type) a line of its printed text at a time. Every overload is written the same way, under an `overload:`
+   line, at most four in all, so a later overload is never cut short (`keysetPage`'s second, where `orderBy` is
+   optional).
 3. **Opened one level, where nothing else would show it.** A parameter whose type is written inline (a component's
    props, an options bag like `loadPeopleNames`' `deps`) is listed field by field (`deps.db: DbPort`). So is a type the
    module declares and does not export, when an exported one is built on it (`AbilityActor` on `PersonActorFields`):
-   no other entry would show its fields. A reference to an exported type is left as its name, since that type has an
-   entry of its own.
-4. **Size.** The index grows from 160,864 to 280,396 bytes (1,980 to 3,370 lines). It is read by search, not loaded,
+   no other entry would show its fields. Any other same-file private type a signature names is shown on a `where` line
+   under the entry, whatever its length (`clientAddress(request: HasHeaders)`, then `where HasHeaders: { ... }`). A
+   reference to an exported type is left as its name, since that type has an entry of its own.
+4. **Size.** The index grows from 160,864 to 286,144 bytes (1,980 to 3,469 lines), measured on `int-p2-wave7` with
+   and without this change. It is read by search, not loaded,
    so the size buys lines that answer a search; the bound keeps one entry from swamping a section.
 5. **A component's destructured props are called `props`, an options object's `options`.** A binding pattern has no
    name of its own to show; a PascalCase function is read as a component.
+6. **A `const` is shown by its declared type first.** `const sendSms: SmsChannel = async (message) => ...` is
+   `sendSms: SmsChannel`: the type is the contract, and the function value's own parameters are often untyped there.
+   A const with no type shows its function value's signature, or a short literal value.
+7. **Left as they are:** a value and a type of one name in one module would be shown as one entry's overloads, a
+   default parameter before a required one is marked optional, and two destructured parameters of one function are
+   both named `options`. None occurs in the kit today.
