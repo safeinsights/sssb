@@ -154,10 +154,12 @@ open with "Upgrading to this release", which gives steps 2 to 6 below as command
    on packages out of step.
 3. **`pnpm exec sssb guide`** refreshes `.claude/sssb-guide.md` and its topic files beside it, the rules your agents
    follow, so their change reaches your diff.
-4. **`pnpm exec sssb pin`** raises your CI workflow's pin and your plugin's to the release's commit. Then each person
+4. **`pnpm exec sssb pin`** raises your CI workflow's pin and your plugin's to the release's commit, and the secret
+   scan's `@sssb/tools` floor to your range. Then each person
    runs `claude plugin marketplace update sssb` and `claude plugin update sssb@sssb --scope project`, and restarts
    Claude Code.
-5. **Apply each entry's "To adopt"**, delete what its "Now deletable" names, then run `pnpm knip`.
+5. **Apply each required entry's "To adopt"**, and each optional one's you choose (an optional entry asks nothing of
+   you: leaving it breaks nothing), delete what each applied entry's "Now deletable" names, then run `pnpm knip`.
 6. **`pnpm exec sssb doctor`, then `pnpm verify`**, then push.
 
 The reference, "Upgrading, step by step", says why each step is there. A release that turns your app red with no entry

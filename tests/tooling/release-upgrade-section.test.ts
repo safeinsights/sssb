@@ -108,7 +108,7 @@ describe('the standing upgrade section, in a plain release', () => {
     })
 
     it('says to drop the vendor SDKs knip now flags, after the entries are applied and before the check', () => {
-        expect(section).toContain('**4. Apply each entry below, then drop what it left unused.**')
+        expect(section).toContain('**4. Apply the entries below, then drop what they left unused.**')
         expect(section).toContain('`@aws-sdk/client-s3`')
         expect(blocks(section, 'sh')).toContain('pnpm knip')
         expect(section.indexOf('**4.')).toBeGreaterThan(section.indexOf('**3.'))

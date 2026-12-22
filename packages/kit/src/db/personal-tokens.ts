@@ -6,7 +6,12 @@ import { recordAuditEventIn, recordAuditEventsIn } from './audit'
 import { deleteCliLoginCodesOfIn } from './cli-login-codes'
 import { deleteApprovedDeviceLoginsOfIn } from './device-logins'
 import { currentInstant, family } from './family'
-import { personalTokenLockKey } from './personal-token-lock'
+import {
+    lockPersonForTokens,
+    type PersonLockOptions,
+    personalTokenLockKey,
+    personalTokenLockTimedOut,
+} from './personal-token-lock'
 import type { DB } from './schema'
 
 /**
@@ -178,13 +183,29 @@ const DAY_MS = 86_400_000
 export async function insertPersonalToken(
     db: DbPort,
     token: NewPersonalToken,
+    options: PersonLockOptions = {},
+): Promise<PersonalTokenRow | 'erasing' | 'too-many' | 'late' | 'spent'> {
+    try {
+        return await insertPersonalTokenLocked(db, token, options)
+    } catch (error) {
+        // The person's lock, or a row after it, was held past the bound: the whole transaction rolled back, the login's
+        // spend with it, so the mint stored nothing and spent nothing (a deadline's `late` commits the spend).
+        if (personalTokenLockTimedOut(error)) return 'late'
+        throw error
+    }
+}
+
+async function insertPersonalTokenLocked(
+    db: DbPort,
+    token: NewPersonalToken,
+    options: PersonLockOptions,
 ): Promise<PersonalTokenRow | 'erasing' | 'too-many' | 'late' | 'spent'> {
     const { tenantId, orgId, userId } = token
     const cap = token.cap ?? DEFAULT_PERSONAL_TOKEN_CAP
     const deadline = new Date(Date.now() + MINT_DEADLINE_MS)
     const since = new Date(Date.now() - DAY_MS)
     return db.withTenant(tenantId, async (trx) => {
-        await family.lockKey(trx, personalTokenLockKey(tenantId, userId))
+        await lockPersonForTokens(trx, tenantId, userId, options.lockWaitMs)
         // Committed with what follows, whatever it stores: an approval a refusal answers is spent, as before.
         if (token.spend && !(await token.spend(trx))) return 'spent'
         const source = trx
@@ -696,12 +717,13 @@ const CODE = /^[a-z][a-z0-9-]{0,31}$/
  * Nothing made for the person before it outlives it (safeinsights/sssb#1124). It first takes the person's lock, which
  * each of their mints and login approvals holds until it commits ({@link personalTokenLockKey}): a mint in flight
  * commits first and its token is revoked here, and one that has not reached the lock yet waits for the app's
- * transaction to end, and so mints after the app's change, as a mint the person starts later would. In the same scope
- * it cancels the person's logins approved and not yet traded, deleting their command-line codes and their approved
- * device logins (the command-line trade then answers `invalid-grant`, and the device poll `invalid_grant`). A login's
- * trade spends its approval and makes the token in one transaction under the same lock, so none falls between. It
- * writes no audit row for a cancelled login. Its UPDATE sees a token a mint committed while it waited because each
- * statement reads anew under READ COMMITTED, Postgres's default, which the app's transaction must keep.
+ * transaction to end, and so mints after the app's change, as a mint the person starts later would, or, after ten
+ * seconds, answers `late` and mints nothing. In the same scope it cancels the person's logins approved and not yet
+ * traded, deleting their command-line codes and their approved device logins (the command-line trade then answers
+ * `invalid-grant`, and the device poll `invalid_grant`). A login's trade spends its approval and makes the token in one
+ * transaction under the same lock, so none falls between. It writes no audit row for a cancelled login. Its UPDATE sees
+ * a token a mint committed while it waited because each statement reads anew under READ COMMITTED, Postgres's default,
+ * which the app's transaction must keep.
  *
  * It cannot reach what the app decided itself: a mint the app let through on its own role, already past that check
  * and waiting on the lock, still mints after the change, and a login the app approves itself is the app's to cancel
@@ -712,10 +734,11 @@ const CODE = /^[a-z][a-z0-9-]{0,31}$/
  * team's or the tenant's row, `FOR UPDATE` or by deleting it, which the mint's foreign keys read), and then Postgres
  * finds the cycle and aborts one of the two with a deadlock error (40P01) within its `deadlock_timeout`: no hang
  * between database transactions. Two app transactions that revoke the same two people in opposite orders are such a
- * cycle too. The person's mints and approvals wait, with nothing to bound the wait, while the app's transaction runs
- * after it: call it last, and never mint for the person inside the same transaction (`issuePersonalToken` opens a
- * transaction of its own, which would wait on this one, a wait Postgres cannot see). It leaves the transaction's idle
- * timeout as the app set it.
+ * cycle too. The person's mints and approvals wait while the app's transaction runs after it, ten seconds at most
+ * (`PERSONAL_TOKEN_LOCK_WAIT_MS`), then answer `late`, storing and deciding nothing: call it last, and never mint for
+ * the person inside the same transaction (`issuePersonalToken` opens a transaction of its own, which would wait on
+ * this one, a wait Postgres cannot see, and answer `late`). It leaves the transaction's idle timeout as the app set
+ * it.
  *
  * Call it inside `db.withTenant(tenantId, async (trx) => …)`, after the route has authorized the change it belongs to;
  * it takes no tenant, since the tenant is the transaction's, and authorizes nothing. Outside a tenant's transaction it

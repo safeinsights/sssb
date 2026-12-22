@@ -12,7 +12,7 @@ import { makeTestTmpDir } from '../support/tmp-dir'
 const REPO = path.resolve(__dirname, '../..')
 
 describe('workspaceAppProjects', () => {
-    it("makes appTestProject's project for each app sssb.apps names, in its order, with each app's own options", async () => {
+    it("makes appTestProjects' pair for each app sssb.apps names, in its order, with each app's own options", async () => {
         const seen: string[] = []
         const projects = await workspaceAppProjects({
             root: REPO,
@@ -21,12 +21,24 @@ describe('workspaceAppProjects', () => {
                 return { env: { WHICH: path.basename(appDir) } }
             },
         })
-        expect(seen).toEqual([path.join(REPO, 'apps/showcase'), path.join(REPO, 'apps/starter')])
-        expect(projects.map((project) => project.test?.name)).toEqual(['showcase', 'starter'])
-        expect(projects.map((project) => project.test?.root)).toEqual(seen)
-        expect(projects.map((project) => project.test?.env)).toEqual([{ WHICH: 'showcase' }, { WHICH: 'starter' }])
+        const [showcase, starter] = [path.join(REPO, 'apps/showcase'), path.join(REPO, 'apps/starter')]
+        expect(seen).toEqual([showcase, starter])
+        // Each app's own project, then its route tests' (tools-vitest-routes.test.ts).
+        expect(projects.map((project) => project.test?.name)).toEqual([
+            'showcase',
+            'showcase-routes',
+            'starter',
+            'starter-routes',
+        ])
+        expect(projects.map((project) => project.test?.root)).toEqual([showcase, showcase, starter, starter])
+        expect(projects.map((project) => project.test?.env)).toEqual([
+            { WHICH: 'showcase' },
+            { WHICH: 'showcase' },
+            { WHICH: 'starter' },
+            { WHICH: 'starter' },
+        ])
         // The preset's own: each app's seam passed explicitly.
-        expect(projects[1]?.resolve?.alias).toMatchObject({
+        expect(projects[2]?.resolve?.alias).toMatchObject({
             '@sssb/app-config': path.join(REPO, 'apps/starter/src/app-config'),
         })
     })
@@ -44,13 +56,46 @@ describe('workspaceAppProjects', () => {
             symlinkSync(path.join(REPO, 'node_modules'), path.join(root, app, 'node_modules'), 'dir')
         }
         const projects = await workspaceAppProjects({ root })
-        expect(projects.map((project) => project.test?.name)).toEqual(['apps-web', 'services-web', 'admin'])
+        expect(projects.map((project) => project.test?.name)).toEqual([
+            'apps-web',
+            'apps-web-routes',
+            'services-web',
+            'services-web-routes',
+            'admin',
+            'admin-routes',
+        ])
         // A name `options` gives wins.
         const named = await workspaceAppProjects({
             root,
-            options: (appDir) => ({ name: `x-${path.basename(appDir)}` }),
+            options: (appDir) => ({ name: `x-${path.relative(root, appDir).replace('/', '-')}` }),
         })
-        expect(named.map((project) => project.test?.name)).toEqual(['x-web', 'x-web', 'x-admin'])
+        expect(named.map((project) => project.test?.name)).toEqual([
+            'x-apps-web',
+            'x-apps-web-routes',
+            'x-services-web',
+            'x-services-web-routes',
+            'x-apps-admin',
+            'x-apps-admin-routes',
+        ])
+    })
+
+    it("fails two apps whose projects would share a name, naming both, since an app's route tests are `<name>-routes`", async () => {
+        const root = makeTestTmpDir('tools-vitest-clash-')
+        writeFileSync(
+            path.join(root, 'package.json'),
+            JSON.stringify({ name: 'ws', sssb: { apps: ['apps/web', 'apps/web-routes'] } }),
+        )
+        for (const app of ['apps/web', 'apps/web-routes']) {
+            mkdirSync(path.join(root, app), { recursive: true })
+            writeFileSync(path.join(root, app, 'package.json'), JSON.stringify({ name: app.replace('/', '-') }))
+            symlinkSync(path.join(REPO, 'node_modules'), path.join(root, app, 'node_modules'), 'dir')
+        }
+        await expect(workspaceAppProjects({ root })).rejects.toThrow(
+            /apps\/web and apps\/web-routes would both be the Vitest project "web-routes"/,
+        )
+        // Without the route projects there is no second name to clash.
+        const single = await workspaceAppProjects({ root, routeProjects: false })
+        expect(single.map((project) => project.test?.name)).toEqual(['web', 'web-routes'])
     })
 
     it('fails a workspace that names no app, and an sssb.apps entry that is not a package', async () => {

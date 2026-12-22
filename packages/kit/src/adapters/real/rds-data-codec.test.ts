@@ -336,6 +336,13 @@ describe('normalizeDatabaseError: code and constraint where node-postgres would 
         expect(String(rls)).toMatch(/row-level security/)
     })
 
+    it("reads a lock_timeout's wording as 55P03, lock_not_available (safeinsights/sssb#1143)", () => {
+        const late = normalizeDatabaseError(
+            awsError('DatabaseErrorException', 'ERROR: canceling statement due to lock timeout'),
+        ) as RdsDataDatabaseError
+        expect([late.code, late.constraint]).toEqual(['55P03', undefined])
+    })
+
     it('a stated SQLSTATE wins, and the constraint is still read', () => {
         const error = normalizeDatabaseError(
             awsError(

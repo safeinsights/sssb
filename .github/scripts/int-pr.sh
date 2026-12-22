@@ -11,6 +11,9 @@
 # The answer is false, and every job does its whole work, unless the event is `pull_request` and its base is an
 # integration branch. A push (to `main`, `integration` or an `int-*` branch) never takes it.
 #
+# A pull request's base can change with no push, and no run: retarget.yml judges that (retarget.sh asks this script
+# about the new base; docs/decisions/2026-12-21-int-pr-retarget.md).
+#
 # Inputs, all environment: EVENT_NAME (github.event_name) and BASE_REF (github.base_ref), passed as environment, never
 # interpolated into the script, so a value cannot become shell. Writes `int-pr=true|false` to $GITHUB_OUTPUT when it is
 # set, prints the answer and why either way, and exits 0.

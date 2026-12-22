@@ -171,7 +171,8 @@ async function tenantOf(slug: unknown): Promise<string | null> {
 }
 
 /** Why a request or a decision was refused. */
-export type DeviceLoginRefusal = 'invalid-request' | 'unknown-tenant' | 'too-many' | 'invalid-label' | 'invalid-expiry'
+export type DeviceLoginRefusal =
+    'invalid-request' | 'unknown-tenant' | 'too-many' | 'invalid-label' | 'invalid-expiry' | 'late'
 
 /** A device login was refused; `code` says why. Nothing was stored. */
 export class DeviceLoginRefusedError extends Error {
@@ -308,7 +309,8 @@ export async function lookUpDeviceLogin(
  * `authorize(user, orgId, 'create', { type: 'PersonalToken', ownerId: user.id, orgId })` and, for an approval, the
  * step-up, as `deviceLoginDecidePOST` does: an approved request becomes a token that acts as that person.
  *
- * @throws DeviceLoginRefusedError `too-many`, `invalid-label` or `invalid-expiry` (approving only).
+ * @throws DeviceLoginRefusedError `too-many`, `invalid-label` or `invalid-expiry` (approving only), or `late` when the
+ *   approval waited for the person's lock past its bound (an app's transaction held it): nothing was decided.
  */
 export async function decideDeviceLogin(
     person: DeviceLoginPerson,
@@ -338,7 +340,14 @@ export async function decideDeviceLogin(
     if (code === null) return false
     const hash = userHashOf(person.tenantId, code)
     if (!input.approve) {
-        return decideRow(db, person.tenantId, hash, { approve: false, orgId: person.orgId, userId: person.userId })
+        // A denial takes no lock, so it is never late.
+        return (
+            (await decideRow(db, person.tenantId, hash, {
+                approve: false,
+                orgId: person.orgId,
+                userId: person.userId,
+            })) === true
+        )
     }
     const label = personalTokenLabel(input.label)
     if (label === null) throw new DeviceLoginRefusedError('invalid-label')
@@ -349,7 +358,7 @@ export async function decideDeviceLogin(
     ) {
         throw new DeviceLoginRefusedError('invalid-expiry')
     }
-    return decideRow(db, person.tenantId, hash, {
+    const decided = await decideRow(db, person.tenantId, hash, {
         approve: true,
         orgId: person.orgId,
         userId: person.userId,
@@ -357,6 +366,8 @@ export async function decideDeviceLogin(
         expiresInDays: days,
         secondFactor: input.secondFactor === true,
     })
+    if (decided === 'late') throw new DeviceLoginRefusedError('late')
+    return decided
 }
 
 /**
@@ -388,7 +399,9 @@ export type DevicePollAnswer =
  * route that calls it is the device login's token route, exempt from `authorize(...)` by SSSB's exemption for
  * `cli-login/device/token/route.ts`, whose gate is a call to this function.
  *
- * @throws PersonalTokenRefusedError `too-many`, `erasing` or `late`, from issuing the token (the approval is spent).
+ * @throws PersonalTokenRefusedError `too-many`, `erasing` or `late`, from issuing the token: the approval is spent, but
+ *   for a `late` that waited for the person's lock past its bound, which rolled back with the rest, so a later poll may
+ *   still collect it.
  */
 export async function pollDeviceLogin(input: {
     deviceCode: unknown

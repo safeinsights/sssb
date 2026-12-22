@@ -219,7 +219,10 @@ export const personalTokensProofs: RlsProofSuite = async (context) => {
     await proveCap(context, alphaOrg!.id, stamp)
     await proveRevokeIn(context, alphaOrg!.id, demoOrg!.id, stamp)
     await proveRevokeInCancelsLogins(context, alphaOrg!.id, stamp)
-    if (await runsTransactionsSideBySide(context)) await proveRevokeInRaces(context, alphaOrg!.id, stamp)
+    if (await runsTransactionsSideBySide(context)) {
+        await proveRevokeInRaces(context, alphaOrg!.id, stamp)
+        await proveLockWaitBound(context, alphaOrg!.id, stamp)
+    }
 }
 
 /** The restore guard's counter (0044), and its step through the port. */
@@ -1140,4 +1143,130 @@ async function proveRevokeInRaces(context: RlsProofContext, orgId: string, stamp
     expect((await findCliLoginCode(dbPort, alphaTenantId, await approvingCli))?.live).toBe(true)
     expect(await approvingDevice).toBe(true)
     expect((await pollDeviceLoginRow(dbPort, alphaTenantId, deviceHash)).state).toBe('approved')
+}
+
+/** A short bound for the proofs' waits: long enough to be a wait, short enough to keep the suite quick. */
+const PROOF_LOCK_WAIT_MS = 400
+
+/**
+ * The bound on a wait for the person's lock (safeinsights/sssb#1143): an app's transaction that holds it
+ * (`revokePersonalTokensIn`, then a step that stalls) makes a mint, a command-line approval and a device-login approval
+ * of that person answer `late` once their bound has passed, storing and deciding nothing, rather than wait for as long as
+ * the app's transaction runs. Once it commits, the same mint goes through.
+ */
+async function proveLockWaitBound(context: RlsProofContext, orgId: string, stamp: string): Promise<void> {
+    const { dbPort, expect, alphaTenantId } = context
+    const personId = `tok-lock-bound-${stamp}`
+    const nonce = randomUUID()
+    const deviceHash = hashOf(`lock-bound-d-${nonce}`)
+    const userHash = hashOf(`lock-bound-u-${nonce}`)
+    expect(
+        await insertDeviceLogin(dbPort, {
+            tenantId: alphaTenantId,
+            deviceHash,
+            userHash,
+            label: 'lock-bound',
+            networkKey: null,
+            intervalSeconds: 5,
+            lifetimeMs: 10 * MINUTE_MS,
+        }),
+    ).toBe('stored')
+
+    const held = gate()
+    const end = gate()
+    const appChange = dbPort.withTenant(alphaTenantId, async (trx) => {
+        await revokePersonalTokensIn(dbPort, trx, {
+            personId,
+            code: 'role-removed',
+            by: { actorUserId: `${personId}-admin` },
+        })
+        held.open()
+        // The app's transaction stalls after the call (an outbound request, say), holding the person's lock.
+        await end.opened
+    })
+    await held.opened
+    const timed = async <T>(work: Promise<T>): Promise<{ answer: T; ms: number }> => {
+        const started = Date.now()
+        const answer = await work
+        return { answer, ms: Date.now() - started }
+    }
+    const bound = { lockWaitMs: PROOF_LOCK_WAIT_MS }
+    // A bound that no longer holds would leave each call waiting for the app's transaction: end it well after the bound,
+    // so the proof fails on what the call then answers rather than hanging the run.
+    const guard = setTimeout(() => end.open(), PROOF_LOCK_WAIT_MS + 10_000)
+    let mint: { answer: unknown; ms: number }
+    let cli: { answer: unknown; ms: number }
+    let device: { answer: unknown; ms: number }
+    try {
+        mint = await timed(
+            insertPersonalToken(
+                dbPort,
+                {
+                    tenantId: alphaTenantId,
+                    orgId,
+                    userId: personId,
+                    label: 'bounded',
+                    hash: hashOf(`${personId}-bounded-${randomUUID()}`),
+                    expiresAt: null,
+                    secondFactor: false,
+                    audit: { actorUserId: personId, credential: { kind: 'session', id: null } },
+                },
+                bound,
+            ),
+        )
+        cli = await timed(
+            insertCliLoginCode(
+                dbPort,
+                {
+                    tenantId: alphaTenantId,
+                    orgId,
+                    userId: personId,
+                    hash: hashOf(`lock-bound-cli-${randomUUID()}`),
+                    codeChallenge: 'C'.repeat(43),
+                    redirectUri: 'http://127.0.0.1:53682/callback',
+                    label: 'bounded',
+                    expiresInDays: null,
+                    secondFactor: false,
+                    lifetimeMs: 5 * MINUTE_MS,
+                },
+                bound,
+            ),
+        )
+        device = await timed(
+            decideDeviceLogin(
+                dbPort,
+                alphaTenantId,
+                userHash,
+                {
+                    approve: true,
+                    orgId,
+                    userId: personId,
+                    tokenLabel: 'bounded',
+                    expiresInDays: null,
+                    secondFactor: false,
+                },
+                bound,
+            ),
+        )
+    } finally {
+        clearTimeout(guard)
+        end.open()
+        await appChange
+    }
+    // each answered late, having waited about its bound: neither at once (it did wait) nor for as long as the app's
+    // transaction ran
+    for (const [path, outcome] of [
+        ['mint', mint],
+        ['cli', cli],
+        ['device', device],
+    ] as const) {
+        expect(`${path}: ${String(outcome.answer)}`).toBe(`${path}: late`)
+        expect(outcome.ms >= PROOF_LOCK_WAIT_MS - 50).toBe(true)
+        expect(outcome.ms < PROOF_LOCK_WAIT_MS + 5_000).toBe(true)
+    }
+    // nothing was stored or decided: the person holds no token, and the device login still waits for a decision
+    expect(JSON.stringify(await liveLabels(context, personId))).toBe('[]')
+    expect((await pollDeviceLoginRow(dbPort, alphaTenantId, deviceHash)).state).toBe('pending')
+    // the lock released, the same mint goes through at once
+    expect(typeof (await mintFor(context, orgId, personId, 'after'))).toBe('object')
 }

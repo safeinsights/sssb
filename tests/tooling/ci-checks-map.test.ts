@@ -20,6 +20,7 @@ const WORKFLOWS = [
     '.github/workflows/app-checks.yml',
     '.github/workflows/checks.yml',
     '.github/workflows/changeset.yml',
+    '.github/workflows/retarget.yml',
 ] as const
 
 /** The other workflow files, each with why it is not mapped. */

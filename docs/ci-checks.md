@@ -3,8 +3,8 @@
 A local `pnpm verify` green is evidence only for the rows marked **yes** below. Before calling a change done, run the
 **no** and **partly** rows the change could affect, by the local command the row gives.
 
-This map is held to the workflows (`.github/workflows/checks.yml`, the reusable `.github/workflows/app-checks.yml` and
-`.github/workflows/changeset.yml`) by `tests/tooling/ci-checks-map.test.ts`. It fails when a job runs a command or uses an action its row's "Runs" cell does
+This map is held to the workflows (`.github/workflows/checks.yml`, the reusable `.github/workflows/app-checks.yml`,
+`.github/workflows/changeset.yml` and `.github/workflows/retarget.yml`) by `tests/tooling/ci-checks-map.test.ts`. It fails when a job runs a command or uses an action its row's "Runs" cell does
 not name (a command is named by what runs, a script's path, a pnpm script, a tool and its subcommand, never by its
 flags), a job has no row, a row names a job that no longer exists, a "yes" names a script `verify` does not run, or a new
 workflow file is neither mapped nor named there as one no pull request is judged on. On a pull request that changes
@@ -64,3 +64,18 @@ request's real one (`docs/decisions/2026-12-19-wave4-review-code-fixes.md`).
 | Job                  | Runs                                   | Local command                                                                                                                                                            | In `pnpm verify` |
 | -------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------- |
 | `changeset-required` | `.github/scripts/require-changeset.sh` | `bash .github/scripts/require-changeset.sh`, given the pull request's `BASE_REF`, `HEAD_REF`, `CREATED_AT`, `ACTOR`, `HEAD_REPO` and `REPO` as the job's `env` sets them | no               |
+
+## The retarget gate, from `.github/workflows/retarget.yml`
+
+A workflow of its own that only a pull request's `edited` activity starts (a title, a body or a base change), because
+GitHub runs nothing else when a pull request's base changes, and a required check is judged on the head commit by name:
+a pull request retargeted from an integration branch at `main` would keep the integration fast path's passes of
+`adoption-probe` and `pack-and-consume`. Each job's name is computed, the required name on a base change and
+`edit (base unchanged)` otherwise (`docs/decisions/2026-12-21-int-pr-retarget.md`), so a title or body edit posts no
+pass under a required name. On a base change the job fails unless the new base is an integration branch, and its message
+asks for a push, which is what makes `checks.yml` run both in full against the new base.
+
+| Job                | Runs                                                                                                                                         | Local command                                                                                                                                                        | In `pnpm verify` |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `adoption-probe`   | `.github/scripts/retarget.sh`, which judges the new base with `.github/scripts/int-pr.sh`; named `adoption-probe` only when the base changed | `bash .github/scripts/retarget.sh`, given the event's `EVENT_NAME`, `BASE_CHANGED=true`, `BASE_REF` (the base now) and `BASE_FROM` (the base before) as the job sets | no               |
+| `pack-and-consume` | `.github/scripts/retarget.sh`, as above; named `pack-and-consume` only when the base changed                                                 | `bash .github/scripts/retarget.sh`, as above                                                                                                                         | no               |

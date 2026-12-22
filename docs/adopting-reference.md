@@ -133,8 +133,8 @@ ends as the signal asked.
   `pnpm-workspace.yaml` (each app's seam, `apps/*/src/app-config`, among its packages; SSSB's `allowBuilds`
   approvals, `dedupePeerDependents: false`, a `peerDependencyRules` entry that silences the eslint 10 warning
   from `eslint-plugin-react` and `eslint-plugin-jsx-a11y` (delete it when both declare eslint 10), and SSSB's
-  `minimumReleaseAge` with `@sssb/*` exempt), the Vitest configs on `@sssb/tools/vitest` (`vitest.config.ts` and
-  `vitest.contract.config.ts`, a project for each app `sssb.apps` names), `tsconfig.json`, `eslint.config.mjs` (for the root's own files), knip, jscpd,
+  `minimumReleaseAge` with `@sssb/*` exempt), the Vitest configs on `@sssb/tools/vitest` (`vitest.config.ts`, two projects for each app `sssb.apps` names, `<app>` and `<app>-routes`, its route tests in
+  Node, and `vitest.contract.config.ts`, one for each app, with `routeProjects: false`), `tsconfig.json`, `eslint.config.mjs` (for the root's own files), knip, jscpd,
   gitleaks, git-ignore and Prettier-ignore configs, and lint-staged's. `.editorconfig`, `.nvmrc`,
   `.prettierrc.json`, the two husky hooks, `commitlint.config.mjs` and `.github/scripts/secret-scan-range.sh` are copied from SSSB's root as they are.
 - **CI**: `.github/workflows/checks.yml`, on pushes to `main` and on pull requests, with three jobs. `sssb` calls
@@ -160,7 +160,10 @@ ends as the signal asked.
   `sssb doctor` reports the two lists differing), then
   `sssb check-gitleaks`
   (fetched from the registry at the version range your root `package.json` gives `@sssb/tools`, so no pnpm command runs
-  after the scan), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
+  after the scan; the step refuses a range whose lower bound is below its `SSSB_TOOLS_FLOOR`, the release that wrote it
+  or the one `sssb pin` last raised it to,
+  naming both, so a pull request cannot lower the range to a release whose check lacks a later pass and run its own
+  check from it; lowering the floor is an edit to the workflow, and `sssb pin` raises it), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
   one value and one rule, fails a `.gitleaksignore`, and proves each entry with gitleaks: the value is skipped and a
   near-miss of it is reported. Each entry's value and rule needs a case in `.gitleaks-probe.json` (the generated
   `.gitleaks.toml`'s comment shows one); a workspace with no entries needs no file. The scan reads every changed line:
@@ -518,8 +521,8 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`), each
-the module it names; `node_modules/@sssb/kit/dist/api-index.md`, generated when the package is packed, lists them and
-says how many there are. The
+the module it names; `node_modules/@sssb/kit/dist/api-index.md`, generated when the package is packed, lists them,
+says how many there are, and gives each export's signature as declared. The
 other modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
@@ -2021,14 +2024,20 @@ in them. The steps say why each is there:
    (`.claude/settings.json`, the `sssb` marketplace's `ref`), so a pin left behind runs the old release's checks and commands
    against the new packages. The installed kit records the commit as `commit` in its `dist/release.json`, and the command
    writes it to both, printing each pin it changed with the commit it replaced; run again, it changes nothing. It edits the
-   two files' text and nothing else in them but the version in a workflow comment (`# @sssb/create 0.2.0`, `# v0.2.0`) after the pin. It refuses, and writes nothing, when there is no commit to read (SSSB's own
+   two files' text and nothing else in them but the version in a workflow comment (`# @sssb/create 0.2.0`, `# v0.2.0`) after the pin and the secret scan's `SSSB_TOOLS_FLOOR`, which it only raises. It refuses, and writes nothing, when there is no commit to read (SSSB's own
    repository, where the kit is source, or a kit packed by hand without a stamp) or when a file is not the shape it
    edits: no workflow calls SSSB's reusable workflow, or `.claude/settings.json` is not JSON or declares no marketplace
    from SSSB's repository. When it refuses, make the two edits by hand, to the release's commit: the one `sssb doctor` names beside a pin that differs, or, for a kit with no stamp,
-   which doctor cannot compare, the one the release's tag `v<version>` names; the pin takes the SHA, never the tag. A workspace with no `.claude/settings.json` has no second pin, and the command raises
-   the first alone. Then each person updates their installed plugin: `claude plugin marketplace update sssb`, then
+   which doctor cannot compare, the one the release's tag `v<version>` names; the pin takes the SHA, never the tag, and raise
+   the secret scan's `SSSB_TOOLS_FLOOR`, where the workflow declares one, to the lower bound of your `@sssb/tools` range, as the command would. A workspace with no `.claude/settings.json` has no second pin, and the command raises
+   the first alone. It also raises the secret scan's floor, `SSSB_TOOLS_FLOOR` in the `secret-scan` job's check step, to
+   the lower bound of your root `package.json`'s `@sssb/tools` range, and never lowers it: the check then refuses any
+   range below that. A workflow generated before the floor has none, and the command says so: the floor is 0.40.0's optional
+   scaffold entry, which replaces the whole check step, its `env` and the script lines that read it, since an `env` alone
+   checks nothing (safeinsights/sssb#1114). Then each person updates their installed plugin: `claude plugin marketplace update sssb`, then
    `claude plugin update sssb@sssb --scope project`, and restarts Claude Code (the update applies on restart).
-5. **Apply each entry's "To adopt"**, section by section:
+5. **Apply each required entry's "To adopt"**, and each optional one's you choose, section by section (an optional
+   entry asks nothing of you: leaving it breaks nothing):
     - **Seam changes**: what your app must say or satisfy to build (next section). `pnpm typecheck` and `pnpm lint`
       point at most of them, the conformance suite and `sssb doctor` at the rest.
     - **Framework migrations**: they run with your app's own migrations, in order; an entry says what to order

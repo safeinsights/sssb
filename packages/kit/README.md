@@ -15,7 +15,8 @@ import { withPortErrors } from '@sssb/kit/server-lib/route-respond'
 
 - **The app guide**, the rules an app follows, a short core and topic files beside it: `node_modules/@sssb/kit/src/guide.md` (`@sssb/kit/guide.md`). In a
   generated workspace `pnpm exec sssb guide` writes it to `.claude/sssb-guide.md`.
-- **The API index**, every published subpath with the names it exports and one line each:
+- **The API index**, every published subpath with the names it exports, each with its signature as declared and the
+  first sentence of its comment:
   `node_modules/@sssb/kit/dist/api-index.md`. Search it before opening a source file.
 - **SSSB's docs at the installed version**, starting with the adopter guide:
   `https://github.com/safeinsights/sssb/blob/v<version>/docs/adopting.md`, with `<version>` this package's version.

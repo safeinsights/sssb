@@ -73,13 +73,22 @@ type Options = {
     repository?: unknown
     workflow?: string | null
     settings?: string | null
+    /** The root package.json's `@sssb/tools` range; left out, the root names none. */
+    tools?: string
 }
 
 /** A workspace with one app that installs a stand-in `@sssb/kit` 0.3.0, and the two pins at `OLD`. */
 function workspace(prefix: string, options: Options = {}) {
     const ws = realpathSync(makeTestTmpDir(`sssb-pin-${prefix}-`))
     write(path.join(ws, 'pnpm-workspace.yaml'), "packages:\n  - 'apps/*'\n")
-    write(path.join(ws, 'package.json'), JSON.stringify({ name: 'ws', private: true }))
+    write(
+        path.join(ws, 'package.json'),
+        JSON.stringify({
+            name: 'ws',
+            private: true,
+            ...(options.tools === undefined ? {} : { devDependencies: { '@sssb/tools': options.tools } }),
+        }),
+    )
     write(path.join(ws, 'apps', 'web', 'package.json'), JSON.stringify({ name: 'web' }))
     const kit = path.join(ws, 'apps', 'web', 'node_modules', '@sssb', 'kit')
     write(
@@ -423,5 +432,171 @@ describe('planPins', () => {
         const plan = planPins({ ...input, settings: { file: SETTINGS_FILE, text: '{}' } })
         expect(plan.refusals).toHaveLength(1)
         expect(plan.files.map((f) => f.file)).toEqual([WORKFLOW_FILE])
+    })
+})
+
+/**
+ * The generated secret-scan job's check step, as far as the floor goes, at `floor`: with script lines that name the
+ * variable as the generated step's do (reading it, and in its messages), which declare no floor.
+ */
+const floorStep = (floor: string, quote = '') =>
+    [
+        '    secret-scan:',
+        '        runs-on: ubuntu-latest',
+        '        steps:',
+        '            - name: gitleaks allowlist check (sssb check-gitleaks)',
+        '              env:',
+        `                  SSSB_TOOLS_FLOOR: ${quote}${floor}${quote}`,
+        '              run: |',
+        '                  if ! [[ "$SSSB_TOOLS_FLOOR" =~ ^[0-9]{1,9}$ ]]; then',
+        '                      echo "SSSB_TOOLS_FLOOR is not a version (x.y.z): $SSSB_TOOLS_FLOOR" >&2',
+        '                  fi',
+        '                  IFS=. read -r floor_major floor_minor floor_patch <<< "${SSSB_TOOLS_FLOOR}"',
+        '                  echo "below the floor, $SSSB_TOOLS_FLOOR: raise the range to $SSSB_TOOLS_FLOOR or later" >&2',
+        '                  node "$RUNNER_TEMP/package/bin/sssb.js" check-gitleaks ./gitleaks',
+        '',
+    ].join('\n')
+
+describe("sssb pin: the secret scan's @sssb/tools floor (safeinsights/sssb#1114)", () => {
+    it('raises SSSB_TOOLS_FLOOR to the lower bound of the root’s @sssb/tools range, beside the pins', () => {
+        const { ws } = workspace('floor', { workflow: WORKFLOW + floorStep('0.2.0'), tools: '^0.3.1' })
+        const out = sssb(ws, ['pin'])
+        expect(out.stderr).toBe('')
+        expect(out.status).toBe(0)
+        expect(out.stdout).toContain(
+            ".github/workflows/checks.yml:16 (SSSB_TOOLS_FLOOR (the secret scan's @sssb/tools floor)): 0.2.0 -> 0.3.1",
+        )
+        expect(out.stdout).toContain("Raised the secret scan's floor to @sssb/tools 0.3.1")
+        expect(out.stdout).toContain(`Raised 2 pin(s) to ${NEW}`)
+        // The script's own lines name the variable and declare nothing.
+        expect(out.stdout).not.toContain('cannot edit')
+        expect(read(ws, WORKFLOW_FILE)).toBe(
+            (WORKFLOW + floorStep('0.3.1')).replace(OLD, NEW).replace('@sssb/create 0.2.0', '@sssb/create 0.3.0'),
+        )
+        // And again: nothing moves.
+        const again = sssb(ws, ['pin'])
+        expect(again.stdout).toContain('@sssb/tools floor)): already 0.3.1')
+        expect(again.stdout).toContain('nothing changed')
+    })
+
+    it('raises the floor alone, and says so, where the pins are already the commit', () => {
+        const { ws } = workspace('floor-alone', {
+            workflow: WORKFLOW.replace(OLD, NEW).replace('0.2.0', '0.3.0') + floorStep('0.2.0', "'"),
+            settings: settings(NEW),
+            tools: '~0.3.0',
+        })
+        const out = sssb(ws, ['pin'])
+        expect(out.status).toBe(0)
+        expect(out.stdout).toContain('0.2.0 -> 0.3.0')
+        expect(out.stdout).toContain(
+            'Every pin was already the release commit. Review the diff, then commit it with the package versions.',
+        )
+        expect(out.stdout).not.toContain('nothing changed')
+        expect(read(ws, WORKFLOW_FILE)).toContain("SSSB_TOOLS_FLOOR: '0.3.0'")
+    })
+
+    it('reports a floor at the bound written with leading zeros as already there, and edits nothing', () => {
+        const workflow = WORKFLOW.replace(OLD, NEW).replace('0.2.0', '0.3.0') + floorStep('0.03.0')
+        const { ws } = workspace('floor-zeros', { workflow, settings: settings(NEW), tools: '^0.3.0' })
+        const out = sssb(ws, ['pin'])
+        expect(out.status).toBe(0)
+        expect(out.stdout).toContain('@sssb/tools floor)): already 0.03.0')
+        expect(out.stdout).not.toContain("Raised the secret scan's floor")
+        expect(out.stdout).toContain('nothing changed')
+        expect(read(ws, WORKFLOW_FILE)).toBe(workflow)
+    })
+
+    it('never lowers the floor, and says the scan refuses the range below it', () => {
+        const workflow = WORKFLOW + floorStep('0.9.0')
+        const { ws } = workspace('floor-above', { workflow, tools: '^0.3.0' })
+        const out = sssb(ws, ['pin'])
+        expect(out.status).toBe(0)
+        expect(out.stdout).toContain(
+            "left at 0.9.0, above package.json's @sssb/tools (^0.3.0): a floor is never lowered, and the secret scan " +
+                'refuses that range until it is 0.9.0 or later',
+        )
+        expect(read(ws, WORKFLOW_FILE)).toContain('SSSB_TOOLS_FLOOR: 0.9.0')
+    })
+
+    it.each([
+        ['a range that is no registry version', 'github:someone/tools'],
+        ['no @sssb/tools in the root', undefined],
+    ])('leaves the floor for %s, and says why', (_, tools) => {
+        const { ws } = workspace('floor-unread', { workflow: WORKFLOW + floorStep('0.2.0'), tools })
+        const out = sssb(ws, ['pin'])
+        expect(out.status).toBe(0)
+        expect(out.stdout).toContain('left at 0.2.0')
+        expect(out.stdout).toContain('is not a registry version')
+        expect(read(ws, WORKFLOW_FILE)).toContain('SSSB_TOOLS_FLOOR: 0.2.0')
+    })
+
+    it('says a check-gitleaks step with no floor in its env needs one, though its script names the variable', () => {
+        const before = WORKFLOW + floorStep('0.2.0').replace(/ {14}env:\n.*\n/, '')
+        expect(before).not.toContain('env:')
+        expect(before).toContain('$SSSB_TOOLS_FLOOR')
+        const { ws } = workspace('floor-missing', { workflow: before, tools: '^0.3.0' })
+        const out = sssb(ws, ['pin'])
+        expect(out.status).toBe(0)
+        expect(out.stdout).toContain('no SSSB_TOOLS_FLOOR')
+        expect(out.stdout).toContain('replace that step')
+        expect(out.stdout).toContain('an env alone checks nothing')
+    })
+
+    it.each([
+        ['a flow map', '{ SSSB_TOOLS_FLOOR: 0.2.0 }'],
+        ['a space before the colon', 'SSSB_TOOLS_FLOOR : 0.2.0'],
+        ['a placeholder', 'SSSB_TOOLS_FLOOR: 0.x.y'],
+    ])('says it cannot edit a floor line written as %s, rather than that there is none', (_, line) => {
+        const workflow = WORKFLOW + floorStep('0.2.0').replace('SSSB_TOOLS_FLOOR: 0.2.0', line)
+        const { ws } = workspace('floor-odd', { workflow, tools: '^0.3.0' })
+        const out = sssb(ws, ['pin'])
+        expect(out.status).toBe(0)
+        expect(out.stdout).toContain('line this command cannot edit')
+        expect(out.stdout).not.toContain('no SSSB_TOOLS_FLOOR')
+        expect(read(ws, WORKFLOW_FILE)).toContain(line)
+    })
+
+    it('reads a range with leading zeros as npm does, and a part of ten digits as no version', () => {
+        const plan = (toolsSpec: string) =>
+            planPins({
+                commit: NEW,
+                version: '0.3.0',
+                repository: 'safeinsights/sssb',
+                workflows: [{ file: WORKFLOW_FILE, text: WORKFLOW + floorStep('0.2.0') }],
+                settings: null,
+                toolsSpec,
+            })
+        expect(plan('^0.003.01').files[0]!.text).toContain('SSSB_TOOLS_FLOOR: 0.3.1\n')
+        // At the floor already, written another way: no change to report.
+        const same = plan('^0.02.0').files[0]!.changes.filter((c) => c.floor)
+        expect(same).toEqual([expect.objectContaining({ from: '0.2.0', to: '0.2.0' })])
+        expect(plan('^0.2.0').files[0]!.text).toBe(plan('^0.02.0').files[0]!.text)
+        const long = plan('^0.1234567890.0')
+        expect(long.notes.join('\n')).toContain('is not a registry version')
+    })
+
+    it('keeps a CRLF workflow’s line endings and a trailing comment', () => {
+        const crlf = (WORKFLOW + floorStep('0.2.0'))
+            .replace('SSSB_TOOLS_FLOOR: 0.2.0\n', 'SSSB_TOOLS_FLOOR: 0.2.0 # ours\n')
+            .replaceAll('\n', '\r\n')
+        const plan = planPins({
+            commit: NEW,
+            version: '0.3.0',
+            repository: 'safeinsights/sssb',
+            workflows: [{ file: WORKFLOW_FILE, text: crlf }],
+            settings: null,
+            toolsSpec: '0.3.0',
+        })
+        expect(plan.refusals).toEqual([])
+        expect(plan.files[0]!.text).toContain('SSSB_TOOLS_FLOOR: 0.3.0 # ours\r\n')
+        expect(plan.files[0]!.text.split('\r\n').length).toBe(crlf.split('\r\n').length)
+    })
+
+    it('still refuses a workspace whose only workflow change would be the floor: no workflow pins SSSB', () => {
+        const { ws } = workspace('floor-no-pin', { workflow: floorStep('0.2.0'), tools: '^0.3.0' })
+        const out = sssb(ws, ['pin'])
+        expect(out.status).not.toBe(0)
+        expect(out.stderr).toContain('no workflow under .github/workflows calls a reusable workflow')
+        expect(read(ws, WORKFLOW_FILE)).toBe(floorStep('0.2.0'))
     })
 })
