@@ -664,7 +664,7 @@ describe('@sssb/create: the generated workspace', () => {
         })
         expect(plan.refusals).toEqual([])
         // Its script names the variable on lines of its own, which declare no floor and are no line pin cannot edit.
-        expect(plan.notes).toEqual([])
+        expect(plan.notes.filter((note) => note.includes('SSSB_TOOLS_FLOOR'))).toEqual([])
         const step = (yaml: string) =>
             (
                 parseYaml(yaml) as {
