@@ -593,16 +593,18 @@ describe('what is sent again, and what never is', () => {
         expect(h.at('rollback')).toEqual([0, 1000])
     })
 
-    it.each(['StatementTimeoutException', 'InternalServerErrorException', 'TimeoutError'])(
-        'a rollback is never sent again after %s',
-        async (name) => {
-            const h = harness((call) => (call.kind === 'rollback' ? named(name) : undefined))
-            const done = outcome(h.db.transaction().execute(() => Promise.reject(new Error('mine'))))
-            await vi.advanceTimersByTimeAsync(60_000)
-            await done
-            expect(h.at('rollback')).toHaveLength(1)
-        },
-    )
+    it.each([
+        'StatementTimeoutException',
+        'DatabaseUnavailableException',
+        'InternalServerErrorException',
+        'TimeoutError',
+    ])('a rollback is never sent again after %s', async (name) => {
+        const h = harness((call) => (call.kind === 'rollback' ? named(name) : undefined))
+        const done = outcome(h.db.transaction().execute(() => Promise.reject(new Error('mine'))))
+        await vi.advanceTimersByTimeAsync(60_000)
+        await done
+        expect(h.at('rollback')).toHaveLength(1)
+    })
 
     it('a throttled BeginTransaction holds up no other call; a resume it finds does', async () => {
         const h = harness((call) => (call.kind === 'begin' && call.at < 2000 ? throttled() : undefined))
