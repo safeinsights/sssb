@@ -234,7 +234,9 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   app the root's `sssb.apps` names, by `@sssb/tools/vitest`'s `workspaceAppProjects`, as a generated workspace's configs, each with a `<app>-routes`
   project beside it that runs the app's route tests in Node, since happy-dom drops the `sec-*` headers they send)
   because `@sssb/app-config/*` is a bare specifier and a single alias can only name one app, PLUS a `kit`
-  project that runs the packages' suites against the framework's own seam (`packages/kit/test-fixture`). SSSB's
+  project that runs the packages' suites against the framework's own seam (`packages/kit/test-fixture`). The `kit`
+  project is happy-dom and has no route project, so a kit handler test (`packages/kit/src/server-lib/*.test.ts`) keeps
+  its `// @vitest-environment node` line: without it, the `sec-*` headers it sends are dropped (safeinsights/sssb#1161). SSSB's
   conformance suite (`@sssb/kit/testing`; its checks and fixed test names are `packages/kit/src/testing/checks.json`)
   runs in every app (`tests/tooling/app-scaffold.test.ts` fails an app without its suite file), and in the `kit`
   project against the fixture; that is what proves the seam against real apps rather than only against the fixture.
