@@ -13,7 +13,9 @@
  * Out of scope by design: routes whose code is the app's own (its domain's routes, `api/health`, a `service/` route
  * over `withServiceCaller` or the machine-upload helpers, a Simulator actor of its own), and registrations of the app's
  * own vocabulary (entities, job, notification and webhook kinds, tours, presets), which the plugin's `new-*` commands
- * cover and the conformance suite checks.
+ * cover and the conformance suite checks. So are the pages of the generated app's own frame that mount no route of
+ * their own (sign-in, the security page, the layouts): every generated app has them, and the conformance suite holds
+ * the security page (`second-factor-page`).
  *
  * Maintainer-only: this file is SSSB's, never shipped (it is outside `packages/kit`'s `files`).
  * `docs/decisions/2026-12-21-capability-wiring-registry.md` says why.
@@ -120,8 +122,8 @@ export const capabilities: readonly Capability[] = [
     {
         id: 'notification-preferences',
         what: 'The preferences grid: which kinds a person receives, on which channels.',
-        // The command points at the reference app's route to copy; a kit handler would make it one line.
-        commands: ['new-notification-kind'],
+        // `/sssb:new-notification-kind` points at the reference app's route to copy, which is not wiring.
+        gap: 1181,
         components: [
             {
                 module: '@sssb/kit/components/notifications/notification-prefs-section',

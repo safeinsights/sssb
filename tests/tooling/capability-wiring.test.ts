@@ -15,8 +15,9 @@ const STARTER = path.join(REPO, 'apps/starter')
 const COMMANDS = path.join(REPO, 'plugins/sssb/commands')
 const KIT_PREFIX = '@sssb/kit/'
 
-/** An export whose name ends in an HTTP verb is a route handler: an app mounts it as that verb, in one line. */
-const ROUTE_HANDLER = /^[a-z][A-Za-z0-9]*(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/
+/** A name that ends in an HTTP verb (`inviteToTeamPOST`, or `POST` alone) is a route handler, mounted as that verb. */
+const ROUTE_HANDLER = /^(?:[a-z][A-Za-z0-9]*)?(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/
+const VERB = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/
 
 const exportsMap: Record<string, string> = JSON.parse(readFileSync(path.join(KIT, 'package.json'), 'utf8')).exports
 
@@ -27,33 +28,62 @@ function sourceOf(target: string): string | null {
     return /\.tsx?$/.test(file) ? path.join(KIT, file) : null
 }
 
+const parse = (file: string) => ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+const stringSpecifier = (node: ts.Expression | undefined) => (node && ts.isStringLiteral(node) ? node.text : null)
+const hasModifier = (node: ts.Node, kind: ts.SyntaxKind) =>
+    ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((m) => m.kind === kind)
+
+/** A relative module specifier resolved as TypeScript's bundler resolution would, or null. */
+function resolveRelative(from: string, specifier: string): string | null {
+    const base = path.resolve(path.dirname(from), specifier.replace(/\.(?:m?js|jsx)$/, ''))
+    const candidates = ['.ts', '.tsx', '/index.ts', '/index.tsx'].map((ext) => base + ext)
+    return candidates.find((candidate) => existsSync(candidate)) ?? null
+}
+
+interface Scanned {
+    names: Set<string>
+    /** Export forms the scan cannot read: a published module that uses one fails the test, so nothing hides behind it. */
+    unread: string[]
+}
+
 /** Every name a TypeScript module exports (values and types), following `export *` from relative modules. */
-function exportedNames(file: string, seen = new Set<string>()): Set<string> {
-    const names = new Set<string>()
-    if (seen.has(file)) return names
+function scanExports(file: string, seen = new Set<string>()): Scanned {
+    const scanned: Scanned = { names: new Set(), unread: [] }
+    if (seen.has(file)) return scanned
     seen.add(file)
-    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
-    for (const statement of source.statements) {
+    const at = path.relative(REPO, file)
+    for (const statement of parse(file).statements) {
         if (ts.isExportDeclaration(statement)) {
             const clause = statement.exportClause
+            const specifier = stringSpecifier(statement.moduleSpecifier)
             if (clause && ts.isNamedExports(clause)) {
-                for (const element of clause.elements) names.add(element.name.text)
-            } else if (!clause && statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier)) {
-                const specifier = statement.moduleSpecifier.text
-                if (!specifier.startsWith('.')) continue
-                const base = path.resolve(path.dirname(file), specifier)
-                const target = ['.ts', '.tsx', '/index.ts'].map((ext) => base + ext).find((f) => existsSync(f))
-                if (target) for (const name of exportedNames(target, seen)) names.add(name)
+                for (const element of clause.elements) scanned.names.add(element.name.text)
+            } else if (clause) {
+                scanned.unread.push(`${at}: \`export * as ${clause.name.text}\``)
+            } else if (specifier?.startsWith('.')) {
+                const target = resolveRelative(file, specifier)
+                if (!target) {
+                    scanned.unread.push(`${at}: \`export * from '${specifier}'\`, which does not resolve`)
+                    continue
+                }
+                const inner = scanExports(target, seen)
+                for (const name of inner.names) scanned.names.add(name)
+                scanned.unread.push(...inner.unread)
+            } else {
+                scanned.unread.push(`${at}: \`export * from '${specifier}'\`, outside the kit's own files`)
             }
             continue
         }
-        const modifiers = ts.canHaveModifiers(statement) ? (ts.getModifiers(statement) ?? []) : []
-        if (!modifiers.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue
-        if (modifiers.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)) {
-            names.add('default')
-        } else if (ts.isVariableStatement(statement)) {
+        if (ts.isExportAssignment(statement)) {
+            scanned.names.add('default')
+            continue
+        }
+        if (!hasModifier(statement, ts.SyntaxKind.ExportKeyword)) continue
+        if (hasModifier(statement, ts.SyntaxKind.DefaultKeyword)) scanned.names.add('default')
+        if (ts.isVariableStatement(statement)) {
             for (const declaration of statement.declarationList.declarations) {
-                if (ts.isIdentifier(declaration.name)) names.add(declaration.name.text)
+                if (ts.isIdentifier(declaration.name)) scanned.names.add(declaration.name.text)
+                else scanned.unread.push(`${at}: a destructured \`export const\``)
             }
         } else if (
             (ts.isFunctionDeclaration(statement) ||
@@ -63,17 +93,21 @@ function exportedNames(file: string, seen = new Set<string>()): Set<string> {
                 ts.isEnumDeclaration(statement)) &&
             statement.name
         ) {
-            names.add(statement.name.text)
+            scanned.names.add(statement.name.text)
         }
     }
-    return names
+    return scanned
 }
 
 /** What each published TypeScript subpath of the kit exports, by its specifier (`@sssb/kit/server-lib/team-handlers`). */
 const published = new Map<string, Set<string>>()
+const unreadExports: string[] = []
 for (const [key, target] of Object.entries(exportsMap)) {
     const file = sourceOf(target)
-    if (key.startsWith('./') && file) published.set(KIT_PREFIX + key.slice(2), exportedNames(file))
+    if (!key.startsWith('./') || !file) continue
+    const scanned = scanExports(file)
+    published.set(KIT_PREFIX + key.slice(2), scanned.names)
+    unreadExports.push(...scanned.unread)
 }
 
 /** Every route handler the kit publishes, as `<specifier>#<name>`. */
@@ -85,6 +119,106 @@ const kitNamesOf = (capability: Capability): readonly KitNames[] => [
     ...(capability.handlers ?? []),
     ...(capability.components ?? []),
 ]
+
+/** Every file under a directory. */
+function filesUnder(dir: string): string[] {
+    return readdirSync(dir).flatMap((entry) => {
+        const full = path.join(dir, entry)
+        return statSync(full).isDirectory() ? filesUnder(full) : [full]
+    })
+}
+
+const relativeToStarter = (file: string) => path.relative(STARTER, file).split(path.sep).join('/')
+const starterAppFiles = filesUnder(path.join(STARTER, 'src/app')).filter((file) => /\.tsx?$/.test(file))
+const starterRoutes = starterAppFiles.filter((file) => path.basename(file) === 'route.ts')
+
+/** The modules a file loads by a string specifier: imports, re-exports and `import()`; never one a comment names. */
+function specifiersOf(file: string): Set<string> {
+    const found = new Set<string>()
+    const visit = (node: ts.Node) => {
+        if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
+            const specifier = stringSpecifier(node.moduleSpecifier)
+            if (specifier) found.add(specifier)
+        } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+            const specifier = stringSpecifier(node.arguments[0])
+            if (specifier) found.add(specifier)
+        }
+        ts.forEachChild(node, visit)
+    }
+    visit(parse(file))
+    return found
+}
+
+/**
+ * The kit route handlers a route file mounts, as `<specifier>#<name>`: named imports and re-exports, a namespace
+ * import's members it reads, and every handler of a module it re-exports whole.
+ */
+function mountedHandlers(file: string): string[] {
+    const source = parse(file)
+    const found: string[] = []
+    const namespaces = new Map<string, string>()
+    const handlersOf = (specifier: string) => [...(published.get(specifier) ?? [])].filter((n) => ROUTE_HANDLER.test(n))
+    for (const statement of source.statements) {
+        if (ts.isImportDeclaration(statement)) {
+            const specifier = stringSpecifier(statement.moduleSpecifier)
+            const bindings = statement.importClause?.namedBindings
+            if (!specifier?.startsWith(KIT_PREFIX) || !bindings) continue
+            if (ts.isNamespaceImport(bindings)) {
+                namespaces.set(bindings.name.text, specifier)
+                continue
+            }
+            for (const element of bindings.elements) {
+                const name = (element.propertyName ?? element.name).text
+                if (ROUTE_HANDLER.test(name)) found.push(`${specifier}#${name}`)
+            }
+        } else if (ts.isExportDeclaration(statement)) {
+            const specifier = stringSpecifier(statement.moduleSpecifier)
+            if (!specifier?.startsWith(KIT_PREFIX)) continue
+            const clause = statement.exportClause
+            if (!clause) {
+                for (const name of handlersOf(specifier)) found.push(`${specifier}#${name}`)
+            } else if (ts.isNamedExports(clause)) {
+                for (const element of clause.elements) {
+                    const name = (element.propertyName ?? element.name).text
+                    if (ROUTE_HANDLER.test(name)) found.push(`${specifier}#${name}`)
+                }
+            }
+        }
+    }
+    const visit = (node: ts.Node) => {
+        if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
+            const specifier = namespaces.get(node.expression.text)
+            if (specifier && ROUTE_HANDLER.test(node.name.text)) found.push(`${specifier}#${node.name.text}`)
+        }
+        ts.forEachChild(node, visit)
+    }
+    visit(source)
+    return found
+}
+
+/** Every starter route's mounted kit handlers, by its path relative to the app. */
+const starterMounts = new Map(starterRoutes.map((file) => [relativeToStarter(file), mountedHandlers(file)]))
+
+/**
+ * The identifiers of a route file's one-line verb exports (`export const POST = withWebhookSecret(() => f())`): how a
+ * handler that is a wrapper's result is mounted.
+ */
+function oneLineVerbNames(file: string): Set<string> {
+    const names = new Set<string>()
+    for (const statement of parse(file).statements) {
+        if (!ts.isVariableStatement(statement) || !hasModifier(statement, ts.SyntaxKind.ExportKeyword)) continue
+        for (const declaration of statement.declarationList.declarations) {
+            if (!ts.isIdentifier(declaration.name) || !VERB.test(declaration.name.text) || !declaration.initializer)
+                continue
+            const visit = (node: ts.Node) => {
+                if (ts.isIdentifier(node)) names.add(node.text)
+                ts.forEachChild(node, visit)
+            }
+            visit(declaration.initializer)
+        }
+    }
+    return names
+}
 
 /** Problems with one entry: what the test reports, so a deliberate break names the entry it broke. */
 function entryProblems(capability: Capability): string[] {
@@ -113,13 +247,37 @@ function entryProblems(capability: Capability): string[] {
             if (!exported.has(name)) problems.push(`${at} names ${name}, which ${module} does not export`)
         }
     }
-    for (const command of capability.commands ?? []) {
-        if (!existsSync(path.join(COMMANDS, `${command}.md`))) {
-            problems.push(`${at} names the plugin command /sssb:${command}, which plugins/sssb/commands does not hold`)
+    // A handler that is not itself a route handler counts only as the one line a starter route mounts it in.
+    const wrapperNames = new Set(
+        'mounts' in capability.starter
+            ? capability.starter.mounts
+                  .filter((mount) => mount.endsWith('/route.ts') && existsSync(path.join(STARTER, mount)))
+                  .flatMap((mount) => [...oneLineVerbNames(path.join(STARTER, mount))])
+            : [],
+    )
+    for (const { module, names } of capability.handlers ?? []) {
+        for (const name of names) {
+            if (!ROUTE_HANDLER.test(name) && !wrapperNames.has(name)) {
+                problems.push(
+                    `${at} lists ${module}#${name} as a handler: it is no route handler (named for an HTTP verb), and no starter route mounts it in a one-line \`export const <VERB> = …\``,
+                )
+            }
         }
     }
+    const kitWords = kitNamesOf(capability).flatMap(({ module, names }) => [module, ...names])
+    for (const command of capability.commands ?? []) {
+        const file = path.join(COMMANDS, `${command}.md`)
+        if (!existsSync(file)) {
+            problems.push(`${at} names the plugin command /sssb:${command}, which plugins/sssb/commands does not hold`)
+            continue
+        }
+        const codeSpans = readFileSync(file, 'utf8').match(/`[^`\n]+`/g) ?? []
+        if (!kitWords.some((word) => codeSpans.some((span) => span.includes(word)))) {
+            problems.push(`${at} names /sssb:${command}, which names none of its kit modules or exports in code`)
+        }
+    }
+    const modules = kitNamesOf(capability).map(({ module }) => module)
     if ('mounts' in capability.starter) {
-        const modules = kitNamesOf(capability).map(({ module }) => module)
         if (capability.starter.mounts.length === 0) problems.push(`${at} says the starter mounts it, at no path`)
         for (const mount of capability.starter.mounts) {
             const file = path.join(STARTER, mount)
@@ -127,51 +285,30 @@ function entryProblems(capability: Capability): string[] {
                 problems.push(`${at} says the starter mounts it at ${mount}, which does not exist`)
                 continue
             }
-            const text = readFileSync(file, 'utf8')
-            if (!modules.some((module) => text.includes(`'${module}'`))) {
-                problems.push(`${at} says the starter mounts it at ${mount}, which names none of its kit modules`)
+            const loaded = specifiersOf(file)
+            if (!modules.some((module) => loaded.has(module))) {
+                problems.push(`${at} says the starter mounts it at ${mount}, which loads none of its kit modules`)
             }
         }
-    } else if (capability.starter.omitted.trim() === '') {
-        problems.push(`${at} says the starter leaves it out, without saying why`)
-    }
-    return problems
-}
-
-/** Every `route.ts` under a directory. */
-function routeFiles(dir: string): string[] {
-    return readdirSync(dir).flatMap((entry) => {
-        const full = path.join(dir, entry)
-        if (statSync(full).isDirectory()) return routeFiles(full)
-        return entry === 'route.ts' ? [full] : []
-    })
-}
-
-/** The kit route handlers a route file imports or re-exports, as `<specifier>#<name>`. */
-function mountedHandlers(file: string): string[] {
-    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
-    const found: string[] = []
-    for (const statement of source.statements) {
-        const specifier =
-            (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
-            statement.moduleSpecifier &&
-            ts.isStringLiteral(statement.moduleSpecifier)
-                ? statement.moduleSpecifier.text
-                : null
-        if (!specifier?.startsWith(KIT_PREFIX)) continue
-        const elements = ts.isImportDeclaration(statement)
-            ? statement.importClause?.namedBindings && ts.isNamedImports(statement.importClause.namedBindings)
-                ? statement.importClause.namedBindings.elements
-                : []
-            : statement.exportClause && ts.isNamedExports(statement.exportClause)
-              ? statement.exportClause.elements
-              : []
-        for (const element of elements) {
-            const name = (element.propertyName ?? element.name).text
-            if (ROUTE_HANDLER.test(name)) found.push(`${specifier}#${name}`)
+        const mounted = new Set([...starterMounts.values()].flat())
+        for (const { module, names } of capability.handlers ?? []) {
+            for (const name of names.filter((n) => ROUTE_HANDLER.test(n))) {
+                if (!mounted.has(`${module}#${name}`)) {
+                    problems.push(`${at} says the starter mounts it, and no starter route mounts ${module}#${name}`)
+                }
+            }
+        }
+    } else {
+        if (capability.starter.omitted.trim() === '')
+            problems.push(`${at} says the starter leaves it out, without saying why`)
+        for (const file of starterAppFiles) {
+            const loaded = specifiersOf(file)
+            for (const module of modules.filter((m) => loaded.has(m))) {
+                problems.push(`${at} says the starter leaves it out, and ${relativeToStarter(file)} loads ${module}`)
+            }
         }
     }
-    return found
+    return problems
 }
 
 describe('the capability wiring registry (safeinsights/sssb#864)', () => {
@@ -179,6 +316,10 @@ describe('the capability wiring registry (safeinsights/sssb#864)', () => {
         const ids = capabilities.map(({ id }) => id)
         expect(ids.filter((id) => !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id))).toEqual([])
         expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([])
+    })
+
+    it('reads every export form the kit publishes', () => {
+        expect(unreadExports, 'an export form this scan cannot read: teach scanExports it').toEqual([])
     })
 
     it('wires every capability with a handler or a plugin command, or names the issue that will, and every name exists', () => {
@@ -201,9 +342,8 @@ describe('the capability wiring registry (safeinsights/sssb#864)', () => {
 
     it("lists every starter route that mounts a kit route handler in that handler's capability", () => {
         const misplaced: string[] = []
-        for (const file of routeFiles(path.join(STARTER, 'src/app'))) {
-            const mount = path.relative(STARTER, file).split(path.sep).join('/')
-            for (const handler of mountedHandlers(file)) {
+        for (const [mount, handlers] of starterMounts) {
+            for (const handler of handlers) {
                 const [module, name] = handler.split('#')
                 const owner = capabilities.find((capability) =>
                     (capability.handlers ?? []).some((entry) => entry.module === module && entry.names.includes(name!)),
