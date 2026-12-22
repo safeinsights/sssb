@@ -37,7 +37,7 @@ each one changed. This command is the release you are on; where it and the new r
     ```
 
 5. **Raise the pins**: `pnpm exec sssb pin` moves the CI workflow's pin and the plugin marketplace's to the release's
-   commit (if it refuses, the notes say which two lines to edit by hand: name the commit's SHA, never a tag), and raises
+   commit (if it refuses, the notes say which lines to edit by hand: name the commit's SHA, never a tag), and raises
    the secret scan's `SSSB_TOOLS_FLOOR` to the lower bound of the root `package.json`'s `@sssb/tools` range. If it says
    the workflow has no floor, add it to the `secret-scan` job's check step as the release notes show. Each person
    then updates the plugin and restarts Claude Code; until then the old commands run:

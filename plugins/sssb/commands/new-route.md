@@ -47,7 +47,8 @@ your project's Claude Code settings pin the `sssb` marketplace to). A new entity
    goes in every locale's catalog (`messages/<locale>.json`) under the app's namespace, listed in `APP_NAMESPACES`
    (`src/app-config/messages.ts`). A page of the signed-in frame gets its twin in the static demo through `DemoShell`'s
    `appRoute` (`src/demo-static/app.tsx`; read the route with `matchHashRoute`, `@sssb/kit/demo-static/hash-route`).
-4. **Tests**: a route test beside the route (it runs in Node, so a `sec-fetch-site` it sends reaches the guard) that
+4. **Tests**: a route test beside the route (`route.test.ts`, which `workspaceAppProjects` runs in Node, in the app's `<app>-routes`
+   project, so a `sec-fetch-site` it sends reaches the guard) that
    sends, as a person who may not act, an existing id and a missing one, and expects identical answers; the conformance suite's `authz-mutations` check reads every handler and page. An e2e
    spec in `tests/e2e/` signs in through `tests/people.ts` and opens the user menu with `openUserMenu` or
    `clickUserMenuItem` (`tests/page-frame.ts`).
