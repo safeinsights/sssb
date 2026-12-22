@@ -268,6 +268,9 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   the showcase's Simulator (Jobs tab) starts and stops it inside the dev server
   (`apps/showcase/src/app/api/simulator/ticker`, 404 outside a simulated `next dev`: kit's `isSimulatedDevServer`).
   The playwright configs blank the variable and refuse to load while a ticking dev server's marker is live.
+- **A capability an app must wire adds its entry to `tests/tooling/capability-wiring.ts`** in the change that ships
+  it: a one-line kit handler, a plugin command, or the open issue that will give it one (`gap`), and where the starter
+  wires it. Its test fails a kit route handler (an export named for an HTTP verb) that no entry names.
 - **A PR that changes what ships to adopters adds a changeset** (`.changeset/README.md` has the template and what
   counts): every `@sssb/*` package's shipped files and `apps/starter`, the generator's template. It is the release-note entry, with a "Now deletable" part,
   and `changeset-required` in CI fails the PR without one. Adopters would see no difference: an empty changeset. A
