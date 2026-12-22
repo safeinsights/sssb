@@ -289,7 +289,7 @@ export const capabilities: readonly Capability[] = [
     {
         id: 'simulated-upload-target',
         what: "The simulated world's upload target, `/api/storage-upload`, where the fake storage points a browser upload.",
-        gap: 0,
+        gap: 1176,
         components: [{ module: '@sssb/kit/adapters/fake/storage', names: ['verifyUploadFields'] }],
         starter: { omitted: 'The generated app declares storage `none` (`config/ports.ts`).' },
     },
@@ -312,14 +312,14 @@ export const capabilities: readonly Capability[] = [
     {
         id: 'job-completion-webhook',
         what: "The CodeBuild runner's completion webhook, where a job's build reports its end.",
-        gap: 0,
+        gap: 1175,
         components: [{ module: '@sssb/kit/db/jobs', names: ['recordWebhookCompletion'] }],
         starter: { omitted: 'The generated app runs its jobs in process (`config/ports.ts`).' },
     },
     {
         id: 'inbound-email',
         what: "The mail provider's inbound webhook, which feeds a message to the app's inbound handlers.",
-        gap: 0,
+        gap: 1174,
         components: [
             { module: '@sssb/kit/inbound-email/intake', names: ['intakeInboundEmail'] },
             { module: '@sssb/kit/service-auth/mailgun', names: ['mailgunSenderVerdict'] },
@@ -339,14 +339,14 @@ export const capabilities: readonly Capability[] = [
     {
         id: 'profile',
         what: "A person's own name, language and display time zone, saved through the auth port.",
-        gap: 0,
+        gap: 1172,
         components: [{ module: '@sssb/kit/components/profile-screen', names: ['ProfileScreen'] }],
         starter: { omitted: "The generated app's profile shows the person's data, and edits nothing of the account." },
     },
     {
         id: 'team-time-zone',
         what: "A team's display time zone, which its admins set.",
-        gap: 0,
+        gap: 1173,
         components: [
             { module: '@sssb/kit/components/time-zone', names: ['OrgTimeZoneCard'] },
             { module: '@sssb/kit/db/org-time-zone', names: ['setOrgTimeZone'] },
@@ -356,7 +356,7 @@ export const capabilities: readonly Capability[] = [
     {
         id: 'agreements',
         what: "Accepting a team's agreements, through the gate a protected layout puts before its pages.",
-        gap: 0,
+        gap: 1177,
         components: [
             { module: '@sssb/kit/components/agreements/agreement-gate', names: ['AgreementGate'] },
             { module: '@sssb/kit/db/agreements', names: ['recordAcceptance'] },
@@ -366,7 +366,7 @@ export const capabilities: readonly Capability[] = [
     {
         id: 'page-views',
         what: "Page-view analytics, which also give the Simulator a person's last page.",
-        gap: 0,
+        gap: 1178,
         starter: { omitted: 'The generated app captures no page views.' },
     },
 ]
