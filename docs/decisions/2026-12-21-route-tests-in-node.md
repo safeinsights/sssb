@@ -10,9 +10,10 @@ cross-site` and expected the guard's 403 got a 200. Decisions:
   Node, for the app's route tests, and leaves them out of `<app>`. `appTestProjects` returns the pair; `appTestProject`
   is still the one happy-dom project that runs everything.
 - **What counts as a route test:** every test under `src/app/api`, and a `route.test.ts(x)` beside a route file anywhere
-  else under `src/app`. A check of every test there, in both apps, found none that needs a DOM: the seven that mention
-  one already carried the Node pragma, and the rest ran in happy-dom for no reason. The showcase's and the starter's
-  `src/app/[locale]` pages and layouts stay in happy-dom, and the kit's fixture routes have no tests of their own.
+  else under `src/app`. None of them needs a DOM: no test under either app's `src/app/api` uses `document`, `window`,
+  Testing Library, a render call, web storage or `navigator` (a search for them, once the pragmas' own comments were
+  gone), and all 355 of those tests pass in Node. The pages' and layouts' tests under `src/app/[locale]` stay in
+  happy-dom, and the kit's fixture routes have no tests of their own.
 - **The contract run opts out.** The generated `vitest.contract.config.ts` narrows every project to `tests/contract`,
   which would run each file once under `<app>` and once under `<app>-routes` (listed with a scratch config before the
   change was made). `workspaceAppProjects({ routeProjects: false })` gives it the one project. An adopter's existing
@@ -21,5 +22,5 @@ cross-site` and expected the guard's 403 got a 200. Decisions:
   the guide's tests topic says so. A path argument selects across projects.
 - **The pragmas go** from the seven route tests that carried one (three in the starter, four in the showcase), with the
   comments that explained them. The pin is the starter's `respond.test.ts` without one (its cross-site cases failed
-  under happy-dom before the change: 8 failures over the seven files with the pragmas stripped), and
+  under happy-dom before the change: with the seven pragmas stripped, 8 tests failed in three files), and
   `tests/tooling/tools-vitest-routes.test.ts`, which runs a real `vitest run` on a scratch workspace.
