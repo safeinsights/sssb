@@ -36,7 +36,10 @@ from=${BASE_FROM:-an unknown base}
 base=${BASE_REF:-}
 here=$(dirname "${BASH_SOURCE[0]}")
 # int-pr.sh's own answer, read from its first line: it writes to $GITHUB_OUTPUT too, which this run has no use for.
-answer=$(GITHUB_OUTPUT='' EVENT_NAME=pull_request BASE_REF="$base" bash "$here/int-pr.sh" | head -n 1)
+# The whole output is read before the first line is cut, never `| head -n 1`: int-pr.sh writes two lines, and a reader
+# that quits after the first can hand it a SIGPIPE, which `pipefail` turns into exit 141 for a base that should pass.
+output=$(GITHUB_OUTPUT='' EVENT_NAME=pull_request BASE_REF="$base" bash "$here/int-pr.sh")
+answer=${output%%$'\n'*}
 
 case "$answer" in
 int-pr=true)
