@@ -10,8 +10,8 @@
 //     import { workspaceAppProjects } from '@sssb/tools/vitest'
 //     export default defineConfig(async () => ({ test: { projects: await workspaceAppProjects({ root: '.' }) } }))
 //
-// One project per app, because the seam is a bare specifier: whatever resolves `@sssb/app-config` can name only one
-// app (ADR-0012's reason for a project per app). The project's root is the app, its tests are the app's colocated
+// Projects per app, because the seam is a bare specifier: whatever resolves `@sssb/app-config` can name only one
+// app (ADR-0012's reason for a project per app, two below). The project's root is the app, its tests are the app's colocated
 // `src/**/*.test.{ts,tsx}`, it runs in happy-dom with jest-dom's matchers, and, as every SSSB builder does, it passes
 // the seam explicitly (`@sssb/app-config` to the app's `src/app-config`), beside the app's own `@` alias. The React
 // plugin and jest-dom are the app's own copies, loaded from the app's directory.
@@ -135,5 +135,19 @@ export async function workspaceAppProjects({ root, options = () => ({}), routePr
             return routeProjects ? appTestProjects(given) : appTestProject(given).then((project) => [project])
         }),
     )
-    return projects.flat()
+    const all = projects.flat()
+    // `<app>-routes` is the name of an app's second project, so an app by that name, or a name an `options` gave one,
+    // can make two projects of one name, which Vitest refuses without saying whose they are.
+    const seen = new Map()
+    for (const project of all) {
+        const named = project.test?.name ?? ''
+        const owner = path.relative(workspace, project.test?.root ?? '')
+        const first = seen.get(named)
+        if (first !== undefined)
+            throw new Error(
+                `@sssb/tools/vitest: ${first} and ${owner} would both be the Vitest project "${named}" (an app's route tests are its name + "-routes"): rename one app, or give one a name in \`options\``,
+            )
+        seen.set(named, owner)
+    }
+    return all
 }

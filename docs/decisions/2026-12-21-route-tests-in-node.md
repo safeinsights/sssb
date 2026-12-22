@@ -18,8 +18,8 @@ cross-site` and expected the guard's 403 got a 200. Decisions:
   which would run each file once under `<app>` and once under `<app>-routes` (listed with a scratch config before the
   change was made). `workspaceAppProjects({ routeProjects: false })` gives it the one project. An adopter's existing
   config needs that argument, so the changeset is `minor` with Action required.
-- **`--project <app>` no longer selects a route test.** `--project '<app>*'` selects both (tried with `vitest list`);
-  the guide's tests topic says so. A path argument selects across projects.
+- **`--project <app>` no longer selects a route test.** `--project <app> --project <app>-routes` selects both,
+  as the guide's tests topic says (the glob `'<app>*'` also matches an app whose name starts with it, `web-admin` for `web`). A path argument selects across projects.
 - **The pragmas go** from the seven route tests that carried one (three in the starter, four in the showcase), with the
   comments that explained them. The pin is the starter's `respond.test.ts` without one (its cross-site cases failed
   under happy-dom before the change: with the seven pragmas stripped, 8 tests failed in three files), and

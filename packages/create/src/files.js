@@ -255,8 +255,8 @@ export const ROOT_TSCONFIG = formatJson({
 })
 
 /**
- * The workspace's unit run: a Vitest project per app the root's `sssb.apps` names, from SSSB's preset, so a second app
- * joins it by its entry there (`sssb add-app` writes one).
+ * The workspace's unit run: two Vitest projects per app the root's `sssb.apps` names (its own, and `<app>-routes` for its
+ * route tests, in Node), from SSSB's preset, so a second app joins it by its entry there (`sssb add-app` writes one).
  */
 export const VITEST_CONFIG = `import { fileURLToPath } from 'node:url'
 import { workspaceAppProjects } from '@sssb/tools/vitest'
@@ -265,9 +265,10 @@ import { defineConfig, type ViteUserConfig } from 'vitest/config'
 const at = (relative: string) => fileURLToPath(new URL(relative, import.meta.url))
 
 /**
- * ONE PROJECT PER APP, from SSSB's preset (@sssb/tools/vitest), for every app the root package.json's \`sssb.apps\`
+ * PROJECTS PER APP, from SSSB's preset (@sssb/tools/vitest), for every app the root package.json's \`sssb.apps\`
  * names: the framework reads the app's registrations through the bare specifier \`@sssb/app-config/*\`, which one
- * project can resolve for one app only, so each app's project passes its own seam. Each app's conformance suite
+ * project can resolve for one app only, so each app's projects pass its own seam. A second project, \`<app>-routes\`,
+ * runs the app's route tests in Node, where happy-dom would drop the \`sec-*\` headers they send. Each app's conformance suite
  * (src/sssb.conformance.test.ts) runs in its project like any other test; \`pnpm exec sssb doctor\` fails if this
  * config stops running it.
  */

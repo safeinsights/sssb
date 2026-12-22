@@ -67,16 +67,35 @@ describe('workspaceAppProjects', () => {
         // A name `options` gives wins.
         const named = await workspaceAppProjects({
             root,
-            options: (appDir) => ({ name: `x-${path.basename(appDir)}` }),
+            options: (appDir) => ({ name: `x-${path.relative(root, appDir).replace('/', '-')}` }),
         })
         expect(named.map((project) => project.test?.name)).toEqual([
-            'x-web',
-            'x-web-routes',
-            'x-web',
-            'x-web-routes',
-            'x-admin',
-            'x-admin-routes',
+            'x-apps-web',
+            'x-apps-web-routes',
+            'x-services-web',
+            'x-services-web-routes',
+            'x-apps-admin',
+            'x-apps-admin-routes',
         ])
+    })
+
+    it("fails two apps whose projects would share a name, naming both, since an app's route tests are `<name>-routes`", async () => {
+        const root = makeTestTmpDir('tools-vitest-clash-')
+        writeFileSync(
+            path.join(root, 'package.json'),
+            JSON.stringify({ name: 'ws', sssb: { apps: ['apps/web', 'apps/web-routes'] } }),
+        )
+        for (const app of ['apps/web', 'apps/web-routes']) {
+            mkdirSync(path.join(root, app), { recursive: true })
+            writeFileSync(path.join(root, app, 'package.json'), JSON.stringify({ name: app.replace('/', '-') }))
+            symlinkSync(path.join(REPO, 'node_modules'), path.join(root, app, 'node_modules'), 'dir')
+        }
+        await expect(workspaceAppProjects({ root })).rejects.toThrow(
+            /apps\/web and apps\/web-routes would both be the Vitest project "web-routes"/,
+        )
+        // Without the route projects there is no second name to clash.
+        const single = await workspaceAppProjects({ root, routeProjects: false })
+        expect(single.map((project) => project.test?.name)).toEqual(['web', 'web-routes'])
     })
 
     it('fails a workspace that names no app, and an sssb.apps entry that is not a package', async () => {

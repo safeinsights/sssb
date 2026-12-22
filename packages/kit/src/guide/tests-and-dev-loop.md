@@ -15,7 +15,8 @@ Read this before writing tests, running the app in development, or ticking sched
   a route file, a Vitest project of its own, `<app>-routes`. happy-dom drops the `sec-*` request headers (and `cookie`,
   `origin`), so a test that sends `sec-fetch-site: cross-site` would get a 200 from the cross-site guard there, with no
   pragma to say why. A page's or a layout's test runs in happy-dom as before. To run both of an app's projects by name,
-  `vitest run --project '<app>*'`; `--project <app>` alone leaves the route tests out.
+  `vitest run --project <app> --project <app>-routes`; `--project <app>` alone leaves the route tests out. A route test
+  that does need a DOM takes `// @vitest-environment happy-dom`, which a pragma still decides over the project.
 - A spec that opens a menu or a panel right after a navigation presses again until it is open: before React hydrates
   the page, a press reaches no handler, and `next dev` compiles a page on its first visit. Press only while it is closed
   (`aria-expanded` is not `true`), since a press on an opening menu closes it. The generated app's `openUserMenu`

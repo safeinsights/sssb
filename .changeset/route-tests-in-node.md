@@ -18,7 +18,8 @@ starter's route tests lose their `// @vitest-environment node` line, and `appTes
 **To adopt.** In `vitest.contract.config.ts`, pass `routeProjects: false`:
 `workspaceAppProjects({ root: at('.'), routeProjects: false })`. That config narrows every project to
 `tests/contract`, so without it each contract file runs twice, under `<app>` and `<app>-routes`. Select an app's tests
-by project with `vitest run --project '<app>*'`: `--project <app>` alone no longer runs its route tests. A route test
-of yours with a `// @vitest-environment node` line can lose it.
+by project with `vitest run --project <app> --project <app>-routes`: `--project <app>` alone no longer runs its route
+tests. A route test of yours with a `// @vitest-environment node` line can lose it, and one that needs a DOM takes
+`// @vitest-environment happy-dom`.
 
 **Now deletable.** The `// @vitest-environment node` line, and its comment about happy-dom, at the top of a route test.
