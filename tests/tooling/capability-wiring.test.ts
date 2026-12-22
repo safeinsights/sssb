@@ -131,6 +131,57 @@ function filesUnder(dir: string): string[] {
 const relativeToStarter = (file: string) => path.relative(STARTER, file).split(path.sep).join('/')
 const starterAppFiles = filesUnder(path.join(STARTER, 'src/app')).filter((file) => /\.tsx?$/.test(file))
 const starterRoutes = starterAppFiles.filter((file) => path.basename(file) === 'route.ts')
+/** The starter's own code under `src`, its tests and stories aside. */
+const starterSources = filesUnder(path.join(STARTER, 'src')).filter(
+    (file) => /\.tsx?$/.test(file) && !/\.(?:test|stories)\.tsx?$/.test(file),
+)
+const verbOf = (name: string) => /(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.exec(name)?.[1]
+
+/** The specifier of the first `import('…')` inside an expression, or null. */
+function importCallSpecifier(node: ts.Node): string | null {
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        return stringSpecifier(node.arguments[0])
+    }
+    return ts.forEachChild(node, importCallSpecifier) ?? null
+}
+
+/**
+ * The kit values a file imports, as `<specifier>#<name>`: named imports and re-exports that are not type-only, and the
+ * names it destructures from an `import()` of a kit module (`const { SimulatorHost } = await import('…')`).
+ */
+function valueImportsOf(file: string): Set<string> {
+    const found = new Set<string>()
+    const visit = (node: ts.Node) => {
+        if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly) {
+            const specifier = stringSpecifier(node.moduleSpecifier)
+            const bindings = node.importClause?.namedBindings
+            if (specifier?.startsWith(KIT_PREFIX) && bindings && ts.isNamedImports(bindings)) {
+                for (const element of bindings.elements) {
+                    if (!element.isTypeOnly) found.add(`${specifier}#${(element.propertyName ?? element.name).text}`)
+                }
+            }
+        } else if (ts.isExportDeclaration(node) && !node.isTypeOnly) {
+            const specifier = stringSpecifier(node.moduleSpecifier)
+            if (specifier?.startsWith(KIT_PREFIX) && node.exportClause && ts.isNamedExports(node.exportClause)) {
+                for (const element of node.exportClause.elements) {
+                    if (!element.isTypeOnly) found.add(`${specifier}#${(element.propertyName ?? element.name).text}`)
+                }
+            }
+        } else if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer) {
+            const specifier = importCallSpecifier(node.initializer)
+            if (specifier?.startsWith(KIT_PREFIX)) {
+                for (const element of node.name.elements) {
+                    const key = element.propertyName ?? element.name
+                    if (ts.isIdentifier(key)) found.add(`${specifier}#${key.text}`)
+                }
+            }
+        }
+        ts.forEachChild(node, visit)
+    }
+    visit(parse(file))
+    return found
+}
+const starterValueImports = new Map(starterSources.map((file) => [relativeToStarter(file), valueImportsOf(file)]))
 
 /** The modules a file loads by a string specifier: imports, re-exports and `import()`; never one a comment names. */
 function specifiersOf(file: string): Set<string> {
@@ -157,7 +208,6 @@ function mountedHandlers(file: string): string[] {
     const source = parse(file)
     const found: string[] = []
     const namespaces = new Map<string, string>()
-    const handlersOf = (specifier: string) => [...(published.get(specifier) ?? [])].filter((n) => ROUTE_HANDLER.test(n))
     for (const statement of source.statements) {
         if (ts.isImportDeclaration(statement)) {
             const specifier = stringSpecifier(statement.moduleSpecifier)
@@ -174,13 +224,14 @@ function mountedHandlers(file: string): string[] {
         } else if (ts.isExportDeclaration(statement)) {
             const specifier = stringSpecifier(statement.moduleSpecifier)
             if (!specifier?.startsWith(KIT_PREFIX)) continue
+            // A re-export mounts a handler only under its own verb (`inviteToTeamPOST as POST`): Next serves a
+            // route's exports by the verb they are named, so `export *` of a kit module mounts nothing.
             const clause = statement.exportClause
-            if (!clause) {
-                for (const name of handlersOf(specifier)) found.push(`${specifier}#${name}`)
-            } else if (ts.isNamedExports(clause)) {
+            if (clause && ts.isNamedExports(clause)) {
                 for (const element of clause.elements) {
                     const name = (element.propertyName ?? element.name).text
-                    if (ROUTE_HANDLER.test(name)) found.push(`${specifier}#${name}`)
+                    if (ROUTE_HANDLER.test(name) && element.name.text === verbOf(name))
+                        found.push(`${specifier}#${name}`)
                 }
             }
         }
@@ -200,24 +251,34 @@ function mountedHandlers(file: string): string[] {
 const starterMounts = new Map(starterRoutes.map((file) => [relativeToStarter(file), mountedHandlers(file)]))
 
 /**
- * The identifiers of a route file's one-line verb exports (`export const POST = withWebhookSecret(() => f())`): how a
- * handler that is a wrapper's result is mounted.
+ * The kit values a route file's one-line verb exports call, as `<specifier>#<name>`: in
+ * `export const POST = withWebhookSecret(() => scheduledTickResponse())`, both, each imported from the kit by that
+ * name. How a handler that is a wrapper's result is mounted.
  */
-function oneLineVerbNames(file: string): Set<string> {
-    const names = new Set<string>()
+function oneLineVerbCalls(file: string): Set<string> {
+    const imported = new Map<string, string>()
+    for (const key of valueImportsOf(file)) {
+        const [specifier, name] = key.split('#') as [string, string]
+        imported.set(name, specifier)
+    }
+    const calls = new Set<string>()
     for (const statement of parse(file).statements) {
         if (!ts.isVariableStatement(statement) || !hasModifier(statement, ts.SyntaxKind.ExportKeyword)) continue
         for (const declaration of statement.declarationList.declarations) {
-            if (!ts.isIdentifier(declaration.name) || !VERB.test(declaration.name.text) || !declaration.initializer)
-                continue
+            const initializer = declaration.initializer
+            if (!ts.isIdentifier(declaration.name) || !VERB.test(declaration.name.text)) continue
+            if (!initializer || !ts.isCallExpression(initializer)) continue
             const visit = (node: ts.Node) => {
-                if (ts.isIdentifier(node)) names.add(node.text)
+                if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+                    const specifier = imported.get(node.expression.text)
+                    if (specifier) calls.add(`${specifier}#${node.expression.text}`)
+                }
                 ts.forEachChild(node, visit)
             }
-            visit(declaration.initializer)
+            visit(initializer)
         }
     }
-    return names
+    return calls
 }
 
 /** Problems with one entry: what the test reports, so a deliberate break names the entry it broke. */
@@ -248,16 +309,16 @@ function entryProblems(capability: Capability): string[] {
         }
     }
     // A handler that is not itself a route handler counts only as the one line a starter route mounts it in.
-    const wrapperNames = new Set(
+    const wrapperCalls = new Set(
         'mounts' in capability.starter
             ? capability.starter.mounts
                   .filter((mount) => mount.endsWith('/route.ts') && existsSync(path.join(STARTER, mount)))
-                  .flatMap((mount) => [...oneLineVerbNames(path.join(STARTER, mount))])
+                  .flatMap((mount) => [...oneLineVerbCalls(path.join(STARTER, mount))])
             : [],
     )
     for (const { module, names } of capability.handlers ?? []) {
         for (const name of names) {
-            if (!ROUTE_HANDLER.test(name) && !wrapperNames.has(name)) {
+            if (!ROUTE_HANDLER.test(name) && !wrapperCalls.has(`${module}#${name}`)) {
                 problems.push(
                     `${at} lists ${module}#${name} as a handler: it is no route handler (named for an HTTP verb), and no starter route mounts it in a one-line \`export const <VERB> = …\``,
                 )
@@ -271,9 +332,11 @@ function entryProblems(capability: Capability): string[] {
             problems.push(`${at} names the plugin command /sssb:${command}, which plugins/sssb/commands does not hold`)
             continue
         }
-        const codeSpans = readFileSync(file, 'utf8').match(/`[^`\n]+`/g) ?? []
-        if (!kitWords.some((word) => codeSpans.some((span) => span.includes(word)))) {
-            problems.push(`${at} names /sssb:${command}, which names none of its kit modules or exports in code`)
+        const text = readFileSync(file, 'utf8')
+        // A whole module or export name, never one inside a longer one (`team` in `team-handlers`).
+        const names = (word: string) => new RegExp(`(?<![\\w/-])${word.replace(/[/-]/g, '\\$&')}(?![\\w/-])`).test(text)
+        if (!kitWords.some(names)) {
+            problems.push(`${at} names /sssb:${command}, which names none of its kit modules or exports`)
         }
     }
     const modules = kitNamesOf(capability).map(({ module }) => module)
@@ -301,10 +364,10 @@ function entryProblems(capability: Capability): string[] {
     } else {
         if (capability.starter.omitted.trim() === '')
             problems.push(`${at} says the starter leaves it out, without saying why`)
-        for (const file of starterAppFiles) {
-            const loaded = specifiersOf(file)
-            for (const module of modules.filter((m) => loaded.has(m))) {
-                problems.push(`${at} says the starter leaves it out, and ${relativeToStarter(file)} loads ${module}`)
+        const listed = kitNamesOf(capability).flatMap(({ module, names }) => names.map((name) => `${module}#${name}`))
+        for (const [file, imports] of starterValueImports) {
+            for (const name of listed.filter((n) => imports.has(n))) {
+                problems.push(`${at} says the starter leaves it out, and ${file} imports ${name}`)
             }
         }
     }
