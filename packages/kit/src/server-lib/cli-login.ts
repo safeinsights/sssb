@@ -158,7 +158,9 @@ export interface CliLoginTrade {
  * acceptance. A route that calls it is the login trade the guide's callers-and-tokens topic names, exempt from
  * `authorize(...)` by SSSB's exemption for `cli-login/token/route.ts`, whose gate is a call to this function.
  *
- * @throws PersonalTokenRefusedError `too-many`, `erasing` or `late`, from issuing the token (the code is gone).
+ * @throws PersonalTokenRefusedError `too-many`, `erasing` or `late`, from issuing the token: the code is gone, but for a
+ *   `late` that waited for the person's lock past its bound, which rolled back with the rest, so the code may be traded
+ *   again while it lives.
  */
 export async function redeemCliLoginCode(trade: CliLoginTrade): Promise<IssuedPersonalToken | null> {
     const { code, codeVerifier } = trade

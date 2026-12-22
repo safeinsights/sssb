@@ -6,7 +6,12 @@ import { recordAuditEventIn, recordAuditEventsIn } from './audit'
 import { deleteCliLoginCodesOfIn } from './cli-login-codes'
 import { deleteApprovedDeviceLoginsOfIn } from './device-logins'
 import { currentInstant, family } from './family'
-import { personalTokenLockKey } from './personal-token-lock'
+import {
+    lockPersonForTokens,
+    type PersonLockOptions,
+    personalTokenLockKey,
+    personalTokenLockTimedOut,
+} from './personal-token-lock'
 import type { DB } from './schema'
 
 /**
@@ -178,13 +183,29 @@ const DAY_MS = 86_400_000
 export async function insertPersonalToken(
     db: DbPort,
     token: NewPersonalToken,
+    options: PersonLockOptions = {},
+): Promise<PersonalTokenRow | 'erasing' | 'too-many' | 'late' | 'spent'> {
+    try {
+        return await insertPersonalTokenLocked(db, token, options)
+    } catch (error) {
+        // The person's lock, or a row after it, was held past the bound: the whole transaction rolled back, the login's
+        // spend with it, so the mint stored nothing and spent nothing (a deadline's `late` commits the spend).
+        if (personalTokenLockTimedOut(error)) return 'late'
+        throw error
+    }
+}
+
+async function insertPersonalTokenLocked(
+    db: DbPort,
+    token: NewPersonalToken,
+    options: PersonLockOptions,
 ): Promise<PersonalTokenRow | 'erasing' | 'too-many' | 'late' | 'spent'> {
     const { tenantId, orgId, userId } = token
     const cap = token.cap ?? DEFAULT_PERSONAL_TOKEN_CAP
     const deadline = new Date(Date.now() + MINT_DEADLINE_MS)
     const since = new Date(Date.now() - DAY_MS)
     return db.withTenant(tenantId, async (trx) => {
-        await family.lockKey(trx, personalTokenLockKey(tenantId, userId))
+        await lockPersonForTokens(trx, tenantId, userId, options.lockWaitMs)
         // Committed with what follows, whatever it stores: an approval a refusal answers is spent, as before.
         if (token.spend && !(await token.spend(trx))) return 'spent'
         const source = trx

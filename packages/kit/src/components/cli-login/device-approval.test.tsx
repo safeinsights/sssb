@@ -132,6 +132,17 @@ describe('DeviceApproval', () => {
         expect(other.get('device-error')!.textContent).toBe(enFramework.deviceLogin.errors.failed)
     })
 
+    it('says an approval that waited too long took too long, and lets the person approve again', async () => {
+        const late = await mount(
+            undefined,
+            vi.fn(() => Promise.reject(new Error('late'))),
+        )
+        await late.lookUp()
+        await late.click('device-approve')
+        expect(late.get('device-error')!.textContent).toBe(enFramework.deviceLogin.errors.late)
+        expect(late.get('device-approve')).not.toBeNull()
+    })
+
     it('never reads the address', async () => {
         const read = vi.spyOn(window, 'location', 'get')
         await mount()

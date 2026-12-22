@@ -22,7 +22,19 @@ const h = vi.hoisted(() => ({
     member: { role: 'member', restricted: false } as MemberStanding | null,
     /** Run while the trade asks whether the person is still a member: the app's change landing mid-trade. */
     duringGetMember: null as (() => Promise<unknown>) | null,
+    /** The store's decision answers `late`, as when the person's lock is held past its bound (safeinsights/sssb#1143). */
+    decideLate: false,
 }))
+// The store's decision, as it answers when an app's transaction holds the person's lock past its bound: the fake
+// database (one connection) cannot hold a lock another transaction waits on, so the contract proof shows the wait itself.
+vi.mock('../db/device-logins', async (original) => {
+    const actual = await original<typeof import('../db/device-logins')>()
+    return {
+        ...actual,
+        decideDeviceLogin: (...args: Parameters<typeof actual.decideDeviceLogin>) =>
+            h.decideLate ? Promise.resolve('late' as const) : actual.decideDeviceLogin(...args),
+    }
+})
 vi.mock('../adapters/index', async () => ({
     db: (await import('../adapters/fake/db')).fakeDb,
     auth: {
@@ -540,6 +552,25 @@ describe('the decision', () => {
         })
         expect(response.status).toBe(409)
         expect(await response.json()).toEqual({ error: 'team-changed' })
+        expect((await lookUp(started.userCode)).status).toBe(200)
+    })
+
+    test("answers 503 late when the approval waited for the person's lock past its bound, and decides nothing", async () => {
+        const started = await start()
+        h.decideLate = true
+        onTestFinished(() => {
+            h.decideLate = false
+        })
+        const response = await decide({
+            userCode: started.userCode,
+            approve: true,
+            label: 'x',
+            expiresInDays: 30,
+            team: 'depot',
+        })
+        expect(response.status).toBe(503)
+        expect(await response.json()).toEqual({ error: 'late' })
+        h.decideLate = false
         expect((await lookUp(started.userCode)).status).toBe(200)
     })
 })
