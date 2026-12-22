@@ -564,6 +564,46 @@ describe('what is sent again, and what never is', () => {
         expect(h.at('rollback')).toHaveLength(1)
     })
 
+    // safeinsights/sssb#358: left unsent, the transaction would hold its locks for the Data API's three idle minutes.
+    it('a throttled rollback is sent again, and the error that caused it survives', async () => {
+        const h = harness(failOnce('rollback', throttled))
+        const mine = new Error('mine')
+        const done = outcome(h.db.transaction().execute(() => Promise.reject(mine)))
+        await vi.advanceTimersByTimeAsync(5000)
+        expect((await done).error).toBe(mine)
+        expect(h.at('rollback')).toEqual([0, 1000])
+        expect(new Set(h.calls.filter((call) => call.kind === 'rollback').map((call) => call.transactionId))).toEqual(
+            new Set(['tx-1']),
+        )
+    })
+
+    it('a rollback sent again is done when the first one had ended the transaction', async () => {
+        let rollbacks = 0
+        const h = harness((call) => {
+            if (call.kind !== 'rollback') return undefined
+            rollbacks += 1
+            return rollbacks === 1 ? throttled() : named('TransactionNotFoundException')
+        })
+        const mine = new Error('mine')
+        const done = outcome(h.db.transaction().execute(() => Promise.reject(mine)))
+        await vi.advanceTimersByTimeAsync(5000)
+        const { error } = await done
+        expect(error).toBe(mine)
+        expect(Object.hasOwn(mine, 'rollbackError')).toBe(false)
+        expect(h.at('rollback')).toEqual([0, 1000])
+    })
+
+    it.each(['StatementTimeoutException', 'InternalServerErrorException', 'TimeoutError'])(
+        'a rollback is never sent again after %s',
+        async (name) => {
+            const h = harness((call) => (call.kind === 'rollback' ? named(name) : undefined))
+            const done = outcome(h.db.transaction().execute(() => Promise.reject(new Error('mine'))))
+            await vi.advanceTimersByTimeAsync(60_000)
+            await done
+            expect(h.at('rollback')).toHaveLength(1)
+        },
+    )
+
     it('a throttled BeginTransaction holds up no other call; a resume it finds does', async () => {
         const h = harness((call) => (call.kind === 'begin' && call.at < 2000 ? throttled() : undefined))
         const begun = h.db.transaction().execute(async (trx) => sql.raw('select 2').execute(trx))
@@ -643,23 +683,33 @@ describe('a rollback that fails after the work threw', () => {
         outcome(runWithTenant(h.db as unknown as Kysely<DB>, 'tenant-1', fn))
 
     it.each([
-        ['a throttled', throttled, 'throttled'],
-        ['a timed-out', timedOut, 'timed-out'],
-    ])("keeps the work's error through %s rollback, and the rollback's beside it", async (_label, failure, reason) => {
-        const h = failingRollback(failure)
-        const forbidden = new ForbiddenError('not yours')
-        const done = tenant(h, () => Promise.reject(forbidden))
-        await vi.advanceTimersByTimeAsync(60_000)
-        const { error } = await done
-        expect(error).toBe(forbidden)
-        expect(h.at('rollback')).toHaveLength(1)
-        expect(Object.getOwnPropertyDescriptor(error, 'rollbackError')).toMatchObject({ enumerable: false })
-        expect((error as { rollbackError: unknown }).rollbackError).toBeInstanceOf(DatabaseUnavailableError)
-        expect((error as { rollbackError: DatabaseUnavailableError }).rollbackError.reason).toBe(reason)
-        expect(warn).toHaveBeenCalledWith(
-            expect.stringMatching(/rollback failed after its work threw ForbiddenError.*work's error/),
-        )
-    })
+        // A throttled rollback is sent again until the call's budget runs out (safeinsights/sssb#358).
+        ['a throttled', throttled, 'throttled', true],
+        ['a timed-out', timedOut, 'timed-out', false],
+    ])(
+        "keeps the work's error through %s rollback, and the rollback's beside it",
+        async (_label, failure, reason, resent) => {
+            const h = failingRollback(failure)
+            const forbidden = new ForbiddenError('not yours')
+            const done = tenant(h, () => Promise.reject(forbidden))
+            await vi.advanceTimersByTimeAsync(60_000)
+            const { error } = await done
+            expect(error).toBe(forbidden)
+            const rollbacks = h.at('rollback')
+            if (resent) {
+                expect(rollbacks.length).toBeGreaterThan(1)
+                expect(Math.max(...rollbacks)).toBeLessThanOrEqual(RESUME_BUDGET_MS)
+            } else {
+                expect(rollbacks).toHaveLength(1)
+            }
+            expect(Object.getOwnPropertyDescriptor(error, 'rollbackError')).toMatchObject({ enumerable: false })
+            expect((error as { rollbackError: unknown }).rollbackError).toBeInstanceOf(DatabaseUnavailableError)
+            expect((error as { rollbackError: DatabaseUnavailableError }).rollbackError.reason).toBe(reason)
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringMatching(/rollback failed after its work threw ForbiddenError.*work's error/),
+            )
+        },
+    )
 
     it("keeps the error of the tenant scope's own statement, when the rollback fails after it", async () => {
         const failed = named('DatabaseErrorException', 'the scope could not be set')
