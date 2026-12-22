@@ -69,10 +69,13 @@ export function firstSentence(text) {
 // THE BOUND. A signature that fits in SIGNATURE_MAX characters is written in the entry's own line, inside its code span:
 // `formatInstant(value: string | number | Date, options: FormatInstantOptions): string`. A longer one is written as the
 // name, then one indented line per parameter or member, at most MEMBERS_MAX of them (a line saying how many more were
-// left out ends the list), each cut at MEMBER_MAX characters; a union too long for the line is written one alternative
-// a line the same way. A parameter whose type is written inline (a component's
-// props), and a same-file type the module does not export (`AbilityActor`'s `PersonActorFields`), are expanded one level
-// into their members, since no other entry of the index would show them.
+// left out ends the list), each cut at MEMBER_MAX characters: a union one alternative a line, and any other type that
+// has no members (a mapped type) a line of its printed text at a time. Each further overload is written the same way,
+// under an `overload:` line, at most OVERLOADS_MAX overloads in all. A parameter whose type is written inline (a
+// component's props) is opened into its members when the signature is too long for its line. A same-file type the
+// module does not export, which no other entry of the index shows, is opened too: into members where an exported type
+// is built on it (`AbilityActor` on `PersonActorFields`), and otherwise on a `where` line under the entry, whatever
+// the entry's length (`where JobContext: { ... }`).
 // ---------------------------------------------------------------------------------------------------------------------
 const SIGNATURE_MAX = 160
 const MEMBER_MAX = 200
@@ -81,14 +84,22 @@ const OVERLOADS_MAX = 4
 
 const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed })
 
-/** A node as code on one line, comments removed. @param {ts.Node} node @param {ts.SourceFile} source */
+/** A node as the printer lays it out, comments removed. @param {ts.Node} node @param {ts.SourceFile} source */
+function printed(node, source) {
+    return printer.printNode(ts.EmitHint.Unspecified, node, source)
+}
+
+/**
+ * A node as code on one line. Only the line breaks the printer put in are folded (a template's own text is left as it
+ * is), with the separator or trailing comma before them: `{ a: A; b: B }`, `['a', 'b']`.
+ * @param {ts.Node} node @param {ts.SourceFile} source
+ */
 function flat(node, source) {
-    return printer
-        .printNode(ts.EmitHint.Unspecified, node, source)
-        .replace(/\s*\n\s*/g, ' ')
-        .replace(/;\s*\}/g, ' }')
-        .replace(/\[\s+/g, '[')
-        .replace(/,?\s+\]/g, ']')
+    return printed(node, source)
+        .replace(/([[{(])\n\s*/g, (_, open) => (open === '{' ? '{ ' : open))
+        .replace(/[;,]?\n\s*([\]})])/g, (_, close) => (close === '}' ? ' }' : close))
+        .replace(/\n\s*/g, ' ')
+        .replace(/\{ \}/g, '{}')
         .replace(/;$/, '')
 }
 
@@ -99,37 +110,70 @@ function cut(text, max) {
 
 /**
  * A signature: `suffix` follows the name on one line when it fits (`(a: A): R`, ` { a: A }`, ` = A | B`, `: T`);
- * `head` follows it instead when it does not, and `lines` are the parameters or members under it.
- * @typedef {{ suffix: string, head: string, lines: string[], more: number }} Signature
+ * `head` follows it instead when it does not, and `lines` are the parameters or members under it. `where` are the
+ * same-file private types it names, shown under the entry when it fits; `whereOpen` those its `lines` did not already
+ * open, shown under them when it does not.
+ * @typedef {{ suffix: string, head: string, lines: string[], more: number, where: string[], whereOpen: string[] }} Signature
  */
 
-/** @param {string} suffix @param {string} head @param {string[]} lines @returns {Signature} */
-function signature(suffix, head, lines) {
+/**
+ * @param {string} suffix @param {string} head @param {string[]} lines @param {string[]} [where]
+ * @param {string[]} [whereOpen]
+ * @returns {Signature}
+ */
+function signature(suffix, head, lines, where = [], whereOpen = where) {
     return {
         suffix,
         head,
         lines: lines.slice(0, MEMBERS_MAX).map((l) => cut(l, MEMBER_MAX)),
         more: Math.max(0, lines.length - MEMBERS_MAX),
+        where: where.map((l) => cut(l, MEMBER_MAX)),
+        whereOpen: whereOpen.map((l) => cut(l, MEMBER_MAX)),
     }
 }
 
+/** @type {Map<ts.SourceFile, Map<string, ts.InterfaceDeclaration | ts.TypeAliasDeclaration>>} */
+const privateTypesCache = new Map()
 /**
- * The same-file declarations a signature may expand: interfaces and type aliases the module does not export.
+ * The same-file declarations a signature may open: interfaces and type aliases the module does not export.
  * @param {ts.SourceFile} source
  * @returns {Map<string, ts.InterfaceDeclaration | ts.TypeAliasDeclaration>}
  */
 function privateTypes(source) {
-    /** @type {Map<string, ts.InterfaceDeclaration | ts.TypeAliasDeclaration>} */
-    const found = new Map()
-    for (const st of source.statements)
-        if ((ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st)) && !exported(st))
-            found.set(st.name.text, st)
+    let found = privateTypesCache.get(source)
+    if (!found) {
+        found = new Map()
+        for (const st of source.statements)
+            if ((ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st)) && !exported(st))
+                found.set(st.name.text, st)
+        privateTypesCache.set(source, found)
+    }
     return found
 }
 
 /**
- * The member lines a type stands for, one level deep: a type literal's members, a same-file private type's, or null
- * when it is anything else (a reference to an exported type, a union, a primitive), which is shown as written.
+ * A private interface's member lines, its private bases' members first and any other base said as `extends`.
+ * @param {ts.InterfaceDeclaration} decl @param {ts.SourceFile} source @param {string} prefix
+ * @returns {string[]}
+ */
+function interfaceMembers(decl, source, prefix) {
+    /** @type {string[]} */
+    const lines = []
+    for (const base of decl.heritageClauses?.flatMap((h) => h.types) ?? []) {
+        const local =
+            ts.isIdentifier(base.expression) && !base.typeArguments
+                ? privateTypes(source).get(base.expression.text)
+                : undefined
+        if (local && ts.isInterfaceDeclaration(local)) lines.push(...interfaceMembers(local, source, prefix))
+        else lines.push(`${prefix}(extends ${flat(base, source)})`)
+    }
+    lines.push(...decl.members.map((m) => `${prefix}${flat(m, source)}`))
+    return lines
+}
+
+/**
+ * The member lines a type stands for, one level deep: a type literal's members, a same-file private type's, an
+ * intersection's parts; or null when it is anything else (a reference to an exported type, a union, a primitive).
  * @param {ts.TypeNode} type @param {ts.SourceFile} source @param {string} prefix
  * @returns {string[] | null}
  */
@@ -138,18 +182,59 @@ function membersOf(type, source, prefix = '') {
     if (ts.isTypeLiteralNode(type)) return type.members.map((m) => `${prefix}${flat(m, source)}`)
     if (ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && !type.typeArguments) {
         const local = privateTypes(source).get(type.typeName.text)
-        if (local && ts.isInterfaceDeclaration(local)) return local.members.map((m) => `${prefix}${flat(m, source)}`)
-        if (local && ts.isTypeAliasDeclaration(local) && ts.isTypeLiteralNode(local.type))
-            return local.type.members.map((m) => `${prefix}${flat(m, source)}`)
+        if (local && ts.isInterfaceDeclaration(local)) return interfaceMembers(local, source, prefix)
+        if (local && ts.isTypeAliasDeclaration(local)) return membersOf(local.type, source, prefix)
     }
     if (ts.isIntersectionTypeNode(type)) {
         /** @type {string[]} */
         const lines = []
+        // A part with no members of its own is said as what the whole is joined with: `props & Pick<…>`.
+        const joined = prefix ? `${prefix.slice(0, -1)} & ` : '& '
         for (const part of type.types)
-            lines.push(...(membersOf(part, source, prefix) ?? [`${prefix}& ${flat(part, source)}`]))
+            lines.push(...(membersOf(part, source, prefix) ?? [`${joined}${flat(part, source)}`]))
         return lines
     }
     return null
+}
+
+/** A type's printed text, a line at a time, for one too long for a line and with no members. @param {ts.TypeNode} type @param {ts.SourceFile} source */
+function printedLines(type, source) {
+    return printed(type, source)
+        .split('\n')
+        .map((l) => l.trimEnd())
+        .filter((l) => l.trim())
+}
+
+/**
+ * `where` lines for the same-file private types `nodes` name and the signature has not opened: each as
+ * `where Name: …` on one line, or its members a line each (`Name.field: T`) when it is too long.
+ * @param {(ts.Node | undefined)[]} nodes @param {ts.SourceFile} source @param {Set<string>} opened
+ * @returns {string[]}
+ */
+function whereLines(nodes, source, opened) {
+    /** @type {string[]} */
+    const named = []
+    /** @param {ts.Node} node */
+    const visit = (node) => {
+        if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
+            const name = node.typeName.text
+            if (privateTypes(source).has(name) && !opened.has(name) && !named.includes(name)) named.push(name)
+        }
+        ts.forEachChild(node, visit)
+    }
+    for (const node of nodes) if (node) visit(node)
+    /** @type {string[]} */
+    const lines = []
+    for (const name of named) {
+        const decl = /** @type {ts.InterfaceDeclaration | ts.TypeAliasDeclaration} */ (privateTypes(source).get(name))
+        const members = ts.isInterfaceDeclaration(decl)
+            ? interfaceMembers(decl, source, '')
+            : membersOf(decl.type, source)
+        const one = members ? `{ ${members.join('; ')} }` : flat(decl.type, source)
+        if (`where ${name}: ${one}`.length <= MEMBER_MAX || !members) lines.push(`where ${name}: ${one}`)
+        else lines.push(...members.map((m) => `where ${name}.${m}`))
+    }
+    return lines
 }
 
 /** A parameter's name as a signature shows it. @param {ts.ParameterDeclaration} p @param {string} fn */
@@ -164,80 +249,114 @@ function paramName(p, fn) {
     return `${p.dotDotDotToken ? '...' : ''}${bound}${p.questionToken || p.initializer ? '?' : ''}`
 }
 
+/** A declaration's type parameters as written, or nothing. @param {ts.NodeArray<ts.TypeParameterDeclaration> | undefined} params @param {ts.SourceFile} source */
+function genericsOf(params, source) {
+    return params?.length ? `<${params.map((t) => flat(t, source)).join(', ')}>` : ''
+}
+
 /**
  * A function's signature, from its declaration or its arrow function or function expression.
  * @param {ts.SignatureDeclarationBase} fn @param {ts.SourceFile} source @param {string} name
  * @returns {Signature}
  */
 function functionSignature(fn, source, name) {
-    const generics = fn.typeParameters?.length ? `<${fn.typeParameters.map((t) => flat(t, source)).join(', ')}>` : ''
+    const generics = genericsOf(fn.typeParameters, source)
     const returns = fn.type ? `: ${flat(fn.type, source)}` : ''
     const params = fn.parameters.map((p) => ({ p, label: paramName(p, name) }))
     const whole = params.map(({ p, label }) => (p.type ? `${label}: ${flat(p.type, source)}` : label)).join(', ')
     /** @type {string[]} */
     const lines = []
+    /** @type {Set<string>} */
+    const opened = new Set()
     for (const { p, label } of params) {
         const expanded = p.type ? membersOf(p.type, source, `${label.replace(/\?$/, '')}.`) : null
+        if (expanded && p.type && ts.isTypeReferenceNode(p.type) && ts.isIdentifier(p.type.typeName))
+            opened.add(p.type.typeName.text)
         if (expanded) lines.push(...expanded)
         else lines.push(p.type ? `${label}: ${flat(p.type, source)}` : label)
     }
+    const named = [...fn.parameters.map((p) => p.type), fn.type]
     return signature(
         `${generics}(${whole})${returns}`,
         `${generics}(${params.map(({ label }) => label).join(', ')})${returns}`,
         lines,
+        whereLines(named, source, new Set()),
+        whereLines(named, source, opened),
     )
 }
 
 /**
- * The signature of one exported statement, or null where the declaration says nothing a caller needs (a const whose
- * value is a call).
+ * A type's signature after a name and its generics: ` = T` (an alias) or `: T` (a const's annotation), opened into
+ * members, alternatives or printed lines when it is too long for one line.
+ * @param {string} lead @param {ts.TypeNode} type @param {ts.SourceFile} source
+ * @returns {Signature}
+ */
+function typeSignature(lead, type, source) {
+    const whole = flat(type, source)
+    const members =
+        membersOf(type, source) ??
+        (ts.isUnionTypeNode(type) ? type.types.map((t) => `| ${flat(t, source)}`) : printedLines(type, source))
+    // A type opened into members is shown by them when it is too long; when it fits, a private type it names is not.
+    const opened = ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) ? [type.typeName.text] : []
+    const opens = !!membersOf(type, source)
+    return signature(
+        `${lead}${whole}`,
+        lead.trimEnd(),
+        members,
+        whereLines([type], source, new Set()),
+        opens ? [] : whereLines([type], source, new Set(opened)),
+    )
+}
+
+/**
+ * The signature of one exported statement, or null where the declaration says nothing a caller needs.
  * @param {ts.Statement} st @param {ts.SourceFile} source @param {string} name
  * @returns {Signature | null}
  */
 function signatureOf(st, source, name) {
     if (ts.isFunctionDeclaration(st)) return functionSignature(st, source, name)
     if (ts.isInterfaceDeclaration(st)) {
-        const generics = st.typeParameters?.length
-            ? `<${st.typeParameters.map((t) => flat(t, source)).join(', ')}>`
-            : ''
-        const bases = st.heritageClauses?.flatMap((h) => h.types) ?? []
+        const generics = genericsOf(st.typeParameters, source)
+        /** @type {string[]} */
         const lines = []
         /** @type {string[]} */
         const shownBases = []
-        for (const base of bases) {
+        for (const base of st.heritageClauses?.flatMap((h) => h.types) ?? []) {
             const local =
                 ts.isIdentifier(base.expression) && !base.typeArguments
                     ? privateTypes(source).get(base.expression.text)
                     : undefined
-            if (local && ts.isInterfaceDeclaration(local)) lines.push(...local.members.map((m) => flat(m, source)))
+            if (local && ts.isInterfaceDeclaration(local)) lines.push(...interfaceMembers(local, source, ''))
             else shownBases.push(flat(base, source))
         }
         lines.push(...st.members.map((m) => flat(m, source)))
         const extendsText = shownBases.length ? ` extends ${shownBases.join(', ')}` : ''
-        return signature(`${generics}${extendsText} { ${lines.join('; ')} }`, `${generics}${extendsText}`, lines)
+        const body = lines.length ? ` { ${lines.join('; ')} }` : ' {}'
+        return signature(`${generics}${extendsText}${body}`, `${generics}${extendsText}`, lines)
     }
-    if (ts.isTypeAliasDeclaration(st)) {
-        const generics = st.typeParameters?.length
-            ? `<${st.typeParameters.map((t) => flat(t, source)).join(', ')}>`
-            : ''
-        const whole = flat(st.type, source)
-        // A union too long for one line is shown one alternative a line, as an interface is one member a line.
-        const members =
-            membersOf(st.type, source) ??
-            (ts.isUnionTypeNode(st.type) ? st.type.types.map((t) => `| ${flat(t, source)}`) : null)
-        return signature(
-            `${generics} = ${whole}`,
-            `${generics}${members ? '' : ` = ${cut(whole, SIGNATURE_MAX)}`}`,
-            members ?? [],
-        )
-    }
+    if (ts.isTypeAliasDeclaration(st))
+        return typeSignature(`${genericsOf(st.typeParameters, source)} = `, st.type, source)
     if (ts.isClassDeclaration(st)) {
-        const heritage = st.heritageClauses?.map((h) => flat(h, source)).join(' ') ?? ''
-        const ctor = st.members.find(ts.isConstructorDeclaration)
-        const params = ctor ? functionSignature(ctor, source, name) : null
-        const head = heritage ? ` ${heritage}` : ''
+        const generics = genericsOf(st.typeParameters, source)
+        const heritage = st.heritageClauses?.map((h) => ` ${flat(h, source).trim()}`).join('') ?? ''
+        // The constructor a caller can use: a public one, never a private or protected overload.
+        const ctor = st.members.find(
+            (m) =>
+                ts.isConstructorDeclaration(m) &&
+                !ts
+                    .getModifiers(m)
+                    ?.some((x) => x.kind === ts.SyntaxKind.PrivateKeyword || x.kind === ts.SyntaxKind.ProtectedKeyword),
+        )
+        const params = ctor && ts.isConstructorDeclaration(ctor) ? functionSignature(ctor, source, name) : null
+        const head = `${generics}${heritage}`
         return params
-            ? signature(`${head} new${params.suffix}`, `${head} new${params.head}`, params.lines)
+            ? signature(
+                  `${head} new${params.suffix}`,
+                  `${head} new${params.head}`,
+                  params.lines,
+                  params.where,
+                  params.whereOpen,
+              )
             : signature(head, head, [])
     }
     if (ts.isEnumDeclaration(st)) {
@@ -248,21 +367,18 @@ function signatureOf(st, source, name) {
 }
 
 /**
- * The signature of one name a `const` declares: its arrow function's or function expression's, its annotated type, or
- * a short literal value (`['a', 'b'] as const`); null otherwise.
+ * The signature of one name a `const` declares: its annotated type (which a function value's own parameters would
+ * leave untyped: `const send: SmsChannel = async (message) => …`), else its arrow function's or function expression's,
+ * else a short literal value (`['a', 'b'] as const`); null otherwise.
  * @param {ts.VariableDeclaration} d @param {ts.SourceFile} source @param {string} name
  * @returns {Signature | null}
  */
 function constSignature(d, source, name) {
+    if (d.type) return typeSignature(': ', d.type, source)
     let init = d.initializer
     while (init && (ts.isParenthesizedExpression(init) || ts.isSatisfiesExpression(init))) init = init.expression
     if (init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init)))
         return functionSignature(init, source, name)
-    if (d.type) {
-        const members = membersOf(d.type, source)
-        const whole = flat(d.type, source)
-        return signature(`: ${whole}`, members ? '' : `: ${cut(whole, SIGNATURE_MAX)}`, members ?? [])
-    }
     if (init && (ts.isAsExpression(init) || ts.isLiteralExpression(init) || ts.isArrayLiteralExpression(init))) {
         const value = flat(init, source)
         if (value.length <= SIGNATURE_MAX) return signature(` = ${value}`, ` = ${value}`, [])
@@ -278,24 +394,37 @@ function codeSpan(code) {
 }
 
 /**
- * An entry's lines: the name and, where it fits, its whole signature in one code span; otherwise the name and the
- * signature's head, then a line per parameter or member.
+ * One signature's lines: where it fits, the whole of it on the first line; otherwise its head there and a line per
+ * parameter or member beneath, then its `where` lines.
+ * @param {string} first the first line's text before the code span @param {string} after after it
+ * @param {string} name @param {Signature} sig @param {string} indent
+ * @returns {string[]}
+ */
+function signatureLines(first, after, name, sig, indent) {
+    const inline = `${name}${sig.suffix}`
+    const fits = inline.length <= SIGNATURE_MAX
+    const lines = [`${first}${codeSpan(fits ? inline : `${name}${sig.head}`)}${after}`]
+    if (!fits) {
+        for (const l of sig.lines) lines.push(`${indent}- ${codeSpan(l)}`)
+        if (sig.more) lines.push(`${indent}- ... and ${sig.more} more`)
+    }
+    for (const w of fits ? sig.where : sig.whereOpen) lines.push(`${indent}- ${codeSpan(w)}`)
+    return lines
+}
+
+/**
+ * An entry's lines: its first signature as `signatureLines` writes it, then each further overload the same way, under
+ * an `overload:` line.
  * @param {string} name @param {string} kind @param {string} doc @param {Signature[]} sigs
  * @returns {string[]}
  */
 export function entryLines(name, kind, doc, sigs) {
-    const tail = `(${kind})${doc ? `: ${doc}` : ''}`
-    const [first, ...others] = sigs
-    if (!first) return [`- ${codeSpan(name)} ${tail}`]
-    const inline = `${name}${first.suffix}`
-    const fits = inline.length <= SIGNATURE_MAX
-    const lines = [`- ${codeSpan(fits ? inline : `${name}${first.head}`)} ${tail}`]
-    if (!fits) {
-        for (const l of first.lines) lines.push(`  - ${codeSpan(l)}`)
-        if (first.more) lines.push(`  - ... and ${first.more} more`)
-    }
+    const tail = ` (${kind})${doc ? `: ${doc}` : ''}`
+    const [main, ...others] = sigs
+    if (!main) return [`- ${codeSpan(name)}${tail}`]
+    const lines = signatureLines('- ', tail, name, main, '  ')
     for (const sig of others.slice(0, OVERLOADS_MAX - 1))
-        lines.push(`  - overload: ${codeSpan(cut(`${name}${sig.suffix}`, MEMBER_MAX))}`)
+        lines.push(...signatureLines('  - overload: ', '', name, sig, '    '))
     if (others.length > OVERLOADS_MAX - 1)
         lines.push(`  - ... and ${others.length - (OVERLOADS_MAX - 1)} more overloads`)
     return lines

@@ -102,10 +102,33 @@ describe("@sssb/kit's API index", () => {
         ])
         // A type built on a same-file type the module does not export shows that type's fields.
         const abilities = section('core/abilities')
-        const actor = abilities.findIndex((line) => line.startsWith('- `AbilityActor` (type)'))
+        const actor = abilities.findIndex((line) => line.startsWith('- `AbilityActor =` (type)'))
         expect(abilities.slice(actor + 1, actor + 6)).toEqual(
             expect.arrayContaining(['  - `userId: string`', '  - `role: Role`', '  - `activeOrgId: string`']),
         )
+    })
+
+    it('writes overloads, unions, classes, annotated consts and private types as a caller needs them', () => {
+        // Every overload, each opened when it is too long: keysetPage's second leaves orderBy optional.
+        expect(section('db/keyset')).toContainEqual(
+            expect.stringMatching(
+                /^ {2}- overload: `keysetPage<TB extends KeysetTableName, [^`]*\(db, request, build, orderBy\?\)/,
+            ),
+        )
+        // A union too long for its line, one alternative a line.
+        const inbound = section('core/inbound-email')
+        const detail = inbound.findIndex((line) => line.startsWith('- `InboundReceivedDetail =` (type)'))
+        expect(inbound[detail + 1]).toBe("  - `| { outcome: 'handled' }`")
+        // A class by what it extends and how it is built.
+        expect(section('ports/errors')).toContainEqual(
+            expect.stringMatching(/^- `LastAdminError extends PreconditionFailedError new\(message\?\)` \(class\)/),
+        )
+        // A const by its declared type, never its arrow function's untyped parameters.
+        expect(section('server-lib/sms')).toContainEqual(expect.stringMatching(/^- `sendSms: SmsChannel` \(const\)/))
+        // A same-file type the module does not export, which no other entry shows, on a `where` line.
+        const headers = section('adapters/edge-headers')
+        const address = headers.findIndex((line) => line.startsWith('- `clientAddress(request: HasHeaders)'))
+        expect(headers[address + 1]).toMatch(/^ {2}- `where HasHeaders: \{ readonly headers: /)
     })
 
     it('bounds what one entry prints, and says what it left out', () => {
@@ -127,15 +150,17 @@ describe("@sssb/kit's API index", () => {
         }
         const many = Array.from({ length: 100 }, (_, i) => `m${i}: string`)
         const lines = entryLines('Big', 'interface', '', [
-            { suffix: ` { ${many.join('; ')} }`, head: '', lines: many, more: 20 },
+            { suffix: ` { ${many.join('; ')} }`, head: '', lines: many, more: 20, where: [], whereOpen: [] },
         ])
         expect(lines[0]).toBe('- `Big` (interface)')
         expect(lines).toHaveLength(102)
         expect(lines.at(-1)).toBe('  - ... and 20 more')
         // A signature that holds a backtick keeps its code span whole.
-        expect(entryLines('Key', 'type', '', [{ suffix: ' = `k:${string}`', head: '', lines: [], more: 0 }])).toEqual([
-            '- `` Key = `k:${string}` `` (type)',
-        ])
+        expect(
+            entryLines('Key', 'type', '', [
+                { suffix: ' = `k:${string}`', head: '', lines: [], more: 0, where: [], whereOpen: [] },
+            ]),
+        ).toEqual(['- `` Key = `k:${string}` `` (type)'])
         // Every member line the real index prints fits its bound.
         for (const line of index.split('\n').filter((l) => l.startsWith('  - `'))) expect(line.length).toBeLessThan(220)
     })
