@@ -193,7 +193,16 @@ export default defineConfig(async (): Promise<ViteUserConfig> => ({
                 '**/*.test.{ts,tsx}',
             ],
             reporter: ['text-summary', 'json-summary'],
-            // thresholds intentionally absent — a ratchet (thresholds + autoUpdate) lands after CI baselines
+            // THE FLOOR (safeinsights/sssb#167), held on the merged run of a pull request into `main` and of a push to
+            // it. First set half a point under CI's figures for `main` at 0.40.0 (2026-12-22: 88.70 / 84.70 / 87.77 /
+            // 90.72). `pnpm coverage:ratchet` raises it from a `main` run's summary page, never from a local run; no
+            // `autoUpdate`, which would have any run with coverage rewrite it.
+            thresholds: {
+                statements: 88.2,
+                branches: 84.2,
+                functions: 87.2,
+                lines: 90.2,
+            },
         },
     },
 }))

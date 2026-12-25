@@ -75,8 +75,8 @@ on:
                 description: >-
                     True, the default, to run the coverage run (`test:coverage`) where the workspace defines one, and
                     put its totals on the run's page. False runs the unit run (`test:unit`) instead, which must then
-                    exist: faster, with no coverage report. SSSB's own checks.yml turns it off for pull requests and
-                    keeps it for pushes to `main`.
+                    exist: faster, with no coverage report. SSSB's own checks.yml keeps it for pushes to `main` and
+                    pull requests into it, and turns it off elsewhere.
                 type: boolean
                 default: true
             unit-shards:

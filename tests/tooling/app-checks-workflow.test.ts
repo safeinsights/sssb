@@ -354,12 +354,13 @@ describe("checks.yml's call to it", () => {
     it('covers every app, and synthesizes every app’s infra', () => {
         expect(Object.keys(sssb.with ?? {}).sort()).toEqual(['coverage', 'docs-only', 'synth', 'unit-shards'])
         expect(sssb.with!['unit-shards']).toBe(2)
-        // Coverage on a push to `main` only: a pull request's unit run, and an integration branch's push run, go without.
-        // That holds only while nothing gates
-        // on coverage: with thresholds in the root config, a pull request would merge green and the push to `main`
-        // that runs them would fail, holding the release. Thresholds and this setting change together.
-        expect(sssb.with!['coverage']).toBe("${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}")
-        expect(readFileSync(path.join(ROOT, 'vitest.config.ts'), 'utf8')).not.toMatch(/\bthresholds\s*:/)
+        // Coverage where the floor is held: a push to `main`, and a pull request into it, so that a drop is seen before
+        // the merge and not on the commit a release waits for. Not on an integration branch's runs.
+        expect(sssb.with!['coverage']).toBe(
+            "${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main') }}",
+        )
+        // The floor itself (safeinsights/sssb#167): without it, the runs above measure and gate nothing.
+        expect(readFileSync(path.join(ROOT, 'vitest.config.ts'), 'utf8')).toMatch(/\bthresholds\s*:/)
         const infra = readdirSync(path.join(ROOT, 'apps'))
             .filter((app) => existsSync(path.join(ROOT, 'apps', app, 'infra', 'package.json')))
             .map((app) => `apps/${app}/infra`)

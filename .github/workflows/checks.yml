@@ -71,10 +71,14 @@ jobs:
             # request into `main` still waits on adoption-probe (8 to 12 minutes). Into an integration branch, which skips
             # adoption-probe, the first shard is the longest job (6.7 to 9.7 minutes on three such runs of 2026-12-19; safeinsights/sssb#1091).
             unit-shards: 2
-            # Coverage only on a push to `main`, where its totals land on the run's page: nothing gates on it (no
-            # thresholds, which tests/tooling/app-checks-workflow.test.ts holds to this), and a pull request's unit run,
-            # or an integration branch's push run, is faster without it.
-            coverage: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+            # Coverage on a pull request into `main` and on a push to it, where the run fails below the floor in
+            # vitest.config.ts (`coverage.thresholds`; `unit-merge` checks it on the merged shards) and its totals land
+            # on the run's page. The pull request has to run it, or the floor would first fail after the merge, on the
+            # commit a release waits for. A pull request into another branch (an integration branch), and that branch's
+            # push run, are faster without it. tests/tooling/app-checks-workflow.test.ts holds this.
+            coverage: >-
+                ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main')
+                || (github.event_name == 'pull_request' && github.base_ref == 'main') }}
 
     # Whether this run is a pull request that changes only documentation (.github/scripts/docs-only.sh says what that
     # is), for the reusable workflow's `docs-only` input above, which has to be known when the call starts. The jobs
