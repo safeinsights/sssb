@@ -1,5 +1,13 @@
 # @sssb/create
 
+## 0.40.1
+
+### Patch Changes
+
+- December's dependency updates
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.40.1/docs/releases/v0.40.1.md
+
 ## 0.40.0
 
 ### Minor Changes
