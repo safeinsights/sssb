@@ -79,6 +79,13 @@ on:
                     pull requests into it, and turns it off elsewhere.
                 type: boolean
                 default: true
+            e2e-browsers:
+                description: >-
+                    The browsers the `e2e` job installs, as `playwright install` names them, separated by spaces.
+                    `chromium`, the default, is all an app needs whose Playwright projects are all Chromium's: name the
+                    others a project of yours runs in (`chromium webkit`). `demo-static` installs `chromium` alone.
+                type: string
+                default: chromium
             unit-shards:
                 description: >-
                     The number of Vitest shards to split the unit tests into, 1 to 8. Over 1, each shard runs on a
@@ -324,20 +331,26 @@ jobs:
                   cache: pnpm
             - run: pnpm install --frozen-lockfile
               if: ${{ !inputs.docs-only }}
-            # Keyed on the lockfile, which pins the Playwright version the browser build must match.
+            # Keyed on the lockfile, which pins the Playwright version the browser build must match, and on the browser
+            # list: a cache of fewer browsers would restore as a hit and leave the others missing.
             - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               if: ${{ !inputs.docs-only }}
               id: playwright-cache
               with:
                   path: ~/.cache/ms-playwright
-                  key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-            - run: pnpm exec playwright install --with-deps chromium
+                  key: playwright-${{ runner.os }}-${{ inputs.e2e-browsers }}-${{ hashFiles('pnpm-lock.yaml') }}
+            # `$BROWSERS` is unquoted so that each name in it is an argument of its own.
+            - run: pnpm exec playwright install --with-deps $BROWSERS
               working-directory: ${{ matrix.shard.app }}
               if: ${{ !inputs.docs-only && steps.playwright-cache.outputs.cache-hit != 'true' }}
+              env:
+                  BROWSERS: ${{ inputs.e2e-browsers }}
             # A cache hit restores the browsers but not the OS packages they link against.
-            - run: pnpm exec playwright install-deps chromium
+            - run: pnpm exec playwright install-deps $BROWSERS
               working-directory: ${{ matrix.shard.app }}
               if: ${{ !inputs.docs-only && steps.playwright-cache.outputs.cache-hit == 'true' }}
+              env:
+                  BROWSERS: ${{ inputs.e2e-browsers }}
             - run: pnpm exec sssb ci e2e --app "$APP" ${PROJECT:+--project "$PROJECT"}
               if: ${{ !inputs.docs-only }}
               env:
@@ -391,7 +404,7 @@ jobs:
               id: playwright-cache
               with:
                   path: ~/.cache/ms-playwright
-                  key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+                  key: playwright-${{ runner.os }}-chromium-${{ hashFiles('pnpm-lock.yaml') }}
             - run: pnpm exec playwright install --with-deps chromium
               working-directory: ${{ matrix.demo.app }}
               if: ${{ !inputs.docs-only && steps.playwright-cache.outputs.cache-hit != 'true' }}

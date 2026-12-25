@@ -70,6 +70,7 @@ describe('app-checks.yml, the reusable workflow', () => {
             'apps',
             'coverage',
             'docs-only',
+            'e2e-browsers',
             'node-version-file',
             'split-lint-typecheck',
             'synth',
@@ -189,7 +190,7 @@ describe('app-checks.yml, the reusable workflow', () => {
         }
         const SETUP = [
             /^pnpm install --frozen-lockfile( --ignore-scripts)?$/,
-            /^pnpm exec playwright install(-deps| --with-deps) chromium$/,
+            /^pnpm exec playwright install(-deps| --with-deps) (chromium|\$BROWSERS)$/,
         ]
         const COVERAGE_SUMMARY = /^node -e "const s=require\('\.\/coverage\/coverage-summary\.json'\)/
         const INLINE_NODE: Record<string, RegExp> = {
@@ -225,6 +226,35 @@ describe('app-checks.yml, the reusable workflow', () => {
             // The fast path's gate, exactly, and nothing else: the docs-only fast path describe below says why.
             expect(work[0]!.if, id).toBe(FAST.includes(id) ? '${{ !inputs.docs-only }}' : undefined)
         }
+    })
+
+    // An adopter who sets nothing installs Chromium alone. The list is part of the cache's key, since a cache of fewer
+    // browsers restored as a hit would install only the OS packages and leave a browser missing; and `demo-static`
+    // installs Chromium alone, so it shares the default list's cache.
+    it('installs the browsers `e2e-browsers` names, chromium alone by default, and keys the cache on them', () => {
+        expect(reusable.on['workflow_call']!.inputs?.['e2e-browsers']).toMatchObject({
+            type: 'string',
+            default: 'chromium',
+        })
+        const installs = (id: string) =>
+            (reusable.jobs[id]!.steps ?? []).filter((step) => step.run?.startsWith('pnpm exec playwright install'))
+        const key = (id: string) =>
+            (reusable.jobs[id]!.steps ?? []).find((step) => step.uses?.startsWith('actions/cache@')) as
+                (Step & { with: Record<string, string> }) | undefined
+
+        expect(installs('e2e').map((step) => [step.run, step.env])).toEqual(
+            ['install --with-deps', 'install-deps'].map((command) => [
+                `pnpm exec playwright ${command} $BROWSERS`,
+                { BROWSERS: '${{ inputs.e2e-browsers }}' },
+            ]),
+        )
+        expect(installs('demo-static').map((step) => step.run)).toEqual([
+            'pnpm exec playwright install --with-deps chromium',
+            'pnpm exec playwright install-deps chromium',
+        ])
+        const lockfile = "${{ hashFiles('pnpm-lock.yaml') }}"
+        expect(key('e2e')?.with['key']).toBe(`playwright-\${{ runner.os }}-\${{ inputs.e2e-browsers }}-${lockfile}`)
+        expect(key('demo-static')?.with['key']).toBe(`playwright-\${{ runner.os }}-chromium-${lockfile}`)
     })
 
     // What a work step runs with is part of what it runs: an `APP` left pointing at one app runs every shard against
@@ -352,8 +382,16 @@ describe("checks.yml's call to it", () => {
     // No `apps`: the workspace's apps are discovered, so adding, renaming or removing an app needs no edit here, and no
     // app can be left out by a list that went stale.
     it('covers every app, and synthesizes every app’s infra', () => {
-        expect(Object.keys(sssb.with ?? {}).sort()).toEqual(['coverage', 'docs-only', 'synth', 'unit-shards'])
+        expect(Object.keys(sssb.with ?? {}).sort()).toEqual([
+            'coverage',
+            'docs-only',
+            'e2e-browsers',
+            'synth',
+            'unit-shards',
+        ])
         expect(sssb.with!['unit-shards']).toBe(2)
+        // The showcase has a `webkit` project, which its e2e shard runs, so SSSB asks for both browsers.
+        expect(sssb.with!['e2e-browsers']).toBe('chromium webkit')
         // Coverage where the floor is held: a push to `main`, and a pull request into it, so that a drop is seen before
         // the merge and not on the commit a release waits for. Not on an integration branch's runs.
         expect(sssb.with!['coverage']).toBe(
