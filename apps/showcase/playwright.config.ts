@@ -31,7 +31,7 @@ export default defineConfig({
     // derived): a production build's, from CI's measured durations, and `next dev`'s, where routes compile on their
     // first hit, so a test's budget has to cover a compile it did not cause (measured at 3 workers on a dev server, the
     // two navigation-heaviest specs, simulator-panel continuity and tenancy, blew through Playwright's 30 s default).
-    // These are the chromium project's; the destructive project below sets its own test budget.
+    // These are the chromium project's, and webkit takes them too; the destructive project below sets its own test budget.
     expect: { timeout: EXPECT_TIMEOUT },
     timeout: CHROMIUM_TEST_TIMEOUT,
     forbidOnly: !!process.env.CI,
@@ -68,6 +68,10 @@ export default defineConfig({
         // worker (./tests/e2e/support/worlds.ts) that pin could go: the parallel runner (scripts/e2e-parallel.ts), which
         // gives each of its workers a world, runs this project on four. It stays here while `workers` is 1 by default.
         { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: '**/destructive/**' },
+        // The smoke spec again, in WebKit (Safari's engine; safeinsights/sssb#1207), and nothing else. CI runs it in the
+        // showcase's e2e shard, which takes every project but `destructive`. `pnpm test:e2e`, and so `pnpm verify`,
+        // names its projects and leaves this one out, so they need Chromium alone; `pnpm test:e2e:webkit` runs it.
+        { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: '**/e2e/smoke.spec.ts' },
         {
             name: 'destructive',
             use: { ...devices['Desktop Chrome'] },

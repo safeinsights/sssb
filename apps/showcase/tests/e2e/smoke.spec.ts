@@ -6,6 +6,18 @@ import { welcome } from '../catalog'
 // app must never be able to break this spec (see tests/catalog.ts).
 const locales = ['en', 'es']
 
+// A page that renders and then throws in the browser fails too, which no assertion on what it shows would catch.
+let pageErrors: string[]
+
+test.beforeEach(({ page }) => {
+    pageErrors = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
+})
+
+test.afterEach(() => {
+    expect(pageErrors).toEqual([])
+})
+
 for (const locale of locales) {
     test.describe(`home page (${locale})`, () => {
         test('renders localized content and passes axe', async ({ page }) => {

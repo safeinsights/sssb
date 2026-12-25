@@ -64,6 +64,8 @@ jobs:
             contents: read
         with:
             synth: ./apps/*/infra
+            # The showcase's `webkit` project runs its smoke spec in WebKit (safeinsights/sssb#1207).
+            e2e-browsers: chromium webkit
             # Only the literal `true` is the fast path: an empty output (a `changes` that failed) is false.
             docs-only: ${{ needs.changes.outputs.docs-only == 'true' }}
             # The unit tests are the longest job by far (Vitest was 8 to 13 of its 11 to 17 minutes, December 2026), so

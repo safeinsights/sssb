@@ -23,7 +23,9 @@ two minutes is a standing acceptance test**, here and in every workspace the gen
 To build a product on SSSB, you generate a workspace of your own instead ("Starting a product on it", below).
 
 Prerequisites: Node ≥ 24 (`.nvmrc` pins it), pnpm ≥ 11, and — once, before `pnpm verify` —
-`pnpm exec playwright install chromium`.
+`pnpm --filter './apps/*' exec playwright install chromium`. CI also runs the showcase's smoke spec in WebKit; to run that
+here too, install it (`pnpm --filter showcase exec playwright install webkit`) and run
+`pnpm --filter showcase test:e2e:webkit`.
 
 ## Two things here are unusual
 
