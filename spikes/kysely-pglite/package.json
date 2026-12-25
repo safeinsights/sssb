@@ -10,7 +10,7 @@
     "devDependencies": {
         "@electric-sql/pglite": "^0.5.11",
         "@types/node": "^26.6.12",
-        "kysely": "^0.29.7",
+        "kysely": "^0.29.10",
         "typescript": "^6.0.3",
         "vitest": "^4.1.12"
     }
