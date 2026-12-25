@@ -1,0 +1,290 @@
+import { createHash } from 'node:crypto'
+import { type Kysely, sql, type Transaction } from 'kysely'
+import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { EMULATED_ARNS } from '../adapters/real/contract-data-api'
+import { CONTRACT_SSL, startContractServer, type ContractServer } from '../adapters/real/contract-postgres'
+import { createRealDb } from '../adapters/real/db'
+import { createRealDataApiDb } from '../adapters/real/db-data-api'
+import { RdsDataEmulator } from '../adapters/real/rds-data-emulator'
+import { InvalidTransitionError } from '../core/state-machine'
+import type { DbPort } from '../ports/db'
+import { claimDeviceLogin, decideDeviceLogin, insertDeviceLogin, pollDeviceLoginRow } from './device-logins'
+import { recordJobStatus, submitJob } from './jobs'
+import { claimPersonalDataRequest, openPersonalDataRequest } from './personal-data'
+import { runDueSchedules } from './schedules'
+import type { DB } from './schema'
+import { createEndpoint, enqueueWebhookEventIn, runDueDeliveries } from './webhooks'
+
+/*
+ * TWO WORKERS ON ONE ROW, ON REAL POSTGRES. Ticks overlap, a webhook is redelivered while its first run is open, a
+ * command-line tool polls twice: each of these paths promises that only one of the two acts. The simulated database is
+ * one connection, so its transactions never overlap and a lock taken out of one of them fails no test there. Here the
+ * overlap is certain rather than likely: `overlapping` holds the row on a connection of its own, starts both workers,
+ * waits until Postgres says both are waiting on a lock, and only then lets go. So each case fails every time, not now
+ * and then, when its row lock (`family.lockRow`) or its one-statement claim goes.
+ *
+ * Through the `pg` driver and through the RDS Data API driver (its emulator), each over a database of its own.
+ */
+
+const hashOf = (text: string) => createHash('sha256').update(text).digest('hex')
+const NOW = new Date('2026-12-20T12:00:00.000Z')
+
+let server: ContractServer
+const closing: (() => Promise<unknown>)[] = []
+
+beforeAll(async () => {
+    server = await startContractServer('sssb-overlap')
+}, 120_000)
+
+afterAll(async () => {
+    for (const close of closing.reverse()) await close()
+    await server?.stop()
+})
+
+interface World {
+    db: DbPort
+    /** The server's superuser on the same database: it holds rows, and reads what waits on them. */
+    observer: Kysely<DB>
+    tenantId: string
+    orgId: string
+}
+
+async function prepare(database: string): Promise<World & { owner: DbPort }> {
+    await server.recreateDatabase(database)
+    const owner = createRealDb(server.urlFor(database), CONTRACT_SSL)
+    closing.push(() => owner.getDb().destroy())
+    await owner.migrateToLatest()
+    const observer = server.connectAsSuperuser(database)
+    closing.push(() => observer.destroy())
+    const { id: tenantId } = await observer
+        .insertInto('tenants')
+        .values({ slug: 'harbor', name: 'Harbor' })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+    const { id: orgId } = await observer
+        .insertInto('organizations')
+        .values({ tenant_id: tenantId, slug: 'depot', name: 'Depot' })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+    return { db: owner, owner, observer, tenantId, orgId }
+}
+
+/** Runs `worker` twice at once, both having met the row `hold` locks before either may go on. */
+async function overlapping<T>(
+    observer: Kysely<DB>,
+    hold: (trx: Transaction<DB>) => Promise<unknown>,
+    worker: () => Promise<T>,
+): Promise<PromiseSettledResult<T>[]> {
+    let both!: Promise<PromiseSettledResult<T>[]>
+    await observer.transaction().execute(async (trx) => {
+        await hold(trx)
+        both = Promise.allSettled([worker(), worker()])
+        await expect
+            .poll(
+                async () =>
+                    (
+                        await sql<{ n: string }>`
+                            SELECT count(*) AS n FROM pg_stat_activity
+                            WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(observer)
+                    ).rows[0]!.n,
+                { timeout: 15_000, interval: 25, message: 'both workers waiting on the held row' },
+            )
+            .toBe('2')
+    })
+    return both
+}
+
+/** What both workers answered; one that threw fails the test with its error. */
+const values = <T>(settled: PromiseSettledResult<T>[]): T[] =>
+    settled.map((result) => {
+        if (result.status === 'rejected') throw result.reason
+        return result.value
+    })
+
+async function deliveryIsPostedOnce({ db, observer, tenantId, orgId }: World): Promise<void> {
+    await createEndpoint(db, {
+        tenantId,
+        orgId,
+        url: 'https://depot.example.test/in',
+        eventKinds: ['docket.filed'],
+        secret: 'whsec_depot',
+        createdBy: 'fixture-lead',
+    })
+    await db.withTenant(tenantId, (trx) =>
+        enqueueWebhookEventIn(
+            db,
+            trx,
+            { orgId, kind: 'docket.filed', payload: { docketId: 'd1', label: 'd1', orgId } },
+            NOW,
+        ),
+    )
+    let posts = 0
+    const drained = values(
+        await overlapping(
+            observer,
+            (trx) => trx.selectFrom('webhook_deliveries').select('id').forUpdate().execute(),
+            () =>
+                runDueDeliveries(db, NOW, () => {
+                    posts += 1
+                    return { delivered: true, status: 200 }
+                }),
+        ),
+    )
+    expect(posts).toBe(1)
+    expect(drained.map((result) => result.delivered).sort()).toEqual([0, 1])
+    const row = await observer
+        .selectFrom('webhook_deliveries')
+        .select(['status', 'attempt_count'])
+        .executeTakeFirstOrThrow()
+    expect(row).toEqual({ status: 'delivered', attempt_count: 1 })
+}
+
+async function scheduleSpawnsOnce({ db, observer, tenantId, orgId }: World): Promise<void> {
+    const schedule = await observer
+        .insertInto('job_schedules')
+        .values({
+            tenant_id: tenantId,
+            org_id: orgId,
+            kind: 'digest-email',
+            spec: { type: 'weekly', utcDay: 1, atUtcHour: 13, atUtcMinute: 0 },
+            next_run_at: new Date(NOW.getTime() - 60_000),
+            enabled: true,
+            created_by: 'contract',
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+    const started: string[] = []
+    const drained = values(
+        await overlapping(
+            observer,
+            (trx) => trx.selectFrom('job_schedules').select('id').where('id', '=', schedule.id).forUpdate().execute(),
+            () => runDueSchedules(db, { start: async (job) => void started.push(job.id) }, NOW),
+        ),
+    )
+    expect(started).toHaveLength(1)
+    expect(drained.map((result) => result.spawned).sort()).toEqual([0, 1])
+    expect(drained.map((result) => result.failed)).toEqual([0, 0])
+}
+
+async function jobIsMovedOnce({ db, observer, tenantId, orgId }: World): Promise<void> {
+    const { id } = await submitJob(
+        db,
+        { start: async () => undefined },
+        { tenantId, orgId, kind: 'flaky-dockets', payload: {} },
+    )
+    const settled = await overlapping(
+        observer,
+        (trx) => trx.selectFrom('jobs').select('id').where('id', '=', id).forUpdate().execute(),
+        () => recordJobStatus(db, tenantId, id, 'running'),
+    )
+    expect(settled.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+    const lost = settled.find((result) => result.status === 'rejected')
+    expect(lost?.reason).toBeInstanceOf(InvalidTransitionError)
+    const timeline = await observer
+        .selectFrom('job_status_changes')
+        .select('status')
+        .where('job_id', '=', id)
+        .where('status', '=', 'running')
+        .execute()
+    expect(timeline).toHaveLength(1)
+}
+
+async function devicePollsAreJudgedInTurn({ db, observer, tenantId, orgId }: World): Promise<void> {
+    const deviceHash = hashOf('device')
+    const userHash = hashOf('user')
+    expect(
+        await insertDeviceLogin(db, {
+            tenantId,
+            deviceHash,
+            userHash,
+            label: 'cli',
+            networkKey: null,
+            intervalSeconds: 5,
+            lifetimeMs: 600_000,
+        }),
+    ).toBe('stored')
+    const hold = (trx: Transaction<DB>) =>
+        trx.selectFrom('device_logins').select('id').where('device_code_hash', '=', deviceHash).forUpdate().execute()
+
+    // The second poll sees the first one's time, so it is told to slow down.
+    const polls = values(await overlapping(observer, hold, () => pollDeviceLoginRow(db, tenantId, deviceHash)))
+    expect(polls.map((poll) => poll.state).sort()).toEqual(['pending', 'slow-down'])
+
+    // Two polls that both saw the approval: one collects it.
+    expect(
+        await decideDeviceLogin(db, tenantId, userHash, {
+            approve: true,
+            orgId,
+            userId: 'fixture-lead',
+            tokenLabel: 'cli',
+            expiresInDays: null,
+            secondFactor: false,
+        }),
+    ).toBe(true)
+    const approved = await pollDeviceLoginRow(db, tenantId, deviceHash)
+    if (approved.state !== 'approved') throw new Error(`the poll answered ${approved.state}`)
+    const claims = values(await overlapping(observer, hold, () => claimDeviceLogin(db, tenantId, approved.id)))
+    expect(claims.sort()).toEqual([false, true])
+}
+
+async function personalDataRunIsClaimedOnce({ db, observer, tenantId }: World): Promise<void> {
+    const { request } = await openPersonalDataRequest(db, tenantId, {
+        kind: 'export',
+        subjectUserId: 'fixture-lead',
+        subjectEmails: [],
+        requestedBy: 'fixture-lead',
+    })
+    const claims = values(
+        await overlapping(
+            observer,
+            (trx) =>
+                trx
+                    .selectFrom('personal_data_requests')
+                    .select('id')
+                    .where('id', '=', request.id)
+                    .forUpdate()
+                    .execute(),
+            () =>
+                claimPersonalDataRequest(db, tenantId, request.id, {
+                    state: 'requested',
+                    now: NOW,
+                    leaseUntil: new Date(NOW.getTime() + 60_000),
+                    countAttempt: true,
+                }),
+        ),
+    )
+    expect(claims.filter((claim) => claim !== null)).toHaveLength(1)
+    const row = await observer
+        .selectFrom('personal_data_requests')
+        .select('attempts')
+        .where('id', '=', request.id)
+        .executeTakeFirstOrThrow()
+    expect(row.attempts).toBe(1)
+}
+
+describe.each(['pg', 'data-api'] as const)('two workers on one row, through the %s driver', (driver) => {
+    let world: World
+
+    beforeAll(async () => {
+        const database = driver === 'pg' ? 'sssb_overlap_pg' : 'sssb_overlap_data_api'
+        world = await prepare(database)
+        if (driver === 'pg') return
+        const emulator = new RdsDataEmulator(server.urlFor(database))
+        closing.push(() => emulator.close())
+        const db = createRealDataApiDb({
+            resourceArn: EMULATED_ARNS.resourceArn,
+            secretArn: EMULATED_ARNS.secretArn,
+            database,
+            client: emulator,
+        })
+        closing.push(() => db.getDb().destroy())
+        world = { ...world, db }
+    }, 120_000)
+
+    test('two ticks post a due webhook delivery once', () => deliveryIsPostedOnce(world))
+    test('two ticks spawn a due schedule once', () => scheduleSpawnsOnce(world))
+    test('two reports of one job status move it once, and the other is refused', () => jobIsMovedOnce(world))
+    test('two polls of one device login are judged in turn, and one collects it', () =>
+        devicePollsAreJudgedInTurn(world))
+    test('two runs of one personal-data request: one claims it', () => personalDataRunIsClaimedOnce(world))
+})
