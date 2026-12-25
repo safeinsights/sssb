@@ -36,8 +36,7 @@ test('greeting form round-trip', async ({ page }) => {
     const copy = welcome('en')
     await page.goto('/en')
     const greeting = page.getByTestId('greeting')
-    // Hydration-safe: what is typed before React hydrates the form is lost, in every engine (safeinsights/sssb#1214),
-    // and WebKit loses that race most often. Greeting twice is harmless.
+    // Hydration-safe: a press before React hydrates the form reaches no handler of it. Greeting twice is harmless.
     await expect(async () => {
         await page.getByLabel(copy.nameLabel).fill('  ada   lovelace ', { timeout: 2_000 })
         await page.getByRole('button', { name: copy.greetButton }).click({ timeout: 2_000 })

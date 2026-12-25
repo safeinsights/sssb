@@ -69,10 +69,15 @@ export default defineConfig({
         // worker (./tests/e2e/support/worlds.ts) that pin could go: the parallel runner (scripts/e2e-parallel.ts), which
         // gives each of its workers a world, runs this project on four. It stays here while `workers` is 1 by default.
         { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: '**/destructive/**' },
-        // The smoke spec again, in WebKit (Safari's engine; safeinsights/sssb#1207), and nothing else. CI runs it in the
+        // The smoke spec again, in WebKit (Safari's engine; safeinsights/sssb#1207), and the one about text typed before
+        // hydration, which WebKit's timing found (#1214); nothing else. CI runs it in the
         // showcase's e2e shard, which takes every project but `destructive`. `pnpm test:e2e`, and so `pnpm verify`,
         // names its projects and leaves this one out, so they need Chromium alone; `pnpm test:e2e:webkit` runs it.
-        { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: '**/e2e/smoke.spec.ts' },
+        {
+            name: 'webkit',
+            use: { ...devices['Desktop Safari'] },
+            testMatch: ['**/e2e/smoke.spec.ts', '**/e2e/typed-before-hydration.spec.ts'],
+        },
         {
             name: 'destructive',
             use: { ...devices['Desktop Chrome'] },
