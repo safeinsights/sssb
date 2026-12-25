@@ -10,6 +10,10 @@ const VERBS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
  * @param {string} source
  */
 export function verbsOf(source) {
+    // What this does not read must not pass for nothing to reach, beside a verb it does read.
+    if (/^export\s*(?:\*|(?:const|let|var)\s*[{[])/m.test(source)) {
+        throw new Error('a route exports by `export *` or by destructuring, which verbsOf does not read')
+    }
     const declared = [...source.matchAll(/^export\s+(?:async\s+)?(?:function|const)\s+([A-Z]+)\b/gm)].map((m) => m[1])
     const listed = [...source.matchAll(/^export\s*\{([^}]*)\}/gm)].flatMap((m) =>
         /** @type {string} */ (m[1]).split(',').map((name) =>
@@ -51,6 +55,8 @@ function match(pattern, parts) {
         if (/^\[\[?\.\.\./.test(segment)) return parts.length > i || segment.startsWith('[[') ? `${key}2` : null
         if (parts[i] === undefined) return null
         const dynamic = segment.startsWith('[')
+        // No page or handler of the app's is a file name: `/robots.txt` is not the home page of a locale so named.
+        if (dynamic && i === 0 && parts[i].includes('.')) return null
         if (!dynamic && segment !== parts[i]) return null
         key += dynamic ? '1' : '0'
     }
@@ -59,7 +65,8 @@ function match(pattern, parts) {
 
 /**
  * The targets the recorded requests reached. A page is reached when it was served (a redirect away from it is not), a
- * handler when it answered with a success or a redirect of its own.
+ * handler when it answered with a success, or a 303, which only a handler sends (a download's). A 307 or 308 is as likely
+ * the proxy's or Next's own, sent before the handler ran.
  * @param {Target[]} targets
  * @param {string[]} lines `METHOD status path`, as ./record.mjs writes them
  * @returns {Set<string>}
@@ -77,7 +84,8 @@ export function reachedBy(targets, lines) {
             .sort((a, b) => (/** @type {string} */ (a.key) < /** @type {string} */ (b.key) ? -1 : 1))[0]?.target
         if (!best) continue
         const handler = best.id.includes(' ')
-        if (handler ? code >= 200 && code < 400 : method === 'GET' && code === 200) reached.add(best.id)
+        if (handler ? (code >= 200 && code < 300) || code === 303 : method === 'GET' && code === 200)
+            reached.add(best.id)
     }
     return reached
 }
