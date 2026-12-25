@@ -179,6 +179,31 @@ jobs:
             - run: pnpm --filter spike-kysely-pglite test
               if: steps.docs.outputs.docs-only != 'true'
 
+    # Which of the showcase's pages and route handlers no e2e spec reached, over what its two shards' servers recorded
+    # (scripts/e2e-reach.mjs; safeinsights/sssb#1208): an unreached one fails unless scripts/e2e-reach/named.mjs says why.
+    # After the app checks, and only when they passed, since a red suite reaches less than it does; not when only
+    # documentation changed, when no suite ran. Not a required check, as `safeguard-drills` is not. It installs nothing.
+    e2e-reach:
+        needs: [changes, sssb]
+        if: ${{ !cancelled() && needs.sssb.result == 'success' && needs.changes.outputs.docs-only != 'true' }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            contents: read
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version-file: .nvmrc
+            # A directory per shard: two shards' servers may have had one process id.
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: e2e-reach-*
+                  path: e2e-reach
+            - run: node scripts/e2e-reach.mjs check e2e-reach
+
     # The safeguards, taken out one at a time to see that a test fails (`pnpm drill`, scripts/drills/list.mjs;
     # safeinsights/sssb#1205): on a pull request into `main` and a push to it, so the change that leaves a safeguard
     # unguarded is the one that goes red. Not on a pull request into an integration branch, whose own pull request into

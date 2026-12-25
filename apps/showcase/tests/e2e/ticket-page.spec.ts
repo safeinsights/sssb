@@ -49,3 +49,27 @@ test('a signed-out visitor is sent to sign in, whatever the address names', asyn
     await page.goto('/en/tickets/00000000-0000-4000-8000-000000000000')
     await page.waitForURL('**/en/signin')
 })
+
+test('a deleted ticket leaves the queue, and its page is not found', async ({ page }) => {
+    await signInAs(page, 'person-admin')
+    await pickOrg(page, 'frontline')
+    const created = await page.request.post('/api/tickets', {
+        data: { subject: `ticket-deleted-${Date.now()}`, body: 'Gone soon.' },
+    })
+    expect(created.status()).toBe(201)
+    const { ticket } = (await created.json()) as { ticket: { id: string; ref: string } }
+
+    await page.goto('/en/dashboard')
+    const remove = page.getByTestId(`ticket-delete-${ticket.ref}`)
+    await expect(remove).toBeEnabled()
+    // Hydration-safe: a click before React hydrates the queue is swallowed. Repeating it is harmless, since the row goes.
+    await expect(async () => {
+        if (await remove.isVisible()) await remove.click({ timeout: 2_000 })
+        await expect(remove).toHaveCount(0, { timeout: 2_000 })
+    }).toPass()
+
+    await page.reload()
+    await expect(page.getByTestId('tickets-list')).toBeVisible()
+    await expect(page.getByTestId(`ticket-link-${ticket.ref}`)).toHaveCount(0)
+    expect((await page.goto(`/en/tickets/${ticket.id}`))?.status()).toBe(404)
+})

@@ -481,7 +481,7 @@ describe('the e2e servers are started with the ticker blanked', () => {
 
     it.each(APP_DIRS)('apps/%s/playwright.config.ts', (app) => {
         const config = readFileSync(path.join(REPO_ROOT, 'apps', app, 'playwright.config.ts'), 'utf8')
-        expect(config).toMatch(/env:\s*\{\s*DEV_TICK_SECONDS:\s*''\s*\}/)
+        expect(config).toMatch(/env:\s*\{[^{}]*\bDEV_TICK_SECONDS:\s*''\s*\}/)
     })
 
     it.each(APP_DIRS)('apps/%s `dev` goes through the wrapper and has a `tick` script', (app) => {

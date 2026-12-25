@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test'
 import { originFor } from '@sssb/tools/ports'
 import { assertNoLiveDevTicker } from '@sssb/tools/ticker-marker'
 import { CHROMIUM_TEST_TIMEOUT, DESTRUCTIVE_TEST_TIMEOUT, E2E_BUILD, EXPECT_TIMEOUT } from './tests/e2e/support/budgets'
+import { reachEnv } from './tests/e2e/support/reach'
 import { E2E_WORKERS, startsServers, workerServers, worldOrigin } from './tests/e2e/support/worlds'
 
 // A dev server started with `DEV_TICK_SECONDS` set would be ADOPTED by `reuseExistingServer` below and tick under the
@@ -104,7 +105,7 @@ function appServer() {
         reuseExistingServer: !process.env.CI && E2E_WORKERS === 1,
         // `pnpm dev` ticks the scheduler on a timer when DEV_TICK_SECONDS is set (`sssb dev-tick`). The e2e suite expects a
         // scheduler that does nothing until a test asks, so whatever is in the caller's shell, the server it starts is not ticked.
-        env: { DEV_TICK_SECONDS: '' },
+        env: { ...reachEnv(), DEV_TICK_SECONDS: '' },
         // A production build has to compile before it can serve; dev serves immediately and compiles
         // per-route as tests hit it. Build and start took 26 to 39 s on CI (five runs, 2026-11-27): 180 s is 4.6x that.
         timeout: E2E_BUILD ? 180_000 : 120_000,

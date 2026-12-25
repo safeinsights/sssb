@@ -2,7 +2,7 @@
     "$schema": "https://unpkg.com/knip@6/schema.json",
     "workspaces": {
         ".": {
-            "entry": ["scripts/*.{ts,mjs}", "vitest.drill.config.ts"],
+            "entry": ["scripts/*.{ts,mjs}", "scripts/e2e-reach/record.mjs", "vitest.drill.config.ts"],
             "project": ["scripts/**", "tests/**"],
             "ignoreDependencies": ["pglite-0.5"],
             "ignoreBinaries": ["gitleaks"]
