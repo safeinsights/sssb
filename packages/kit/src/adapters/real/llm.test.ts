@@ -482,7 +482,7 @@ describe('createRealLlm: what ends a stream, and which refusals are repeated', (
 })
 
 describe('createRealLlm: a dropped connection (safeinsights/sssb#230)', () => {
-    /** What undici gives a body that ends early, and the SDK 1.8.0 wraps: pinned against the SDK's own wrapping. */
+    /** What undici gives a body that ends early, and the SDK wraps: pinned against the SDK's own wrapping. */
     const terminated = () =>
         Object.assign(new TypeError('terminated'), {
             cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }),
@@ -536,15 +536,14 @@ describe('createRealLlm: a dropped connection (safeinsights/sssb#230)', () => {
         return { text: chunks.join(''), error }
     }
 
-    it('the SDK reports a streamed body that dies as a plain AnthropicError, which is why the adapter looks at its cause', async () => {
+    it('the SDK reports a streamed body that dies as an APIConnectionError, over the error of the transport', async () => {
         stubFetch(dyingStream(opening()))
         const { error } = await consume(createRealLlm('key', { maxRetries: 0 }))
-        // The shape the adapter relies on: not an APIError, `terminated` on a TypeError cause with a transport code.
+        // The shape the adapter relies on: the SDK's connection error, over `terminated` with a transport code.
         expect(error).toBeInstanceOf(LlmUnavailableError)
         const raw = (error as LlmUnavailableError).cause as Error
-        expect(raw).toBeInstanceOf(Anthropic.AnthropicError)
-        expect(raw).not.toBeInstanceOf(Anthropic.APIError)
-        expect(raw.message).toBe('terminated')
+        expect(raw).toBeInstanceOf(Anthropic.APIConnectionError)
+        expect(raw).not.toBeInstanceOf(Anthropic.APIConnectionTimeoutError)
         expect((raw.cause as Error).message).toBe('terminated')
         expect(((raw.cause as Error).cause as { code?: string }).code).toBe('UND_ERR_SOCKET')
     })

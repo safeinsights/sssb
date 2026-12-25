@@ -24,19 +24,19 @@ export type FailLostJob = (input: { tenantId: string; jobId: string; error: stri
  * build's final webhook to arrive), or after CodeBuild refused to start it (`refused`). Five minutes,
  * the scheduled tick's default period, so a webhook in flight is not taken for a lost one.
  */
-export const CODEBUILD_LOST_AFTER_MS = 5 * 60_000
+const CODEBUILD_LOST_AFTER_MS = 5 * 60_000
 
 /**
  * The `runner_ref` a CodeBuild job's row is written with (this port's `startingRef`, in the row's own insert or claim:
  * safeinsights/sssb#251), replaced by the build's id once StartBuild returns.
  */
-export const CODEBUILD_STARTING = 'starting'
+const CODEBUILD_STARTING = 'starting'
 
 /**
  * The `runner_ref` of a job whose StartBuild CodeBuild refused (a client fault: no permission, no such project, a
  * limit), so no build started: the sweep fails it after `CODEBUILD_LOST_AFTER_MS`, as it fails a build that ended.
  */
-export const CODEBUILD_REFUSED = 'refused'
+const CODEBUILD_REFUSED = 'refused'
 
 /**
  * How long a job may stay `starting` before the sweep takes its start for one that never reached CodeBuild: an hour.
@@ -44,7 +44,7 @@ export const CODEBUILD_REFUSED = 'refused'
  * StartBuild that did start a build whose id went unrecorded (its response lost, the write refused) leaves a build
  * running; an hour lets most such builds report their own end first.
  */
-export const CODEBUILD_STARTING_LOST_AFTER_MS = 60 * 60_000
+const CODEBUILD_STARTING_LOST_AFTER_MS = 60 * 60_000
 
 /** BatchGetBuilds takes at most this many ids per call (the CodeBuild API reference). */
 const BATCH_GET_BUILDS_MAX = 100

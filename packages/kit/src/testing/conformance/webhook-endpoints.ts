@@ -26,7 +26,7 @@ import type { CheckImpl } from './types'
  * An app that means to offer no endpoints and registers no kinds of its own passes both: the framework's own
  * `job.status_changed` reaches nobody there. An app that registers kinds for another reason opts the check out with it.
  */
-export const REGISTERS_ENDPOINT = 'src/db/webhooks.ts#createEndpoint'
+const REGISTERS_ENDPOINT = 'src/db/webhooks.ts#createEndpoint'
 
 /** The route files (app-relative) whose POST reaches the kit's `createEndpoint`. */
 export function endpointRegistrationRoutes(scan: Pick<AppScan, 'routes'>): string[] {
