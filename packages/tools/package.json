@@ -71,7 +71,7 @@
     },
     "dependencies": {
         "esbuild": "^0.28.2",
-        "postcss": "^8.5.34",
+        "postcss": "^8.5.35",
         "yaml": "^2.9.1"
     },
     "peerDependencies": {

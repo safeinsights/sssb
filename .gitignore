@@ -23,6 +23,7 @@ coverage/
 playwright-report/
 test-results/
 test-results-parallel/
+/e2e-reach/
 
 # env & secrets — secret values never live in the repo
 .env

@@ -155,7 +155,9 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
 - **`pnpm verify`** here runs typecheck + lint + unit + knip + `sssb doctor` + `sssb check-e2e` in parallel, each to the
   end (a red run lists every check that failed), then e2e,
   static-demo build, demo size budget, static-demo e2e. E2E needs Playwright chromium installed
-  once: `pnpm exec playwright install chromium`. **`sssb doctor`** (`pnpm sssb:doctor`, or `pnpm exec sssb doctor` from the root: one run checks
+  once: `pnpm --filter './apps/*' exec playwright install chromium`. CI also runs the showcase's smoke spec in WebKit,
+  which `verify` leaves out: `pnpm --filter showcase exec playwright install webkit`, then
+  `pnpm --filter showcase test:e2e:webkit`. **`sssb doctor`** (`pnpm sssb:doctor`, or `pnpm exec sssb doctor` from the root: one run checks
   every app, starting from the first when the root takes no `@sssb/kit`; never `pnpm doctor`, which is pnpm's own) fails unless the config a bare `vitest` would load for each app
   lists every unit conformance test, and some config running its `apps/<app>/tests/contract/` lists every contract
   one, less named opt-outs; and on a pnpm `nodeLinker` other than `isolated` or a leftover `.pnp.cjs` (first, alone: nothing else is checked), a
@@ -263,6 +265,8 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   [safeinsights/sssb#99](https://github.com/safeinsights/sssb/issues/99) and the decision log before raising either.
   Locally, `pnpm test:e2e:parallel` (`apps/showcase/scripts/e2e-parallel.ts`) builds once and runs the showcase's two
   projects at the same time over those worlds (`E2E_FIRST_WORLD`), each worker on a server and a world of its own.
+- **A page or a route handler of the showcase that no e2e spec reaches fails CI's `e2e-reach`** (`pnpm e2e:reach` here),
+  unless `scripts/e2e-reach/named.mjs` says why: what a person can do on a screen gets a spec.
 - Component workshop: `pnpm ladle` (screens AND react-email templates).
 - **The kit's API index** (`dist/api-index.md`, which the guide names) is built only when the kit is packed; in this
   repository `pnpm api-index` writes it into the kit's own `dist/`, which git ignores.

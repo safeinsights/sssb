@@ -6,6 +6,18 @@ import { welcome } from '../catalog'
 // app must never be able to break this spec (see tests/catalog.ts).
 const locales = ['en', 'es']
 
+// A page that renders and then throws in the browser fails too, which no assertion on what it shows would catch.
+let pageErrors: string[]
+
+test.beforeEach(({ page }) => {
+    pageErrors = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
+})
+
+test.afterEach(() => {
+    expect(pageErrors).toEqual([])
+})
+
 for (const locale of locales) {
     test.describe(`home page (${locale})`, () => {
         test('renders localized content and passes axe', async ({ page }) => {
@@ -23,8 +35,14 @@ for (const locale of locales) {
 test('greeting form round-trip', async ({ page }) => {
     const copy = welcome('en')
     await page.goto('/en')
-    await page.getByLabel(copy.nameLabel).fill('  ada   lovelace ')
-    await page.getByRole('button', { name: copy.greetButton }).click()
+    const greeting = page.getByTestId('greeting')
+    // Hydration-safe: what is typed before React hydrates the form is lost, in every engine (safeinsights/sssb#1214),
+    // and WebKit loses that race most often. Greeting twice is harmless.
+    await expect(async () => {
+        await page.getByLabel(copy.nameLabel).fill('  ada   lovelace ', { timeout: 2_000 })
+        await page.getByRole('button', { name: copy.greetButton }).click({ timeout: 2_000 })
+        await expect(greeting).toBeVisible({ timeout: 1_000 })
+    }).toPass()
     // The whitespace/casing normalisation is the behaviour under test; the sentence around it is copy.
-    await expect(page.getByTestId('greeting')).toHaveText(copy.greeting.replace('{name}', 'Ada Lovelace'))
+    await expect(greeting).toHaveText(copy.greeting.replace('{name}', 'Ada Lovelace'))
 })

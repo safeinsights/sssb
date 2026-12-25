@@ -960,7 +960,7 @@ async function until(condition: () => boolean, what: string) {
 }
 
 describe('sssb check-server stops what it started', () => {
-    it('kills a process run.sh left behind when it exited, and returns', () => {
+    it('kills a process run.sh left behind when it exited, and returns', async () => {
         const app = appWithBuild('')
         const pidFile = path.join(app, 'orphan.pid')
         write(
@@ -976,10 +976,11 @@ describe('sssb check-server stops what it started', () => {
         expect(result.signal).toBeNull()
         expect(result.status).toBe(1)
         expect(result.stderr).toContain('the server exited before it answered (3)')
-        expect(alive(Number(readFileSync(pidFile, 'utf8')))).toBe(false)
+        // A killed process reads as alive until it is reaped, which can be a moment after the command returns.
+        await until(() => !alive(Number(readFileSync(pidFile, 'utf8'))), 'the process to be gone')
     })
 
-    it('settles on the status of an answer whose body never ends, and stops the server', () => {
+    it('settles on the status of an answer whose body never ends, and stops the server', async () => {
         const app = appWithBuild('')
         const pidFile = path.join(app, 'server.pid')
         write(
@@ -995,7 +996,8 @@ describe('sssb check-server stops what it started', () => {
         expect(result.signal).toBeNull()
         expect(result.stdout).toContain('GET /api/health answered 200')
         expect(result.status).toBe(0)
-        expect(alive(Number(readFileSync(pidFile, 'utf8')))).toBe(false)
+        // A killed process reads as alive until it is reaped, which can be a moment after the command returns.
+        await until(() => !alive(Number(readFileSync(pidFile, 'utf8'))), 'the process to be gone')
     })
 
     it('kills the server and removes its directory when it is interrupted', async () => {

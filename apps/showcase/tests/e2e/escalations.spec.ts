@@ -158,3 +158,23 @@ test('a bystander tenant cannot see the escalation and a forced respond 404s', a
     const forced = await page.request.post(`/api/escalations/${id}/respond`, { data: { decision: 'accept' } })
     expect(forced.status()).toBe(404)
 })
+
+test('the requester withdraws an open escalation, which the responder can then no longer decide', async ({ page }) => {
+    const subject = `withdrawn-${Date.now()}`
+
+    await signInAs(page, 'person-admin')
+    await switchOrg(page, 'frontline')
+    await createRequest(page, 'Platform Team', subject, 'body')
+    const id = await escalationId(page, 'sent', subject)
+
+    await page.getByTestId(`escalation-cancel-${id}`).click()
+    await expect(page.getByTestId(`escalation-status-${id}`)).toHaveText('Withdrawn')
+    await expect(page.getByTestId(`escalation-cancel-${id}`)).toHaveCount(0)
+
+    // Kept on the other side, decided: no buttons, and a forced decision is refused.
+    await switchOrg(page, 'platform')
+    await expect(page.getByTestId(`escalation-received-${id}`)).toContainText('Withdrawn')
+    await expect(page.getByTestId(`escalation-accept-${id}`)).toHaveCount(0)
+    const late = await page.request.post(`/api/escalations/${id}/respond`, { data: { decision: 'accept' } })
+    expect(late.status()).toBe(409)
+})

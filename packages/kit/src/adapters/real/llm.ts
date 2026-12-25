@@ -322,11 +322,11 @@ const CONNECTION_CODES = new Set([
 ])
 
 /**
- * Whether `error` is the connection to the provider failing, however the SDK 1.8.0 reports it (`safeinsights/sssb#230`):
- * `fetch` rejecting, which it wraps in an `APIConnectionError`; a streamed body dying while it is read, which it wraps
- * in a plain `AnthropicError('terminated')`; a non-streaming body dying, which it passes on as undici's own
- * `TypeError('terminated')`. The last two are told apart from the SDK's other plain errors (a request it refuses to
- * send) by what they carry: `terminated`, or a transport code (`UND_ERR_SOCKET`, `ECONNRESET`...) somewhere in the cause chain.
+ * Whether `error` is the connection to the provider failing (`safeinsights/sssb#230`). The SDK wraps a `fetch` that
+ * rejects and (as of 1.25.0) a body that dies while it is read, streamed or not, in an `APIConnectionError`. The cause
+ * chain is read as well, for a transport failure that arrives in another shape, as a dying body did under 1.8.0:
+ * `terminated`, or a transport code (`UND_ERR_SOCKET`, `ECONNRESET`...), tells one from the SDK's other plain errors
+ * (a request it refuses to send).
  */
 function isConnectionDrop(error: unknown): boolean {
     if (error instanceof Anthropic.APIConnectionError) return true

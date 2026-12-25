@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test'
 import { originFor } from '@sssb/tools/ports'
 import { assertNoLiveDevTicker } from '@sssb/tools/ticker-marker'
 import { CHROMIUM_TEST_TIMEOUT, DESTRUCTIVE_TEST_TIMEOUT, E2E_BUILD, EXPECT_TIMEOUT } from './tests/e2e/support/budgets'
+import { reachEnv } from './tests/e2e/support/reach'
 import { E2E_WORKERS, startsServers, workerServers, worldOrigin } from './tests/e2e/support/worlds'
 
 // A dev server started with `DEV_TICK_SECONDS` set would be ADOPTED by `reuseExistingServer` below and tick under the
@@ -31,7 +32,7 @@ export default defineConfig({
     // derived): a production build's, from CI's measured durations, and `next dev`'s, where routes compile on their
     // first hit, so a test's budget has to cover a compile it did not cause (measured at 3 workers on a dev server, the
     // two navigation-heaviest specs, simulator-panel continuity and tenancy, blew through Playwright's 30 s default).
-    // These are the chromium project's; the destructive project below sets its own test budget.
+    // These are the chromium project's, and webkit takes them too; the destructive project below sets its own test budget.
     expect: { timeout: EXPECT_TIMEOUT },
     timeout: CHROMIUM_TEST_TIMEOUT,
     forbidOnly: !!process.env.CI,
@@ -68,6 +69,10 @@ export default defineConfig({
         // worker (./tests/e2e/support/worlds.ts) that pin could go: the parallel runner (scripts/e2e-parallel.ts), which
         // gives each of its workers a world, runs this project on four. It stays here while `workers` is 1 by default.
         { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: '**/destructive/**' },
+        // The smoke spec again, in WebKit (Safari's engine; safeinsights/sssb#1207), and nothing else. CI runs it in the
+        // showcase's e2e shard, which takes every project but `destructive`. `pnpm test:e2e`, and so `pnpm verify`,
+        // names its projects and leaves this one out, so they need Chromium alone; `pnpm test:e2e:webkit` runs it.
+        { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: '**/e2e/smoke.spec.ts' },
         {
             name: 'destructive',
             use: { ...devices['Desktop Chrome'] },
@@ -100,7 +105,7 @@ function appServer() {
         reuseExistingServer: !process.env.CI && E2E_WORKERS === 1,
         // `pnpm dev` ticks the scheduler on a timer when DEV_TICK_SECONDS is set (`sssb dev-tick`). The e2e suite expects a
         // scheduler that does nothing until a test asks, so whatever is in the caller's shell, the server it starts is not ticked.
-        env: { DEV_TICK_SECONDS: '' },
+        env: { ...reachEnv(), DEV_TICK_SECONDS: '' },
         // A production build has to compile before it can serve; dev serves immediately and compiles
         // per-route as tests hit it. Build and start took 26 to 39 s on CI (five runs, 2026-11-27): 180 s is 4.6x that.
         timeout: E2E_BUILD ? 180_000 : 120_000,

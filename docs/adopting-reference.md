@@ -150,7 +150,9 @@ ends as the signal asked.
   the unit tests into that many Vitest shards on runners of their own, merged by a `unit-merge` job, and moves lint,
   typecheck and the checks into a `lint-typecheck` job beside them (`split-lint-typecheck: true` makes that move
   alone): worth it once the unit tests are your pull requests' longest job. Its `coverage` input (true unless you set
-  it) set to false runs `test:unit` rather than `test:coverage`. `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
+  it) set to false runs `test:unit` rather than `test:coverage`. Its `e2e-browsers` input (`chromium` unless you set it)
+  names the browsers the e2e job installs: add `webkit` or `firefox` (`e2e-browsers: chromium webkit`) when a project of
+  your Playwright config runs in it, and install the same ones where you run that project. `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
   `secret-scan` runs gitleaks with your `.gitleaks.toml` over every commit a pull request would bring to your default
   branch (measured from that branch, not the pull request's base, so a pull request opened into another branch and
   retargeted later was already read in full), and over a push to `main`'s whole history, never every branch
