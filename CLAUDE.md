@@ -300,6 +300,8 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
 - **A new gate must be seen to FAIL before you trust it.** Break the thing it guards, watch it go red,
   restore, watch it go green. A gate that has only ever passed is not evidence of anything — the
   doc-path guard shipped with a hole that only a deliberate failure run exposed.
+  A lock, an isolation or authorization check, an expiry also gets an entry in `scripts/drills/list.mjs`: `pnpm drill`
+  takes each out and fails unless the test it names does, on every pull request into `main`.
 - **`git checkout <path>` DISCARDS uncommitted work on that path** — it restores from the index, so on a
   file a subagent just wrote and nobody committed, it is a delete with no undo. Use it to revert your own
   edit, never to "reset" a file you have not committed. Commit subagent output before probing it.

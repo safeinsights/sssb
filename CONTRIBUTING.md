@@ -33,7 +33,8 @@ adapter" below are how you implement one that has passed — not a green light o
 - Branch, commit, open a PR against `main`. Every PR runs the full CI suite (`.github/workflows/checks.yml`).
 - `pnpm verify` is the local gate and must be green before you push. It does **not** run everything CI
   does: `pnpm test:contract`, `pnpm jscpd`, `pnpm test:coverage` and the secret scan are CI-only, so run
-  `pnpm test:contract` yourself for any migration or database change.
+  `pnpm test:contract` yourself for any migration or database change. A PR into `main` also fails below the
+  coverage floor (`coverage.thresholds` in `vitest.config.ts`).
 - **Adopters sending a fix:** your workspace installs SSSB's packages, so a fix to one is a PR here, built and
   tested against both apps in this repository, and it reaches you in a release. Until then `pnpm patch` can carry
   it in your workspace; drop the patch when you upgrade to the release that has the fix (`docs/adopting-reference.md`, "Changing SSSB

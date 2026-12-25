@@ -73,10 +73,14 @@ jobs:
             # request into `main` still waits on adoption-probe (8 to 12 minutes). Into an integration branch, which skips
             # adoption-probe, the first shard is the longest job (6.7 to 9.7 minutes on three such runs of 2026-12-19; safeinsights/sssb#1091).
             unit-shards: 2
-            # Coverage only on a push to `main`, where its totals land on the run's page: nothing gates on it (no
-            # thresholds, which tests/tooling/app-checks-workflow.test.ts holds to this), and a pull request's unit run,
-            # or an integration branch's push run, is faster without it.
-            coverage: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+            # Coverage on a pull request into `main` and on a push to it, where the run fails below the floor in
+            # vitest.config.ts (`coverage.thresholds`; `unit-merge` checks it on the merged shards) and its totals land
+            # on the run's page. The pull request has to run it, or the floor would first fail after the merge, on the
+            # commit a release waits for. A pull request into another branch (an integration branch), and that branch's
+            # push run, are faster without it. tests/tooling/app-checks-workflow.test.ts holds this.
+            coverage: >-
+                ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main')
+                || (github.event_name == 'pull_request' && github.base_ref == 'main') }}
 
     # Whether this run is a pull request that changes only documentation (.github/scripts/docs-only.sh says what that
     # is), for the reusable workflow's `docs-only` input above, which has to be known when the call starts. The jobs
@@ -174,6 +178,29 @@ jobs:
               if: steps.docs.outputs.docs-only != 'true'
             - run: pnpm --filter spike-kysely-pglite test
               if: steps.docs.outputs.docs-only != 'true'
+
+    # The safeguards, taken out one at a time to see that a test fails (`pnpm drill`, scripts/drills/list.mjs;
+    # safeinsights/sssb#1205): on a pull request into `main` and a push to it, so the change that leaves a safeguard
+    # unguarded is the one that goes red. Not on a pull request into an integration branch, whose own pull request into
+    # `main` runs it. Not a required check (the rulesets are a settings change); a red one still holds a release back.
+    # Each contract drill starts a Postgres of its own.
+    safeguard-drills:
+        if: ${{ github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        permissions:
+            contents: read
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: .nvmrc
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - run: pnpm drill
 
     # ADR-0014 part 10: on 0.x a breaking change is a `minor`, because Changesets turns a `major` into 1.0.0 and
     # npm versions cannot be withdrawn. Fails on a `major` changeset and on any release plan reaching 1.0.0,
