@@ -177,6 +177,29 @@ jobs:
             - run: pnpm --filter spike-kysely-pglite test
               if: steps.docs.outputs.docs-only != 'true'
 
+    # The safeguards, taken out one at a time to see that a test fails (`pnpm drill`, scripts/drills/list.mjs;
+    # safeinsights/sssb#1205): on a pull request into `main` and a push to it, so the change that leaves a safeguard
+    # unguarded is the one that goes red. Not on a pull request into an integration branch, whose own pull request into
+    # `main` runs it. Not a required check (the rulesets are a settings change); a red one still holds a release back.
+    # Each contract drill starts a Postgres of its own.
+    safeguard-drills:
+        if: ${{ github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        permissions:
+            contents: read
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: .nvmrc
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - run: pnpm drill
+
     # ADR-0014 part 10: on 0.x a breaking change is a `minor`, because Changesets turns a `major` into 1.0.0 and
     # npm versions cannot be withdrawn. Fails on a `major` changeset and on any release plan reaching 1.0.0,
     # judged as the plan Changesets will apply, and on changesets or packages that would stall a

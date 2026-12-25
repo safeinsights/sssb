@@ -744,6 +744,8 @@ describe('the check names the rulesets require', () => {
         'release-dry-run',
         'release-dry-run-lint-typecheck',
         'release-dry-run-pack',
+        // safeinsights/sssb#1205: on a pull request into `main` and a push to it only.
+        'safeguard-drills',
         ...REHEARSAL_UNIT,
     ]
     // One per e2e shard and one per static demo, named from the tree's own apps, so this holds whichever apps the tree

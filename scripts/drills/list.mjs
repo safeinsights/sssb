@@ -1,0 +1,158 @@
+// @ts-check
+/**
+ * THE SAFEGUARDS SSSB DRILLS (safeinsights/sssb#1205): each entry takes one out and names the test that must then fail.
+ * `pnpm drill` runs them; docs/ci-checks.md says when CI does. A change that adds a safeguard of this kind (a lock, an
+ * isolation or authorization check, an expiry) adds its entry here.
+ *
+ * `take` is found exactly once in `file` (give it enough around it), `leave` is what stands there instead, and `fails` is
+ * part of the name of a test in `test` that fails without the safeguard. The file is read through Vitest, so a drill
+ * reaches only what a test imports: nothing a test reads from disk, and nothing Node loads itself (`packages/tools`).
+ *
+ * @typedef {{ id: string, file: string, take: string, leave: string, suite: 'unit' | 'contract', project: string,
+ *     test: string, fails: string }} Drill
+ */
+
+const DB = 'packages/kit/src/db'
+const SERVER = 'packages/kit/src/server-lib'
+
+/** Two workers on one row, on real Postgres. */
+const overlap = /** @type {const} */ ({ suite: 'contract', project: 'kit', test: `${DB}/overlap.contract.test.ts` })
+const unit = (/** @type {string} */ test) => /** @type {const} */ ({ suite: 'unit', project: 'kit', test })
+
+/** @type {Drill[]} */
+export const DRILLS = [
+    // ---- one worker of two acts ----
+    {
+        id: 'webhook-delivery-lock',
+        file: `${DB}/webhooks.ts`,
+        take: ".where('d.id', '=', delivery.id)\n            .$call(family.lockRow)",
+        leave: ".where('d.id', '=', delivery.id)",
+        ...overlap,
+        fails: 'post a due webhook delivery once',
+    },
+    {
+        id: 'schedule-spawn-lock',
+        file: `${DB}/schedules.ts`,
+        take: "'next_run_at'])\n            .where('id', '=', schedule.id)\n            .$call(family.lockRow)",
+        leave: "'next_run_at'])\n            .where('id', '=', schedule.id)",
+        ...overlap,
+        fails: 'spawn a due schedule once',
+    },
+    {
+        id: 'job-status-lock',
+        file: `${DB}/jobs.ts`,
+        take: "'requested_by'])\n            .where('id', '=', jobId)\n            .$call(family.lockRow)",
+        leave: "'requested_by'])\n            .where('id', '=', jobId)",
+        ...overlap,
+        fails: 'one job status move it once',
+    },
+    {
+        id: 'device-poll-lock',
+        file: `${DB}/device-logins.ts`,
+        take: '.$call((query) => family.lockRow(query))',
+        leave: '',
+        ...overlap,
+        fails: 'one device login are judged in turn',
+    },
+    {
+        id: 'personal-data-claim',
+        file: `${DB}/personal-data.ts`,
+        take: ".where((eb) => eb.or([eb('next_run_at', 'is', null), eb('next_run_at', '<=', claim.now)]))\n            .returningAll()",
+        leave: '.returningAll()',
+        ...overlap,
+        fails: 'one claims it',
+    },
+    // ---- who may act, and where ----
+    {
+        id: 'tenant-role',
+        file: `${DB}/with-tenant.ts`,
+        take: "set_config('role', 'app_user', true), ",
+        leave: '',
+        ...unit('packages/kit/src/testing/conformance.test.ts'),
+        fails: 'the full RLS proof suite passes',
+    },
+    {
+        id: 'authorize-refuses',
+        file: 'packages/kit/src/authz/authorize.ts',
+        take: 'if (!defineAbilitiesFor(actor).can(action, subject)) {',
+        leave: 'if (false) {',
+        ...unit('packages/kit/src/authz/authorize.test.ts'),
+        fails: 'throws ForbiddenError when the action is denied',
+    },
+    {
+        id: 'cross-site-refused',
+        file: `${SERVER}/cross-site.ts`,
+        take: "if (site !== undefined && site !== 'same-origin' && site !== 'none' && !sibling) {",
+        leave: 'if (false) {',
+        ...unit(`${SERVER}/cross-site.test.ts`),
+        fails: 'Sec-Fetch-Site cross-site is refused 403 on every mutating verb',
+    },
+    {
+        id: 'json-only',
+        file: `${SERVER}/cross-site.ts`,
+        take: "if (method !== 'DELETE' && !body.types.has(mediaType(request.headers.get('content-type')))) {",
+        leave: 'if (false) {',
+        ...unit(`${SERVER}/cross-site.test.ts`),
+        fails: 'a POST, PUT or PATCH sent as text/plain is refused 415',
+    },
+    {
+        id: 'agreement-version-from-server',
+        file: 'apps/showcase/src/app/api/agreements/accept/route.ts',
+        take: 'agreementVersion: agreement.version,',
+        leave: 'agreementVersion: 99,',
+        suite: 'unit',
+        project: 'showcase-routes',
+        test: 'apps/showcase/src/app/api/agreements/accept/route.test.ts',
+        fails: 'current version, whatever the body says',
+    },
+    // ---- credentials ----
+    {
+        id: 'token-revoked',
+        file: `${DB}/personal-tokens.ts`,
+        take: ".where('token_hash', '=', hash)\n            .where('revoked_at', 'is', null)",
+        leave: ".where('token_hash', '=', hash)",
+        ...unit(`${SERVER}/personal-tokens.test.ts`),
+        fails: 'another tenant, a revoked token',
+    },
+    {
+        id: 'token-expired',
+        file: `${DB}/personal-tokens.ts`,
+        take: ".where('token_hash', '=', hash)\n            .where('revoked_at', 'is', null)\n            .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))",
+        leave: ".where('token_hash', '=', hash)\n            .where('revoked_at', 'is', null)",
+        ...unit(`${SERVER}/personal-tokens.test.ts`),
+        fails: 'records an expired token as expired',
+    },
+    {
+        id: 'service-token-age',
+        file: 'packages/kit/src/service-auth/verify.ts',
+        take: 'maxTokenAge: Math.min(MAX_TOKEN_AGE, route.maxTokenAge),',
+        leave: '',
+        ...unit('packages/kit/src/service-auth/verify.test.ts'),
+        fails: 'an iat older than 15m is rejected',
+    },
+    {
+        id: 'webhook-secret',
+        file: 'packages/kit/src/service-auth/webhook.ts',
+        take: 'if (presented.length !== expectedBuf.length || !timingSafeEqual(presented, expectedBuf)) {',
+        leave: 'if (presented.length !== expectedBuf.length) {',
+        ...unit('packages/kit/src/service-auth/webhook.test.ts'),
+        fails: 'a wrong secret of equal-ish length is rejected',
+    },
+    {
+        id: 'second-factor-recent',
+        file: `${SERVER}/second-factor.ts`,
+        take: 'if (hasSecondFactor(user) && passedSecondFactor(user, maxAgeMinutes)) return',
+        leave: 'if (hasSecondFactor(user)) return',
+        ...unit(`${SERVER}/second-factor.test.ts`),
+        fails: 'refuses an older one, with the age it asks for',
+    },
+    // ---- what the server may reach ----
+    {
+        id: 'webhook-target-public',
+        file: `${SERVER}/webhook-target.ts`,
+        take: '!addresses.every((answer) => isPublicAddress(answer.address))',
+        leave: '!addresses.some((answer) => isPublicAddress(answer.address))',
+        ...unit(`${SERVER}/webhook-target.test.ts`),
+        fails: 'one private answer among public ones refuses the host',
+    },
+]
