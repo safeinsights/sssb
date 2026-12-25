@@ -125,7 +125,7 @@ describe("against Mantine's real stylesheet", () => {
     const sheet = readFileSync(path.join(core, 'styles.css'), 'utf8')
     const componentCode = (...names: string[]) =>
         names
-            .map((name) => readFileSync(path.join(core, 'esm', 'components', name, `${name}.module.mjs`), 'utf8'))
+            .map((name) => readFileSync(path.join(core, 'esm', 'components', name, `${name}.module.css.mjs`), 'utf8'))
             .join('\n')
 
     /** Every rule's selectors, as written, so two stylesheets can be compared as sets. */
