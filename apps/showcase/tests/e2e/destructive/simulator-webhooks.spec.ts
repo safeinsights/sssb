@@ -149,10 +149,12 @@ test('register endpoints, deliver + sign, then fail → retry → recover', asyn
 
 test('an endpoint turned off is sent nothing, and a removed one is gone', async ({ page }) => {
     const url = 'https://hook-off.example.test/webhook'
+    const other = 'https://hook-on.example.test/webhook'
     await signInAs(page, 'person-admin')
     expect((await page.request.post('/api/simulator/reset', { data: {} })).ok()).toBeTruthy()
     await page.goto('/en/org')
     await registerEndpoint(page, url)
+    await registerEndpoint(page, other)
     const row = page.locator('[data-testid^="webhook-endpoint-"]').filter({ hasText: url }).first()
     const id = (await row.getAttribute('data-testid'))!.replace('webhook-endpoint-', '')
 
@@ -163,8 +165,12 @@ test('an endpoint turned off is sent nothing, and a removed one is gone', async 
     await page.reload()
     await expect(toggle).not.toBeChecked()
     expect((await page.request.post('/api/jobs', { data: { kind: 'export-tickets' } })).ok()).toBeTruthy()
-    const deliveries = (await (await page.request.get('/api/webhook-deliveries')).json()) as { deliveries: unknown[] }
-    expect(deliveries.deliveries).toEqual([])
+    // The endpoint left on is sent the job's changes, so the one turned off would have been too.
+    const { deliveries } = (await (await page.request.get('/api/webhook-deliveries')).json()) as {
+        deliveries: { endpointUrl: string }[]
+    }
+    expect(deliveries.length).toBeGreaterThan(0)
+    expect(new Set(deliveries.map((delivery) => delivery.endpointUrl))).toEqual(new Set([other]))
 
     await expect(async () => {
         const remove = page.getByTestId(`webhook-endpoint-delete-${id}`)
@@ -172,5 +178,6 @@ test('an endpoint turned off is sent nothing, and a removed one is gone', async 
         await expect(remove).toHaveCount(0, { timeout: 2_000 })
     }).toPass()
     await page.reload()
-    await expect(page.getByTestId('webhook-endpoints-empty')).toBeVisible()
+    await expect(page.getByTestId('webhook-endpoints-list')).toContainText(other)
+    await expect(page.getByTestId('webhook-endpoints-list')).not.toContainText(url)
 })

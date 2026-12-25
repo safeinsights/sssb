@@ -20,6 +20,13 @@ describe('verbsOf', () => {
     ])('reads %j', (source, verbs) => {
         expect(verbsOf(source)).toEqual(verbs)
     })
+
+    it.each(["export * from '@sssb/kit/x'", 'export const { GET, POST } = handlers', 'export const [GET] = handlers'])(
+        'refuses what it does not read, a verb beside it or not: %s',
+        (source) => {
+            expect(() => verbsOf(`export function PUT() {}\n${source}`)).toThrow('does not read')
+        },
+    )
 })
 
 const targets = targetsOf([
@@ -49,6 +56,10 @@ describe('reachedBy', () => {
         expect(reached('GET 200 /api/simulator/people/all')).toEqual(['GET api/simulator/[...path]/route.ts'])
     })
 
+    it('counts a handler that answers 303, as a download does', () => {
+        expect(reached('DELETE 303 /api/tickets/1')).toEqual(['DELETE api/tickets/[id]/route.ts'])
+    })
+
     it('counts each verb on its own', () => {
         expect(reached('DELETE 200 /api/tickets/1')).toEqual(['DELETE api/tickets/[id]/route.ts'])
     })
@@ -57,6 +68,8 @@ describe('reachedBy', () => {
         'GET 307 /en',
         'GET 404 /en/tickets/abc',
         'PATCH 403 /api/tickets/1',
+        'PATCH 308 /api/tickets/1',
+        'GET 200 /robots.txt',
         'POST 200 /api/tickets/1',
         'GET 200 /',
     ])('does not count %s', (line) => {
