@@ -123,7 +123,9 @@ const REDIRECT_TARGETS = new Set(['$GITHUB_STEP_SUMMARY', '/dev/null', '&1', '&2
 // exists. Every use of the token, and the push, are as they were.
 // Re-reviewed 2026-12-18 (safeinsights/sssb#981): the one change is `timeout-minutes: 10` at the job's level, which
 // stops the job, token and all, if a step hangs. No step changed: every use of the token, and the push, are as they were.
-const PUSH_JOB_SHA256 = '3a7a1dc3855916db276d65380cb8819c3809805f6c946684435bec262008fee4'
+// Re-reviewed 2026-12-25: the one change is `actions/setup-node`'s pin, v7.1.0 to v7.2.0 (its commit is the one the
+// upstream tag names). It runs before the token is minted. Every use of the token, and the push, are as they were.
+const PUSH_JOB_SHA256 = '36b76f4cef9a6f69b66f94fe93086d61bef08d90abc167fb88e8f9e0047be74e'
 
 /** Variables the token step may assign, as release.yml does: the commit, the scratch repository, the header. */
 const ALLOWED_ASSIGNMENTS = new Set(['sha', 'pusher', 'auth'])
