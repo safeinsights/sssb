@@ -237,6 +237,49 @@ test('an erasure is asked for, approved, paused by the team admin, resumed by an
     await expect(page.getByTestId('personal-data-requests-empty')).toBeVisible()
 })
 
+test('a person cancels the erasure they asked for', async ({ page }) => {
+    await asPerson(page, 'person-member')
+    await askToBeErased(page, MARISOL)
+    await expect(page.getByTestId('your-data-erase-status')).toHaveAttribute('data-state', 'requested')
+
+    await page.getByTestId('your-data-erase-cancel').click()
+    await expect(page.getByTestId('your-data-erase-open')).toBeVisible()
+
+    // Nothing is left for the operators to approve.
+    await asPerson(page, 'person-operator')
+    await page.goto('/en/personal-data')
+    await expect(page.getByTestId('personal-data-requests-empty')).toBeVisible()
+})
+
+test('an operator finds a person and asks for their copy, and erases an address no account holds', async ({ page }) => {
+    /** Looks an address up (hydration-safe: what is typed before React hydrates the form is lost). */
+    const find = async (email: string) => {
+        await expect(async () => {
+            await page.getByTestId('personal-data-find-input').fill(email, { timeout: 2_000 })
+            await expect(page.getByTestId('personal-data-find-submit')).toBeEnabled({ timeout: 1_000 })
+        }).toPass()
+        await page.getByTestId('personal-data-find-submit').click()
+    }
+    await asPerson(page, 'person-operator')
+    await page.goto('/en/personal-data')
+
+    await find(MARISOL)
+    await expect(page.getByTestId('personal-data-find-result')).toContainText('Marisol Vega')
+    await page.getByTestId('personal-data-find-export').click()
+    await expect(requestRow(page, 'requested')).toHaveCount(1)
+    // One at a time: the button is off while a copy is open.
+    await expect(page.getByTestId('personal-data-find-export')).toBeDisabled()
+
+    // Nobody's address: offered by the address, with a reason, and held before it runs like any other.
+    await find('never.joined@example.test')
+    await expect(page.getByTestId('personal-data-find-none')).toBeVisible()
+    await page.getByTestId('personal-data-find-no-account-reason').click()
+    await page.getByRole('option', { name: 'Invited, and never signed up' }).click()
+    await page.getByTestId('personal-data-find-no-account-erase').click()
+    await page.getByTestId('personal-data-find-no-account-confirm').click()
+    await expect(requestRow(page, 'held')).toHaveCount(1)
+})
+
 test('snapshots: save, erase, restore, and the tick replays the erasure', async ({ page }) => {
     await asPerson(page, 'person-operator')
     const saved = await page.request.post('/api/simulator/snapshots', { data: { name: 'before-erasure' } })

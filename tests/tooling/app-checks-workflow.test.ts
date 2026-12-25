@@ -545,6 +545,15 @@ describe('the docs-only fast path', () => {
     it('leaves every other job of checks.yml without a fast path', () => {
         for (const [id, job] of Object.entries(checks.jobs)) {
             if (OWN_FAST.includes(id) || id === 'sssb' || id === 'changes') continue
+            // It reads what the e2e shards left, so it runs after them, only when they passed, and not where the fast path
+            // ran none: a recording missing for any other reason fails it (scripts/e2e-reach.mjs).
+            if (id === 'e2e-reach') {
+                expect(job.needs, id).toEqual(['changes', 'sssb'])
+                expect(job.if, id).toBe(
+                    "${{ !cancelled() && needs.sssb.result == 'success' && needs.changes.outputs.docs-only != 'true' }}",
+                )
+                continue
+            }
             // The rehearsal's first job runs on `changes`' answer (release-reach.test.ts holds its `if`).
             if (id === 'release-dry-run') {
                 expect(JSON.stringify(job), id).not.toContain('docs-only')
@@ -778,6 +787,8 @@ describe('the check names the rulesets require', () => {
     )
     const ADVISORY = [
         'changes',
+        // safeinsights/sssb#1208: after the e2e shards, over what they recorded.
+        'e2e-reach',
         'licence-scan',
         'release-dry-run',
         'release-dry-run-lint-typecheck',

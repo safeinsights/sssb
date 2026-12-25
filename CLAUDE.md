@@ -265,6 +265,8 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   [safeinsights/sssb#99](https://github.com/safeinsights/sssb/issues/99) and the decision log before raising either.
   Locally, `pnpm test:e2e:parallel` (`apps/showcase/scripts/e2e-parallel.ts`) builds once and runs the showcase's two
   projects at the same time over those worlds (`E2E_FIRST_WORLD`), each worker on a server and a world of its own.
+- **A page or a route handler of the showcase that no e2e spec reaches fails CI's `e2e-reach`** (`pnpm e2e:reach` here),
+  unless `scripts/e2e-reach/named.mjs` says why: what a person can do on a screen gets a spec.
 - Component workshop: `pnpm ladle` (screens AND react-email templates).
 - **The kit's API index** (`dist/api-index.md`, which the guide names) is built only when the kit is packed; in this
   repository `pnpm api-index` writes it into the kit's own `dist/`, which git ignores.

@@ -146,3 +146,31 @@ test('register endpoints, deliver + sign, then fail → retry → recover', asyn
         trackedDelivery.locator(`[data-testid="simulator-hook-delivery-status-${failedDeliveryId}"]`),
     ).toHaveText('delivered', { timeout: 15_000 })
 })
+
+test('an endpoint turned off is sent nothing, and a removed one is gone', async ({ page }) => {
+    const url = 'https://hook-off.example.test/webhook'
+    await signInAs(page, 'person-admin')
+    expect((await page.request.post('/api/simulator/reset', { data: {} })).ok()).toBeTruthy()
+    await page.goto('/en/org')
+    await registerEndpoint(page, url)
+    const row = page.locator('[data-testid^="webhook-endpoint-"]').filter({ hasText: url }).first()
+    const id = (await row.getAttribute('data-testid'))!.replace('webhook-endpoint-', '')
+
+    // Turned off, and still off when the page is read again. The switch's input is drawn over, so its label is pressed.
+    const toggle = page.getByTestId(`webhook-endpoint-toggle-${id}`)
+    await toggle.click({ force: true })
+    await expect(toggle).not.toBeChecked()
+    await page.reload()
+    await expect(toggle).not.toBeChecked()
+    expect((await page.request.post('/api/jobs', { data: { kind: 'export-tickets' } })).ok()).toBeTruthy()
+    const deliveries = (await (await page.request.get('/api/webhook-deliveries')).json()) as { deliveries: unknown[] }
+    expect(deliveries.deliveries).toEqual([])
+
+    await expect(async () => {
+        const remove = page.getByTestId(`webhook-endpoint-delete-${id}`)
+        if (await remove.isVisible()) await remove.click({ timeout: 2_000 })
+        await expect(remove).toHaveCount(0, { timeout: 2_000 })
+    }).toPass()
+    await page.reload()
+    await expect(page.getByTestId('webhook-endpoints-empty')).toBeVisible()
+})

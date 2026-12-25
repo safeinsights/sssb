@@ -368,6 +368,14 @@ jobs:
                   name: playwright-report-${{ matrix.shard.name }}
                   path: ${{ matrix.shard.app }}/playwright-report/
                   retention-days: 7
+            # Only a run that left an `e2e-reach/` at the workspace's root, as SSSB's own showcase does: the requests its
+            # servers answered, which checks.yml's `e2e-reach` reads over every shard. No other caller has one.
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              if: ${{ !inputs.docs-only && hashFiles('e2e-reach/**') != '' }}
+              with:
+                  name: e2e-reach-${{ matrix.shard.name }}
+                  path: e2e-reach/
+                  retention-days: 7
 
     # Each app's static demo: build, its own size budget, then its e2e, which drives the built shell from file://
     # with no server.

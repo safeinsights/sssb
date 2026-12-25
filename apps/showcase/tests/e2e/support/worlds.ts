@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { E2E_BUILD } from './budgets'
+import { reachEnv } from './reach'
 import { MAX_WORLDS, worldOriginOf, worldRootOf, worldServerEnv } from './world-band'
 
 /**
@@ -125,7 +126,7 @@ export function workerServers(base: string, count = E2E_WORKERS) {
             command: `node -e "require('node:fs').rmSync(process.env.APP_DATA_DIR, { recursive: true, force: true })" && pnpm run start:e2e`,
             url: origin,
             reuseExistingServer: false,
-            env: worldServerEnv(base, index),
+            env: { ...worldServerEnv(base, index), ...reachEnv() },
             // A start, not a build: the first server's command built it.
             timeout: 60_000,
         }
