@@ -33,7 +33,7 @@ test('each framework migration taken back leaves the schema before it', { timeou
     const db = new Kysely<DB>({ dialect: new PGliteDialect(openPglite()) })
     const migrator = new Migrator({ db, provider: { getMigrations: async () => frameworkMigrations } })
     const names = Object.keys(frameworkMigrations).sort()
-    // 0001 makes `app_user`, a cluster-wide role no `down` drops, so the snapshots start once it is there.
+    // Not 0001's: the migrator makes its own tables as it runs, so what 0001 leaves is checked on its own below.
     const before = new Map<string, Awaited<ReturnType<typeof snapshot>>>()
     const after = new Map<string, Awaited<ReturnType<typeof snapshot>>>()
     for (const name of names) {
@@ -52,6 +52,13 @@ test('each framework migration taken back leaves the schema before it', { timeou
         const expected = name in LEFT_IN_PLACE ? after.get(name) : before.get(name)
         if (expected) expect(await snapshot(db), `the schema after ${name} down`).toEqual(expected)
     }
+
+    const empty = await snapshot(db)
+    expect(empty.rls.map((table) => (table as { relname: string }).relname).sort()).toEqual([
+        'kysely_migration',
+        'kysely_migration_lock',
+    ])
+    expect([empty.bodies, empty.policies, empty.triggers]).toEqual([[], [], []])
 
     const { error } = await migrator.migrateToLatest()
     expect(error, 'every migration up again').toBeUndefined()

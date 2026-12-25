@@ -75,23 +75,31 @@ async function overlapping<T>(
     hold: (trx: Transaction<DB>) => Promise<unknown>,
     worker: () => Promise<T>,
 ): Promise<PromiseSettledResult<T>[]> {
-    let both!: Promise<PromiseSettledResult<T>[]>
-    await observer.transaction().execute(async (trx) => {
-        await hold(trx)
-        both = Promise.allSettled([worker(), worker()])
-        await expect
-            .poll(
-                async () =>
-                    (
-                        await sql<{ n: string }>`
-                            SELECT count(*) AS n FROM pg_stat_activity
-                            WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(observer)
-                    ).rows[0]!.n,
-                { timeout: 15_000, interval: 25, message: 'both workers waiting on the held row' },
-            )
-            .toBe('2')
-    })
-    return both
+    let both: Promise<PromiseSettledResult<T>[]> | undefined
+    try {
+        await observer.transaction().execute(async (trx) => {
+            await hold(trx)
+            both = Promise.allSettled([worker(), worker()])
+            await expect
+                .poll(
+                    async () =>
+                        (
+                            await sql<{ n: string }>`
+                                SELECT count(*) AS n FROM pg_stat_activity
+                                WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(observer)
+                        ).rows[0]!.n,
+                    { timeout: 15_000, interval: 25, message: 'both workers waiting on the held row' },
+                )
+                .toBe('2')
+        })
+    } catch (error) {
+        // The row is let go by now: both workers end before the next case, and one that threw says why they never met.
+        const thrown = ((await both) ?? []).flatMap((result) => (result.status === 'rejected' ? [result.reason] : []))
+        if (thrown.length > 0)
+            throw new AggregateError(thrown, `the workers did not meet: ${thrown[0]}`, { cause: error })
+        throw error
+    }
+    return both!
 }
 
 /** What both workers answered; one that threw fails the test with its error. */
