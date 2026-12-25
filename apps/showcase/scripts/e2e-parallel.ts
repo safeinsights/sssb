@@ -1,5 +1,5 @@
 /**
- * `pnpm test:e2e:parallel`: the showcase's whole e2e suite, both projects AT ONCE, each worker on a production-build
+ * `pnpm test:e2e:parallel`: the showcase's `chromium` and `destructive` projects AT ONCE, each worker on a production-build
  * server and a world of its own (safeinsights/sssb#113).
  *
  * `pnpm test:e2e` runs the `chromium` project, then the `destructive` one, against one `next dev` and the app's
