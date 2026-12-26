@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { createServer } from 'node:net'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { writesPid } from '../support/pid-file'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
 /**
@@ -25,10 +26,7 @@ function standaloneApp(body: string) {
         JSON.stringify({ name: 'web', sssb: { port: { name: 'web', default: 3900 } } }),
     )
     const pidFile = path.join(root, 'server.pid')
-    writeFileSync(
-        path.join(app, '.next', 'standalone', 'server.js'),
-        `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))\n${body}\n`,
-    )
+    writeFileSync(path.join(app, '.next', 'standalone', 'server.js'), `${writesPid(pidFile)}\n${body}\n`)
     return { app, pidFile }
 }
 
