@@ -1,5 +1,13 @@
 # @sssb/kit
 
+## 0.40.2
+
+### Patch Changes
+
+- Text typed before a page has loaded is kept
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.40.2/docs/releases/v0.40.2.md
+
 ## 0.40.1
 
 ### Patch Changes
