@@ -1,5 +1,13 @@
 # @sssb/kit
 
+## 0.40.3
+
+### Patch Changes
+
+- SSSB's emails no longer need react-email, whose packages held six open security alerts
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.40.3/docs/releases/v0.40.3.md
+
 ## 0.40.2
 
 ### Patch Changes
