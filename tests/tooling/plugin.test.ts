@@ -1087,21 +1087,36 @@ describe('the plugin: a generated app has the Simulator on `pnpm dev`', () => {
 })
 
 /**
+ * The warnings the plugin earns on purpose, each by what the CLI calls it:
+ *  - no version: an install is pinned by the marketplace's commit;
+ *  - `ICON_MISSING` (Claude Code 2.1.354 says it; safeinsights/sssb#1183): the icon is for the plugin directory's
+ *    listing, while the plugin is served by this repository's own marketplace, and the CLI says the first icon the
+ *    directory's developer portal sees may be the listing's for good, so none is added to quiet a check.
+ */
+const ALLOWED_WARNINGS = [/version: No version specified/, /\(ICON_MISSING\)/]
+
+/**
+ * The headings whose `❯` lines are no verdict: `ℹ Advice (does not change the verdict):`, which Claude Code 2.1.296
+ * prints (safeinsights/sssb#368, #639, #729), and 2.1.354's `Provides:` (the plugin's commands and agents) and
+ * `About these checks:` (where it read the repository from).
+ */
+const NO_VERDICT = /^(?:ℹ\s*Advice\b|Provides:\s*$|About these checks:\s*$)/
+
+/**
  * The findings in `claude plugin validate`'s output: each `❯` line under a heading of its verdict (`⚠ Found N
- * warnings:`, `✘ Found N errors:`), less the version warning the plugin earns on purpose. A `❯` line under the
- * `ℹ Advice (does not change the verdict):` heading, which Claude Code 2.1.296 prints, is no finding: by its own words it
- * does not change the verdict (safeinsights/sssb#368, #639, #729). A `❯` line counts at any indentation; any other line
- * that starts at the margin is a heading, and only `ℹ Advice` opens the section left out.
+ * warnings:`, `✘ Found N errors:`), less the allowed warnings. A `❯` line counts at any indentation, and any other line
+ * that starts at the margin is a heading: only the `NO_VERDICT` ones open a section left out, so a heading this has
+ * never seen is read as a verdict.
  */
 function validateFindings(output: string): string[] {
-    let advice = false
+    let verdict = true
     const findings: string[] = []
     for (const line of output.split('\n')) {
         const text = line.trim()
         if (text === '') continue
         if (text.startsWith('❯')) {
-            if (!advice && !/version: No version specified/.test(text)) findings.push(line)
-        } else if (!/^\s/.test(line)) advice = /^ℹ\s*Advice\b/.test(line)
+            if (verdict && !ALLOWED_WARNINGS.some((allowed) => allowed.test(text))) findings.push(line)
+        } else if (!/^\s/.test(line)) verdict = !NO_VERDICT.test(line)
     }
     return findings
 }
@@ -1111,7 +1126,7 @@ describe('claude plugin validate --strict', () => {
 
     // The structural checks above never skip; this one runs where the binary is (a maintainer's machine, not CI).
     it.skipIf(!claude).each(['.', ...pluginDirs.map((dir) => path.relative(REPO, dir))])(
-        '%s: no error, and no warning but the version the plugin leaves out on purpose',
+        '%s: no error, and no warning but those the plugin earns on purpose',
         (dir) => {
             const result = spawnSync(claude, ['plugin', 'validate', dir, '--strict'], { cwd: REPO, encoding: 'utf8' })
             const output = `${result.stdout}${result.stderr}`
@@ -1142,6 +1157,42 @@ describe('claude plugin validate --strict', () => {
     it('counts no finding in the version warning, before the Advice block or after it', () => {
         expect(validateFindings([...report(VERSION), ...FAILED].join('\n'))).toEqual([])
         expect(validateFindings([...report(VERSION), ...ADVICE, '', ...FAILED].join('\n'))).toEqual([])
+    })
+
+    // Claude Code 2.1.354's report on the plugin's directory, its sections in its order.
+    const directory = (...warnings: string[]) => [
+        ...report(VERSION),
+        'Provides:',
+        '',
+        '  ❯ commands: sssb:verify',
+        '  ❯ agents: sssb:doc-steward',
+        '',
+        'Hosts not read for: commands (17)',
+        '',
+        'Plugin directory checks for plugins/sssb. The plugin directory is the catalog that plugins are submitted to.',
+        '',
+        `⚠ Found ${warnings.length} plugin directory warning${warnings.length === 1 ? '' : 's'}:`,
+        '',
+        ...warnings,
+        '',
+        'About these checks:',
+        '',
+        '  ❯ The repository root was taken to be the nearest parent folder with a .git folder or file.',
+        '',
+        'These plugin directory checks do not change the result below.',
+        '',
+        ...FAILED,
+    ]
+    const NO_ICON = '  ❯ .claude-plugin/plugin.json icon: No icon (ICON_MISSING). No icon found in the plugin.'
+
+    it('counts no finding in the missing icon, the components listed or the note on the checks', () => {
+        expect(validateFindings(directory(NO_ICON).join('\n'))).toEqual([])
+    })
+
+    it('counts any other plugin directory warning, the missing icon beside it or not', () => {
+        const readme = '  ❯ README.md: No README (README_MISSING). No README found.'
+        expect(validateFindings(directory(NO_ICON, readme).join('\n'))).toEqual([readme])
+        expect(validateFindings(directory(readme).join('\n'))).toEqual([readme])
     })
 
     it('counts any other warning, an Advice block after it or not', () => {
