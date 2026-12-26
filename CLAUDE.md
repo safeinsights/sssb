@@ -61,9 +61,9 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   `.ts` under their own options. **`@sssb/kit`'s `files` allowlist in its `package.json` decides what ships**
   (tests and stories out; the conformance suite ships as source, `@sssb/kit/testing`); a new file that must ship, or a new import of a
   package the source needs, goes in the manifest — pack and consume checks the tarball. A package the app must
-  share one copy of is a peer: `react`, `next`, `next-intl`, `@mantine/core`, `kysely` (the app's migrations get
+  share one copy of is a peer: `react`, `react-dom`, `next`, `next-intl`, `@mantine/core`, `kysely` (the app's migrations get
   the framework's `Kysely`), the compiler and the global types an adopter's program shares (`typescript`,
-  `@types/react`, `@types/node`), `vitest`, optional, for the shipped tests, `embedded-postgres`, optional, for the
+  `@types/react`, `@types/react-dom`, `@types/node`), `vitest`, optional, for the shipped tests, `embedded-postgres`, optional, for the
   contract runner's local server, and `@electric-sql/pglite`, the simulated world's engine, over a range of its majors
   the app picks from (`kit-pglite-0.5`, a Vitest project of its own, keeps the range's floor tested); anything else, `@types/pg`
   included, is a dependency (`docs/decision-log.md`, "Package hygiene").
@@ -267,7 +267,7 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   projects at the same time over those worlds (`E2E_FIRST_WORLD`), each worker on a server and a world of its own.
 - **A page or a route handler of the showcase that no e2e spec reaches fails CI's `e2e-reach`** (`pnpm e2e:reach` here),
   unless `scripts/e2e-reach/named.mjs` says why: what a person can do on a screen gets a spec.
-- Component workshop: `pnpm ladle` (screens AND react-email templates).
+- Component workshop: `pnpm ladle` (screens AND email templates).
 - **The kit's API index** (`dist/api-index.md`, which the guide names) is built only when the kit is packed; in this
   repository `pnpm api-index` writes it into the kit's own `dist/`, which git ignores.
 - **The dev ticker** (the guide's dev loop) is `@sssb/tools/ticker` (start, stop, status), policy-free; all of it
