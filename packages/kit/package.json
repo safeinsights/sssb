@@ -296,8 +296,17 @@
     },
     "devDependencies": {
         "@electric-sql/pglite": "^0.6.3",
+        "@mantine/core": "^9.9.1",
+        "@types/node": "^26.6.12",
+        "@types/react": "~19.3.4",
+        "@types/react-dom": "~19.3.0",
         "embedded-postgres": "18.4.0-beta.17",
         "esbuild": "^0.28.2",
+        "kysely": "^0.29.10",
+        "next": "^16.5.3",
+        "next-intl": "^4.17.4",
+        "react": "~19.3.1",
+        "react-dom": "~19.3.1",
         "typescript": "~6.0.3",
         "vitest": "^4.1.12"
     }
