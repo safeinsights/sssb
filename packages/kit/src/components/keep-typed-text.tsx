@@ -38,6 +38,9 @@ const FIELDS = `input${NOT_TYPED.map((type) => `:not([type="${type}"])`).join(''
 /** How long a part of the page that hydrates after the rest (a Suspense boundary's) is waited for. */
 const WAIT_MS = 10_000
 
+/** How often a form that did not hear is told again: other listeners on the page hear each of these events. */
+const RETRY_MS = 250
+
 /** The fields done with, so that no second provider, and no second run of the effect, tells a form twice. */
 const judged = new WeakSet<Field>()
 
@@ -54,7 +57,11 @@ const tracked = (field: Field) => Object.hasOwn(field, 'value')
  */
 function touched(field: Field): boolean {
     const untouched = field.ownerDocument.createElement(field.localName) as Field
-    if (untouched instanceof HTMLInputElement) untouched.type = field.type
+    if (untouched instanceof HTMLInputElement && field instanceof HTMLInputElement) {
+        untouched.type = field.type
+        // The one attribute that changes the cleaning: each of several addresses loses its own spaces.
+        untouched.multiple = field.multiple
+    }
     untouched.defaultValue = field.defaultValue
     return field.value !== untouched.value
 }
@@ -71,6 +78,7 @@ function keepTypedText(root: Document): () => void {
     const until = Date.now() + WAIT_MS
     /** The fields the server sent: those here at the first pass, and any met before React had taken it on. */
     const fromServer = new Set<Field>(root.querySelectorAll<Field>(FIELDS))
+    const lastTold = new Map<Field, number>()
     let frame = 0
     const pass = () => {
         // Until the document has arrived whole, more of the server's fields may come.
@@ -82,9 +90,17 @@ function keepTypedText(root: Document): () => void {
                 waiting = true
                 continue
             }
-            // Judged once React has its text, or there is none to give it: until then the next frame tries again.
+            const last = lastTold.get(field)
+            if (last !== undefined && Date.now() - last < RETRY_MS) {
+                waiting = true
+                continue
+            }
+            // Judged once React has its text, or there is none to give it: until then it is told again.
             if (!fromServer.has(field) || !touched(field) || replay(field)) judged.add(field)
-            else waiting = true
+            else {
+                lastTold.set(field, Date.now())
+                waiting = true
+            }
         }
         if (waiting && Date.now() < until) frame = requestAnimationFrame(pass)
     }
@@ -95,7 +111,7 @@ function keepTypedText(root: Document): () => void {
 /**
  * Has React see `field`'s text arrive: its record of the value set back to the server's, then the text and its event.
  * False when React did not take it, which is so while the part of the page around the field is still waiting for
- * something: it drops the event, and the next frame tries again, with the event alone, since the person may be typing.
+ * something: it drops the event, and a later try sends the event alone, since the person may be typing.
  * Without a record to ask, it answers true, so that no form is ever told again and again.
  */
 function replay(field: Field): boolean {

@@ -60,6 +60,16 @@ async function hydrate(children: ReactNode, type: () => void) {
     })
 }
 
+/** Lets the part of the page still awaited in, then gives the next telling (every 250 ms) its time. */
+async function arrive(load: () => void, loaded: Promise<void>) {
+    // Two acts: React finishes hydrating the part as the first one ends.
+    await act(async () => {
+        load()
+        await loaded
+    })
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 400)))
+}
+
 describe('text typed before hydration', () => {
     it.each(['text', 'email', 'password', 'search', 'textarea'])(
         'reaches the form’s state, in a %s field',
@@ -118,11 +128,7 @@ describe('text typed before hydration', () => {
         })
         field().value = 'typed late'
         expect(byId('state').textContent).toBe('')
-        await act(async () => {
-            load()
-            await loaded
-            await new Promise((resolve) => setTimeout(resolve, 100))
-        })
+        await arrive(load, loaded)
         expect(byId('state').textContent).toBe('typed late')
     })
 })
@@ -145,6 +151,9 @@ describe('text in a part of the page that is still waiting for something beside 
             ),
         )
         document.body.append(container)
+        const heard = vi.fn()
+        document.addEventListener('input', heard, { capture: true })
+        cleanups.push(() => document.removeEventListener('input', heard, { capture: true }))
         field().value = 'typed early'
         // React has taken the field on by the time it stops at what is beside it, and drops any event of the part's.
         await act(async () => {
@@ -160,13 +169,11 @@ describe('text in a part of the page that is still waiting for something beside 
             cleanups.push(() => root.unmount())
         })
         expect(changes).not.toHaveBeenCalled()
-        await act(async () => {
-            load()
-            await loaded
-            await new Promise((resolve) => setTimeout(resolve, 100))
-        })
+        await arrive(load, loaded)
         expect(byId('state').textContent).toBe('typed early')
         expect(changes.mock.calls).toEqual([['typed early']])
+        // Told a few times a second, not every frame.
+        expect(heard.mock.calls.length).toBeLessThan(5)
     })
 })
 
@@ -229,6 +236,32 @@ describe('what is left alone', () => {
         await hydrate(<Controlled initial="Dana" />, () => {})
         expect(changes).not.toHaveBeenCalled()
         expect(field().value).toBe('Dana')
+    })
+
+    it('a field for several addresses, each of which the browser trims', async () => {
+        const own = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!
+        Object.defineProperty(HTMLInputElement.prototype, 'value', {
+            ...own,
+            get(this: HTMLInputElement) {
+                const raw = own.get!.call(this) as string
+                return this.multiple
+                    ? raw
+                          .split(',')
+                          .map((address) => address.trim())
+                          .join(',')
+                    : raw.trim()
+            },
+        })
+        try {
+            const several = 'a@b.c, d@e.f'
+            await hydrate(
+                <input type="email" multiple data-testid="field" value={several} onChange={changes} />,
+                () => {},
+            )
+            expect(changes).not.toHaveBeenCalled()
+        } finally {
+            Object.defineProperty(HTMLInputElement.prototype, 'value', own)
+        }
     })
 
     it('a checkbox pressed early, whose change might save at once', async () => {

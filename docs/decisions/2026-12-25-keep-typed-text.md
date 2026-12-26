@@ -24,7 +24,11 @@ nobody, so the form's state still holds the server's value, and the field's next
 - **It leans on two things React does not document**: that a field React manages has `value` defined on the element itself,
   and React's record of that value (`_valueTracker`), which says whether React heard. Without the first the text is lost as
   before; without the second it is told once and not again. The tests fail in either case.
-- **One case is still lost**: what is added to a `<textarea>` the server had filled, which React resets as it hydrates it.
+- **Still lost**: what is added to a `<textarea>` the server had filled, which React resets as it hydrates it; and, as
+  before this, what is typed beside something that takes over ten seconds to load, or only after React has taken the field
+  on but not the part of the page it is in.
+- **A form that did not hear is told four times a second**, not every frame, since anything else on the page that listens
+  for `input` hears each of those events.
 - **Not checkboxes, switches or selects.** Their `onChange` often saves at once, and a browser may restore a pressed one
   by itself on a reload, which would then save what nobody asked for.
 - **The caret is put back in a microtask**, after React's own write of the field, which moves it to the end.
