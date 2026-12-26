@@ -26,6 +26,18 @@ describe('toPlainText', () => {
             'x a@b.c',
         ],
         [
+            'takes no attribute from inside the value of another',
+            `<a title=" href='https://evil.example'" href="https://good.example">x</a><p title=" data-skip-in-text='true'">y</p>`,
+            'x https://good.example\n\ny',
+        ],
+        [
+            'reads the first of two attributes, in any case, and one with no quotes',
+            '<a HREF=https://a.example/b href="/c">x</a>',
+            'x https://a.example/b',
+        ],
+        ['ends an item and a paragraph at the next one', '<p>a<p>b</p><ul><li>c<li>d</ul>', 'a\n\nb\n\n * c\n * d'],
+        ['leaves half a character as it is', '<p>&#xD800;</p>', '&#xD800;'],
+        [
             'numbers a list from where it starts',
             '<ol start="9"><li>a</li><li>b<ul><li>c</li></ul></li></ol>',
             ' 9.  a\n 10. b\n     * c',
@@ -39,6 +51,7 @@ describe('toPlainText', () => {
         const depth = 50_000
         expect(toPlainText(`${'<div>'.repeat(depth)}a${'</div>'.repeat(depth)}`)).toBe('a')
         expect(toPlainText(`${'<div data-skip-in-text="true">'.repeat(depth)}a`)).toBe('')
-        expect(toPlainText('<b>'.repeat(depth) + '</i>'.repeat(100))).toBe('')
+        expect(toPlainText('<b>'.repeat(depth) + '</i>'.repeat(depth))).toBe('')
+        expect(toPlainText(`${'<a href="/x">'.repeat(500)}${'word '.repeat(500)}`)).toContain('word /x')
     })
 })

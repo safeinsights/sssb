@@ -5,7 +5,8 @@
  *
  * It reads React's own output: every tag closed, every attribute quoted, everything typed escaped. Markup a template
  * sets with `dangerouslySetInnerHTML` is read by the same rules, so a tag it leaves open lasts until its parent closes.
- * It is no parser for HTML from anywhere else. It keeps its own stack, so depth cannot overflow the call stack.
+ * It is no parser for HTML from anywhere else: it knows few named entities, and closes for a missing end tag only an
+ * `li` or a `p`. It keeps its own stack, so depth cannot overflow the call stack.
  */
 
 /** The blank lines an element asks for before and after it. An element not named here runs on in its line. */
@@ -19,8 +20,9 @@ const BREAKS: Record<string, readonly [before: number, after: number]> = {
         ]),
     ),
 }
-/** Elements with no text of their own to show. `img` too: its description would read as part of the sentence. */
+/** Elements whose content is no text of the email's. */
 const SKIPPED = new Set(['head', 'script', 'style', 'title'])
+/** Elements with no content. `img` among them, whose description would read as part of the sentence. */
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'wbr'])
 
 const ENTITIES: Record<string, string> = {
@@ -34,7 +36,8 @@ function decode(text: string): string {
     return text.replace(/&(?:#(\d{1,7})|#[xX]([\da-fA-F]{1,6})|([a-zA-Z]{2,8}));/g, (whole, dec, hex, name) => {
         if (name !== undefined) return Object.hasOwn(ENTITIES, name) ? ENTITIES[name]! : whole
         const code = dec !== undefined ? Number(dec) : Number.parseInt(hex, 16)
-        return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
+        const character = code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)
+        return character ? String.fromCodePoint(code) : whole
     })
 }
 
@@ -133,13 +136,19 @@ function tagAt(html: string, at: number) {
     const inside = html.slice(at + 1, end)
     const closes = inside.startsWith('/')
     const name = /^[a-zA-Z][\w:-]*/.exec(closes ? inside.slice(1) : inside)?.[0] ?? ''
-    return { tag: name.toLowerCase(), closes, attributes: inside.slice(name.length), end: end + 1 }
+    return { tag: name.toLowerCase(), closes, attributes: closes ? '' : inside.slice(name.length), end: end + 1 }
 }
 
+/**
+ * The attribute's value, the first of its name, as a browser takes it. They are read in order, so that what looks like
+ * one inside another's value (a `title` that holds ` href='…'`) is never taken for it.
+ */
 function attribute(attributes: string, name: string): string | undefined {
-    const [, double, single] = new RegExp(`\\s${name}=(?:"([^"]*)"|'([^']*)')`, 'i').exec(attributes) ?? []
-    const value = double ?? single
-    return value === undefined ? undefined : decode(value)
+    const each = /([^\s=/"'>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g
+    for (const [, found, double, single, bare] of attributes.matchAll(each)) {
+        if (found!.toLowerCase() === name) return decode(double ?? single ?? bare ?? '')
+    }
+    return undefined
 }
 
 export function toPlainText(html: string): string {
@@ -149,11 +158,15 @@ export function toPlainText(html: string): string {
     const lists: List[] = []
     const links: NonNullable<Open['link']>[] = []
     let headings = 0
+    /** How many of each element are open, so an end tag that closes nothing costs no walk over the stack. */
+    const opened = new Map<string, number>()
+    const count = (tag: string, by: number) => opened.set(tag, (opened.get(tag) ?? 0) + by)
 
     const block = () => blocks[blocks.length - 1]!
     const write = (text: string) =>
         writeWords(block(), text, (word) => {
-            for (const link of links) link.words += word
+            // Only whether they are the address matters, so no more are kept once they are longer than it.
+            for (const link of links) if (link.words.length <= link.href.length) link.words += word
             return headings > 0 ? word.toUpperCase() : word
         })
     const writeAsIs = (text: string) => writeWords(block(), text, (word) => word)
@@ -176,10 +189,12 @@ export function toPlainText(html: string): string {
         if (entry.block) blocks.push(entry.block)
         if (/^h[1-6]$/.test(tag)) headings++
         stack.push(entry)
+        count(tag, 1)
     }
 
     const close = () => {
         const { tag, block: closed, list, link } = stack.pop()!
+        count(tag, -1)
         if (/^h[1-6]$/.test(tag)) headings--
         if (link) {
             links.pop()
@@ -248,7 +263,7 @@ export function toPlainText(html: string): string {
         if (closes) {
             // A tag that closes nothing open is passed over; one that closes an outer element closes those inside it.
             if (stack[stack.length - 1]?.tag !== tag) {
-                if (!stack.some((entry) => entry.tag === tag)) continue
+                if (!opened.get(tag)) continue
                 while (stack[stack.length - 1]!.tag !== tag) close()
             }
             close()
@@ -261,7 +276,11 @@ export function toPlainText(html: string): string {
             close()
         } else if (VOID.has(tag)) continue
         else if (SKIPPED.has(tag) || attribute(attributes, 'data-skip-in-text') === 'true') at = endOf(tag, end)
-        else open(tag, attributes)
+        else {
+            // The two end tags people leave out by habit: an item ends the item before it, a paragraph the paragraph.
+            if ((tag === 'li' || tag === 'p') && stack[stack.length - 1]?.tag === tag) close()
+            open(tag, attributes)
+        }
     }
     while (stack.length > 0) close()
     return page.text
