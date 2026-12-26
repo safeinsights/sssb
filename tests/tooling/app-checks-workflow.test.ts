@@ -545,15 +545,8 @@ describe('the docs-only fast path', () => {
     it('leaves every other job of checks.yml without a fast path', () => {
         for (const [id, job] of Object.entries(checks.jobs)) {
             if (OWN_FAST.includes(id) || id === 'sssb' || id === 'changes') continue
-            // It reads what the e2e shards left, so it runs after them, only when they passed, and not where the fast path
-            // ran none: a recording missing for any other reason fails it (scripts/e2e-reach.mjs).
-            if (id === 'e2e-reach') {
-                expect(job.needs, id).toEqual(['changes', 'sssb'])
-                expect(job.if, id).toBe(
-                    "${{ !cancelled() && needs.sssb.result == 'success' && needs.changes.outputs.docs-only != 'true' }}",
-                )
-                continue
-            }
+            // It waits for `changes` and the app checks: its own case below holds what it does with their answers.
+            if (id === 'e2e-reach') continue
             // The rehearsal's first job runs on `changes`' answer (release-reach.test.ts holds its `if`).
             if (id === 'release-dry-run') {
                 expect(JSON.stringify(job), id).not.toContain('docs-only')
@@ -572,6 +565,46 @@ describe('the docs-only fast path', () => {
             expect(JSON.stringify(job), id).not.toContain('docs-only')
             expect(job.needs, id).toBeUndefined()
         }
+    })
+})
+
+// Two required checks that were once skipped on some runs, where a required check that is SKIPPED counts as
+// passed (docs/decisions/2026-12-26-drills-and-reach-required.md).
+describe('the required checks that could be skipped', () => {
+    // It reads what the e2e shards left, so it runs after them. Skipped when they were red, its pass would stand while a
+    // re-run of the failed jobs turned them green, before it had judged anything.
+    it('e2e-reach always runs, fails unless the app checks passed, and skips its work only on the docs-only path', () => {
+        const job = checks.jobs['e2e-reach']!
+        expect(job.needs).toEqual(['changes', 'sssb'])
+        expect(job.if).toBe('always()')
+        expect(job).not.toHaveProperty('continue-on-error')
+        const [passed, skip, ...work] = job.steps ?? []
+        expect(passed!.if).toBeUndefined()
+        expect(passed!.env).toEqual({ APP_CHECKS: '${{ needs.sssb.result }}' })
+        expect(skip!.name).toBe(SKIPPED)
+        expect(skip!.if).toBe("needs.changes.outputs.docs-only == 'true'")
+        expect(work.at(-1)!.run).toBe('node scripts/e2e-reach.mjs check e2e-reach')
+        for (const step of work) expect(step.if).toBe("needs.changes.outputs.docs-only != 'true'")
+        for (const step of job.steps ?? []) expect(step).not.toHaveProperty('continue-on-error')
+
+        const judge = (APP_CHECKS: string) =>
+            spawnSync('bash', ['-e', '-c', passed!.run!], { env: { ...process.env, APP_CHECKS } }).status
+        expect(judge('success')).toBe(0)
+        for (const result of ['failure', 'cancelled', 'skipped', '']) expect(judge(result), result).toBe(1)
+    })
+
+    // A skip on any base or push would do: an integration branch's push run posts its checks on the commit that is the
+    // head of that branch's pull request into `main`.
+    it('safeguard-drills runs in full on every run, and waits for no job', () => {
+        const job = checks.jobs['safeguard-drills']!
+        expect(job.needs).toBeUndefined()
+        expect(job).not.toHaveProperty('if')
+        expect(job).not.toHaveProperty('continue-on-error')
+        for (const step of job.steps ?? []) {
+            expect(step).not.toHaveProperty('if')
+            expect(step).not.toHaveProperty('continue-on-error')
+        }
+        expect(job.steps!.at(-1)!.run).toBe('pnpm drill')
     })
 })
 
@@ -758,9 +791,11 @@ describe('the check names the rulesets require', () => {
         // Pack and consume's generated shape: the packed @sssb/create's workspace, and its own verify (ADR-0014 P12).
         'adoption-probe',
         'changeset-required',
+        'e2e-reach',
         'pack-and-consume',
         'release-plan',
         'repo-checks',
+        'safeguard-drills',
         'secret-scan',
         'sssb / all-checks',
         'sssb / contract',
@@ -787,14 +822,10 @@ describe('the check names the rulesets require', () => {
     )
     const ADVISORY = [
         'changes',
-        // safeinsights/sssb#1208: after the e2e shards, over what they recorded.
-        'e2e-reach',
         'licence-scan',
         'release-dry-run',
         'release-dry-run-lint-typecheck',
         'release-dry-run-pack',
-        // safeinsights/sssb#1205: on a pull request into `main` and a push to it only.
-        'safeguard-drills',
         ...REHEARSAL_UNIT,
     ]
     // One per e2e shard and one per static demo, named from the tree's own apps, so this holds whichever apps the tree
