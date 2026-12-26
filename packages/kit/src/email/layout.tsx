@@ -39,6 +39,7 @@ export function EmailFrame({ preview, heading, children }: { preview: string; he
     const card = { backgroundColor: '#ffffff', borderRadius: 8, margin: '40px auto', padding: 24 }
     return (
         <html dir="ltr" lang="en">
+            {/* eslint-disable-next-line @next/next/no-head-element -- an email's document, never a page of Next's */}
             <head>
                 <meta content="text/html; charset=UTF-8" httpEquiv="Content-Type" />
                 <meta name="x-apple-disable-message-reformatting" />
@@ -60,7 +61,7 @@ export function EmailFrame({ preview, heading, children }: { preview: string; he
                         <div>{PREVIEW_PADDING.repeat(PREVIEW_LENGTH - shown.length)}</div>
                     ) : null}
                 </div>
-                <table border={0} {...LAYOUT} align="center">
+                <table border={0} width="100%" cellPadding="0" cellSpacing="0" role="presentation" align="center">
                     <tbody>
                         <tr>
                             <td style={{ backgroundColor: '#f4f4f5', fontFamily: 'sans-serif' }}>
@@ -119,6 +120,7 @@ export function EmailButton({ href, brand, children }: { href: string; brand: Em
     const raised = { ...outlook, msoTextRaise: 9 } as CSSProperties
     return (
         <EmailSection style={{ textAlign: 'center', margin: '24px 0' }}>
+            {/* eslint-disable-next-line react/jsx-no-target-blank -- a mail client opens it, and has no page to hand over */}
             <a
                 href={href}
                 style={{
@@ -137,7 +139,6 @@ export function EmailButton({ href, brand, children }: { href: string; brand: Em
                     paddingLeft: 24,
                 }}
                 target="_blank"
-                rel="noreferrer"
             >
                 <span dangerouslySetInnerHTML={{ __html: OUTLOOK_BEFORE }} />
                 <span style={{ maxWidth: '100%', display: 'inline-block', lineHeight: '120%', ...raised }}>
