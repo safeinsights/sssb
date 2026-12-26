@@ -20,7 +20,7 @@ permissions: {}
 # A pull request that changes only documentation (`.github/scripts/docs-only.sh` says what counts) takes a fast path:
 # every required job still runs and reports a conclusion, under its own name, so no required check goes missing, and the
 # expensive ones (the reusable workflow's contract, e2e, static demos and synth, through its `docs-only` input; and
-# below, knip and jscpd, both pack and consume shapes and the licence scan) run only a step that says they skipped. The
+# below, knip and jscpd, both pack and consume shapes, the licence scan and e2e-reach) run only a step that says they skipped. The
 # release rehearsal's four jobs (none of them required) are skipped whole, as they are on any pull request whose base is
 # not `main`, so a rehearsal that did not run reads as skipped, never as a pass. The lint, typecheck and unit-test job
 # (its lint and tests read the docs) and the cheap gates always run in full, and so does every push.
@@ -85,9 +85,10 @@ jobs:
     # Whether this run is a pull request that changes only documentation (.github/scripts/docs-only.sh says what that
     # is), for the reusable workflow's `docs-only` input above, which has to be known when the call starts. The jobs
     # below decide for themselves, with the same script, rather than wait on this one: a job that needs a failed job is
-    # skipped, and a skipped job satisfies a required check, so a required check would go green without running. The
-    # one job that waits on it is `release-dry-run`, which is no required check, so its skip blocks nothing, and which
-    # GitHub then shows as skipped rather than passed: this job's `rehearse` answer, below, decides it.
+    # skipped, and a skipped job satisfies a required check, so a required check would go green without running. Two
+    # jobs wait on it: `release-dry-run`, which is no required check, so its skip blocks nothing, and which
+    # GitHub then shows as skipped rather than passed (this job's `rehearse` answer, below, decides it); and
+    # `e2e-reach`, a required check, which always runs, whatever became of this job.
     changes:
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -181,36 +182,54 @@ jobs:
 
     # Which of the showcase's pages and route handlers no e2e spec reached, over what its two shards' servers recorded
     # (scripts/e2e-reach.mjs; safeinsights/sssb#1208): an unreached one fails unless scripts/e2e-reach/named.mjs says why.
-    # After the app checks, and only when they passed, since a red suite reaches less than it does; not when only
-    # documentation changed, when no suite ran. Not a required check, as `safeguard-drills` is not. It installs nothing.
+    # A required check (docs/decisions/2026-12-26-drills-and-reach-required.md), so it is never skipped, which
+    # would be a pass: it always runs, and FAILS when the app checks did not pass, since a red suite reaches less than it
+    # does and says nothing here. Skipped then, its pass would stand while a re-run of the failed jobs went green, and the
+    # pull request could merge before this job had judged anything. When only documentation changed no suite ran, and a
+    # step says so. It installs nothing.
     e2e-reach:
         needs: [changes, sssb]
-        if: ${{ !cancelled() && needs.sssb.result == 'success' && needs.changes.outputs.docs-only != 'true' }}
+        if: always()
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions:
             contents: read
         steps:
+            - name: the app checks passed
+              run: |
+                  [ "$APP_CHECKS" = success ] || {
+                      echo "::error::The app checks did not pass ($APP_CHECKS), so what their e2e suite reached is not judged. Fix or re-run them: this job runs again after them."
+                      exit 1
+                  }
+              env:
+                  APP_CHECKS: ${{ needs.sssb.result }}
+            - name: Skipped (docs-only change)
+              if: needs.changes.outputs.docs-only == 'true'
+              run: echo "The pull request changes only documentation (docs-only.sh), so no e2e suite ran and there is nothing to judge."
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              if: needs.changes.outputs.docs-only != 'true'
               with:
                   persist-credentials: false
             - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              if: needs.changes.outputs.docs-only != 'true'
               with:
                   node-version-file: .nvmrc
             # A directory per shard: two shards' servers may have had one process id.
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              if: needs.changes.outputs.docs-only != 'true'
               with:
                   pattern: e2e-reach-*
                   path: e2e-reach
             - run: node scripts/e2e-reach.mjs check e2e-reach
+              if: needs.changes.outputs.docs-only != 'true'
 
     # The safeguards, taken out one at a time to see that a test fails (`pnpm drill`, scripts/drills/list.mjs;
-    # safeinsights/sssb#1205): on a pull request into `main` and a push to it, so the change that leaves a safeguard
-    # unguarded is the one that goes red. Not on a pull request into an integration branch, whose own pull request into
-    # `main` runs it. Not a required check (the rulesets are a settings change); a red one still holds a release back.
-    # Each contract drill starts a Postgres of its own.
+    # safeinsights/sssb#1205), so the change that leaves a safeguard unguarded is the one that goes red. A required check,
+    # so it runs in full on every run, with no `if` and no `needs`: skipped is a pass, and a skip earned
+    # elsewhere reaches `main` (the push run of an integration branch judges the very commit that is the head of its pull
+    # request into `main`; docs/decisions/2026-12-26-drills-and-reach-required.md). It takes about two minutes, beside
+    # longer jobs. Each contract drill starts a Postgres of its own.
     safeguard-drills:
-        if: ${{ github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
         runs-on: ubuntu-latest
         timeout-minutes: 15
         permissions:

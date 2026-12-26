@@ -24,7 +24,9 @@ function check(dir) {
         ? readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.log'))
         : []
     if (recordings.length === 0) {
-        console.error(`no recording in ${dir}: the e2e servers ran without scripts/e2e-reach/record.mjs`)
+        console.error(
+            `no recording in ${dir}: the e2e servers ran without scripts/e2e-reach/record.mjs, or the recordings expired (CI keeps them 7 days: re-run all jobs)`,
+        )
         return 1
     }
     const lines = recordings.flatMap((file) => readFileSync(path.join(dir, file), 'utf8').split('\n').filter(Boolean))
