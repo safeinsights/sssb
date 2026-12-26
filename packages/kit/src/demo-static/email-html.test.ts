@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildNotificationEmailHtml } from './email-html'
 
-/** The static demo's notification email escapes its copy, as the server's react-email template does. */
+/** The static demo's notification email escapes its copy, as the server's template does. */
 describe('buildNotificationEmailHtml', () => {
     it('renders typed values as text, never as markup', () => {
         const html = buildNotificationEmailHtml({

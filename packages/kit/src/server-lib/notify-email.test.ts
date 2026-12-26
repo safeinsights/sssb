@@ -1,5 +1,5 @@
-import { render } from '@react-email/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { renderEmailHtml, renderEmailText } from '../email/render'
 import { NotificationEmail } from '../email/templates/notification-email'
 import type { Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
@@ -97,7 +97,7 @@ describe("the server's notification email with the app's template", () => {
             '<p>es:appNotifications.bodyDocketFlagged &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; Depot</p>',
         )
         expect(message.html).not.toContain('<script>')
-        expect(message.text).toBe(await render(sssbTemplate(), { plainText: true }))
+        expect(message.text).toBe(await renderEmailText(sssbTemplate()))
         expect(message.subject).toBe(`es:appNotifications.subjectDocketFlagged ${HOSTILE_LABEL} Depot`)
     })
 
@@ -207,8 +207,8 @@ describe("the server's notification email with the app's template", () => {
 describe("the server's notification email with SSSB's template", () => {
     it('is exactly what it sends today for an app with no export', async () => {
         const message = await sendOne(undefined)
-        expect(message.html).toBe(await render(sssbTemplate()))
-        expect(message.text).toBe(await render(sssbTemplate(), { plainText: true }))
+        expect(message.html).toBe(await renderEmailHtml(sssbTemplate()))
+        expect(message.text).toBe(await renderEmailText(sssbTemplate()))
     })
 
     it('carries SSSB’s link for a kind with one, as before', async () => {
@@ -228,7 +228,7 @@ describe("the server's notification email with SSSB's template", () => {
             },
             action: { href, label: 'es:notifications.actionPersonalDataExportReady 2026-12-19' },
         })
-        expect(message.html).toBe(await render(template))
+        expect(message.html).toBe(await renderEmailHtml(template))
         expect(message.html).toContain(href)
     })
 
@@ -250,7 +250,7 @@ describe("the server's notification email with SSSB's template", () => {
                 footer: 'es:notifications.emailFooter',
             },
         })
-        expect(message.html).toBe(await render(withoutLink))
+        expect(message.html).toBe(await renderEmailHtml(withoutLink))
         expect(message.html).not.toContain(actionUrl)
     })
 
@@ -259,7 +259,7 @@ describe("the server's notification email with SSSB's template", () => {
         const message = await sendOne(() => {
             throw new Error('template bug')
         })
-        expect(message.html).toBe(await render(sssbTemplate()))
+        expect(message.html).toBe(await renderEmailHtml(sssbTemplate()))
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('"docket.flagged"'))
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('Error: template bug'))
     })

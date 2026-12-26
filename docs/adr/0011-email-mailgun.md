@@ -82,3 +82,10 @@ address is now `<tenant-slug>.<org-slug>+<handler>@<domain>`: still one domain a
 tenant resolved from the address before the slug is looked up in it. The shape without a tenant part reaches a team
 only while the deployment has one tenant. The "multi-domain instance" this ADR anticipated is not needed for tenant
 isolation. The decision log has the alternatives (a domain per tenant, a global unique slug, tombstones).
+
+## Addendum (2026-12-26): templates are React components, without react-email
+
+The kit no longer uses react-email: its templates are React components over a frame of the kit's own
+(`packages/kit/src/email/layout.tsx`), rendered by `react-dom/server`, with the plain-text part written by the kit
+(safeinsights/sssb#1217). The port, the adapter and what a recipient gets are unchanged.
+`docs/decisions/2026-12-26-emails-without-react-email.md` has the reasons.

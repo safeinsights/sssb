@@ -36,7 +36,7 @@ describe('sendTemplate', () => {
 })
 
 /**
- * The plain-text part is html-to-text's reading of the template's rendered HTML (safeinsights/sssb#1217: its parser
+ * The plain-text part is read from the template's rendered HTML (./plain-text; safeinsights/sssb#1217: the parser
  * stack is slow or overflows on deeply nested documents). What a person typed reaches a template as React text or an
  * attribute value, so it is escaped: it adds no element, whatever it holds. An app's own `html` is never read back.
  */
@@ -96,7 +96,7 @@ describe('typed text in an email', () => {
     const tags = (html: string) => html.match(/<\/?[a-z][a-z0-9]*/gi)
 
     test.each(templates)('adds no element to the %s email', async (_name, template) => {
-        // As long as the markup: react-email's `Preview` pads a short preview with an element of its own.
+        // As long as the markup: `EmailFrame` pads a short preview with an element of its own.
         const plain = await sent(await template('x'.repeat(typed.length)))
         const hostile = await sent(await template(typed))
         expect(tags(hostile.html)).toEqual(tags(plain.html))

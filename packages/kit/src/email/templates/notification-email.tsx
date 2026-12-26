@@ -1,5 +1,5 @@
-import { Body, Button, Container, Head, Heading, Html, Preview, Section, Text } from '@react-email/components'
 import { emailBrand } from '../brand'
+import { EmailButton, EmailFrame, EmailText } from '../layout'
 
 interface NotificationEmailLabels {
     preview: string
@@ -23,42 +23,21 @@ export interface NotificationEmailProps {
 /**
  * The generic notification email — the `email` fan-out channel. Deliberately ONE template
  * with kind-based copy rather than a template per kind: the channel is the reusable thing, and a new
- * NotificationKind ships copy in the i18n `notifications` namespace, not a new react-email file.
+ * NotificationKind ships copy in the i18n `notifications` namespace, not a new template file.
  * Previewed in Ladle, rendered by packages/kit/src/email/send.ts, caught by the Simulator Mail tab. An app that registers
  * `notificationEmailHtml` (the notifications seam, safeinsights/sssb#623) replaces its HTML part; this template still
  * renders the plain-text part.
  */
 export function NotificationEmail({ labels, action }: NotificationEmailProps) {
-    // The button takes the deployment's theme (safeinsights/sssb#119), as the static demo's twin does.
-    const brand = emailBrand()
     return (
-        <Html lang="en">
-            <Head />
-            <Preview>{labels.preview}</Preview>
-            <Body style={{ backgroundColor: '#f4f4f5', fontFamily: 'sans-serif' }}>
-                <Container style={{ backgroundColor: '#ffffff', borderRadius: 8, margin: '40px auto', padding: 24 }}>
-                    <Heading as="h2">{labels.heading}</Heading>
-                    <Section>
-                        <Text>{labels.body}</Text>
-                        {action ? (
-                            <Section style={{ textAlign: 'center', margin: '24px 0' }}>
-                                <Button
-                                    href={action.href}
-                                    style={{
-                                        backgroundColor: brand.fill,
-                                        color: brand.text,
-                                        borderRadius: brand.radius,
-                                        padding: '12px 24px',
-                                    }}
-                                >
-                                    {action.label}
-                                </Button>
-                            </Section>
-                        ) : null}
-                        <Text style={{ fontSize: 12, color: '#666666' }}>{labels.footer}</Text>
-                    </Section>
-                </Container>
-            </Body>
-        </Html>
+        <EmailFrame preview={labels.preview} heading={labels.heading}>
+            <EmailText>{labels.body}</EmailText>
+            {action ? (
+                <EmailButton href={action.href} brand={emailBrand()}>
+                    {action.label}
+                </EmailButton>
+            ) : null}
+            <EmailText style={{ fontSize: 12, color: '#666666' }}>{labels.footer}</EmailText>
+        </EmailFrame>
     )
 }

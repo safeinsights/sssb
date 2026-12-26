@@ -1,6 +1,6 @@
 /**
  * Ladle's default `stories` glob is `src/**` relative to this app, which served the APP's stories
- * only — the framework's screens (`packages/kit/src/components`) and its react-email templates were
+ * only — the framework's screens (`packages/kit/src/components`) and its email templates were
  * never discovered, while four places in the docs said they were. The workshop is meant to be the
  * whole component surface (ADR-0005), so the glob spans BOTH halves of the repo.
  *

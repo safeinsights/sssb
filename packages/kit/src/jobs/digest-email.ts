@@ -71,7 +71,7 @@ async function digestRecipient(
 
 /**
  * digest-email handler: composes a simple org digest — a row count + recent row titles for
- * the schedule's team — and sends it via the email port with the DigestEmail react-email template.
+ * the schedule's team — and sends it via the email port with the DigestEmail template.
  * The ROWS come from the seam (`@sssb/app-config/digest`), so the framework's scheduled-work example
  * carries no app table name; a team with nothing to report still gets a valid (empty-state) digest.
  *

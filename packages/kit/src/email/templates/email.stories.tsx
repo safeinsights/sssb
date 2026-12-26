@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
-import { render } from '@react-email/render'
+import { renderEmailHtml } from '../render'
 import { DigestEmail } from './digest-email'
 import { InviteEmail } from './invite-email'
 import { NotificationEmail } from './notification-email'
 
 /**
- * The react-email templates preview straight in the workshop — no separate preview server (ADR-0005).
+ * The email templates preview straight in the workshop — no separate preview server (ADR-0005).
  * Every template the framework ships has a story here, so "the workshop is the whole component
  * surface" stays a checkable claim rather than a habit.
  *
@@ -16,13 +16,13 @@ import { NotificationEmail } from './notification-email'
  */
 
 /**
- * Each template renders `<Html>` — a react-email component that emits a full `<head>`+`<body>`
+ * Each template renders an `<html>`: a full `<head>`+`<body>`
  * document, because that IS an email's document. Ladle mounts every story inside a `<div>` in the
  * PAGE's own `<html>`, and a second `<html>` nested inside one is illegal: React logs "cannot be a
  * child of" and a hydration error, on all three email stories, while `ladle build` still exits 0 —
  * that exit code was never checking this.
  *
- * An iframe's `srcDoc` is a separate document, so the nesting is legal there. `render()` is the same
+ * An iframe's `srcDoc` is a separate document, so the nesting is legal there. `renderEmailHtml()` is the same
  * function `email/send.ts` hands to the mail port, so the preview is the exact markup a recipient
  * gets — not a second, drifting way to turn the template into HTML.
  */
@@ -31,7 +31,7 @@ function EmailPreview({ template }: { template: ReactElement }) {
 
     useEffect(() => {
         let cancelled = false
-        render(template).then((markup) => {
+        renderEmailHtml(template).then((markup) => {
             if (!cancelled) setHtml(markup)
         })
         return () => {

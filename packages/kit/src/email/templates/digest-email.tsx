@@ -1,4 +1,4 @@
-import { Body, Container, Head, Heading, Html, Preview, Section, Text } from '@react-email/components'
+import { EmailFrame, EmailSection, EmailText } from '../layout'
 
 interface DigestEmailLabels {
     preview: string
@@ -27,35 +27,29 @@ export interface DigestEmailProps {
  */
 export function DigestEmail({ labels, recentTitles }: DigestEmailProps) {
     return (
-        <Html lang="en">
-            <Head />
-            <Preview>{labels.preview}</Preview>
-            <Body style={{ backgroundColor: '#f4f4f5', fontFamily: 'sans-serif' }}>
-                <Container style={{ backgroundColor: '#ffffff', borderRadius: 8, margin: '40px auto', padding: 24 }}>
-                    <Heading as="h2">{labels.heading}</Heading>
-                    <Section>
-                        <Text>{labels.intro}</Text>
-                        <Text style={{ fontWeight: 600 }}>{labels.countLine}</Text>
-                        {recentTitles.length > 0 ? (
-                            <Section>
-                                <Text style={{ fontWeight: 600, marginBottom: 4 }}>{labels.recentHeading}</Text>
-                                {recentTitles.map((title, index) => (
-                                    <Text
-                                        // Snippets can repeat, so index-suffix the key (order is stable).
-                                        key={`${index}-${title}`}
-                                        style={{ margin: '2px 0', color: '#333333' }}
-                                    >
-                                        {`• ${title}`}
-                                    </Text>
-                                ))}
-                            </Section>
-                        ) : (
-                            <Text style={{ color: '#666666' }}>{labels.emptyLine}</Text>
-                        )}
-                        <Text style={{ fontSize: 12, color: '#666666', marginTop: 16 }}>{labels.footer}</Text>
-                    </Section>
-                </Container>
-            </Body>
-        </Html>
+        <EmailFrame preview={labels.preview} heading={labels.heading}>
+            <EmailText>{labels.intro}</EmailText>
+            <EmailText style={{ fontWeight: 600 }}>{labels.countLine}</EmailText>
+            {recentTitles.length > 0 ? (
+                <EmailSection>
+                    <EmailText style={{ fontWeight: 600, marginBottom: 4 }} margins={{ marginTop: '16px' }}>
+                        {labels.recentHeading}
+                    </EmailText>
+                    {recentTitles.map((title, index) => (
+                        <EmailText
+                            // Snippets can repeat, so index-suffix the key (order is stable).
+                            key={`${index}-${title}`}
+                            style={{ margin: '2px 0', color: '#333333' }}
+                            margins={{ marginTop: '2px', marginRight: '0', marginBottom: '2px', marginLeft: '0' }}
+                        >
+                            {`• ${title}`}
+                        </EmailText>
+                    ))}
+                </EmailSection>
+            ) : (
+                <EmailText style={{ color: '#666666' }}>{labels.emptyLine}</EmailText>
+            )}
+            <EmailText style={{ fontSize: 12, color: '#666666' }}>{labels.footer}</EmailText>
+        </EmailFrame>
     )
 }

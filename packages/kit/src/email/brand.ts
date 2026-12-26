@@ -12,7 +12,7 @@ import { isParsableColour } from '../theme-text'
 /**
  * The look of the one button SSSB's invitation and notification emails draw, taken from the deployment's theme
  * (safeinsights/sssb#119): the same fill, text colour and corner radius a filled Mantine button has on a signed-out
- * page of the app. The react-email templates (`./templates`) and the static demo's hand-built twins
+ * page of the app. The email templates (`./templates`) and the static demo's hand-built twins
  * (`../demo-static/email-html.ts`) both draw it from here, so a change to `config/theme.ts` reaches every one.
  *
  * Plain values an email client reads: a colour as the palette writes it and a radius in pixels, never Mantine's CSS

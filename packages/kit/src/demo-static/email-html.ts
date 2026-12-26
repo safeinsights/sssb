@@ -1,14 +1,14 @@
 import { emailBrand } from '../email/brand'
 
 /**
- * Hand-built twins of the react-email templates in ../email/templates. Rendering the REAL templates
- * in-browser was tried and reverted: @react-email/render (react-dom/server) added ~560 kB to the
+ * Hand-built twins of the templates in ../email/templates. Rendering the REAL templates
+ * in-browser was tried and reverted: react-dom/server added ~560 kB to the
  * single-file demo, blowing its size budget (see docs/decision-log.md). The STRINGS still come from
  * the same `email` messages namespace, so the copy can't drift even though the markup can — which is
  * why every builder here takes its labels pre-resolved rather than reaching for a translator.
  */
 
-/** react-email escapes interpolations for the real template; the hand-built twin must too — the
+/** React escapes interpolations for the real template; the hand-built twin must too — the
  *  inviter's display name is user-editable and lands in the email body. */
 function escapeHtml(value: string): string {
     return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')

@@ -1,12 +1,12 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { render } from '@react-email/render'
 import { createElement } from 'react'
 import { expect } from 'vitest'
 import { parseThemeTokens } from '../../core/theme-tokens'
 import { tenants } from '@sssb/app-config/seed'
 import { buildInviteEmailHtml, buildNotificationEmailHtml } from '../../demo-static/email-html'
 import { emailBrandFor } from '../../email/brand'
+import { renderEmailHtml } from '../../email/render'
 import { InviteEmail } from '../../email/templates/invite-email'
 import { NotificationEmail } from '../../email/templates/notification-email'
 import { seamThemeTokens } from '../../seam-theme-tokens'
@@ -44,13 +44,13 @@ export async function expectEmailsThemed(theme: Parameters<typeof emailBrandFor>
     const brand = emailBrandFor(theme)
     const action = { href: 'https://app.example/profile', label: 'Open' }
     const emails = {
-        'the invitation email': await render(
+        'the invitation email': await renderEmailHtml(
             createElement(InviteEmail, {
                 labels: { preview: 'P', heading: 'H', body: 'B', button: 'Accept', linkFallback: 'Or open' },
                 acceptUrl: action.href,
             }),
         ),
-        'the notification email': await render(
+        'the notification email': await renderEmailHtml(
             createElement(NotificationEmail, {
                 labels: { preview: 'P', heading: 'H', body: 'B', footer: 'F' },
                 action,
