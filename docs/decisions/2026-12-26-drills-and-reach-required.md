@@ -1,4 +1,4 @@
-# safeguard-drills and e2e-reach are required on main, so neither is ever skipped
+# safeguard-drills and e2e-reach are required checks, so neither is ever skipped
 
 2026-12-26 · `ci/require-drills-and-reach` · safeinsights/sssb#1205, safeinsights/sssb#1208
 
@@ -17,5 +17,6 @@ and judges it by name on the head commit, whichever run posted it. Both jobs wer
   run again, and the first attempt's skip could count in between, long enough for a merge. The cost is a second red
   check beside the one to fix, whose message says so.
 - **On a documentation-only change `e2e-reach` passes without judging**, and a step says so: no e2e suite ran.
-- **The integration branches' ruleset is unchanged.** Both jobs now run in full there and could be required; that is the
-  maintainer's to decide.
+- **Required on the integration branches too**, at the maintainer's word: both jobs run in full there, so a slice that
+  weakens a safeguard or adds a page no spec opens is stopped on its own pull request, not on the release's. The cost is
+  that a page whose spec comes in a later slice is named in `scripts/e2e-reach/named.mjs` until then.

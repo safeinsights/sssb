@@ -88,7 +88,7 @@ jobs:
     # skipped, and a skipped job satisfies a required check, so a required check would go green without running. Two
     # jobs wait on it: `release-dry-run`, which is no required check, so its skip blocks nothing, and which
     # GitHub then shows as skipped rather than passed (this job's `rehearse` answer, below, decides it); and
-    # `e2e-reach`, a required check on `main`, which always runs, whatever became of this job.
+    # `e2e-reach`, a required check, which always runs, whatever became of this job.
     changes:
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -182,7 +182,7 @@ jobs:
 
     # Which of the showcase's pages and route handlers no e2e spec reached, over what its two shards' servers recorded
     # (scripts/e2e-reach.mjs; safeinsights/sssb#1208): an unreached one fails unless scripts/e2e-reach/named.mjs says why.
-    # A required check on `main` (docs/decisions/2026-12-26-drills-and-reach-required.md), so it is never skipped, which
+    # A required check (docs/decisions/2026-12-26-drills-and-reach-required.md), so it is never skipped, which
     # would be a pass: it always runs, and FAILS when the app checks did not pass, since a red suite reaches less than it
     # does and says nothing here. Skipped then, its pass would stand while a re-run of the failed jobs went green, and the
     # pull request could merge before this job had judged anything. When only documentation changed no suite ran, and a
@@ -224,8 +224,8 @@ jobs:
               if: needs.changes.outputs.docs-only != 'true'
 
     # The safeguards, taken out one at a time to see that a test fails (`pnpm drill`, scripts/drills/list.mjs;
-    # safeinsights/sssb#1205), so the change that leaves a safeguard unguarded is the one that goes red. A required check
-    # on `main`, so it runs in full on every run, with no `if` and no `needs`: skipped is a pass, and a skip earned
+    # safeinsights/sssb#1205), so the change that leaves a safeguard unguarded is the one that goes red. A required check,
+    # so it runs in full on every run, with no `if` and no `needs`: skipped is a pass, and a skip earned
     # elsewhere reaches `main` (the push run of an integration branch judges the very commit that is the head of its pull
     # request into `main`; docs/decisions/2026-12-26-drills-and-reach-required.md). It takes about two minutes, beside
     # longer jobs. Each contract drill starts a Postgres of its own.

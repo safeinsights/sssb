@@ -568,7 +568,7 @@ describe('the docs-only fast path', () => {
     })
 })
 
-// Two checks required on `main` that were once skipped on some runs, where a required check that is SKIPPED counts as
+// Two required checks that were once skipped on some runs, where a required check that is SKIPPED counts as
 // passed (docs/decisions/2026-12-26-drills-and-reach-required.md).
 describe('the required checks that could be skipped', () => {
     // It reads what the e2e shards left, so it runs after them. Skipped when they were red, its pass would stand while a
@@ -791,8 +791,6 @@ describe('the check names the rulesets require', () => {
         // Pack and consume's generated shape: the packed @sssb/create's workspace, and its own verify (ADR-0014 P12).
         'adoption-probe',
         'changeset-required',
-        // On `main` alone, as `safeguard-drills` is: the integration branches' ruleset requires neither
-        // (docs/decisions/2026-12-26-drills-and-reach-required.md).
         'e2e-reach',
         'pack-and-consume',
         'release-plan',

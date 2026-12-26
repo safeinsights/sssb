@@ -14,10 +14,10 @@ pull request into an integration branch (`integration`, `int-*`; `.github/script
 and `pack-and-consume` skip their work the same way, and every other job runs in full; each push to an integration
 branch then runs both, and every other check, in full on the merged tree (`docs/decisions/2026-12-19-int-pr-fast-path.md`).
 
-**What a pull request must pass.** `main`'s ruleset requires `sssb / all-checks`, `repo-checks`, `adoption-probe`,
-`pack-and-consume`, `release-plan`, `secret-scan`, `changeset-required`, `e2e-reach` and `safeguard-drills`; the
-integration branches' requires those but the last two. A required check that is skipped counts as passed, so none of
-them may be skipped on a pull request into `main` (`docs/decisions/2026-12-26-drills-and-reach-required.md`).
+**What a pull request must pass.** The rulesets on `main` and on the integration branches require `sssb / all-checks`,
+`repo-checks`, `adoption-probe`, `pack-and-consume`, `release-plan`, `secret-scan`, `changeset-required`, `e2e-reach`
+and `safeguard-drills`. A required check that is skipped counts as passed, so none of them is ever skipped whole
+(`docs/decisions/2026-12-26-drills-and-reach-required.md`).
 
 **E2E differs.** `pnpm verify` runs each app's e2e against `next dev`; CI's `sssb / e2e` jobs set `E2E_BUILD=1` and
 run them against a production build (`next build`, then `next start`), so a local e2e green does not cover the build.
