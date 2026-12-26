@@ -21,7 +21,7 @@ Read this before writing tests, running the app in development, or ticking sched
   the page, a press reaches no handler, and `next dev` compiles a page on its first visit. Press only while it is closed
   (`aria-expanded` is not `true`), since a press on an opening menu closes it. The generated app's `openUserMenu`
   (`tests/page-frame.ts`) is the pattern. Never repeat a press that does something (a submit, a create): wait for its
-  result instead. Text needs no such retry: `ThemeProvider` keeps what is typed into a text field before React hydrates it.
+  result instead. Text needs no such retry: `ThemeProvider` keeps what is typed into a text field before React hydrates it (but for a `<textarea>` the server filled).
 - A test that needs a scratch directory calls `makeTestTmpDir()` or `makeTestTmpDirAsync()` from
   `@sssb/tools/testing/tmp-dir`, never `mkdtemp` directly. A script that runs Vitest as a gate goes through
   `sssb check-tmpdir-leak`.

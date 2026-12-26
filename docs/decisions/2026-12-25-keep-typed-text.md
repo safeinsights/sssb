@@ -14,10 +14,21 @@ nobody, so the form's state still holds the server's value, and the field's next
   person wait for a field they can see. The replay sets React's record of the value back to the server's and sends the
   `input` event it missed, so the field's own `onChange` runs, validation and all.
 - **In a layout effect of the provider's last child**, which runs after every field of that hydration and before any
-  render it causes. A part that hydrates later (a Suspense boundary's) is looked for each frame, for ten seconds at most.
-- **It leans on one thing React does not document**: that a field React manages has `value` defined on the element itself,
-  which is how React notices a change and how this tells a hydrated field. If that goes, the text is lost as before, and
-  `keep-typed-text.test.tsx` and `apps/showcase/tests/e2e/typed-before-hydration.spec.ts` fail.
+  render it causes, on a page being hydrated alone. Each frame after that, for ten seconds at most, it looks for fields
+  that hydrate later (a Suspense boundary's, or a document still arriving) and tells again a form that did not hear: React
+  drops an event sent to a part of the page that is still waiting for something.
+- **Touched is judged against what an untouched field would hold**, never against `defaultValue`. A browser cleans a value
+  to fit its field: a textarea's `\r\n` becomes `\n`, an address loses its spaces, a date or a number that is none becomes
+  empty. The first version compared with `defaultValue`, and so changed, or emptied, fields nobody had touched; an
+  independent review found it before it was released, in Chromium and WebKit alike.
+- **It leans on two things React does not document**: that a field React manages has `value` defined on the element itself,
+  and React's record of that value (`_valueTracker`), which says whether React heard. Without the first the text is lost as
+  before; without the second it is told once and not again. The tests fail in either case.
+- **Still lost**: what is added to a `<textarea>` the server had filled, which React resets as it hydrates it; and, as
+  before this, what is typed beside something that takes over ten seconds to load, or only after React has taken the field
+  on but not the part of the page it is in.
+- **A form that did not hear is told four times a second**, not every frame, since anything else on the page that listens
+  for `input` hears each of those events.
 - **Not checkboxes, switches or selects.** Their `onChange` often saves at once, and a browser may restore a pressed one
   by itself on a reload, which would then save what nobody asked for.
 - **The caret is put back in a microtask**, after React's own write of the field, which moves it to the end.
