@@ -1,4 +1,4 @@
-import { act, lazy, type ReactNode, Suspense, useState } from 'react'
+import { act, lazy, type ReactNode, StrictMode, Suspense, useState } from 'react'
 import { createRoot, hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,7 +15,13 @@ afterEach(() => {
 })
 
 const changes = vi.fn()
-beforeEach(() => changes.mockReset())
+beforeEach(() => {
+    changes.mockReset()
+    // happy-dom's frames follow one another with no time between, which leaves React none to finish hydrating in.
+    vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 16))
+    vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+})
+afterEach(() => vi.unstubAllGlobals())
 
 /** A controlled field, with its state shown beside it and a button that renders it again. */
 function Controlled({ type = 'text', initial = '' }: { type?: string; initial?: string }) {
@@ -121,7 +127,104 @@ describe('text typed before hydration', () => {
     })
 })
 
+describe('text in a part of the page that is still waiting for something beside it', () => {
+    it('reaches the form once that has come, and once only', async () => {
+        let load!: () => void
+        const loaded = new Promise<void>((resolve) => (load = resolve))
+        const Beside = lazy(async () => {
+            await loaded
+            return { default: () => <hr /> }
+        })
+        const container = document.createElement('div')
+        container.innerHTML = renderToString(
+            page(
+                <Suspense>
+                    <Controlled />
+                    <hr />
+                </Suspense>,
+            ),
+        )
+        document.body.append(container)
+        field().value = 'typed early'
+        // React has taken the field on by the time it stops at what is beside it, and drops any event of the part's.
+        await act(async () => {
+            const root = hydrateRoot(
+                container,
+                page(
+                    <Suspense>
+                        <Controlled />
+                        <Beside />
+                    </Suspense>,
+                ),
+            )
+            cleanups.push(() => root.unmount())
+        })
+        expect(changes).not.toHaveBeenCalled()
+        await act(async () => {
+            load()
+            await loaded
+            await new Promise((resolve) => setTimeout(resolve, 100))
+        })
+        expect(byId('state').textContent).toBe('typed early')
+        expect(changes.mock.calls).toEqual([['typed early']])
+    })
+})
+
+describe('a form is told once', () => {
+    it.each([
+        ['with a provider inside the provider', (children: ReactNode) => <ThemeProvider>{children}</ThemeProvider>],
+        ['in StrictMode, which runs an effect twice', (children: ReactNode) => <StrictMode>{children}</StrictMode>],
+    ])('%s', async (_, wrap) => {
+        await hydrate(wrap(<Controlled initial="Dana" />), () => (field().value = 'typed early'))
+        expect(changes.mock.calls).toEqual([['typed early']])
+        expect(byId('state').textContent).toBe('typed early')
+    })
+
+    it('when a provider is mounted after the page has hydrated', async () => {
+        function Later() {
+            const [more, setMore] = useState(false)
+            return (
+                <>
+                    <input data-testid="field" onChange={(event) => changes(event.currentTarget.value)} />
+                    <button data-testid="more" onClick={() => setMore(true)} />
+                    {more ? <ThemeProvider>{null}</ThemeProvider> : null}
+                </>
+            )
+        }
+        await hydrate(<Later />, () => {})
+        field().value = 'abc'
+        await act(async () => byId('more').click())
+        expect(changes).not.toHaveBeenCalled()
+    })
+})
+
 describe('what is left alone', () => {
+    // A browser cleans a value to fit its field, so what it holds is not what the server sent, with nothing typed.
+    // happy-dom cleans none of these: the getter stands in for the browser's, as Chromium and WebKit were measured to.
+    it.each([
+        ['a line ending in a textarea', 'textarea', 'a\r\nb', (raw: string) => raw.replaceAll('\r\n', '\n')],
+        ['a space around an address', 'email', ' a@b.c ', (raw: string) => raw.trim()],
+        ['a line break in one line', 'text', 'a\nb', (raw: string) => raw.replaceAll('\n', '')],
+        ['a date that is no date', 'date', '2026-12-25T00:00:00Z', (raw: string) => (raw.includes('T') ? '' : raw)],
+        ['a number that is no number', 'number', '1,5', (raw: string) => (raw.includes(',') ? '' : raw)],
+    ])('%s, which the browser cleans by itself', async (_, type, initial, clean) => {
+        const prototype = type === 'textarea' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+        const own = Object.getOwnPropertyDescriptor(prototype, 'value')!
+        Object.defineProperty(prototype, 'value', {
+            ...own,
+            get(this: HTMLInputElement) {
+                return clean(own.get!.call(this) as string)
+            },
+        })
+        try {
+            await hydrate(<Controlled type={type} initial={initial} />, () => {})
+            expect(changes).not.toHaveBeenCalled()
+            expect(byId('state').textContent).toBe(initial)
+        } finally {
+            Object.defineProperty(prototype, 'value', own)
+        }
+    })
+
     it('a field nobody typed in: its form hears nothing', async () => {
         await hydrate(<Controlled initial="Dana" />, () => {})
         expect(changes).not.toHaveBeenCalled()

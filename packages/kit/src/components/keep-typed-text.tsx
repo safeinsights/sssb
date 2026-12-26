@@ -1,6 +1,6 @@
 'use client'
 
-import { useLayoutEffect } from 'react'
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 
 /**
  * Keeps what a person typed into the page's fields before React hydrated it (safeinsights/sssb#1214). `ThemeProvider`
@@ -14,12 +14,21 @@ import { useLayoutEffect } from 'react'
  * Text fields only. A checkbox or a switch pressed early is left as it was, since its `onChange` often saves at once
  * and a browser may restore a pressed one by itself on a reload, which nobody asked to save again. What a browser
  * restores or fills into a text field before hydration is given to the form too, so the two agree.
+ *
+ * Not kept: what was typed into a `<textarea>` the server had already filled, which React resets as it hydrates it.
  */
 export function KeepTypedText(): null {
+    // The server's snapshot on a page being hydrated, the client's on one mounted later, where nothing was missed. What
+    // the first render saw is kept, since the next one sees the client's on both.
+    const [hydrating] = useState(useSyncExternalStore(subscribeToNothing, onClient, onServer))
     // A layout effect of the provider's last child: after every field of the same hydration, before any render it causes.
-    useLayoutEffect(() => keepTypedText(document), [])
+    useLayoutEffect(() => (hydrating ? keepTypedText(document) : undefined), [hydrating])
     return null
 }
+
+const subscribeToNothing = () => () => {}
+const onClient = () => false
+const onServer = () => true
 
 type Field = HTMLInputElement | HTMLTextAreaElement
 
@@ -29,30 +38,53 @@ const FIELDS = `input${NOT_TYPED.map((type) => `:not([type="${type}"])`).join(''
 /** How long a part of the page that hydrates after the rest (a Suspense boundary's) is waited for. */
 const WAIT_MS = 10_000
 
+/** The fields done with, so that no second provider, and no second run of the effect, tells a form twice. */
+const judged = new WeakSet<Field>()
+
 /**
- * React keeps a field's last known value by defining `value` on the element itself when it hydrates or makes it, and
- * takes an `input` event for a change only where the two differ. Until then the element has only its prototype's.
+ * React keeps a field's last known value by defining `value` on the element itself as it hydrates or makes it, and takes
+ * an `input` event for a change only where the two differ. Until then the element has only its prototype's.
  */
-const hydrated = (field: Field) => Object.hasOwn(field, 'value')
+const tracked = (field: Field) => Object.hasOwn(field, 'value')
+
+/**
+ * Whether the field holds something other than what the server sent. Not a comparison with `defaultValue`: a browser
+ * cleans a value to fit its field (an address's spaces, a textarea's `\r\n`, a date that is no date), so the two differ
+ * in a field nobody touched. A new field of the same kind, given the same, says what an untouched one holds.
+ */
+function touched(field: Field): boolean {
+    const untouched = field.ownerDocument.createElement(field.localName) as Field
+    if (untouched instanceof HTMLInputElement) untouched.type = field.type
+    untouched.defaultValue = field.defaultValue
+    return field.value !== untouched.value
+}
+
+/**
+ * React's own record of the field's value, which it brings up to date as it hears an `input` event and before it calls
+ * the field's `onChange`. It does not document this; undefined is what a React without one answers.
+ */
+const recorded = (field: Field & { _valueTracker?: { getValue?: () => string } | null }) =>
+    field._valueTracker?.getValue?.()
 
 /** Returns what stops the waiting. */
 function keepTypedText(root: Document): () => void {
     const until = Date.now() + WAIT_MS
-    /** The fields the server sent: those here at the first pass, and any met before React had hydrated it. */
+    /** The fields the server sent: those here at the first pass, and any met before React had taken it on. */
     const fromServer = new Set<Field>(root.querySelectorAll<Field>(FIELDS))
-    const done = new Set<Field>()
     let frame = 0
     const pass = () => {
-        let waiting = false
+        // Until the document has arrived whole, more of the server's fields may come.
+        let waiting = root.readyState === 'loading'
         for (const field of root.querySelectorAll<Field>(FIELDS)) {
-            if (done.has(field)) continue
-            if (!hydrated(field)) {
+            if (judged.has(field)) continue
+            if (!tracked(field)) {
                 fromServer.add(field)
                 waiting = true
                 continue
             }
-            done.add(field)
-            if (fromServer.has(field) && field.value !== field.defaultValue) replay(field)
+            // Judged once React has its text, or there is none to give it: until then the next frame tries again.
+            if (!fromServer.has(field) || !touched(field) || replay(field)) judged.add(field)
+            else waiting = true
         }
         if (waiting && Date.now() < until) frame = requestAnimationFrame(pass)
     }
@@ -60,18 +92,30 @@ function keepTypedText(root: Document): () => void {
     return () => cancelAnimationFrame(frame)
 }
 
-/** Has React see `field`'s text arrive: its record of the value set back to the server's, then the text and its event. */
-function replay(field: Field): void {
+/**
+ * Has React see `field`'s text arrive: its record of the value set back to the server's, then the text and its event.
+ * False when React did not take it, which is so while the part of the page around the field is still waiting for
+ * something: it drops the event, and the next frame tries again, with the event alone, since the person may be typing.
+ * Without a record to ask, it answers true, so that no form is ever told again and again.
+ */
+function replay(field: Field): boolean {
     const typed = field.value
     const { selectionStart, selectionEnd } = field
-    const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
-    field.value = field.defaultValue
-    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(field, typed)
+    const record = recorded(field)
+    const known = record === undefined || record === typed
+    if (known) {
+        const { prototype } = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement
+        field.value = field.defaultValue
+        Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(field, typed)
+    }
     field.dispatchEvent(new Event('input', { bubbles: true }))
+    const taken = recorded(field) === undefined || recorded(field) === field.value
     // Each write of a value moves the caret to its end, and React writes the field again as it renders the change, which
     // it does before a microtask runs. A type with no selection (an email address's) has none to put back.
-    if (field.ownerDocument.activeElement !== field || selectionStart === null) return
-    queueMicrotask(() => {
-        if (field.value === typed) field.setSelectionRange(selectionStart, selectionEnd)
-    })
+    if ((known || taken) && field.ownerDocument.activeElement === field && selectionStart !== null) {
+        queueMicrotask(() => {
+            if (field.value === typed) field.setSelectionRange(selectionStart, selectionEnd)
+        })
+    }
+    return taken
 }
