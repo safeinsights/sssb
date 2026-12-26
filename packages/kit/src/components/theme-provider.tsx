@@ -11,6 +11,7 @@ import {
 import { useMemo } from 'react'
 import { withThemeFunctions } from '../theme-functions'
 import { themeContrastCss, themeTextVariables } from '../theme-text'
+import { KeepTypedText } from './keep-typed-text'
 
 /** `ThemeProvider`'s props: Mantine's provider's, and the app's theme functions. */
 export interface ThemeProviderProps extends MantineProviderProps {
@@ -33,6 +34,9 @@ export interface ThemeProviderProps extends MantineProviderProps {
  * stylesheet Mantine has no setting for: stronger text under `prefers-contrast: more`, and outlines where forced
  * colours would hide a state (`../theme-text.ts`). Every other prop is `MantineProvider`'s; a `cssVariablesResolver` of
  * the app's own is merged over SSSB's, and its `themeFunctions` over `theme`.
+ *
+ * It also keeps what a person typed before the page hydrated (`./keep-typed-text.tsx`), being the one component of
+ * SSSB's that every page of every app sits in.
  */
 export function ThemeProvider({
     theme: handed,
@@ -70,6 +74,7 @@ export function ThemeProvider({
         <MantineProvider {...props} {...(theme ? { theme } : {})} cssVariablesResolver={resolver}>
             <style data-sssb-contrast nonce={props.getStyleNonce?.()} dangerouslySetInnerHTML={{ __html: css }} />
             {children}
+            <KeepTypedText />
         </MantineProvider>
     )
 }

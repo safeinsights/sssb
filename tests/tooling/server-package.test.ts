@@ -20,6 +20,7 @@ import { runScript } from '../../packages/tools/src/commands/package-server.js'
 import { materialize, MaterializeError } from '../../packages/tools/src/server-package/materialize.js'
 import { findServer } from '../../packages/tools/src/server-package/standalone.js'
 import { readZip, writeZip } from '../../packages/tools/src/server-package/zip.js'
+import { writesPid } from '../support/pid-file'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
 /**
@@ -967,7 +968,7 @@ describe('sssb check-server stops what it started', () => {
             path.join(app, '.next/standalone/apps/web/server.js'),
             [
                 "const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' })",
-                `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(child.pid))`,
+                writesPid(pidFile, 'child.pid'),
                 'process.exit(3)',
             ].join('\n'),
         )
@@ -986,7 +987,7 @@ describe('sssb check-server stops what it started', () => {
         write(
             path.join(app, '.next/standalone/apps/web/server.js'),
             [
-                `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))`,
+                writesPid(pidFile),
                 "require('node:http').createServer((req, res) => { res.writeHead(200); res.write('x') })",
                 '    .listen(Number(process.env.PORT), process.env.HOSTNAME)',
             ].join('\n'),
@@ -1005,10 +1006,7 @@ describe('sssb check-server stops what it started', () => {
         const pidFile = path.join(app, 'server.pid')
         write(
             path.join(app, '.next/standalone/apps/web/server.js'),
-            [
-                `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))`,
-                'setInterval(() => {}, 1000)',
-            ].join('\n'),
+            [writesPid(pidFile), 'setInterval(() => {}, 1000)'].join('\n'),
         )
         expect(sssb(app, 'package-server').status).toBe(0)
         const tmp = path.join(app, 'tmp')
