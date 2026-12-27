@@ -840,7 +840,8 @@ export function configuredAuth(
      * session the port resolved, of a person acting in a team: only from `getCurrentUser` and `requireUser`, after the
      * second-factor check, so a session still owing a required factor, a refused one and a credential (`getMember`) are
      * never recorded. Both at once; each never throws and waits a bounded time, and a failure here still never fails
-     * the request.
+     * the request. Each writes in a transaction of its own (safeinsights/sssb#1231): one for both would save calls on
+     * the Data API and make the request wait for one more, and a failed sighting would take the audit row with it.
      */
     const see = async (resolved: { user: AuthUser; row: OrgBinding | null }): Promise<void> => {
         if (resolved.user.orgSlug === '' || (!people?.seen && !signIns?.seen)) return

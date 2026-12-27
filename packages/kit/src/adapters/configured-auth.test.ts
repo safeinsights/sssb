@@ -1414,6 +1414,31 @@ describe('the people directory (safeinsights/sssb#474) and the sign-in rows (#95
         expect(signedIn).not.toHaveBeenCalled()
     })
 
+    // Both are held until the test lets go: a port that awaited either before starting the other never starts the
+    // second, and one that waited for neither would have answered by then.
+    it('starts both at once, and answers once both have finished', async () => {
+        let bothStarted!: () => void
+        let release!: () => void
+        const started = new Promise<void>((resolve) => (bothStarted = resolve))
+        const held = new Promise<void>((resolve) => (release = resolve))
+        let count = 0
+        const arrive = async () => {
+            if (++count === 2) bothStarted()
+            await held
+        }
+        const seen = vi.fn(arrive)
+        directory = seen
+        signedIn.mockImplementationOnce(arrive)
+        const { auth } = run({ tenancy: MULTI, orgSource: PROVIDER }, HARBOR_PERSON, { seen })
+        let answered = false
+        const answer = auth.requireUser().finally(() => (answered = true))
+        await started
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(answered).toBe(false)
+        release()
+        await expect(answer).resolves.toMatchObject({ id: 'user_shared' })
+    })
+
     it('answers as ever when the directory fails', async () => {
         const seen = vi.fn(async () => {
             throw new Error('the directory broke')
