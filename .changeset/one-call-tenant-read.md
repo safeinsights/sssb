@@ -11,7 +11,7 @@
 **What changed.** `db.withTenant(tenantId, fn, { readOnly: true })` runs work that only reads. On the RDS Data API each of its
 statements is one call to `public.sssb_tenant_read` (migration `0048_tenant_read`), where a transaction adds three. On `pg`
 and the simulated database it is a read-only transaction. Every engine refuses a write, a lock (`FOR UPDATE`) and any
-statement that is not a read (`NotAReadError`). `keysetPage` and the bell's feed read this way
+statement that is not a read, a `select set_config(…)` included (`NotAReadError`). `keysetPage` and the bell's feed read this way
 now, so on the Data API a list makes 2 calls on a warm server where it made 5, and 3 on one that has just started.
 
 The proof suite your app runs now also holds `public.sssb_tenant_read` to what SSSB shipped, and to being executable by
