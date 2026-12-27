@@ -83,14 +83,16 @@ export function recordLine(name: RecordLineName, fields: Readonly<Record<string,
  * request to no page or handler (a redirect from the proxy, say). Times are milliseconds, to a tenth; each bucket is
  * the calls the request made and their summed time, a call counted against the request current when it STARTED:
  *
- * - `db*`: the database, timed at the driver. `dbCalls`/`dbMs` are the work (statements, and on `pg` the begin and
- *   commit); `dbDescribeCalls`/`dbDescribeMs` the Data API's lookups of a statement's parameter types; `dbAcquires`/
+ * - `db*`: the database, timed at the driver. `dbCalls`/`dbMs` are the work (statements, begins, commits and
+ *   rollbacks); `dbDescribeCalls`/`dbDescribeMs` the Data API's lookups of a statement's parameter types; `dbAcquires`/
  *   `dbAcquireMs` the waits for a pooled `pg` connection. `dbWallMs` is the time any of them was in flight, which is
  *   less than their sum when calls overlap.
  * - `idp*`: the identity provider (Clerk); `storage*`: S3; `other*`: every other outbound HTTP call. The Data API's own
  *   HTTPS calls are the `db*` buckets', never `other*`'s.
  * - `appMs`: `totalMs` less the time any of those calls was in flight.
- * - `cold`: the first request this server process answered. `aborted`: the connection closed before the response
+ * - `cold`: a request Next routed that started before any other routed request's response had closed: the first routed
+ *   requests a fresh server process answers. A request routed nowhere is never cold, so a readiness check of `/`,
+ *   which the proxy redirects, neither is nor ends the cold start. `aborted`: the connection closed before the response
  *   finished.
  *
  * A call still in flight when the response ends is counted up to then; one that starts after it is counted nowhere.

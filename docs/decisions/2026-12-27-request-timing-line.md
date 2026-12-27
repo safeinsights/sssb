@@ -19,15 +19,15 @@ building it:
   `dbWallMs` is the time any database call was in flight. It is less than the sum of the three when calls overlap
   (`Promise.all` over reads), so the sum and the wall time are both on the line.
 - **Next exposes the route pattern publicly only through OpenTelemetry.** Next sets `next.route` as an attribute of its
-  root span, for pages and route handlers alike. But it creates spans only while a tracer provider is registered
-  (`isOpenTelemetryEnabled` in `next/dist/server/lib/trace/tracer.js`), and Sentry registers its own provider where it is
+  root span, for pages and route handlers alike. But it creates those spans only while OpenTelemetry is enabled, a tracer
+  provider registered (`isOpenTelemetryEnabled` in `next/dist/server/lib/trace/tracer.js`), and Sentry registers its own provider where it is
   on. Registering a provider just to read one attribute would conflict with Sentry's. Without OpenTelemetry, the route is
   on Next's own record of each request: `match.definition.pathname` under `Symbol.for('NextInternalRequestMeta')`
   (`next/dist/server/request-meta`). Next keeps it for pages and route handlers alike, as a pattern
   (`/[locale]/dashboard`, `/api/items/[id]`), with route groups dropped. The line reads only that field, when the
   response closes, and writes `null` where Next matched nothing. It never reads the path or the query string. The tests
-  set the route through Next's own `addRequestMeta`, typed by Next's `RouteMatch`, so a Next that renames the symbol,
-  the key or the field fails them. A production build of the starter, served by `sssb serve-standalone` as Lambda
+  set the route through Next's own `addRequestMeta`, typed by Next's `RouteMatch`: a Next that renames the symbol fails
+  them, and one that renames the `match` key or the `pathname` field fails the typecheck. A production build of the starter, served by `sssb serve-standalone` as Lambda
   serves it, showed the patterns for a page and a route handler (below).
 - **The database is timed at SSSB's drivers, never Kysely's `log` hook**, which misses begin and commit (half of a warm
   read's calls) and folds a describe into its query. The Data API is timed at the dialect's `call()`, which every
@@ -36,8 +36,8 @@ building it:
   one object per client, so Kysely's map from client to connection still finds it. Both call the internal probe,
   `observability/request-timing-probe.ts`, which does nothing until the line is started. The probe reaches the line
   through `globalThis` under a registered symbol, because Next bundles the instrumentation hook apart from the routes,
-  so the module that starts the line and the probe a driver loads can be two copies. The dialect's change is two lines
-  in `call()`, plus a `kind` passed by the describe, so the describe rewrite (#1230) carries it over.
+  so the module that starts the line and the probe a driver loads can be two copies. The dialect's change is a wrapper
+  around `call()` and a `kind` its describe passes, so the describe rewrite (#1230) carries it over.
 - **Each call counts against the request current when it starts, whatever context its answer arrives in.** A pooled
   connection's socket keeps the async context of the request that opened it, so attribution by the answer's context
   would charge a later request's calls to the first one. The test shows that trap: its fake client answers in the
@@ -46,6 +46,18 @@ building it:
   socket is assigned, possibly one another request freed, so it stands in only where `created` never fired. For
   `fetch`, the call starts at `undici:request:create`. Each call's end is kept on a `WeakMap` keyed by its request
   object.
+- **An outbound call ends with its response's body.** `http.client.response.finish` fires once the headers are read, so
+  a `node:http` call (the AWS SDK's S3 calls among them) ends at its response's `end` or `close`, as a fetch's ends at
+  `undici:request:trailers`. A response with no body (HEAD, 204, 304, `content-length: 0`) ends at its headers, since
+  its stream may never end unless someone reads it. An upgrade, a CONNECT, and a body nobody reads end with their
+  request instead: listening for `'upgrade'` on the request would change what Node does with its socket.
+- **Cold is a routed request that started before any routed response had closed.** The Lambda Web Adapter's readiness
+  check (an HTTP `GET /` by default, which `SssbApp` does not change) reaches the server before the first invocation,
+  and in the starter `/` is the proxy's locale redirect, which Next routes nowhere (the production run below). Were
+  the first request the cold one, the check would take `cold: true` from the invocation that paid for the cold start.
+  So a request routed nowhere is never cold and warms nothing, the first invocation's routed request is the cold one,
+  and two that start together are both cold. An app whose `/` Next routes loses its cold line to the check. A request
+  that arrives before `register()` has run is not timed at all.
 - **A request is entered with `AsyncLocalStorage.enterWith` from `http.server.request.start`.** Node publishes that
   channel synchronously, just before it emits `'request'`, so the handler and everything it awaits inherit the record.
   On a keep-alive socket the next request enters its own. A record is closed when its response closes. After that, a
@@ -59,7 +71,8 @@ building it:
 - **Every listener catches its own errors.** A throw in a diagnostics channel subscriber reaches Node as an uncaught
   exception. The writer's failure is caught the same way, and the probe never throws into the call it times. The tests
   publish malformed messages on every channel and make the writer throw, then expect no uncaught exception and a server
-  that still answers. With any of the guards removed, they go red.
+  that still answers, and they hand the probe a hub that throws, under which the call still runs once. With the
+  listeners', the writer's or the probe's guard removed, they go red.
 - **Flat fields, milliseconds to a tenth, a version.** `v: 1` lets a later field change say so. Flat names keep a
   CloudWatch metric filter (`$.dbWallMs`) and a Logs Insights query plain. `method`, `status`, `cold` and `aborted`
   are on the line. Nothing else from the request is: no host, no user, no tenant, no header.

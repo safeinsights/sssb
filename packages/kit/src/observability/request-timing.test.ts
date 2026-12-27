@@ -13,7 +13,7 @@ import { timedPool } from '../adapters/real/db'
 import { RdsDataDialect, type RdsDataCommand } from '../adapters/real/rds-data-dialect'
 import { REQUEST_TIMING_FIELDS, REQUEST_TIMING_FILTER_PATTERN, type RequestTimingLine } from '../core/log-terms'
 import { startRequestTiming, stopRequestTiming } from './request-timing'
-import { beginTimedCall, measureDatabaseCall } from './request-timing-probe'
+import { beginTimedCall, measureDatabaseCall, REQUEST_TIMING_HUB } from './request-timing-probe'
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -419,6 +419,38 @@ describe('the request-timing line', () => {
             expect(runs).toBe(1)
         } finally {
             startRequestTiming({ write: writer })
+        }
+    })
+
+    it('runs a call once, and answers it, when the timing itself throws', async () => {
+        const global = globalThis as Record<symbol, unknown>
+        const started = global[REQUEST_TIMING_HUB]
+        try {
+            let runs = 0
+            // A hub whose start throws, then one whose end does.
+            for (const hub of [
+                {
+                    begin: () => {
+                        throw new Error('no clock')
+                    },
+                },
+                {
+                    begin: () => () => {
+                        throw new Error('no clock')
+                    },
+                },
+            ]) {
+                global[REQUEST_TIMING_HUB] = hub
+                await expect(measureDatabaseCall('statement', async () => (++runs, 'answered'))).resolves.toBe(
+                    'answered',
+                )
+                await expect(
+                    measureDatabaseCall('statement', () => Promise.reject(new Error('refused'))),
+                ).rejects.toThrow('refused')
+            }
+            expect(runs).toBe(2)
+        } finally {
+            global[REQUEST_TIMING_HUB] = started
         }
     })
 

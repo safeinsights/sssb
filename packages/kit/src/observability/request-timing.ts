@@ -22,8 +22,9 @@ import { beginTimedCall, REQUEST_TIMING_HUB, type RequestTimingHub, type TimingB
  * - The database is timed at SSSB's drivers (`./request-timing-probe.ts`): the Data API at its dialect's single call,
  *   `pg` around its pool's acquire and every query, begin and commit among them.
  * - Outbound HTTP is timed on the `http.client` and `undici` (fetch) channels, from the moment the request is created
- *   to its response's end, each call counted against the request current when it was created, whatever context its
- *   answer arrives in. Its bucket is read from the host: Clerk's for the identity provider, S3's for storage, the Data
+ *   to the end of its response's body (a response with no body, at its headers), each call counted against the request
+ *   current when it was created, whatever context its answer arrives in. A call that never ends that way (an upgrade,
+ *   a CONNECT, a body nobody reads) is counted to the end of its request. Its bucket is read from the host: Clerk's for the identity provider, S3's for storage, the Data
  *   API's not at all (the dialect has timed it), anything else other.
  * - The route is the pattern Next matched (`/[locale]/dashboard`, `/api/items/[id]`), read from Next's own record of
  *   the request when it ends (docs/decisions/2026-12-27-request-timing-line.md says how, and what it costs to rely
@@ -227,22 +228,24 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
         end()
     }
 
-    // `created` fires in the caller's context, as the request is made (Node 22.12 and later); `start` only once the
-    // request has a socket, which may be one another request freed. `start` stands in where `created` never fired.
+    // `created` fires in the caller's context, as the request is made (seen on Node 22.23 and 24.21); `start` only once
+    // the request has a socket, which may be one another request freed. `start` stands in where `created` never fired.
     for (const name of ['http.client.request.created', 'http.client.request.start']) {
         guarded(name, (message) => {
             const { request } = message as { request: { host?: unknown } }
             created(request, typeof request.host === 'string' ? request.host : undefined)
         })
     }
-    // `response.finish` fires once the response's headers are read: the call ends with its body, as a fetch's does.
+    // `response.finish` fires once the response's headers are read: the call ends with its body, as a fetch's ends at
+    // its trailers.
     guarded('http.client.response.finish', (message) => {
         const { request, response } = message as {
             request: { method?: unknown }
             response: Partial<IncomingMessage> | undefined
         }
         if (!pending.has(request)) return
-        // A response with no body to read (HEAD, 204, 304) may never emit 'end' unless its reader resumes it.
+        // A response with no body to read (HEAD, 204, 304, `content-length: 0`) may never emit 'end' unless its reader
+        // resumes it, so its call ends at its headers.
         const bodiless =
             request.method === 'HEAD' ||
             response?.statusCode === 204 ||
@@ -279,7 +282,7 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
 
 /**
  * Stops the line: no request is timed after it, and a request already under way writes no line. Starting it again
- * starts afresh, the next request cold. For tests, and for an app that turns the line off without a restart.
+ * starts afresh: the next routed request is cold. For tests, and for an app that turns the line off without a restart.
  */
 export function stopRequestTiming(): void {
     const hub = (globalThis as { [REQUEST_TIMING_HUB]?: RequestTimingHub })[REQUEST_TIMING_HUB]
