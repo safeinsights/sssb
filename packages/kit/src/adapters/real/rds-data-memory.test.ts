@@ -10,14 +10,23 @@ import type { RdsDataCommand } from './rds-data-dialect'
  */
 
 /** A database whose describe function is `has` or not there, and a driver on it from a copy of the module of its own. */
-async function driver(on: { secretArn: string; database: string }, has = true) {
+async function driver(
+    on: { secretArn: string; database: string; resourceArn?: string },
+    has = true,
+    before: (text: string) => Promise<unknown> | undefined = () => undefined,
+) {
     vi.resetModules()
     const { RdsDataDialect } = await import('./rds-data-dialect')
     const sent: string[] = []
     const send = async (command: RdsDataCommand) => {
-        if (!(command instanceof ExecuteStatementCommand)) return { transactionId: 'tx' }
-        const text = command.input.sql!
+        const text =
+            command instanceof ExecuteStatementCommand
+                ? command.input.sql!
+                : command.constructor.name.replace('TransactionCommand', '').toLowerCase()
         sent.push(text)
+        await before(text)
+        if (text === 'begin') return { transactionId: 'tx' }
+        if (text === 'commit') return { transactionStatus: 'Transaction Committed' }
         if (text.includes('has_function_privilege')) return { records: [[{ booleanValue: has }]] }
         if (text.includes('public.sssb_describe(CAST') && !has) {
             throw Object.assign(new Error('ERROR: function public.sssb_describe(text) does not exist'), {
@@ -52,6 +61,7 @@ describe('what the driver learns of a database', () => {
         for (const on of [
             { secretArn, database: 'other' },
             { secretArn: randomUUID(), database: 'app' },
+            { secretArn, database: 'app', resourceArn: 'another cluster' },
         ]) {
             const other = await driver(on)
             await read(other.db)
@@ -71,5 +81,76 @@ describe('what the driver learns of a database', () => {
         await vi.advanceTimersByTimeAsync(5 * 60_000)
         await another(3)
         expect(asked()).toBe(11)
+    })
+
+    it('does not keep a caller waiting on a call that never answers', async () => {
+        vi.useFakeTimers()
+        const on = { secretArn: randomUUID(), database: 'app' }
+        let frozen = true
+        const { db, asked } = await driver(on, true, () => (frozen ? new Promise(() => {}) : undefined))
+        void read(db)
+        await vi.advanceTimersByTimeAsync(0)
+        frozen = false
+        const joined = [read(db), read(db)]
+        await vi.advanceTimersByTimeAsync(4999)
+        expect(asked()).toBe(1)
+        await vi.advanceTimersByTimeAsync(1)
+        await Promise.all(joined)
+        await read(db)
+        expect(asked()).toBeLessThanOrEqual(3)
+    })
+
+    /** A read held in flight across a schema change, whose commit answers or is lost. */
+    const acrossAChange = async (commits: boolean) => {
+        let letGo = () => {}
+        let first = true
+        const { db, asked } = await driver({ secretArn: randomUUID(), database: 'app' }, true, (text) => {
+            if (text === 'commit' && !commits) throw new Error('the connection was dropped')
+            if (!first || !text.includes('public.sssb_describe(CAST')) return undefined
+            first = false
+            return new Promise<void>((resolve) => (letGo = resolve))
+        })
+        const before = read(db)
+        await vi.waitFor(() => expect(asked()).toBe(1))
+        await db
+            .transaction()
+            .execute((trx) => sql`alter table t alter column id type text`.execute(trx))
+            .catch(() => undefined)
+        return { db, asked, before, letGo: () => letGo() }
+    }
+
+    it.each([true, false])('starts over at a schema change (its commit answered: %s)', async (commits) => {
+        // An answer asked for before the change goes to whoever asked, and no further.
+        const { db, asked, before, letGo } = await acrossAChange(commits)
+        letGo()
+        await before
+        await read(db)
+        expect(asked()).toBe(2)
+        await sql`alter table t alter column id type uuid`.execute(db)
+        await read(db)
+        expect(asked()).toBe(3)
+    })
+
+    it('lets nobody join, after a schema change, a call made before it', async () => {
+        const { db, asked, before, letGo } = await acrossAChange(true)
+        const started = Date.now()
+        await read(db)
+        expect(asked()).toBe(2)
+        expect(Date.now() - started).toBeLessThan(2000)
+        letGo()
+        await before
+    })
+
+    it('stays, when a transaction only took back a savepoint, locked a table or set its search_path', async () => {
+        const { db, asked } = await driver({ secretArn: randomUUID(), database: 'app' })
+        await read(db)
+        await db.transaction().execute(async (trx) => {
+            await sql`savepoint a`.execute(trx)
+            await sql`rollback to savepoint a`.execute(trx)
+            await sql`lock table t`.execute(trx)
+            await sql`set local search_path = a`.execute(trx)
+        })
+        await read(db)
+        expect(asked()).toBe(1)
     })
 })

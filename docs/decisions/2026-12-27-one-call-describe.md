@@ -30,10 +30,10 @@ new or idle server 58 to 82 calls (1.8 to 3.2 s).
   would be a second scanner to get right, and Kysely writes none.
 - **The driver never calls, from inside a transaction, a function it has not seen**, since a failed call would abort it. It
   asks first, once per server, whether the function is there and whether it may call it. So a server deployed before its
-  migration works, in the three calls, and looks again five minutes later. A role that lost EXECUTE is served the same
-  way; the migration grants it to `app_user` by name, so revoking PUBLIC's changes nothing. The cost that is left: a
-  server that has seen the function, on a database that then loses it (a migration taken back), fails one transaction
-  before it falls back.
+  migration works, in the three calls, and looks again five minutes later. The migration grants EXECUTE to `app_user` by
+  name, so revoking PUBLIC's changes nothing for `withTenant`. The cost that is left is one failed transaction for each
+  server, after which it uses the three calls: when the database loses the function under a server that has used it (a
+  migration taken back), and when a transaction switches to a role that may not call it, though the login may.
 - **The SQL that names the types is written once** (`packages/kit/src/db/describe-sql.ts`), for the three calls, this function
   and the one-call read to come (safeinsights/sssb#1233). It is frozen once released, since an applied migration holds it. Every function, type
   and operator in it is `pg_catalog`'s by name, because it runs under the caller's `search_path`.
@@ -55,7 +55,8 @@ new or idle server 58 to 82 calls (1.8 to 3.2 s).
 ## Sharing a describe in flight
 
 - **Only outside a transaction**, only an answer, never a failure. Whoever waited on a call that failed makes its own, within
-  the wait for a paused cluster it has already begun: 18 seconds in all, not 36.
+  the wait for a paused cluster it has already begun: 18 seconds in all, not 36. It waits on another's call for five seconds
+  at most, since a process frozen mid-call may leave one that never answers.
 - **A transaction never waits on a describe outside it.** It may hold the lock that describe is waiting for (`LOCK TABLE`,
   a migration's `ALTER`), and Postgres cannot see a wait inside the server, so both would hang. Waiting would also save
   no time, now that a describe is one call. So four cold lists at once make 4 describes of the list, not the 1 the
@@ -63,8 +64,10 @@ new or idle server 58 to 82 calls (1.8 to 3.2 s).
 - **A transaction that may have changed the schema keeps to itself.** It neither reads the driver's cache nor adds to it,
   and forgets what it learned at each such statement. Before this, a migration that retyped a column and then wrote to it
   could send the old type. "May have changed" is any leading keyword not known to be harmless, and the migrator counts
-  from its lock on. So does a statement that names `search_path`, which decides which table a name means. A `SELECT` of a
-  function that alters a table is not seen. When such a transaction commits, the driver forgets every type it held.
+  from its lock on. A `SELECT` of a function that alters a table is not seen. When such a transaction commits, or such a
+  statement runs outside one, the process forgets every type it held, and an answer still on its way is not kept.
+- **So does one whose names mean something else, or that holds a table's lock**: a statement that names `search_path`, a
+  `LOCK` or `TRUNCATE`, a `ROLLBACK TO`. These change nothing for anyone else, so the process forgets nothing.
 - **The price:** the migrator describes its bookkeeping insert again after each migration, three calls each. On a fresh
   database that is about 150 more calls, once.
 

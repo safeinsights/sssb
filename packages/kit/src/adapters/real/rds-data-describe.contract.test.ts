@@ -150,11 +150,14 @@ describe('a role that may not call the function', () => {
             const refused = driver()
             expect((await readDockets(refused.port)).rows).toEqual([])
             expect(inOneCall(refused.sent)).toEqual([])
-            // A driver that had seen it loses one transaction, then asks in three.
-            expect(await reasonOf(granted.port.withTenant(NOBODY, (trx) => readTenant(trx)))).toMatch(
-                /permission denied for function sssb_describe/,
-            )
-            expect(await reasonOf(granted.port.withTenant(NOBODY, (trx) => readTenant(trx)))).toBe('ran')
+            // The login may still call it, and says so before each transaction: one is lost to finding out, and no more.
+            const asLogin = driver()
+            await readTenant(asLogin.db)
+            const inTenant = () => reasonOf(readDockets(asLogin.port))
+            expect(await inTenant()).toMatch(/permission denied for function sssb_describe/)
+            await asLogin.db.selectFrom('tenants').select('name').where('slug', '=', 'none').execute()
+            expect(inOneCall(asLogin.sent)).toHaveLength(3)
+            expect(await inTenant()).toBe('ran')
         } finally {
             await sql`grant execute on function public.sssb_describe(text) to public, app_user`.execute(superuser)
         }

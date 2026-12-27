@@ -256,7 +256,7 @@ export function describableSql(sql: string): string {
     }
 }
 
-/** Statements that leave every table's columns, and every lock but a row's or a read's, as they were. */
+/** Statements that leave every table's columns as they were. */
 const KEEPS_SCHEMA = new Set([
     'select',
     'insert',
@@ -274,12 +274,25 @@ const KEEPS_SCHEMA = new Set([
 ])
 
 /**
- * Whether `sql` may change what another statement's parameters are, or take a lock a PREPARE waits for: anything but
- * the statements above, by its leading keyword, or one that names `search_path`, which decides what a table's name means. `DO`, `CALL`, `LOCK` and `TRUNCATE` count, and so does a `ROLLBACK TO`,
- * which takes changes back. A `SELECT` of a function that alters a table is not seen.
+ * Whether `sql` may change what another statement's parameters are, for everyone: anything but the statements above and
+ * below, by its leading keyword. `DO` and `CALL` count, since they may. A `SELECT` of a function that alters a table is
+ * not seen.
  */
 export function mayChangeSchema(sql: string): boolean {
-    return !KEEPS_SCHEMA.has(leadingKeyword(sql)) || /search_path/i.test(sql)
+    const keyword = leadingKeyword(sql)
+    return !KEEPS_SCHEMA.has(keyword) && !SETS_APART.has(keyword)
+}
+
+/** Statements that change no schema, but after which a transaction's answers and everyone else's are not each other's. */
+const SETS_APART = new Set(['lock', 'rollback', 'truncate'])
+
+/**
+ * Whether what the transaction that sends `sql` knows of a statement is its own from then on, though the schema is as it was:
+ * a lock a PREPARE waits for, a `ROLLBACK TO` that takes a change back, or a `search_path` of its own, under which the same
+ * name is another table.
+ */
+export function setsApart(sql: string): boolean {
+    return SETS_APART.has(leadingKeyword(sql)) || /search_path/i.test(sql)
 }
 
 // ---------------------------------------------------------------------------------------------

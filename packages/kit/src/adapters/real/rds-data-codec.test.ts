@@ -6,6 +6,7 @@ import {
     describableSql,
     isMultistatement,
     mayChangeSchema,
+    setsApart,
     leadingKeyword,
     normalizeDatabaseError,
     RdsDataDatabaseError,
@@ -156,7 +157,7 @@ describe('isMultistatement: a `;` in code with more SQL after it', () => {
     })
 })
 
-describe('mayChangeSchema: anything not known to keep the schema and its locks', () => {
+describe('mayChangeSchema: anything not known to keep the schema', () => {
     it.each([
         'select 1',
         '/* tag */ (select 1)',
@@ -170,7 +171,11 @@ describe('mayChangeSchema: anything not known to keep the schema and its locks',
         'set local statement_timeout = 1000',
         'savepoint a',
         'release savepoint a',
-    ])('keeps them: %s', (sql) => {
+        'truncate t',
+        'lock table t',
+        'rollback to savepoint a',
+        'set local search_path = a, b',
+    ])('keeps it: %s', (sql) => {
         expect(mayChangeSchema(sql)).toBe(false)
     })
     it.each([
@@ -180,15 +185,25 @@ describe('mayChangeSchema: anything not known to keep the schema and its locks',
         'comment on table t is null',
         'do $$ begin end $$',
         'call p()',
-        'truncate t',
-        'lock table t',
         'grant select on t to app_user',
-        'rollback to savepoint a',
         'something new',
-        'set local search_path = a, b',
-        "select set_config('search_path', 'a', true)",
-    ])('may change them: %s', (sql) => {
+    ])('may change it: %s', (sql) => {
         expect(mayChangeSchema(sql)).toBe(true)
+    })
+})
+
+describe('setsApart: what makes a transaction’s answers its own', () => {
+    it.each([
+        ['lock table t', true],
+        ['truncate t', true],
+        ['rollback to savepoint a', true],
+        ['set local search_path = a, b', true],
+        ["select set_config('search_path', 'a', true)", true],
+        ["select set_config('role', 'app_user', true)", false],
+        ['insert into t default values', false],
+        ['savepoint a', false],
+    ])('%s: %s', (sql, expected) => {
+        expect(setsApart(sql)).toBe(expected)
     })
 })
 

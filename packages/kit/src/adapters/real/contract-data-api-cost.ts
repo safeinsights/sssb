@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { setImmediate as nextTurn, setTimeout as wait } from 'node:timers/promises'
 import { BeginTransactionCommand, CommitTransactionCommand, ExecuteStatementCommand } from '@aws-sdk/client-rds-data'
@@ -167,11 +168,10 @@ export function countDataApi(server: ContractServer, database: string, delayMs: 
 
     // What a driver learns of a database outlives it, for every driver on the same database and secret. So a cold one
     // is given a secret of its own, which the emulator ignores.
-    let ports = 0
     const freshPort = () =>
         createRealDataApiDb({
             ...EMULATED_ARNS,
-            secretArn: `${EMULATED_ARNS.secretArn}-${++ports}`,
+            secretArn: randomUUID(),
             database,
             client: { send },
         })
