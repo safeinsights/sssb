@@ -158,11 +158,21 @@ describe('a role that may not call the function', () => {
             await asLogin.db.selectFrom('tenants').select('name').where('slug', '=', 'none').execute()
             expect(inOneCall(asLogin.sent)).toHaveLength(3)
             expect(await inTenant()).toBe('ran')
-            // Granted again, it is used again once the refusal is old: asked about as app_user, so nothing is lost.
+            // Once the refusal is old it is asked about again, as app_user: nothing is lost if it still stands, and the
+            // function is used again if it was granted since.
+            const minutesLater = (minutes: number) =>
+                vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + minutes * 60_000 })
+            minutesLater(6)
+            await readTenant(asLogin.db)
+            const another = (n: number) =>
+                reasonOf(
+                    asLogin.port.withTenant(NOBODY, (trx) => sql`select ${sql.lit(n)} where ${'a'} = 'a'`.execute(trx)),
+                )
+            expect(await another(1)).toBe('ran')
             await sql`grant execute on function public.sssb_describe(text) to app_user`.execute(superuser)
-            vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 6 * 60_000 })
+            minutesLater(6)
             const from = asLogin.sent.length
-            expect(await inTenant()).toBe('ran')
+            expect(await another(2)).toBe('ran')
             expect(inOneCall(asLogin.sent.slice(from))).toHaveLength(1)
         } finally {
             vi.useRealTimers()
