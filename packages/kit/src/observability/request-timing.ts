@@ -161,7 +161,8 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
 
     const write = options.write ?? ((line: string) => console.info(line))
     const requests = new AsyncLocalStorage<RequestRecord>()
-    let answered = 0
+    // Cold: no response the line timed had closed yet when the request started.
+    let warm = false
     let stopped = false
 
     const current = (): RequestRecord | undefined => {
@@ -175,6 +176,7 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
         },
         stop() {
             stopped = true
+            requests.disable()
             for (const [name, subscriber] of subscriptions) unsubscribe(name, subscriber)
             if (global[REQUEST_TIMING_HUB] === hub) delete global[REQUEST_TIMING_HUB]
         },
@@ -183,10 +185,9 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
 
     guarded('http.server.request.start', (message) => {
         const { request, response } = message as { request: IncomingMessage; response: ServerResponse }
-        const record = new RequestRecord(performance.now(), String(request.method), answered++ === 0)
-        // The request's own context, entered before Node emits 'request': everything its handler runs inherits it.
-        requests.enterWith(record)
+        const record = new RequestRecord(performance.now(), String(request.method), !warm)
         response.once('close', () => {
+            warm = true
             if (stopped) {
                 record.ended = true
                 return
@@ -198,11 +199,16 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
                     response.statusCode,
                     !response.writableFinished,
                 )
-                write(JSON.stringify(line))
+                const written: unknown = write(JSON.stringify(line))
+                // A writer that answers a promise may reject it: never an unhandled rejection.
+                if (written instanceof Promise) written.catch(() => undefined)
             } catch {
                 // A line that cannot be written is lost; the response is not.
             }
         })
+        // The request's own context, entered before Node emits 'request': everything its handler runs inherits it.
+        // Entered only once its end is listened for, so a context never holds a record that cannot end.
+        requests.enterWith(record)
     })
 
     // Outbound HTTP: each call's end, keyed by its request object, from the moment it is created.
@@ -229,9 +235,25 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
             created(request, typeof request.host === 'string' ? request.host : undefined)
         })
     }
-    for (const name of ['http.client.response.finish', 'http.client.request.error']) {
-        guarded(name, (message) => finished((message as { request: object }).request))
-    }
+    // `response.finish` fires once the response's headers are read: the call ends with its body, as a fetch's does.
+    guarded('http.client.response.finish', (message) => {
+        const { request, response } = message as { request: object; response: Partial<IncomingMessage> | undefined }
+        if (!pending.has(request)) return
+        if (typeof response?.once !== 'function' || response.readableEnded === true || response.destroyed === true) {
+            finished(request)
+            return
+        }
+        const done = () => {
+            try {
+                finished(request)
+            } catch {
+                // An emitter's listener that throws would reach the code that read the body.
+            }
+        }
+        response.once('end', done)
+        response.once('close', done)
+    })
+    guarded('http.client.request.error', (message) => finished((message as { request: object }).request))
     guarded('undici:request:create', (message) => {
         const { request } = message as { request: { origin?: unknown } }
         created(request, typeof request.origin === 'string' ? hostOfOrigin(request.origin) : undefined)

@@ -65,6 +65,15 @@ async function ask(path: string, init?: RequestInit): Promise<RequestTimingLine>
     return lines[before]!
 }
 
+/** Asks the test server while other servers of this process may write lines too: answers the one for `route`. */
+async function askFor(path: string, route: string): Promise<RequestTimingLine> {
+    await (await fetch(`${origin}${path}`)).text()
+    const mine = () => lines.filter((line) => line.route === route)
+    for (let i = 0; i < 100 && mine().length === 0; i++) await sleep(5)
+    expect(mine()).toHaveLength(1)
+    return mine()[0]!
+}
+
 /** Records the route Next matched for `request`, as Next does: its definition's `pathname` is the pattern. */
 function asNext(request: IncomingMessage, pattern: string): void {
     const definition: Omit<RouteMatch['definition'], 'kind'> = {
@@ -135,25 +144,60 @@ describe('the request-timing line', () => {
         expect(line.appMs).toBeLessThanOrEqual(line.totalMs - line.dbWallMs + 0.2)
     })
 
-    it('does not count a call made after its request ended, and the call still runs', async () => {
+    it('does not count a call made after its request ended, even while another request runs', async () => {
         let ran = false
         let late: Promise<void> | undefined
-        handler = (_request, response) => {
+        handler = async (request, response) => {
+            if (request.url === '/first') {
+                response.end('ok')
+                // Still in the first request's async context, but after its response, and while the second runs.
+                late = sleep(30).then(() =>
+                    measureDatabaseCall('statement', async () => {
+                        ran = true
+                    }),
+                )
+                return
+            }
+            await sleep(80)
             response.end('ok')
-            // Still in the request's async context, but after its response.
-            late = sleep(30).then(() =>
-                measureDatabaseCall('statement', async () => {
-                    ran = true
-                }),
-            )
         }
-        const line = await ask('/')
+        const first = await ask('/first')
+        // The second request is under way, on the same keep-alive connection, when the late call is made.
+        const second = await ask('/second')
         await late
         expect(ran).toBe(true)
-        expect(line.dbCalls).toBe(0)
-        // Nor is it counted against the next request.
-        handler = (_request, response) => void response.end('ok')
-        expect((await ask('/')).dbCalls).toBe(0)
+        expect(first.dbCalls).toBe(0)
+        expect(second.dbCalls).toBe(0)
+    })
+
+    it("times a node:http call to the end of its response's body, not its headers", async () => {
+        const upstream = http.createServer((_request, response) => {
+            response.writeHead(200, { 'content-type': 'text/plain' })
+            response.write('first part')
+            setTimeout(() => response.end('the rest'), 80)
+        })
+        await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+        const up = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`
+        try {
+            handler = async (request, response) => {
+                asNext(request, '/slow')
+                await new Promise<void>((resolve, reject) =>
+                    http
+                        .get(`${up}/slow`, (answer) => {
+                            answer.resume()
+                            answer.on('end', resolve)
+                        })
+                        .on('error', reject),
+                )
+                response.end('ok')
+            }
+            const line = await askFor('/', '/slow')
+            expect(line.otherCalls).toBe(1)
+            expect(line.otherMs).toBeGreaterThanOrEqual(75)
+            expect(line.appMs).toBeLessThan(line.totalMs - 70)
+        } finally {
+            await new Promise<void>((resolve) => upstream.close(() => resolve()))
+        }
     })
 
     it('counts a call still in flight when the response ends up to then, and never after', async () => {
