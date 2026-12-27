@@ -6,7 +6,7 @@ import { isReservedWorldStartName, WORLD_START_NAME_PATTERN } from '../../core/p
 import { ForbiddenError, NotFoundError } from '../../ports/errors'
 import { writeFileAtomicSync, writeJsonAtomicSync } from './atomic-write'
 import { dataDir } from './data-dir'
-import { closeFakeDb } from './db'
+import { rewriteFakeWorld } from './db'
 import { assertSnapshotEngine } from './pglite-dialect'
 import { forgetSightings } from '../people-directory'
 import { forgetSignIns } from '../sign-in-audit'
@@ -23,11 +23,21 @@ import { forgetDemoWorldUsage, WORLD_DIRS } from './world-budget'
  * per snapshot; `.data/snapshots/` itself is never touched by reset because it isn't a LIVE_DIR.
  *
  * Concurrency: a module-level in-flight promise chain (`serialize` below) makes reset/save/restore
- * run one at a time, in call order — never interleaved with each other. An ordinary REQUEST
- * racing the copy window (e.g. a page-view beacon writing `analytics/events.jsonl` mid-`cpSync`)
- * is an accepted dev-tool hazard, not something this module guards against: Snapshots only exists in
- * simulated mode, gated 404 everywhere else, so the worst case is a demo/dev annoyance, never a
- * production concern.
+ * run one at a time, in call order — never interleaved with each other.
+ *
+ * What an ordinary request racing one of them sees: its DATABASE work is held, and never meets a world in between.
+ * Each rewrite runs inside `rewriteFakeWorld` (./db.ts), which holds the simulated database's one connection: it starts
+ * once the query or transaction running has finished, and a query asked for meanwhile (through `getDb()` or
+ * `withTenant`, by a handle the request took before the reset or after) waits, then runs on the new world, migrated
+ * and seeded. So a request that began on the old world carries on in the new one: a row it read before the reset may
+ * be gone when it writes (an id the new world does not hold fails as it would after anyone deleted the row), but no
+ * query fails because a table does not exist yet (safeinsights/sssb#1225). The new world is opened, migrated and
+ * seeded before the call answers, so the request after a reset does not pay that work (safeinsights/sssb#1224).
+ *
+ * The world's FILES are not held that way. A request writing one of the other live directories mid-wipe or mid-`cpSync`
+ * (a page-view beacon appending to `analytics/events.jsonl`, a sent email) may land in the old world or the new one, or
+ * be lost: an accepted dev-tool hazard, not something this module guards against. Snapshots only exists in simulated
+ * mode, gated 404 everywhere else, so the worst case is a demo/dev annoyance, never a production concern.
  */
 
 /** The world's live directories, whose one list ./world-budget.ts keeps, since the size bound counts them too. */
@@ -184,18 +194,20 @@ function serialize<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /** Wipes the simulated world back to the seed baseline: closes pglite first (nothing can touch
- *  `.data/pglite` while it's open), then clears every LIVE_DIR except the dev-secret. */
+ *  `.data/pglite` while it's open), clears every LIVE_DIR except the dev-secret, then opens, migrates and seeds the new
+ *  world before it answers (`rewriteFakeWorld`). */
 export async function resetWorld(): Promise<void> {
     return serialize(resetUnlocked)
 }
 
 async function resetUnlocked(): Promise<void> {
-    await closeFakeDb()
-    wipeLiveDirsPreservingDevSecret()
-    // The directory's and the sign-ins' rows went with the world: what this process remembers writing must be written
-    // again.
-    forgetSightings()
-    forgetSignIns()
+    await rewriteFakeWorld(() => {
+        wipeLiveDirsPreservingDevSecret()
+        // The directory's and the sign-ins' rows went with the world: what this process remembers writing must be
+        // written again.
+        forgetSightings()
+        forgetSignIns()
+    })
 }
 
 /**
@@ -203,7 +215,8 @@ async function resetUnlocked(): Promise<void> {
  * the world (another reset, a save, a restore, another rebuild) can interleave between the wipe and the
  * last step. The demo-preset replay (@sssb/kit/server-lib/demo-presets.ts) is the caller — a preset is a reset
  * plus a script, and two browsers loading presets at once must each get a whole one. Ordinary requests
- * are not serialized, as for every operation here (see the module comment).
+ * are held for the reset alone (see the module comment): one that runs while `rebuild` does sees the seed's world with
+ * the steps run so far.
  */
 export async function resetWorldThen<T>(rebuild: () => Promise<T>): Promise<T> {
     return serialize(async () => {
@@ -255,7 +268,8 @@ function savedSnapshotNames(): string[] {
 }
 
 /** Saves (or overwrites) a named snapshot: closes pglite, then copies every LIVE_DIR that
- *  currently exists into `.data/snapshots/<name>/`, plus a small `meta.json` recording when. A new name while
+ *  currently exists into `.data/snapshots/<name>/`, plus a small `meta.json` recording when, and opens the world again
+ *  before it answers (`rewriteFakeWorld`: the copy sees a database no query is writing). A new name while
  *  {@link MAX_SNAPSHOTS} are kept throws {@link SnapshotLimitError}, counted inside the queue so two saves at once
  *  cannot both pass it. */
 export async function saveSnapshot(name: string): Promise<void> {
@@ -263,26 +277,28 @@ export async function saveSnapshot(name: string): Promise<void> {
     return serialize(async () => {
         const kept = savedSnapshotNames()
         if (!kept.includes(name) && kept.length >= MAX_SNAPSHOTS) throw new SnapshotLimitError()
-        await closeFakeDb()
-        const dest = snapshotPath(name)
-        rmSync(dest, { force: true, recursive: true })
-        mkdirSync(dest, { recursive: true })
-        // The `turbopackIgnore` marks: these are the world's data directories at run time, never code, and a bundler
-        // that traced them as dynamic file access would ship the whole project with the server (Next's standalone).
-        for (const dir of LIVE_DIRS) {
-            const src = liveDirPath(dir)
-            if (existsSync(/*turbopackIgnore: true*/ src)) {
-                // Never the erasure log, nor the fake provider's erasure overlay and invitations
-                // (RESTORE_KEPT_AUTH_FILES): neither object storage nor the identity provider is part of a database's
-                // backup.
-                cpSync(src, path.join(/*turbopackIgnore: true*/ dest, dir), {
-                    recursive: true,
-                    filter: (file) => !inErasureLog(file) && !(dir === 'auth' && restoreKeptAuthFile(src, file)),
-                })
+        await rewriteFakeWorld(() => {
+            const dest = snapshotPath(name)
+            rmSync(dest, { force: true, recursive: true })
+            mkdirSync(dest, { recursive: true })
+            // The `turbopackIgnore` marks: these are the world's data directories at run time, never code, and a
+            // bundler that traced them as dynamic file access would ship the whole project with the server (Next's
+            // standalone).
+            for (const dir of LIVE_DIRS) {
+                const src = liveDirPath(dir)
+                if (existsSync(/*turbopackIgnore: true*/ src)) {
+                    // Never the erasure log, nor the fake provider's erasure overlay and invitations
+                    // (RESTORE_KEPT_AUTH_FILES): neither object storage nor the identity provider is part of a
+                    // database's backup.
+                    cpSync(src, path.join(/*turbopackIgnore: true*/ dest, dir), {
+                        recursive: true,
+                        filter: (file) => !inErasureLog(file) && !(dir === 'auth' && restoreKeptAuthFile(src, file)),
+                    })
+                }
             }
-        }
-        const meta: SnapshotMeta = { at: new Date().toISOString() }
-        writeJsonAtomicSync(path.join(dest, 'meta.json'), meta)
+            const meta: SnapshotMeta = { at: new Date().toISOString() }
+            writeJsonAtomicSync(path.join(dest, 'meta.json'), meta)
+        })
     })
 }
 
@@ -300,8 +316,8 @@ export async function deleteSnapshot(name: string): Promise<void> {
 /** Restores a named snapshot: validates it exists, refuses one whose database the installed pglite cannot open
  *  (`assertSnapshotEngine`, ./pglite-dialect.ts), closes pglite, wipes LIVE_DIRS (preserving the
  *  dev-secret and the erasure log's key like reset does, and the erasure log itself and the fake provider's
- *  erasure overlay and invitations, which a restore of a database never touches), then copies each saved directory
- *  back. */
+ *  erasure overlay and invitations, which a restore of a database never touches), copies each saved directory
+ *  back, then opens the restored world before it answers (`rewriteFakeWorld`). */
 export async function restoreSnapshot(name: string): Promise<void> {
     assertValidSnapshotName(name)
     return serialize(async () => {
@@ -310,25 +326,26 @@ export async function restoreSnapshot(name: string): Promise<void> {
         // Before anything is wiped: a snapshot another PostgreSQL major wrote would leave no world that opens.
         await assertSnapshotEngine(path.join(/*turbopackIgnore: true*/ src, 'pglite'))
 
-        await closeFakeDb()
-        wipeLiveDirsPreservingDevSecret({ restoring: true })
-        // The restored world holds the directory and the trail as they were: what this process remembers writing may not
-        // be there.
-        forgetSightings()
-        forgetSignIns()
-        for (const dir of LIVE_DIRS) {
-            const dirSrc = path.join(/*turbopackIgnore: true*/ src, dir)
-            if (existsSync(/*turbopackIgnore: true*/ dirSrc)) {
-                // A snapshot saved before the erasure log, or the provider's overlay, was kept out of snapshots may still
-                // hold one: the live one stands.
-                cpSync(dirSrc, liveDirPath(dir), {
-                    recursive: true,
-                    filter: (file) =>
-                        (dir !== 'storage' || !within(path.join(dirSrc, ERASURE_LOG_DIR), file)) &&
-                        (dir !== 'auth' || !restoreKeptAuthFile(dirSrc, file)),
-                })
+        await rewriteFakeWorld(() => {
+            wipeLiveDirsPreservingDevSecret({ restoring: true })
+            // The restored world holds the directory and the trail as they were: what this process remembers writing
+            // may not be there.
+            forgetSightings()
+            forgetSignIns()
+            for (const dir of LIVE_DIRS) {
+                const dirSrc = path.join(/*turbopackIgnore: true*/ src, dir)
+                if (existsSync(/*turbopackIgnore: true*/ dirSrc)) {
+                    // A snapshot saved before the erasure log, or the provider's overlay, was kept out of snapshots may
+                    // still hold one: the live one stands.
+                    cpSync(dirSrc, liveDirPath(dir), {
+                        recursive: true,
+                        filter: (file) =>
+                            (dir !== 'storage' || !within(path.join(dirSrc, ERASURE_LOG_DIR), file)) &&
+                            (dir !== 'auth' || !restoreKeptAuthFile(dirSrc, file)),
+                    })
+                }
             }
-        }
-        forgetDemoWorldUsage()
+            forgetDemoWorldUsage()
+        })
     })
 }

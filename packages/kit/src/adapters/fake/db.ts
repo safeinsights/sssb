@@ -15,8 +15,15 @@ import { demoWorldBudgetPlugin, exemptFromDemoWorldBound } from './world-budget'
 // Survive Next dev hot-reload: keep the single pglite instance on globalThis. The raw client is
 // cached alongside db/ready (not just derivable from `db`) so closeFakeDb() below can actually
 // close it — Kysely's own PGliteDriver.destroy() is a no-op (see pglite-dialect.ts).
+//
+// Two handles, by who uses them. `__appFakeDb` is one world's: its pglite, and the Kysely that migrates and seeds it
+// (`ready`). `__appFakeWorld` is the one every caller gets (`getDb()`, `withTenant`), for as long as the process lives:
+// its dialect asks for the current world's pglite each time it takes the connection, once that world is ready, so a
+// handle taken before a Simulator reset runs its queries on the world the reset made (`rewriteFakeWorld`). `turn` is
+// the rewrite in flight, which `ready()` waits for.
 const globalStore = globalThis as unknown as {
-    __appFakeDb?: { db: Kysely<DB>; ready: Promise<void>; client: PGlite; dialect: PGliteDialect }
+    __appFakeDb?: { db: Kysely<DB>; ready: Promise<void>; client: PGlite }
+    __appFakeWorld?: { db: Kysely<DB>; dialect: PGliteDialect; turn?: Promise<void> }
 }
 
 /**
@@ -62,22 +69,36 @@ function instance() {
             // deployment never runs, and a world that failed to boot over it would serve nothing at all. What it
             // stores under storage `none` is out of the app's reach, since the registry hands out the absent port.
             .then(() => exemptFromDemoWorldBound(() => seedDb(db, { storage: fakeStorage, email: fakeEmail })))
-        globalStore.__appFakeDb = { db, ready, client, dialect }
+        globalStore.__appFakeDb = { db, ready, client }
     }
     return globalStore.__appFakeDb
 }
 
+/** The handle every caller gets: queries on the current world, each once that world is ready (see `globalStore`). */
+function world() {
+    installWorldClock()
+    if (!globalStore.__appFakeWorld) {
+        const dialect = new PGliteDialect(async () => {
+            const current = instance()
+            await current.ready
+            return current.client
+        })
+        globalStore.__appFakeWorld = { db: new Kysely<DB>({ dialect, plugins: [demoWorldBudgetPlugin] }), dialect }
+    }
+    return globalStore.__appFakeWorld
+}
+
 /**
- * Closes the cached pglite client and drops the global cache (simulated-mode-only, used by Simulator's
- * Snapshots reset/save/restore — packages/kit/src/adapters/fake/simulator-admin.ts — before touching `.data/pglite`
- * on disk). No-op if nothing has been created yet. Awaits `ready` first so a migration/seed in
- * flight always finishes before the client closes underneath it — its rejection is swallowed
- * (an already-failed migration shouldn't block the close) but never skipped. `client.close()`'s
- * rejection is swallowed too: this is the ONE step that must not leave the global cache stuck
- * pointing at a client that failed to close cleanly — a caller (Snapshots reset/restore) that can't
- * drop its old pglite handle can never get a working fresh one either, since `instance()` only
- * re-creates when the cache slot is empty. Because `instance()` is lazy, the very next call
+ * Closes the cached pglite client and drops the global cache. No-op if nothing has been created yet. Awaits `ready`
+ * first so a migration/seed in flight always finishes before the client closes underneath it — its rejection is
+ * swallowed (an already-failed migration shouldn't block the close) but never skipped. `client.close()`'s rejection is
+ * swallowed too: this is the ONE step that must not leave the global cache stuck pointing at a client that failed to
+ * close cleanly — a caller that can't drop its old pglite handle can never get a working fresh one either, since
+ * `instance()` only re-creates when the cache slot is empty. Because `instance()` is lazy, the very next call
  * re-creates, re-migrates, and re-seeds a fresh pglite instance — no server restart needed.
+ *
+ * On its own it is for a test leaving its world. While the world is in use, rewrite it with `rewriteFakeWorld`, which
+ * closes it with no query running and opens the new one before any query resumes.
  */
 export async function closeFakeDb(): Promise<void> {
     const store = globalStore.__appFakeDb
@@ -87,23 +108,60 @@ export async function closeFakeDb(): Promise<void> {
     delete globalStore.__appFakeDb
 }
 
+/**
+ * Rewrites the simulated world's files with its database closed (simulated-mode-only: the Simulator's reset, save and
+ * restore, ./simulator-admin.ts, whose `rewrite` wipes or copies `.data`), and opens the new world before it answers.
+ * It holds the world's one connection throughout (`PGliteDialect.exclusive`):
+ *
+ * - it starts once the query or transaction running has finished, so nothing is cut off by the close;
+ * - every query asked for meanwhile, through `getDb()` or `withTenant`, by a handle taken before it or after, waits and
+ *   then runs on the new world, migrated and seeded: a request that began on the old world carries on in the new one,
+ *   and never meets one whose tables do not exist yet (42P01, safeinsights/sssb#1225), and `ready()` waits too;
+ * - the new world is migrated and seeded before it answers, inside the rewrite's own turn, so the next request does not
+ *   pay that work on the server's main thread (safeinsights/sssb#1224). A world that fails to open fails the rewrite,
+ *   and every query after it, as at a dev server's start.
+ */
+export async function rewriteFakeWorld<T>(rewrite: () => T | Promise<T>): Promise<T> {
+    const shared = world()
+    let finished!: () => void
+    const turn = new Promise<void>((resolve) => (finished = resolve))
+    shared.turn = turn
+    try {
+        return await shared.dialect.exclusive(async () => {
+            await closeFakeDb()
+            const result = await rewrite()
+            await instance().ready
+            return result
+        })
+    } finally {
+        if (shared.turn === turn) delete shared.turn
+        finished()
+    }
+}
+
+/** The current world, once it is ready: after any rewrite in flight, and every rewrite that starts while it waits. */
+async function readyWorld(): Promise<void> {
+    for (let turn = world().turn; turn !== undefined; turn = world().turn) await turn
+    await instance().ready
+}
+
 export const fakeDb: DbPort = {
     // pglite is a Postgres transport: the family's isolation and the family's tenant scope.
     isolation: family.isolation,
     getDb() {
-        return instance().db
+        return world().db
     },
     async ready() {
-        await instance().ready
+        await readyWorld()
     },
     async withTenant<T>(tenantId: string, fn: (trx: Transaction<DB>) => Promise<T>): Promise<T> {
-        const { db, ready, dialect } = instance()
-        await ready
-        // Marked, so that a nested `withTenant` or `getDb()` read throws instead of waiting on itself forever.
+        const { db, dialect } = world()
+        // Marked, so that a nested `withTenant` or `getDb()` read throws instead of waiting on itself forever. The
+        // transaction takes the connection once the world is ready (`world`).
         return family.runWithTenant(db, tenantId, (trx) => dialect.insideTransaction(() => fn(trx)))
     },
     async migrateToLatest() {
-        await instance().ready
+        await readyWorld()
     },
     /**
      * The Simulator's world clock (real time plus the offset a demo advanced), so audit rows follow it. Total on

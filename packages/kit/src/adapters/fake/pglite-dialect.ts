@@ -180,12 +180,34 @@ export async function assertSnapshotEngine(snapshotDataDir: string): Promise<voi
 }
 
 /**
+ * Where a dialect's queries run: one pglite, or a function that answers the one to use, asked each time the connection
+ * is taken and while it is held (the simulated world's database, ./db.ts, whose pglite a Simulator reset replaces).
+ */
+export type PGliteSource = PGlite | (() => Promise<PGlite>)
+
+/** A queue of one: `acquire` answers when everyone before has released, with the function that releases. */
+class ConnectionLock {
+    #tail: Promise<void> = Promise.resolve()
+
+    async acquire(): Promise<() => void> {
+        const prev = this.#tail
+        let release!: () => void
+        this.#tail = new Promise<void>((resolve) => (release = resolve))
+        await prev
+        return release
+    }
+}
+
+/**
  * Minimal Kysely dialect over pglite, promoted from spikes/kysely-pglite (the community
  * `kysely-pglite` package predates kysely's `kysely/migration` export split and fails to load).
  *
  * pglite is a single connection with no concurrent transactions, so the driver hands out one
- * shared connection serialized by a mutex — fine for dev and tests, and one more reason all
- * tenant context is transaction-scoped (`SET LOCAL`), never session-level.
+ * shared connection serialized by a lock — fine for dev and tests, and one more reason all
+ * tenant context is transaction-scoped (`SET LOCAL`), never session-level. The lock is the dialect's, so every driver
+ * it makes (one per Kysely built over it) takes turns on it, and `exclusive` takes it for work of its own: the
+ * simulated world's reset and restore (./db.ts) rewrite the world while holding it, so no query runs on a world that
+ * is being replaced, and every query asked for meanwhile runs on the new one.
  *
  * One connection also means that code inside a transaction which asks for a connection of its own (a nested
  * `withTenant`, a `getDb()` read) waits for the transaction that is waiting for it, forever and without a word. On real
@@ -193,19 +215,20 @@ export async function assertSnapshotEngine(snapshotDataDir: string): Promise<voi
  * `insideTransaction` runs is marked, and a connection asked for from inside it, before it has settled, is refused.
  */
 export class PGliteDialect implements Dialect {
-    private readonly client: PGlite
+    readonly #source: PGliteSource
+    readonly #lock = new ConnectionLock()
     /** Whether the calling code runs inside work `insideTransaction` started, and that work has not settled yet. */
     readonly #inside = new AsyncLocalStorage<{ open: boolean }>()
 
-    constructor(client: PGlite) {
-        this.client = client
+    constructor(source: PGliteSource) {
+        this.#source = source
     }
 
     createAdapter() {
         return new PostgresAdapter()
     }
     createDriver(): Driver {
-        return new PGliteDriver(this.client, () => this.#inside.getStore()?.open === true)
+        return new PGliteDriver(this.#source, this.#lock, () => this.#refuseInsideTransaction())
     }
     /** Runs `work`, the body of a transaction of this dialect's, so that a connection asked for inside it is refused. */
     async insideTransaction<T>(work: () => Promise<T>): Promise<T> {
@@ -217,6 +240,20 @@ export class PGliteDialect implements Dialect {
             scope.open = false
         }
     }
+    /**
+     * Runs `work` holding the dialect's one connection: it starts once whoever holds the connection has released it, and
+     * every query asked for meanwhile waits until it has settled. Refused inside a transaction of this dialect's, which
+     * holds the connection itself.
+     */
+    async exclusive<T>(work: () => Promise<T>): Promise<T> {
+        this.#refuseInsideTransaction()
+        const release = await this.#lock.acquire()
+        try {
+            return await work()
+        } finally {
+            release()
+        }
+    }
     createQueryCompiler() {
         return new PostgresQueryCompiler()
     }
@@ -224,23 +261,9 @@ export class PGliteDialect implements Dialect {
     createIntrospector(db: Kysely<any>) {
         return new PostgresIntrospector(db)
     }
-}
 
-class PGliteDriver implements Driver {
-    readonly #connection: PGliteConnection
-    #tail: Promise<void> = Promise.resolve()
-    #release: () => void = () => {}
-    readonly #insideTransaction: () => boolean
-
-    constructor(client: PGlite, insideTransaction: () => boolean) {
-        this.#connection = new PGliteConnection(client)
-        this.#insideTransaction = insideTransaction
-    }
-
-    async init(): Promise<void> {}
-
-    async acquireConnection(): Promise<DatabaseConnection> {
-        if (this.#insideTransaction()) {
+    #refuseInsideTransaction(): void {
+        if (this.#inside.getStore()?.open === true) {
             throw new Error(
                 'SSSB fake database: code inside a withTenant transaction asked for a connection of its own (a nested ' +
                     'withTenant, or a getDb() read). There is one connection here, so it would wait forever; on real ' +
@@ -248,12 +271,34 @@ class PGliteDriver implements Driver {
                     'an audit row in it, call recordAuditEventIn(db, trx, …) from @sssb/kit/db/audit, not recordAuditEvent.',
             )
         }
-        const prev = this.#tail
-        let release!: () => void
-        this.#tail = new Promise<void>((resolve) => (release = resolve))
-        await prev
-        this.#release = release
-        return this.#connection
+    }
+}
+
+class PGliteDriver implements Driver {
+    readonly #source: PGliteSource
+    readonly #lock: ConnectionLock
+    readonly #refuseInsideTransaction: () => void
+    #release: () => void = () => {}
+
+    constructor(source: PGliteSource, lock: ConnectionLock, refuseInsideTransaction: () => void) {
+        this.#source = source
+        this.#lock = lock
+        this.#refuseInsideTransaction = refuseInsideTransaction
+    }
+
+    async init(): Promise<void> {}
+
+    async acquireConnection(): Promise<DatabaseConnection> {
+        this.#refuseInsideTransaction()
+        const release = await this.#lock.acquire()
+        try {
+            const client = typeof this.#source === 'function' ? await this.#source() : this.#source
+            this.#release = release
+            return new PGliteConnection(client)
+        } catch (error) {
+            release()
+            throw error
+        }
     }
 
     async releaseConnection(): Promise<void> {
