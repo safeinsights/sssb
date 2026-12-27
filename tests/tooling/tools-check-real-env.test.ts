@@ -19,7 +19,7 @@ function write(file: string, text: string) {
     writeFileSync(file, text)
 }
 
-const REVERIFICATION = path.resolve(__dirname, '../../packages/kit/src/adapters/real/clerk-reverification.ts')
+const KIT_SRC = path.resolve(__dirname, '../../packages/kit/src')
 /** A publishable key naming `clerk.example.org`, as Clerk builds one. */
 const PUBLISHABLE_KEY = `pk_test_${Buffer.from('clerk.example.org$').toString('base64')}`
 
@@ -348,12 +348,10 @@ describe('sssb check-real-env', () => {
     })
 
     describe('--network: the Clerk preflight (safeinsights/sssb#1141)', () => {
-        // The fake kit derives the host with the framework's own module, which imports nothing.
+        // The fake kit derives the host with the framework's own module, and the one module that imports.
         const appN = writeApp(root, 'n', "export const APP_SLUG = 'nu'\n")
-        write(
-            path.join(appN, 'node_modules/@sssb/kit/src/adapters/real/clerk-reverification.ts'),
-            readFileSync(path.join(REVERIFICATION), 'utf8'),
-        )
+        for (const file of ['adapters/real/clerk-reverification.ts', 'core/process-state.ts'])
+            write(path.join(appN, 'node_modules/@sssb/kit/src', file), readFileSync(path.join(KIT_SRC, file), 'utf8'))
 
         it('reads the instance the publishable key names, and passes one that offers an authenticator app', () => {
             const run = preflight(appN, { AUTH_SECOND_FACTOR: 'all' }, environment({}))

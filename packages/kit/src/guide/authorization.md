@@ -56,7 +56,8 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   id, or a tenant id, read with a query of your own or taken from a lookup cached across requests (`unstable_cache`,
   `'use cache'`), unless it is the id the kit's latest read gave the session's slugs. So such an id can pass and later
   fail: when it goes stale, or, under a fixed org source, whose port reads no team, on a fresh server instance where no
-  request has read the rows (the server's log then says that a row was never read, `SSSB authorize: refused an org…`).
+  request has read the rows, pages and route handlers counting their reads apart (the server's log then says that a row
+  was never read, `SSSB authorize: refused an org…`).
   (A person without standing, role `none`, is in no org for any rule, so their org decides nothing.) The check fails an
   org taken from the request (a body, a path segment, the query string, an id looked up for a slug the body names). To
   act in another org a person switches to it, and a person who must be judged in an org their session is not in (a

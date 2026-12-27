@@ -29,6 +29,7 @@ import {
 import type { KeysetPosition } from '../core/keyset'
 import { PEOPLE_DIRECTORY_MAX_IDS, type PeopleDirectoryReader } from '../core/people-directory'
 import { personIds } from '../core/person-ids'
+import { processState } from '../core/process-state'
 import { canonicalTimeZone, zonedDayEnd, zonedDayStart } from '../core/time-zone'
 import { AUDIT_LIST_MAX_IDS, auditActorActsIn, listAuditActorIds, listAuditEvents } from '../db/audit-list'
 import { auditListScope, type AuditListScope } from '../db/audit-list-scope'
@@ -100,7 +101,7 @@ export async function canReadAuditList(user: AuthUser): Promise<boolean> {
 }
 
 /** The judgements' messages already warned of, so a broken export is one line, not one per page that offers the list. */
-const warnedSubjects = new Set<string>()
+const warnedSubjects = processState('audit-list.subjects:v1', () => new Set<string>())
 /** How many distinct messages are remembered before they are forgotten all at once. */
 const WARNED_SUBJECTS_MAX = 100
 

@@ -1,7 +1,7 @@
 import { staffOrgSlug } from '@sssb/app-config/abilities'
 import type { AuthPort } from '../../ports/auth'
 import { authSettings } from '../auth-tenancy'
-import { configuredAuth } from '../configured-auth'
+import { authMemory, configuredAuth } from '../configured-auth'
 import { orgRowsOf } from '../org-rows'
 import { peopleDirectoryOf } from '../people-directory'
 import { signInAuditOf } from '../sign-in-audit'
@@ -35,6 +35,7 @@ export function simulatedAuth(): AuthPort {
             secondFactorRuleOver(fakeDb),
             peopleDirectoryOf(fakeDb),
             signInAuditOf(fakeDb),
+            authMemory(),
         )
     }
     return cached

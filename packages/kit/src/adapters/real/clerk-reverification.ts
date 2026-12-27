@@ -1,3 +1,5 @@
+import { processState } from '../../core/process-state'
+
 /**
  * Whether the Clerk instance asks for reverification (docs/decisions/2026-12-18-second-factor-guard-removed.md in SSSB's
  * repository). A step-up (`requireRecentSecondFactor`) proves only that the session passed a second factor recently;
@@ -81,11 +83,11 @@ export async function checkClerkReverification(deps: ReverificationCheckDeps): P
     return found
 }
 
-let checked: Promise<unknown> | undefined
+const once = processState('clerk-reverification:v1', (): { checked?: Promise<unknown> } => ({}))
 
 /** Runs the check once per process, in the background (the real auth adapter calls it on its first read). */
 export function checkClerkReverificationOnce(): void {
-    checked ??= checkClerkReverification({
+    once.checked ??= checkClerkReverification({
         publishableKey: process.env['NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY'],
         // A development instance (`pk_test_`) wants its browser token, so a failed read says nothing there.
         production:

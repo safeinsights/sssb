@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { forgetProcessState } from '../core/process-state'
 import { renderEmailHtml, renderEmailText } from '../email/render'
 import { NotificationEmail } from '../email/templates/notification-email'
 import type { Membership } from '../ports/auth'
@@ -42,6 +43,7 @@ async function sendOne(
     },
 ) {
     vi.resetModules()
+    forgetProcessState()
     vi.doMock('@sssb/app-config/notifications', async (importOriginal) => {
         const actual = await importOriginal<Record<string, unknown>>()
         const seam = { notificationChannels: undefined, ...actual }

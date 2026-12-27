@@ -5,6 +5,7 @@ import type { DB } from '../../db/schema'
 import { seedDb } from '../../db/seed'
 import { family, setWorldClock } from '../../db/family'
 import type { DbPort } from '../../ports/db'
+import { leaveWorld } from '../world-epoch'
 import { worldNow } from './clock'
 import { dataDir } from './data-dir'
 import { fakeEmail } from './email'
@@ -106,13 +107,17 @@ function world(): SharedWorld {
     return globalStore.__appFakeWorld
 }
 
-/** Closes the current world's pglite and drops it, so the next use opens the world on disk again. */
+/**
+ * Closes the current world's pglite and drops it, so the next use opens the world on disk again. What the recorders
+ * remember writing is forgotten too (../world-epoch.ts): the next world may be another directory's.
+ */
 async function closeWorld(): Promise<void> {
     const store = globalStore.__appFakeDb
     if (!store) return
     await store.ready.catch(() => {})
     await store.client.close().catch(() => {})
     delete globalStore.__appFakeDb
+    leaveWorld()
 }
 
 /**

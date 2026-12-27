@@ -8,8 +8,7 @@ import { writeFileAtomicSync, writeJsonAtomicSync } from './atomic-write'
 import { dataDir } from './data-dir'
 import { rewriteFakeWorld } from './db'
 import { assertSnapshotEngine } from './pglite-dialect'
-import { forgetSightings } from '../people-directory'
-import { forgetSignIns } from '../sign-in-audit'
+import { leaveWorld } from '../world-epoch'
 import { ERASURE_LOG_KEY_FILE } from './erasure-log-key'
 import { forgetDemoWorldUsage, WORLD_DIRS } from './world-budget'
 
@@ -205,8 +204,7 @@ async function resetUnlocked(): Promise<void> {
         wipeLiveDirsPreservingDevSecret()
         // The directory's and the sign-ins' rows went with the world: what this process remembers writing must be
         // written again.
-        forgetSightings()
-        forgetSignIns()
+        leaveWorld()
     })
 }
 
@@ -330,8 +328,7 @@ export async function restoreSnapshot(name: string): Promise<void> {
             wipeLiveDirsPreservingDevSecret({ restoring: true })
             // The restored world holds the directory and the trail as they were: what this process remembers writing
             // may not be there.
-            forgetSightings()
-            forgetSignIns()
+            leaveWorld()
             for (const dir of LIVE_DIRS) {
                 const dirSrc = path.join(/*turbopackIgnore: true*/ src, dir)
                 if (existsSync(/*turbopackIgnore: true*/ dirSrc)) {

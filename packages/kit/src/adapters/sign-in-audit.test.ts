@@ -7,7 +7,8 @@ import { DatabaseUnavailableError } from '../ports/errors'
 import type { DbPort } from '../ports/db'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import { DECLINED_TTL_MS, type SeenSession } from './people-directory'
-import { FAILED_PROCESS_MS, forgetSignIns, REMEMBERED, sessionHash, signInAudit } from './sign-in-audit'
+import { FAILED_PROCESS_MS, REMEMBERED, sessionHash, signInAudit } from './sign-in-audit'
+import { leaveWorld } from './world-epoch'
 
 // The audit trail's sign-in recorder (safeinsights/sssb#959): who it records, once per session per team, what the row
 // holds, and that it never holds a request beyond its budget, nor fails one. On the fixture's seed world: harbor's
@@ -366,7 +367,7 @@ describe('the sign-in recorder', () => {
     it('forgets what it settled when the Simulator resets the world, and past its bound', async () => {
         const recorder = signInAudit(counted(), { fixed: false })
         await recorder.seen(inTeam(CY, ids.depot))
-        forgetSignIns()
+        leaveWorld()
         await recorder.seen(inTeam(CY, ids.depot))
         expect(writes).toBe(2)
         // Still one row: the index holds it once whatever the process remembers.
