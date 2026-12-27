@@ -20,10 +20,17 @@ import { demoWorldBudgetPlugin, exemptFromDemoWorldBound } from './world-budget'
 // (`ready`). `__appFakeWorld` is the one every caller gets (`getDb()`, `withTenant`), for as long as the process lives:
 // its dialect asks for the current world's pglite each time it takes the connection, once that world is ready, so a
 // handle taken before a Simulator reset runs its queries on the world the reset made (`rewriteFakeWorld`). `turn` is
-// the rewrite in flight, which `ready()` waits for.
+// the rewrite in flight, which `ready()` waits for. `closeFakeDb()` retires it: a handle taken before then refuses its
+// queries rather than open whatever world the data directory names next.
+interface SharedWorld {
+    db: Kysely<DB>
+    dialect: PGliteDialect
+    turn?: Promise<void>
+    retired: boolean
+}
 const globalStore = globalThis as unknown as {
     __appFakeDb?: { db: Kysely<DB>; ready: Promise<void>; client: PGlite }
-    __appFakeWorld?: { db: Kysely<DB>; dialect: PGliteDialect; turn?: Promise<void> }
+    __appFakeWorld?: SharedWorld
 }
 
 /**
@@ -75,17 +82,37 @@ function instance() {
 }
 
 /** The handle every caller gets: queries on the current world, each once that world is ready (see `globalStore`). */
-function world() {
+function world(): SharedWorld {
     installWorldClock()
     if (!globalStore.__appFakeWorld) {
         const dialect = new PGliteDialect(async () => {
+            if (shared.retired) {
+                throw new Error(
+                    'SSSB fake database: this handle was taken before closeFakeDb() closed the world; take a new one ' +
+                        'with getDb()',
+                )
+            }
             const current = instance()
             await current.ready
             return current.client
         })
-        globalStore.__appFakeWorld = { db: new Kysely<DB>({ dialect, plugins: [demoWorldBudgetPlugin] }), dialect }
+        const shared: SharedWorld = {
+            db: new Kysely<DB>({ dialect, plugins: [demoWorldBudgetPlugin] }),
+            dialect,
+            retired: false,
+        }
+        globalStore.__appFakeWorld = shared
     }
     return globalStore.__appFakeWorld
+}
+
+/** Closes the current world's pglite and drops it, so the next use opens the world on disk again. */
+async function closeWorld(): Promise<void> {
+    const store = globalStore.__appFakeDb
+    if (!store) return
+    await store.ready.catch(() => {})
+    await store.client.close().catch(() => {})
+    delete globalStore.__appFakeDb
 }
 
 /**
@@ -97,15 +124,18 @@ function world() {
  * `instance()` only re-creates when the cache slot is empty. Because `instance()` is lazy, the very next call
  * re-creates, re-migrates, and re-seeds a fresh pglite instance — no server restart needed.
  *
- * On its own it is for a test leaving its world. While the world is in use, rewrite it with `rewriteFakeWorld`, which
- * closes it with no query running and opens the new one before any query resumes.
+ * It is for a test leaving its world, and it retires every handle taken before it: one a test left running uses refuses
+ * its queries, rather than open the world of whatever data directory comes next. `getDb()` then hands out a new one.
+ * While the world is in use, rewrite it with `rewriteFakeWorld`, which closes it with no query running and opens the
+ * new one before any query resumes.
  */
 export async function closeFakeDb(): Promise<void> {
-    const store = globalStore.__appFakeDb
-    if (!store) return
-    await store.ready.catch(() => {})
-    await store.client.close().catch(() => {})
-    delete globalStore.__appFakeDb
+    const shared = globalStore.__appFakeWorld
+    if (shared) {
+        shared.retired = true
+        delete globalStore.__appFakeWorld
+    }
+    await closeWorld()
 }
 
 /**
@@ -128,7 +158,7 @@ export async function rewriteFakeWorld<T>(rewrite: () => T | Promise<T>): Promis
     shared.turn = turn
     try {
         return await shared.dialect.exclusive(async () => {
-            await closeFakeDb()
+            await closeWorld()
             const result = await rewrite()
             await instance().ready
             return result
@@ -139,9 +169,16 @@ export async function rewriteFakeWorld<T>(rewrite: () => T | Promise<T>): Promis
     }
 }
 
-/** The current world, once it is ready: after any rewrite in flight, and every rewrite that starts while it waits. */
+/**
+ * The current world, once it is ready: after any rewrite in flight, and every rewrite that starts while it waits. Inside
+ * a `withTenant`, which holds the connection a rewrite waits for, the world is the one the transaction runs on, so it
+ * waits for no rewrite. A transaction begun on `getDb()` is not marked, and a `ready()` inside it waits for a rewrite
+ * queued behind it, which waits for it: use the `trx` it was handed.
+ */
 async function readyWorld(): Promise<void> {
-    for (let turn = world().turn; turn !== undefined; turn = world().turn) await turn
+    if (!world().dialect.insideOpenTransaction()) {
+        for (let turn = world().turn; turn !== undefined; turn = world().turn) await turn
+    }
     await instance().ready
 }
 

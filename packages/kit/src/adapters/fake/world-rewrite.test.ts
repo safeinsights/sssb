@@ -171,6 +171,42 @@ describe('a world rewrite and the requests around it', () => {
         expect(scoped.length).toBeGreaterThan(0)
     })
 
+    test('ready() inside withTenant answers while a reset waits for that transaction', async () => {
+        const { fakeDb } = await import('./db')
+        const { resetWorld } = await import('./simulator-admin')
+        await fakeDb.ready()
+        const harbor = await fakeDb
+            .getDb()
+            .selectFrom('tenants')
+            .select('id')
+            .where('slug', '=', 'harbor')
+            .executeTakeFirstOrThrow()
+        const inside = deferred()
+        const finish = deferred()
+        const running = fakeDb.withTenant(harbor.id, async (trx) => {
+            inside.settle()
+            await finish.promise
+            // The reset waits for this transaction: were ready() to wait for the reset, neither would ever end.
+            await fakeDb.ready()
+            return (await trx.selectFrom('organizations').select('id').execute()).length
+        })
+        await inside.promise
+        const resetting = resetWorld()
+        await flush()
+        finish.settle()
+        expect(await running).toBeGreaterThan(0)
+        await resetting
+    })
+
+    test('a handle taken before closeFakeDb() refuses its queries, and getDb() hands out a new one', async () => {
+        const { closeFakeDb, fakeDb } = await import('./db')
+        await fakeDb.ready()
+        const before = fakeDb.getDb()
+        await closeFakeDb()
+        await expect(before.selectFrom('tenants').select('id').execute()).rejects.toThrow(/taken before closeFakeDb/)
+        expect(await slugs()).toEqual(expect.arrayContaining(['harbor', 'lakeside']))
+    })
+
     test('a service token minted across a reset names the new world, and verifies there', async () => {
         const { fakeDb } = await import('./db')
         const { resetWorld } = await import('./simulator-admin')

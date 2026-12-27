@@ -240,6 +240,10 @@ export class PGliteDialect implements Dialect {
             scope.open = false
         }
     }
+    /** Whether the calling code runs inside a transaction of this dialect's (`insideTransaction`) that is still open. */
+    insideOpenTransaction(): boolean {
+        return this.#inside.getStore()?.open === true
+    }
     /**
      * Runs `work` holding the dialect's one connection: it starts once whoever holds the connection has released it, and
      * every query asked for meanwhile waits until it has settled. Refused inside a transaction of this dialect's, which
@@ -263,7 +267,7 @@ export class PGliteDialect implements Dialect {
     }
 
     #refuseInsideTransaction(): void {
-        if (this.#inside.getStore()?.open === true) {
+        if (this.insideOpenTransaction()) {
             throw new Error(
                 'SSSB fake database: code inside a withTenant transaction asked for a connection of its own (a nested ' +
                     'withTenant, or a getDb() read). There is one connection here, so it would wait forever; on real ' +
