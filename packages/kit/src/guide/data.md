@@ -17,9 +17,19 @@ Read this before writing a query, a migration, a table, a database role or funct
 - Inside `withTenant`, use only the `trx` you are handed. A second `withTenant`, a `recordAuditEvent`, or any function
   that takes `db` and opens a transaction commits apart from yours on real Postgres; the simulated database, which has
   one connection, throws.
+- Work that only reads may say so: `db.withTenant(tenantId, fn, { readOnly: true })`. Use it for a read on a person's path
+  that makes a statement or two: on the RDS Data API each of its statements is then one HTTPS call, where a transaction
+  adds three (`keysetPage` and the bell already read this way). Every engine refuses a write in it, a lock (`FOR UPDATE`)
+  and any statement that is not a read (`NotAReadError`). Its statements stand alone. Start
+  independent ones together with `Promise.all`, and count on nothing passing from one to the next: each may have its own
+  snapshot and `now()`, a `set_config` ends with its statement, an advisory lock is lost as soon as it is taken, and a
+  `pg_notify` goes out at once. Reads that must agree with each other, or with a write, stay in an ordinary `withTenant`.
+- The SQL text you run in `withTenant`, read-only or not, is trusted as your own code, and nothing below it stops a hostile
+  one: a statement can set the role or the tenant itself. So a value from a request goes in only as a parameter
+  (`${value}`), and no text is built from one: no `sql.raw`, and no table, column or direction the client names.
 - A list that can grow pages through `@sssb/kit/db/keyset`, never a hand-rolled `LIMIT`/`OFFSET`. Parse the cursor
   with `parseDbKeysetCursor` and answer 400 when it is `invalid`; clamp the page size on the server; fix the
-  `orderBy` column per route, never from the client. `orderBy` is optional for a table with a `created_at` and required
+  `orderBy` column per route, never from the client. The page is read-only, so its `build` neither writes nor locks. `orderBy` is optional for a table with a `created_at` and required
   for one without (one whose time column has another name); when you pass it, type `build`'s parameter
   (`(trx: Transaction<DB>) => …`) so TypeScript reads the table before it checks the column.
 - The keyset's order column is a NOT NULL `timestamptz` (`created_at` unless `orderBy` names another). A list in the

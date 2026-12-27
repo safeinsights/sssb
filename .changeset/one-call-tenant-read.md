@@ -1,0 +1,36 @@
+---
+'@sssb/kit': minor
+---
+
+### A read-only `withTenant`, which costs one RDS Data API call a statement
+
+**Kind.** migration
+
+**Action.** optional
+
+**What changed.** `db.withTenant(tenantId, fn, { readOnly: true })` runs work that only reads. On the RDS Data API each of its
+statements is one call to `public.sssb_tenant_read` (migration `0048_tenant_read`), where a transaction adds three. On `pg`
+and the simulated database it is a read-only transaction. Every engine refuses a write, a lock (`FOR UPDATE`) and any
+statement that is not a read (`NotAReadError`). `keysetPage` and the bell's feed read this way
+now, so on the Data API a list makes 2 calls on a warm server where it made 5, and 3 on one that has just started.
+
+The proof suite your app runs now also holds `public.sssb_tenant_read` to what SSSB shipped, and to being executable by
+nothing `app_user` is. A migration of yours that replaces it or grants it fails there.
+
+**To adopt.** Run the migrations as usual. A server deployed before its migration keeps working, with the old number of
+calls. Check that no `build` you pass to `keysetPage` locks its rows: that is refused now, and the lock never outlived the
+page. If your app logs in as another role than the one that runs its migrations, grant that role the function, or its
+reads stay in transactions:
+
+```sql
+GRANT EXECUTE ON FUNCTION public.sssb_tenant_read(text, text, jsonb) TO your_login;
+```
+
+To save calls in a read of your own, pass the option. Its statements stand alone, so start independent ones together, and
+keep reads that must agree with each other in an ordinary `withTenant`:
+
+```ts
+const [items, total] = await db.withTenant(tenantId, (trx) => Promise.all([newest(trx), count(trx)]), {
+    readOnly: true,
+})
+```

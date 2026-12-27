@@ -105,6 +105,22 @@ rds rollback-transaction --transaction-id "$TX"
 
 Pass when the third call, the `SELECT`, returns the array `uuid`, `text`.
 
+A read-only `withTenant` does not ask: it sends its statement to a function that describes it and runs it (migration 0048).
+Call it for no tenant, as the login the app uses:
+
+```bash
+rds execute-statement --database "$DB" --include-result-metadata \
+  --sql "SELECT head, cells FROM public.sssb_tenant_read(:t, :q, CAST(:p AS jsonb))" \
+  --parameters '[{"name":"t","value":{"stringValue":""}},
+    {"name":"q","value":{"stringValue":"SELECT $1::int + 1 AS n, true AS yes, NULL::text AS none"}},
+    {"name":"p","value":{"stringValue":"[\"41\"]"}}]'
+rds execute-statement --database "$DB" --sql "SELECT current_user::text, current_setting('app.current_tenant', true)"
+```
+
+Pass when the first returns two records, `["integer", "boolean", "text"]` with a NULL, then `["n", "yes", "none"]` with
+`["42", "t", null]`, each a `stringValue`, and the second returns the login, not `app_user`, with an empty tenant or a NULL. If
+the first says `permission denied for function`, the app logs in as another role than the migrator: grant it EXECUTE.
+
 Then check what those casts exist for: an untyped string parameter arrives as `varchar`, as the emulator
 binds it (`packages/kit/src/adapters/real/rds-data-emulator.ts`):
 

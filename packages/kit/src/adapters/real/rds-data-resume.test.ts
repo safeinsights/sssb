@@ -497,7 +497,7 @@ describe('what is sent again, and what never is', () => {
         ['a throttle', throttled],
         ['a resume', resuming],
     ])('a one-call tenant read is sent again after %s: it writes nothing', async (_label, error) => {
-        const h = harness((call, nth) => (nth === 1 ? error() : undefined))
+        const h = harness((_call, nth) => (nth === 1 ? error() : undefined))
         const dialect = new RdsDataDialect({
             client: { send: () => Promise.reject(new Error('never asked')) },
             resourceArn: 'r',
