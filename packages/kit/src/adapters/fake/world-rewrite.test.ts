@@ -198,6 +198,23 @@ describe('a world rewrite and the requests around it', () => {
         await resetting
     })
 
+    test('a reset asked for inside withTenant is refused, and the world goes on', async () => {
+        const { fakeDb } = await import('./db')
+        const { resetWorld } = await import('./simulator-admin')
+        await fakeDb.ready()
+        const harbor = await fakeDb
+            .getDb()
+            .selectFrom('tenants')
+            .select('id')
+            .where('slug', '=', 'harbor')
+            .executeTakeFirstOrThrow()
+        await expect(fakeDb.withTenant(harbor.id, () => resetWorld())).rejects.toThrow(
+            /inside a withTenant transaction/,
+        )
+        expect(await slugs()).toEqual(expect.arrayContaining(['harbor', 'lakeside']))
+        await fakeDb.ready()
+    })
+
     test('a handle taken before closeFakeDb() refuses its queries, and getDb() hands out a new one', async () => {
         const { closeFakeDb, fakeDb } = await import('./db')
         await fakeDb.ready()
