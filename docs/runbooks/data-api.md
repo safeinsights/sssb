@@ -82,7 +82,17 @@ stop, and treat the transport as unsafe. Record each exception's name and messag
 
 ## 2. Postgres's parameter inference works through the Data API
 
-The dialect PREPAREs each new statement shape and reads `pg_prepared_statements`:
+The dialect asks Postgres for the parameter types of each new statement that does not cast them itself, in one call to
+a function of SSSB's (migration 0047). On a migrated database:
+
+```bash
+rds execute-statement --database "$DB" \
+  --sql "SELECT public.sssb_describe('SELECT id FROM tenants WHERE id = \$1 AND slug = \$2')"
+```
+
+Pass when it returns the array `uuid`, `text`. For a statement holding a semicolon, a transaction that has changed the
+schema (the migrator's), and a database without the function, it does the same in three calls: it PREPAREs the statement
+and reads `pg_prepared_statements`:
 
 ```bash
 TX=$(rds begin-transaction --database "$DB" --query transactionId --output text)

@@ -5,6 +5,7 @@ import {
     decodeField,
     describableSql,
     isMultistatement,
+    mayChangeSchema,
     leadingKeyword,
     normalizeDatabaseError,
     RdsDataDatabaseError,
@@ -152,6 +153,40 @@ describe('isMultistatement: a `;` in code with more SQL after it', () => {
         expect(unsupportedStatement('select 1; select 2', true)).toMatch(/more than one statement/)
         expect(unsupportedStatement('select 1; select 2', false)).toMatch(/more than one statement/)
         expect(unsupportedStatement('select 1;', true)).toBeNull()
+    })
+})
+
+describe('mayChangeSchema: anything not known to keep the schema and its locks', () => {
+    it.each([
+        'select 1',
+        '/* tag */ (select 1)',
+        'with a as (select 1) insert into t select * from a',
+        'INSERT INTO t DEFAULT VALUES',
+        'update t set a = 1',
+        'delete from t',
+        'merge into t using s on true when matched then do nothing',
+        'values (1)',
+        'explain select 1',
+        'set local statement_timeout = 1000',
+        'savepoint a',
+        'release savepoint a',
+    ])('keeps them: %s', (sql) => {
+        expect(mayChangeSchema(sql)).toBe(false)
+    })
+    it.each([
+        'alter table t add column a int',
+        '-- a note\ncreate table t (a int)',
+        'drop table t',
+        'comment on table t is null',
+        'do $$ begin end $$',
+        'call p()',
+        'truncate t',
+        'lock table t',
+        'grant select on t to app_user',
+        'rollback to savepoint a',
+        'something new',
+    ])('may change them: %s', (sql) => {
+        expect(mayChangeSchema(sql)).toBe(true)
     })
 })
 
