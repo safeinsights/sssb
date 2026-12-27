@@ -4,16 +4,18 @@
  * actor is judged in must be that org, never one the request names. `authorize` is synchronous and the session carries
  * the org's slug, not its row id, so it cannot look the id up itself; instead the kit's own lookups
  * (`tenantIdForSlug`, `orgIdForSlug`, `orgIdentityForSlug`, `orgIdentityForId`, and `orgBindingsForSlugs`, which the
- * auth port reads the session's team with) note here every row they read, and {@link isSessionOrg} accepts an id only when the row it names is the session's active org in the session's tenant.
+ * auth port reads the session's team with) note here every row they read, and {@link isSessionOrg} accepts an id only
+ * when the row it names is the session's active org in the session's tenant.
  *
  * INTERNAL: no `exports` entry of `@sssb/kit` reaches this module. Outside the kit a row is noted only through
  * `noteSessionOrg` (`@sssb/kit/testing/session-org`), for a unit test that mocks the lookups, and every row forgotten
  * only through `forgetSessionOrgFacts` beside it, for a route test of a fresh instance; nothing yet fences that
- * subpath to tests (safeinsights/sssb#782). What it holds is a fact about a row (this id is the org with this slug in this tenant; this slug is the tenant with this id),
- * never a grant to anyone: whoever's lookup put it here, it is checked against the session in hand. A row is noted
- * again on every read, so a fact is as fresh as the last lookup, and a route looks its org up before it authorizes.
- * The maps hold one entry per org, per tenant and per org slug the process has read, which the database bounds (an
- * old slug's entry stays until that slug is read again or its org is read under another).
+ * subpath to tests (safeinsights/sssb#782). What it holds is a fact about a row (this id is the org with this slug in
+ * this tenant; this slug is the tenant with this id), never a grant to anyone: whoever's lookup put it here, it is
+ * checked against the session in hand. A row is noted again on every read, so a fact is as fresh as the last read, and
+ * the session's slugs are read in each request before it authorizes: by the auth port, or by the route's lookup. The
+ * maps hold one entry per org, per tenant and per org slug the process has read, which the database bounds (an old
+ * slug's entry stays until that slug is read again or its org is read under another).
  */
 
 /** Each org row read: its tenant's id and its slug, by its id. What tells a slug apart from another org's id. */
@@ -21,7 +23,7 @@ const orgs = new Map<string, { tenantId: string; slug: string }>()
 /**
  * The id the latest read gave each slug, by tenant and slug. Overwritten on every read of the slug and dropped when a
  * lookup by slug finds no row, so an org deleted, or renamed off its slug, stops counting as that slug's org once the
- * slug is read again, or the org is read under its new slug; the session's own route reads its slug before it
+ * slug is read again, or the org is read under its new slug; each request of the session reads its slug before it
  * authorizes. This is what an id is checked against.
  */
 const current = new Map<string, string>()
@@ -109,7 +111,11 @@ export function orgWrites(): number {
     return ((globalThis as Record<symbol, unknown>)[WRITES] as number | undefined) ?? 0
 }
 
-/** Drops every kept row: called after each write of the kit's to `organizations` or `tenants`, whether or not it held. */
+/**
+ * Drops every kept row: called after each write of the kit's to `organizations` or `tenants`, whether or not it held, and
+ * when the noted rows are forgotten. A write by another server instance or an operator is not seen here: a kept row then
+ * answers for as long as its user object lives, and `authorize` refuses its id once a read has given the slug another.
+ */
 export function noteOrgWrite(): void {
     ;(globalThis as Record<symbol, unknown>)[WRITES] = orgWrites() + 1
 }

@@ -4,8 +4,8 @@ import type { AuthUser } from '@sssb/kit/ports/auth'
 
 /**
  * The session's active tenant + org uuids — the resolution every product route used to repeat inline
- * before it could audit or query, kept in ONE place so the 404 contract ('unknown org')
- * cannot drift between routes. Callers return the Response verbatim when resolution
+ * before it could audit or query, kept in ONE place so its 404 (`unknown org`, for a
+ * missing tenant too) cannot drift between routes. Callers return the Response verbatim when resolution
  * fails:
  *
  *     const resolved = await resolveOrgContext(user)

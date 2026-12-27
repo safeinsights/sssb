@@ -8,11 +8,13 @@ Routes then read the tenant and the team again, one call each. On the RDS Data A
 - **The row is kept on the user object.** The port keeps the row it accepted in a `WeakMap` keyed by the `AuthUser` it
   returns, and `sessionOrgOf(db, user)` and `sessionTenantOf(db, user)` (`@sssb/kit/db/session-scope`) answer from it.
   The row goes when the object does, and only code handed that object can reach it.
-- **Refused: a memo for the request (`AsyncLocalStorage`).** Nothing of the kit runs before `auth.requireUser()` on a GET,
-  so there is no safe place to open it, and `enterWith` would carry it into work that outlives the request.
-- **When it does not answer, it reads**, through `tenantIdForSlug` and `orgIdForSlug`, which keep their notes: no row kept (a
-  copy, a fixed org source, a refused binding), slugs on the user that are not the row's, another database, or a write
-  of the kit's to `organizations` or `tenants` since the row's read began. A test lists the kit's writers.
+- **Refused: a memo for the request (`AsyncLocalStorage`).** A route handler has no safe place to open
+  one, and `enterWith` would carry it into work that outlives the request (`after()`, the in-process job runner).
+- **When it does not answer, it reads**, through `tenantIdForSlug` and `orgIdForSlug`, which keep their notes: no row
+  kept (a copy, a fixed org source, a refused binding), slugs on the user that are not the row's, another database, or
+  a write of the kit's to `organizations` or `tenants` since the row's read began. A test lists the kit's writers. The
+  count is this process's: a write by another instance or an operator is not seen, and the kept row then lives as long
+  as the user object, a request.
 - **A change of team or an accepted invitation drops nothing.** Neither writes those tables, and the user in hand still
   names the team it was read in; the next request makes a new one.
 - **The binding read notes its rows for `authorize`**, bound or not, as every lookup does. So the session's own id, however

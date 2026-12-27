@@ -36,7 +36,8 @@ export async function seedDb(db: Kysely<DB>, deps: SeedDeps): Promise<void> {
     try {
         await seedOrgRows(db)
     } finally {
-        // Every opening of a world comes through here (a reset, a restored snapshot), so its rows are not the last one's.
+        // Every opening of a simulated world runs this (../adapters/fake/db.ts), after a reset or a restored snapshot
+        // too, and its rows are not the last one's.
         noteOrgWrite()
     }
 

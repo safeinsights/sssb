@@ -9,10 +9,10 @@ import { tenantIdForSlug } from './tenant-lookup'
  * the session's team row, to check it against the identity provider's organization, so for the `AuthUser` it returned
  * these answer from that row, with no database call. Otherwise they read, as `tenantIdForSlug` and `orgIdForSlug` do.
  *
- * Pass the user object the auth port returned, itself: a copy (`{ ...user }`) has no row kept for it, and is read. So is
- * a person under a fixed org source, for whom the port reads no row; one whose team has no row; and any call after the
- * kit wrote an org or a tenant row. What they answer is for `user.tenantSlug` and `user.orgSlug` alone, and nothing is
- * kept past the user object (./session-org.ts).
+ * Pass the user object the auth port returned, itself: a copy (`{ ...user }`) has no row kept for it, and is read. So
+ * is a person under a fixed org source, for whom the port reads no row; one whose team has no row; and any call after
+ * this process's kit wrote any org or tenant row. What they answer is for `user.tenantSlug` and `user.orgSlug` alone,
+ * and nothing is kept past the user object (./session-org.ts).
  *
  * Neither authorizes: `authorize(user, org.id, …)` does, and still checks the id against the kit's latest read of the
  * session's slugs.

@@ -9,9 +9,10 @@ import type { CheckContext, CheckImpl } from './types'
  *
  * `authorize(user, orgId, …)` accepts an org id only when a kit lookup (`sessionOrgOf`, `tenantIdForSlug`,
  * `orgIdForSlug`, `orgIdentityForSlug`, `orgIdentityForId`, `orgsForSlugInEveryTenant`) or the auth port's own read of
- * the session's team read its row in the same process (../../db/session-org.ts). An id read any other way passes while it is what the kit's latest read gave, so it works
- * in development and in tests and answers 403 once it is stale, or on a fresh server instance under a fixed org source. This check reads each script module of the
- * app's `src` and `config` with the TypeScript parser and names what would let such an id through:
+ * the session's team read its row in the same process (../../db/session-org.ts). An id read any other way passes while
+ * it is what the kit's latest read gave, so it works in development and in tests, and answers 403 once it is stale, or
+ * on a fresh server instance under a fixed org source. This check reads each script module of the app's `src` and
+ * `config` with the TypeScript parser and names what would let such an id through:
  *
  * - **a query of its own on `organizations` or `tenants`**: a Kysely call that takes the table (`selectFrom`, a join,
  *   `insertInto`, `replaceInto`, `updateTable`, `deleteFrom`, `mergeInto`, and a chained builder's `from` or `using`;

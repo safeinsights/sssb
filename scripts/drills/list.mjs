@@ -96,6 +96,14 @@ export const DRILLS = [
         fails: 'for a tenant the user object names now that is not the one its row was read for',
     },
     {
+        id: 'session-org-database',
+        file: `${DB}/session-org.ts`,
+        take: 'if (row.db !== db) return null',
+        leave: '',
+        ...unit(`${DB}/session-scope.test.ts`),
+        fails: 'from another database than the one its row was read from',
+    },
+    {
         id: 'session-org-write',
         file: `${DB}/session-org.ts`,
         take: 'if (row.asOf !== orgWrites()) return null',

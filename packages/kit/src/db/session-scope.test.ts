@@ -17,7 +17,7 @@ import { tenantIdForSlug } from './tenant-lookup'
 /**
  * The session's team and tenant answered from the row the auth port read (safeinsights/sssb#1232), over the simulated
  * world and its configured auth port: `fixture-hand` acts in `depot` of tenant `harbor`. A call to the database outside
- * a transaction goes through `getDb()`, once each, so counting those counts the lookups' reads.
+ * a transaction goes through `getDb()`, once each, and each lookup makes one, so counting those counts the lookups.
  */
 const tmp = makeTestTmpDir('app-session-scope-')
 let db: DbPort
