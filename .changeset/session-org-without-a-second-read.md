@@ -1,0 +1,34 @@
+---
+'@sssb/kit': minor
+'@sssb/create': minor
+---
+
+### A route can take the session's team and tenant ids without reading them again
+
+**Kind.** scaffold
+
+**Action.** optional
+
+**What changed.** The auth port reads the session's team, with its tenant, on every request, and a route then read both
+again with `tenantIdForSlug` and `orgIdForSlug`. `sessionOrgOf(db, user)`, from the new `@sssb/kit/db/session-scope`,
+answers `{ id, slug, tenantId }` from the port's own read, so a list makes one call before its query where it made three;
+`sessionTenantOf(db, user)` answers the tenant alone. SSSB's handlers, `requirePersonCaller` and the generated app's
+items route use them. Where the port read no team (a fixed org source), they read as before. The two older lookups are
+unchanged. A `requirePersonCaller` 404, and the items route's, now say `unknown org` for a tenant with no row too.
+
+**To adopt.** In each route or page that reads both for the signed-in person, pass the `user` the auth port returned,
+itself and not a copy:
+
+```ts
+import { sessionOrgOf } from '@sssb/kit/db/session-scope'
+
+const user = await auth.requireUser()
+const org = await sessionOrgOf(db, user)
+if (!org) return Response.json({ error: 'unknown org' }, { status: 404 })
+authorize(user, org.id, 'read', { type: 'Item', orgId: org.id })
+// then db.withTenant(org.tenantId, …)
+```
+
+A route test that mocks `tenantIdForSlug` and `orgIdForSlug` needs no change.
+
+**Now deletable.** A helper of your own that resolves the session's tenant and team ids with the two lookups.

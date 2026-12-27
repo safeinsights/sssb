@@ -45,14 +45,19 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   operator, whom `manageAll` passes whatever the org.
 - The org of `authorize(user, orgId, action, subject)` and `abilityActorFromUser(user, orgId)` is the session's
   active org, since the person is judged with the role they hold there: `user.orgSlug`, or the id the kit's lookups
-  resolve for it (`orgIdForSlug(db, tenantId, user.orgSlug)` from `@sssb/kit/db/org-lookup`, after
-  `tenantIdForSlug(db, user.tenantSlug)` from `@sssb/kit/db/tenant-lookup`; `orgIdentityForSlug` too). Both lookups
-  are the kit's, on each request, before `authorize`: they note in the process which row the session's slugs name, and
+  resolve for it: `const org = await sessionOrgOf(db, user)` from `@sssb/kit/db/session-scope`, then
+  `authorize(user, org.id, …)` and `db.withTenant(org.tenantId, …)` (null is a 404), with `sessionTenantOf(db, user)`
+  where the tenant alone is needed. Pass the very `user` the auth port returned: the port has just read the session's
+  team, and the two answer from that row with no database call, where `tenantIdForSlug` and then `orgIdForSlug`
+  (`@sssb/kit/db/tenant-lookup`, `@sssb/kit/db/org-lookup`), as good otherwise, make one each. A copy of the user, a
+  fixed org source, or a write of the kit's to the team since, and they read as those do. Call the lookup
+  on each request, before `authorize`: the kit's reads note in the process which row the session's slugs name, and
   the id is checked against that. For a person with standing anything else is refused with a 403 when it runs: another
   org's slug or id, and an id, or a tenant id, read with a query of your own or taken from a lookup cached across
-  requests (`unstable_cache`, `'use cache'`). Such an id passes while another request has read the same rows in that
-  process, so it can work in development and fail on a fresh server instance: the server's log then says that a row
-  was never read (`SSSB authorize: refused an org…`). (A person without standing, role `none`, is in no org for any rule,
+  requests (`unstable_cache`, `'use cache'`), unless it is the id the kit's latest read gave the session's slugs. So
+  such an id can pass and later fail: when it goes stale, or, under a fixed org source, whose port reads no team, on a
+  fresh server instance where no request has read the rows (the server's log then says that a row was never read,
+  `SSSB authorize: refused an org…`). (A person without standing, role `none`, is in no org for any rule,
   so their org decides nothing.) The check
   fails an org taken from the request (a body, a path segment, the query string, an id looked up for a slug the body
   names). To act in another org a person switches to it, and a person who must be judged in an org their session is

@@ -7,10 +7,10 @@ import type { CheckContext, CheckImpl } from './types'
 /**
  * `org-id-sources` (safeinsights/sssb#949): the org and tenant ids an app authorizes with come from the kit's lookups.
  *
- * `authorize(user, orgId, …)` accepts an org id only when a kit lookup (`tenantIdForSlug`, `orgIdForSlug`,
- * `orgIdentityForSlug`, `orgIdentityForId`, `orgsForSlugInEveryTenant`) read its row in the same process
- * (../../db/session-org.ts). An id read any other way passes while another request has read the same rows, so it works
- * in development and in tests and answers 403 on a fresh server instance. This check reads each script module of the
+ * `authorize(user, orgId, …)` accepts an org id only when a kit lookup (`sessionOrgOf`, `tenantIdForSlug`,
+ * `orgIdForSlug`, `orgIdentityForSlug`, `orgIdentityForId`, `orgsForSlugInEveryTenant`) or the auth port's own read of
+ * the session's team read its row in the same process (../../db/session-org.ts). An id read any other way passes while it is what the kit's latest read gave, so it works
+ * in development and in tests and answers 403 once it is stale, or on a fresh server instance under a fixed org source. This check reads each script module of the
  * app's `src` and `config` with the TypeScript parser and names what would let such an id through:
  *
  * - **a query of its own on `organizations` or `tenants`**: a Kysely call that takes the table (`selectFrom`, a join,
@@ -64,7 +64,7 @@ export interface OrgIdSourceFinding {
 }
 
 /** The kit's modules whose lookups note the rows `authorize` checks an org id against. */
-const LOOKUP_MODULES = new Set(['@sssb/kit/db/org-lookup', '@sssb/kit/db/tenant-lookup'])
+const LOOKUP_MODULES = new Set(['@sssb/kit/db/org-lookup', '@sssb/kit/db/session-scope', '@sssb/kit/db/tenant-lookup'])
 
 /** The tables whose ids the kit binds to a session. */
 const BOUND_TABLES = new Set(['organizations', 'tenants'])
@@ -540,8 +540,8 @@ function unwrap(node: ts.Expression): ts.Expression {
 
 const ADVICE: Record<OrgIdSourceKind, string> = {
     'own-query':
-        "take the session's org and tenant ids from the kit's lookups (orgIdForSlug, tenantIdForSlug, " +
-        'orgIdentityForSlug), on each request',
+        "take the session's org and tenant ids from the kit's lookups (sessionOrgOf, or orgIdForSlug and " +
+        'tenantIdForSlug), on each request',
     'cross-request-cache':
         "a cache that outlives the request never runs the kit's lookups on a fresh instance: resolve org and tenant " +
         'ids outside it',

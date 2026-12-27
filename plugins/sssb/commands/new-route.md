@@ -22,8 +22,8 @@ your project's Claude Code settings pin the `sssb` marketplace to). A new entity
    500), and inside it calls `authorize(...)` from `@sssb/kit/authz/authorize` on a path every request takes (never
    inside a condition, a loop or a `try` that swallows its refusal), before it reads or changes the record:
     - the actor is `const user = await auth.requireUser()`, never a parameter or the body;
-    - the org is the session's: `user.orgSlug`, or the id `orgIdForSlug` (`@sssb/kit/db/org-lookup`) gives for it after
-      `tenantIdForSlug` (`@sssb/kit/db/tenant-lookup`), never one the request names;
+    - the org is the session's: `user.orgSlug`, or the `id` of `await sessionOrgOf(db, user)`
+      (`@sssb/kit/db/session-scope`; null is a 404), never one the request names;
     - the body is `readJsonObject(request)` and an `[id]` is `requireUuidParam(...)`, both from
       `@sssb/kit/server-lib/route-respond`; the browser sends a JSON content type;
     - a person who may not act gets the same answer whether or not the record exists. Where the rule needs only the

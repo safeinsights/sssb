@@ -63,7 +63,7 @@ function warnUnread(user: AuthUser, org: string): void {
               : `no kit lookup in this process has read the org id ${named}`
     console.warn(
         `SSSB authorize: refused an org as the session's active org because ${what}. Resolve the tenant and the org on ` +
-            'each request with tenantIdForSlug and orgIdForSlug (@sssb/kit/db/tenant-lookup, @sssb/kit/db/org-lookup): an ' +
+            'each request with sessionOrgOf (@sssb/kit/db/session-scope), or with tenantIdForSlug and orgIdForSlug: an ' +
             "id from a query of the app's own, or from a lookup cached across requests (unstable_cache, 'use cache'), " +
             'is not counted, and passes only where another request has read the same row.',
     )
@@ -81,7 +81,7 @@ function warnUnread(user: AuthUser, org: string): void {
  * product query still runs inside withTenant — see the decision log.
  *
  * `activeOrgId` is the session's ACTIVE org, bound to the session (safeinsights/sssb#377): `user.orgSlug` itself, or
- * the id of that org's row in the session's tenant as the kit's lookups resolve it (`orgIdForSlug`,
+ * the id of that org's row in the session's tenant as the kit's lookups resolve it (`sessionOrgOf`, `orgIdForSlug`,
  * `orgIdentityForSlug`, `tenantIdForSlug`, from `@sssb/kit/db/*`, or a helper of the kit's built on them). The role is
  * the one the person holds in that org, so judging them in any other would carry it there. A person who must be judged
  * in another org has no session role there: read their standing in it through the auth port

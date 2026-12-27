@@ -25,9 +25,11 @@ export function noteSessionOrg(row: { tenantSlug: string; tenantId: string; orgS
 /**
  * For a route test of a fresh server instance (safeinsights/sssb#949): forgets every org and tenant row the kit's
  * lookups noted in this process, as a cold instance starts with none. `authorize(user, orgId, …)` then accepts an org id
- * only once a lookup of the request in hand has read its row again, so a route that takes the id another way (a query
- * of its own, a memo a wrapper filled on an earlier request, a lookup through another module that caches it) answers
- * 403 here as it would on a fresh instance in production, where in development another request had read the row.
+ * only once a read of the kit's in the request in hand has noted its row again, so a route that takes the id another way
+ * (a query of its own, a memo a wrapper filled on an earlier request, a lookup through another module that caches it)
+ * answers 403 here as it would on a fresh instance in production, where in development another request had read the row.
+ * The configured auth port's read of the session's team is such a read, where the identity provider's organizations place
+ * people; under a fixed org source, or with an auth port the test stands in for, there is none.
  *
  *     it('serves a session on a fresh instance', async () => {
  *         expect((await GET(request())).status).toBe(200) // warms whatever the route keeps

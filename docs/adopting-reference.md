@@ -1671,15 +1671,16 @@ and the static demo read the same object from the identity seam's `personalToken
 
 **Your routes must authorize reads.** A session's org says where a person is placed, not that they may read there: with
 a fixed org source, every user the provider signs in is placed in your home org. A route that lists the org's data by
-the session's org alone (`orgIdForSlug(db, tenantId, user.orgSlug)` and a query) shows it to all of them. Authorize every
-org-scoped read, as the starter's `apps/starter/src/app/api/items/route.ts` GET does (`authorize(user, orgId, 'read', …)`),
+the session's org alone (`sessionOrgOf(db, user)` and a query) shows it to all of them. Authorize every
+org-scoped read, as the starter's `apps/starter/src/app/api/items/route.ts` GET does (`authorize(user, org.id, 'read', …)`),
 and check yours before you switch to a fixed org source.
 
 **The org a route authorizes in is the session's, resolved by the kit on each request.** `authorize` accepts the
-session's org slug, or the id `orgIdForSlug` read for it after `tenantIdForSlug` read the session's tenant, both on
-the request in hand: an id from a query of your own, or from a lookup cached across requests, is refused once the
-process holds no such read, which on a fresh server instance means every person (the guide's "Authorization" section).
-A route test that mocks the two lookups says which row they stand for with `noteSessionOrg` from
+session's org slug, or the id the kit's latest read gave it: what `sessionOrgOf(db, user)` answers
+(`@sssb/kit/db/session-scope`), or `orgIdForSlug` after `tenantIdForSlug`, on the request in hand. An id from a query
+of your own, or from a lookup cached across requests, is refused once it is stale, and where the process holds no such
+read, which under a fixed org source means every person on a fresh server instance (the guide's "Authorization" section).
+A route test that mocks `tenantIdForSlug` and `orgIdForSlug`, which `sessionOrgOf` falls back to, says which row they stand for with `noteSessionOrg` from
 `@sssb/kit/testing/session-org`.
 
 **An identity-provider instance shared with another product admits all its users.** Everyone who can sign in to the

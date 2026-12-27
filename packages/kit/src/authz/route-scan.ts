@@ -936,7 +936,7 @@ function actorNote(facts: HandlerFacts): string {
         `replays the person as they were when the page rendered.` +
         (refusals.some((refusal) => refusal.includes(ORG_REFUSAL))
             ? ` Judge a session's person in their session's active org, \`user.orgSlug\` or the id the kit's lookups ` +
-              `resolve for it (\`orgIdForSlug(db, tenantId, user.orgSlug)\`), never an org the request names: their role ` +
+              `resolve for it (\`sessionOrgOf(db, user)\`), never an org the request names: their role ` +
               `is the one they hold in that org (safeinsights/sssb#377).`
             : '')
     )
