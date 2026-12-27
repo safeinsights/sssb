@@ -19,8 +19,9 @@ import { makeTestTmpDir } from '../../testing/tmp-dir'
  *  - CONTRACT_DATABASE_URL set (CI's service container): that server, which several suites share, each in its own
  *    database. The URL must be a SUPERUSER's, to a database that already exists (`postgres`).
  *  - unset (a developer's machine): an embedded-postgres of the suite's own, on `port` (or CONTRACT_PG_PORT), or on
- *    another port when that one turns out to be taken (PORT_TRIES), its data in a scratch directory, stopped when the suite ends. `embedded-postgres` is an OPTIONAL peer of
- *    @sssb/kit, loaded only in this mode (docs/decision-log.md, "The contract runner ships in @sssb/kit/testing").
+ *    another port when that one turns out to be taken (PORT_TRIES), its data in a scratch directory, stopped when the
+ *    suite ends. `embedded-postgres` is an OPTIONAL peer of @sssb/kit, loaded only in this mode (docs/decision-log.md,
+ *    "The contract runner ships in @sssb/kit/testing").
  */
 
 /**
@@ -144,7 +145,7 @@ export const PORT_TRIES = 5
 
 /**
  * Where a replacement port comes from: below Linux's ephemeral range (32768) and macOS's (49152), so the OS never hands
- * one to an outbound connection, and clear of the ports `@sssb/tools/ports` gives out.
+ * one to an outbound connection, and clear of the bands `@sssb/tools/ports` derives from.
  */
 const RETRY_PORTS = { start: 30_000, size: 2_768 }
 
@@ -190,8 +191,8 @@ async function startOnPort(label: string, port: number): Promise<EmbeddedServer 
         await server.initialise()
         await server.start()
     } catch (error) {
-        // embedded-postgres stops every server it made when the process exits, and waits for good on one already gone:
-        // it must not take this one for running.
+        // embedded-postgres stops every server it made when the process exits, and its stop never settles for one already
+        // gone, which would hold up the exit: it must not take this one for running.
         Reflect.set(server, 'process', undefined)
         if (portTaken(log.tail())) return { taken: log.tail() }
         // embedded-postgres's `start` rejects with nothing when the server exits before it says it is ready.

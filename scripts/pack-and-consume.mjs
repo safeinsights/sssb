@@ -1023,8 +1023,8 @@ function unitTests() {
 /**
  * Each app's contract suite (`tests/contract`, which calls `@sssb/kit/testing/contract`) RUN from the tarball, under
  * the consumer's own contract config, on an embedded Postgres of its own (`embedded-postgres`, the starter's
- * devDependency and the framework's optional peer) on the run's contract port; CONTRACT_DATABASE_URL is blanked so a developer's
- * server is never used. Held, like the unit suite, to every contract test the PACKED registry names.
+ * devDependency and the framework's optional peer) on the run's contract port; CONTRACT_DATABASE_URL is blanked so a
+ * developer's server is never used. Held, like the unit suite, to every contract test the PACKED registry names.
  */
 function contractTests() {
     mkdirSync(REPORTS, { recursive: true })
