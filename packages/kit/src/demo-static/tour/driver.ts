@@ -305,7 +305,7 @@ export function firstShown(selector: string): HTMLElement | null {
     return null
 }
 
-/** The actions that resolve a selector to its first shown match: the ones the ghost's cursor goes to and acts on. */
+/** The actions that resolve a selector to its first shown match. */
 const PREFERS_SHOWN = new Set(['click', 'move', 'type'])
 const cursor = () => document.getElementById(CURSOR_ID)
 
@@ -403,8 +403,8 @@ async function waitForTarget(ctx: ScriptContext, selector: string, timeoutMs: nu
 }
 
 /**
- * Whether an optional click has something shown to press. What is on the page but not shown has been drawn: once the
- * page is at rest, it stays that way. Nothing on the page yet may still be drawing, so it is waited for a while.
+ * Whether an optional click has something shown to press. A target on the page but not shown is judged again once the
+ * page is at rest. Nothing on the page yet may still be drawing, so it is waited for a while.
  */
 async function anythingShown(ctx: ScriptContext, selector: string): Promise<boolean> {
     if (firstShown(selector)) return true
@@ -606,7 +606,7 @@ async function pressAt(ctx: ScriptContext, action: string, selector: string, lan
 async function clickAction(ctx: ScriptContext, selector: string, lands?: PressLands, optional?: boolean) {
     // Nothing shown to press is no miss: the menu an optional click opens is not folded here.
     if (optional) {
-        // Looked at once a leaving card has gone, as the press itself does, so what is found is what is pressed.
+        // Looked at once a leaving card has gone, as the press itself does, so no card's fade falls between the two.
         await untilCardGone()
         if (!ctx.alive() || !(await anythingShown(ctx, selector))) return
     }

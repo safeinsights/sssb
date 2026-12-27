@@ -17,8 +17,9 @@ phone width. `['click', selector, { optional: true }]` is skipped with no miss w
   until the page is at rest, so a desktop layout pays a few frames.
 - **`optional` is on `click` only.** A skipped `type` or `select` would leave the story saying something that did not
   happen, and a `move` points at what the narration names. Add it to another action when a script needs it.
-- **A skipped optional click leaves no trace.** The bar and the report name misses, and a skip is not one; a script
-  where the skip matters fails at its next action, which names its selector.
+- **A skipped optional click leaves no trace.** The bar and the report name misses, and a skip is not one. A skip that
+  should not have happened is not always a miss at the next action either: a selector with no shown match falls back to
+  its first, and a press there is failed by the walk's `hiddenPress` watcher.
 - **The click guard** (a viewer's click on the step's advance target is Next) takes every leading optional click and
   the first one after them, so on a wide layout the link is still Next.
 - **The showcase's ticket tour** opens its burger only below `md` and presses the drawer's link; a static-demo spec

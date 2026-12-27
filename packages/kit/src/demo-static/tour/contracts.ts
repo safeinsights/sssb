@@ -16,10 +16,11 @@
  * storyboard — twenty lines you can scan — and the driver (./driver.ts) is the only thing that
  * executes them.
  *
- * SELECTOR CONVENTION: any CSS selector resolves (`click`, `move` and `type` take the first match that is SHOWN, else
- * the first match, so a list of alternatives such as a folded menu's item and a header link works), but prefer a role-named hook that survives a
+ * SELECTOR CONVENTION: any CSS selector resolves, but prefer a role-named hook that survives a
  * restyle. Existing `data-testid` attributes ARE such hooks and are reused rather than duplicated;
  * `data-tour="..."` is added only where a screen has no stable hook (see docs/recipes or /sssb:new-tour).
+ * `click`, `move` and `type` take the first match that is SHOWN (./shown.ts), else the first match, so a list of
+ * alternatives, such as a folded menu's item and a header link, works.
  */
 export type TourAction =
     /** Glide the ghost cursor to an element (scrolls it into view first). */
