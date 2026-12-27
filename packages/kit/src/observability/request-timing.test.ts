@@ -5,15 +5,15 @@ import { EventEmitter } from 'node:events'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Kysely, PostgresDialect, sql, type PostgresPool, type PostgresPoolClient } from 'kysely'
+// Next's own record of a request, and the shape of the match it keeps there: a Next that moves either fails here.
+import { addRequestMeta } from 'next/dist/server/request-meta'
+import type { RouteMatch } from 'next/dist/server/route-matches/route-match'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { timedPool } from '../adapters/real/db'
 import { RdsDataDialect, type RdsDataCommand } from '../adapters/real/rds-data-dialect'
 import { REQUEST_TIMING_FIELDS, REQUEST_TIMING_FILTER_PATTERN, type RequestTimingLine } from '../core/log-terms'
 import { startRequestTiming, stopRequestTiming } from './request-timing'
 import { measureDatabaseCall } from './request-timing-probe'
-
-/** What Next keeps on each request it handles: the matched route's definition among it. */
-const NEXT_REQUEST_META = Symbol.for('NextInternalRequestMeta')
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -65,10 +65,15 @@ async function ask(path: string, init?: RequestInit): Promise<RequestTimingLine>
     return lines[before]!
 }
 
+/** Records the route Next matched for `request`, as Next does: its definition's `pathname` is the pattern. */
 function asNext(request: IncomingMessage, pattern: string): void {
-    ;(request as unknown as Record<symbol, unknown>)[NEXT_REQUEST_META] = {
-        match: { definition: { pathname: pattern } },
+    const definition: Omit<RouteMatch['definition'], 'kind'> = {
+        bundlePath: 'app/x',
+        filename: 'x.js',
+        page: `${pattern}/route`,
+        pathname: pattern,
     }
+    addRequestMeta(request, 'match', { definition, params: undefined } as RouteMatch)
 }
 
 describe('the request-timing line', () => {

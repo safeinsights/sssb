@@ -20,6 +20,9 @@
  * - `auditPurged`: the scheduled tick deleted audit rows older than the deployment's period (safeinsights/sssb#982,
  *   `server-lib/audit-retention.ts`), once per tick that deleted any, with its counts as `key=value` fields
  *   (`deleted`, `tenants`, `retentionDays`, `more`), on `console.info`.
+ *
+ * And the request-timing line ({@link RequestTimingLine}, safeinsights/sssb#1237): a JSON line per request, for an app
+ * that turns it on, matched by {@link REQUEST_TIMING_FILTER_PATTERN}.
  */
 import terms from './log-terms.json'
 
