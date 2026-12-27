@@ -271,6 +271,15 @@ const KEEPS_SCHEMA = new Set([
     'show',
     'savepoint',
     'release',
+    'notify',
+    'declare',
+    'fetch',
+    'move',
+    'close',
+    'copy',
+    'analyze',
+    'analyse',
+    'refresh',
 ])
 
 /**
@@ -284,12 +293,12 @@ export function mayChangeSchema(sql: string): boolean {
 }
 
 /** Statements that change no schema, but after which a transaction's answers and everyone else's are not each other's. */
-const SETS_APART = new Set(['lock', 'rollback', 'truncate'])
+const SETS_APART = new Set(['lock', 'rollback', 'truncate', 'reset', 'discard'])
 
 /**
  * Whether what the transaction that sends `sql` knows of a statement is its own from then on, though the schema is as it was:
- * a lock a PREPARE waits for, a `ROLLBACK TO` that takes a change back, or a `search_path` of its own, under which the same
- * name is another table.
+ * a lock a PREPARE waits for, a `ROLLBACK TO` that takes a change back, or a `search_path` of its own or reset, under which
+ * the same name is another table.
  */
 export function setsApart(sql: string): boolean {
     return SETS_APART.has(leadingKeyword(sql)) || /search_path/i.test(sql)

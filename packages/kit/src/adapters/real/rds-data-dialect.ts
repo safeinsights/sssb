@@ -295,8 +295,13 @@ const SHARED_WAIT_MS = 5000
 /** The one-call describe (migration 0047), whether the database has it and lets this role call it, and its answer when not. */
 const DESCRIBE = 'SELECT public.sssb_describe(CAST(:kp1 AS text)) AS types'
 const HAS_DESCRIBER = `SELECT has_function_privilege(to_regprocedure('public.sssb_describe(text)'), 'EXECUTE') IS TRUE AS present`
-const NOT_ALLOWED = /permission denied for function sssb_describe/
-const NOT_CALLABLE = new RegExp(`function public\\.sssb_describe\\(text\\) does not exist|${NOT_ALLOWED.source}`)
+const NOT_CALLABLE =
+    /function public\.sssb_describe\(text\) does not exist|permission denied for function sssb_describe/
+
+interface DescriberSeen {
+    readonly present: boolean
+    readonly at: number
+}
 
 /** What the drivers of this process have learned of one database. */
 interface DatabaseMemory {
@@ -304,13 +309,11 @@ interface DatabaseMemory {
     readonly types: Map<string, { readonly types: readonly string[]; readonly at: number }>
     /** The describes in flight outside any transaction, by SQL text; and the opening call, under `HAS_DESCRIBER`. */
     readonly asking: Map<string, Promise<unknown>>
-    /** Whether the database has `public.sssb_describe`, as last seen; undefined until it is. */
-    describer: { readonly present: boolean; readonly at: number } | undefined
     /**
-     * A role some transaction switched to may not call it, though the login may: no transaction calls it again. Apart from
-     * `describer`, which the login answers.
+     * Whether `public.sssb_describe` is there to call, as last seen by the login outside a transaction, and by whatever role
+     * a transaction had switched to. Two answers, since the role may lack a grant the login needs none of.
      */
-    refusedInside: boolean
+    readonly describer: { outside?: DescriberSeen; inside?: DescriberSeen }
     /** When the database last answered a call. */
     answeredAt: number
 }
@@ -326,7 +329,7 @@ const memories = (): Map<string, DatabaseMemory> =>
     ((globalThis as { [MEMORIES]?: Map<string, DatabaseMemory> })[MEMORIES] ??= new Map())
 
 function emptyMemory(answeredAt: number): DatabaseMemory {
-    return { types: new Map(), asking: new Map(), describer: undefined, refusedInside: false, answeredAt }
+    return { types: new Map(), asking: new Map(), describer: {}, answeredAt }
 }
 
 class RdsDataDriver implements Driver {
@@ -509,8 +512,8 @@ class RdsDataDriver implements Driver {
 
         // From here on, whatever becomes of the statement: what is known of a statement's types may no longer hold in
         // this transaction, nor what it learns hold outside it.
-        const changesSchema = mayChangeSchema(compiled.sql)
-        if (transactionId && (changesSchema || setsApart(compiled.sql) || compiled.sql.includes(MIGRATION_LOCK_ID))) {
+        const changesSchema = mayChangeSchema(compiled.sql) || compiled.sql.includes(MIGRATION_LOCK_ID)
+        if (transactionId && (changesSchema || setsApart(compiled.sql))) {
             conn.ownTypes = new Map()
             conn.changedSchema ||= changesSchema
         }
@@ -541,8 +544,8 @@ class RdsDataDriver implements Driver {
      * Inside a transaction it asks there and nowhere else. A PREPARE that fails has found the same error the statement
      * would have, and aborts the transaction exactly as the statement would.
      *
-     * A transaction that may have changed the schema, and the migrator's from its first statement, KEEPS TO ITSELF: it
-     * reads no answer from the cache, which holds the columns as they were, and puts none in it, since it may still roll
+     * A transaction that may have changed the schema, the migrator's from its first statement, or one set apart another way
+     * (`setsApart`), KEEPS TO ITSELF: it reads no answer from the cache, which holds the columns as they were, and puts none in it, since it may still roll
      * back. What it learns is its own until its next such statement.
      */
     private async parameterTypes(sql: string, count: number, conn: RdsDataConnection): Promise<readonly string[]> {
@@ -579,15 +582,18 @@ class RdsDataDriver implements Driver {
      */
     private async sharing<T>(key: string, ask: (deadline?: number) => Promise<T>): Promise<T> {
         const { asking } = this.memory
-        const pending = asking.get(key) as Promise<T> | undefined
-        let deadline: number | undefined
-        if (pending) {
-            // This wait is part of the one for a paused cluster, which does not start over if it must ask for itself.
-            deadline = Date.now() + this.resumeBudgetMs
+        const began = Date.now()
+        let pending = asking.get(key) as Promise<T> | undefined
+        const joined = pending !== undefined
+        while (pending) {
             const answer = await answerWithin(pending, SHARED_WAIT_MS)
-            if (answer) return answer.value
+            if (typeof answer === 'object') return answer.value
+            // Of those that gave up on it together, one has asked again: the rest join that.
+            const newer = asking.get(key) as Promise<T> | undefined
+            pending = answer === 'late' && newer !== pending ? newer : undefined
         }
-        const asked = ask(deadline)
+        // A wait on another's call is part of the wait for a paused cluster, which does not start over here.
+        const asked = ask(joined ? began + this.resumeBudgetMs : undefined)
         asking.set(key, asked)
         try {
             return await asked
@@ -608,37 +614,37 @@ class RdsDataDriver implements Driver {
 
     /** Whether the database has the describe function and this role may call it: answered, not refused, when it has none. */
     private async askForDescriber(transactionId: string | undefined, deadline?: number): Promise<boolean> {
+        const { describer } = this.memory
         const out = await this.statement(HAS_DESCRIBER, transactionId, undefined, 'describe', deadline)
         const present = out.records?.[0]?.[0]?.booleanValue === true
-        this.memory.describer = { present, at: Date.now() }
+        describer[transactionId ? 'inside' : 'outside'] = { present, at: Date.now() }
         return present
     }
 
-    /** Whether the function is there, as far as is known: undefined when that must be asked. */
-    private knownDescriber(): boolean | undefined {
-        const seen = this.memory.describer
+    /** What was seen of the function, or undefined when it was not, or was missed too long ago to go by. */
+    private describerSeen(where: 'outside' | 'inside'): boolean | undefined {
+        const seen = this.memory.describer[where]
         return seen && (seen.present || Date.now() - seen.at < NO_DESCRIBER_TTL_MS) ? seen.present : undefined
     }
 
     private async describeInside(sql: string, transactionId: string): Promise<readonly string[]> {
         const text = describableSql(sql)
-        // The function refuses a semicolon (its migration says why), and a call to one that is not there would abort the
-        // transaction: so it is called only once it has been seen.
-        const mayCall =
-            !text.includes(';') &&
-            !this.memory.refusedInside &&
-            (this.knownDescriber() ?? (await this.askForDescriber(transactionId)))
-        if (!mayCall) return this.inferredTypes(sql, transactionId)
-        return this.describeInOneCall(text, transactionId)
+        // The function refuses a semicolon (its migration says why).
+        if (text.includes(';')) return this.inferredTypes(sql, transactionId)
+        // A call to one that is not there would abort the transaction, so it is made only once it has been seen. The login's
+        // answer will do until a transaction has had one of its own.
+        const seen = this.memory.describer.inside ? this.describerSeen('inside') : this.describerSeen('outside')
+        const present = seen ?? (await this.askForDescriber(transactionId))
+        return present ? this.describeInOneCall(text, transactionId) : this.inferredTypes(sql, transactionId)
     }
 
     private async describeOutside(sql: string, deadline?: number): Promise<readonly string[]> {
         const text = describableSql(sql)
-        if (!text.includes(';') && this.knownDescriber() !== false) {
+        if (!text.includes(';') && this.describerSeen('outside') !== false) {
             try {
                 return await this.describeInOneCall(text, undefined, deadline)
             } catch (error) {
-                if (this.knownDescriber() !== false) throw error
+                if (this.describerSeen('outside') !== false) throw error
             }
         }
         // PREPARE and the read of what it made must share a connection: a short transaction of their own.
@@ -665,14 +671,15 @@ class RdsDataDriver implements Driver {
         transactionId: string | undefined,
         deadline?: number,
     ): Promise<readonly string[]> {
+        const { describer } = this.memory
+        const where = transactionId ? 'inside' : 'outside'
         try {
             const out = await this.statement(DESCRIBE, transactionId, [toSqlParameter(1, text)], 'describe', deadline)
-            this.memory.describer = { present: true, at: Date.now() }
+            describer[where] = { present: true, at: Date.now() }
             return typesIn(out)
         } catch (error) {
             if (error instanceof Error && NOT_CALLABLE.test(error.message)) {
-                if (transactionId && NOT_ALLOWED.test(error.message)) this.memory.refusedInside = true
-                else this.memory.describer = { present: false, at: Date.now() }
+                describer[where] = { present: false, at: Date.now() }
             }
             throw error
         }
@@ -814,8 +821,8 @@ class RdsDataConnection implements DatabaseConnection {
      */
     failed = false
     /**
-     * The types this transaction has learned for itself, once it may have changed the schema; undefined before that, and
-     * for a transaction that never does (`RdsDataDriver.parameterTypes`).
+     * The types this transaction has learned for itself, once it keeps to itself (`RdsDataDriver.parameterTypes`); undefined
+     * before that, and for a transaction that never does.
      */
     ownTypes: Map<string, readonly string[]> | undefined
     /** It may have changed what other statements' types are, once it commits. */
@@ -862,17 +869,17 @@ function isTransactionGone(error: unknown): boolean {
     return error.name === 'TransactionNotFoundException' || /transaction\b.*\bnot found/i.test(error.message)
 }
 
-/** `pending`'s answer, or undefined when it fails or has not come within `ms`. */
-async function answerWithin<T>(pending: Promise<T>, ms: number): Promise<{ readonly value: T } | undefined> {
+/** `pending`'s answer, or why there is none: it failed, or it has not come within `ms`. */
+async function answerWithin<T>(pending: Promise<T>, ms: number): Promise<{ readonly value: T } | 'failed' | 'late'> {
     let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), ms)
+    const late = new Promise<'late'>((resolve) => {
+        timer = setTimeout(() => resolve('late'), ms)
     })
     try {
         return await Promise.race([
             pending.then(
                 (value) => ({ value }),
-                () => undefined,
+                () => 'failed' as const,
             ),
             late,
         ])

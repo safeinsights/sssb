@@ -87,7 +87,11 @@ describe('what the driver learns of a database', () => {
         vi.useFakeTimers()
         const on = { secretArn: randomUUID(), database: 'app' }
         let frozen = true
-        const { db, asked } = await driver(on, true, () => (frozen ? new Promise(() => {}) : undefined))
+        const { db, asked } = await driver(
+            on,
+            true,
+            () => new Promise((resolve) => void (frozen || setTimeout(resolve, 10))),
+        )
         void read(db)
         await vi.advanceTimersByTimeAsync(0)
         frozen = false
@@ -95,9 +99,13 @@ describe('what the driver learns of a database', () => {
         await vi.advanceTimersByTimeAsync(4999)
         expect(asked()).toBe(1)
         await vi.advanceTimersByTimeAsync(1)
+        await vi.advanceTimersByTimeAsync(100)
         await Promise.all(joined)
-        await read(db)
-        expect(asked()).toBeLessThanOrEqual(3)
+        const again = read(db)
+        await vi.advanceTimersByTimeAsync(100)
+        await again
+        // Those who gave up together asked once between them.
+        expect(asked()).toBe(2)
     })
 
     /** A read held in flight across a schema change, whose commit answers or is lost. */

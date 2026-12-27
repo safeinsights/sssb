@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { ExecuteStatementCommand } from '@aws-sdk/client-rds-data'
 import { AbortedTransactionError, sql, type Kysely, type RawBuilder } from 'kysely'
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { down, up } from '../../db/migrations/0047_describe_statement'
 import type { DB } from '../../db/schema'
 import type { DbPort } from '../../ports/db'
@@ -158,7 +158,14 @@ describe('a role that may not call the function', () => {
             await asLogin.db.selectFrom('tenants').select('name').where('slug', '=', 'none').execute()
             expect(inOneCall(asLogin.sent)).toHaveLength(3)
             expect(await inTenant()).toBe('ran')
+            // Granted again, it is used again once the refusal is old: asked about as app_user, so nothing is lost.
+            await sql`grant execute on function public.sssb_describe(text) to app_user`.execute(superuser)
+            vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 6 * 60_000 })
+            const from = asLogin.sent.length
+            expect(await inTenant()).toBe('ran')
+            expect(inOneCall(asLogin.sent.slice(from))).toHaveLength(1)
         } finally {
+            vi.useRealTimers()
             await sql`grant execute on function public.sssb_describe(text) to public, app_user`.execute(superuser)
         }
     })

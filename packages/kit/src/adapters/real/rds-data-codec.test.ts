@@ -175,6 +175,10 @@ describe('mayChangeSchema: anything not known to keep the schema', () => {
         'lock table t',
         'rollback to savepoint a',
         'set local search_path = a, b',
+        'notify changed',
+        'fetch 10 from c',
+        'refresh materialized view v',
+        'reset all',
     ])('keeps it: %s', (sql) => {
         expect(mayChangeSchema(sql)).toBe(false)
     })
@@ -202,6 +206,8 @@ describe('setsApart: what makes a transaction’s answers its own', () => {
         ["select set_config('role', 'app_user', true)", false],
         ['insert into t default values', false],
         ['savepoint a', false],
+        ['reset all', true],
+        ['notify changed', false],
     ])('%s: %s', (sql, expected) => {
         expect(setsApart(sql)).toBe(expected)
     })
