@@ -13,8 +13,10 @@ before they answer, so the request after one no longer pays that work. Paid on t
 a keep-alive connection's next request reset (`ECONNRESET`). The simulated database also holds a query asked for while
 one of them runs, through `getDb()` or `withTenant`, and then runs it on the new world. A request that straddled a
 reset could otherwise query a world whose tables did not exist yet and answer 500 (`42P01`). A service token minted
-across a reset (`mintServiceToken`) names the new world's team. Nothing changes in a deployment: its database has no
-reset.
+across a reset (`mintServiceToken`) names the new world's team. In a test, `closeFakeDb()`
+(`@sssb/kit/adapters/fake/db`) now also retires every handle `getDb()` handed out before it: a query on one is refused
+with an error that says so, where it used to reach the closed database, and `getDb()` hands out a new one. Nothing
+changes in a deployment: its database has no reset.
 
 **Now deletable.** In your e2e specs, a `connection: close` header on a Simulator reset, a retry around the first
 request after one, or a wait after a reset before the next database call, where it is there only for these.

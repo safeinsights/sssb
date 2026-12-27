@@ -181,7 +181,8 @@ export async function assertSnapshotEngine(snapshotDataDir: string): Promise<voi
 
 /**
  * Where a dialect's queries run: one pglite, or a function that answers the one to use, asked each time the connection
- * is taken and while it is held (the simulated world's database, ./db.ts, whose pglite a Simulator reset replaces).
+ * is taken, once the dialect's lock is held (the simulated world's database, ./db.ts, whose pglite a Simulator reset
+ * replaces).
  */
 export type PGliteSource = PGlite | (() => Promise<PGlite>)
 
@@ -206,7 +207,7 @@ class ConnectionLock {
  * shared connection serialized by a lock — fine for dev and tests, and one more reason all
  * tenant context is transaction-scoped (`SET LOCAL`), never session-level. The lock is the dialect's, so every driver
  * it makes (one per Kysely built over it) takes turns on it, and `exclusive` takes it for work of its own: the
- * simulated world's reset and restore (./db.ts) rewrite the world while holding it, so no query runs on a world that
+ * simulated world's reset, save and restore (./db.ts) rewrite the world while holding it, so no query runs on a world that
  * is being replaced, and every query asked for meanwhile runs on the new one.
  *
  * One connection also means that code inside a transaction which asks for a connection of its own (a nested
@@ -246,11 +247,16 @@ export class PGliteDialect implements Dialect {
     }
     /**
      * Runs `work` holding the dialect's one connection: it starts once whoever holds the connection has released it, and
-     * every query asked for meanwhile waits until it has settled. Refused inside a transaction of this dialect's, which
-     * holds the connection itself.
+     * every query asked for meanwhile waits until it has settled. Refused inside a transaction `insideTransaction`
+     * marks, which holds the connection itself and would wait for `work` forever.
      */
     async exclusive<T>(work: () => Promise<T>): Promise<T> {
-        this.#refuseInsideTransaction()
+        if (this.insideOpenTransaction()) {
+            throw new Error(
+                'SSSB fake database: a world reset, save or restore was asked for inside a withTenant transaction, which ' +
+                    'holds the one connection it waits for. Ask for it outside the transaction.',
+            )
+        }
         const release = await this.#lock.acquire()
         try {
             return await work()
