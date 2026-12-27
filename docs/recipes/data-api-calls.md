@@ -55,8 +55,9 @@ calls, but the request waits for only 4 of them, where one block with both reads
 new server it is 12 calls and a wait of 6, against 8 and 8. Merge them to make fewer calls, not to answer sooner.
 
 `keysetPage` opens its own `withTenant`, as some other functions of SSSB's that take `db` do. Keep two blocks, too,
-where a call to a provider or a model comes between them (the Data API ends a transaction left idle for three minutes),
-or where one must commit whether or not the other does.
+where something else comes between them, such as a provider, a model or storage (the Data API ends a transaction left
+idle for three minutes), where one must commit whether or not the other does, where a failed statement is tried again,
+or where a job commits in batches.
 
 ## A list and its total
 
@@ -72,18 +73,18 @@ const page = await keysetPage(db, { tenantId: org.tenantId, after, limit }, (trx
         )
         .where('org_id', '=', org.id),
 )
-const total = Number(page.rows[0]?.total ?? 0)
+const total = page.rows[0] ? Number(page.rows[0].total) : after ? null : 0
 ```
 
 Not `count(*) over ()`: `keysetPage` adds the cursor to your query, so from the second page on a window counts only the
-rows from the cursor on. An empty page carries no total: 0 is right for an empty first page, and an empty page after a
-cursor says nothing about it.
+rows from the cursor on. An empty page carries no total, so the snippet says it is unknown (`null`) after a cursor.
 
 ## Writes
 
 - A multi-row insert, `.values(rows)`, is one call. A statement's text holds at most 65,536 characters, so split a very
   large one, into inserts in the same `withTenant`.
 - Each number of rows is a statement of its own, so each is described on its own.
+- Many audit rows are one call too: `recordAuditEventsIn` (`@sssb/kit/db/audit`). Each event still gets its row.
 - SSSB's driver sends no `BatchExecuteStatement`. A multi-row insert already does that job in one call.
 
 ## Raw SQL: cast every parameter
@@ -98,6 +99,8 @@ await sql`select id from items where org_id = ${org.id}::uuid and title = ${titl
 - A one-word built-in name (`uuid`, `text`, `int`, `bigint`, `bool`, `numeric`, `date`, `timestamptz`, `jsonb`; an array
   `[]` is fine). Not `timestamp with time zone` or `double precision`, not a domain or an enum of yours, not a quoted or
   schema-qualified name.
+- Cast to the column's own type, since a cast to another can change what matches, or keep an index from being used. Where
+  the column's type is not one of these, leave the statement uncast: it costs one describe.
 - Never a length: `::varchar(3)` cuts a long value off, where the same value stored uncast is refused.
 
 A statement Kysely builds with parameters is described once per server, and again when that is five minutes old. Leave
@@ -142,9 +145,9 @@ stands beside it. What it changes:
 
 ## Audited reads
 
-A read that must be on the trail does its check, the count its rate limit needs and `recordAuditEventIn` in one
-`withTenant`, and returns the secret only after that commits (SSSB's guide, topic `data`). One block is also the cheapest
-way to write it. A limit that must hold against requests at the same instant needs a lock taken first, as any count does.
+A read that must be on the trail does its count and `recordAuditEventIn` beside the read in one `withTenant`, after
+`authorize`, and returns the secret only after that commits. SSSB's guide, topic `data`, has the whole rule, the refusal
+that has to be counted and the lock a limit needs included. One block is also the cheapest way to write it.
 
 ## What saves no call
 

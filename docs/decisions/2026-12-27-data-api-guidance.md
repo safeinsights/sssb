@@ -7,16 +7,17 @@ This answers the issue's three open questions.
 
 ## Where it goes
 
-- **The guide (`data` topic) holds what binds every app**, two rules: never one `withTenant` after another where one
-  would hold both, and an audited read commits its audit row before it answers. Both hold on every transport. One line
+- **The guide (`data` topic) holds what binds every app**, two rules: no `withTenant` after another for work one would
+  hold, and an audited read commits its audit row before it answers. Both hold on every transport. One line
   there names the recipe.
 - **`docs/recipes/data-api-calls.md` holds the transport advice and its counts.** Not the Data API runbook, which is the
   procedure an operator runs once to prove the transport live, and not the guide, which every agent reads before a query
   and which would then carry numbers that go stale with each change to the driver.
 
-The issue's rule was "one `withTenant` per route". It is narrower here, because two shapes are right. Two blocks that
-run side by side make the request wait for fewer calls than one holding both (4 against 5, warm). And `keysetPage`
-opens its own.
+The issue's rule was "one `withTenant` per route". It is narrower here, because other shapes are right. Two blocks
+that run side by side make the request wait for fewer calls than one holding both (4 against 5, warm). `keysetPage`
+opens its own. And work outside the database, a commit that must stand alone, a retry and a job's batches each need a
+block apart; an independent review of the first wording found that a rule reading "never" forbade them.
 
 ## The bell feed
 
@@ -28,6 +29,9 @@ polls every 30 seconds in each open tab. Nothing is built here. It is safeinsigh
 In the `data` topic, after the rule that a change writes its audit row in its own transaction, which it extends. A route
 that reveals something is written from that topic. The `teams-and-audit` topic's audit rules are about showing the
 trail, what SSSB records itself and how long it is kept.
+
+The same review added three things to the rule. A refusal that is counted or recorded has to commit, since a throw
+inside the block erases it. A limit needs a lock. And a paged read's audit row cannot share `keysetPage`'s transaction.
 
 ## What was measured, and what was left out
 
