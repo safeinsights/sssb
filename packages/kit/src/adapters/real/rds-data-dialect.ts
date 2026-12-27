@@ -40,6 +40,7 @@ import {
     toSqlParameter,
     unsupportedStatement,
 } from './rds-data-codec'
+import { measureDatabaseCall, type DatabaseCallKind } from '../../observability/request-timing-probe'
 import { DatabaseUnavailableError } from '../../ports/errors'
 import { RESUME_BUDGET_MS, ResumeWait, unavailable, unavailableReason, wasCancelledUnrun } from './rds-data-resume'
 
@@ -451,7 +452,7 @@ class RdsDataDriver implements Driver {
 
         const name = `sssb_describe_${randomUUID().replace(/-/g, '')}`
         const describe = async (txId: string): Promise<readonly string[]> => {
-            await this.statement(`PREPARE ${name} AS ${describableSql(sql)}`, txId)
+            await this.statement(`PREPARE ${name} AS ${describableSql(sql)}`, txId, undefined, 'describe')
             // format_type(t, -1), not t::text: regtype prints `character` and `bit`, which a CAST reads as
             // char(1) and bit(1). And a domain is walked down to its base type first: an explicit cast to a
             // domain over char(3) or varchar(3) truncates, where node-postgres's input path errors on the
@@ -472,8 +473,10 @@ class RdsDataDriver implements Driver {
                     WHERE ty.typtype <> 'd' ORDER BY w.i
                 ) AS types`,
                 txId,
+                undefined,
+                'describe',
             )
-            await this.statement(`DEALLOCATE ${name}`, txId)
+            await this.statement(`DEALLOCATE ${name}`, txId, undefined, 'describe')
             const types = out.records?.[0]?.[0]?.arrayValue?.stringValues
             if (!types || types.some((type) => type === null)) {
                 throw new Error('RDS Data API: could not read the parameter types Postgres inferred')
@@ -488,14 +491,16 @@ class RdsDataDriver implements Driver {
             const { resourceArn, secretArn, database } = this.config
             const begun = (await this.call(
                 new BeginTransactionCommand({ resourceArn, secretArn, database }),
+                'describe',
             )) as BeginTransactionCommandOutput
             const txId = begun.transactionId!
             try {
                 types = await describe(txId)
             } finally {
-                await this.call(new RollbackTransactionCommand({ resourceArn, secretArn, transactionId: txId })).catch(
-                    () => undefined,
-                )
+                await this.call(
+                    new RollbackTransactionCommand({ resourceArn, secretArn, transactionId: txId }),
+                    'describe',
+                ).catch(() => undefined)
             }
         }
 
@@ -508,6 +513,7 @@ class RdsDataDriver implements Driver {
         sql: string,
         transactionId: string | undefined,
         parameters?: ReturnType<typeof toSqlParameter>[],
+        kind: DatabaseCallKind = 'statement',
     ): Promise<ExecuteStatementCommandOutput> {
         const { resourceArn, secretArn, database } = this.config
         return (await this.call(
@@ -523,6 +529,7 @@ class RdsDataDriver implements Driver {
                 // number that silently loses precision past 2^53.
                 resultSetOptions: { decimalReturnType: 'STRING', longReturnType: 'STRING' },
             }),
+            kind,
         )) as ExecuteStatementCommandOutput
     }
 
@@ -531,8 +538,16 @@ class RdsDataDriver implements Driver {
      * call outside a transaction that has not been sent yet waits first if a resume is known to be under way. What may
      * be sent again is `mayResend`'s to say; nothing else is, here or in the SDK (`maxAttempts: 1` in ./db-data-api.ts): AWS
      * warns that a retried statement whose first attempt actually finished can write twice.
+     *
+     * Every command this dialect sends passes through here, so here is where the request-timing line
+     * (`@sssb/kit/observability/request-timing`) times the database: `kind` says whether the call is work or part of a
+     * parameter-type describe, and a wait for a resuming cluster is the call's own time.
      */
-    private async call(command: RdsDataCommand): Promise<unknown> {
+    private call(command: RdsDataCommand, kind: DatabaseCallKind = 'statement'): Promise<unknown> {
+        return measureDatabaseCall(kind, () => this.callUntimed(command))
+    }
+
+    private async callUntimed(command: RdsDataCommand): Promise<unknown> {
         let deadline: number | undefined
         const wait = (error?: unknown): Promise<void> => {
             deadline ??= Date.now() + (this.config.resumeBudgetMs ?? RESUME_BUDGET_MS)

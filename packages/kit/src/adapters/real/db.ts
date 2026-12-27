@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
 import type { ConnectionOptions } from 'node:tls'
-import { Kysely, PostgresDialect } from 'kysely'
+import { Kysely, PostgresDialect, type PostgresPool, type PostgresPoolClient } from 'kysely'
 import { Pool, types, type CustomTypesConfig } from 'pg'
 import type { DB } from '../../db/schema'
+import { measureDatabaseCall } from '../../observability/request-timing-probe'
 import type { DbPort } from '../../ports/db'
 import { refuseTlsInUrl, type DatabaseSsl } from './database-transport'
 import { dbPortFor } from './db-port'
@@ -53,7 +54,41 @@ export function createRealDb(databaseUrl: string, ssl: DatabaseSsl): DbPort {
     // any other error the pool emits (a failed connect, a client being removed) has already reached the
     // caller that asked for it, so this listener exists only so the event is not an uncaught exception.
     pool.on('error', () => undefined)
-    return dbPortFor(new Kysely<DB>({ dialect: new PostgresDialect({ pool }) }))
+    return dbPortFor(new Kysely<DB>({ dialect: new PostgresDialect({ pool: timedPool(pool) }) }))
+}
+
+/**
+ * The pool as Kysely sees it, with every acquire and every query timed for the request-timing line
+ * (`@sssb/kit/observability/request-timing`, which does nothing until an app starts it). Kysely sends `begin`,
+ * `commit` and `rollback` as queries, so they are timed with the statements. Each call is timed against the request
+ * current when it starts: a pooled connection's socket keeps the async context of the request that opened it, so
+ * nothing is read from its events. A cursor (a streamed query) passes through untimed; SSSB streams none.
+ */
+export function timedPool(pool: PostgresPool): PostgresPool {
+    // One wrapper per client, so Kysely's own map from a client to its connection keeps finding it.
+    const wrapped = new WeakMap<PostgresPoolClient, PostgresPoolClient>()
+    const timedClient = (client: PostgresPoolClient): PostgresPoolClient => {
+        const known = wrapped.get(client)
+        if (known !== undefined) return known
+        const query = client.query.bind(client) as (...args: unknown[]) => unknown
+        const timed = {
+            query: (...args: unknown[]) =>
+                typeof args[0] === 'string'
+                    ? measureDatabaseCall('statement', async () => query(...args))
+                    : query(...args),
+            release: (...args: unknown[]) => (client.release as (...a: unknown[]) => void)(...args),
+        } as PostgresPoolClient
+        // Kysely reads the backend's pid from the client, as `pg` sets it once connected.
+        Object.defineProperty(timed, 'processID', { get: () => client.processID, enumerable: true })
+        wrapped.set(client, timed)
+        return timed
+    }
+    return {
+        options: pool.options,
+        ...(pool.Client === undefined ? {} : { Client: pool.Client }),
+        connect: async () => timedClient(await measureDatabaseCall('acquire', () => pool.connect())),
+        end: () => pool.end(),
+    }
 }
 
 /**

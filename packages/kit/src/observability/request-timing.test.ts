@@ -1,0 +1,376 @@
+// @vitest-environment node
+import { AsyncResource } from 'node:async_hooks'
+import { channel } from 'node:diagnostics_channel'
+import { EventEmitter } from 'node:events'
+import http, { type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { Kysely, PostgresDialect, sql, type PostgresPool, type PostgresPoolClient } from 'kysely'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { timedPool } from '../adapters/real/db'
+import { RdsDataDialect, type RdsDataCommand } from '../adapters/real/rds-data-dialect'
+import { REQUEST_TIMING_FIELDS, REQUEST_TIMING_FILTER_PATTERN, type RequestTimingLine } from '../core/log-terms'
+import { startRequestTiming, stopRequestTiming } from './request-timing'
+import { measureDatabaseCall } from './request-timing-probe'
+
+/** What Next keeps on each request it handles: the matched route's definition among it. */
+const NEXT_REQUEST_META = Symbol.for('NextInternalRequestMeta')
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+let lines: RequestTimingLine[] = []
+let raw: string[] = []
+let writeFails = false
+const writer = (line: string): void => {
+    if (writeFails) throw new Error('the log is gone')
+    raw.push(line)
+    lines.push(JSON.parse(line) as RequestTimingLine)
+}
+
+type Handler = (request: IncomingMessage, response: ServerResponse) => void | Promise<void>
+let handler: Handler = (_request, response) => void response.end('ok')
+let server: http.Server
+let origin: string
+
+beforeAll(async () => {
+    startRequestTiming({ write: writer })
+    server = http.createServer((request, response) => {
+        Promise.resolve(handler(request, response)).catch((error: unknown) => {
+            response.statusCode = 500
+            response.end(String(error))
+        })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+})
+
+afterAll(async () => {
+    stopRequestTiming()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+})
+
+afterEach(() => {
+    lines = []
+    raw = []
+    writeFails = false
+    handler = (_request, response) => void response.end('ok')
+})
+
+/** Asks the test server, and answers once its line has been written. */
+async function ask(path: string, init?: RequestInit): Promise<RequestTimingLine> {
+    const before = lines.length
+    const response = await fetch(`${origin}${path}`, init)
+    await response.text()
+    for (let i = 0; i < 100 && lines.length === before; i++) await sleep(5)
+    expect(lines.length).toBe(before + 1)
+    return lines[before]!
+}
+
+function asNext(request: IncomingMessage, pattern: string): void {
+    ;(request as unknown as Record<symbol, unknown>)[NEXT_REQUEST_META] = {
+        match: { definition: { pathname: pattern } },
+    }
+}
+
+describe('the request-timing line', () => {
+    it('writes one JSON line per request, its fields in the order log-terms names them', async () => {
+        handler = (request, response) => {
+            asNext(request, '/api/items')
+            response.end('ok')
+        }
+        const line = await ask('/api/items')
+        expect(Object.keys(line)).toEqual([...REQUEST_TIMING_FIELDS])
+        expect(line).toMatchObject({ sssb: 'request-timing', v: 1, route: '/api/items', method: 'GET', status: 200 })
+        expect(line.aborted).toBe(false)
+        expect(raw[0]).not.toContain('\n')
+        expect(REQUEST_TIMING_FILTER_PATTERN).toBe('{ $.sssb = "request-timing" }')
+    })
+
+    it('names the route by its pattern, never the path or the query string', async () => {
+        handler = (request, response) => {
+            asNext(request, '/[locale]/items/[id]')
+            response.end('ok')
+        }
+        const line = await ask('/en/items/4f1c9e7a-0000-4000-8000-0000000000aa?token=hunter2&email=ana%40example.com')
+        expect(line.route).toBe('/[locale]/items/[id]')
+        for (const secret of ['4f1c9e7a', 'hunter2', 'token', 'ana', 'example', '/en/']) {
+            expect(raw[0]).not.toContain(secret)
+        }
+    })
+
+    it('names no route where Next matched none, and still never the path', async () => {
+        const line = await ask('/sign-in?returnTo=%2Fprivate')
+        expect(line.route).toBeNull()
+        expect(raw[0]).not.toContain('sign-in')
+        expect(raw[0]).not.toContain('private')
+    })
+
+    it("says cold only for the process's first request", async () => {
+        stopRequestTiming()
+        startRequestTiming({ write: writer })
+        expect((await ask('/a')).cold).toBe(true)
+        expect((await ask('/b')).cold).toBe(false)
+    })
+
+    it('times database calls apart by kind, and their wall time apart from their sum', async () => {
+        handler = async (_request, response) => {
+            await Promise.all([
+                measureDatabaseCall('statement', () => sleep(40)),
+                measureDatabaseCall('statement', () => sleep(40)),
+            ])
+            await measureDatabaseCall('describe', () => sleep(10))
+            await measureDatabaseCall('acquire', () => sleep(10))
+            response.end('ok')
+        }
+        const line = await ask('/')
+        expect(line).toMatchObject({ dbCalls: 2, dbDescribeCalls: 1, dbAcquires: 1 })
+        expect(line.dbMs).toBeGreaterThanOrEqual(78)
+        // The two statements overlapped: the wall time counts them once.
+        expect(line.dbWallMs).toBeLessThan(line.dbMs + line.dbDescribeMs + line.dbAcquireMs - 30)
+        expect(line.dbWallMs).toBeGreaterThanOrEqual(58)
+        expect(line.appMs).toBeLessThanOrEqual(line.totalMs - line.dbWallMs + 0.2)
+    })
+
+    it('does not count a call made after its request ended, and the call still runs', async () => {
+        let ran = false
+        let late: Promise<void> | undefined
+        handler = (_request, response) => {
+            response.end('ok')
+            // Still in the request's async context, but after its response.
+            late = sleep(30).then(() =>
+                measureDatabaseCall('statement', async () => {
+                    ran = true
+                }),
+            )
+        }
+        const line = await ask('/')
+        await late
+        expect(ran).toBe(true)
+        expect(line.dbCalls).toBe(0)
+        // Nor is it counted against the next request.
+        handler = (_request, response) => void response.end('ok')
+        expect((await ask('/')).dbCalls).toBe(0)
+    })
+
+    it('counts a call still in flight when the response ends up to then, and never after', async () => {
+        let settle: () => void = () => undefined
+        let call: Promise<void> | undefined
+        handler = async (_request, response) => {
+            call = measureDatabaseCall('statement', () => new Promise<void>((resolve) => (settle = resolve)))
+            await sleep(20)
+            response.end('ok')
+        }
+        const line = await ask('/')
+        expect(line.dbCalls).toBe(1)
+        expect(line.dbMs).toBeLessThanOrEqual(line.totalMs)
+        settle()
+        await call
+    })
+
+    it("times a pooled connection's calls against the request that makes them, not the one that opened it", async () => {
+        // A client whose answers arrive from a "socket" made in the async context of the request that connected it, as
+        // a pooled `pg` connection's do.
+        class SocketClient {
+            readonly #socket = new EventEmitter()
+            readonly #scope = new AsyncResource('fake-socket')
+            async query(text: string): Promise<{ rows: unknown[]; command: string }> {
+                await new Promise<void>((resolve) => {
+                    this.#socket.once('data', resolve)
+                    setTimeout(
+                        () =>
+                            this.#scope.runInAsyncScope(() => {
+                                // What timing by the answer's context would count: a call made where the answer lands.
+                                void measureDatabaseCall('describe', async () => undefined)
+                                this.#socket.emit('data')
+                            }),
+                        15,
+                    )
+                })
+                return { rows: [], command: text.split(' ')[0]!.toUpperCase() }
+            }
+            release(): void {}
+        }
+        let client: SocketClient | undefined
+        const pool: PostgresPool = {
+            options: {},
+            async connect() {
+                client ??= new SocketClient()
+                return client as unknown as PostgresPoolClient
+            },
+            async end() {},
+        }
+        const db = new Kysely<Record<string, never>>({ dialect: new PostgresDialect({ pool: timedPool(pool) }) })
+        const work = (response: ServerResponse) =>
+            db
+                .transaction()
+                .execute(async (trx) => {
+                    await sql`select 1`.execute(trx)
+                })
+                .then(() => void response.end('ok'))
+
+        handler = (_request, response) => work(response)
+        const first = await ask('/')
+        handler = (_request, response) => work(response)
+        const second = await ask('/')
+        // begin, the select, commit: three queries and one acquire, each time, on one client the first request opened.
+        expect(first).toMatchObject({ dbCalls: 3, dbAcquires: 1 })
+        expect(second).toMatchObject({ dbCalls: 3, dbAcquires: 1 })
+        // Every answer lands in the first request's context: counted against it while it ran, and nowhere once it had
+        // ended, though the second request's own three calls were answered there too.
+        expect(first.dbDescribeCalls).toBe(3)
+        expect(second.dbDescribeCalls).toBe(0)
+        expect(second.dbMs).toBeGreaterThanOrEqual(40)
+        await db.destroy()
+    })
+
+    it("times outbound HTTP against the request that made it, from Node's http client and from fetch", async () => {
+        const upstream = http.createServer((_request, response) => void setTimeout(() => response.end('up'), 25))
+        await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+        const up = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`
+        // One keep-alive socket for both requests: the second's answer arrives on the socket the first's opened.
+        const agent = new http.Agent({ keepAlive: true, maxSockets: 1 })
+        try {
+            const get = () =>
+                new Promise<void>((resolve, reject) =>
+                    http
+                        .get(`${up}/x`, { agent }, (answer) => {
+                            answer.resume()
+                            answer.on('end', resolve)
+                        })
+                        .on('error', reject),
+                )
+            handler = async (request, response) => {
+                asNext(request, '/outer')
+                await get()
+                await (await fetch(`${up}/y`)).text()
+                response.end('ok')
+            }
+            await Promise.all([fetch(`${origin}/`).then((r) => r.text()), fetch(`${origin}/`).then((r) => r.text())])
+            const outer = () => lines.filter((line) => line.route === '/outer')
+            for (let i = 0; i < 100 && outer().length < 2; i++) await sleep(5)
+            const [a, b] = outer()
+            if (a === undefined || b === undefined) throw new Error('no line for one of the two requests')
+            expect(a).toMatchObject({ otherCalls: 2, idpCalls: 0, storageCalls: 0, dbCalls: 0 })
+            expect(b).toMatchObject({ otherCalls: 2, idpCalls: 0, storageCalls: 0, dbCalls: 0 })
+            expect(a.otherMs).toBeGreaterThanOrEqual(45)
+            expect(a.appMs).toBeLessThan(a.totalMs - 40)
+        } finally {
+            agent.destroy()
+            await new Promise<void>((resolve) => upstream.close(() => resolve()))
+        }
+    })
+
+    it('reads the bucket from the host: the identity provider, storage, the Data API not at all', async () => {
+        const created = channel('undici:request:create')
+        const done = channel('undici:request:trailers')
+        handler = (_request, response) => {
+            const calls = [
+                'https://api.clerk.com',
+                'https://my-app.clerk.accounts.dev',
+                'https://my-bucket.s3.eu-west-2.amazonaws.com',
+                'https://s3.amazonaws.com',
+                'https://s3-us-west-2.amazonaws.com',
+                'https://rds-data.eu-west-2.amazonaws.com',
+                'https://secretsmanager.eu-west-2.amazonaws.com',
+                'https://api.anthropic.com:443',
+            ].map((requestOrigin) => ({ origin: requestOrigin }))
+            for (const request of calls) created.publish({ request })
+            for (const request of calls) done.publish({ request, trailers: [] })
+            response.end('ok')
+        }
+        expect(await ask('/')).toMatchObject({ idpCalls: 2, storageCalls: 3, otherCalls: 2, dbCalls: 0 })
+    })
+
+    it('survives listeners handed what they do not expect, and a log that throws', async () => {
+        const uncaught = vi.fn()
+        process.on('uncaughtException', uncaught)
+        try {
+            for (const name of [
+                'http.server.request.start',
+                'http.client.request.created',
+                'http.client.request.start',
+                'http.client.response.finish',
+                'http.client.request.error',
+                'undici:request:create',
+                'undici:request:trailers',
+                'undici:request:error',
+            ]) {
+                for (const message of [undefined, null, {}, { request: null }, { request: {}, response: {} }]) {
+                    channel(name).publish(message)
+                }
+            }
+            writeFails = true
+            const response = await fetch(`${origin}/`)
+            expect(await response.text()).toBe('ok')
+            await sleep(20)
+            writeFails = false
+            await sleep(0)
+            expect(uncaught).not.toHaveBeenCalled()
+            // And the server still answers, with its line.
+            expect((await ask('/')).status).toBe(200)
+        } finally {
+            process.off('uncaughtException', uncaught)
+        }
+    })
+
+    it('runs a call untimed, exactly once, when the line is not started', async () => {
+        stopRequestTiming()
+        try {
+            let runs = 0
+            await expect(measureDatabaseCall('statement', async () => ++runs)).resolves.toBe(1)
+            await expect(measureDatabaseCall('statement', () => Promise.reject(new Error('refused')))).rejects.toThrow(
+                'refused',
+            )
+            expect(runs).toBe(1)
+        } finally {
+            startRequestTiming({ write: writer })
+        }
+    })
+
+    it("times every Data API call at the dialect, a parameter-type describe's calls apart from the work", async () => {
+        const sent: string[] = []
+        const send = async (command: RdsDataCommand): Promise<unknown> => {
+            await sleep(2)
+            // Told apart by name: the SDK is imported only in adapters.
+            const name = command.constructor.name
+            if (name === 'BeginTransactionCommand') {
+                sent.push('begin')
+                return { transactionId: 'tx-1' }
+            }
+            if (name === 'CommitTransactionCommand') {
+                sent.push('commit')
+                return { transactionStatus: 'Transaction Committed' }
+            }
+            if (name === 'RollbackTransactionCommand') {
+                sent.push('rollback')
+                return {}
+            }
+            const text = 'sql' in command.input ? (command.input.sql ?? '') : ''
+            sent.push(text)
+            if (text.includes('format_type(w.oid')) {
+                return { records: [[{ arrayValue: { stringValues: ['integer'] } }]], columnMetadata: [] }
+            }
+            return { records: [], columnMetadata: [] }
+        }
+        const db = new Kysely<Record<string, never>>({
+            dialect: new RdsDataDialect({ client: { send }, resourceArn: 'r', secretArn: 's', database: 'd' }),
+        })
+        const answer = (work: () => Promise<unknown>) => {
+            handler = async (_request, response) => {
+                await work()
+                response.end('ok')
+            }
+        }
+        // Cold, outside a transaction: the describe opens one of its own (begin, prepare, read, deallocate, rollback).
+        answer(() => sql`select ${1} as n`.execute(db))
+        expect(await ask('/')).toMatchObject({ dbCalls: 1, dbDescribeCalls: 5, dbAcquires: 0 })
+        // Warm: the types are cached, so only the statement.
+        expect(await ask('/')).toMatchObject({ dbCalls: 1, dbDescribeCalls: 0 })
+        // Cold, inside a transaction: begin, the statement and commit are work; prepare, read and deallocate describe.
+        answer(() => db.transaction().execute((trx) => sql`select ${2} as m`.execute(trx)))
+        const line = await ask('/')
+        expect(line).toMatchObject({ dbCalls: 3, dbDescribeCalls: 3 })
+        expect(line.dbWallMs).toBeGreaterThanOrEqual(line.dbMs + line.dbDescribeMs - 1)
+        expect(sent.filter((text) => text.startsWith('PREPARE sssb_describe_'))).toHaveLength(2)
+        await db.destroy()
+    })
+})
