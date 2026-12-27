@@ -154,7 +154,7 @@
         "inviteTitle": "Joining the desk, from a preset",
         "inviteSummary": "Starts mid-shift from the mid-demo preset and walks a pending invite until the newcomer is a member. About two minutes.",
         "inviteStep1": "This tour did not start from the seed. It loaded the <b>mid-demo</b> preset: Dana's desk partway through a shift, with two emails already turned into tickets. A preset is a script the world replays, so it loads the same way here and on a server.",
-        "inviteStep2": "The same preset invited a new teammate, Jordan, who has not joined yet — the People tab lists them as invited. Press Next to <b>sit at Jordan's desk</b>.",
+        "inviteStep2": "The same preset invited a new teammate, Jordan, who has not joined yet — the team page shows the invite pending, and the People tab lists them as invited. Press Next to <b>sit at Jordan's desk</b>.",
         "inviteStep3": "Jordan has no account, so the product shows the signed-out welcome page while the panel follows them. Their inbox already holds the <b>invite</b>, unread.",
         "inviteStep4": "The invite carries a link to the accept page. Press Next to <b>follow it</b>.",
         "inviteStep5": "The accept page names the team Jordan is joining. A name is all it takes — press Next to <b>join the desk</b>.",

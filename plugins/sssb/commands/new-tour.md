@@ -58,6 +58,11 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    `['panel', tab]`, which expands the panel if collapsed and is idempotent. A Mantine combobox keeps its closed
    dropdowns mounted (hidden), so scope an option to the open one:
    `'[data-combobox-option][value="x"]:not([style*="display: none"] *)'`.
+    - **What is shown.** `click`, `move` and `type` take a selector's first match that is SHOWN (a box with width and
+      height, not hidden), else its first, so one selector (or a list, `'[data-testid="menu-x"], [data-testid="x"]'`)
+      can serve a layout that hides one copy. `['click', selector, { optional: true }]` is skipped, with no miss, when
+      nothing matching is shown: open a folded nav menu with an optional click on its button, then click the link. Only
+      `click` takes `optional`; `expect` still finds the first match.
     - **When a click lands.** A `click` in a step's `script` lands early, a beat after its ring starts (120 ms at
       Normal), and the ring plays on over the result; a `click` in an `advance` lands late, after the ring and a pause
       (about 1.1 s at Normal), so the viewer registers it before the page changes. `lands: 'early'` or `'late'` as a
@@ -115,7 +120,7 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
     bar's Simulator button opens the panel, and a `panel` action still works through it.
 
     While a tour runs, a shield keeps the viewer's clicks and keys off the app and the Simulator panel: a click on the
-    element the step's Next would click counts as Next, and so does a click in the light of a show-only step (a
+    element the step's Next would click (or one of its leading optional clicks) counts as Next, and so does a click in the light of a show-only step (a
     `spotlight`, and no `advance` or `switchTo`), but on a link, button or other control inside that light, which gets
     the click as the tour's own presses do (a `click` event, not a pointer press); any other click (on a card or its backdrop too, or a field in the light) asks whether to leave, Enter is
     Next and Esc offers to leave. A control in a show-only light that changes the world without moving the page (a

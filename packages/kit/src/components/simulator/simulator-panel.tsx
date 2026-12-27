@@ -665,7 +665,8 @@ export function SimulatorPanel({
                     onClick={() => toggle()}
                     style={{
                         position: 'fixed',
-                        bottom: 76,
+                        // Above a running tour's bar, which is taller than 76 px on a narrow screen (safeinsights/sssb#1223).
+                        bottom: 'max(76px, var(--sssb-tour-clearance, 0px))',
                         right: 16,
                         zIndex: 1000,
                         display: 'flex',
