@@ -109,6 +109,16 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
   sign-in and invite forms call the auth provider's client hooks, which throw outside it. The conformance suite's
   `real-auth-provider` check fails a page that reaches one of those forms through its imports unless a layout or
   template wrapping it reaches the provider.
+- To see where a deployed request's time goes, turn on SSSB's request-timing line: in `register()` of your
+  `src/instrumentation.ts`,
+  `if (process.env.NEXT_RUNTIME === 'nodejs') (await import('@sssb/kit/observability/request-timing')).startRequestTiming()`.
+  Each request the server answers then logs one JSON line: the route's pattern (never its path or query string), the
+  total, the calls and milliseconds spent on the database (timed at SSSB's drivers, the Data API's parameter-type
+  describes apart), on the identity provider, on storage and on other outbound calls, the app's own time, and whether
+  the server was cold. Its fields are `RequestTimingLine` in `@sssb/kit/core/log-terms`, and
+  `REQUEST_TIMING_FILTER_PATTERN` there matches the lines for a metric filter or a Logs Insights query. A call counts
+  against the request current when it starts: work that outlives the response (`after()`, a timer) counts nowhere. It
+  is off by default, since it costs a line per request.
 - A Content-Security-Policy is the app's to send, from its proxy; SSSB sends none. One that allows scripts by nonce
   needs the nonce on every script the layout renders: the locale layout reads it once with `cspNonce()`
   (`@sssb/kit/server-lib/csp-nonce`) and passes it to `RealAuthProviders`, to Mantine's `ColorSchemeScript` and to
