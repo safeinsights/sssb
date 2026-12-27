@@ -158,6 +158,7 @@
         "./db/rls-proofs": "./src/db/rls-proofs.ts",
         "./db/schedules": "./src/db/schedules.ts",
         "./db/schema": "./src/db/schema.ts",
+        "./db/session-scope": "./src/db/session-scope.ts",
         "./db/tenant-lookup": "./src/db/tenant-lookup.ts",
         "./db/webhooks": "./src/db/webhooks.ts",
         "./db/with-tenant": "./src/db/with-tenant.ts",

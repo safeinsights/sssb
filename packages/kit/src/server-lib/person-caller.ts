@@ -2,8 +2,8 @@ import type { AppPersonCredentialKind } from '@sssb/app-config/abilities'
 import { auth, db } from '../adapters/index'
 import { abilityActorFromCredential, abilityActorFromUser } from '../authz/authorize'
 import type { AbilityActor } from '../core/abilities'
-import { type OrgIdentity, orgIdentityForId, orgIdentityForSlug } from '../db/org-lookup'
-import { tenantIdForSlug } from '../db/tenant-lookup'
+import { type OrgIdentity, orgIdentityForId } from '../db/org-lookup'
+import { sessionOrgOf } from '../db/session-scope'
 import type { AuthUser } from '../ports/auth'
 import { AuthRequiredError, NotFoundError } from '../ports/errors'
 import { personalTokens } from './personal-tokens'
@@ -151,11 +151,9 @@ export async function requirePersonCaller(request: Request, verifier: PersonCred
 
 async function sessionCaller(): Promise<PersonCaller> {
     const user = await auth.requireUser()
-    const tenantId = await tenantIdForSlug(db, user.tenantSlug)
-    if (!tenantId) throw new NotFoundError('unknown tenant')
-    const org = await orgIdentityForSlug(db, tenantId, user.orgSlug)
+    const org = await sessionOrgOf(db, user)
     if (!org) throw new NotFoundError('unknown org')
-    return { actor: abilityActorFromUser(user, org.id), tenantId, org, user }
+    return { actor: abilityActorFromUser(user, org.id), tenantId: org.tenantId, org, user }
 }
 
 async function tokenCaller(token: string, verifier: PersonCredentialVerifier): Promise<PersonCaller> {

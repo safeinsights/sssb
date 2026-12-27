@@ -1,7 +1,7 @@
 import { auth, db } from '../adapters/index'
 import { authorize } from '../authz/authorize'
 import { getNotificationsForRecipient, markNotificationsRead } from '../db/notifications'
-import { tenantIdForSlug } from '../db/tenant-lookup'
+import { sessionTenantOf } from '../db/session-scope'
 import type { AuthUser } from '../ports/auth'
 import { NotFoundError } from '../ports/errors'
 import { refuseOtherMethod, withPortErrors } from './route-respond'
@@ -26,7 +26,7 @@ import { refuseOtherMethod, withPortErrors } from './route-respond'
 
 /** The session's tenant, or a 404 where its slug names none. A person's notifications are theirs across the tenant. */
 async function sessionTenant(user: AuthUser): Promise<string> {
-    const tenantId = await tenantIdForSlug(db, user.tenantSlug)
+    const tenantId = await sessionTenantOf(db, user)
     if (!tenantId) throw new NotFoundError()
     return tenantId
 }

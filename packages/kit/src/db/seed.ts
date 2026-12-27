@@ -14,6 +14,7 @@ import type { EmailPort } from '../ports/email'
 import type { StoragePort } from '../ports/storage'
 import type { DB } from './schema'
 import { reconcileTeamSchedules } from './schedules'
+import { noteOrgWrite } from './session-org'
 
 /**
  * The app's OPTIONAL product-row seeder (../seed/contracts.ts). Looked up rather than imported by name
@@ -32,6 +33,29 @@ export interface SeedDeps {
 
 /** Idempotent: dev and demo boots run this on every start, and so does every Simulator world reset. */
 export async function seedDb(db: Kysely<DB>, deps: SeedDeps): Promise<void> {
+    try {
+        await seedOrgRows(db)
+    } finally {
+        // Every opening of a world comes through here (a reset, a restored snapshot), so its rows are not the last one's.
+        noteOrgWrite()
+    }
+
+    await seedJobSchedules(db)
+    // Then every seeded team's schedules of the kinds the jobs seam's `teamSchedules` names, as the scheduled tick
+    // keeps them in a deployment, so the Simulator lists them from the first boot.
+    const now = new Date()
+    for (const tenant of await db.selectFrom('tenants').select('id').execute()) {
+        await reconcileTeamSchedules(db, tenant.id, now)
+    }
+    await seedAgreements(db)
+
+    // LAST, and only if the app registered one: the framework's tables must all exist (and its orgs be
+    // resolvable by slug) before an app can hang product rows off them.
+    await appSeedRows?.({ db, storage: deps.storage, email: deps.email })
+}
+
+/** The seed's tenants and orgs, each org bound to its simulated provider organization. */
+async function seedOrgRows(db: Kysely<DB>): Promise<void> {
     for (const tenant of seedTenants) {
         await db
             .insertInto('tenants')
@@ -70,19 +94,6 @@ export async function seedDb(db: Kysely<DB>, deps: SeedDeps): Promise<void> {
             )
             .execute()
     }
-
-    await seedJobSchedules(db)
-    // Then every seeded team's schedules of the kinds the jobs seam's `teamSchedules` names, as the scheduled tick
-    // keeps them in a deployment, so the Simulator lists them from the first boot.
-    const now = new Date()
-    for (const tenant of await db.selectFrom('tenants').select('id').execute()) {
-        await reconcileTeamSchedules(db, tenant.id, now)
-    }
-    await seedAgreements(db)
-
-    // LAST, and only if the app registered one: the framework's tables must all exist (and its orgs be
-    // resolvable by slug) before an app can hang product rows off them.
-    await appSeedRows?.({ db, storage: deps.storage, email: deps.email })
 }
 
 /**

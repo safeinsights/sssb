@@ -4,7 +4,7 @@ import { auth, db, isSimulated } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
 import { LOCALES } from '@sssb/kit/core/locale'
 import { listUserAcceptanceRecords } from '@sssb/kit/db/agreements'
-import { tenantIdForSlug } from '@sssb/kit/db/tenant-lookup'
+import { sessionTenantOf } from '@sssb/kit/db/session-scope'
 import { ProfileGlue } from './profile-glue'
 
 export default async function ProfilePage({ params }: { params: Promise<{ locale: string }> }) {
@@ -17,7 +17,7 @@ export default async function ProfilePage({ params }: { params: Promise<{ locale
 
     // Server-render the user's agreement acceptances (read-only list) — no client fetch needed. Empty
     // when the tenant lookup fails or nothing has been accepted; the section shows its own empty state.
-    const tenantId = await tenantIdForSlug(db, user.tenantSlug)
+    const tenantId = await sessionTenantOf(db, user)
     const acceptances = tenantId ? await listUserAcceptanceRecords(db, tenantId, user.id) : []
 
     return (

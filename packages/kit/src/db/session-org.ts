@@ -3,8 +3,8 @@
  * (safeinsights/sssb#377). A person's role comes from their session's ACTIVE org (`user.orgSlug`), so the org the
  * actor is judged in must be that org, never one the request names. `authorize` is synchronous and the session carries
  * the org's slug, not its row id, so it cannot look the id up itself; instead the kit's own lookups
- * (`tenantIdForSlug`, `orgIdForSlug`, `orgIdentityForSlug`, `orgIdentityForId`) note here every row they read, and
- * {@link isSessionOrg} accepts an id only when the row it names is the session's active org in the session's tenant.
+ * (`tenantIdForSlug`, `orgIdForSlug`, `orgIdentityForSlug`, `orgIdentityForId`, and `orgBindingsForSlugs`, which the
+ * auth port reads the session's team with) note here every row they read, and {@link isSessionOrg} accepts an id only when the row it names is the session's active org in the session's tenant.
  *
  * INTERNAL: no `exports` entry of `@sssb/kit` reaches this module. Outside the kit a row is noted only through
  * `noteSessionOrg` (`@sssb/kit/testing/session-org`), for a unit test that mocks the lookups, and every row forgotten
@@ -55,6 +55,7 @@ export function forgetNotedRows(): void {
     orgs.clear()
     current.clear()
     tenants.clear()
+    noteOrgWrite()
 }
 
 /** Notes a `tenants` row a kit lookup read. */
@@ -95,4 +96,62 @@ export function unreadSessionOrg(
     if (org === user.orgSlug || user.orgSlug === '') return null
     if (!tenants.has(user.tenantSlug)) return 'unread-tenant'
     return orgs.has(org) ? null : 'unread-org'
+}
+
+/**
+ * How many times the kit has written `organizations` or `tenants` in this process, shared by every copy of this module
+ * in it (a bundler may load several). A row kept below answers only while the count is what it was when the row's read
+ * began, so a write drops every kept row, one read before the write and kept after it included.
+ */
+const WRITES = Symbol.for('@sssb/kit/db/session-org:writes')
+
+export function orgWrites(): number {
+    return ((globalThis as Record<symbol, unknown>)[WRITES] as number | undefined) ?? 0
+}
+
+/** Drops every kept row: called after each write of the kit's to `organizations` or `tenants`, whether or not it held. */
+export function noteOrgWrite(): void {
+    ;(globalThis as Record<symbol, unknown>)[WRITES] = orgWrites() + 1
+}
+
+/** The org row the auth port accepted for a session, as its binding read found it. */
+interface KeptOrg {
+    id: string
+    slug: string
+    tenantId: string
+    tenantSlug: string
+    /** The database the row was read from. */
+    db: object
+    /** {@link orgWrites} when the read began. */
+    asOf: number
+}
+
+/**
+ * The row the auth port accepted for each `AuthUser` it returned (safeinsights/sssb#1232). KEYED ON THE USER OBJECT, never
+ * on a slug, a request or the process: each resolution of a session makes an object of its own, so a row is reached
+ * only by the code that was handed that object, and goes when the object does.
+ */
+const kept = new WeakMap<object, KeptOrg>()
+
+/** Keeps the row the auth port accepted for `user`, the object it is about to return. */
+export function keepSessionOrg(user: object, row: KeptOrg): void {
+    kept.set(user, row)
+}
+
+/**
+ * The row kept for `user`, or null, when the caller reads it. It answers only for the tenant and org slugs `user` carries
+ * now, from the database it was read from, and until the kit next writes an org or tenant row. It does not note the
+ * row again: the binding read did, and a lookup since may have read a newer one, which is what `authorize` must judge by.
+ */
+export function keptSessionOrg(
+    db: object,
+    user: { orgSlug: string; tenantSlug: string },
+): { id: string; slug: string; tenantId: string } | null {
+    const row = kept.get(user)
+    if (row === undefined) return null
+    if (row.slug !== user.orgSlug) return null
+    if (row.tenantSlug !== user.tenantSlug) return null
+    if (row.db !== db) return null
+    if (row.asOf !== orgWrites()) return null
+    return { id: row.id, slug: row.slug, tenantId: row.tenantId }
 }

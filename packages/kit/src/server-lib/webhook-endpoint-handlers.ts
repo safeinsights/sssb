@@ -6,8 +6,7 @@ import { isWebhookEventKind, type WebhookEventKind } from '../core/webhook-event
 import { webhookHttpUrl } from '../core/webhook-url'
 import { recordAuditEventIn } from '../db/audit'
 import { parseDbKeysetCursor } from '../db/keyset'
-import { orgIdForSlug } from '../db/org-lookup'
-import { tenantIdForSlug } from '../db/tenant-lookup'
+import { sessionOrgOf } from '../db/session-scope'
 import {
     DELIVERY_PAGE_LIMIT,
     createEndpoint,
@@ -70,10 +69,9 @@ type IdParams = { params: Promise<{ id: string }> }
 
 /** The session's active team's tenant and org ids, or a 404 for a person in no team. */
 async function activeTeam(user: AuthUser): Promise<{ tenantId: string; orgId: string }> {
-    const tenantId = await tenantIdForSlug(db, user.tenantSlug)
-    const orgId = tenantId && user.orgSlug !== '' ? await orgIdForSlug(db, tenantId, user.orgSlug) : null
-    if (!tenantId || !orgId) throw new NotFoundError()
-    return { tenantId, orgId }
+    const org = await sessionOrgOf(db, user)
+    if (!org) throw new NotFoundError()
+    return { tenantId: org.tenantId, orgId: org.id }
 }
 
 /** The endpoint must be one of the active team's: a foreign or missing id is the same 404. */

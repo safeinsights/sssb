@@ -11,9 +11,8 @@ import {
     type PersonalDataRequest,
     type PersonalDataRequestKind,
 } from '../db/personal-data'
-import { orgIdForSlug } from '../db/org-lookup'
 import { tenantOrgs } from '../db/personal-data-lookups'
-import { tenantIdForSlug } from '../db/tenant-lookup'
+import { sessionOrgOf, sessionTenantOf } from '../db/session-scope'
 import type { AuthUser } from '../ports/auth'
 import { AmbiguousAccountError, ForbiddenError, NotFoundError } from '../ports/errors'
 import {
@@ -72,10 +71,8 @@ export function sessionActor(user: AuthUser): PersonalDataActor {
 
 /** The session's tenant and active org as ids, or null when either no longer exists (a route answers 404). */
 export async function sessionScope(user: AuthUser): Promise<{ tenantId: string; orgId: string } | null> {
-    const tenantId = await tenantIdForSlug(db, user.tenantSlug)
-    if (!tenantId) return null
-    const orgId = await orgIdForSlug(db, tenantId, user.orgSlug)
-    return orgId ? { tenantId, orgId } : null
+    const org = await sessionOrgOf(db, user)
+    return org ? { tenantId: org.tenantId, orgId: org.id } : null
 }
 
 /**
@@ -117,7 +114,7 @@ export async function selfViewFor(
  */
 export async function requireScope(user: AuthUser): Promise<{ tenantId: string; orgId: string }> {
     if (user.orgSlug === '') {
-        const tenantId = await tenantIdForSlug(db, user.tenantSlug)
+        const tenantId = await sessionTenantOf(db, user)
         if (!tenantId) throw new NotFoundError()
         const orgs = await tenantOrgs(db, tenantId)
         const org = orgs.find((o) => o.slug === staffOrgSlug) ?? orgs[0]
