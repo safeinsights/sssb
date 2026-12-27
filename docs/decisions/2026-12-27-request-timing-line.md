@@ -68,4 +68,20 @@ building it:
 
 ## Seen on a production build
 
-PENDING
+On 2026-12-27 a temporary `src/instrumentation.ts` turned the line on in the starter, which was then built with
+`pnpm build:e2e` (Next 16.5.3, simulated mode) and served with `pnpm start:e2e` (`sssb serve-standalone`). The file
+was removed after the run, and nothing of it is committed. Requests with ids and query strings in them gave these
+routes:
+
+| Request                                   | `route`                  | `status` |
+| ----------------------------------------- | ------------------------ | -------- |
+| `GET /en`                                 | `/[locale]`              | 200      |
+| `GET /api/items?cursor=abc`               | `/api/items`             | 401      |
+| `GET /api/notifications`                  | `/api/notifications`     | 401      |
+| `PUT /api/org/members/abc123?x=1`         | `/api/org/members/[id]`  | 401      |
+| `GET /en/sign-in?returnTo=%2Fsecret`      | `/_not-found`            | 404      |
+| `GET /` and `GET /nope/xyz?token=hunter2` | `null` (the proxy's 307) | 307      |
+
+No line held a path, an id or a query string. Simulated mode runs the fake database, which the probe does not time,
+so every `db*` field read 0. The database buckets are pinned by the unit tests, and on AWS they are the next slices'
+to read.
