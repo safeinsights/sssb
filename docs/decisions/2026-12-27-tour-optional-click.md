@@ -24,7 +24,7 @@ phone width. `['click', selector, { optional: true }]` is skipped with no miss w
   the first one after them, so on a wide layout the link is still Next.
 - **The showcase's invite tour** visits the Team page in its second step, opening the burger only below `md`; a
   static-demo spec walks it to that step at 390 px and 1440 px with every watcher on. The ticket tour is unchanged: it
-  keeps the Simulator's panel open across steps, which covers a phone's page whatever the nav does.
+  keeps the Simulator's panel open across steps, which covers a phone's page whatever the nav does (safeinsights/sssb#750).
 - **The pill sits above the bar.** It was pinned 76 px up, the bar's height on a wide screen, so on a phone a tour
   that collapsed the panel could not open it again (a miss, "under the tour bar").
 - **Before and after "first shown match"**: see the pull request for the tour specs run on both.
