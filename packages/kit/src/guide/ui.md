@@ -57,6 +57,9 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   may answer a promise, for a world of yours that takes a while to rebuild: `resetWorld()` then answers one, and a
   preset's load, a tour that starts from a reset and the Snapshots tab wait for it. `markNotificationsRead(ids)` reads
   the notices it names, and every one without ids.
+- A tour's `click`, `move` and `type` take a selector's first SHOWN match (a box, not hidden), else its first, and
+  `['click', selector, { optional: true }]` is skipped with no miss when nothing matching is shown: a folded nav is one
+  optional click on its menu button, then the link's click, which takes the menu's copy or the header's.
 - A component of yours that reacts to a guided tour reads it with `useRunningTour()`
   (`@sssb/kit/demo-static/tour/running-tour`): `{ id, step, total }` as the tour bar shows it (`step` is 0 on the
   tour's opening page), or null, on both simulated hosts, and null in a real build, which the import is safe in. It may

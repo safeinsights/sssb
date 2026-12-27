@@ -124,7 +124,7 @@ export function requestFastForward() {
 // Interactive actions want a short leash; `expect`/`expectText` are deliberately "wait for the world to
 // catch up" actions, so they wait for an autonomous actor or a job to land.
 const FIND_TIMEOUT_MS = 2_500
-// How long an optional click waits for something shown to press before it is skipped: a render and a short transition.
+// How long an optional click waits for a target that is not on the page before it is skipped.
 const OPTIONAL_TIMEOUT_MS = 1_000
 const EXPECT_TIMEOUT_MS = 8_000
 const POLL_MS = 60
@@ -383,25 +383,41 @@ const waitFor = (ctx: ScriptContext, selector: string, timeoutMs: number) => pol
 
 /**
  * The target of a click, a move or a type: the first shown match, else the first match. A selector list, or one that
- * matches more than once, may have the shown one still on its way (a menu drawing), so it is waited for to the
- * deadline; a lone match of a single selector is the target at once, shown or not.
+ * matches more than once, is waited for until one is shown, to the deadline. A match that is not shown, a lone one
+ * included, is taken only once the page is at rest: the one to show may be on its way (a menu opening).
  */
-const waitForShown = (ctx: ScriptContext, selector: string, timeoutMs: number) =>
-    poll(
+async function waitForTarget(ctx: ScriptContext, selector: string, timeoutMs: number): Promise<HTMLElement | null> {
+    const lone = () => {
+        const all = document.querySelectorAll<HTMLElement>(selector)
+        return all.length === 1 && !selector.includes(',') ? (all[0] ?? null) : null
+    }
+    const found = await poll(
         ctx,
         timeoutMs,
-        () => {
-            const shown = firstShown(selector)
-            if (shown) return shown
-            const all = document.querySelectorAll<HTMLElement>(selector)
-            return all.length === 1 && !selector.includes(',') ? (all[0] ?? null) : null
-        },
+        () => firstShown(selector) ?? lone(),
         () => query(selector),
     )
+    if (!found || whyUnshown(found) === null) return found
+    await pageAtRest()
+    return ctx.alive() ? (firstShown(selector) ?? query(selector)) : null
+}
+
+/**
+ * Whether an optional click has something shown to press. What is on the page but not shown has been drawn: once the
+ * page is at rest, it stays that way. Nothing on the page yet may still be drawing, so it is waited for a while.
+ */
+async function anythingShown(ctx: ScriptContext, selector: string): Promise<boolean> {
+    if (firstShown(selector)) return true
+    if (query(selector)) {
+        await pageAtRest()
+        return ctx.alive() && firstShown(selector) !== null
+    }
+    return (await poll(ctx, OPTIONAL_TIMEOUT_MS, () => firstShown(selector))) !== null
+}
 
 /** Resolve a target an action REQUIRES: a failure is recorded as a miss and the action no-ops. */
 async function resolve(ctx: ScriptContext, action: string, selector: string): Promise<HTMLElement | null> {
-    const find = PREFERS_SHOWN.has(action) ? waitForShown : waitFor
+    const find = PREFERS_SHOWN.has(action) ? waitForTarget : waitFor
     const el = await find(ctx, selector, FIND_TIMEOUT_MS)
     if (!el && ctx.alive()) ctx.miss(action, selector)
     return el
@@ -589,7 +605,7 @@ async function pressAt(ctx: ScriptContext, action: string, selector: string, lan
 
 async function clickAction(ctx: ScriptContext, selector: string, lands?: PressLands, optional?: boolean) {
     // Nothing shown to press is no miss: the menu an optional click opens is not folded here.
-    if (optional && !(await poll(ctx, OPTIONAL_TIMEOUT_MS, () => firstShown(selector)))) return
+    if (optional && !(await anythingShown(ctx, selector))) return
     if (await pressAt(ctx, 'click', selector, lands)) await sleep(tourPace().clickAfterMs) // breathing room after the change
 }
 
