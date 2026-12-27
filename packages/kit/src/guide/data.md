@@ -14,9 +14,23 @@ Read this before writing a query, a migration, a table, a database role or funct
   role at the identity provider) has no transaction to share: record it with `recordAuditEvent(db, {...})` once the
   call has returned. An outbound webhook event for the change is queued the same way, in its transaction:
   `await enqueueWebhookEventIn(db, trx, { orgId, kind, payload })` (`@sssb/kit/db/webhooks`), never after the commit.
+- A read that must be on the audit trail (revealing a secret, say) writes its row before it answers: after `authorize`,
+  do the read, any count its rate limit needs and `recordAuditEventIn` in one `withTenant`, and return what was read
+  only once that has resolved, so only after the commit. A refusal that is counted or recorded has to commit too: return
+  it from the block and throw after, since a throw inside rolls its row back. A limit that must hold against requests at
+  the same instant takes a lock first. Where the read is a page of `keysetPage`, which opens its own `withTenant`, write
+  the row once the page is read and answer once it has committed. Never write the row after the response (`after()`, a
+  timer), and never carry on past its failure.
 - Inside `withTenant`, use only the `trx` you are handed. A second `withTenant`, a `recordAuditEvent`, or any function
   that takes `db` and opens a transaction commits apart from yours on real Postgres; the simulated database, which has
   one connection, throws.
+- Don't open one `withTenant` after another for database work that one would hold: each costs a begin, a scope and a
+  commit of its own, and on the RDS Data API each of those is an HTTPS call. Two are right where something else comes
+  between them (a provider, a model, storage, an HTTP call, slow computation: hold no transaction open over it), where
+  one must commit whether or not the other does, where a failed statement is tried again, where a job commits in
+  batches, or where a function of SSSB's opens its own (`keysetPage` does). Blocks already running side by side may stay
+  apart, since the request waits for fewer calls.
+- What else adds calls on the Data API, and what saves them, is SSSB's recipe `data-api-calls`, in its repository.
 - A list that can grow pages through `@sssb/kit/db/keyset`, never a hand-rolled `LIMIT`/`OFFSET`. Parse the cursor
   with `parseDbKeysetCursor` and answer 400 when it is `invalid`; clamp the page size on the server; fix the
   `orderBy` column per route, never from the client. `orderBy` is optional for a table with a `created_at` and required
