@@ -23,6 +23,12 @@ const describing = /** @type {const} */ ({
     project: 'kit',
     test: 'packages/kit/src/adapters/real/rds-data-describe.contract.test.ts',
 })
+/** The one-call tenant read, on real Postgres. */
+const reading = /** @type {const} */ ({
+    suite: 'contract',
+    project: 'kit',
+    test: 'packages/kit/src/adapters/real/tenant-read.contract.test.ts',
+})
 const unit = (/** @type {string} */ test) => /** @type {const} */ ({ suite: 'unit', project: 'kit', test })
 
 /** @type {Drill[]} */
@@ -224,6 +230,47 @@ export const DRILLS = [
         leave: 'if (false) {',
         ...describing,
         fails: 'it asks again about a column it has retyped',
+    },
+    // ---- the one-call read of one tenant ----
+    {
+        id: 'tenant-read-login-only',
+        file: `${DB}/migrations/0048_tenant_read.ts`,
+        take: 'REVOKE EXECUTE ON FUNCTION public.sssb_tenant_read(text, text, jsonb) FROM PUBLIC, app_user',
+        leave: 'SELECT 1',
+        ...reading,
+        fails: 'is clean as shipped, and the RLS coverage check needs no exception for it',
+    },
+    {
+        id: 'tenant-read-writes-nothing',
+        file: `${DB}/migrations/0048_tenant_read.ts`,
+        take: "PERFORM pg_catalog.set_config('transaction_read_only', 'on', true);",
+        leave: '',
+        ...reading,
+        fails: 'on the Data API > refuses a function that writes',
+    },
+    {
+        id: 'tenant-read-restores-tenant',
+        file: `${DB}/migrations/0048_tenant_read.ts`,
+        take: "PERFORM pg_catalog.set_config('app.current_tenant', COALESCE(v_tenant_before, ''), true);",
+        leave: '',
+        ...reading,
+        fails: 'in a longer transaction it puts back the role, the tenant and the parameters',
+    },
+    {
+        id: 'tenant-read-outside-transactions',
+        file: 'packages/kit/src/adapters/real/rds-data-dialect.ts',
+        take: "if (conn.transactionId) {\n            throw new RdsDataUnsupportedError('a read-only withTenant",
+        leave: "if (false) {\n            throw new RdsDataUnsupportedError('a read-only withTenant",
+        ...reading,
+        fails: 'refuses a one-call read on a connection with a transaction open',
+    },
+    {
+        id: 'read-only-work-writes-nothing',
+        file: `${DB}/with-tenant.ts`,
+        take: "readOnly ? sql`, set_config('transaction_read_only', 'on', true)` : sql``",
+        leave: 'sql``',
+        ...reading,
+        fails: 'on pg > refuses a function that writes',
     },
     // ---- what the server may reach ----
     {

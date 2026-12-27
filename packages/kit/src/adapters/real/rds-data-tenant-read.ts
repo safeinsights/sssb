@@ -19,7 +19,7 @@ import { asConnection, type RdsDataConnection } from './rds-data-dialect'
  * run and describes the statement itself. So the driver keeps no types for it, and none can go stale.
  *
  * What the function cannot take, or a database cannot run, is read in a read-only transaction instead, with the same
- * answer: a text with a semicolon in it, an `EXPLAIN`, a result over the Data API's 1 MiB once its values are text, and any
+ * answer: a text with a semicolon in it, an `EXPLAIN`, more than 500 parameters, a result over the Data API's 1 MiB once its values are text, and any
  * read at all where the function is missing or not granted to this login. So a server deployed before its migration works.
  */
 

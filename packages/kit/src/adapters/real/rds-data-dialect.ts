@@ -308,9 +308,17 @@ const TENANT_READ =
 const NO_TENANT_READ =
     /function public\.sssb_tenant_read\(text, text, jsonb\) does not exist|permission denied for function sssb_tenant_read/
 
+/**
+ * The most parameters sent to it. Each is read out of all of them, so their cost grows with the square of their number: 10 ms
+ * more than in a transaction at 500, 150 ms at 2000 (2026-12-27), where the calls saved are worth about 100.
+ */
+const TENANT_READ_PARAMETERS = 500
+
 /** What the function takes: a statement PREPARE takes that returns rows, with no semicolon in it. */
-const tenantReadTakes = (sql: string): boolean =>
-    !sql.includes(';') && ['select', 'with', 'values', 'table'].includes(leadingKeyword(sql))
+const tenantReadTakes = ({ sql, parameters }: CompiledQuery): boolean =>
+    !sql.includes(';') &&
+    parameters.length <= TENANT_READ_PARAMETERS &&
+    ['select', 'with', 'values', 'table'].includes(leadingKeyword(sql))
 
 /** The Data API's answer to a result over 1 MiB. */
 const TOO_LARGE = /more than the allowed response size limit/i
@@ -561,7 +569,7 @@ class RdsDataDriver implements Driver {
     /**
      * One read of one tenant through `public.sssb_tenant_read` (migration 0048), which describes the statement and runs it
      * in the one call. Undefined, with nothing read, when the read has to be made in a transaction instead: the function
-     * cannot take the text, the database has none, or the answer is too large with its values as text.
+     * cannot take the statement, the database has none, or the answer is too large with its values as text.
      *
      * REFUSED on a connection with a transaction open. The call would not be part of it, so it would read none of its
      * writes; and sent into it, the function would leave the rest of it read-only.
@@ -580,7 +588,7 @@ class RdsDataDriver implements Driver {
         if (problem) throw new RdsDataUnsupportedError(problem)
         const { memory } = this
         const missing = Date.now() - (memory.noTenantReadAt ?? -Infinity) < NO_DESCRIBER_TTL_MS
-        if (missing || !tenantReadTakes(compiled.sql)) return undefined
+        if (missing || !tenantReadTakes(compiled)) return undefined
         const sent = [tenantId, compiled.sql, readParameters(compiled.parameters)]
         try {
             const parameters = sent.map((value, i) => toSqlParameter(i + 1, value))

@@ -289,7 +289,10 @@ export function emulatedDataApi(options: EmulatedDataApiOptions = {}): EmulatedD
             // What each of SSSB's transports declares (../ports/db.ts); the driver itself exists only once the tests start.
             isolation: 'rls',
             getDb: () => started().port().getDb(),
-            withTenant: (tenantId, fn) => started().port().withTenant(tenantId, fn),
+            withTenant: (...asked) =>
+                started()
+                    .port()
+                    .withTenant(...asked),
             ready: () => started().port().ready(),
             migrateToLatest: () => started().port().migrateToLatest(),
         },

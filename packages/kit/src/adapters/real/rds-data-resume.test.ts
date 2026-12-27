@@ -13,6 +13,7 @@ import { runWithTenant, transactionKeepingWorkError } from '../../db/with-tenant
 import type { DB } from '../../db/schema'
 import { DatabaseUnavailableError, ForbiddenError } from '../../ports/errors'
 import { RdsDataDialect, type RdsDataCommand } from './rds-data-dialect'
+import { tenantReads } from './rds-data-tenant-read'
 import { PROBE_ABORT_MS, RESUME_BUDGET_MS, unavailableReason } from './rds-data-resume'
 
 const RESUMING = 'The Aurora DB instance db-1 is resuming after being auto-paused. Please wait a few seconds and retry.'
@@ -83,6 +84,8 @@ function harness(fail: (call: Call, nth: number) => Error | undefined, resumeBud
                 if (call.sql?.includes('public.sssb_describe(CAST')) {
                     return { records: [[{ arrayValue: { stringValues: ['text'] } }]], columnMetadata: [] }
                 }
+                // A tenant's read of no rows: the names of its types alone.
+                if (call.sql?.includes('public.sssb_tenant_read(')) return { records: [[{ stringValue: '["text"]' }]] }
                 return { records: [], columnMetadata: [] }
         }
     }
@@ -488,6 +491,27 @@ describe('what is sent again, and what never is', () => {
         await done
         expect(h.sent(DESCRIBE)).toBe(2)
         expect(h.sent('insert into t values ((CAST(:kp1 AS text)))')).toBe(1)
+    })
+
+    it.each([
+        ['a throttle', throttled],
+        ['a resume', resuming],
+    ])('a one-call tenant read is sent again after %s: it writes nothing', async (_label, error) => {
+        const h = harness((call, nth) => (nth === 1 ? error() : undefined))
+        const dialect = new RdsDataDialect({
+            client: { send: () => Promise.reject(new Error('never asked')) },
+            resourceArn: 'r',
+            secretArn: 's',
+            database: 'd',
+        })
+        const read = tenantReads(h.db as unknown as Kysely<DB>, dialect, 'harbor')
+            .selectFrom('jobs')
+            .select('id')
+        const done = read.execute()
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(await done).toEqual([])
+        expect(h.calls.filter((call) => call.sql?.includes('public.sssb_tenant_read('))).toHaveLength(2)
+        expect(h.at('begin')).toEqual([])
     })
 
     it('a describe inside a transaction that is throttled is not sent again', async () => {

@@ -126,6 +126,11 @@ END
  * It names the object it creates (the order-independence rule in ./index.ts).
  */
 export async function up(db: Kysely<unknown>): Promise<void> {
+    // Postgres checks a new function's body with the function's own settings in force, so as `app_user`, who must then be
+    // allowed to execute it. PUBLIC's default would do, and a deployment may have taken that away for every new function.
+    // The proof suite runs the body on every engine, which is more than the check does.
+    const { rows } = await sql<{ was: string }>`SELECT current_setting('check_function_bodies') AS was`.execute(db)
+    await sql`SELECT set_config('check_function_bodies', 'off', true)`.execute(db)
     await sql`
         CREATE FUNCTION public.sssb_tenant_read(
             p_tenant pg_catalog.text, p_sql pg_catalog.text, p_params pg_catalog.jsonb)
@@ -135,6 +140,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
         SET role = app_user
         AS $fn$${sql.raw(TENANT_READ_BODY)}$fn$
     `.execute(db)
+    await sql`SELECT set_config('check_function_bodies', ${rows[0]?.was ?? 'on'}::text, true)`.execute(db)
     await sql`REVOKE EXECUTE ON FUNCTION public.sssb_tenant_read(text, text, jsonb) FROM PUBLIC, app_user`.execute(db)
 }
 

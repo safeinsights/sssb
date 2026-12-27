@@ -44,18 +44,18 @@ test('the queue, on a server that has just started and again', async () => {
     const warm = await dataApi.measure(list)
     expect([cold.result.status, warm.result.status]).toEqual([200, 200])
     // This stand-in for the auth port reads no team row, so the route reads the tenant and the team itself: two calls
-    // a session's own user object saves it.
-    const kinds = { begin: 1, scope: 1, commit: 1, rollback: 0, work: 3 }
+    // a session's own user object saves it. The page is a read-only read, which takes no transaction.
+    const kinds = { begin: 0, scope: 0, commit: 0, rollback: 0, work: 3 }
     expect(warm.cost, warm.statements.join('\n')).toEqual({
-        calls: 6,
+        calls: 3,
         mostOpen: 1,
-        chain: 6,
+        chain: 3,
         byKind: { ...kinds, describe: 0 },
     })
     expect(cold.cost, cold.statements.join('\n')).toEqual({
-        calls: 8,
+        calls: 4,
         mostOpen: 1,
-        chain: 8,
-        byKind: { ...kinds, describe: 2 },
+        chain: 4,
+        byKind: { ...kinds, describe: 1 },
     })
 })
