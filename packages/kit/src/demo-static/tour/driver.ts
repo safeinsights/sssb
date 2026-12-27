@@ -605,7 +605,11 @@ async function pressAt(ctx: ScriptContext, action: string, selector: string, lan
 
 async function clickAction(ctx: ScriptContext, selector: string, lands?: PressLands, optional?: boolean) {
     // Nothing shown to press is no miss: the menu an optional click opens is not folded here.
-    if (optional && !(await anythingShown(ctx, selector))) return
+    if (optional) {
+        // Looked at once a leaving card has gone, as the press itself does, so what is found is what is pressed.
+        await untilCardGone()
+        if (!ctx.alive() || !(await anythingShown(ctx, selector))) return
+    }
     if (await pressAt(ctx, 'click', selector, lands)) await sleep(tourPace().clickAfterMs) // breathing room after the change
 }
 

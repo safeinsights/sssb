@@ -55,11 +55,11 @@ const INVITEE_NAME = 'Jordan Ellis'
 
 /**
  * Press a nav link, where the nav is a sidebar or folded into the burger's drawer (below Mantine's `md`): the burger is
- * pressed only where it is shown, and the click takes the link's first shown match (the drawer's, not the hidden
- * sidebar's).
+ * pressed only where it is shown and the drawer is closed (pressing it again would close it), and the click takes the
+ * link's first shown match (the drawer's, not the hidden sidebar's).
  */
 const navClick = (testId: string): TourAction[] => [
-    ['click', '[data-testid="app-menu-burger"]', { optional: true }],
+    ['click', '[data-testid="app-menu-burger"][aria-expanded="false"]', { optional: true }],
     ['click', `[data-testid="${testId}"]`],
 ]
 
