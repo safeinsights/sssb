@@ -619,7 +619,7 @@ export function SimulatorPanel({
                         style={{
                             position: 'fixed',
                             ...(coachPlacement === DEFAULT_COACHMARK_PLACEMENT
-                                ? { bottom: 'max(132px, calc(var(--sssb-tour-clearance, 0px) + 56px))', right: 16 }
+                                ? { bottom: 132, right: 16 }
                                 : coachSpot?.placement === coachPlacement
                                   ? { left: coachSpot.left, top: coachSpot.top, width: 'max-content' }
                                   : { left: 0, top: 0, width: 'max-content', visibility: 'hidden' }),
