@@ -214,5 +214,18 @@ test('every module of the kit that writes an org or a tenant row drops the kept 
         'db/seed.ts',
         'db/single-tenancy.ts',
     ])
-    for (const file of writers) expect(readFileSync(path.join(src, file), 'utf8'), file).toContain('noteOrgWrite')
+    // Called or handed to a `finally`, not only imported.
+    const drops = /\.finally\(noteOrgWrite\)|noteOrgWrite\(\)/
+    for (const file of writers) expect(readFileSync(path.join(src, file), 'utf8'), file).toMatch(drops)
+})
+
+// LAST in the file: the world it leaves is another one, whose rows have other ids.
+test("a world reset during a request is answered from the new world, never with the old one's ids", async () => {
+    const user = await requireUser()
+    expect((await counted(() => sessionOrgOf(db, user))).reads).toBe(0)
+    await (await import('../adapters/fake/simulator-admin')).resetWorld()
+    const org = (await sessionOrgOf(db, user))!
+    expect(org.id).not.toBe(depot)
+    expect(org.id).toBe(await orgIdForSlug(db, org.tenantId, 'depot'))
+    expect(org.tenantId).toBe(await tenantIdForSlug(db, 'harbor'))
 })

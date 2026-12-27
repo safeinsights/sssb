@@ -104,6 +104,22 @@ export const DRILLS = [
         fails: 'after the kit writes an org row',
     },
     {
+        id: 'session-org-reset',
+        file: `${DB}/session-scope.ts`,
+        take: '    await db.ready()\n',
+        leave: '',
+        ...unit(`${DB}/session-scope.test.ts`),
+        fails: 'a world reset during a request is answered from the new world',
+    },
+    {
+        id: 'session-org-seed',
+        file: `${DB}/seed.ts`,
+        take: '        noteOrgWrite()\n',
+        leave: '',
+        ...unit(`${DB}/session-scope.test.ts`),
+        fails: 'a world reset during a request is answered from the new world',
+    },
+    {
         id: 'cross-site-refused',
         file: `${SERVER}/cross-site.ts`,
         take: "if (site !== undefined && site !== 'same-origin' && site !== 'none' && !sibling) {",
