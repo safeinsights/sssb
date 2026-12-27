@@ -39,14 +39,15 @@ const TIMING_RUNS = Number(process.env['SSSB_SPIKE_TIMINGS'] || 0)
  * 2. refuses a text with a semicolon, since PL/pgSQL's EXECUTE runs every statement in its string, and parameters that
  *    are not a jsonb array (a SQL NULL would otherwise skip the count check below and bind every parameter as NULL);
  * 3. sets the tenant and the parameters, transaction-locally (restored at exit by the settings above);
- * 4. PREPAREs the caller's text to learn its result types (and so its column count), then DEALLOCATEs it;
+ * 4. PREPAREs the caller's text to learn its result types (and so its column count), then DEALLOCATEs it, and
+ *    walks each result domain to its base type, which is what the wire protocol names a domain's column;
  * 5. PREPAREs a wrapper that returns each row as an array of each value's text OUTPUT form by position (`format('%s')`,
  *    which calls the type's output function, as the wire protocol does; `::text` does not for bool, inet, char(n)),
  *    with the column names (as `row_to_json` keeps them, duplicates included) on the first row. Its aliases are named
  *    from the call's random id, so no column of the caller's can capture them, and the caller's text ends a line, so
  *    a trailing `--` comment ends with it;
  * 6. returns a header row (parameter types, domains walked to their base as the dialect's describe does; result type
- *    OIDs) and then the rows. EXECUTE of a prepared statement is a utility command, which takes no USING parameters,
+ *    OIDs) and then the rows. Each argument is cast to its type by its schema-qualified name. EXECUTE of a prepared statement is a utility command, which takes no USING parameters,
  *    so each argument reads its value from the transaction-local setting and casts it to its type: the values never
  *    enter any SQL text, and the EXECUTE's text is the same for every call of a shape;
  * 7. DEALLOCATEs the wrapper, and on any error, a cancel or a statement timeout included, DEALLOCATEs whatever it
@@ -73,6 +74,7 @@ DECLARE
     v_q pg_catalog.text := pg_catalog.concat('sssb_q_', v_id);
     v_result pg_catalog.oid[];
     v_params pg_catalog.text[];
+    v_casts pg_catalog.text[];
     v_n pg_catalog.int4;
     v_cols pg_catalog.text;
     v_aliases pg_catalog.text;
@@ -82,7 +84,7 @@ BEGIN
     IF pg_catalog.strpos(p_sql, ';') OPERATOR(pg_catalog.<>) 0 THEN
         RAISE EXCEPTION 'a tenant read is one statement with no semicolon' USING ERRCODE = '42601';
     END IF;
-    IF pg_catalog.jsonb_typeof(p_params) IS DISTINCT FROM 'array' THEN
+    IF pg_catalog.jsonb_typeof(p_params) IS NULL OR pg_catalog.jsonb_typeof(p_params) OPERATOR(pg_catalog.<>) 'array' THEN
         RAISE EXCEPTION 'a tenant read takes its parameters as a jsonb array' USING ERRCODE = '22023';
     END IF;
     PERFORM pg_catalog.set_config('app.current_tenant', COALESCE(p_tenant::pg_catalog.text, ''), true);
@@ -94,8 +96,16 @@ BEGIN
         EXECUTE pg_catalog.format('DEALLOCATE %I', v_inner);
         v_n := COALESCE(pg_catalog.array_length(v_result, 1), 0);
         IF v_n OPERATOR(pg_catalog.=) 0 THEN
-            RAISE EXCEPTION 'a tenant read returns rows' USING ERRCODE = '42601';
+            RAISE EXCEPTION 'a tenant read returns columns' USING ERRCODE = '42601';
         END IF;
+        -- A domain's column is decoded as its base type, as the wire protocol's row description names it.
+        FOR i IN 1 .. v_n LOOP
+            WHILE (SELECT ty.typtype FROM pg_catalog.pg_type ty WHERE ty.oid OPERATOR(pg_catalog.=) v_result[i])
+                  OPERATOR(pg_catalog.=) 'd' LOOP
+                v_result[i] := (SELECT ty.typbasetype FROM pg_catalog.pg_type ty
+                                 WHERE ty.oid OPERATOR(pg_catalog.=) v_result[i]);
+            END LOOP;
+        END LOOP;
         SELECT pg_catalog.string_agg(pg_catalog.format(
                    'CASE WHEN pg_catalog.num_nulls(%1$I.c%2$s) OPERATOR(pg_catalog.=) 0 '
                    'THEN pg_catalog.format(''%%s'', %1$I.c%2$s) END', v_q, i), ', ' ORDER BY i),
@@ -116,8 +126,13 @@ BEGIN
             SELECT w.i, ty.typbasetype FROM walk w JOIN pg_catalog.pg_type ty ON ty.oid OPERATOR(pg_catalog.=) w.oid
              WHERE ty.typtype OPERATOR(pg_catalog.=) 'd'
         )
-        SELECT COALESCE(pg_catalog.array_agg(pg_catalog.format_type(w.oid, -1) ORDER BY w.i), '{}')
-          INTO v_params FROM walk w JOIN pg_catalog.pg_type ty ON ty.oid OPERATOR(pg_catalog.=) w.oid
+        -- format_type's name for the header (the dialect's describe gives the same); a schema-qualified name for the
+        -- casts, so no type on the caller's search_path can shadow it.
+        SELECT COALESCE(pg_catalog.array_agg(pg_catalog.format_type(w.oid, -1) ORDER BY w.i), '{}'),
+               COALESCE(pg_catalog.array_agg(pg_catalog.format('%I.%I', n.nspname, ty.typname) ORDER BY w.i), '{}')
+          INTO v_params, v_casts
+          FROM walk w JOIN pg_catalog.pg_type ty ON ty.oid OPERATOR(pg_catalog.=) w.oid
+          JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) ty.typnamespace
          WHERE ty.typtype OPERATOR(pg_catalog.<>) 'd';
         IF pg_catalog.jsonb_array_length(p_params) OPERATOR(pg_catalog.<>) COALESCE(pg_catalog.array_length(v_params, 1), 0) THEN
             RAISE EXCEPTION 'the read takes % parameters, and was sent %',
@@ -127,7 +142,7 @@ BEGIN
         SELECT pg_catalog.string_agg(pg_catalog.format(
                    '(pg_catalog.current_setting(''sssb.read_params'')::pg_catalog.jsonb OPERATOR(pg_catalog.->>) %s)::%s',
                    u.i OPERATOR(pg_catalog.-) 1, u.t), ', ' ORDER BY u.i)
-          INTO v_args FROM pg_catalog.unnest(v_params) WITH ORDINALITY AS u(t, i);
+          INTO v_args FROM pg_catalog.unnest(v_casts) WITH ORDINALITY AS u(t, i);
         RETURN QUERY SELECT pg_catalog.jsonb_build_object('parameterTypes', pg_catalog.to_jsonb(v_params),
                                                           'resultTypes', pg_catalog.to_jsonb(v_result)), NULL::pg_catalog.jsonb;
         IF v_args IS NULL THEN
@@ -189,6 +204,11 @@ beforeAll(async () => {
                 'body ' || g, 'user_' || (g % 5), now() - (g || ' seconds')::interval
             FROM generate_series(1, ${t === 0 ? 300 : 500}) g`.execute(su)
     }
+    // Domains, whose result columns the function must decode as their base type, as the wire does.
+    await sql`CREATE DOMAIN spike_int_dom AS int4 CHECK (VALUE > 0)`.execute(su)
+    await sql`CREATE DOMAIN spike_bool_dom AS bool`.execute(su)
+    await sql`CREATE DOMAIN spike_doc_dom AS jsonb`.execute(su)
+    await sql`CREATE DOMAIN spike_day_dom AS date`.execute(su)
     await sql.raw(READ_FUNCTION(FN)).execute(su)
     await sql.raw(READ_FUNCTION(FN_NO_HANDLER, { handler: false })).execute(su)
     await sql.raw(READ_FUNCTION(FN_NO_READ_ONLY, { readOnly: false })).execute(su)
@@ -270,7 +290,9 @@ const paramsJson = (parameters: readonly unknown[]) =>
     JSON.stringify(
         parameters.map((value, i) => {
             const field = toSqlParameter(i + 1, value).value as Field
-            return field.isNull ? null : (field.stringValue ?? null)
+            if (field.isNull) return null
+            if (field.stringValue === undefined) throw new Error(`parameter ${i + 1} has no text form`)
+            return field.stringValue
         }),
     )
 
@@ -322,7 +344,8 @@ async function viaPg(
 const STATE_SQL = `SELECT current_user::text AS who,
     COALESCE(current_setting('app.current_tenant', true), '<unset>') AS tenant,
     current_setting('transaction_read_only') AS read_only,
-    (SELECT count(*) FROM pg_prepared_statements)::text AS prepared`
+    (SELECT count(*) FROM pg_prepared_statements)::text AS prepared,
+    pg_backend_pid()::text AS backend`
 
 async function stateVia(emulator: RdsDataEmulator): Promise<string[]> {
     const out = (await emulator.send(
@@ -391,7 +414,10 @@ describe('one call describes and runs a tenant read', () => {
         'ab'::char(4) as "padded", 'NaN'::float8 as "nan", '-Infinity'::float8 as "neg_inf",
         '{"a":1,"b":[2,3]}'::jsonb as "doc", $7::uuid as "id", ARRAY['x', NULL, 'q"uo,te'] as "texts",
         ARRAY[1,2,3] as "ints", '1 day 02:03:04'::interval as "span", NULL::text as "nothing",
-        $8::text as "null_param", 1 as "dup", 2 as "dup"`
+        $8::text as "null_param", 1.1::float8 as "float", '12:34:56.789'::time as "clock",
+        '2026-10-02 19:02:03.123'::timestamp as "wall", 2::spike_int_dom as "dom_int", true::spike_bool_dom as "dom_yes",
+        '{"k":1}'::spike_doc_dom as "dom_doc", '2026-10-03'::spike_day_dom as "dom_day", $9::spike_int_dom as "dom_param",
+        1 as "dup", 2 as "dup"`
     const BATTERY_PARAMS = [
         9007199254740993n,
         9007199254740993n,
@@ -401,6 +427,7 @@ describe('one call describes and runs a tenant read', () => {
         Buffer.from('dead', 'hex'),
         '6f1c1f55-6e3c-4a4e-9d5e-1c3a2a1b0c9d',
         null,
+        7,
     ]
 
     test('the type battery matches the pg driver, value for value, on both transports', async () => {
@@ -422,7 +449,11 @@ describe('one call describes and runs a tenant read', () => {
                 CompiledQuery.raw(`select true::text as b, '10.0.0.1'::inet::text as i, 'ab'::char(4)::text as c`),
             )
             expect(casts.rows[0]).toEqual({ b: 'true', i: '10.0.0.1/32', c: 'ab' })
-            record('q1 battery', { parameterTypes: dataApi.parameterTypes, row: dataApi.cells[0] })
+            record('q1 battery', {
+                parameterTypes: dataApi.parameterTypes,
+                resultTypes: dataApi.resultTypes,
+                row: dataApi.cells[0],
+            })
         } finally {
             await emulator.close()
         }
@@ -441,15 +472,21 @@ describe('nothing survives the call', () => {
             const seen: Record<string, string[]> = { before: await stateVia(sticky) }
             await viaDataApi(sticky, a.id, PAGE, PAGE_PARAMS(a.orgs[0]!))
             seen['after a success'] = await stateVia(sticky)
-            const failures: Record<string, [string, readonly unknown[]]> = {
-                'a runtime error after both PREPAREs': [`select 1 / $1::int as "x"`, [0]],
-                'a PREPARE that fails': [`select nope from dockets`, []],
-                'a semicolon': [`select 1 as "x"; select 2`, []],
-                'the wrong number of parameters': [`select $1::int as "x"`, []],
+            // Each failure with the message that says it failed where it was meant to. Only the runtime error and the
+            // parameter count fail after a PREPARE has succeeded, so only they reach the exception handler with
+            // something to remove; in autocommit the tenant and read-only columns would be clean whatever the function
+            // did (the statement's transaction ends them), so `prepared` and `who` are the columns that carry evidence.
+            const failures: Record<string, [string, readonly unknown[], RegExp]> = {
+                'a runtime error after both PREPAREs': [`select 1 / $1::int as "x"`, [0], /division by zero/],
+                'a PREPARE that fails': [`select nope from dockets`, [], /column "nope" does not exist/],
+                'a semicolon': [`select 1 as "x"; select 2`, [], /no semicolon/],
+                'the wrong number of parameters': [`select $1::int as "x"`, [], /takes 1 parameters, and was sent 0/],
+                'a statement with no result columns': [`select from "dockets" limit 1`, [], /returns columns/],
             }
             const errors: Record<string, string> = {}
-            for (const [name, [text, parameters]] of Object.entries(failures)) {
+            for (const [name, [text, parameters, expected]] of Object.entries(failures)) {
                 errors[name] = await settle(() => viaDataApi(sticky, a.id, text, parameters))
+                expect({ name, error: errors[name] }).toEqual({ name, error: expect.stringMatching(expected) })
                 seen[`after ${name}`] = await stateVia(sticky)
             }
             record('q3 emulator, no reset', { seen, errors })
@@ -462,7 +499,6 @@ describe('nothing survives the call', () => {
                     },
                 )
             }
-            for (const message of Object.values(errors)) expect(message).not.toBe('')
         } finally {
             await sticky.close()
         }
@@ -491,12 +527,16 @@ describe('nothing survives the call', () => {
             const seen: Record<string, unknown[]> = {}
             await viaPg(conn, a.id, PAGE, PAGE_PARAMS(a.orgs[0]!))
             seen['success'] = await state()
-            await settle(() => viaPg(conn, a.id, `select 1 / $1::int as "x"`, [0]))
+            const login = (await state())[0]
+            seen['runtime error error'] = [await settle(() => viaPg(conn, a.id, `select 1 / $1::int as "x"`, [0]))]
             seen['runtime error'] = await state()
-            return seen
+            return { seen, login }
         })
-        record('q3 pg', out)
-        for (const state of Object.values(out)) {
+        record('q3 pg', out.seen)
+        expect(out.seen['runtime error error']![0]).toMatch(/division by zero/)
+        for (const [when, state] of Object.entries(out.seen)) {
+            if (when.endsWith('error error')) continue
+            expect(state[0]).toBe(out.login)
             expect(state[2]).toBe('off')
             expect(state[3]).toBe('0')
             expect(['', '<unset>']).toContain(state[1])
@@ -507,13 +547,26 @@ describe('nothing survives the call', () => {
 // ---------------------------------------------------------------- 4. the conditions #1233 carries
 
 describe("#1233's conditions, under the describing form", () => {
-    const writes: Record<string, string> = {
-        'a function that writes': `select spike_write() as "w"`,
-        nextval: `select nextval('spike_seq') as "n"`,
-        'FOR UPDATE': `select "id" from "dockets" limit 1 for update`,
-        'a modifying CTE': `with w as (insert into spike_log values ('cte') returning note) select note from w`,
-        'turning read-only off': `select set_config('transaction_read_only', 'off', true) as "s"`,
-        'an INSERT … RETURNING as the read': `insert into spike_log values ('direct') returning note`,
+    /** Each write, with what refuses it: the read-only line for four, the wrapper's own subquery for two. */
+    const writes: Record<string, [string, RegExp]> = {
+        'a function that writes': [`select spike_write() as "w"`, /cannot execute INSERT in a read-only transaction/],
+        nextval: [`select nextval('spike_seq') as "n"`, /cannot execute nextval\(\) in a read-only transaction/],
+        'FOR UPDATE': [
+            `select "id" from "dockets" limit 1 for update`,
+            /cannot execute SELECT FOR UPDATE in a read-only transaction/,
+        ],
+        'turning read-only off': [
+            `select set_config('transaction_read_only', 'off', true) as "s"`,
+            /cannot set transaction read-write mode inside a read-only transaction/,
+        ],
+        'a modifying CTE': [
+            `with w as (insert into spike_log values ('cte') returning note) select note from w`,
+            /WITH clause containing a data-modifying statement must be at the top level/,
+        ],
+        'an INSERT … RETURNING as the read': [
+            `insert into spike_log values ('direct') returning note`,
+            /syntax error at or near "into"/,
+        ],
     }
 
     test('writes are refused, and the control without the read-only line lets the writing function through', async () => {
@@ -521,19 +574,27 @@ describe("#1233's conditions, under the describing form", () => {
         const emulator = new RdsDataEmulator(server.urlFor(DATABASE))
         try {
             const refused: Record<string, string> = {}
-            for (const [name, text] of Object.entries(writes)) {
+            for (const [name, [text, expected]] of Object.entries(writes)) {
                 refused[name] = await settle(() => viaDataApi(emulator, a.id, text, []))
+                expect({ name, error: refused[name] }).toEqual({ name, error: expect.stringMatching(expected) })
             }
-            record('q4 writes', refused)
-            for (const message of Object.values(refused)) expect(message).not.toBe('')
             expect((await sql<{ n: string }>`select count(*) as n from spike_log`.execute(su)).rows[0]!.n).toBe('0')
-            const control = await settle(() =>
-                viaDataApi(emulator, a.id, writes['a function that writes']!, [], FN_NO_READ_ONLY),
-            )
-            expect(control).toBe('')
+            // The control: the same six without the read-only line. The four it refused now run; the wrapper's two
+            // are refused as before.
+            const withoutReadOnly: Record<string, string> = {}
+            for (const [name, [text]] of Object.entries(writes)) {
+                withoutReadOnly[name] = await settle(() => viaDataApi(emulator, a.id, text, [], FN_NO_READ_ONLY))
+            }
+            record('q4 writes', { refused, withoutReadOnly })
+            for (const name of ['a function that writes', 'nextval', 'FOR UPDATE', 'turning read-only off']) {
+                expect({ name, error: withoutReadOnly[name] }).toEqual({ name, error: '' })
+            }
+            for (const name of ['a modifying CTE', 'an INSERT … RETURNING as the read']) {
+                expect({ name, error: withoutReadOnly[name] }).toEqual({ name, error: refused[name] })
+            }
             expect((await sql<{ n: string }>`select count(*) as n from spike_log`.execute(su)).rows[0]!.n).toBe('1')
-            await sql`DELETE FROM spike_log`.execute(su)
         } finally {
+            await sql`DELETE FROM spike_log`.execute(su)
             await emulator.close()
         }
     })
@@ -642,18 +703,22 @@ describe("#1233's conditions, under the describing form", () => {
         // transaction_read_only cannot be (it cannot be set locally in a function) and stays on until the commit.
         const a = tenants[0]!
         const out = await su.connection().execute(async (conn) => {
+            const login = (await sql<{ who: string }>`select current_user::text as who`.execute(conn)).rows[0]!.who
             await sql`BEGIN`.execute(conn)
             try {
                 await viaPg(conn, a.id, PAGE, PAGE_PARAMS(a.orgs[0]!))
                 const state = (await conn.executeQuery<Record<string, string>>(CompiledQuery.raw(STATE_SQL))).rows[0]!
                 const write = await settle(() => sql`insert into spike_log values ('after')`.execute(conn))
-                return { state, write }
+                return { state, write, login }
             } finally {
                 await sql`ROLLBACK`.execute(conn)
             }
         })
         record('q4 inside a transaction', out)
         expect(out.state['read_only']).toBe('on')
+        // Inside one transaction these are evidence, as in autocommit they are not: the role and the tenant the
+        // function set for its own run were restored when it returned.
+        expect(out.state['who']).toBe(out.login)
         expect(['', '<unset>']).toContain(out.state['tenant'])
         expect(out.write).toMatch(/read-only transaction/)
     })
@@ -712,17 +777,23 @@ describe("#1233's conditions, under the describing form", () => {
 
 // ---------------------------------------------------------------- open question: naming under concurrency
 
-test('calls at once, on one connection after another and on many, never collide or leave a statement', async () => {
+test('32 calls at once over 4 connections each get their own rows, and leave no statement on any connection', async () => {
     const a = tenants[0]!
     const many = new RdsDataEmulator(server.urlFor(DATABASE), { resetConnections: false, maxConnections: 4 })
+    const byOrg = `select "id", "org_id" from "dockets" where "org_id" = $1 order by "created_at" desc limit 21`
     try {
         const results = await Promise.all(
-            Array.from({ length: 32 }, (_, i) => viaDataApi(many, a.id, PAGE, PAGE_PARAMS(a.orgs[i % 2]!))),
+            Array.from({ length: 32 }, (_, i) => viaDataApi(many, a.id, byOrg, [a.orgs[i % 2]!])),
         )
-        expect(results.every((result) => result.rows.length === 21)).toBe(true)
-        // Every connection the pool holds, read back: no prepared statement survives on any.
+        results.forEach((result, i) => {
+            expect(result.rows).toHaveLength(21)
+            expect(new Set(result.rows.map((row) => row['org_id']))).toEqual(new Set([a.orgs[i % 2]]))
+        })
+        // Four reads at once take the pool's four connections, one each (checked by their backends).
         const states = await Promise.all(Array.from({ length: 4 }, () => stateVia(many)))
+        expect(new Set(states.map((state) => state[4])).size).toBe(4)
         for (const state of states) expect(state[3]).toBe('0')
+        record('naming under concurrency', { calls: 32, connections: 4, prepared: states.map((state) => state[3]) })
     } finally {
         await many.close()
     }
@@ -741,7 +812,7 @@ test('calls on the emulator: today’s dialect against the describing function, 
                     .selectFrom('dockets')
                     .select(['id', 'label', 'status', 'created_at'])
                     .where('org_id', '=', a.orgs[0]!)
-                    .where('created_at', '<', new Date(Date.now() + 60_000))
+                    .where('created_at', '<', new Date(Date.now() + 60_000) as never)
                     .orderBy('created_at', 'desc')
                     .orderBy('id', 'desc')
                     .limit(21)
@@ -757,8 +828,9 @@ test('calls on the emulator: today’s dialect against the describing function, 
         await viaDataApi(emulator, a.id, PAGE, PAGE_PARAMS(a.orgs[0]!))
         const describing = emulator.calls.length - from
         record('q2 calls', { todayCold, todayWarm, describingColdOrWarm: describing })
+        // The function's 1 holds by construction (the client makes one call and caches nothing); today's are measured.
         expect(describing).toBe(1)
-        expect(todayCold).toBeGreaterThan(todayWarm)
+        expect({ todayCold, todayWarm }).toEqual({ todayCold: 10, todayWarm: 4 })
     } finally {
         await port.getDb().destroy()
         await emulator.close()
@@ -801,17 +873,16 @@ test.skipIf(TIMING_RUNS === 0)(
             'describing function': () => viaPg(su, a.id, PAGE, PAGE_PARAMS(org)),
             'describing function, no handler': () => viaPg(su, a.id, PAGE, PAGE_PARAMS(org), FN_NO_HANDLER),
         }
-        const out: Record<string, unknown> = {}
-        for (const [name, run] of Object.entries(cases)) {
-            for (let i = 0; i < 200; i++) await run()
-            const samples: number[] = []
-            for (let i = 0; i < TIMING_RUNS; i++) {
+        // Interleaved, a run of each case in turn, so no case runs warmer or on a quieter machine than another.
+        const samples = new Map(Object.keys(cases).map((name) => [name, [] as number[]]))
+        for (let i = 0; i < 200 + TIMING_RUNS; i++) {
+            for (const [name, run] of Object.entries(cases)) {
                 const start = performance.now()
                 await run()
-                samples.push(performance.now() - start)
+                if (i >= 200) samples.get(name)!.push(performance.now() - start)
             }
-            out[name] = stats(samples)
         }
+        const out = Object.fromEntries([...samples].map(([name, taken]) => [name, stats(taken)]))
         record('q2 pg timings (ms)', out)
     },
     600_000,
