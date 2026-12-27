@@ -39,6 +39,7 @@ import {
     mayChangeSchema,
     setsApart,
     normalizeDatabaseError,
+    RdsDataDatabaseError,
     RdsDataUnsupportedError,
     readParameters,
     rewritePlaceholders,
@@ -302,26 +303,30 @@ const HAS_DESCRIBER = `SELECT has_function_privilege(to_regprocedure('public.sss
 const NOT_CALLABLE =
     /function public\.sssb_describe\(text\) does not exist|permission denied for function sssb_describe/
 
-/** A read of one tenant in one call (migration 0048), and its answers when it is not there or not this login's to call. */
+/** A read of one tenant in one call (migration 0048), and what a database answers that has none, or not for this login. */
 const TENANT_READ =
     'SELECT head, cells FROM public.sssb_tenant_read(CAST(:kp1 AS text), CAST(:kp2 AS text), CAST(:kp3 AS jsonb))'
+const HAS_TENANT_READ = `SELECT has_function_privilege(to_regprocedure('public.sssb_tenant_read(text, text, jsonb)'), 'EXECUTE') IS TRUE AS present`
 const NO_TENANT_READ =
     /function public\.sssb_tenant_read\(text, text, jsonb\) does not exist|permission denied for function sssb_tenant_read/
 
 /**
- * The most parameters sent to it. Each is read out of all of them, so their cost grows with the square of their number: 10 ms
- * more than in a transaction at 500, 150 ms at 2000 (2026-12-27), where the calls saved are worth about 100.
+ * The most its parameters may come to: their JSON's length, times their number. Each is read out of the whole of it, so this
+ * is what they cost, about 1 ms a million (2026-12-27): 10 ms here, against about 100 for the three calls it saves.
  */
-const TENANT_READ_PARAMETERS = 500
+const TENANT_READ_PARAMETERS = 10_000_000
 
-/** What the function takes: a statement PREPARE takes that returns rows, with no semicolon in it. */
-const tenantReadTakes = ({ sql, parameters }: CompiledQuery): boolean =>
+/** What the function takes: a statement that PREPARE takes and that returns columns, with no semicolon in it. */
+const tenantReadTakes = (sql: string): boolean =>
     !sql.includes(';') &&
-    parameters.length <= TENANT_READ_PARAMETERS &&
-    ['select', 'with', 'values', 'table'].includes(leadingKeyword(sql))
+    ['select', 'with', 'values', 'table'].includes(leadingKeyword(sql)) &&
+    // Kysely's `selectFrom('t')` with nothing selected: rows of no columns.
+    !/^\s*select\s+from\b/i.test(sql)
 
-/** The Data API's answer to a result over 1 MiB. */
-const TOO_LARGE = /more than the allowed response size limit/i
+/** Why a tenant's read is to be made in a transaction, when a call failed first. */
+export interface NotInOneCall {
+    readonly failed?: RdsDataDatabaseError
+}
 
 /** What a call is for: as the timing line has it, but for a tenant's read, which only this driver tells apart. */
 type CallKind = DatabaseCallKind | 'read'
@@ -568,8 +573,10 @@ class RdsDataDriver implements Driver {
 
     /**
      * One read of one tenant through `public.sssb_tenant_read` (migration 0048), which describes the statement and runs it
-     * in the one call. Undefined, with nothing read, when the read has to be made in a transaction instead: the function
-     * cannot take the statement, the database has none, or the answer is too large with its values as text.
+     * in the one call. Without `rows` when the read is to be made in a transaction instead: the function cannot take the
+     * statement, the database has none, or the call failed in the database. A read is safe to make again, and a failure
+     * that is the statement's own then comes back as ordinary work words it, while one that is the function's (its answer
+     * is larger, its values being text) does not.
      *
      * REFUSED on a connection with a transaction open. The call would not be part of it, so it would read none of its
      * writes; and sent into it, the function would leave the rest of it read-only.
@@ -578,7 +585,7 @@ class RdsDataDriver implements Driver {
         compiled: CompiledQuery,
         tenantId: string,
         conn: RdsDataConnection,
-    ): Promise<QueryResult<unknown> | undefined> {
+    ): Promise<QueryResult<unknown> | NotInOneCall> {
         if (conn.transactionId) {
             throw new RdsDataUnsupportedError(
                 'a read-only withTenant is no part of a transaction, and one is open here',
@@ -588,17 +595,25 @@ class RdsDataDriver implements Driver {
         if (problem) throw new RdsDataUnsupportedError(problem)
         const { memory } = this
         const missing = Date.now() - (memory.noTenantReadAt ?? -Infinity) < NO_DESCRIBER_TTL_MS
-        if (missing || !tenantReadTakes(compiled)) return undefined
-        const sent = [tenantId, compiled.sql, readParameters(compiled.parameters)]
+        if (missing || !tenantReadTakes(compiled.sql)) return {}
+        const values = readParameters(compiled.parameters)
+        if (values.length * compiled.parameters.length > TENANT_READ_PARAMETERS) return {}
         try {
-            const parameters = sent.map((value, i) => toSqlParameter(i + 1, value))
+            const parameters = [tenantId, compiled.sql, values].map((value, i) => toSqlParameter(i + 1, value))
             return { rows: tenantReadRows(await this.statement(TENANT_READ, undefined, parameters, 'read')) }
         } catch (error) {
-            const message = error instanceof Error ? error.message : ''
-            if (NO_TENANT_READ.test(message)) memory.noTenantReadAt = Date.now()
-            else if (!TOO_LARGE.test(message)) throw error
-            return undefined
+            // One that was cut short for its time would only take it again.
+            if (!(error instanceof RdsDataDatabaseError) || /canceling statement/.test(error.message)) throw error
+            // The words alone prove nothing: an error can quote a value, and a value can say anything. The catalog is asked.
+            if (!NO_TENANT_READ.test(error.message) || (await this.mayReadTenants())) return { failed: error }
+            memory.noTenantReadAt = Date.now()
+            return {}
         }
+    }
+
+    private async mayReadTenants(): Promise<boolean> {
+        const out = await this.statement(HAS_TENANT_READ, undefined, undefined, 'describe')
+        return out.records?.[0]?.[0]?.booleanValue === true
     }
 
     /**
@@ -921,8 +936,8 @@ export class RdsDataConnection implements DatabaseConnection {
     }
 
     /** `RdsDataDriver.readTenant`, on this connection. */
-    async readTenant<R>(compiled: CompiledQuery, tenantId: string): Promise<QueryResult<R> | undefined> {
-        return (await this.driver.readTenant(compiled, tenantId, this)) as QueryResult<R> | undefined
+    async readTenant<R>(compiled: CompiledQuery, tenantId: string): Promise<QueryResult<R> | NotInOneCall> {
+        return (await this.driver.readTenant(compiled, tenantId, this)) as QueryResult<R> | NotInOneCall
     }
 
     // eslint-disable-next-line require-yield -- an async generator that refuses before its first chunk

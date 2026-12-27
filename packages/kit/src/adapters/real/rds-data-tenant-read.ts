@@ -18,9 +18,11 @@ import { asConnection, type RdsDataConnection } from './rds-data-dialect'
  * statement is ONE call, to `public.sssb_tenant_read` (migration 0048), which takes the tenant's role and scope for its own
  * run and describes the statement itself. So the driver keeps no types for it, and none can go stale.
  *
- * What the function cannot take, or a database cannot run, is read in a read-only transaction instead, with the same
- * answer: a text with a semicolon in it, an `EXPLAIN`, more than 500 parameters, a result over the Data API's 1 MiB once its values are text, and any
- * read at all where the function is missing or not granted to this login. So a server deployed before its migration works.
+ * What cannot be read so is read in a read-only transaction instead, with the same answer:
+ * - a text with a semicolon in it, an `EXPLAIN` or a `SHOW`, a select of no columns, or a great many parameters;
+ * - any read, where the function is missing or not granted to this login. So a server deployed before its migration works;
+ * - one that failed in the database. If it does not fail again, it was the call's doing (an answer over the Data API's limits
+ *   once its values are text, say), and a warning says so, since each such read costs the calls of both.
  */
 
 /**
@@ -59,12 +61,21 @@ class TenantReadConnection implements DatabaseConnection {
     }
 
     async executeQuery<R>(compiled: CompiledQuery): Promise<QueryResult<R>> {
-        return (
-            (await this.#connection.readTenant<R>(compiled, this.#tenantId)) ??
-            runWithTenant(this.#db, this.#tenantId, (trx) => trx.executeQuery(compiled as CompiledQuery<R>), {
-                readOnly: true,
-            })
+        const read = await this.#connection.readTenant<R>(compiled, this.#tenantId)
+        if ('rows' in read) return read
+        const result = await runWithTenant(
+            this.#db,
+            this.#tenantId,
+            (trx) => trx.executeQuery(compiled as CompiledQuery<R>),
+            { readOnly: true },
         )
+        // Its code alone: a message can quote a value.
+        if (read.failed) {
+            console.warn(
+                `SSSB db: a read-only read failed in one Data API call (${read.failed.code ?? 'no SQLSTATE'}) and was made in a transaction`,
+            )
+        }
+        return result
     }
 
     // eslint-disable-next-line require-yield -- an async generator that refuses before its first chunk

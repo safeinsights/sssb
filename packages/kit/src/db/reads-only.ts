@@ -40,6 +40,10 @@ const plugin: KyselyPlugin = {
         if (node.kind !== 'RawNode') throw new NotAReadError(`a ${node.kind.replace(/(?:Query)?Node$/, '')}`)
         const keyword = openingKeyword(node)
         if (keyword !== undefined && !READS.has(keyword)) throw new NotAReadError(`\`${keyword.toUpperCase()}\``)
+        // A `SET LOCAL` by another name: a policy that reads it would find it on one engine and not on another.
+        if (/^\s*select\s+(?:pg_catalog\.)?set_config\s*\(/i.test(node.sqlFragments[0] ?? '')) {
+            throw new NotAReadError('`set_config`, which no later statement of it would see')
+        }
         return node
     },
     transformResult: ({ result }) => Promise.resolve(result),

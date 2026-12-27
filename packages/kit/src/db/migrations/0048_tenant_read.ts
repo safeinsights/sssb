@@ -56,8 +56,9 @@ BEGIN
         EXECUTE pg_catalog.format(
             'PREPARE %1$I AS SELECT CASE WHEN pg_catalog.row_number() OVER () OPERATOR(pg_catalog.=) 1 THEN '
             '(SELECT pg_catalog.jsonb_agg(k.name ORDER BY k.i) FROM pg_catalog.json_object_keys(pg_catalog.row_to_json(%2$I)) '
-            'WITH ORDINALITY AS k(name, i)) END, pg_catalog.to_jsonb(ARRAY[%3$s]::pg_catalog.text[]) FROM (%4$s
-            ) AS %2$I CROSS JOIN LATERAL (SELECT %2$I.*) AS %5$I(%6$s)',
+            'WITH ORDINALITY AS k(name, i)) END, pg_catalog.to_jsonb(ARRAY[%3$s]::pg_catalog.text[]) '
+            'FROM (SELECT * FROM (%4$s
+            ) AS %2$I OFFSET 0) AS %2$I CROSS JOIN LATERAL (SELECT %2$I.*) AS %5$I(%6$s)',
             v_rows, v_o, v_cells, p_sql, v_q, v_names);
         SELECT pg_catalog.string_agg(pg_catalog.format(
                    '(pg_catalog.current_setting(''sssb.read_params'')::pg_catalog.jsonb OPERATOR(pg_catalog.->>) %s)::%s',
@@ -115,6 +116,8 @@ END
  *   `OTHERS` alone does not catch. Their names, and the aliases, hold a random id: no column of the text's can be taken
  *   for one, and the function cannot be entered twice, since the text runs as a role that may not call it.
  * - The text ends in a newline inside the wrapper, or its trailing `--` comment would swallow what follows.
+ * - `OFFSET 0` keeps Postgres from folding the text into the wrapper, which names each column more than once and would
+ *   then work each one out more than once.
  * - Its rows keep the text's order: Postgres neither flattens nor reorders a subquery with an ORDER BY under a projection
  *   and a `row_number()` with no order of its own.
  *
@@ -142,6 +145,25 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     `.execute(db)
     await sql`SELECT set_config('check_function_bodies', ${rows[0]?.was ?? 'on'}::text, true)`.execute(db)
     await sql`REVOKE EXECUTE ON FUNCTION public.sssb_tenant_read(text, text, jsonb) FROM PUBLIC, app_user`.execute(db)
+    // And from whoever else a deployment's default privileges gave it to: a role app_user is a member of would do.
+    await sql`
+        DO $do$
+        DECLARE
+            v_grantee pg_catalog.text;
+        BEGIN
+            FOR v_grantee IN
+                SELECT pg_catalog.quote_ident(r.rolname)
+                FROM pg_catalog.pg_proc p
+                CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) e
+                JOIN pg_catalog.pg_roles r ON r.oid = e.grantee
+                WHERE p.oid = 'public.sssb_tenant_read(text, text, jsonb)'::pg_catalog.regprocedure
+                  AND e.grantee <> p.proowner
+            LOOP
+                EXECUTE 'REVOKE EXECUTE ON FUNCTION public.sssb_tenant_read(text, text, jsonb) FROM ' || v_grantee;
+            END LOOP;
+        END
+        $do$
+    `.execute(db)
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {

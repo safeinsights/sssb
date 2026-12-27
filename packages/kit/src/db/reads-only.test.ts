@@ -54,6 +54,7 @@ describe('read-only tenant work', () => {
         sql`table jobs`,
         sql`explain analyze select 1`,
         sql`show timezone`,
+        sql`select current_setting('app.mark', true)`,
         sql`${sql.raw('select')} 1`,
         // Not told apart here, and left to the database.
         sql`/* a note */ select 1`,
@@ -70,6 +71,8 @@ describe('read-only tenant work', () => {
         ['SAVEPOINT', sql`savepoint here`],
         ['LOCK', sql`lock table jobs`],
         ['CALL', sql`call something()`],
+        ['set_config', sql`select set_config('app.mark', ${'x'}, true)`],
+        ['set_config', sql`  SELECT pg_catalog.set_config ('app.mark', 'x', true) as s`],
         ['DELETE', sql`${sql.raw('delete from jobs')} where ${sql.ref('id')} = 'x'`],
     ])('refuses a raw %s, by name and with the code Postgres gives one', async (keyword, statement) => {
         const refusal = await sent(statement).catch((error: unknown) => error)

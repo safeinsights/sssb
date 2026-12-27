@@ -70,6 +70,11 @@ async function seeded(port: DbPort, close: () => Promise<void>): Promise<Engine>
         'GRANT SELECT, INSERT ON read_log TO app_user',
         `CREATE FUNCTION write_a_note() RETURNS int LANGUAGE sql VOLATILE
          AS $$ INSERT INTO read_log VALUES ('written') RETURNING 1 $$`,
+        `CREATE FUNCTION times_run() RETURNS int LANGUAGE plpgsql STABLE AS $$
+         BEGIN
+             PERFORM set_config('app.times', (coalesce(nullif(current_setting('app.times', true), ''), '0')::int + 1)::text, true);
+             RETURN current_setting('app.times')::int;
+         END $$`,
         `CREATE FUNCTION write_as_owner() RETURNS int LANGUAGE sql VOLATILE SECURITY DEFINER
          AS $$ DELETE FROM dockets RETURNING 1 $$`,
         'CREATE TABLE read_private (id int)',
@@ -113,7 +118,7 @@ afterAll(async () => {
 })
 
 /** A Data API port that knows nothing of its database yet, with what it sends. */
-function driver(to: RdsDataEmulator = emulator) {
+function driver(to: RdsDataEmulator = emulator, before: (statement: string) => void = () => undefined) {
     const sent: string[] = []
     const config = {
         ...EMULATED_ARNS,
@@ -122,11 +127,12 @@ function driver(to: RdsDataEmulator = emulator) {
         database: DATA_API_DATABASE,
         client: {
             async send(command: RdsDataCommand) {
-                sent.push(
+                const statement =
                     command instanceof ExecuteStatementCommand
                         ? command.input.sql!
-                        : command.constructor.name.replace('TransactionCommand', '').toUpperCase(),
-                )
+                        : command.constructor.name.replace('TransactionCommand', '').toUpperCase()
+                sent.push(statement)
+                before(statement)
                 return to.send(command)
             },
         },
@@ -186,8 +192,9 @@ const REFUSED: Record<string, [Work, RegExp]> = {
     'a sequence moved on': [(trx) => sql`select nextval('read_counter') as n`.execute(trx), BY_THE_DATABASE],
     'a row locked': [(trx) => trx.selectFrom('dockets').select('id').forUpdate().execute(), BY_THE_DATABASE],
     'a definer that deletes': [(trx) => sql`select write_as_owner() as n`.execute(trx), BY_THE_DATABASE],
+    'a setting made by a select': [(trx) => sql`select set_config('app.mark', 'x', true) as s`.execute(trx), NOT_SENT],
     'read-only turned off': [
-        (trx) => sql`select set_config('transaction_read_only', 'off', true) as s`.execute(trx),
+        (trx) => trx.executeQuery(raw(`select set_config('transaction_read_only', 'off', true) as s`)),
         // The words depend on whether the transaction has taken a snapshot yet.
         /cannot set transaction read-write mode inside|read-write mode must be set before any query/,
     ],
@@ -291,6 +298,9 @@ describe.each(['pglite', 'pg', 'the Data API'] as const)('read-only tenant work 
         expect(plan.rows).toHaveLength(1)
         const none = await port.withTenant(harbor.id, (trx) => sql`select 1 as x where false`.execute(trx), readOnly)
         expect(none.rows).toEqual([])
+        // Kysely's way to ask whether there is one.
+        const any = (trx: Transaction<DB>) => trx.selectFrom('dockets').where('label', '=', 'docket 1').execute()
+        expect(await port.withTenant(harbor.id, any, readOnly)).toEqual([{}])
     })
 
     test.each([
@@ -335,6 +345,10 @@ describe.each(['pglite', 'pg', 'the Data API'] as const)('read-only tenant work 
 // ------------------------------------------------------------------------------ the function
 
 const SIGNATURE = 'public.sssb_tenant_read(text, text, jsonb)'
+const { TENANT_READ_BODY: BODY } = tenantReadMigration
+const replaced = (body: string, settings = 'SET role = app_user') =>
+    `CREATE OR REPLACE FUNCTION public.sssb_tenant_read(p_tenant text, p_sql text, p_params jsonb)
+     RETURNS TABLE(head jsonb, cells jsonb) LANGUAGE plpgsql ${settings} AS $new$${body}$new$`
 
 describe('public.sssb_tenant_read', () => {
     interface Answer {
@@ -372,6 +386,18 @@ describe('public.sssb_tenant_read', () => {
     test('a whole row in a column with a short name is that column’s, and not taken for the wrapper’s', async () => {
         const rows = await call(engines.pg.login, 'select t as o, 1 as q, 2 as k from (select 5 as inside) t')
         expect(rows[1]).toEqual({ head: ['o', 'q', 'k'], cells: ['(5)', '1', '2'] })
+    })
+
+    test('a column that is worked out is worked out once a row', async () => {
+        const counted = async (on: Kysely<DB>) =>
+            (await call(on, 'select times_run() as n from generate_series(1, 3)')).slice(1).map((row) => row.cells![0])
+        expect(await counted(engines.pg.login)).toEqual(['1', '2', '3'])
+        // The control: without the line that keeps the text a query of its own, twice a row and more.
+        await oneConnection(async (on) => {
+            await run(on, 'begin', 'set local check_function_bodies = off', replaced(BODY.replace('OFFSET 0', '')))
+            expect(await counted(on)).not.toEqual(['1', '2', '3'])
+            await run(on, 'rollback')
+        })
     })
 
     const FAILURES: Record<string, [string, unknown, RegExp]> = {
@@ -475,7 +501,15 @@ describe('public.sssb_tenant_read', () => {
 
     test('is created where new functions are no longer PUBLIC’s to execute', async () => {
         await oneConnection(async (on) => {
-            await run(on, 'begin', 'alter default privileges revoke execute on functions from public')
+            // ...and where they are the app's own role's.
+            await run(
+                on,
+                'begin',
+                'alter default privileges revoke execute on functions from public',
+                'create role berthing nologin',
+                'grant berthing to app_user',
+                'alter default privileges grant execute on functions to berthing',
+            )
             await tenantReadMigration.down(on as Kysely<unknown>)
             await tenantReadMigration.up(on as Kysely<unknown>)
             expect(await tenantReadProblems(on)).toEqual([])
@@ -522,10 +556,6 @@ describe('the pin on public.sssb_tenant_read, which every app’s proofs hold it
                 await run(on, 'rollback')
             }
         })
-    const replaced = (body: string, settings = 'SET role = app_user') =>
-        `CREATE OR REPLACE FUNCTION public.sssb_tenant_read(p_tenant text, p_sql text, p_params jsonb)
-         RETURNS TABLE(head jsonb, cells jsonb) LANGUAGE plpgsql ${settings} AS $new$${body}$new$`
-    const { TENANT_READ_BODY: BODY } = tenantReadMigration
 
     test('is clean as shipped, and the RLS coverage check needs no exception for it', async () => {
         expect(await after([])).toEqual({ pin: '', coverage: [] })
@@ -571,7 +601,8 @@ describe('the pin on public.sssb_tenant_read, which every app’s proofs hold it
 // ------------------------------------------------------------------------------ the driver
 
 describe('the Data API driver', () => {
-    const READ = 'public.sssb_tenant_read('
+    const READ = 'FROM public.sssb_tenant_read('
+    const ASKED = 'has_function_privilege'
     const readsIn = (sent: readonly string[]) => sent.filter((statement) => statement.includes(READ)).length
     const count = (trx: Transaction<DB>) =>
         trx
@@ -625,7 +656,7 @@ describe('the Data API driver', () => {
     test('each statement stands alone: what one sets, the next does not see', async () => {
         const { port, harbor } = engines['the Data API']
         const marking = async (trx: Transaction<DB>) => {
-            await sql`select set_config('app.mark', 'set', true) as s`.execute(trx)
+            await trx.executeQuery(raw(`select set_config('app.mark', 'set', true) as s`))
             return sql`select coalesce(current_setting('app.mark', true), '') as mark`.execute(trx)
         }
         expect((await port.withTenant(harbor.id, marking, readOnly)).rows).toEqual([{ mark: '' }])
@@ -666,10 +697,10 @@ describe('the Data API driver', () => {
         const { harbor } = engines['the Data API']
         await port.withTenant(harbor.id, (trx) => sql`select ';' as x`.execute(trx), readOnly)
         expect(sent).toEqual(IN_A_TRANSACTION)
-        // Its parameters cost more than the calls it saves, when there are many.
+        // Parameters that would cost it more than the calls it saves: what they come to is their length times their number.
         for (const [labels, calls] of [
-            [500, 1],
-            [501, 0],
+            [700, 1],
+            [1000, 0],
         ] as const) {
             const from = sent.length
             const named = Array.from({ length: labels }, (_, i) => `docket ${i}`)
@@ -683,13 +714,51 @@ describe('the Data API driver', () => {
     test('reads in a transaction an answer that is over the limit only as text', async () => {
         const { port, sent } = driver()
         const { harbor } = engines['the Data API']
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         // Quotes, each of which a JSON array writes with a backslash.
         const quotes = (trx: Transaction<DB>) => sql<{ x: string }>`select repeat('"', 300000) as x`.execute(trx)
         expect((await port.withTenant(harbor.id, quotes, readOnly)).rows[0]!.x).toHaveLength(300_000)
         expect(sent).toEqual([expect.stringContaining(READ), ...IN_A_TRANSACTION])
+        expect(warn.mock.calls).toEqual([[expect.stringContaining('failed in one Data API call (no SQLSTATE)')]])
         // One that is over it either way fails, as it does in ordinary work.
         const over = (trx: Transaction<DB>) => sql`select repeat('x', 1100000) as x`.execute(trx)
         expect(await outcomeOf(port.withTenant(harbor.id, over, readOnly))).toMatch(/response size limit/)
+        expect(warn).toHaveBeenCalledTimes(1)
+        warn.mockRestore()
+    })
+
+    test('reads in a transaction what fails in the call alone, whatever its words, and again no other way', async () => {
+        const { harbor } = engines['the Data API']
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const failing = (name: string, message: string) =>
+            driver(emulator, (statement) => {
+                if (statement.includes(READ)) throw Object.assign(new Error(message), { name })
+            })
+        const aRow = failing('DatabaseErrorException', 'ERROR: packet too large')
+        expect(await aRow.port.withTenant(harbor.id, count, readOnly)).toEqual([{ n: '30' }])
+        expect(aRow.sent).toEqual([expect.stringContaining(READ), ...IN_A_TRANSACTION])
+        expect(warn).toHaveBeenCalledTimes(1)
+        // What is not the database's answer, or would only take as long again, is the answer.
+        for (const [name, message] of [
+            ['AccessDeniedException', 'not authorized to perform rds-data:ExecuteStatement'],
+            ['DatabaseErrorException', 'ERROR: canceling statement due to statement timeout'],
+        ] as const) {
+            const { port, sent } = failing(name, message)
+            expect(await outcomeOf(port.withTenant(harbor.id, count, readOnly))).toBe(message)
+            expect(sent).toHaveLength(1)
+        }
+        warn.mockRestore()
+    })
+
+    test('a value that says the function is missing is not believed: the next read is still one call', async () => {
+        const { harbor } = engines['the Data API']
+        const { port, sent } = driver()
+        const lie = 'permission denied for function sssb_tenant_read'
+        const lying = (trx: Transaction<DB>) => trx.selectFrom('dockets').select('id').where('id', '=', lie).execute()
+        expect(await outcomeOf(port.withTenant(harbor.id, lying, readOnly))).toContain(`for type uuid: "${lie}"`)
+        const from = sent.length
+        expect(await port.withTenant(harbor.id, count, readOnly)).toEqual([{ n: '30' }])
+        expect(sent.slice(from)).toEqual([expect.stringContaining(READ)])
     })
 
     test('on a database without the function, reads in a transaction, and looks again after five minutes', async () => {
@@ -700,7 +769,7 @@ describe('the Data API driver', () => {
         try {
             await run(login, `drop function ${SIGNATURE}`)
             expect(await read()).toEqual([{ n: '30' }])
-            expect(sent).toEqual([expect.stringContaining(READ), ...IN_A_TRANSACTION])
+            expect(sent).toEqual([expect.stringContaining(READ), expect.stringContaining(ASKED), ...IN_A_TRANSACTION])
             expect(await read()).toEqual([{ n: '30' }])
             expect(readsIn(sent)).toBe(1)
             await tenantReadMigration.up(login as Kysely<unknown>)
@@ -727,7 +796,7 @@ describe('the Data API driver', () => {
         try {
             const { port, sent } = driver(asUser)
             expect(await port.withTenant(harbor.id, count, readOnly)).toEqual([{ n: '30' }])
-            expect(sent).toEqual([expect.stringContaining(READ), ...IN_A_TRANSACTION])
+            expect(sent).toEqual([expect.stringContaining(READ), expect.stringContaining(ASKED), ...IN_A_TRANSACTION])
         } finally {
             await asUser.close()
             await run(login, `drop owned by ${user}`, `drop role ${user}`)
