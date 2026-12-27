@@ -30,10 +30,11 @@ first, on one `withTenant`.
 - **It would also need a way back.** A failed directory write would roll the audit row back, and no saving may lose one.
   So the audit row would have to be retried alone after any failure, which is a second write path to keep right for a
   request that is no faster.
-- **A savepoint between them** costs the calls it would save, as the issue's review found.
+- **A savepoint between them** adds two calls to that chain, to make it and to release it, for the three saved.
 - **The one-call read (safeinsights/sssb#1233) does not reach these**, which are writes.
-- **A database function doing both inserts in one call** would shorten the chain, but it has to switch role in its body,
-  which SSSB's rules bar. Not tried.
+- **A database function doing both inserts in one call** would shorten the chain. safeinsights/sssb#1233 builds one for a
+  read (`2026-12-27-describing-tenant-read-spike.md`), read-only by design. One that writes, an audit row among it, would
+  be a new function with proofs of its own. Not tried.
 
 Two savings remain that keep both transactions, read from the source and not measured, filed as safeinsights/sssb#1256.
 Under a fixed org source each write reads the tenant and then the team: sharing the answer between the writes would save
@@ -44,15 +45,15 @@ parameter of the two inserts would spare a new server their describes.
 
 `WRITE_BUDGET_MS` is a ceiling: a write that takes 200 ms holds the request for 200 ms under any budget above that. A
 shorter one would only let go of more writes. A sighting that runs over holds off every sighting in the process for 30
-seconds, and a write let go of is left to a server function that may be frozen once it has answered, which delays an audit
-row. A longer one would hold requests longer. With the chains above, a second leaves room for calls several times slower
-than the sandbox's.
+seconds. A write let go of is left to a server function that may be frozen once it has answered, which for the sign-in
+delays an audit row. A longer budget would hold requests longer. The longest chain inside a write's second is 8 calls
+(a fixed org source, on a new server), so it fits calls of up to 125 ms, against the 45 ms on that sandbox.
 
-Whether servers still overrun with the cheaper describe is not known: nothing has been timed on AWS since. Before
+Whether servers still overrun with the cheaper describe is not known here: no AWS timing was taken. Before
 safeinsights/sssb#1230 a first sighting was 26 calls on a new server, against 12 now.
 
 ## The test
 
 `data-api-budget.contract.test.ts` now runs the two recorders themselves, not the two statements under them. It holds
 the counts for both org sources, and checks that both rows are there and that neither recorder gave up. It starts the
-two side by side itself, so `configured-auth.test.ts` holds the auth port to doing the same.
+two side by side itself, so `configured-auth.test.ts` holds the auth port to doing the same and to waiting for both.
