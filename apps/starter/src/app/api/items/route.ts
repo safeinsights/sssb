@@ -3,8 +3,7 @@ import { authorize } from '@sssb/kit/authz/authorize'
 import { clampKeysetLimit } from '@sssb/kit/core/keyset'
 import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { parseDbKeysetCursor } from '@sssb/kit/db/keyset'
-import { orgIdForSlug } from '@sssb/kit/db/org-lookup'
-import { tenantIdForSlug } from '@sssb/kit/db/tenant-lookup'
+import { sessionOrgOf } from '@sssb/kit/db/session-scope'
 import { readJsonObject } from '@sssb/kit/server-lib/route-respond'
 import { listItems } from '@/domain/db/items'
 import { withPortErrors } from '../respond'
@@ -25,14 +24,12 @@ export async function GET(request: Request): Promise<Response> {
         const params = new URL(request.url).searchParams
         const cursor = parseDbKeysetCursor(params.get('cursor'))
         if (cursor.kind === 'invalid') return Response.json({ error: 'invalid-cursor' }, { status: 400 })
-        const tenantId = await tenantIdForSlug(db, user.tenantSlug)
-        if (!tenantId) return Response.json({ error: 'unknown tenant' }, { status: 404 })
-        const orgId = await orgIdForSlug(db, tenantId, user.orgSlug)
-        if (!orgId) return Response.json({ error: 'unknown org' }, { status: 404 })
+        const org = await sessionOrgOf(db, user)
+        if (!org) return Response.json({ error: 'unknown org' }, { status: 404 })
         // A read is authorized as a write is: being placed in an org is not membership of it (a signed-in person with
         // the role `none` has no standing there), so the session's org alone never decides what it may read.
-        authorize(user, orgId, 'read', { type: 'Item', orgId })
-        const { items, nextCursor } = await listItems(db, tenantId, orgId, {
+        authorize(user, org.id, 'read', { type: 'Item', orgId: org.id })
+        const { items, nextCursor } = await listItems(db, org.tenantId, org.id, {
             after: cursor.position ?? null,
             limit: clampKeysetLimit(params.get('limit')),
         })
@@ -45,23 +42,21 @@ export async function POST(request: Request): Promise<Response> {
         const user = await auth.requireUser()
         const { title } = await readJsonObject(request)
         if (typeof title !== 'string' || !title.trim()) return Response.json({ error: 'empty item' }, { status: 400 })
-        const tenantId = await tenantIdForSlug(db, user.tenantSlug)
-        if (!tenantId) return Response.json({ error: 'unknown tenant' }, { status: 404 })
-        const orgId = await orgIdForSlug(db, tenantId, user.orgSlug)
-        if (!orgId) return Response.json({ error: 'unknown org' }, { status: 404 })
+        const org = await sessionOrgOf(db, user)
+        if (!org) return Response.json({ error: 'unknown org' }, { status: 404 })
         // The authorization choke point: restricted members may read items but not author them.
         // Throws ForbiddenError → 403 via withPortErrors.
-        authorize(user, orgId, 'create', { type: 'Item', orgId })
-        const item = await db.withTenant(tenantId, async (trx) => {
+        authorize(user, org.id, 'create', { type: 'Item', orgId: org.id })
+        const item = await db.withTenant(org.tenantId, async (trx) => {
             const created = await trx
                 .insertInto('items')
-                .values({ tenant_id: tenantId, org_id: orgId, title: title.trim(), created_by_user_id: user.id })
+                .values({ tenant_id: org.tenantId, org_id: org.id, title: title.trim(), created_by_user_id: user.id })
                 .returning(['id', 'title'])
                 .executeTakeFirstOrThrow()
             // The audit row, in the transaction that makes the change: both commit or neither does. A code and an id,
             // never what the person typed.
             await recordAuditEventIn(db, trx, {
-                orgId,
+                orgId: org.id,
                 actorUserId: user.id,
                 credential: { kind: 'session', id: null },
                 action: 'item.created',

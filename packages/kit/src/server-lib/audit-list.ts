@@ -32,9 +32,8 @@ import { personIds } from '../core/person-ids'
 import { canonicalTimeZone, zonedDayEnd, zonedDayStart } from '../core/time-zone'
 import { AUDIT_LIST_MAX_IDS, auditActorActsIn, listAuditActorIds, listAuditEvents } from '../db/audit-list'
 import { auditListScope, type AuditListScope } from '../db/audit-list-scope'
-import { orgIdForSlug } from '../db/org-lookup'
 import type { DB } from '../db/schema'
-import { tenantIdForSlug } from '../db/tenant-lookup'
+import { sessionOrgOf } from '../db/session-scope'
 import type { AuthPort, AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { NotFoundError } from '../ports/errors'
@@ -124,16 +123,15 @@ function warnSubjectFailed(error: unknown): void {
  */
 export async function authorizeAuditList(deps: { db: DbPort }, user: AuthUser): Promise<AuditListScope> {
     authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))
-    const tenantId = await tenantIdForSlug(deps.db, user.tenantSlug)
-    const orgId = tenantId === null ? null : await orgIdForSlug(deps.db, tenantId, user.orgSlug)
-    if (tenantId === null || orgId === null) throw new NotFoundError()
+    const org = await sessionOrgOf(deps.db, user)
+    if (org === null) throw new NotFoundError()
     return auditListScope({
-        tenantId,
-        orgId,
-        orgSlug: user.orgSlug,
+        tenantId: org.tenantId,
+        orgId: org.id,
+        orgSlug: org.slug,
         // Anchored to the org's row id, as `sessionCaller` anchors one: what the list later asks of the reader is asked
         // about rows, whose `orgId` is that id, never the slug.
-        actor: abilityActorFromUser(user, orgId),
+        actor: abilityActorFromUser(user, org.id),
     })
 }
 

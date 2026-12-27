@@ -2,8 +2,7 @@ import { setRequestLocale } from 'next-intl/server'
 import { notFound, redirect } from 'next/navigation'
 import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize, canInActiveOrg } from '@sssb/kit/authz/authorize'
-import { orgIdForSlug } from '@sssb/kit/db/org-lookup'
-import { tenantIdForSlug } from '@sssb/kit/db/tenant-lookup'
+import { sessionOrgOf } from '@sssb/kit/db/session-scope'
 import { isUuid } from '@/app/api/respond'
 import { TicketScreen } from '@/components/ticket-screen'
 import { ticketForOrg } from '@/domain/db/tickets'
@@ -23,20 +22,18 @@ export default async function TicketPage({ params }: { params: Promise<{ locale:
     const user = await auth.getCurrentUser()
     if (!user) redirect(`/${locale}${auth.signInPath()}`)
 
-    const tenantId = await tenantIdForSlug(db, user.tenantSlug)
-    if (!tenantId) notFound()
-    const orgId = await orgIdForSlug(db, tenantId, user.orgSlug)
-    if (!orgId) notFound()
+    const org = await sessionOrgOf(db, user)
+    if (!org) notFound()
     // A person placed in the team without standing (the role `none`) reads nothing of it: the same not-found as any other
     // address, rather than the refusal `authorize` throws, which has no page here. The check never throws; `authorize`,
     // on the path every other request takes, is what holds.
     if (!canInActiveOrg(user, 'read', 'Ticket')) notFound()
-    authorize(user, orgId, 'read', { type: 'Ticket', orgId })
+    authorize(user, org.id, 'read', { type: 'Ticket', orgId: org.id })
 
     // An id that cannot be a row's is bound to a `uuid` column as a cast error, so it is checked first, and answered as
     // a ticket that is not here.
     if (!isUuid(id)) notFound()
-    const ticket = await ticketForOrg(db, tenantId, orgId, id)
+    const ticket = await ticketForOrg(db, org.tenantId, org.id, id)
     if (!ticket) notFound()
 
     return (

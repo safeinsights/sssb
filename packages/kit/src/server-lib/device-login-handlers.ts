@@ -2,8 +2,7 @@ import { clientAddress, publicOrigin } from '../adapters/edge-headers'
 import { auth, db } from '../adapters/index'
 import { authorize } from '../authz/authorize'
 import { DEFAULT_LOCALE } from '../core/locale'
-import { orgIdForSlug } from '../db/org-lookup'
-import { tenantIdForSlug } from '../db/tenant-lookup'
+import { sessionOrgOf } from '../db/session-scope'
 import type { AuthUser } from '../ports/auth'
 import { NotFoundError } from '../ports/errors'
 import {
@@ -44,11 +43,9 @@ const NO_STORE = { 'cache-control': 'no-store' }
 
 /** The session's person, tenant and active team, by SSSB's lookups, or a 404. The handler authorizes. */
 async function sessionPerson(user: AuthUser): Promise<DeviceLoginPerson> {
-    const tenantId = await tenantIdForSlug(db, user.tenantSlug)
-    if (!tenantId) throw new NotFoundError()
-    const orgId = user.orgSlug === '' ? null : await orgIdForSlug(db, tenantId, user.orgSlug)
-    if (!orgId) throw new NotFoundError()
-    return { tenantId, orgId, userId: user.id }
+    const org = await sessionOrgOf(db, user)
+    if (!org) throw new NotFoundError()
+    return { tenantId: org.tenantId, orgId: org.id, userId: user.id }
 }
 
 function refused(error: unknown): Response {

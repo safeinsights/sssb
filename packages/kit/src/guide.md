@@ -76,7 +76,7 @@ long one a line per parameter or field beneath): search it before you read a sou
   suite's `authz-mutations` check reads every handler and page.
 - The actor is the caller the handler resolved for its own request (`const user = await auth.requireUser()`), never a
   parameter or a value from the body. The org is the session's active org (`user.orgSlug`, or the id
-  `orgIdForSlug` resolves for it), never one the request names.
+  `sessionOrgOf(db, user)` from `@sssb/kit/db/session-scope` answers), never one the request names.
 - Every mutation a browser can send runs inside `return withPortErrors(request, async () => …)` from
   `src/app/api/respond.ts`, whose first lines are SSSB's cross-site guard; send `content-type: application/json` on
   every mutating `fetch`. (Machine callers under `webhooks/` and `service/` have wrappers of their own: the topic.)

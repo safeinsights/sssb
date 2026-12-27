@@ -351,3 +351,10 @@ found, so a query that stopped seeing functions fails. Any other `SECURITY INVOK
 `RESET ROLE`) is outside what a catalog check can read: inside `withTenant` Postgres allows the switch back to the
 connection's own role, so the guarantee holds for code that does not make it. `docs/decision-log.md` (2026-12-15)
 records the alternatives.
+
+## Addendum — 2026-12-27: tenancy stays for single-tenant apps
+
+An app with one tenant per deployment keeps `tenant_id`, row-level security and `withTenant`, as every app does. SSSB
+offers no fork, flag or mode that skips them; it makes their overhead small instead (safeinsights/sssb#1230,
+safeinsights/sssb#1232, safeinsights/sssb#1233). The measured costs and what each alternative would give up are in
+`docs/decisions/2026-12-27-tenancy-stays-single-tenant.md`.

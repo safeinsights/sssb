@@ -1,0 +1,28 @@
+---
+'@sssb/kit': minor
+---
+
+### A per-request timing line, with the database timed at the driver
+
+**Kind.** seam
+
+**Action.** optional
+
+**What changed.** A new published subpath, `@sssb/kit/observability/request-timing`, writes one JSON line per
+request the server answers. The line gives the route's pattern (never its path or query string), the total, and the
+calls and milliseconds spent on the database, the identity provider, storage and other outbound calls. It also gives
+the app's own time and whether the server was cold. The database is timed at SSSB's drivers: at the Data API dialect's
+single call, with parameter-type describes counted apart, and around the `pg` pool's acquire and every query. The line's
+fields are `RequestTimingLine` in `@sssb/kit/core/log-terms`, with `REQUEST_TIMING_FIELDS` and
+`REQUEST_TIMING_FILTER_PATTERN`. It is off unless an app turns it on.
+
+**To adopt.** In `src/instrumentation.ts`, inside `register()`:
+
+```ts
+if (process.env.NEXT_RUNTIME === 'nodejs') (await import('@sssb/kit/observability/request-timing')).startRequestTiming()
+```
+
+The guide's `vendors-and-environment` topic says what the line holds.
+
+**Now deletable.** An app's own request-timing listener on Node's `http.server`, `http.client` or `undici` diagnostics
+channels, and any timing kept through Kysely's `log` hook.

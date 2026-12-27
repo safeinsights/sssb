@@ -2,8 +2,8 @@ import { publicOrigin } from '../adapters/edge-headers'
 import { auth, db } from '../adapters/index'
 import { authorize } from '../authz/authorize'
 import { hasStanding, isRole, type Role } from '../core/roles'
-import { orgIdForSlug, orgNameForSlugs } from '../db/org-lookup'
-import { tenantIdForSlug } from '../db/tenant-lookup'
+import { orgNameForSlugs } from '../db/org-lookup'
+import { sessionOrgOf } from '../db/session-scope'
 import type { AuthUser, Membership } from '../ports/auth'
 import { ForbiddenError, NotFoundError } from '../ports/errors'
 import { sendOrgInvite } from './invite'
@@ -66,10 +66,9 @@ async function idParam(context: IdParams): Promise<string> {
 
 /** The session's active team, with its tenant's and its own ids, or a 404 for a person in no team. */
 async function activeTeam(user: AuthUser): Promise<TeamScope> {
-    const tenantId = await tenantIdForSlug(db, user.tenantSlug)
-    const orgId = tenantId && user.orgSlug !== '' ? await orgIdForSlug(db, tenantId, user.orgSlug) : null
-    if (!tenantId || !orgId) throw new NotFoundError()
-    return { tenantId, orgId, orgSlug: user.orgSlug }
+    const org = await sessionOrgOf(db, user)
+    if (!org) throw new NotFoundError()
+    return { tenantId: org.tenantId, orgId: org.id, orgSlug: org.slug }
 }
 
 /** A refused authorization after the target was read is answered as a missing target (one answer, no probing). */
