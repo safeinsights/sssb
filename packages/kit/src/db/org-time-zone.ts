@@ -1,6 +1,7 @@
 import { canonicalTimeZone } from '../core/time-zone'
 import type { DbPort } from '../ports/db'
 import { recordAuditEventIn } from './audit'
+import { noteOrgWrite } from './session-org'
 
 /**
  * An org's display time zone (`organizations.time_zone`, migration 0027; safeinsights/sssb#454), by its tenant's slug
@@ -58,7 +59,7 @@ export async function setOrgTimeZone(
     const { tenantId, orgId, timeZone, actorUserId } = input
     const zone = timeZone === null ? null : canonicalTimeZone(timeZone)
     if (zone === undefined) throw new InvalidTimeZoneError(timeZone)
-    return db.withTenant(tenantId, async (trx) => {
+    const set = db.withTenant(tenantId, async (trx) => {
         const result = await trx
             .updateTable('organizations')
             .set({ time_zone: zone })
@@ -75,4 +76,5 @@ export async function setOrgTimeZone(
         })
         return { timeZone: zone }
     })
+    return set.finally(noteOrgWrite)
 }

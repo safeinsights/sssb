@@ -319,6 +319,12 @@ export interface OrgRows {
      * in every tenant when it is not.
      */
     bindings(orgSlugs: readonly string[], tenantSlug?: string): Promise<OrgBinding[]>
+    /**
+     * Told the row a session's person was accepted in, with the very `AuthUser` object the port is about to return, so the
+     * kit's `sessionOrgOf` (../db/session-scope.ts) answers from it instead of reading it again. Left out (a test),
+     * nothing is kept.
+     */
+    accepted?(user: AuthUser, row: OrgBinding): void
     /** Records a refusal (an audit event). Best effort: a failure is logged, and the answer stays a refusal. */
     refused?(refusal: OrgBindingRefusal): Promise<void>
 }
@@ -836,6 +842,13 @@ export function configuredAuth(
         ])
     }
 
+    /** Hands a resolved session's person to the app: their team's row kept for the kit's lookup, and the session seen. */
+    const handOut = async (resolved: { user: AuthUser; row: OrgBinding | null }): Promise<AuthUser> => {
+        if (resolved.row) rows.accepted?.(resolved.user, resolved.row)
+        await see(resolved)
+        return resolved.user
+    }
+
     /**
      * Team management's checks before the provider is asked, as `createInvite`'s (safeinsights/sssb#123): nothing to
      * manage under a fixed org source, where membership is implicit; a single tenancy's guard; and the org must be the
@@ -894,16 +907,14 @@ export function configuredAuth(
             // route that reads the session treats them as signed out, so none can forget the requirement.
             const resolved = await resolve()
             if (!resolved || resolved.pending) return null
-            await see(resolved)
-            return resolved.user
+            return handOut(resolved)
         },
 
         async requireUser(): Promise<AuthUser> {
             const resolved = await resolve()
             if (!resolved) throw new AuthRequiredError()
             if (resolved.pending) throw new SecondFactorRequiredError()
-            await see(resolved)
-            return resolved.user
+            return handOut(resolved)
         },
 
         async requireRole(...roles): Promise<AuthUser> {
