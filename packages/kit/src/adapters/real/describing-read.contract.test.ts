@@ -1,7 +1,8 @@
 // A SPIKE (safeinsights/sssb#1238): can one database function call describe AND run a tenant read on the RDS Data
 // API? It answers the issue's four questions and its two open ones; the answer is recorded in
 // docs/decisions/2026-12-27-describing-tenant-read-spike.md. The function below is a PROTOTYPE, created by this test
-// in a database of its own: no migration ships it, and nothing in the kit calls it.
+// in a database of its own: no migration ships it, and nothing in the kit calls it. Delete this file when #1233's
+// function and its proofs land: they supersede it.
 import { writeFileSync } from 'node:fs'
 import { performance } from 'node:perf_hooks'
 import { ExecuteStatementCommand, type Field } from '@aws-sdk/client-rds-data'
@@ -103,7 +104,7 @@ BEGIN
         EXECUTE pg_catalog.format(
             'PREPARE %1$I AS SELECT CASE WHEN pg_catalog.row_number() OVER () OPERATOR(pg_catalog.=) 1 THEN '
             '(SELECT pg_catalog.jsonb_agg(k) FROM pg_catalog.json_object_keys(pg_catalog.row_to_json(%2$I)) AS k) END, '
-            E'pg_catalog.to_jsonb(ARRAY[%3$s]::pg_catalog.text[]) FROM (%4$s\n) AS %2$I '
+            'pg_catalog.to_jsonb(ARRAY[%3$s]::pg_catalog.text[]) FROM (%4$s\n) AS %2$I '
             'CROSS JOIN LATERAL (SELECT %2$I.*) AS %5$I(%6$s)',
             v_outer, v_o, v_cols, p_sql, v_q, v_aliases);
         WITH RECURSIVE params AS (
