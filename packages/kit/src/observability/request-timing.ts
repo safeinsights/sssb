@@ -161,7 +161,8 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
 
     const write = options.write ?? ((line: string) => console.info(line))
     const requests = new AsyncLocalStorage<RequestRecord>()
-    // Cold: no response the line timed had closed yet when the request started.
+    // Cold: no response to a request Next routed had closed when this one started. A request routed nowhere (the
+    // proxy's redirect of `/`, which a load balancer's or the Lambda Web Adapter's readiness check gets) warms nothing.
     let warm = false
     let stopped = false
 
@@ -187,21 +188,19 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
         const { request, response } = message as { request: IncomingMessage; response: ServerResponse }
         const record = new RequestRecord(performance.now(), String(request.method), !warm)
         response.once('close', () => {
-            warm = true
             if (stopped) {
                 record.ended = true
                 return
             }
             try {
-                const line = record.end(
-                    performance.now(),
-                    routePattern(request),
-                    response.statusCode,
-                    !response.writableFinished,
-                )
+                const route = routePattern(request)
+                if (route !== null) warm = true
+                const line = record.end(performance.now(), route, response.statusCode, !response.writableFinished)
                 const written: unknown = write(JSON.stringify(line))
-                // A writer that answers a promise may reject it: never an unhandled rejection.
-                if (written instanceof Promise) written.catch(() => undefined)
+                // A writer that answers a promise (of any realm or library) may reject it: never an unhandled rejection.
+                if (typeof (written as { then?: unknown } | null | undefined)?.then === 'function') {
+                    Promise.resolve(written).catch(() => undefined)
+                }
             } catch {
                 // A line that cannot be written is lost; the response is not.
             }
@@ -237,9 +236,19 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
     }
     // `response.finish` fires once the response's headers are read: the call ends with its body, as a fetch's does.
     guarded('http.client.response.finish', (message) => {
-        const { request, response } = message as { request: object; response: Partial<IncomingMessage> | undefined }
+        const { request, response } = message as {
+            request: { method?: unknown }
+            response: Partial<IncomingMessage> | undefined
+        }
         if (!pending.has(request)) return
-        if (typeof response?.once !== 'function' || response.readableEnded === true || response.destroyed === true) {
+        // A response with no body to read (HEAD, 204, 304) may never emit 'end' unless its reader resumes it.
+        const bodiless = request.method === 'HEAD' || response?.statusCode === 204 || response?.statusCode === 304
+        if (
+            bodiless ||
+            typeof response?.once !== 'function' ||
+            response.readableEnded === true ||
+            response.destroyed === true
+        ) {
             finished(request)
             return
         }

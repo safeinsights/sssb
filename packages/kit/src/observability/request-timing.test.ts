@@ -13,7 +13,7 @@ import { timedPool } from '../adapters/real/db'
 import { RdsDataDialect, type RdsDataCommand } from '../adapters/real/rds-data-dialect'
 import { REQUEST_TIMING_FIELDS, REQUEST_TIMING_FILTER_PATTERN, type RequestTimingLine } from '../core/log-terms'
 import { startRequestTiming, stopRequestTiming } from './request-timing'
-import { measureDatabaseCall } from './request-timing-probe'
+import { beginTimedCall, measureDatabaseCall } from './request-timing-probe'
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -118,11 +118,25 @@ describe('the request-timing line', () => {
         expect(raw[0]).not.toContain('private')
     })
 
-    it("says cold only for the process's first request", async () => {
+    it('says cold until a request Next routed has been answered: a readiness check warms nothing', async () => {
         stopRequestTiming()
         startRequestTiming({ write: writer })
-        expect((await ask('/a')).cold).toBe(true)
-        expect((await ask('/b')).cold).toBe(false)
+        // A readiness check of `/`, which the proxy redirects: Next routes it nowhere.
+        expect((await ask('/')).cold).toBe(true)
+        handler = async (request, response) => {
+            asNext(request, '/[locale]')
+            await sleep(30)
+            response.end('ok')
+        }
+        // Two requests at once on the fresh process: both started before any routed response closed.
+        const both = await Promise.all([
+            fetch(`${origin}/en`).then((r) => r.text()),
+            fetch(`${origin}/es`).then((r) => r.text()),
+        ])
+        expect(both).toEqual(['ok', 'ok'])
+        for (let i = 0; i < 100 && lines.length < 3; i++) await sleep(5)
+        expect(lines.slice(1).map((line) => line.cold)).toEqual([true, true])
+        expect((await ask('/en')).cold).toBe(false)
     })
 
     it('times database calls apart by kind, and their wall time apart from their sum', async () => {
@@ -200,6 +214,30 @@ describe('the request-timing line', () => {
         }
     })
 
+    it('ends a HEAD call with its headers, though nobody reads its empty body', async () => {
+        const upstream = http.createServer((_request, response) => void response.end())
+        await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+        const port = (upstream.address() as AddressInfo).port
+        try {
+            handler = async (request, response) => {
+                asNext(request, '/head')
+                await new Promise<void>((resolve, reject) =>
+                    http
+                        .request({ host: '127.0.0.1', port, method: 'HEAD', path: '/' }, () => resolve())
+                        .on('error', reject)
+                        .end(),
+                )
+                await sleep(80)
+                response.end('ok')
+            }
+            const line = await askFor('/', '/head')
+            expect(line.otherCalls).toBe(1)
+            expect(line.otherMs).toBeLessThan(40)
+            expect(line.appMs).toBeGreaterThanOrEqual(75)
+        } finally {
+            await new Promise<void>((resolve) => upstream.close(() => resolve()))
+        }
+    })
     it('counts a call still in flight when the response ends up to then, and never after', async () => {
         let settle: () => void = () => undefined
         let call: Promise<void> | undefined
@@ -347,6 +385,8 @@ describe('the request-timing line', () => {
                     channel(name).publish(message)
                 }
             }
+            // A start message the line cannot end leaves no request entered in the publisher's context.
+            expect(beginTimedCall('db')).toBeUndefined()
             writeFails = true
             const response = await fetch(`${origin}/`)
             expect(await response.text()).toBe('ok')
