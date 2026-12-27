@@ -3,12 +3,12 @@ import { beforeAll, describe, expect, test } from 'vitest'
 import { recordAuditEventIn } from '../../db/audit'
 import { keysetPage } from '../../db/keyset'
 import { getNotificationsForRecipient } from '../../db/notifications'
-import { recordSighting } from '../../db/people-directory'
 import { sessionOrgOf, sessionTenantOf } from '../../db/session-scope'
-import { recordSessionSignIn } from '../../db/sign-ins'
 import type { AuthUser } from '../../ports/auth'
 import { emulatedDataApi, type DataApiCallKind, type DataApiCost } from '../../testing/contract'
 import { orgRowsOf } from '../org-rows'
+import { signInDirectory } from '../people-directory'
+import { sessionHash, signInAudit } from '../sign-in-audit'
 
 /**
  * WHAT A REQUEST MAY COST ON THE RDS DATA API (safeinsights/sssb#1234): the calls of a handful of representative
@@ -50,6 +50,58 @@ const docket = () => ({
     created_by_user_id: 'user_ana',
 })
 
+/** Why either recorder gave up, a write past its second included: they swallow every failure and log it. */
+const failures: string[] = []
+
+/**
+ * A session's first request in a team, handed to the two recorders (safeinsights/sssb#1231) as the auth port hands it:
+ * side by side (../configured-auth.test.ts holds the port to that), each writing in a transaction of its own. Both
+ * remember nothing, as on a server that has not seen the session.
+ * Returns the check that both rows are there, run outside the measure.
+ */
+async function firstSighting(source: 'provider' | 'fixed'): Promise<() => Promise<void>> {
+    const userId = `user_${randomUUID()}`
+    const session = randomUUID()
+    const user = {
+        id: userId,
+        tenantSlug: team.tenantSlug,
+        orgSlug: team.orgSlug,
+        name: 'Ana',
+        email: '',
+        role: source === 'provider' ? 'admin' : 'restricted',
+        session: { id: session },
+    } as AuthUser
+    failures.length = 0
+    const fixed = source === 'fixed'
+    const orgSource = fixed
+        ? ({ kind: 'fixed', homeOrgSlug: team.orgSlug, role: 'restricted' } as const)
+        : ({ kind: 'provider' } as const)
+    // Under the provider's organizations the port read the team's row; under a fixed source it read none.
+    const org = fixed ? null : { tenantId: team.tenantId, orgId: team.orgId, providerOrgId: null }
+    const options = { rule: () => true, log: (message: string) => void failures.push(message) }
+    await Promise.all([
+        signInDirectory(db, { orgSource, ...options }).seen!({ user, org }),
+        signInAudit(db, { fixed, ...options }).seen({ user, org }),
+    ])
+    return async () => {
+        const directory = await db
+            .getDb()
+            .selectFrom('people_directory')
+            .select('user_id')
+            .where('user_id', '=', userId)
+            .execute()
+        const trail = await db
+            .getDb()
+            .selectFrom('audit_events')
+            .select(['action', 'detail'])
+            .where('actor_user_id', '=', userId)
+            .execute()
+        expect(failures).toEqual([])
+        expect(directory).toHaveLength(1)
+        expect(trail).toMatchObject([{ action: 'sign-in.succeeded', detail: { session: sessionHash(session) } }])
+    }
+}
+
 /** What `auth.requireUser()` does in the database: reads the session's team row, checks it, and keeps it for the user. */
 async function signedIn(): Promise<AuthUser> {
     const user = { id: 'user_ana', tenantSlug: team.tenantSlug, orgSlug: team.orgSlug } as AuthUser
@@ -85,23 +137,13 @@ const requests: Record<string, () => Promise<unknown>> = {
         const tenantId = (await sessionTenantOf(db, await signedIn()))!
         await getNotificationsForRecipient(db, tenantId, 'user_ana')
     },
-    // The two best-effort writes of a session's first request in a process, side by side as the auth port starts them.
-    // Neither looks the team up again: the binding read's row names it.
+    // Neither write looks the team up again: the binding read's row names it.
     'a first sighting': async () => {
         await signedIn()
-        const deadline = new Date(Date.now() + 60_000)
-        const { tenantId, orgId } = team
-        const session = randomUUID().replace(/-/g, '').slice(0, 16)
-        const [seen, recorded] = await Promise.all([
-            recordSighting(
-                db,
-                { tenantId, orgId, userId: 'user_ana', providerOrgId: null, name: 'Ana', email: null },
-                deadline,
-            ),
-            recordSessionSignIn(db, { tenantId, orgId, userId: 'user_ana', session }, deadline),
-        ])
-        expect([seen, recorded]).toEqual([true, 'written'])
+        return firstSighting('provider')
     },
+    // No row is read with the session, so each write looks the tenant and the team up for itself.
+    'a first sighting under a fixed org source': () => firstSighting('fixed'),
     'the list, four at once': () => Promise.all([0, 1, 2, 3].map(() => requests['a list']!())),
 }
 
@@ -133,17 +175,28 @@ const BUDGETS: Record<string, { cold: DataApiCost; warm: DataApiCost }> = {
         cold: cost(7, 2, { begin: 2, scope: 2, commit: 2, work: 3, describe: 3 }),
         warm: cost(5, 2, { begin: 2, scope: 2, commit: 2, work: 3 }),
     },
+    'a first sighting under a fixed org source': {
+        cold: cost(8, 2, { begin: 2, scope: 2, commit: 2, work: 6, describe: 3 }),
+        warm: cost(6, 2, { begin: 2, scope: 2, commit: 2, work: 6 }),
+    },
     'the list, four at once': {
         cold: cost(3, 4, { work: 8, describe: 1 }),
         warm: cost(2, 4, { work: 8 }),
     },
 }
 
+/** A request may return a check of what it did, which runs outside its measure. */
+const checked = async (result: unknown) => {
+    if (typeof result === 'function') await (result as () => Promise<void>)()
+}
+
 describe('what a request costs on the RDS Data API', () => {
     test.each(Object.keys(requests))('%s, on a server that has just started and again', async (name) => {
         const run = requests[name]!
         const cold = await dataApi.measure(run, { cold: true })
+        await checked(cold.result)
         const warm = await dataApi.measure(run)
+        await checked(warm.result)
         expect(cold.cost, `${name}, cold:\n${cold.statements.join('\n')}`).toEqual(BUDGETS[name]!.cold)
         expect(warm.cost, `${name}, warm:\n${warm.statements.join('\n')}`).toEqual(BUDGETS[name]!.warm)
     })
