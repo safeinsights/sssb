@@ -178,8 +178,9 @@ function tenantOf(token: string): string | null {
  * Call it ONLY for a person authorized from their own session, in the team that session is acting in:
  *
  *     const user = await auth.requireUser()
- *     const tenantId = await tenantIdForSlug(db, user.tenantSlug)       // SSSB's lookups, for the session's slugs
- *     const orgId = await orgIdForSlug(db, tenantId, user.orgSlug)
+ *     const org = await sessionOrgOf(db, user)     // SSSB's lookup (@sssb/kit/db/session-scope), for the session's team
+ *     if (!org) throw new NotFoundError()
+ *     const { id: orgId, tenantId } = org
  *     authorize(user, orgId, 'create', { type: 'PersonalToken', ownerId: user.id, orgId })
  *     if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })
  *     const secondFactor = sessionPassedOwnSecondFactor(user)     // @sssb/kit/core/second-factor

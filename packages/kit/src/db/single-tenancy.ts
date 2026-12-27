@@ -2,6 +2,7 @@ import type { Kysely, Transaction } from 'kysely'
 import type { AuthSettings } from '../adapters/auth-tenancy'
 import { family } from './family'
 import type { DB } from './schema'
+import { noteOrgWrite } from './session-org'
 import { transactionKeepingWorkError } from './with-tenant'
 
 /** What {@link provisionSingleTenancy} found for each row: `created` by this run, or `kept` as it already was. */
@@ -47,12 +48,13 @@ export async function provisionSingleTenancy(
     if (tenancy.kind !== 'single' || orgSource.kind !== 'fixed') return null
     const { tenantSlug } = tenancy
     const { homeOrgSlug } = orgSource
-    return transactionKeepingWorkError(db, async (trx) => {
+    const provisioned = transactionKeepingWorkError(db, async (trx) => {
         await family.lockKey(trx, PROVISIONING_LOCK)
         const tenant = await ensureTenant(trx, tenantSlug)
         const homeOrg = await ensureHomeOrg(trx, tenant.id, tenantSlug, homeOrgSlug)
         return { tenant: { slug: tenantSlug, row: tenant.row }, homeOrg: { slug: homeOrgSlug, row: homeOrg } }
     })
+    return provisioned.finally(noteOrgWrite)
 }
 
 /** The key of the lock each run holds for its transaction (`family.lockKey`, a transaction-scoped advisory lock). */

@@ -41,7 +41,10 @@ import { registerTestTmpDirCleanup } from './tmp-dir'
  */
 
 export interface ContractOptions {
-    /** The embedded server's port: `portFor('contractPg')` from `@sssb/tools/ports`; CONTRACT_PG_PORT when omitted. */
+    /**
+     * The embedded server's port: `portFor('contractPg')` from `@sssb/tools/ports`; CONTRACT_PG_PORT when omitted. A
+     * taken one is replaced by another, which the run's output names.
+     */
     port?: number
     /** The app's database; `contractDatabaseName` of the seam's `APP_SLUG` when omitted. */
     database?: string

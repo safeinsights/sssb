@@ -20,6 +20,9 @@
  * - `auditPurged`: the scheduled tick deleted audit rows older than the deployment's period (safeinsights/sssb#982,
  *   `server-lib/audit-retention.ts`), once per tick that deleted any, with its counts as `key=value` fields
  *   (`deleted`, `tenants`, `retentionDays`, `more`), on `console.info`.
+ *
+ * And the request-timing line ({@link RequestTimingLine}, safeinsights/sssb#1237): a JSON line per request, for an app
+ * that turns it on, matched by {@link REQUEST_TIMING_FILTER_PATTERN}.
  */
 import terms from './log-terms.json'
 
@@ -72,6 +75,87 @@ export function recordLine(name: RecordLineName, fields: Readonly<Record<string,
     }
     return parts.join(' ')
 }
+
+/**
+ * The request-timing line (safeinsights/sssb#1237, `@sssb/kit/observability/request-timing`): one JSON object per
+ * request the server answered, on one line, for an app that turns it on. It names the route by its PATTERN only
+ * (`/[locale]/dashboard`, `/api/items/[id]`), never the path or the query string, and `null` where Next routed the
+ * request to no page or handler (a redirect from the proxy, say). Times are milliseconds, to a tenth; each bucket is
+ * the calls the request made and their summed time, a call counted against the request current when it STARTED:
+ *
+ * - `db*`: the database, timed at the driver. `dbCalls`/`dbMs` are the work (statements, begins, commits and
+ *   rollbacks); `dbDescribeCalls`/`dbDescribeMs` the Data API's lookups of a statement's parameter types; `dbAcquires`/
+ *   `dbAcquireMs` the waits for a pooled `pg` connection. `dbWallMs` is the time any of them was in flight, which is
+ *   less than their sum when calls overlap.
+ * - `idp*`: the identity provider (Clerk); `storage*`: S3; `other*`: every other outbound HTTP call. The Data API's own
+ *   HTTPS calls are the `db*` buckets', never `other*`'s.
+ * - `appMs`: `totalMs` less the time any of those calls was in flight.
+ * - `cold`: a request Next routed that started before any other routed request's response had closed: the first routed
+ *   requests a fresh server process answers. A request routed nowhere is never cold, so a readiness check of `/`,
+ *   which the proxy redirects, neither is nor ends the cold start. `aborted`: the connection closed before the response
+ *   finished.
+ *
+ * A call still in flight when the response ends is counted up to then; one that starts after it is counted nowhere.
+ */
+export interface RequestTimingLine {
+    readonly sssb: typeof REQUEST_TIMING_MARKER
+    readonly v: 1
+    readonly route: string | null
+    readonly method: string
+    readonly status: number
+    readonly cold: boolean
+    readonly aborted: boolean
+    readonly totalMs: number
+    readonly appMs: number
+    readonly dbCalls: number
+    readonly dbMs: number
+    readonly dbDescribeCalls: number
+    readonly dbDescribeMs: number
+    readonly dbAcquires: number
+    readonly dbAcquireMs: number
+    readonly dbWallMs: number
+    readonly idpCalls: number
+    readonly idpMs: number
+    readonly storageCalls: number
+    readonly storageMs: number
+    readonly otherCalls: number
+    readonly otherMs: number
+}
+
+/** The value of every request-timing line's `sssb` field, which tells it from any other line. */
+export const REQUEST_TIMING_MARKER = 'request-timing'
+
+/** The request-timing line's fields, in the order the line writes them. */
+export const REQUEST_TIMING_FIELDS = [
+    'sssb',
+    'v',
+    'route',
+    'method',
+    'status',
+    'cold',
+    'aborted',
+    'totalMs',
+    'appMs',
+    'dbCalls',
+    'dbMs',
+    'dbDescribeCalls',
+    'dbDescribeMs',
+    'dbAcquires',
+    'dbAcquireMs',
+    'dbWallMs',
+    'idpCalls',
+    'idpMs',
+    'storageCalls',
+    'storageMs',
+    'otherCalls',
+    'otherMs',
+] as const satisfies readonly (keyof RequestTimingLine)[]
+
+/**
+ * A CloudWatch Logs JSON filter pattern that matches the request-timing lines, for a metric filter or a Logs Insights
+ * search: `{ $.sssb = "request-timing" }`. A metric's value is then a field, `$.totalMs` or `$.dbWallMs`.
+ */
+export const REQUEST_TIMING_FILTER_PATTERN = `{ $.sssb = "${REQUEST_TIMING_MARKER}" }`
 
 /**
  * A CloudWatch Logs filter pattern that matches `name`'s lines: each term quoted, all of them required

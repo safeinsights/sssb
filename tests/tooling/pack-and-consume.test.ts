@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { contractPgPort } from '../../scripts/pack-and-consume/contract-ports.mjs'
 import {
     cdkPackProblems,
     checkE2eFailProblems,
@@ -1256,5 +1257,35 @@ snapshots:
                 '@sssb/cdk': { version: '0.2.0-rc.2', integrity: 'sha512-cdk' },
             }),
         ).toEqual(['@sssb/cdk: no registry resolution in the lockfile'])
+    })
+})
+
+// safeinsights/sssb#1227: a port asked of the OS is one it may hand to an outbound connection before Postgres binds it,
+// and a caller's CONTRACT_PG_PORT was replaced by it.
+describe('the port of pack and consume’s contract databases', () => {
+    const MAIN = path.join('/repos', 'sssb')
+    const worktree = (name: string) => path.join(MAIN, '.claude', 'worktrees', name)
+
+    it('is below both ephemeral ranges, in a main checkout and in every worktree', () => {
+        for (const root of [MAIN, ...Array.from({ length: 500 }, (_, i) => worktree(`w${i}`))]) {
+            expect(contractPgPort(root, {}), root).toBeLessThan(32_768)
+        }
+    })
+
+    it('differs between two worktrees', () => {
+        expect(contractPgPort(worktree('one'), {})).not.toBe(contractPgPort(worktree('two'), {}))
+    })
+
+    it('is the caller’s CONTRACT_PG_PORT when there is one', () => {
+        expect(contractPgPort(MAIN, { CONTRACT_PG_PORT: '31555' })).toBe(31_555)
+        expect(() => contractPgPort(MAIN, { CONTRACT_PG_PORT: 'x' })).toThrow(/CONTRACT_PG_PORT must be a port number/)
+    })
+
+    // The script runs on import, so what it gives its two contract runs is read from its source.
+    it('is what the script gives both its contract runs, never one asked of the OS', () => {
+        const script = readFileSync(path.join(__dirname, '../../scripts/pack-and-consume.mjs'), 'utf8')
+        expect(script).toContain('const contractPort = contractPgPort(REPO)')
+        expect(script.match(/CONTRACT_PG_PORT: String\(contractPort\)/g)).toHaveLength(2)
+        expect(script.match(/CONTRACT_PG_PORT:/g)).toHaveLength(2)
     })
 })

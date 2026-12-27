@@ -32,8 +32,8 @@ House shape for a slice:
    it nor is justified in the app's exemption map (a read that names nothing from outside itself but inert globals,
    primitive consts, `NextResponse`, Next's `redirect` and `notFound`, SSSB's `appMode` and `isSimulated`, and its
    request, such as a liveness probe, reads nothing and passes). A session route judges the person in the session's
-   active org, `authorize(user, orgId, …)` with `orgId` from `orgIdForSlug(db, tenantId, user.orgSlug)`
-   (`@sssb/kit/db/org-lookup`) or `user.orgSlug` itself, never an org the request names: for a person with standing,
+   active org, `authorize(user, orgId, …)` with `orgId` the `id` of `sessionOrgOf(db, user)`
+   (`@sssb/kit/db/session-scope`) or `user.orgSlug` itself, never an org the request names: for a person with standing,
    anything else is a 403.
 3. **Authorization**: register your subject types and rules on the seam: `AppSubjectType`, `appAbilityRules` (and
    any two-sided fields in `AppSubjectFields`) in `src/app-config/abilities.ts`, following the `Item` case.
