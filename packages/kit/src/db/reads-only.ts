@@ -2,14 +2,14 @@ import type { KyselyPlugin, RootOperationNode, Transaction } from 'kysely'
 import type { DB } from './schema'
 
 /**
- * What read-only tenant work (`withTenant`'s `{ readOnly: true }`, ../ports/db) may send: refused HERE, before anything is
- * sent, so that every adapter refuses the same statements in the same words. Without it an adapter with a transaction
+ * What read-only tenant work (`withTenant`'s `{ readOnly: true }`, ../ports/db) may send. A statement that opens as something
+ * else is refused HERE, before anything is sent, so that every adapter refuses it in the same words. Without it an adapter with a transaction
  * would take a `SET LOCAL` or a savepoint, the RDS Data API's would not, and code that passed under `pnpm dev` would fail
  * only when deployed.
  *
  * It names the mistake; it is not the guard. The database is, which refuses a write however it is made
- * (`transaction_read_only`): a function that writes, a `WITH` that inserts, or a statement that reaches the driver
- * already compiled (`CompiledQuery`), which no plugin sees.
+ * (`transaction_read_only`): a function that writes, a `WITH` that inserts, a statement that opens with a comment, or one
+ * that reaches the driver already compiled (`CompiledQuery`), which no plugin sees.
  */
 
 /** Thrown for a statement that is not a read. Its `code` is the one Postgres gives a write in a read-only transaction. */

@@ -9,9 +9,9 @@ import { runWithTenant } from './with-tenant'
  * Read-only tenant work, and the function behind it on the RDS Data API (migration 0048, safeinsights/sssb#1233), on every
  * engine and pass the proof suite runs on: pglite, `pg` and the Data API, as a superuser and as a non-superuser owner.
  *
- * - `public.sssb_tenant_read` is what SSSB shipped, to the letter, and only the login may call it. It switches role, and it
- *   takes the tenant as an argument, so an app's migration that replaced it, or granted it to `app_user`, would open every
- *   tenant to a request; here that fails in the app's own run.
+ * - `public.sssb_tenant_read` does what SSSB shipped, and nothing that runs as `app_user` may call it. It switches role, and
+ *   it takes the tenant as an argument, so an app's migration that granted it to `app_user` would let a request's statement
+ *   read whatever tenant an argument names, past the scope `withTenant` set; here that fails in the app's own run.
  * - Called by the login, it reads the tenant it is given and no other, and leaves the caller's role and tenant as they were.
  * - `withTenant`'s `{ readOnly: true }`, through the port under proof, reads the same and writes nothing.
  *
@@ -116,6 +116,7 @@ export async function tenantReadProblems(db: Kysely<DB>): Promise<string[]> {
         language: string
         kind: string
         volatility: string
+        strict: boolean
         definer: boolean
         leakproof: boolean
         config: string[] | null
@@ -130,6 +131,7 @@ export async function tenantReadProblems(db: Kysely<DB>): Promise<string[]> {
                l.lanname::text                                      AS language,
                p.prokind::text                                      AS kind,
                p.provolatile::text                                  AS volatility,
+               p.proisstrict                                        AS strict,
                p.prosecdef                                          AS definer,
                p.proleakproof                                       AS leakproof,
                p.proconfig                                          AS config,
@@ -159,6 +161,8 @@ export async function tenantReadProblems(db: Kysely<DB>): Promise<string[]> {
         ['language', shipped.language, 'plpgsql'],
         ['kind', shipped.kind, 'f'],
         ['volatility', shipped.volatility, 'v'],
+        // With it a NULL argument would answer no rows, where the body refuses it.
+        ['strict', shipped.strict, false],
         ['security definer', shipped.definer, false],
         ['leakproof', shipped.leakproof, false],
         ['settings', JSON.stringify(shipped.config), JSON.stringify(['role=app_user'])],

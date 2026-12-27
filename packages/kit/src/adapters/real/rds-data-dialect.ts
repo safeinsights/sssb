@@ -574,7 +574,7 @@ class RdsDataDriver implements Driver {
     /**
      * One read of one tenant through `public.sssb_tenant_read` (migration 0048), which describes the statement and runs it
      * in the one call. Without `rows` when the read is to be made in a transaction instead: the function cannot take the
-     * statement, the database has none, or the call failed in the database. A read is safe to make again, and a failure
+     * statement, the database has none, or the call failed there without being cancelled or timed out. A read is safe to make again, and a failure
      * that is the statement's own then comes back as ordinary work words it, while one that is the function's (its answer
      * is larger, its values being text) does not.
      *

@@ -24,13 +24,14 @@ learn its types, and answers each value as its type's output text. The migration
 from the spike and the reviews:
 
 - **The tenant is put back by the body, not by the function's `SET` clause.** The reviews asked for
-  `app.current_tenant = ''` in the settings. Postgres lets only a superuser put a setting it does not know in a
-  function's `SET` clause, and Aurora's owner is none: `permission denied to set parameter "app.current_tenant"`. The spike
+  `app.current_tenant = ''` in the settings. Postgres lets only a superuser, or a role granted SET on that
+  parameter, put a setting it does not know in a function's `SET` clause, and Aurora's owner is neither: `permission denied to set parameter "app.current_tenant"`. The spike
   had created its function as a superuser. The body saves the tenant and puts it back, an error undoes it with the
   statement, and a drill takes the line out. `SET role = app_user` stays in the clause, where an ordinary owner may put it.
-- **EXECUTE is the login's alone, and every app's proofs pin the function** (`packages/kit/src/db/tenant-read-proofs.ts`):
-  its schema, signature, result, language, volatility, security, settings and body, its owner and its grants, and that
-  there is no other of its name. The body is compared as text, not by a hash, so there is no second constant to keep. The
+- **As shipped only its owner may execute it, and every app's proofs pin the function**
+  (`packages/kit/src/db/tenant-read-proofs.ts`): its schema, signature, result, language, volatility, NULL handling,
+  security, settings and body, that `app_user` neither owns it nor may execute it, through any role, and that there is no
+  other of its name. The body is compared as text, not by a hash, so there is no second constant to keep. The
   RLS coverage check needed no exception. A role the app itself logs in as may be granted EXECUTE, and passes.
 - **Its types come from `baseTypeNames`** (`packages/kit/src/db/describe-sql.ts`), for the parameters and the result alike.
   The driver decodes by those names in its own codec, not with node-postgres's parsers, so a Data API deployment still
@@ -46,20 +47,22 @@ from the spike and the reviews:
 
 ## The API
 
-- **An option on `withTenant`, never a fast path taken by itself.** A read can take a lock, or count on the snapshot of the
-  read before it, and would lose either without a word. An option rather than a second method, because the port is an
+- **An option on `withTenant`, never a fast path taken by itself.** A read can take a lock, or count on a setting or the
+  `now()` of the read before it, and would lose either without a word. An option rather than a second method, because the port is an
   interface that apps' test doubles implement: one that ignores the option runs an ordinary transaction, which is right
   and only slower.
 - **It hands over a `Transaction`**, so a query written for one runs on it. A narrower type would have caught a write as
   code is compiled, and would have refused every helper that takes a `trx`.
 - **One meaning on every engine.** `pg` and pglite run the work in one read-only transaction, set by the scope's own
   statement (`transaction_read_only`), which saves the call a `BEGIN READ ONLY` would have cost the Data API's fallback.
-  A statement that is not a read is refused before it is sent, with the same error everywhere (`NotAReadError`, whose
-  code is Postgres's 25006). Without that, a `SET LOCAL` would have passed under `pnpm dev` and failed when deployed. One
+  A statement that opens as something other than a read is refused before it is sent, with the same error everywhere
+  (`NotAReadError`, whose code is Postgres's 25006), and the database refuses any other write or row lock. One that opens
+  with a comment, or was compiled before it was handed over, is not looked at first. Without that, a `SET LOCAL` would have passed under `pnpm dev` and failed when deployed. One
   contract test runs the same reads and the same refusals on pglite, `pg` and the Data API. A `select set_config(…)` is
   refused too: it is a `SET LOCAL` by another name, and a policy that reads the setting would find it on one engine only.
-- **What still differs is what a transaction gives.** Statements on the Data API stand alone: each has its own snapshot and
-  `now()`, and a `set_config`, an advisory lock or a `pg_notify` ends or goes out with its statement. The port and the guide
+- **What still differs is what a transaction gives.** Statements on the Data API stand alone: each has its own
+  `now()`, and a setting, an advisory lock or a `pg_notify` ends or goes out with its statement. The snapshot is no
+  difference: `withTenant` runs at READ COMMITTED, where each statement takes its own. The port and the guide
   say to count on none of it.
 - **`keysetPage` and the bell's feed read this way.** So a page's `build` may no longer lock its rows. That lock ended with
   the page's own transaction, before the caller had the rows, so it never held anything.
@@ -75,11 +78,13 @@ The driver falls back to a read-only transaction, with the same answer, for:
   what they cost: about 1 ms a million, against about 100 ms for the three calls saved. 500 ids are just within it;
 - a database without the function, or a login not granted it. That is remembered for five minutes, so a server deployed
   before its migration works;
-- **any call that failed in the database.** A read is safe to make again. If it fails again, its error is the one an ordinary
+- **any call that failed in the database**, but one that was cancelled or timed out, which would only take as long again. A
+  read is safe to make again. If it fails again, its error is the one an ordinary
   `withTenant` gives, which is what a caller acts on. If it does not, the call was at fault, and a warning says so. The known
   case is size: values travel as text in JSON, which writes some characters twice, and AWS's limits, on a result and on a row,
-  come in words nobody has recorded. So the driver does not try to recognise them. The price is up to six calls for a
-  read that fails, about what it cost before.
+  come in words nobody has recorded. So the driver does not try to recognise them. The price of a read that
+  fails is six calls on a warm server and seven on a new one, where ordinary work costs four and six, and one more if the
+  error seems to say that the function is missing.
 
 **That the function is missing is asked, never read from an error's words.** Postgres quotes a bad value in its error, so a
 request could send `permission denied for function sssb_tenant_read` for an id, and turn the one call off for the whole

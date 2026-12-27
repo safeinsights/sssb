@@ -104,8 +104,8 @@ END
  *   read-only: the driver refuses the call there. A transaction-scoped lock or a `pg_notify` still runs, and the lock is
  *   gone with the statement.
  * - The tenant and the parameters are transaction-local, and put back as they were at the end; an error undoes them. They
- *   are not in the function's `SET` clause, which only a superuser may write for a setting Postgres does not know, and
- *   Aurora's owner is none (`permission denied to set parameter`, found by the owner pass's kind of login).
+ *   are not in the function's `SET` clause, which only a superuser, or a role granted SET on it, may write for a setting Postgres does not
+ *   know, and Aurora's owner is neither (`permission denied to set parameter`, found by the owner pass's kind of login).
  * - A text with a semicolon is REFUSED, in a literal or a comment too: PL/pgSQL's `EXECUTE` runs every statement in its
  *   string. The driver never sends it one. A text must also PREPARE by itself, before it is put in anything.
  * - Each value is what its type's output function writes (`format('%s')`), as on the wire. `::text` is not that for a
@@ -114,17 +114,18 @@ END
  *   the type's name as `../describe-sql.ts` gives it.
  * - A prepared statement outlives a rollback, so every way out removes both, a cancel and a timeout included, which
  *   `OTHERS` alone does not catch. Their names, and the aliases, hold a random id: no column of the text's can be taken
- *   for one, and the function cannot be entered twice, since the text runs as a role that may not call it.
+ *   for one, nor one call's statement for another's.
  * - The text ends in a newline inside the wrapper, or its trailing `--` comment would swallow what follows.
  * - `OFFSET 0` keeps Postgres from folding the text into the wrapper, which names each column more than once and would
  *   then work each one out more than once.
  * - Its rows keep the text's order: Postgres neither flattens nor reorders a subquery with an ORDER BY under a projection
  *   and a `row_number()` with no order of its own.
  *
- * **Only the login may call it.** EXECUTE goes to nobody, PUBLIC's is revoked, so nothing inside `withTenant` can name
- * another tenant through it, and the RLS coverage check passes it unchanged. A deployment whose app logs in as another role
- * than the migrator grants it to that role; until then the driver reads in a transaction, as it does on a database
- * without the function. It needs Postgres 16 (`result_types`), which `SssbApp` deploys.
+ * **Nothing that runs as `app_user` may call it.** EXECUTE is revoked from everyone but the owner, PUBLIC included, so a
+ * statement inside `withTenant` cannot name another tenant through it (one that switches role first can, as it can set the
+ * tenant itself), and the RLS coverage check passes it unchanged. A deployment whose app logs in as another role than the
+ * migrator grants it to that role; until then the driver reads in a transaction, as it does on a database without the
+ * function. It needs Postgres 16 (`result_types`), which `SssbApp` deploys.
  *
  * It names the object it creates (the order-independence rule in ./index.ts).
  */

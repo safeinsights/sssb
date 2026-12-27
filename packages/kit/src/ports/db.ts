@@ -32,7 +32,7 @@ export interface TenantWork {
      *
      * In exchange the adapter owes the statements no shared transaction. Over the RDS Data API each is then one call, where
      * a transaction adds three; `pg` and the simulated database still run them in one. So count on nothing passing from one
-     * to the next: each may see its own snapshot and its own `now()`, and a lock or a `set_config` ends with the statement
+     * to the next: each may have its own `now()`, and a lock or a setting ends with the statement
      * that made it. Statements started together (`Promise.all`) may run together.
      */
     readonly readOnly?: boolean
@@ -41,7 +41,8 @@ export interface TenantWork {
 /**
  * Database port (ADR-0002, ADR-0004). All tenant-scoped access goes through withTenant, which
  * runs fn inside a transaction whose first statements set the app_user role and tenant context —
- * RLS does the enforcement, not query discipline. The raw db handle is for tenant-less tables
+ * RLS does the enforcement, not query discipline. (Read-only work over the RDS Data API sets both for the run of each
+ * statement instead: `TenantWork`.) The raw db handle is for tenant-less tables
  * and infrastructure work only.
  */
 export interface DbPort {

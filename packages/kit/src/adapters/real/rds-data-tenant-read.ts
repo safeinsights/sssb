@@ -21,7 +21,7 @@ import { asConnection, type RdsDataConnection } from './rds-data-dialect'
  * What cannot be read so is read in a read-only transaction instead, with the same answer:
  * - a text with a semicolon in it, an `EXPLAIN` or a `SHOW`, a select of no columns, or a great many parameters;
  * - any read, where the function is missing or not granted to this login. So a server deployed before its migration works;
- * - one that failed in the database. If it does not fail again, it was the call's doing (an answer over the Data API's limits
+ * - one that failed in the database, unless it was cancelled or timed out. If it does not fail again, it was the call's doing (an answer over the Data API's limits
  *   once its values are text, say), and a warning says so, since each such read costs the calls of both.
  */
 

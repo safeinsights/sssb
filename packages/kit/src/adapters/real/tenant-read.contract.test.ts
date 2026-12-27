@@ -294,6 +294,12 @@ describe.each(['pglite', 'pg', 'the Data API'] as const)('read-only tenant work 
         const joined = (trx: Transaction<DB>) =>
             sql`select string_agg(label, '; ') as all_of_them from dockets where label = ${'docket 1'}`.execute(trx)
         expect((await port.withTenant(harbor.id, joined, readOnly)).rows).toEqual([{ all_of_them: 'docket 1' }])
+        // ...or in a value, which keeps it one call.
+        const apart = (trx: Transaction<DB>) =>
+            sql`select string_agg(label, ${'; '} order by label) as both from dockets where label in ('docket 1', 'docket 2')`.execute(
+                trx,
+            )
+        expect((await port.withTenant(harbor.id, apart, readOnly)).rows).toEqual([{ both: 'docket 1; docket 2' }])
         const plan = await port.withTenant(harbor.id, (trx) => sql`explain select 1`.execute(trx), readOnly)
         expect(plan.rows).toHaveLength(1)
         const none = await port.withTenant(harbor.id, (trx) => sql`select 1 as x where false`.execute(trx), readOnly)
@@ -582,6 +588,7 @@ describe('the pin on public.sssb_tenant_read, which every app’s proofs hold it
         'no role of its own': [[replaced(BODY, '')], 'settings: null'],
         'its owner’s rights': [[`ALTER FUNCTION ${SIGNATURE} SECURITY DEFINER`], 'security definer: true'],
         'another volatility': [[`ALTER FUNCTION ${SIGNATURE} STABLE`], 'volatility: s'],
+        'no rows for a NULL': [[`ALTER FUNCTION ${SIGNATURE} STRICT`], 'strict: true'],
         'app_user for its owner': [
             ['GRANT CREATE ON SCHEMA public TO app_user', `ALTER FUNCTION ${SIGNATURE} OWNER TO app_user`],
             'owned by a role of app_user: true',

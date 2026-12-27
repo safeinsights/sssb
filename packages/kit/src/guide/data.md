@@ -14,15 +14,32 @@ Read this before writing a query, a migration, a table, a database role or funct
   role at the identity provider) has no transaction to share: record it with `recordAuditEvent(db, {...})` once the
   call has returned. An outbound webhook event for the change is queued the same way, in its transaction:
   `await enqueueWebhookEventIn(db, trx, { orgId, kind, payload })` (`@sssb/kit/db/webhooks`), never after the commit.
+- A read that must be on the audit trail (revealing a secret, say) writes its row before it answers: after `authorize`,
+  do the read, any count its rate limit needs and `recordAuditEventIn` in one `withTenant`, and return what was read
+  only once that has resolved, so only after the commit. A refusal that is counted or recorded has to commit too: return
+  it from the block and throw after, since a throw inside rolls its row back. A limit that must hold against requests at
+  the same instant takes a lock first. Where the read is a page of `keysetPage`, which opens its own `withTenant`, write
+  the row once the page is read and answer once it has committed. Never write the row after the response (`after()`, a
+  timer), and never carry on past its failure.
 - Inside `withTenant`, use only the `trx` you are handed. A second `withTenant`, a `recordAuditEvent`, or any function
   that takes `db` and opens a transaction commits apart from yours on real Postgres; the simulated database, which has
   one connection, throws.
-- Work that only reads may say so: `db.withTenant(tenantId, fn, { readOnly: true })`. Use it for a read on a person's path
-  that makes a statement or two: on the RDS Data API each of its statements is then one HTTPS call, where a transaction
-  adds three (`keysetPage` and the bell already read this way). Every engine refuses a write in it, a lock (`FOR UPDATE`)
-  and any statement that is not a read, a `select set_config(…)` included (`NotAReadError`). Its statements stand alone. Start
-  independent ones together with `Promise.all`, and count on nothing passing from one to the next: each may have its own
-  snapshot and `now()`, an advisory lock is lost as soon as it is taken, and a `pg_notify` goes out at once. Reads that must agree with each other, or with a write, stay in an ordinary `withTenant`.
+- Don't open one `withTenant` after another for database work that one would hold: each costs a begin, a scope and a
+  commit of its own, and on the RDS Data API each of those is an HTTPS call. Two are right where something else comes
+  between them (a provider, a model, storage, an HTTP call, slow computation: hold no transaction open over it), where
+  one must commit whether or not the other does, where a failed statement is tried again, where a job commits in
+  batches, or where a function of SSSB's opens its own (`keysetPage` does). Blocks already running side by side may stay
+  apart, since the request waits for fewer calls.
+- What else adds calls on the Data API, and what saves them, is SSSB's recipe `data-api-calls`, in its repository.
+- Work that only reads may say so: `db.withTenant(tenantId, fn, { readOnly: true })`. On the RDS Data API each of its
+  statements is then one HTTPS call, where a transaction adds three (a few kinds are read in a transaction all the same),
+  so use it for a read on a person's path; `keysetPage` and the bell do. On every engine a statement that opens as
+  something other than a read, or as `select set_config(`, is refused before it is sent (`NotAReadError`), and the database
+  refuses any other write or row lock. Its statements stand alone, so start independent ones together with `Promise.all`,
+  and count on nothing one leaves for the next: no setting, no advisory lock (lost as soon as it is taken), no shared
+  `now()`. A read that is audited, that must see your own write or that holds a lock stays in an ordinary `withTenant`.
+  Reads that must agree with each other go in one statement: in an ordinary `withTenant` too, each statement sees what has
+  been committed by then.
 - The SQL text you run in `withTenant`, read-only or not, is trusted as your own code, and nothing below it stops a hostile
   one: a statement can set the role or the tenant itself. So a value from a request goes in only as a parameter
   (`${value}`), and no text is built from one: no `sql.raw` of it, and no table, column or direction taken from it.
