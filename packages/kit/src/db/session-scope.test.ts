@@ -1,6 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import { abilityActorFromUser } from '../authz/authorize'
@@ -202,7 +201,7 @@ describe('an org renamed between the binding read and authorize, in one request'
 })
 
 test('every module of the kit that writes an org or a tenant row drops the kept rows', () => {
-    const src = fileURLToPath(new URL('..', import.meta.url))
+    const src = path.resolve(__dirname, '..')
     const writes = /(?:insertInto|updateTable|deleteFrom|replaceInto|mergeInto)\(\s*['"](?:organizations|tenants)['"]/
     const writers = readdirSync(src, { recursive: true, encoding: 'utf8' })
         .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
