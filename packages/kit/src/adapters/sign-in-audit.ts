@@ -48,7 +48,7 @@ import { worldEpoch } from './world-epoch'
  */
 export interface SignInAudit {
     seen(session: SeenSession): Promise<void>
-    /** Forgets what this process remembers recording (the Simulator's world reset and restore). */
+    /** Forgets what this process remembers recording (`seen` calls it once the world has changed: ./world-epoch.ts). */
     forget(): void
 }
 

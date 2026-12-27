@@ -109,10 +109,10 @@ describe('kept once for every copy', () => {
         expect(writes).toBe(2)
         await one.seen!({ user: { ...CREW, name: 'Cy Splicer' }, org: team })
         expect(writes).toBe(2)
-        // A world that closes takes its rows along: the next one, whichever directory it opens, is written afresh.
+        // The same sighting again once the world has closed: the next one may be another directory's, so it is written.
         await (await import('./fake/db')).closeFakeDb()
-        await two.seen!({ user: CREW, org: team })
-        await one.seen!({ user: CREW, org: team })
+        await two.seen!({ user: { ...CREW, name: 'Cy Splicer' }, org: team })
+        await one.seen!({ user: { ...CREW, name: 'Cy Splicer' }, org: team })
         expect(writes).toBe(3)
     })
 

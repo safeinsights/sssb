@@ -45,7 +45,7 @@ const WARNED_MAX = 100
 const ORG_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
- * Says in the server's log why a refusal happened when the cause is that this process never read the session's tenant
+ * Says in the server's log why a refusal happened when the cause is that this copy of the kit never read the session's tenant
  * or the org id through the kit's lookups: an app that resolves either with a query of its own, or caches a lookup
  * across requests (`unstable_cache`, `'use cache'`), passes while some other request has read the row and refuses every
  * person on an instance where none has, which a 403 alone does not explain. The 403's body is the same either way.
@@ -61,15 +61,16 @@ function warnUnread(user: AuthUser, org: string): void {
     said.add(key)
     const what =
         cause === 'unread-tenant'
-            ? `the session's tenant (${user.tenantSlug}) has not been read by tenantIdForSlug in this process`
+            ? `the session's tenant (${user.tenantSlug}) has not been read by tenantIdForSlug here`
             : named === null
-              ? 'it is no org id, and no kit lookup in this process has read it as one'
-              : `no kit lookup in this process has read the org id ${named}`
+              ? 'it is no org id, and no kit lookup here has read it as one'
+              : `no kit lookup here has read the org id ${named}`
     console.warn(
         `SSSB authorize: refused an org as the session's active org because ${what}. Resolve the tenant and the org on ` +
             'each request with sessionOrgOf (@sssb/kit/db/session-scope), or with tenantIdForSlug and orgIdForSlug: an ' +
             "id from a query of the app's own, or from a lookup cached across requests (unstable_cache, 'use cache'), " +
-            'is not counted, and passes only where another request has read the same row.',
+            'is not counted, and passes only where another request has read the same row (a server counts what its pages ' +
+            'read and what its route handlers read apart).',
     )
 }
 

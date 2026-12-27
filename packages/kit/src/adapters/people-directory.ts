@@ -38,7 +38,7 @@ export interface PeopleDirectoryStrategy extends PeopleDirectoryReader {
      * People tab alone (../server-lib/simulator-sightings.ts). A strategy that keeps no sightings omits it.
      */
     lastSeen?(scope: DirectoryScope, ids: readonly string[]): Promise<ReadonlyMap<string, Date>>
-    /** Forgets what this process remembers of past sightings (the Simulator's world reset and restore call it). */
+    /** Forgets what this process remembers of past sightings (`seen` calls it once the world has changed: ./world-epoch.ts). */
     forget?(): void
 }
 

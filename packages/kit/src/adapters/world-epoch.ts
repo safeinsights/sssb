@@ -1,9 +1,10 @@
 import { processState } from '../core/process-state'
 
 /**
- * How many simulated worlds this process has left behind: closed, reset or restored from a snapshot. The people
- * directory (./people-directory.ts) and the sign-in recorder (./sign-in-audit.ts) remember what they wrote, and those
- * rows went with the world, so each forgets when the count moves. A deployment has one database, and the count stays 0.
+ * Moves whenever the simulated database is closed (a snapshot's save included) or its directories are replaced (a reset,
+ * a restore), more than once for some: only whether it moved means anything. The people directory
+ * (./people-directory.ts) and the sign-in recorder (./sign-in-audit.ts) remember what they wrote, and those rows may
+ * have gone with the world, so each forgets when it moves. A deployment has no simulated world, so there it stays 0.
  */
 const worlds = processState('world-epoch:v1', () => ({ count: 0 }))
 
