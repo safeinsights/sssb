@@ -51,8 +51,10 @@ splits it. A deployment itself was not probed.
 The Data API dialect's parameter types and its describes in flight are safeinsights/sssb#1230's, which puts them on
 `globalThis` itself. Until it lands, a first page after a first API request still repeats the type lookups.
 
-The two recorders also write once where they wrote twice: before, a session's `sign-in.succeeded` cost a second
-transaction (which the unique index turned away), and a refused binding wrote a second audit row.
+Measured on the same production build, with a line logged at each write and a switch that made the state each copy's
+again: without sharing, `/api/items` wrote the sign-in and the sighting and `/en/dashboard` wrote both again; with it,
+`/en/dashboard` wrote neither. The second sign-in was a transaction the unique index turned away. A refused binding has
+no such index, so its second write was a second audit row.
 
 ### Each copy's own, and why
 
