@@ -22,6 +22,9 @@ phone width. `['click', selector, { optional: true }]` is skipped with no miss w
   its first, and a press there is failed by the walk's `hiddenPress` watcher.
 - **The click guard** (a viewer's click on the step's advance target is Next) takes every leading optional click and
   the first one after them, so on a wide layout the link is still Next.
-- **The showcase's ticket tour** opens its burger only below `md` and presses the drawer's link; a static-demo spec
-  walks it at 390 px and 1440 px with every watcher on.
+- **The showcase's invite tour** visits the Team page in its second step, opening the burger only below `md`; a
+  static-demo spec walks it to that step at 390 px and 1440 px with every watcher on. The ticket tour is unchanged: it
+  keeps the Simulator's panel open across steps, which covers a phone's page whatever the nav does.
+- **The pill sits above the bar.** It was pinned 76 px up, the bar's height on a wide screen, so on a phone a tour
+  that collapsed the panel could not open it again (a miss, "under the tour bar").
 - **Before and after "first shown match"**: see the pull request for the tour specs run on both.

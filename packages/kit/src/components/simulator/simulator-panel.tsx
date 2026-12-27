@@ -619,7 +619,7 @@ export function SimulatorPanel({
                         style={{
                             position: 'fixed',
                             ...(coachPlacement === DEFAULT_COACHMARK_PLACEMENT
-                                ? { bottom: 132, right: 16 }
+                                ? { bottom: 'max(132px, calc(var(--sssb-tour-clearance, 0px) + 56px))', right: 16 }
                                 : coachSpot?.placement === coachPlacement
                                   ? { left: coachSpot.left, top: coachSpot.top, width: 'max-content' }
                                   : { left: 0, top: 0, width: 'max-content', visibility: 'hidden' }),
@@ -665,7 +665,8 @@ export function SimulatorPanel({
                     onClick={() => toggle()}
                     style={{
                         position: 'fixed',
-                        bottom: 76,
+                        // Above a running tour's bar, which is taller than 76 px on a narrow screen (safeinsights/sssb#1223).
+                        bottom: 'max(76px, var(--sssb-tour-clearance, 0px))',
                         right: 16,
                         zIndex: 1000,
                         display: 'flex',
