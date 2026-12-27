@@ -21,6 +21,8 @@ const embedded = vi.hoisted(() => ({
     bindFails: false,
     /** How many starts succeed with only one address bound. */
     halfBound: 0,
+    /** `start` binds one address and fails on it again, as Postgres does when `localhost` resolves to it twice. */
+    duplicate: false,
     /** Every port `start` was asked for. */
     ports: [] as number[],
     /** Every server `start` left running or failed on: what the exit hook would find as its process. */
@@ -46,6 +48,10 @@ vi.mock('embedded-postgres', () => ({
             if (embedded.bindFails) {
                 this.log(`LOG:  ${taken}`)
                 return Promise.reject()
+            }
+            if (embedded.duplicate) {
+                this.log('LOG:  listening on IPv4 address "127.0.0.1", port 54329\n')
+                this.log(`LOG:  ${taken}`)
             }
             if (embedded.halfBound > 0) {
                 embedded.halfBound--
@@ -102,6 +108,7 @@ describe('the embedded server log', () => {
             binds: false,
             bindFails: false,
             halfBound: 0,
+            duplicate: false,
             ports: [],
             servers: [],
         })
@@ -253,6 +260,16 @@ describe('the embedded server log', () => {
         expect(embedded.stops).toBe(1)
         expect(warn).toHaveBeenCalledOnce()
         expect(Number(new URL(started.url).port)).toBe(embedded.ports[1])
+        await started.stop()
+    })
+
+    it('keeps a port whose address Postgres was handed twice, and listens on', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        embedded.startFails = false
+        embedded.duplicate = true
+        const started = await startContractServer('twice', { port: 54_329 })
+        expect(embedded.ports).toEqual([54_329])
+        expect(warn).not.toHaveBeenCalled()
         await started.stop()
     })
 })

@@ -150,12 +150,16 @@ const RETRY_PORTS = { start: 30_000, size: 2_768 }
 
 /**
  * Whether the server's log says its port is in someone else's hands. A port taken on one of `localhost`'s two addresses
- * only is taken too: Postgres starts on the other one, and the suite's client may reach whoever holds the first.
+ * only is taken too: Postgres starts on the other one, and the suite's client may reach whoever holds the first. An
+ * address the server itself listens on is not: a `localhost` that resolves to one address twice fails to bind it again.
  */
-const portTaken = (log: string): boolean =>
-    /could not bind IPv[46] address "[^"]*": Address already in use|lock file "[^"]*\.s\.PGSQL\.\d+\.lock" already exists/.test(
-        log,
+function portTaken(log: string): boolean {
+    if (/lock file "[^"]*\.s\.PGSQL\.\d+\.lock" already exists/.test(log)) return true
+    const listening = new Set([...log.matchAll(/listening on IPv[46] address "([^"]*)"/g)].map((found) => found[1]))
+    return [...log.matchAll(/could not bind IPv[46] address "([^"]*)": Address already in use/g)].some(
+        (found) => !listening.has(found[1]),
     )
+}
 
 function otherPort(tried: readonly number[]): number {
     let port: number
