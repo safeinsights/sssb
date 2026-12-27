@@ -12,10 +12,14 @@ so an outbound connection could take one before Postgres bound it. It also overw
   it being busy by chance.
 - **`CONTRACT_PG_PORT` reaches the run.** A caller's value is the port of both shapes. A taken one is moved off like any
   other, and the log says where to.
-- **One port, not one per app or per shape.** The shapes run one after the other, and a workspace's contract files one at
-  a time (`fileParallelism: false` in both contract configs), each server stopped before the next starts. A port for each
-  app would buy nothing and cost a second derivation in the generated config. A generated app's own default (5439, or
-  5440-5639 in a worktree) was already below the ephemeral ranges.
+- **One port, not one per app or per shape.** A port of each app's own would cost a second derivation in the generated
+  config, and the retry already covers the one case where two apps want the port at once: the next bullet. A generated
+  app's own default (5439, or 5440-5639 in a worktree) was already below the ephemeral ranges.
+- **Two apps' contract files can run side by side.** Both contract configs say `fileParallelism: false`, but
+  `VITEST_MAX_WORKERS` overrides it, so where it is set (a wrapper that caps a machine's workers, say) both apps' servers
+  start at once and one finds the port taken. It now moves. This run of pack and consume did it (2026-12-27: `port 24323
+is taken; trying port 31058`), and it is the likely cause of the two failures the issue reports, which a run by hand
+  did not reproduce.
 - **Retry ports come from 30000-32767**, at random: below Linux's ephemeral range and macOS's, clear of the bands
   `@sssb/tools/ports` derives from. The kit takes no `@sssb/tools`, so it cannot derive one.
 - **A half-bound server counts as taken.** Held on only one of `localhost`'s addresses, Postgres starts on the other and
