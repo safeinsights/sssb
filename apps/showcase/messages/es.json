@@ -154,7 +154,7 @@
         "inviteTitle": "Unirse a la mesa, desde un preajuste",
         "inviteSummary": "Empieza a mitad de turno con el preajuste mid-demo y sigue una invitación pendiente hasta que la nueva persona es miembro. Unos dos minutos.",
         "inviteStep1": "Este recorrido no empezó desde la siembra. Cargó el preajuste <b>mid-demo</b>: la mesa de Dana a mitad de turno, con dos correos ya convertidos en tickets. Un preajuste es un guion que el mundo reproduce, así que se carga igual aquí y en un servidor.",
-        "inviteStep2": "El mismo preajuste invitó a una persona nueva al equipo, Jordan, que aún no se ha unido: la pestaña Personas la muestra como invitada. Pulsa Siguiente para <b>sentarte en el escritorio de Jordan</b>.",
+        "inviteStep2": "El mismo preajuste invitó a una persona nueva al equipo, Jordan, que aún no se ha unido: la página del equipo muestra la invitación pendiente y la pestaña Personas la muestra como invitada. Pulsa Siguiente para <b>sentarte en el escritorio de Jordan</b>.",
         "inviteStep3": "Jordan no tiene cuenta, así que el producto muestra la página de bienvenida sin sesión mientras el panel lo sigue. Su bandeja ya contiene la <b>invitación</b>, sin leer.",
         "inviteStep4": "La invitación trae un enlace a la página de aceptación. Pulsa Siguiente para <b>seguirlo</b>.",
         "inviteStep5": "La página de aceptación nombra el equipo al que se une Jordan. Basta un nombre: pulsa Siguiente para <b>unirte a la mesa</b>.",

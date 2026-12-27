@@ -223,8 +223,11 @@ test('every module of the kit that writes an org or a tenant row drops the kept 
 test("a world reset during a request is answered from the new world, never with the old one's ids", async () => {
     const user = await requireUser()
     expect((await counted(() => sessionOrgOf(db, user))).reads).toBe(0)
-    await (await import('../adapters/fake/simulator-admin')).resetWorld()
+    // Asked while the reset runs: it answers once the new world is open, migrated and seeded, never from the old one.
+    const resetting = (await import('../adapters/fake/simulator-admin')).resetWorld()
+    await new Promise((resolve) => setTimeout(resolve, 0))
     const org = (await sessionOrgOf(db, user))!
+    await resetting
     expect(org.id).not.toBe(depot)
     expect(org.id).toBe(await orgIdForSlug(db, org.tenantId, 'depot'))
     expect(org.tenantId).toBe(await tenantIdForSlug(db, 'harbor'))

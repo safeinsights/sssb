@@ -1,6 +1,7 @@
 import type { TourAction, TourActorCard, TourEmailMatch, TourMiss } from './contracts'
 import { driverSpeed, prefersReducedMotion, tourPace } from './pace'
 import { coveredMiss, isTourLayer, pointUnderBar, reveal } from './reveal'
+import { whyUnshown } from './shown'
 
 /**
  * The tour DRIVER: a ghost cursor that works on any screen. Scripts (./contracts.ts) are declarative;
@@ -123,6 +124,8 @@ export function requestFastForward() {
 // Interactive actions want a short leash; `expect`/`expectText` are deliberately "wait for the world to
 // catch up" actions, so they wait for an autonomous actor or a job to land.
 const FIND_TIMEOUT_MS = 2_500
+// How long an optional click waits for a target that is not on the page before it is skipped.
+const OPTIONAL_TIMEOUT_MS = 1_000
 const EXPECT_TIMEOUT_MS = 8_000
 const POLL_MS = 60
 // A show action reads the host's world, not the DOM: on a server host every look is a request (the mail one reads
@@ -295,6 +298,15 @@ const sleep = async (ms: number) => {
 }
 
 const query = (selector: string): HTMLElement | null => document.querySelector<HTMLElement>(selector)
+
+/** The first match of `selector` that is shown (./shown.ts), in document order, or null. */
+export function firstShown(selector: string): HTMLElement | null {
+    for (const el of document.querySelectorAll<HTMLElement>(selector)) if (whyUnshown(el) === null) return el
+    return null
+}
+
+/** The actions that resolve a selector to its first shown match. */
+const PREFERS_SHOWN = new Set(['click', 'move', 'type'])
 const cursor = () => document.getElementById(CURSOR_ID)
 
 /**
@@ -347,24 +359,66 @@ interface ScriptContext {
     pressed: (navigates: boolean) => void
 }
 
-/** Poll for a selector until the deadline. Returns null (and stays silent) — callers decide whether a
- *  missing element is a miss, because `panel` legitimately probes for an element that may not be there. */
-async function waitFor(ctx: ScriptContext, selector: string, timeoutMs: number): Promise<HTMLElement | null> {
+/** Poll until `look` finds an element or the deadline passes, then answer `fallback`. Stays silent: callers decide
+ *  whether a missing element is a miss, because `panel` legitimately probes for one that may not be there. */
+async function poll(
+    ctx: ScriptContext,
+    timeoutMs: number,
+    look: () => HTMLElement | null,
+    fallback: () => HTMLElement | null = () => null,
+): Promise<HTMLElement | null> {
     let deadline = Date.now() + timeoutMs
     for (;;) {
         // A cancelled script reads the page no more: it may be gone (an engine unmounted, an environment torn down).
         if (!ctx.alive()) return null
-        const el = query(selector)
+        const el = look()
         if (el) return el
-        if (Date.now() > deadline) return null
+        if (Date.now() > deadline) return fallback()
         await nextLook()
         deadline += await holdWhilePaused()
     }
 }
 
+const waitFor = (ctx: ScriptContext, selector: string, timeoutMs: number) => poll(ctx, timeoutMs, () => query(selector))
+
+/**
+ * The target of a click, a move or a type: the first shown match, else the first match. A selector list, or one that
+ * matches more than once, is waited for until one is shown, to the deadline. A match that is not shown, a lone one
+ * included, is taken only once the page is at rest: the one to show may be on its way (a menu opening).
+ */
+async function waitForTarget(ctx: ScriptContext, selector: string, timeoutMs: number): Promise<HTMLElement | null> {
+    const lone = () => {
+        const all = document.querySelectorAll<HTMLElement>(selector)
+        return all.length === 1 && !selector.includes(',') ? (all[0] ?? null) : null
+    }
+    const found = await poll(
+        ctx,
+        timeoutMs,
+        () => firstShown(selector) ?? lone(),
+        () => query(selector),
+    )
+    if (!found || whyUnshown(found) === null) return found
+    await pageAtRest()
+    return ctx.alive() ? (firstShown(selector) ?? query(selector)) : null
+}
+
+/**
+ * Whether an optional click has something shown to press. A target on the page but not shown is judged again once the
+ * page is at rest. Nothing on the page yet may still be drawing, so it is waited for a while.
+ */
+async function anythingShown(ctx: ScriptContext, selector: string): Promise<boolean> {
+    if (firstShown(selector)) return true
+    if (query(selector)) {
+        await pageAtRest()
+        return ctx.alive() && firstShown(selector) !== null
+    }
+    return (await poll(ctx, OPTIONAL_TIMEOUT_MS, () => firstShown(selector))) !== null
+}
+
 /** Resolve a target an action REQUIRES: a failure is recorded as a miss and the action no-ops. */
 async function resolve(ctx: ScriptContext, action: string, selector: string): Promise<HTMLElement | null> {
-    const el = await waitFor(ctx, selector, FIND_TIMEOUT_MS)
+    const find = PREFERS_SHOWN.has(action) ? waitForTarget : waitFor
+    const el = await find(ctx, selector, FIND_TIMEOUT_MS)
     if (!el && ctx.alive()) ctx.miss(action, selector)
     return el
 }
@@ -549,7 +603,13 @@ async function pressAt(ctx: ScriptContext, action: string, selector: string, lan
     return true
 }
 
-async function clickAction(ctx: ScriptContext, selector: string, lands?: PressLands) {
+async function clickAction(ctx: ScriptContext, selector: string, lands?: PressLands, optional?: boolean) {
+    // Nothing shown to press is no miss: the menu an optional click opens is not folded here.
+    if (optional) {
+        // Looked at once a leaving card has gone, as the press itself does, so no card's fade falls between the two.
+        await untilCardGone()
+        if (!ctx.alive() || !(await anythingShown(ctx, selector))) return
+    }
     if (await pressAt(ctx, 'click', selector, lands)) await sleep(tourPace().clickAfterMs) // breathing room after the change
 }
 
@@ -739,7 +799,7 @@ async function runAction(ctx: ScriptContext, action: TourAction) {
             return
         }
         case 'click':
-            return clickAction(ctx, action[1], action[2]?.lands)
+            return clickAction(ctx, action[1], action[2]?.lands, action[2]?.optional)
         case 'type':
             return typeAction(ctx, action[1], action[2])
         case 'select':

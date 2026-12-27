@@ -1,4 +1,4 @@
-import type { TourDefinition } from '@sssb/kit/demo-static/tour/contracts'
+import type { TourAction, TourDefinition } from '@sssb/kit/demo-static/tour/contracts'
 
 /**
  * The APP's registered TOURS (the seam side of the Simulator Tours tab, ADR-0012). A tour is a scripted
@@ -52,6 +52,17 @@ const openOption = (value: string) => `[data-combobox-option][value="${value}"]:
 /** The teammate the `mid-demo` preset invites (src/app-config/presets/mid-demo.ts). Simulated data, like the
  *  ticket subjects above: the tour types their name and then looks for it. */
 const INVITEE_NAME = 'Jordan Ellis'
+
+/**
+ * Press a nav link, where the nav is a sidebar or folded into the burger's drawer (below Mantine's `md`): the burger is
+ * pressed only where it is shown and the drawer is closed (pressing it again would close it), and the click takes the
+ * link's first shown match (the drawer's, not the hidden sidebar's). The Simulator's panel covers a narrow page, so a
+ * script collapses it first (`['panel']`).
+ */
+const navClick = (testId: string): TourAction[] => [
+    ['click', '[data-testid="app-menu-burger"][aria-expanded="false"]', { optional: true }],
+    ['click', `[data-testid="${testId}"]`],
+]
 
 export const tours: TourDefinition[] = [
     {
@@ -247,6 +258,10 @@ export const tours: TourDefinition[] = [
             {
                 textKey: 'tours.inviteStep2',
                 script: [
+                    // The invite in the product first, on the team page, with the panel out of the way.
+                    ['panel'],
+                    ...navClick('nav-org'),
+                    ['expect', '[data-testid="invite-jordan.ellis@example.test"]'],
                     ['panel', 'people'],
                     ['expectText', '[data-testid="simulator-people"]', 'jordan.ellis@example.test'],
                 ],

@@ -35,6 +35,7 @@ import {
     releaseDriver,
     requestFastForward,
     runScript,
+    firstShown,
     type StageBridge,
     type ScriptPhase,
     type StageCardRequest,
@@ -508,10 +509,18 @@ function writeResumeMarker(marker: ResumeMarker | null) {
     }
 }
 
-/** The selector of the click a step's `advance` makes first: a viewer's click on it counts as Next (the click guard). */
+/**
+ * The selectors of the clicks a step's `advance` makes first, up to and including its first one that is not optional: a
+ * viewer's click on one counts as Next (the click guard).
+ */
 function advanceTarget(step: TourStep | undefined): string | null {
-    const click = step?.advance?.find((action): action is ['click', string] => action[0] === 'click')
-    return click ? click[1] : null
+    const targets: string[] = []
+    for (const action of step?.advance ?? []) {
+        if (action[0] !== 'click') continue
+        targets.push(action[1])
+        if (!action[2]?.optional) break
+    }
+    return targets.length > 0 ? targets.join(', ') : null
 }
 
 /**
@@ -535,6 +544,15 @@ function queryNow(selector: string): Element | null {
     }
 }
 
+/** The first shown match, as the driver resolves a click, a move or a type, or null. */
+function shownNow(selector: string): Element | null {
+    try {
+        return firstShown(selector)
+    } catch {
+        return null
+    }
+}
+
 /**
  * Whether a step may light its spotlight BEFORE its script: the target is on the page already, and every element the
  * script touches is there too, inside it. Then the viewer watches the typing in the light. A script that does anything
@@ -547,7 +565,12 @@ function lightsFirst(spotlight: string, script: TourAction[] | undefined): boole
     return (script ?? []).every((action) => {
         if (action[0] === 'pause') return true
         if (!SELECTOR_ACTIONS.has(action[0])) return false
-        const element = queryNow(action[1] as string)
+        const selector = action[1] as string
+        const acts = action[0] === 'click' || action[0] === 'move' || action[0] === 'type'
+        const shown = acts ? shownNow(selector) : null
+        // An optional click with nothing shown to press is skipped: it touches nothing.
+        if (action[0] === 'click' && action[2]?.optional && !shown) return true
+        const element = shown ?? queryNow(selector)
         return element !== null && target.contains(element)
     })
 }

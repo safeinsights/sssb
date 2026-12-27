@@ -4,8 +4,10 @@ import path from 'node:path'
 import { exportPKCS8, exportSPKI, generateKeyPair, importPKCS8, SignJWT } from 'jose'
 import { NotFoundError } from '../../ports/errors'
 import { SERVICE_JWT_AUDIENCE } from '../../service-auth/verify'
-import { writeFileAtomic, writeFileAtomicSync } from './atomic-write'
+import { writeFileAtomicSync } from './atomic-write'
 import { dataDir } from './data-dir'
+import type { Kysely, Transaction } from 'kysely'
+import type { DB } from '../../db/schema'
 import { fakeDb } from './db'
 
 /**
@@ -33,10 +35,12 @@ interface ResolvedOrg {
  * tenantSlug given throws loudly rather than minting for an arbitrary org: a token silently issued
  * against the wrong tenant's org would be a cross-tenant identity confusion.
  */
-async function resolveOrg(orgSlug: string, tenantSlug?: string): Promise<ResolvedOrg> {
-    await fakeDb.ready()
-    const rows = await fakeDb
-        .getDb()
+async function resolveOrg(
+    db: Kysely<DB> | Transaction<DB>,
+    orgSlug: string,
+    tenantSlug?: string,
+): Promise<ResolvedOrg> {
+    const rows = await db
         .selectFrom('organizations')
         .innerJoin('tenants', 'tenants.id', 'organizations.tenant_id')
         .select([
@@ -74,8 +78,11 @@ async function ensureKeypair(org: ResolvedOrg): Promise<{ privateKeyPem: string;
     const { privateKey, publicKey } = await generateKeyPair('RS256', { extractable: true })
     const privateKeyPem = await exportPKCS8(privateKey)
     const publicKeyPem = await exportSPKI(publicKey)
-    await writeFileAtomic(privPath, privateKeyPem, { mode: 0o600 })
-    await writeFileAtomic(pubPath, publicKeyPem, { mode: 0o600 })
+    // The directory asked for again, and both files written with no wait between: a Simulator reset while the pair was
+    // generated wiped it (safeinsights/sssb#1225).
+    keyDir(org.tenantSlug, org.orgSlug)
+    writeFileAtomicSync(privPath, privateKeyPem, { mode: 0o600 })
+    writeFileAtomicSync(pubPath, publicKeyPem, { mode: 0o600 })
     return { privateKeyPem, publicKeyPem }
 }
 
@@ -84,21 +91,33 @@ async function ensureKeypair(org: ResolvedOrg): Promise<{ privateKeyPem: string;
  * getDb() is the pglite owner — no RLS, and this table is writable by the owner only). Inserts only
  * when no active row with this exact PEM exists, so re-minting is a no-op and a row deleted out from
  * under a surviving keypair self-heals on the next mint.
+ *
+ * The org is looked up again, by its slugs, in the same transaction as the row is written, and that lookup is what the
+ * token names: a Simulator reset between the first lookup and this one (the keypair's generation takes a while) gave
+ * the world new ids, and the row must name the world it is written to (safeinsights/sssb#1225). An org the new world
+ * does not hold is not found.
  */
-async function ensureKeyRow(tenantId: string, orgId: string, publicKeyPem: string): Promise<void> {
-    const db = fakeDb.getDb()
-    const existing = await db
-        .selectFrom('service_keys')
-        .select('id')
-        .where('org_id', '=', orgId)
-        .where('public_key_pem', '=', publicKeyPem)
-        .where('revoked_at', 'is', null)
-        .executeTakeFirst()
-    if (existing) return
-    await db
-        .insertInto('service_keys')
-        .values({ tenant_id: tenantId, org_id: orgId, public_key_pem: publicKeyPem })
-        .execute()
+async function ensureKeyRow(org: ResolvedOrg, publicKeyPem: string): Promise<ResolvedOrg> {
+    return fakeDb
+        .getDb()
+        .transaction()
+        .execute(async (trx) => {
+            const current = await resolveOrg(trx, org.orgSlug, org.tenantSlug)
+            const existing = await trx
+                .selectFrom('service_keys')
+                .select('id')
+                .where('org_id', '=', current.orgId)
+                .where('public_key_pem', '=', publicKeyPem)
+                .where('revoked_at', 'is', null)
+                .executeTakeFirst()
+            if (!existing) {
+                await trx
+                    .insertInto('service_keys')
+                    .values({ tenant_id: current.tenantId, org_id: current.orgId, public_key_pem: publicKeyPem })
+                    .execute()
+            }
+            return current
+        })
 }
 
 export interface MintedServiceToken {
@@ -113,9 +132,9 @@ export interface MintedServiceToken {
 /** Mints a fresh 15-minute service token for an org, provisioning its keypair + key row on first
  *  use. `tenantSlug` disambiguates an org slug that exists in more than one tenant. */
 export async function mintServiceToken(orgSlug: string, tenantSlug?: string): Promise<MintedServiceToken> {
-    const org = await resolveOrg(orgSlug, tenantSlug)
-    const { privateKeyPem, publicKeyPem } = await ensureKeypair(org)
-    await ensureKeyRow(org.tenantId, org.orgId, publicKeyPem)
+    const resolved = await resolveOrg(fakeDb.getDb(), orgSlug, tenantSlug)
+    const { privateKeyPem, publicKeyPem } = await ensureKeypair(resolved)
+    const org = await ensureKeyRow(resolved, publicKeyPem)
 
     const now = Math.floor(Date.now() / 1000)
     const exp = now + 15 * 60
