@@ -399,30 +399,28 @@ describe('a transaction that changes the schema keeps to itself', () => {
     })
 
     test('a transaction that sets its own search_path does too: the same text names other tables there', async () => {
+        // A day there, an instant here: the day's type would store midnight here.
         await dayColumn()
+        await retype(viaPg.getDb())
         await sql`create schema if not exists describe_path`.execute(viaPg.getDb())
-        await sql`create table describe_path.describe_retyped (k text primary key, v timestamptz)`.execute(
-            viaPg.getDb(),
-        )
-        for (const path of [
-            sql`set local search_path = describe_path, public`,
-            sql`select set_config('search_path', 'describe_path, public', true)`,
-        ]) {
+        await sql`create table describe_path.describe_retyped (k text primary key, v date)`.execute(viaPg.getDb())
+        for (const [k, path] of [
+            ['set', sql`set local search_path = describe_path, public`],
+            ['set_config', sql`select set_config('search_path', 'describe_path, public', true)`],
+        ] as const) {
             const { db } = driver()
             await db.transaction().execute(async (trx) => {
                 await path.execute(trx)
-                await write(trx, randomUUID())
+                await write(trx, k)
             })
-            await write(db, 'outside')
-            const { rows } = await sql`
-                delete from public.describe_retyped returning k, v`.execute(viaPg.getDb())
-            expect(rows).toEqual([{ k: 'outside', v: '2026-11-16' }])
+            await write(db, k)
         }
-        const { rows } = await sql<{ n: number }>`
-            select count(*)::int as n from describe_path.describe_retyped where v = '2026-11-16T15:30:00Z'`.execute(
-            viaPg.getDb(),
-        )
-        expect(rows).toEqual([{ n: 2 }])
+        expect(await stored()).toEqual({ set: '2026-11-16 15:30', set_config: '2026-11-16 15:30' })
+        const there = await sql`select k, v from describe_path.describe_retyped order by k`.execute(viaPg.getDb())
+        expect(there.rows).toEqual([
+            { k: 'set', v: '2026-11-16' },
+            { k: 'set_config', v: '2026-11-16' },
+        ])
     })
 
     test('the migrator does so from its first statement', async () => {

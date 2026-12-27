@@ -14,7 +14,10 @@ budget test on the contract suite's emulator, before this change and after it:
 | A session's first sighting   |          26 |       12 |                9 |
 | The list, four at once       |          64 |       25 |               20 |
 
-"Before" is after safeinsights/sssb#1232, so it is lower than the counts in the issues. No AWS timing was taken.
+"Before" is after safeinsights/sssb#1232, so it is lower than the counts in the issues. No AWS timing was taken here. An
+adopter's sandbox on the Data API, on 0.40.3, gives the scale (safeinsights/sssb#1230): a call takes 32 ms on a warm server,
+and 45 ms while types are looked up. A screen's data there is 12 to 22 calls warm (422 to 768 ms), and a first request on a
+new or idle server 58 to 82 calls (1.8 to 3.2 s).
 
 ## The describe
 
@@ -25,10 +28,15 @@ budget test on the contract suite's emulator, before this change and after it:
 - **It refuses any text with a semicolon**, in a literal too, because PL/pgSQL's `EXECUTE` runs every statement in its
   string. The driver keeps the three calls for such a text. Telling a harmless semicolon from the other kind in SQL
   would be a second scanner to get right, and Kysely writes none.
-- **The driver never calls a function it has not seen from inside a transaction**, since a failed call would abort it. It
-  asks first, once per server, with a question that fails on no database. So a server deployed before its migration
-  works, in the three calls, and looks again five minutes later. The cost that is left: a server that has seen the
-  function, on a database that then loses it (a migration taken back), fails one transaction before it falls back.
+- **The driver never calls, from inside a transaction, a function it has not seen**, since a failed call would abort it. It
+  asks first, once per server, whether the function is there and whether it may call it. So a server deployed before its
+  migration works, in the three calls, and looks again five minutes later. A role that lost EXECUTE is served the same
+  way; the migration grants it to `app_user` by name, so revoking PUBLIC's changes nothing. The cost that is left: a
+  server that has seen the function, on a database that then loses it (a migration taken back), fails one transaction
+  before it falls back.
+- **The SQL that names the types is written once** (`packages/kit/src/db/describe-sql.ts`), for the three calls, this function
+  and the one-call read to come (safeinsights/sssb#1233). It is frozen once released, since an applied migration holds it. Every function, type
+  and operator in it is `pg_catalog`'s by name, because it runs under the caller's `search_path`.
 
 ## Types read from the statement
 
@@ -46,7 +54,8 @@ budget test on the contract suite's emulator, before this change and after it:
 
 ## Sharing a describe in flight
 
-- **Only outside a transaction**, only an answer, never a failure.
+- **Only outside a transaction**, only an answer, never a failure. Whoever waited on a call that failed makes its own, within
+  the wait for a paused cluster it has already begun: 18 seconds in all, not 36.
 - **A transaction never waits on a describe outside it.** It may hold the lock that describe is waiting for (`LOCK TABLE`,
   a migration's `ALTER`), and Postgres cannot see a wait inside the server, so both would hang. Waiting would also save
   no time, now that a describe is one call. So four cold lists at once make 4 describes of the list, not the 1 the
@@ -54,9 +63,17 @@ budget test on the contract suite's emulator, before this change and after it:
 - **A transaction that may have changed the schema keeps to itself.** It neither reads the driver's cache nor adds to it,
   and forgets what it learned at each such statement. Before this, a migration that retyped a column and then wrote to it
   could send the old type. "May have changed" is any leading keyword not known to be harmless, and the migrator counts
-  from its lock on. A `SELECT` of a function that alters a table is not seen.
+  from its lock on. So does a statement that names `search_path`, which decides which table a name means. A `SELECT` of a
+  function that alters a table is not seen. When such a transaction commits, the driver forgets every type it held.
 - **The price:** the migrator describes its bookkeeping insert again after each migration, three calls each. On a fresh
   database that is about 150 more calls, once.
+
+## What the driver learns is the process's
+
+It is kept on `globalThis`, by cluster, secret and database. A server build may hold SSSB's modules twice, one copy for
+pages and one for route handlers (safeinsights/sssb#1252, likely and not yet proven), and each copy would ask for every
+type again. It holds SQL texts and type names, never a parameter's value, a session or a tenant. A cold measure in the
+harness, which wants a driver that knows nothing, uses a secret of its own.
 
 ## The five-minute cache is left as it is
 
@@ -79,4 +96,6 @@ safeinsights/sssb#1234 left two questions open:
 
 - Deriving types from the schema (safeinsights/sssb#1230's first idea) would save about one call per new statement on
   a cold server. It waits for the timing line to show cold starts that need it.
-- The one-call read (safeinsights/sssb#1233) describes for itself, and will not use this driver's cache.
+- The one-call read (safeinsights/sssb#1233) describes for itself and will not use this driver's cache
+  (`docs/decisions/2026-12-27-describing-tenant-read-spike.md`). After it, this describe serves writes, statements inside
+  a transaction, and the lookups.
