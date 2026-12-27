@@ -2,6 +2,7 @@ import { isSimulated } from '../adapters/index'
 import { devWebhookSecret } from '../adapters/fake/service-auth'
 import { verifyMailgunSignature, WEBHOOK_REPLAY_TOLERANCE_MS } from '../core/webhook-signing'
 import { normalizeEmailAddress, type SenderVerdict } from '../core/inbound-email'
+import { processState } from '../core/process-state'
 import { AuthRequiredError } from '../ports/errors'
 import { claimReplay } from './replay-claim'
 import { inProcessReplayStore, REPLAY_CLAIM_MARGIN_MS, type WebhookReplayStore } from './replay-store'
@@ -128,7 +129,7 @@ export function verifyAndClaimMailgunWebhook(
     })
 }
 
-let warnedInProcess = false
+const said = processState('mailgun:v1', () => ({ inProcess: false }))
 
 /**
  * Verify a Mailgun inbound request's signature + freshness + single-use token, or throw the opaque
@@ -140,8 +141,8 @@ let warnedInProcess = false
  */
 export function verifyMailgunWebhook(fields: MailgunSignatureFields, now: Date = new Date()): void {
     const expiresAtMs = verifiedExpiry(fields, now)
-    if (!isSimulated && !warnedInProcess) {
-        warnedInProcess = true
+    if (!isSimulated && !said.inProcess) {
+        said.inProcess = true
         console.warn(
             'SSSB Mailgun: verifyMailgunWebhook keeps its replay guard in this process only; use ' +
                 'verifyAndClaimMailgunWebhook, whose guard every server instance shares (safeinsights/sssb#205)',
@@ -167,7 +168,7 @@ export function forgetMailgunToken(token: string): void {
 export function __resetMailgunReplayGuard(): void {
     inProcess.clear()
     deprecatedInProcess.clear()
-    warnedInProcess = false
+    said.inProcess = false
 }
 
 /**

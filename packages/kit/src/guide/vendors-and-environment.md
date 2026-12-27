@@ -30,6 +30,10 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
 - Read `process.env` only in `adapters/real/` (and never the run mode there), in Next's instrumentation hooks, in
   tests and in the app-root tool configs (Playwright, Vite). Every other module imports the resolved value: deployment
   parameters from `config/params.ts`, the run mode from `isSimulated`.
+- State at the top of a module of yours (a `Map`, a client, a "said once" flag) is not one per server: Next's bundler
+  loads your modules once for pages and once for route handlers, in a production build and under `next dev`, so each has
+  its own. SSSB's caches and notices are shared between the two; keep a limit, a lock or a count of your own in the
+  database, which every server shares too.
 - The fences hold in `src/` and `config/`, so a module there loads no code they do not lint
   (`sssb/no-unfenced-import`): nothing of the app's from beside them (a `lib/`, `infra/`, `tests/`, a script, a root
   tool config), whether by a path or an alias of the app's own, nothing by a path beside the app, and no test, story or

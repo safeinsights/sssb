@@ -1,4 +1,5 @@
 import { describeFailure } from '../adapters/people-directory'
+import { processState } from '../core/process-state'
 import { FAILED_SIGN_IN_WINDOW_MS, type FailedSignIn, recordFailedSignIn } from '../db/sign-ins'
 import type { DbPort } from '../ports/db'
 
@@ -37,11 +38,21 @@ const UNMATCHED_LOG_MS = 60 * 1_000
 /** How often, at most, a line says that refusals went unrecorded for a team's cap. */
 const CAPPED_LOG_MS = 60 * 1_000
 
-/** Token row id (within its tenant) → until when this process records nothing more for it. */
-const recordedUntil = new Map<string, number>()
-let unmatched = { count: 0, loggedAt: Number.NEGATIVE_INFINITY }
-/** Teams (by org id) whose refusals went unrecorded for a cap since the last line, with how many; and when that was. */
-let capped = { teams: new Map<string, number>(), loggedAt: Number.NEGATIVE_INFINITY }
+/** What a process remembers of the refusals it met. */
+interface RefusedMemory {
+    /** Token row id (within its tenant) → until when this process records nothing more for it. */
+    readonly recordedUntil: Map<string, number>
+    unmatched: { count: number; loggedAt: number }
+    /** Teams (by org id) whose refusals went unrecorded for a cap since the last line, with how many; and when that was. */
+    capped: { teams: Map<string, number>; loggedAt: number }
+}
+
+const memory = processState('failed-sign-ins:v1', (): RefusedMemory => ({
+    recordedUntil: new Map(),
+    unmatched: { count: 0, loggedAt: Number.NEGATIVE_INFINITY },
+    capped: { teams: new Map(), loggedAt: Number.NEGATIVE_INFINITY },
+}))
+const { recordedUntil } = memory
 /** The most teams one line names; the rest are counted. */
 const CAPPED_TEAMS_LOGGED = 10
 
@@ -104,15 +115,15 @@ export async function recordRefusedToken(
  * id (an org id names no person), each with how many. An operator finds the team, and its trail names who filled it.
  */
 function noteCapped(orgId: string, at: number, log: (message: string) => void): void {
-    capped.teams.set(orgId, (capped.teams.get(orgId) ?? 0) + 1)
-    if (at - capped.loggedAt < CAPPED_LOG_MS) return
-    const teams = [...capped.teams]
+    memory.capped.teams.set(orgId, (memory.capped.teams.get(orgId) ?? 0) + 1)
+    if (at - memory.capped.loggedAt < CAPPED_LOG_MS) return
+    const teams = [...memory.capped.teams]
     const named = teams.slice(0, CAPPED_TEAMS_LOGGED).map(([team, count]) => `${team} (${count})`)
     const more = teams.length > CAPPED_TEAMS_LOGGED ? ` and ${teams.length - CAPPED_TEAMS_LOGGED} more` : ''
     log(
         `[personal-tokens] refused tokens not recorded for a cap on sign-in.failed rows in ${FAILED_SIGN_IN_WINDOW_MS / 60_000} minutes, in team(s) ${named.join(', ')}${more}`,
     )
-    capped = { teams: new Map(), loggedAt: at }
+    memory.capped = { teams: new Map(), loggedAt: at }
 }
 
 /**
@@ -144,15 +155,15 @@ export async function withinRefusalBudget(work: Promise<unknown>): Promise<void>
 export function noteUnmatchedToken(options: { now?: () => number; log?: (message: string) => void } = {}): void {
     const now = (options.now ?? Date.now)()
     const log = options.log ?? ((message: string) => console.warn(message))
-    unmatched.count += 1
-    if (now - unmatched.loggedAt < UNMATCHED_LOG_MS) return
-    log(`[personal-tokens] refused ${unmatched.count} personal API token(s) that match no token of any tenant`)
-    unmatched = { count: 0, loggedAt: now }
+    memory.unmatched.count += 1
+    if (now - memory.unmatched.loggedAt < UNMATCHED_LOG_MS) return
+    log(`[personal-tokens] refused ${memory.unmatched.count} personal API token(s) that match no token of any tenant`)
+    memory.unmatched = { count: 0, loggedAt: now }
 }
 
 /** Forgets what this process remembers (tests). */
 export function forgetRefusedTokens(): void {
     recordedUntil.clear()
-    unmatched = { count: 0, loggedAt: Number.NEGATIVE_INFINITY }
-    capped = { teams: new Map(), loggedAt: Number.NEGATIVE_INFINITY }
+    memory.unmatched = { count: 0, loggedAt: Number.NEGATIVE_INFINITY }
+    memory.capped = { teams: new Map(), loggedAt: Number.NEGATIVE_INFINITY }
 }

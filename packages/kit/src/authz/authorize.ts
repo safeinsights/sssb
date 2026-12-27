@@ -10,6 +10,7 @@ import {
     type SubjectType,
     defineAbilitiesFor,
 } from '../core/abilities'
+import { processState } from '../core/process-state'
 import { hasStanding } from '../core/roles'
 import type { OrgIdentity } from '../db/org-lookup'
 import { isSessionOrg, unreadSessionOrg } from '../db/session-org'
@@ -35,7 +36,10 @@ import type { ServiceIdentity } from '../service-auth/verify'
  * What {@link warnUnread} has said, so each is said once per process. Bounded, each cause on its own, since the value a
  * route hands `authorize` may come from anywhere: junk ids cannot use up what a tenant never read has left.
  */
-const warned = { 'unread-tenant': new Set<string>(), 'unread-org': new Set<string>() }
+const warned = processState('authorize.unread:v1', () => ({
+    'unread-tenant': new Set<string>(),
+    'unread-org': new Set<string>(),
+}))
 const WARNED_MAX = 100
 /** An org row's id. Only a value of this shape is written to the log: any other may be text a request sent. */
 const ORG_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

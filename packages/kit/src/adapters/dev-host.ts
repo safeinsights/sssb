@@ -1,3 +1,4 @@
+import { processState } from '../core/process-state'
 import { addressedHost } from './edge-headers'
 import { isSimulated } from './run-mode'
 
@@ -52,7 +53,7 @@ export function isLocalDevHostname(hostname: string | null): boolean {
 export const guardsLocalHosts = isSimulated && process.env['DEMO_MODE'] !== '1'
 
 /** The names already logged, so a page that keeps calling logs its name once; bounded, since a page chooses them. */
-const warned = new Set<string>()
+const warned = processState('dev-host.refused:v1', () => new Set<string>())
 const MAX_WARNED = 100
 
 function warnOnce(host: string | null): void {

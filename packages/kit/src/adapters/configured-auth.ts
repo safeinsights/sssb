@@ -1,4 +1,5 @@
 import { bindingHolds } from '../core/org-binding'
+import { processState } from '../core/process-state'
 import { hasStanding, isRestricted, isRole, type Role } from '../core/roles'
 import type { Locale } from '../core/locale'
 import {
@@ -278,6 +279,20 @@ const AMBIGUOUS_INVITEES_REMEMBERED = 500
 const UNCLAIMABLE_REMEMBERED_MS = 60_000
 const UNCLAIMABLE_REMEMBERED = 1000
 
+/** What the port remembers, so that a provider or the audit trail is not asked, or told, the same thing again. */
+interface AuthMemory {
+    /** The refused bindings recorded, in insertion order, so the oldest is forgotten first once it is full. */
+    readonly recorded: Set<string>
+    readonly ambiguousInvitees: Set<string>
+    /** Until when each invitee found to have no tenant to write is not asked about again. */
+    readonly unclaimable: Map<string, number>
+}
+
+const newMemory = (): AuthMemory => ({ recorded: new Set(), ambiguousInvitees: new Set(), unclaimable: new Map() })
+
+/** The process's memory: what the registry's port is handed, so every copy of the kit in a server remembers the same. */
+export const authMemory = (): AuthMemory => processState('configured-auth:v1', newMemory)
+
 /** An org row as the binding check reads it (`organizations`, migration 0026). */
 export interface OrgBinding {
     id: string
@@ -458,7 +473,10 @@ export function configuredAuth(
      * sight in a team (`sign-in.succeeded`); left out (a test), nothing is recorded.
      */
     signIns?: Pick<SignInAudit, 'seen'>,
+    /** What the port remembers in: the process's (`authMemory`) for the registry's port, its own when left out (a test). */
+    memory: AuthMemory = newMemory(),
 ): AuthPort {
+    const { recorded, ambiguousInvitees, unclaimable } = memory
     const { tenancy, orgSource, secondFactor } = settings
     const problem = fixedOrgProblem(orgSource, staffOrgSlug)
     if (problem) throw new Error(problem)
@@ -497,8 +515,6 @@ export function configuredAuth(
         }
     }
 
-    // In insertion order, so the oldest is forgotten first once it is full (a Set iterates in insertion order).
-    const recorded = new Set<string>()
     const record = async (row: OrgBinding, userId: string, providerOrgId: string): Promise<void> => {
         // Keyed on what the row holds too, so a row an operator rebinds or unbinds is recorded again.
         const key = `${row.id} ${row.providerOrgId ?? ''} ${providerOrgId}`
@@ -773,7 +789,6 @@ export function configuredAuth(
         return row ? { user, row } : { user: inNoOrg(user), row: null }
     }
 
-    const ambiguousInvitees = new Set<string>()
     /**
      * A multi tenancy's invitee who holds no tenant claim yet (safeinsights/sssb#1064): Clerk keeps an invitation's
      * metadata on the membership it makes (its guide to organization invitations), so nothing else writes the claim. The
@@ -786,7 +801,6 @@ export function configuredAuth(
      * once held a claim beside an invitation is never claimed from one again, so revoking the claim (an empty value, the
      * key removed, or the membership removed) holds: the invitation is a one-time bootstrap, not a standing grant.
      */
-    const unclaimable = new Map<string, number>()
     const claimInvitedTenant = async (user: AuthUser): Promise<AuthUser> => {
         if (!source.invitedTenants || !source.writeTenantClaim) return user
         const until = unclaimable.get(user.id)

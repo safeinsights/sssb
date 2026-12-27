@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { PeopleDirectoryRule } from '../core/people-directory'
+import { processState } from '../core/process-state'
 import { recordSessionSignIn, SIGN_IN_WRITE_DEADLINE_MS } from '../db/sign-ins'
 import type { DbPort } from '../ports/db'
 import { authSettings } from './auth-tenancy'
@@ -57,7 +58,7 @@ export const FAILED_PROCESS_MS = 30 * 1_000
 /** How many sessions' keys a process remembers; past it, it forgets them all and starts again. */
 export const REMEMBERED = 10_000
 /** Where every copy of this module in the process looks for the Simulator's resets, as the people directory's do. */
-const EPOCH = Symbol.for('sssb.sign-in-audit.epoch')
+const resets = processState('sign-in-audit.resets:v1', () => ({ count: 0 }))
 
 /** A session id as the trail holds it: the first 16 hex digits of its SHA-256. Never the id. */
 export function sessionHash(sessionId: string): string {
@@ -65,15 +66,37 @@ export function sessionHash(sessionId: string): string {
 }
 
 function epoch(): number {
-    return ((globalThis as Record<symbol, unknown>)[EPOCH] as number | undefined) ?? 0
+    return resets.count
 }
+
+/** What a recorder remembers: the deployment's is the process's ({@link signInAuditOf}). */
+interface SignInMemory {
+    readonly settled: Set<string>
+    /** Under a fixed org source, the keys the rule declined (or threw for), each until when it is left alone. */
+    readonly declinedUntil: Map<string, number>
+    /** The write of a key already on its way, shared by every request that brings the same session; it never rejects. */
+    readonly inFlight: Map<string, Promise<void>>
+    pausedUntil: number
+    /** Whether the clock skew has been logged: once per process, as a deployment has one. */
+    loggedSkew: boolean
+    seenEpoch: number
+}
+
+const newMemory = (): SignInMemory => ({
+    settled: new Set(),
+    declinedUntil: new Map(),
+    inFlight: new Map(),
+    pausedUntil: 0,
+    loggedSkew: false,
+    seenEpoch: epoch(),
+})
 
 /**
  * Makes every recorder in the process forget what it remembers: the Simulator's world reset and snapshot restore call
  * it (./fake/simulator-admin.ts), since the rows it remembers writing went with the world.
  */
 export function forgetSignIns(): void {
-    ;(globalThis as Record<symbol, unknown>)[EPOCH] = epoch() + 1
+    resets.count += 1
 }
 
 interface SignInAuditOptions {
@@ -87,6 +110,8 @@ interface SignInAuditOptions {
     now?: () => number
     /** Where a failure is reported: its SQLSTATE, never the session or the person. */
     log?: (message: string) => void
+    /** What it remembers in: its own when omitted. */
+    memory?: SignInMemory
 }
 
 /** The recorder over `db` (see {@link SignInAudit}). */
@@ -94,21 +119,14 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
     const wallClock = options.wallClock ?? Date.now
     const now = options.now ?? Date.now
     const log = options.log ?? ((message: string) => console.error(message))
-    const settled = new Set<string>()
-    /** Under a fixed org source, the keys the rule declined (or threw for), each until when it is left alone. */
-    const declinedUntil = new Map<string, number>()
-    /** The write of a key already on its way, shared by every request that brings the same session. */
-    const inFlight = new Map<string, Promise<void>>()
-    let pausedUntil = 0
-    /** Whether the clock skew has been logged by this recorder: once per process, as a deployment has one. */
-    let loggedSkew = false
-    let seenEpoch = epoch()
+    const memory = options.memory ?? newMemory()
+    const { settled, declinedUntil, inFlight } = memory
 
     const forget = () => {
         settled.clear()
         declinedUntil.clear()
         inFlight.clear()
-        pausedUntil = 0
+        memory.pausedUntil = 0
     }
 
     /** Leaves a key alone for {@link DECLINED_TTL_MS}: under a fixed org source, the rule declined it or threw. */
@@ -123,14 +141,14 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
             // The app's code, not the write: the key is left alone a while, and the process only when the rule's own
             // error says the database could not answer. Its message is the app's, and may name the person: never logged.
             decline(key)
-            if (saysDatabaseUnavailable(error.thrown)) pausedUntil = now() + FAILED_PROCESS_MS
+            if (saysDatabaseUnavailable(error.thrown)) memory.pausedUntil = now() + FAILED_PROCESS_MS
             log(`[sign-in-audit] peopleDirectoryRecords threw: ${describeFailure(error.thrown)}`)
             return
         }
         // Only a database that could not answer holds off the process. One key's write that ran past its second (the
         // `timeout` the budget's race reports) is no sign of it: that key is not remembered, and its session's next
         // request tries again.
-        if (saysDatabaseUnavailable(error)) pausedUntil = now() + FAILED_PROCESS_MS
+        if (saysDatabaseUnavailable(error)) memory.pausedUntil = now() + FAILED_PROCESS_MS
         log(`[sign-in-audit] a sign-in's write failed or ran over: ${describeFailure(error)}`)
     }
 
@@ -165,9 +183,9 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
             // that came back late within the write budget was not held up: the database's clock differs from the
             // server's by more than the window, which every later attempt meets too, so stop trying for a while.
             if (now() - began < WRITE_BUDGET_MS && epoch() === startedIn) {
-                pausedUntil = now() + FAILED_PROCESS_MS
-                if (!loggedSkew) {
-                    loggedSkew = true
+                memory.pausedUntil = now() + FAILED_PROCESS_MS
+                if (!memory.loggedSkew) {
+                    memory.loggedSkew = true
                     log(
                         "SSSB sign-ins: the database's clock differs from the server's by more than the write window; sign-ins are not recorded",
                     )
@@ -188,19 +206,19 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
             const { user } = session
             const id = user.session?.id
             if (id === undefined || id === '' || user.orgSlug === '' || user.id === '' || user.id.includes(':')) return
-            if (epoch() !== seenEpoch) {
-                seenEpoch = epoch()
+            if (epoch() !== memory.seenEpoch) {
+                memory.seenEpoch = epoch()
                 forget()
             }
             const hash = sessionHash(id)
             const key = JSON.stringify([user.tenantSlug, user.orgSlug, hash])
-            if (settled.has(key) || now() < pausedUntil) return
+            if (settled.has(key) || now() < memory.pausedUntil) return
             const declined = declinedUntil.get(key)
             if (declined !== undefined) {
                 if (now() < declined) return
                 declinedUntil.delete(key)
             }
-            const startedIn = seenEpoch
+            const startedIn = memory.seenEpoch
             let flight = inFlight.get(key)
             if (!flight) {
                 const started: Promise<void> = write(session, key, hash, startedIn)
@@ -230,11 +248,12 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
     }
 }
 
-/** One recorder per database handle, built from the deployment's settings on first use. */
+/** One recorder per database handle, built from the deployment's settings on first use: a handle belongs to one copy of the kit. */
 const built = new WeakMap<DbPort, SignInAudit>()
 
 /**
- * The deployment's recorder over `db`: what the configured auth port is handed. Built once per handle. Under a fixed
+ * The deployment's recorder over `db`: what the configured auth port is handed. Built once per handle, and every one
+ * remembers in the process's one memory, so a session recorded for a page is not written again for a route. Under a fixed
  * org source it asks the app's `peopleDirectoryRecords` as the people directory does (`askAppPeopleDirectoryRule`,
  * looked up on each ask), and starts loading the server seam the rule may live in, so the first sign-in does not wait
  * for it inside its second.
@@ -243,7 +262,11 @@ export function signInAuditOf(db: DbPort): SignInAudit {
     let recorder = built.get(db)
     if (!recorder) {
         const fixed = authSettings().orgSource.kind === 'fixed'
-        recorder = signInAudit(db, { fixed, rule: askAppPeopleDirectoryRule })
+        recorder = signInAudit(db, {
+            fixed,
+            rule: askAppPeopleDirectoryRule,
+            memory: processState('sign-in-audit:v1', newMemory),
+        })
         // Never awaited here, so no cycle; a failure is the rule's to report when it is asked.
         if (fixed) void serverSeam().catch(() => undefined)
         built.set(db, recorder)

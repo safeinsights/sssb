@@ -2,6 +2,7 @@ import { auth, db } from '../adapters/index'
 import { describeFailure } from '../adapters/people-directory'
 import { issuedBeforeMembership } from '../authz/authorize'
 import type { Credential } from '../core/abilities'
+import { processState } from '../core/process-state'
 import { orgIdentityForId } from '../db/org-lookup'
 import { tenantSlugForId } from '../db/personal-data-lookups'
 import {
@@ -80,7 +81,7 @@ const KEPT_RECHECK_MS = 5 * 60 * 1_000
 /** The most tokens {@link keptUntil} remembers; past it, it forgets them all. */
 const KEPT_MAX = 1_000
 /** Token row id → until when `standingLost` leaves it alone. */
-const keptUntil = new Map<string, number>()
+const keptUntil = processState('personal-tokens.kept:v1', () => new Map<string, number>())
 
 /**
  * How long a person the deployment does not require a second factor of is not asked about again, for a token minted
@@ -89,7 +90,10 @@ const keptUntil = new Map<string, number>()
 const UNCOVERED_RECHECK_MS = 5 * 60 * 1_000
 /** The most people {@link uncoveredUntil} remembers; past it, it forgets them all. */
 const UNCOVERED_MAX = 1_000
-/** `<tenant id> <user id>` → until when a token of theirs minted without a second factor is not asked about. */
+/**
+ * `<tenant id> <user id>` → until when a token of theirs minted without a second factor is not asked about. This copy
+ * of the kit's own, never the process's (../core/process-state.ts): a token's access rests on it.
+ */
 const uncoveredUntil = new Map<string, number>()
 /**
  * How long after it was given a "not required" answer still stands when an ask fails (the identity provider throttles
@@ -99,7 +103,7 @@ const uncoveredUntil = new Map<string, number>()
 const UNCOVERED_STALE_MS = 15 * 60 * 1_000
 const FAILED_ASK_BACKOFF_MS = 60 * 1_000
 /** Whether the missing coverage read has been said once, in this process. */
-let warnedNoAccountCheck = false
+const said = processState('personal-tokens:v1', () => ({ noAccountCheck: false }))
 /** `<tenant id> <user id>` → when the provider last said a factor is not required of them. */
 const uncoveredAt = new Map<string, number>()
 
@@ -109,8 +113,8 @@ const uncoveredAt = new Map<string, number>()
  */
 async function secondFactorNowRequired(tenantId: string, userId: string): Promise<boolean> {
     if (!auth.secondFactorCoversAccount) {
-        if (!warnedNoAccountCheck) {
-            warnedNoAccountCheck = true
+        if (!said.noAccountCheck) {
+            said.noAccountCheck = true
             console.warn(
                 'SSSB personal tokens: the auth port has no secondFactorCoversAccount, so a token minted without a second ' +
                     'factor is never revoked when one becomes required (safeinsights/sssb#985)',

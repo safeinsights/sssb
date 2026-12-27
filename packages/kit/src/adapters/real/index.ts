@@ -10,7 +10,7 @@ import type { LlmPort } from '../../ports/llm'
 import type { StoragePort } from '../../ports/storage'
 import { absentEmail, absentJobs, absentLlm, absentStorage } from './absent'
 import { authRequiredEnv, authSettings, fixedOrgProblem } from '../auth-tenancy'
-import { configuredAuth } from '../configured-auth'
+import { authMemory, configuredAuth } from '../configured-auth'
 import { orgRowsOf } from '../org-rows'
 import { peopleDirectoryOf } from '../people-directory'
 import { signInAuditOf } from '../sign-in-audit'
@@ -291,6 +291,7 @@ export async function createRealPorts(hooks: RealPortsHooks = {}): Promise<RealP
         secondFactorRuleOver(db),
         peopleDirectoryOf(db),
         signInAuditOf(db),
+        authMemory(),
     )
     const storageChoice = portChoice('storage')
     const storage =
