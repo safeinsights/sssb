@@ -3,12 +3,12 @@
 On the Data API (`params.database.transport` `'data-api'`) every statement, every begin and every commit is an HTTPS call
 of its own. A request waits for each one that follows another, so what a route costs there is mostly how many calls it
 makes one after the other. An adopter's sandbox measured about 32 ms a call on a warm server
-(safeinsights/sssb#1230). The `pg` transport makes the same round trips on one connection, where each is far cheaper.
+(safeinsights/sssb#1230). The `pg` transport sends the same statements over one connection, where each round trip is far cheaper.
 
 The counts here are from the contract suite's Data API emulator, on 2026-12-27, with safeinsights/sssb#1230 and
 safeinsights/sssb#1232 in. Nothing was timed on AWS. **Warm** is a server that has run the statements before. A **new
-server** also asks Postgres for the parameter types of each statement it has not seen, and asks again five minutes
-later.
+server** also asks Postgres once for the parameter types of each statement that has parameters, and once whether SSSB's
+function for that is there. It asks a statement's types again when what it learned is five minutes old.
 
 One limit holds for every saving here: none may let a removed person act longer, or skip or delay an audit row. So no
 role or standing is cached between requests.
@@ -17,8 +17,8 @@ role or standing is cached between requests.
 
 - In a test: `emulatedDataApi` (`@sssb/kit/testing/contract`) counts a route handler's calls, its describes and its
   longest chain of calls made one after the other. SSSB's showcase has the worked example,
-  `apps/showcase/tests/contract/data-api-cost.test.ts`. `sssb doctor` and `pnpm test:contract` run such a file beside
-  your other contract tests.
+  `apps/showcase/tests/contract/data-api-cost.test.ts`. `pnpm test:contract` runs such a file with your other contract
+  tests.
 - In a deployment: turn on the request-timing line (SSSB's guide, topic `vendors-and-environment`). A request's Data
   API calls are its `dbCalls` plus its `dbDescribeCalls`, and `dbWallMs` is the time any of them was in flight.
 
@@ -32,7 +32,7 @@ The others are the `withTenant` work alone.
 | -------------------------------------------------------------------- | --------- | ---------- | ----------------- |
 | A list: `sessionOrgOf`, not `tenantIdForSlug` and `orgIdForSlug`     | 5, not 7  | 7, not 9   | 2                 |
 | Two reads in one `withTenant`, not in two, one after the other       | 5, not 8  | 8, not 11  | 3                 |
-| A list's total inside the list's statement, not beside it            | 4, not 5  | 6, not 8   | 1                 |
+| A list's total in the list's statement, not a second statement       | 4, not 5  | 6, not 8   | 1                 |
 | Five rows in one `insert`, not five inserts                          | 4, not 8  | 6, not 10  | 4                 |
 | Four things a screen shows in one statement, not four                | 4, not 7  | 6, not 12  | 3                 |
 | An audited read's three statements in one `withTenant`, not in three | 6, not 12 | 10, not 16 | 6                 |
@@ -40,10 +40,11 @@ The others are the `withTenant` work alone.
 
 ## The session's team
 
-The auth port reads the session's team on every request. `sessionOrgOf(db, user)` from `@sssb/kit/db/session-scope`
-answers from that row, and `sessionTenantOf` for the tenant alone; hand them the `user` the auth port returned, itself
-and not a copy. The generated app's `apps/starter/src/app/api/items/route.ts` does. Under a fixed org source the port
-reads no row, so they read as the two lookups do.
+Under the identity provider's organizations, the auth port reads the session's team on every request.
+`sessionOrgOf(db, user)` from `@sssb/kit/db/session-scope` answers from that row, and `sessionTenantOf` for the tenant
+alone; hand them the `user` the auth port returned, itself and not a copy. The generated app's
+`apps/starter/src/app/api/items/route.ts` does. Under a fixed org source the port reads no row, so they read as the two
+lookups do.
 
 ## One transaction, not one after another
 
@@ -53,13 +54,13 @@ Blocks that already run side by side are another matter. Two reads in two `withT
 calls, but the request waits for only 4 of them, where one block with both reads is 5 calls and waits for all 5. On a
 new server it is 12 calls and a wait of 6, against 8 and 8. Merge them to make fewer calls, not to answer sooner.
 
-`keysetPage` opens its own `withTenant`, and so does any function of SSSB's that takes `db`. Keep two blocks, too,
+`keysetPage` opens its own `withTenant`, as some other functions of SSSB's that take `db` do. Keep two blocks, too,
 where a call to a provider or a model comes between them (the Data API ends a transaction left idle for three minutes),
 or where one must commit whether or not the other does.
 
 ## A list and its total
 
-Give the page's query the total as a column:
+Give the page's query the total as a column. A second `withTenant` for the count would be four calls more.
 
 ```ts
 const page = await keysetPage(db, { tenantId: org.tenantId, after, limit }, (trx) =>
@@ -75,15 +76,15 @@ const total = Number(page.rows[0]?.total ?? 0)
 ```
 
 Not `count(*) over ()`: `keysetPage` adds the cursor to your query, so from the second page on a window counts only the
-rows from the cursor on. An empty page carries no total, which is right for a first page and unknown after a cursor.
+rows from the cursor on. An empty page carries no total: 0 is right for an empty first page, and an empty page after a
+cursor says nothing about it.
 
 ## Writes
 
 - A multi-row insert, `.values(rows)`, is one call. A statement's text holds at most 65,536 characters, so split a very
-  large one.
-- Each number of rows is a statement of its own, described once per server and again five minutes later.
-- SSSB's driver sends no `BatchExecuteStatement`, and there is no use for one: it repeats one statement, and returns no
-  rows on Aurora PostgreSQL.
+  large one, into inserts in the same `withTenant`.
+- Each number of rows is a statement of its own, so each is described on its own.
+- SSSB's driver sends no `BatchExecuteStatement`. A multi-row insert already does that job in one call.
 
 ## Raw SQL: cast every parameter
 
@@ -97,9 +98,10 @@ await sql`select id from items where org_id = ${org.id}::uuid and title = ${titl
 - A one-word built-in name (`uuid`, `text`, `int`, `bigint`, `bool`, `numeric`, `date`, `timestamptz`, `jsonb`; an array
   `[]` is fine). Not `timestamp with time zone` or `double precision`, not a domain or an enum of yours, not a quoted or
   schema-qualified name.
-- Never a length: `::varchar(3)` cuts a long value off, where an uncast one is refused.
+- Never a length: `::varchar(3)` cuts a long value off, where the same value stored uncast is refused.
 
-A statement Kysely builds is described once per server and again five minutes later. Leave it as it is.
+A statement Kysely builds with parameters is described once per server, and again when that is five minutes old. Leave
+it as it is.
 
 ## A screen in one statement
 
@@ -146,8 +148,8 @@ way to write it. A limit that must hold against requests at the same instant nee
 
 ## What saves no call
 
-- **Indexes that lead with `tenant_id`.** Every read of a tenant table is filtered by it, under row-level security.
-  Without it in the index, an index-only read can become an index scan with a filter. The generated app's
+- **Indexes that lead with `tenant_id`.** Under row-level security every read of a tenant table is filtered by it. In one
+  query of SSSB's study, an index that did not lead with it turned an index-only scan into an index scan with a filter. The generated app's
   `apps/starter/src/app-config/db/migrations/1002_items_keyset_index.ts` is the shape for a paged list:
   `(tenant_id, org_id, created_at desc, id desc)`.
 - **Page sizes under 1 MiB.** A larger response fails, where `pg` would return it. `keysetPage` caps a page at 100 rows:
@@ -159,7 +161,7 @@ way to write it. A limit that must hold against requests at the same instant nee
 ## Left out
 
 A first read sent beside the read of the caller's role, and thrown away if the role turns out otherwise, is not here: a
-safe form has to settle the abandoned read without letting the refusal depend on it, and the timing line has not yet
-shown a route that needs it.
+safe form has to settle the abandoned read without letting the refusal depend on it, and no route has been shown to need
+it.
 
 The kit's bell feed still reads its list and its unread count as two statements (safeinsights/sssb#1258).

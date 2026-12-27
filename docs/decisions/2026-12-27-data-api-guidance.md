@@ -26,13 +26,14 @@ polls every 30 seconds in each open tab. Nothing is built here. It is safeinsigh
 ## The audited-read rule
 
 In the `data` topic, after the rule that a change writes its audit row in its own transaction, which it extends. A route
-that reveals something is written from that topic. The `teams-and-audit` topic is about showing the trail.
+that reveals something is written from that topic. The `teams-and-audit` topic's audit rules are about showing the
+trail, what SSSB records itself and how long it is kept.
 
 ## What was measured, and what was left out
 
 Counted on the contract suite's Data API emulator, on this branch's base, with a throwaway contract test over SSSB's
-fixture, beside the budget test. Nothing was timed on AWS. Two things the issue did not say, both seen on the emulator
-and on `pg`:
+fixture, beside the budget test. Nothing was timed on AWS. Two things the issue did not say, seen on the emulator (the
+first on `pg` too):
 
 - A `numeric` or a `bigint` nested by `jsonArrayFrom` arrives as a JSON number, not the string it is in a column.
 - A window `count(*) over ()` inside `keysetPage` counts from the cursor on, so the recipe gives the total as a scalar
