@@ -1,7 +1,9 @@
 import { sql } from 'kysely'
 import { afterAll, beforeAll, expect } from 'vitest'
+import type { CountedDataApi, MeasuredWork } from '../adapters/real/contract-data-api-cost'
 import { startContractServer, type ContractServer } from '../adapters/real/contract-postgres'
 import { familySuite } from '../db/family-suite'
+import type { DbPort } from '../ports/db'
 import { checkOptOut, registerChecks, runsAny } from './conformance/register'
 import type { CheckImpl } from './conformance/types'
 import { registerTestTmpDirCleanup } from './tmp-dir'
@@ -74,6 +76,8 @@ export function contractDatabaseName(slug: string): string {
 
 /** The Data API pass's own database, beside the app's: the same name with `_data_api`, within the 63 of an identifier. */
 const dataApiDatabaseName = (database: string) => `${database.slice(0, 63 - '_data_api'.length)}_data_api`
+
+export type { DataApiCallKind, DataApiCost, MeasuredWork } from '../adapters/real/contract-data-api-cost'
 
 /** What each contract check is handed: the server and the app's database, both set when the file's tests start. */
 interface ContractContext {
@@ -202,4 +206,90 @@ export function contractSuite(options: ContractOptions = {}): void {
 
 function unstarted(): never {
     throw new Error('contractSuite: the contract server did not start (see the beforeAll failure above)')
+}
+
+export interface EmulatedDataApiOptions {
+    /** The embedded server's port, as {@link ContractOptions.port}. */
+    port?: number
+    /** The database, dropped and made again each run; `<slug>_contract_cost` when omitted. */
+    database?: string
+    /**
+     * The least time each call of a measure takes, in milliseconds: 25 when omitted. It is what tells calls made one
+     * after the other from calls made at once, so keep it well above what the work does between its calls.
+     */
+    delayMs?: number
+}
+
+export interface EmulatedDataApi {
+    /**
+     * The app's database behind SSSB's RDS Data API driver, on real Postgres: the port a route under test is given in
+     * place of its own. The same object for the whole file, so it can be handed to a mock before the tests start.
+     */
+    readonly db: DbPort
+    /**
+     * Runs `work` and says what it cost in Data API calls. `cold` gives the driver an empty memory first, as a server
+     * that has just started has: every statement's parameter types are asked again. It counts what the work leaves
+     * running too, and waits for that. One at a time.
+     */
+    measure<T>(work: () => Promise<T>, options?: { cold?: boolean }): Promise<MeasuredWork<T>>
+}
+
+/**
+ * A database on the RDS Data API driver whose calls are counted (safeinsights/sssb#1234), for an app that wants to know
+ * what a route costs there before it is released: each statement, begin and commit is an HTTPS call of its own on AWS.
+ * Call it at the top level of a contract test file; it starts the server and migrates the database before the tests, and
+ * stops it after them.
+ *
+ *     const dataApi = emulatedDataApi({ port: portFor('contractPg') })
+ *     vi.mock('@sssb/kit/adapters/index', async (load) => ({ ...(await load<object>()), db: dataApi.db }))
+ *
+ *     test('the list costs what it did', async () => {
+ *         const { GET } = await import('@/app/api/items/route')
+ *         const { result, cost } = await dataApi.measure(() => GET(request), { cold: true })
+ *         expect(result.status).toBe(200)
+ *         expect(cost).toMatchObject({ calls: 7, chain: 7 })
+ *     })
+ *
+ * It mocks nothing itself: which module gives a route its database, and who is signed in, are the app's to say. The
+ * counts are the driver's own over an emulator, so they are exact; what a call takes on AWS is not measured here.
+ */
+export function emulatedDataApi(options: EmulatedDataApiOptions = {}): EmulatedDataApi {
+    registerTestTmpDirCleanup()
+    let server: ContractServer | undefined
+    let counted: CountedDataApi | undefined
+    const started = (): CountedDataApi => {
+        if (counted === undefined)
+            throw new Error('emulatedDataApi: its database starts with the tests, in a beforeAll')
+        return counted
+    }
+
+    beforeAll(async () => {
+        const database =
+            options.database ??
+            `${contractDatabaseName((await import('@sssb/app-config/identity')).APP_SLUG).slice(0, 63 - '_cost'.length)}_cost`
+        server = await startContractServer(database, { port: options.port })
+        await server.recreateDatabase(database)
+        const admin = server.connectAsSuperuser(database)
+        await (await migrate()).migrateToLatest(admin)
+        await admin.destroy()
+        const { countDataApi } = await import('../adapters/real/contract-data-api-cost')
+        counted = countDataApi(server, database, options.delayMs ?? 25)
+    }, TIMEOUT_MS)
+
+    afterAll(async () => {
+        await counted?.close()
+        await server?.stop()
+    })
+
+    return {
+        db: {
+            // What each of SSSB's transports declares (../ports/db.ts); the driver itself exists only once the tests start.
+            isolation: 'rls',
+            getDb: () => started().port().getDb(),
+            withTenant: (tenantId, fn) => started().port().withTenant(tenantId, fn),
+            ready: () => started().port().ready(),
+            migrateToLatest: () => started().port().migrateToLatest(),
+        },
+        measure: (work, measureOptions) => started().measure(work, measureOptions),
+    }
 }
