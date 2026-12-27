@@ -28,7 +28,8 @@ import type { ArrayValue, ColumnMetadata, Field, SqlParameter } from '@aws-sdk/c
 // SQL scanning
 // ---------------------------------------------------------------------------------------------
 
-const IDENT_CHAR = /[A-Za-z0-9_$\u0080-￿]/
+/** A character an identifier may hold after its first. */
+export const IDENT_CHAR = /[A-Za-z0-9_$\u0080-￿]/
 
 /** A stretch of SQL: real code, or something Postgres reads as one token whose inside is not code. */
 export interface SqlSegment {
@@ -253,6 +254,32 @@ export function describableSql(sql: string): string {
         }
         return sql.slice(i)
     }
+}
+
+/** Statements that leave every table's columns, and every lock but a row's or a read's, as they were. */
+const KEEPS_SCHEMA = new Set([
+    'select',
+    'insert',
+    'update',
+    'delete',
+    'merge',
+    'with',
+    'values',
+    'table',
+    'explain',
+    'set',
+    'show',
+    'savepoint',
+    'release',
+])
+
+/**
+ * Whether `sql` may change what another statement's parameters are, or take a lock a PREPARE waits for: anything but
+ * the statements above, by its leading keyword. `DO`, `CALL`, `LOCK` and `TRUNCATE` count, and so does a `ROLLBACK TO`,
+ * which takes changes back. A `SELECT` of a function that alters a table is not seen.
+ */
+export function mayChangeSchema(sql: string): boolean {
+    return !KEEPS_SCHEMA.has(leadingKeyword(sql))
 }
 
 // ---------------------------------------------------------------------------------------------

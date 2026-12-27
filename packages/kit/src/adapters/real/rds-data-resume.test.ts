@@ -76,8 +76,8 @@ function harness(fail: (call: Call, nth: number) => Error | undefined, resumeBud
             case 'commit':
                 return { transactionStatus: 'Transaction Committed' }
             default:
-                // The dialect's read of a statement's parameter types (one, for the tenant scope's `set_config`).
-                if (call.sql?.includes('format_type(w.oid')) {
+                // The dialect's describe of a statement's one parameter.
+                if (call.sql?.includes('public.sssb_describe(CAST')) {
                     return { records: [[{ arrayValue: { stringValues: ['text'] } }]], columnMetadata: [] }
                 }
                 return { records: [], columnMetadata: [] }

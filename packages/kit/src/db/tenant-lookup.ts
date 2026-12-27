@@ -1,5 +1,6 @@
 import type { DbPort } from '../ports/db'
 import { noteTenantRow } from './session-org'
+import { textValue } from './typed-value'
 
 /**
  * Resolves a tenant slug (what sessions carry) to its uuid (what RLS scopes by). Reads the
@@ -9,7 +10,12 @@ export async function tenantIdForSlug(db: DbPort, slug: string): Promise<string 
     // Cold-start guard: the fake db migrates+seeds lazily; don't read
     // the tenants table before that completes.
     await db.ready()
-    const row = await db.getDb().selectFrom('tenants').select('id').where('slug', '=', slug).executeTakeFirst()
+    const row = await db
+        .getDb()
+        .selectFrom('tenants')
+        .select('id')
+        .where('slug', '=', textValue(slug))
+        .executeTakeFirst()
     if (row) noteTenantRow({ id: row.id, slug })
     return row?.id ?? null
 }

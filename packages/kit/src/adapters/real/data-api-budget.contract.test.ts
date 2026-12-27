@@ -110,26 +110,30 @@ const cost = (chain: number, mostOpen: number, kinds: Partial<Record<DataApiCall
     return { calls: Object.values(byKind).reduce((sum, n) => sum + n, 0), mostOpen, chain, byKind }
 }
 
-/** The budgets. `work` is the statements the code asks for; `describe` is what the driver asks about them. */
+/**
+ * The budgets. `work` is the statements the code asks for; `describe` is what the driver asks about them. Cold, that is
+ * the driver's opening call (the binding read casts its parameters, so nothing is asked about it), then one for each new
+ * statement in the transaction, whose scope is cast too.
+ */
 const BUDGETS: Record<string, { cold: DataApiCost; warm: DataApiCost }> = {
     'a list': {
-        cold: cost(16, 1, { begin: 1, scope: 1, commit: 1, work: 2, describe: 11 }),
+        cold: cost(7, 1, { begin: 1, scope: 1, commit: 1, work: 2, describe: 2 }),
         warm: cost(5, 1, { begin: 1, scope: 1, commit: 1, work: 2 }),
     },
     'a create': {
-        cold: cost(20, 1, { begin: 1, scope: 1, commit: 1, work: 3, describe: 14 }),
+        cold: cost(9, 1, { begin: 1, scope: 1, commit: 1, work: 3, describe: 3 }),
         warm: cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 3 }),
     },
     "the bell's feed": {
-        cold: cost(20, 1, { begin: 1, scope: 1, commit: 1, work: 3, describe: 14 }),
+        cold: cost(9, 1, { begin: 1, scope: 1, commit: 1, work: 3, describe: 3 }),
         warm: cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 3 }),
     },
     'a first sighting': {
-        cold: cost(16, 2, { begin: 2, scope: 2, commit: 2, work: 3, describe: 17 }),
+        cold: cost(7, 2, { begin: 2, scope: 2, commit: 2, work: 3, describe: 3 }),
         warm: cost(5, 2, { begin: 2, scope: 2, commit: 2, work: 3 }),
     },
     'the list, four at once': {
-        cold: cost(16, 4, { begin: 4, scope: 4, commit: 4, work: 8, describe: 44 }),
+        cold: cost(7, 4, { begin: 4, scope: 4, commit: 4, work: 8, describe: 5 }),
         warm: cost(5, 4, { begin: 4, scope: 4, commit: 4, work: 8 }),
     },
 }

@@ -1,5 +1,6 @@
 import type { DbPort } from '../ports/db'
 import { noteNoOrgForSlug, noteOrgRow, noteTenantRow } from './session-org'
+import { textValue, uuidValue } from './typed-value'
 
 /**
  * Resolves an org slug (what sessions carry) to its uuid, scoped to the tenant it belongs to. Reads
@@ -14,8 +15,8 @@ export async function orgIdForSlug(db: DbPort, tenantId: string, orgSlug: string
         .getDb()
         .selectFrom('organizations')
         .select('id')
-        .where('tenant_id', '=', tenantId)
-        .where('slug', '=', orgSlug)
+        .where('tenant_id', '=', uuidValue(tenantId))
+        .where('slug', '=', textValue(orgSlug))
         .executeTakeFirst()
     if (row) noteOrgRow({ id: row.id, tenantId, slug: orgSlug })
     else noteNoOrgForSlug(tenantId, orgSlug)
@@ -47,8 +48,8 @@ export async function orgBindingsForSlugs(
             'organizations.slug as slug',
             'organizations.provider_org_id as provider_org_id',
         ])
-        .where('organizations.slug', 'in', [...orgSlugs])
-    if (tenantSlug !== undefined) query = query.where('tenants.slug', '=', tenantSlug)
+        .where('organizations.slug', 'in', orgSlugs.map(textValue))
+    if (tenantSlug !== undefined) query = query.where('tenants.slug', '=', textValue(tenantSlug))
     const rows = await query.execute()
     return rows.map((row) => {
         noteTenantRow({ id: row.tenant_id, slug: row.tenant_slug })
@@ -93,8 +94,8 @@ export async function orgIdentityForSlug(db: DbPort, tenantId: string, orgSlug: 
         .getDb()
         .selectFrom('organizations')
         .select(['id', 'slug'])
-        .where('tenant_id', '=', tenantId)
-        .where('slug', '=', orgSlug)
+        .where('tenant_id', '=', uuidValue(tenantId))
+        .where('slug', '=', textValue(orgSlug))
         .executeTakeFirst()
     if (row) noteOrgRow({ id: row.id, tenantId, slug: row.slug })
     else noteNoOrgForSlug(tenantId, orgSlug)
@@ -111,8 +112,8 @@ export async function orgIdentityForId(db: DbPort, tenantId: string, orgId: stri
         .getDb()
         .selectFrom('organizations')
         .select(['id', 'slug'])
-        .where('tenant_id', '=', tenantId)
-        .where('id', '=', orgId)
+        .where('tenant_id', '=', uuidValue(tenantId))
+        .where('id', '=', uuidValue(orgId))
         .executeTakeFirst()
     if (row) noteOrgRow({ id: row.id, tenantId, slug: row.slug })
     return row ? ({ id: row.id, slug: row.slug, tenantId } as OrgIdentity) : null
