@@ -228,8 +228,8 @@ export interface EmulatedDataApi {
     readonly db: DbPort
     /**
      * Runs `work` and says what it cost in Data API calls. `cold` gives the driver an empty memory first, as a server
-     * that has just started has: every statement's parameter types are asked again. It counts what the work leaves
-     * running too, and waits for that. One at a time.
+     * that has just started has: every statement's parameter types are asked again. It counts and
+     * waits for the calls the work leaves in flight too, and those that follow them, but not for a timer's. One at a time.
      */
     measure<T>(work: () => Promise<T>, options?: { cold?: boolean }): Promise<MeasuredWork<T>>
 }

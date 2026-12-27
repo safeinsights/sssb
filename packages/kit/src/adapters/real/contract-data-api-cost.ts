@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { performance } from 'node:perf_hooks'
 import { setImmediate as nextTurn, setTimeout as wait } from 'node:timers/promises'
 import { BeginTransactionCommand, CommitTransactionCommand, ExecuteStatementCommand } from '@aws-sdk/client-rds-data'
@@ -90,7 +91,10 @@ const isScope = (call: Call): boolean => /^\s*select set_config\('role', 'app_us
 
 function kindsOf(calls: readonly Call[]): DataApiCallKind[] {
     const statements = calls.filter((call) => call.command instanceof ExecuteStatementCommand)
-    const describing = new Set(statements.filter(isDescribe).map((call) => call.transactionId))
+    // Only the three-call describe opens a transaction of its own.
+    const describing = new Set(
+        statements.filter((call) => sqlOf(call).startsWith('PREPARE sssb_describe_')).map((call) => call.transactionId),
+    )
     // A transaction that ran anything but a describe was not opened for one.
     for (const call of statements) if (!isDescribe(call)) describing.delete(call.transactionId)
     describing.delete(undefined)
@@ -131,7 +135,9 @@ function costOf(tally: Tally): { cost: DataApiCost; statements: string[] } {
  */
 export function countDataApi(server: ContractServer, database: string, delayMs: number): CountedDataApi {
     const emulator = new RdsDataEmulator(server.urlFor(database), { maxConnections: CONNECTIONS })
-    let tally: Tally | undefined
+    // A call counts against the measure whose work made it, whenever it is made: one left to a timer counts nowhere else.
+    const current = new AsyncLocalStorage<Tally>()
+    let measuring = false
 
     const answer = async (command: RdsDataCommand, into: Tally): Promise<unknown> => {
         const call = into.start(command)
@@ -149,7 +155,7 @@ export function countDataApi(server: ContractServer, database: string, delayMs: 
         }
     }
     const send = (command: RdsDataCommand): Promise<unknown> => {
-        const into = tally
+        const into = current.getStore()
         if (into === undefined) return emulator.send(command)
         const answered = answer(command, into)
         into.open.add(answered)
@@ -159,24 +165,33 @@ export function countDataApi(server: ContractServer, database: string, delayMs: 
         return answered
     }
 
-    const freshPort = () => createRealDataApiDb({ ...EMULATED_ARNS, database, client: { send } })
+    // What a driver learns of a database outlives it, for every driver on the same database and secret. So a cold one
+    // is given a secret of its own, which the emulator ignores.
+    let ports = 0
+    const freshPort = () =>
+        createRealDataApiDb({
+            ...EMULATED_ARNS,
+            secretArn: `${EMULATED_ARNS.secretArn}-${++ports}`,
+            database,
+            client: { send },
+        })
     let port = freshPort()
 
     return {
         port: () => port,
         async measure(work, options = {}) {
-            if (tally !== undefined) throw new Error('emulatedDataApi: measure one piece of work at a time')
+            if (measuring) throw new Error('emulatedDataApi: measure one piece of work at a time')
             // A new driver knows no statement's types, as a server that has just started does.
             if (options.cold === true) port = freshPort()
             const counting = new Tally()
-            tally = counting
+            measuring = true
             try {
-                const result = await work()
+                const result = await current.run(counting, work)
                 await quiet(counting)
                 return { result, ...costOf(counting) }
             } finally {
                 await quiet(counting)
-                tally = undefined
+                measuring = false
             }
         },
         close: () => emulator.close(),

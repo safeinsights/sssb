@@ -474,7 +474,8 @@ describe('the request-timing line', () => {
             }
             const text = 'sql' in command.input ? (command.input.sql ?? '') : ''
             sent.push(text)
-            if (text.includes('to_regprocedure')) return { records: [[{ booleanValue: true }]], columnMetadata: [] }
+            if (text.includes('has_function_privilege'))
+                return { records: [[{ booleanValue: true }]], columnMetadata: [] }
             if (text.includes('public.sssb_describe(CAST')) {
                 return { records: [[{ arrayValue: { stringValues: ['integer'] } }]], columnMetadata: [] }
             }

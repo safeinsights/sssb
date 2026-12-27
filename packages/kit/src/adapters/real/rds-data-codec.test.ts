@@ -185,6 +185,8 @@ describe('mayChangeSchema: anything not known to keep the schema and its locks',
         'grant select on t to app_user',
         'rollback to savepoint a',
         'something new',
+        'set local search_path = a, b',
+        "select set_config('search_path', 'a', true)",
     ])('may change them: %s', (sql) => {
         expect(mayChangeSchema(sql)).toBe(true)
     })

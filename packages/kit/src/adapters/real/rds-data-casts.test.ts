@@ -46,6 +46,7 @@ describe('statedTypes', () => {
         ['char, which Postgres names bpchar', 'select $1::char(3)', 1],
         ['an array by its keyword', 'select $1::int array', 1],
         ['a slice', 'select $1::text[1:2]', 1],
+        ['a length it cannot read', 'select $1::numeric(3,-2)[]', 1],
         ['a parenthesized parameter', 'select ($1)::uuid', 1],
         ['a cast of an expression', 'select cast($1 || $2::text as text)', 2],
         ['a function whose name ends in cast', 'select broadcast($1 as uuid)', 1],

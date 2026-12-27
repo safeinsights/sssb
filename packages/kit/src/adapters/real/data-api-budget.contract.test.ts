@@ -147,3 +147,50 @@ describe('what a request costs on the RDS Data API', () => {
         expect(warm.cost, `${name}, warm:\n${warm.statements.join('\n')}`).toEqual(BUDGETS[name]!.warm)
     })
 })
+
+describe('how the calls are counted', () => {
+    const calls = async (work: () => Promise<unknown>) => (await dataApi.measure(work, { cold: true })).cost
+
+    test('calls made at once add to the count and not to the chain', async () => {
+        const tenants = () => db.getDb().selectFrom('tenants').select('id').execute()
+        const measured = await calls(async () => {
+            await Promise.all([tenants(), tenants(), tenants()])
+            await tenants()
+        })
+        expect(measured).toEqual(cost(2, 3, { work: 4 }))
+    })
+
+    test('a transaction whose first statement cannot be described is still the code’s own', async () => {
+        const inside = await calls(() =>
+            db
+                .getDb()
+                .transaction()
+                .execute((trx) =>
+                    trx
+                        .selectFrom('no_such_table' as 'tenants')
+                        .select('id')
+                        .where('id', '=', 'a')
+                        .execute(),
+                )
+                .catch(() => undefined),
+        )
+        expect(inside.byKind).toMatchObject({ begin: 1, rollback: 1, describe: 2, work: 0 })
+    })
+
+    test('work that throws is thrown, and what a timer does later is counted nowhere', async () => {
+        let later: Promise<unknown> | undefined
+        const throwing = dataApi.measure(async () => {
+            later = new Promise((resolve) => setTimeout(resolve, 60)).then(() =>
+                db.getDb().selectFrom('tenants').select('id').execute(),
+            )
+            throw new Error('mine')
+        })
+        await expect(throwing).rejects.toThrow('mine')
+        const next = await calls(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 80))
+            await db.getDb().selectFrom('tenants').select('id').execute()
+        })
+        await later
+        expect(next).toEqual(cost(1, 1, { work: 1 }))
+    })
+})

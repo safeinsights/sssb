@@ -4,6 +4,7 @@ import {
     ExecuteStatementCommand,
     RollbackTransactionCommand,
 } from '@aws-sdk/client-rds-data'
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Kysely, sql } from 'kysely'
@@ -48,7 +49,7 @@ function database(send: Send, resumeBudgetMs?: number) {
     const dialect = new RdsDataDialect({
         client: { send },
         resourceArn: 'r',
-        secretArn: 's',
+        secretArn: randomUUID(),
         database: 'd',
         resumeBudgetMs,
     })
@@ -76,7 +77,7 @@ function harness(fail: (call: Call, nth: number) => Error | undefined, resumeBud
             case 'commit':
                 return { transactionStatus: 'Transaction Committed' }
             default:
-                if (call.sql?.includes('to_regprocedure'))
+                if (call.sql?.includes('has_function_privilege'))
                     return { records: [[{ booleanValue: true }]], columnMetadata: [] }
                 // The dialect's describe of a statement's one parameter.
                 if (call.sql?.includes('public.sssb_describe(CAST')) {
@@ -89,7 +90,7 @@ function harness(fail: (call: Call, nth: number) => Error | undefined, resumeBud
         dialect: new RdsDataDialect({
             client: { send },
             resourceArn: 'r',
-            secretArn: 's',
+            secretArn: randomUUID(),
             database: 'd',
             resumeBudgetMs,
         }),
@@ -465,7 +466,7 @@ describe('what is sent again, and what never is', () => {
     })
 
     const DESCRIBE = 'SELECT public.sssb_describe(CAST(:kp1 AS text)) AS types'
-    const OPENING = `SELECT to_regprocedure('public.sssb_describe(text)') IS NOT NULL AS present`
+    const OPENING = `SELECT has_function_privilege(to_regprocedure('public.sssb_describe(text)'), 'EXECUTE') IS TRUE AS present`
     /** Fails the first call that sends `text`. */
     const failFirst = (text: string, error: () => Error) => {
         let failed = false
@@ -495,6 +496,23 @@ describe('what is sent again, and what never is', () => {
         await vi.advanceTimersByTimeAsync(60_000)
         expect((await done).error).toMatchObject({ name: 'DatabaseUnavailableError', reason: 'throttled' })
         expect(h.sent(DESCRIBE)).toBe(1)
+    })
+
+    it.each([
+        ['asked about', () => sql`insert into t values (${'a'})`],
+        ['that states its types', () => sql`select ${'a'}::text`],
+    ])('a call that waits on another’s waits out one budget, not two: a statement %s', async (_label, statement) => {
+        const h = harness((call) => (call.kind === 'statement' || call.kind === 'probe' ? resuming() : undefined))
+        const failedAt = (after: number) =>
+            new Promise((resolve) => setTimeout(resolve, after)).then(async () => {
+                const { error } = await outcome(statement().execute(h.db))
+                expect(error).toMatchObject({ name: 'DatabaseUnavailableError', reason: 'resuming' })
+                return h.now() - after
+            })
+        // The second joins at once, the third late: each has its own budget, from when it began to wait.
+        const waits = Promise.all([failedAt(0), failedAt(0), failedAt(5000)])
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(await waits).toEqual([RESUME_BUDGET_MS, RESUME_BUDGET_MS, RESUME_BUDGET_MS])
     })
 
     it('a statement with nothing to ask opens with a call that can be, when the cluster may have paused', async () => {

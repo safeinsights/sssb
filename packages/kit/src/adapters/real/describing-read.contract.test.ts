@@ -804,7 +804,8 @@ test('32 calls at once over 4 connections each get their own rows, and leave no 
 test('calls on the emulator: today’s dialect against the describing function, cold and warm', async () => {
     const a = tenants[0]!
     const emulator = new RdsDataEmulator(server.urlFor(DATABASE))
-    const port = createRealDataApiDb({ ...EMULATED_ARNS, database: DATABASE, client: emulator })
+    // A secret of its own, so it starts with nothing learned.
+    const port = createRealDataApiDb({ ...EMULATED_ARNS, secretArn: 'cold', database: DATABASE, client: emulator })
     try {
         const read = () =>
             port.withTenant(a.id, (trx) =>
@@ -828,9 +829,10 @@ test('calls on the emulator: today’s dialect against the describing function, 
         await viaDataApi(emulator, a.id, PAGE, PAGE_PARAMS(a.orgs[0]!))
         const describing = emulator.calls.length - from
         record('q2 calls', { todayCold, todayWarm, describingColdOrWarm: describing })
-        // The function's 1 holds by construction (the client makes one call and caches nothing); today's are measured.
+        // The function's 1 holds by construction (the client makes one call and caches nothing); today's are measured. The
+        // cold read made 10 before the one-call describe (safeinsights/sssb#1230).
         expect(describing).toBe(1)
-        expect({ todayCold, todayWarm }).toEqual({ todayCold: 10, todayWarm: 4 })
+        expect({ todayCold, todayWarm }).toEqual({ todayCold: 6, todayWarm: 4 })
     } finally {
         await port.getDb().destroy()
         await emulator.close()

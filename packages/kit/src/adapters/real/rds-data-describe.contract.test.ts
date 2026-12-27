@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { ExecuteStatementCommand } from '@aws-sdk/client-rds-data'
 import { AbortedTransactionError, sql, type Kysely, type RawBuilder } from 'kysely'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
@@ -50,6 +51,8 @@ function driver(
     const sent: string[] = []
     const port = createRealDataApiDb({
         ...EMULATED_ARNS,
+        // What drivers learn is kept by database and secret: one of its own, so this starts with nothing.
+        secretArn: randomUUID(),
         database: on.database,
         client: {
             async send(command: RdsDataCommand) {
@@ -130,6 +133,34 @@ describe('public.sssb_describe', () => {
     })
 })
 
+describe('a role that may not call the function', () => {
+    const NOBODY = '00000000-0000-0000-0000-000000000000'
+    const readDockets = (port: DbPort) =>
+        port.withTenant(NOBODY, (trx) => sql`select id from dockets where org_id = ${NOBODY}`.execute(trx))
+
+    test('app_user keeps it when PUBLIC loses it, and is asked about in the three calls when it does not', async () => {
+        const superuser = viaPg.getDb()
+        try {
+            await sql`revoke execute on function public.sssb_describe(text) from public`.execute(superuser)
+            const granted = driver()
+            await readDockets(granted.port)
+            expect(inOneCall(granted.sent)).toHaveLength(1)
+
+            await sql`revoke execute on function public.sssb_describe(text) from app_user`.execute(superuser)
+            const refused = driver()
+            expect((await readDockets(refused.port)).rows).toEqual([])
+            expect(inOneCall(refused.sent)).toEqual([])
+            // A driver that had seen it loses one transaction, then asks in three.
+            expect(await reasonOf(granted.port.withTenant(NOBODY, (trx) => readTenant(trx)))).toMatch(
+                /permission denied for function sssb_describe/,
+            )
+            expect(await reasonOf(granted.port.withTenant(NOBODY, (trx) => readTenant(trx)))).toBe('ran')
+        } finally {
+            await sql`grant execute on function public.sssb_describe(text) to public, app_user`.execute(superuser)
+        }
+    })
+})
+
 describe('what the dialect asks', () => {
     test('one call for a new statement, outside a transaction and inside one, and none the second time', async () => {
         const { db, sent } = driver()
@@ -150,15 +181,24 @@ describe('what the dialect asks', () => {
         expect(describes(sent)).toHaveLength(2)
     })
 
+    test('a read-only transaction may ask', async () => {
+        const { db, sent } = driver()
+        await db
+            .transaction()
+            .setAccessMode('read only')
+            .execute((trx) => readTenant(trx))
+        expect(inOneCall(sent)).toHaveLength(1)
+    })
+
     test('a statement holding a semicolon is asked about in the three calls, and never sent to the function', async () => {
         const { db, sent } = driver()
         const { rows } = await sql`select ${'a'} || ';' as s`.execute(db)
         expect(rows).toEqual([{ s: 'a;' }])
-        expect(verbs(sent)).toEqual(['Begin', 'PREPARE', 'WITH', 'DEALLOCATE', 'Rollback', 'select'])
+        expect(verbs(sent)).toEqual(['Begin', 'PREPARE', 'SELECT', 'DEALLOCATE', 'Rollback', 'select'])
         const from = sent.length
         const inside = await db.transaction().execute((trx) => sql`select ${'b'} || ';' || ';' as s`.execute(trx))
         expect(inside.rows).toEqual([{ s: 'b;;' }])
-        expect(verbs(sent.slice(from))).toEqual(['Begin', 'PREPARE', 'WITH', 'DEALLOCATE', 'select', 'Commit'])
+        expect(verbs(sent.slice(from))).toEqual(['Begin', 'PREPARE', 'SELECT', 'DEALLOCATE', 'select', 'Commit'])
         expect(inOneCall(sent)).toEqual([])
     })
 
@@ -190,7 +230,7 @@ describe('what the dialect asks', () => {
                 'SELECT',
                 'Begin',
                 'PREPARE',
-                'WITH',
+                'SELECT',
                 'DEALLOCATE',
                 'Rollback',
                 'select',
@@ -200,7 +240,7 @@ describe('what the dialect asks', () => {
             const inside = await db.transaction().execute((trx) => sql`select ${1} + 2 as n`.execute(trx))
             expect(inside.rows).toEqual([{ n: 3 }])
             // Whether it is there is asked before it is called, since a call to nothing would abort the transaction.
-            expect(verbs(sent)).toEqual(['Begin', 'SELECT', 'PREPARE', 'WITH', 'DEALLOCATE', 'select', 'Commit'])
+            expect(verbs(sent)).toEqual(['Begin', 'SELECT', 'PREPARE', 'SELECT', 'DEALLOCATE', 'select', 'Commit'])
             expect(inOneCall(sent)).toEqual([])
 
             await db.transaction().execute((trx) => up(trx as unknown as Kysely<unknown>))
@@ -329,6 +369,60 @@ describe('a transaction that changes the schema keeps to itself', () => {
         // Three calls each time it had to ask: once for the two writes after the change, once after it was taken back.
         expect(describes(sent)).toHaveLength(6)
         expect(Object.keys(await stored())).toEqual(['a date again'])
+    })
+
+    test('once it commits, the driver forgets the types it remembered from before', async () => {
+        await dayColumn()
+        const { db } = driver()
+        await write(db, 'before')
+        await db.transaction().execute((trx) => retype(trx))
+        await write(db, 'after')
+        expect(await stored()).toMatchObject({ after: '2026-11-16 15:30' })
+    })
+
+    test('the next transaction on its connection starts with nothing of its own', async () => {
+        await dayColumn()
+        await driver()
+            .db.connection()
+            .execute(async (db) => {
+                const undone = db.transaction().execute(async (trx) => {
+                    await retype(trx)
+                    await write(trx, 'undone')
+                    throw new Error('undo')
+                })
+                expect(await reasonOf(undone)).toBe('undo')
+                await sql`alter table describe_retyped alter column v type text`.execute(viaPg.getDb())
+                await db.transaction().execute((trx) => write(trx, 'as text'))
+            })
+        const { rows } = await sql`select v from describe_retyped`.execute(viaPg.getDb())
+        expect(rows).toEqual([{ v: '2026-11-16T15:30:00Z' }])
+    })
+
+    test('a transaction that sets its own search_path does too: the same text names other tables there', async () => {
+        await dayColumn()
+        await sql`create schema if not exists describe_path`.execute(viaPg.getDb())
+        await sql`create table describe_path.describe_retyped (k text primary key, v timestamptz)`.execute(
+            viaPg.getDb(),
+        )
+        for (const path of [
+            sql`set local search_path = describe_path, public`,
+            sql`select set_config('search_path', 'describe_path, public', true)`,
+        ]) {
+            const { db } = driver()
+            await db.transaction().execute(async (trx) => {
+                await path.execute(trx)
+                await write(trx, randomUUID())
+            })
+            await write(db, 'outside')
+            const { rows } = await sql`
+                delete from public.describe_retyped returning k, v`.execute(viaPg.getDb())
+            expect(rows).toEqual([{ k: 'outside', v: '2026-11-16' }])
+        }
+        const { rows } = await sql<{ n: number }>`
+            select count(*)::int as n from describe_path.describe_retyped where v = '2026-11-16T15:30:00Z'`.execute(
+            viaPg.getDb(),
+        )
+        expect(rows).toEqual([{ n: 2 }])
     })
 
     test('the migrator does so from its first statement', async () => {

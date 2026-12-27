@@ -212,7 +212,7 @@ export const DRILLS = [
     {
         id: 'describe-one-statement',
         file: `${DB}/migrations/0047_describe_statement.ts`,
-        take: "IF p_sql IS NULL OR pg_catalog.strpos(p_sql, ';') > 0 THEN",
+        take: "IF p_sql IS NULL OR pg_catalog.strpos(p_sql, ';') OPERATOR(pg_catalog.>) 0 THEN",
         leave: 'IF p_sql IS NULL THEN',
         ...describing,
         fails: 'what follows the semicolon does not run',

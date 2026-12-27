@@ -117,6 +117,8 @@ function typeAt(code: string, i: number): { type: string; end: number } | null {
     const length = /\s*\(\s*\d+\s*(?:,\s*\d+\s*)?\)/y
     length.lastIndex = end
     if (length.test(code)) end = length.lastIndex
+    // A length it cannot read, `numeric(3, -2)`: what follows it may still be `[]`.
+    if (code[skipSpace(code, end)] === '(') return null
     let array = false
     for (;;) {
         const open = skipSpace(code, end)

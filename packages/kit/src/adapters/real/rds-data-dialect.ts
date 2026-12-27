@@ -42,6 +42,7 @@ import {
     unsupportedStatement,
 } from './rds-data-codec'
 import { measureDatabaseCall, type DatabaseCallKind } from '../../observability/request-timing-probe'
+import { baseTypeNames } from '../../db/describe-sql'
 import { DatabaseUnavailableError } from '../../ports/errors'
 import { statedTypes } from './rds-data-casts'
 import { RESUME_BUDGET_MS, ResumeWait, unavailable, unavailableReason, wasCancelledUnrun } from './rds-data-resume'
@@ -287,19 +288,45 @@ const NO_DESCRIBER_TTL_MS = 5 * 60 * 1000
  */
 const MAY_HAVE_PAUSED_MS = 5 * 60 * 1000
 
-/** The one-call describe (migration 0047), and whether the database has it. */
+/** The one-call describe (migration 0047), whether the database has it and lets this role call it, and its answer when not. */
 const DESCRIBE = 'SELECT public.sssb_describe(CAST(:kp1 AS text)) AS types'
-const HAS_DESCRIBER = `SELECT to_regprocedure('public.sssb_describe(text)') IS NOT NULL AS present`
-const NO_DESCRIBER = /function public\.sssb_describe\(text\) does not exist/
+const HAS_DESCRIBER = `SELECT has_function_privilege(to_regprocedure('public.sssb_describe(text)'), 'EXECUTE') IS TRUE AS present`
+const NO_DESCRIBER =
+    /function public\.sssb_describe\(text\) does not exist|permission denied for function sssb_describe/
+
+/** What the drivers of this process have learned of one database. */
+interface DatabaseMemory {
+    /** The types of each SQL text's parameters, and when they were read. */
+    readonly types: Map<string, { readonly types: readonly string[]; readonly at: number }>
+    /** The describes in flight outside any transaction, by SQL text; and the opening call, under `HAS_DESCRIBER`. */
+    readonly asking: Map<string, Promise<unknown>>
+    /** Whether the database has `public.sssb_describe`, as last seen; undefined until it is. */
+    describer: { readonly present: boolean; readonly at: number } | undefined
+    /** When the database last answered a call. */
+    answeredAt: number
+}
+
+/**
+ * Each database's memory, kept on `globalThis` and not in this module: a server build may hold two copies of it, one for
+ * pages and one for route handlers (safeinsights/sssb#1252), and each would ask for every type again. Change the key's version
+ * with the shape. It holds SQL texts and type names, never a value, a session's or a tenant's.
+ */
+const MEMORIES = Symbol.for('sssb:data-api-describe:v1')
+
+function memoryOf({ resourceArn, secretArn, database }: RdsDataDialectConfig): DatabaseMemory {
+    const shared = globalThis as { [MEMORIES]?: Map<string, DatabaseMemory> }
+    const memories = (shared[MEMORIES] ??= new Map())
+    const key = JSON.stringify([resourceArn, secretArn, database])
+    let memory = memories.get(key)
+    if (!memory) {
+        memory = { types: new Map(), asking: new Map(), describer: undefined, answeredAt: -Infinity }
+        memories.set(key, memory)
+    }
+    return memory
+}
 
 class RdsDataDriver implements Driver {
-    readonly #types = new Map<string, { readonly types: readonly string[]; readonly at: number }>()
-    /** The describes in flight outside any transaction, by SQL text; and the opening call, under `HAS_DESCRIBER`. */
-    readonly #asking = new Map<string, Promise<unknown>>()
-    /** Whether the database has `public.sssb_describe`, as last seen; undefined until it is. */
-    #describer: { readonly present: boolean; readonly at: number } | undefined
-    /** When the database last answered a call. */
-    #answeredAt = -Infinity
+    readonly #memory: DatabaseMemory
 
     /** Transactions in which a statement has run, so their sessions have existed. */
     readonly #usedTransactions = new Set<string>()
@@ -309,12 +336,17 @@ class RdsDataDriver implements Driver {
 
     constructor(config: RdsDataDialectConfig) {
         this.config = config
+        this.#memory = memoryOf(config)
         const { client, resourceArn, secretArn, database } = config
         this.#resume = new ResumeWait((abortSignal) =>
             client.send(new ExecuteStatementCommand({ resourceArn, secretArn, database, sql: 'SELECT 1' }), {
                 abortSignal,
             }),
         )
+    }
+
+    private get resumeBudgetMs(): number {
+        return this.config.resumeBudgetMs ?? RESUME_BUDGET_MS
     }
 
     async init(): Promise<void> {}
@@ -389,8 +421,11 @@ class RdsDataDriver implements Driver {
                 `RDS Data API: CommitTransaction answered ${JSON.stringify(answer.transactionStatus)}, not "Transaction Committed" — the transaction's writes may not be saved`,
             )
         }
-        // A migration that has just created the describe function, or dropped it.
-        if (conn.ownTypes) this.#describer = undefined
+        // What was known of the database from before this transaction changed it: the types, and the describe function.
+        if (conn.ownTypes) {
+            this.#memory.describer = undefined
+            this.#memory.types.clear()
+        }
     }
 
     async rollbackTransaction(connection: DatabaseConnection): Promise<void> {
@@ -491,15 +526,15 @@ class RdsDataDriver implements Driver {
             ownTypes.set(sql, own)
             return own
         }
-        const cached = this.#types.get(sql)
+        const cached = this.#memory.types.get(sql)
         const ttl = this.config.typeCacheTtlMs ?? TYPE_CACHE_TTL_MS
         if (cached && Date.now() - cached.at < ttl) return cached.types
 
         const types = transactionId
             ? await this.describeInside(sql, transactionId)
-            : await this.sharing(sql, () => this.describeOutside(sql))
-        if (this.#types.size >= TYPE_CACHE_LIMIT) this.#types.clear()
-        this.#types.set(sql, { types, at: Date.now() })
+            : await this.sharing(sql, (deadline) => this.describeOutside(sql, deadline))
+        if (this.#memory.types.size >= TYPE_CACHE_LIMIT) this.#memory.types.clear()
+        this.#memory.types.set(sql, { types, at: Date.now() })
         return types
     }
 
@@ -508,21 +543,23 @@ class RdsDataDriver implements Driver {
      * waits here: it could hold the very lock the call it waits for is waiting on, which Postgres cannot see. Only an
      * answer is shared; whoever was waiting on a call that failed makes its own, and fails, if it does, for itself.
      */
-    private async sharing<T>(key: string, ask: () => Promise<T>): Promise<T> {
-        const pending = this.#asking.get(key) as Promise<T> | undefined
+    private async sharing<T>(key: string, ask: (deadline: number) => Promise<T>): Promise<T> {
+        // Whoever waits on another's call has waited its own time for a paused cluster too, and does not start over.
+        const deadline = Date.now() + this.resumeBudgetMs
+        const pending = this.#memory.asking.get(key) as Promise<T> | undefined
         if (pending) {
             const answer = await pending.then(
                 (value) => ({ value }),
                 () => undefined,
             )
-            return answer ? answer.value : ask()
+            return answer ? answer.value : ask(deadline)
         }
-        const asked = ask()
-        this.#asking.set(key, asked)
+        const asked = ask(deadline)
+        this.#memory.asking.set(key, asked)
         try {
             return await asked
         } finally {
-            this.#asking.delete(key)
+            this.#memory.asking.delete(key)
         }
     }
 
@@ -532,21 +569,21 @@ class RdsDataDriver implements Driver {
      * whether the describe function is there, which the next statement that must be described needs to know.
      */
     private async opening(): Promise<void> {
-        if (Date.now() - this.#answeredAt < MAY_HAVE_PAUSED_MS) return
-        await this.sharing(HAS_DESCRIBER, () => this.askForDescriber(undefined))
+        if (Date.now() - this.#memory.answeredAt < MAY_HAVE_PAUSED_MS) return
+        await this.sharing(HAS_DESCRIBER, (deadline) => this.askForDescriber(undefined, deadline))
     }
 
-    /** Whether the database has the describe function. The question fails on no database, so it is safe in a transaction. */
-    private async askForDescriber(transactionId: string | undefined): Promise<boolean> {
-        const out = await this.statement(HAS_DESCRIBER, transactionId, undefined, 'describe')
+    /** Whether the database has the describe function and this role may call it: answered, not refused, when it has none. */
+    private async askForDescriber(transactionId: string | undefined, deadline?: number): Promise<boolean> {
+        const out = await this.statement(HAS_DESCRIBER, transactionId, undefined, 'describe', deadline)
         const present = out.records?.[0]?.[0]?.booleanValue === true
-        this.#describer = { present, at: Date.now() }
+        this.#memory.describer = { present, at: Date.now() }
         return present
     }
 
     /** Whether the function is there, as far as is known: undefined when that must be asked. */
     private knownDescriber(): boolean | undefined {
-        const seen = this.#describer
+        const seen = this.#memory.describer
         return seen && (seen.present || Date.now() - seen.at < NO_DESCRIBER_TTL_MS) ? seen.present : undefined
     }
 
@@ -560,11 +597,11 @@ class RdsDataDriver implements Driver {
         return this.describeInOneCall(text, transactionId)
     }
 
-    private async describeOutside(sql: string): Promise<readonly string[]> {
+    private async describeOutside(sql: string, deadline: number): Promise<readonly string[]> {
         const text = describableSql(sql)
         if (!text.includes(';') && this.knownDescriber() !== false) {
             try {
-                return await this.describeInOneCall(text, undefined)
+                return await this.describeInOneCall(text, undefined, deadline)
             } catch (error) {
                 if (this.knownDescriber() !== false) throw error
             }
@@ -574,6 +611,7 @@ class RdsDataDriver implements Driver {
         const begun = (await this.call(
             new BeginTransactionCommand({ resourceArn, secretArn, database }),
             'describe',
+            deadline,
         )) as BeginTransactionCommandOutput
         const txId = begun.transactionId!
         try {
@@ -587,14 +625,18 @@ class RdsDataDriver implements Driver {
     }
 
     /** `public.sssb_describe` (migration 0047): the three statements of `inferredTypes`, in one. */
-    private async describeInOneCall(text: string, transactionId: string | undefined): Promise<readonly string[]> {
+    private async describeInOneCall(
+        text: string,
+        transactionId: string | undefined,
+        deadline?: number,
+    ): Promise<readonly string[]> {
         try {
-            const out = await this.statement(DESCRIBE, transactionId, [toSqlParameter(1, text)], 'describe')
-            this.#describer = { present: true, at: Date.now() }
+            const out = await this.statement(DESCRIBE, transactionId, [toSqlParameter(1, text)], 'describe', deadline)
+            this.#memory.describer = { present: true, at: Date.now() }
             return typesIn(out)
         } catch (error) {
             if (error instanceof Error && NO_DESCRIBER.test(error.message)) {
-                this.#describer = { present: false, at: Date.now() }
+                this.#memory.describer = { present: false, at: Date.now() }
             }
             throw error
         }
@@ -604,26 +646,10 @@ class RdsDataDriver implements Driver {
     private async inferredTypes(sql: string, txId: string): Promise<readonly string[]> {
         const name = `sssb_describe_${randomUUID().replace(/-/g, '')}`
         await this.statement(`PREPARE ${name} AS ${describableSql(sql)}`, txId, undefined, 'describe')
-        // format_type(t, -1), not t::text: regtype prints `character` and `bit`, which a CAST reads as
-        // char(1) and bit(1). And a domain is walked down to its base type first: an explicit cast to a
-        // domain over char(3) or varchar(3) truncates, where node-postgres's input path errors on the
-        // same value. Cast to the length-free base, and storing the value in a column (or passing it to
-        // a function) checks length and constraints as it does for node-postgres. An explicit
-        // `::domain` cast written in the SQL still truncates: an accepted limit (ADR-0002's addendum).
-        // The describe function says the same in SQL (migration 0047).
+        // ../../db/describe-sql.ts says how the types are named. An explicit `::domain` cast written in the SQL still
+        // truncates: an accepted limit (ADR-0002's addendum).
         const out = await this.statement(
-            `WITH RECURSIVE params AS (
-                SELECT u.i, u.t::oid AS oid FROM pg_prepared_statements p,
-                    unnest(p.parameter_types) WITH ORDINALITY AS u(t, i) WHERE p.name = '${name}'
-            ), walk AS (
-                SELECT i, oid FROM params
-                UNION ALL
-                SELECT w.i, ty.typbasetype FROM walk w JOIN pg_type ty ON ty.oid = w.oid WHERE ty.typtype = 'd'
-            )
-            SELECT array(
-                SELECT format_type(w.oid, -1) FROM walk w JOIN pg_type ty ON ty.oid = w.oid
-                WHERE ty.typtype <> 'd' ORDER BY w.i
-            ) AS types`,
+            `SELECT ${baseTypeNames('p.parameter_types')} AS types FROM pg_catalog.pg_prepared_statements p WHERE p.name = '${name}'`,
             txId,
             undefined,
             'describe',
@@ -637,6 +663,7 @@ class RdsDataDriver implements Driver {
         transactionId: string | undefined,
         parameters?: ReturnType<typeof toSqlParameter>[],
         kind: DatabaseCallKind = 'statement',
+        deadline?: number,
     ): Promise<ExecuteStatementCommandOutput> {
         const { resourceArn, secretArn, database } = this.config
         return (await this.call(
@@ -653,6 +680,7 @@ class RdsDataDriver implements Driver {
                 resultSetOptions: { decimalReturnType: 'STRING', longReturnType: 'STRING' },
             }),
             kind,
+            deadline,
         )) as ExecuteStatementCommandOutput
     }
 
@@ -664,16 +692,17 @@ class RdsDataDriver implements Driver {
      *
      * Every command this dialect sends passes through here, so here is where the request-timing line
      * (`@sssb/kit/observability/request-timing`) times the database: `kind` says whether the call is work or part of a
-     * parameter-type describe, and a wait for a resuming cluster is the call's own time.
+     * parameter-type describe, and a wait for a resuming cluster is the call's own time. `until` is when that wait must
+     * end, for a caller that has waited already; a budget of the call's own when omitted.
      */
-    private call(command: RdsDataCommand, kind: DatabaseCallKind = 'statement'): Promise<unknown> {
-        return measureDatabaseCall(kind, () => this.callUntimed(command, kind))
+    private call(command: RdsDataCommand, kind: DatabaseCallKind = 'statement', deadline?: number): Promise<unknown> {
+        return measureDatabaseCall(kind, () => this.callUntimed(command, kind, deadline))
     }
 
-    private async callUntimed(command: RdsDataCommand, kind: DatabaseCallKind): Promise<unknown> {
-        let deadline: number | undefined
+    private async callUntimed(command: RdsDataCommand, kind: DatabaseCallKind, until?: number): Promise<unknown> {
+        let deadline = until
         const wait = (error?: unknown): Promise<void> => {
-            deadline ??= Date.now() + (this.config.resumeBudgetMs ?? RESUME_BUDGET_MS)
+            deadline ??= Date.now() + this.resumeBudgetMs
             return this.#resume.join(deadline, error)
         }
         const opensWork = transactionIdOf(command) === undefined
@@ -697,7 +726,7 @@ class RdsDataDriver implements Driver {
         const runsStatement = command instanceof ExecuteStatementCommand
         try {
             const answer = await this.config.client.send(command)
-            this.#answeredAt = Date.now()
+            this.#memory.answeredAt = Date.now()
             if (transactionId && runsStatement) this.#usedTransactions.add(transactionId)
             return answer
         } finally {
