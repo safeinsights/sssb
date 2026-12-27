@@ -13,6 +13,18 @@ import { makeTestTmpDir } from '../testing/tmp-dir'
  * kept once for both; what `authorize` judges by stays each copy's own.
  */
 
+// The adapter registry and what imports it load only on a server.
+vi.mock('server-only', () => ({}))
+
+const cookieStore = new Map<string, { value: string }>()
+vi.mock('next/headers', () => ({
+    cookies: async () => ({
+        get: (name: string) => cookieStore.get(name),
+        set: (name: string, value: string) => cookieStore.set(name, { value }),
+        delete: (name: string) => cookieStore.delete(name),
+    }),
+}))
+
 const tmp = makeTestTmpDir('app-process-wide-')
 let world: DbPort
 let team: { tenantId: string; orgId: string; providerOrgId: string }
@@ -77,8 +89,9 @@ describe('kept once for every copy', () => {
         expect(writes).toBe(1)
         await two.seen({ user: CREW, org: team })
         expect(writes).toBe(1)
-        // A reset of the world in either copy reaches both, and is taken once: what one writes after it, both know.
-        routes.forgetSignIns()
+        // Leaving the world, in either copy, reaches both, and is taken once: what one writes after it, both know.
+        const { leaveWorld } = await copy(() => import('./world-epoch'))
+        leaveWorld()
         await one.seen({ user: CREW, org: team })
         await two.seen({ user: CREW, org: team })
         expect(writes).toBe(2)
@@ -96,16 +109,32 @@ describe('kept once for every copy', () => {
         expect(writes).toBe(2)
         await one.seen!({ user: { ...CREW, name: 'Cy Splicer' }, org: team })
         expect(writes).toBe(2)
-        pages.forgetSightings()
+        // A world that closes takes its rows along: the next one, whichever directory it opens, is written afresh.
+        await (await import('./fake/db')).closeFakeDb()
         await two.seen!({ user: CREW, org: team })
         await one.seen!({ user: CREW, org: team })
         expect(writes).toBe(3)
     })
 
-    it("the configured auth port's memory", async () => {
-        const load = () => import('./configured-auth')
+    it("the auth port's: a binding both copies' ports refuse is audited once", async () => {
+        await world
+            .getDb()
+            .updateTable('organizations')
+            .set({ provider_org_id: 'org_other' })
+            .where('id', '=', team.orgId)
+            .execute()
+        await (await import('./fake/auth')).devSignIn('fixture-hand')
+        const load = () => import('./fake/simulated-auth')
         const [pages, routes] = [await copy(load), await copy(load)]
-        expect(routes.authMemory()).toBe(pages.authMemory())
+        for (const { simulatedAuth } of [pages, routes])
+            expect(await simulatedAuth().getCurrentUser()).toMatchObject({ orgSlug: '', role: 'none' })
+        const audited = await world
+            .getDb()
+            .selectFrom('audit_events')
+            .select('id')
+            .where('action', '=', 'org.binding-refused')
+            .execute()
+        expect(audited).toHaveLength(1)
     })
 
     it("Clerk's reverification setting: asked, and said to be off, once", async () => {
@@ -155,6 +184,27 @@ describe('kept once for every copy', () => {
         expect(warn).toHaveBeenCalledTimes(1)
         routes.warnSeamFailed(new Error('no berth'), 'nothing sails')
         expect(warn).toHaveBeenCalledTimes(2)
+    })
+
+    // Each module's notices and caches, by the name they are kept under: one kept in its module again is missing here.
+    it.each<[string, () => Promise<unknown>]>([
+        ['authorize.unread:v1', () => import('../authz/authorize')],
+        ['registry:v1', () => import('./index')],
+        ['dev-host.refused:v1', () => import('./dev-host')],
+        ['clerk-auth.reinvited:v1', () => import('./real/auth')],
+        ['audit-list.subjects:v1', () => import('../server-lib/audit-list')],
+        ['notify.action-urls:v1', () => import('../server-lib/notify')],
+        ['personal-tokens:v1', () => import('../server-lib/personal-tokens')],
+        ['personal-tokens.kept:v1', () => import('../server-lib/personal-tokens')],
+        ['inbound-intake:v1', () => import('../inbound-email/intake')],
+        ['mailgun:v1', () => import('../service-auth/mailgun')],
+    ])('%s', async (name, load) => {
+        const kept = () => (globalThis as { [key: symbol]: unknown })[Symbol.for('sssb:' + name)]
+        await copy(load)
+        const first = kept()
+        expect(first).toBeTypeOf('object')
+        await copy(load)
+        expect(kept()).toBe(first)
     })
 })
 

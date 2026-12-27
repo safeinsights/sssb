@@ -15,6 +15,7 @@ import type { AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { type AuthOrgSource, type AuthPeopleDirectory, authSettings } from './auth-tenancy'
 import { serverSeam } from './server-seam'
+import { worldEpoch } from './world-epoch'
 
 /**
  * The people directory's strategies (safeinsights/sssb#474): what fills `people_directory` (migration 0028), and the
@@ -87,11 +88,6 @@ const ADDRESS = /^[^@\s]+@[^@\s]+$/
  * can blank a name or reorder what a trail shows around it, and Postgres's text refuses one (NUL).
  */
 const INVISIBLE = /[\p{Cc}\p{Cf}]/gu
-/**
- * Where every copy of this module in the process looks for the Simulator's resets: the dev server loads separate
- * copies for the pages, the Simulator's routes and each hot reload, so a reset in one must reach the memo of all.
- */
-const resets = processState('people-directory.resets:v1', () => ({ count: 0 }))
 /** A SQLSTATE: five characters, its class starting with a digit (Node's errno codes, `EPIPE`, are not one). */
 const SQLSTATE = /^[0-9][0-9A-Z]{4}$/
 /** SQLSTATE classes of a database that could not take the write: connection, resources, operator intervention. */
@@ -137,19 +133,6 @@ export const askAppPeopleDirectoryRule: PeopleDirectoryRule = async (person, ctx
     return rule === undefined ? undefined : rule(person, ctx)
 }
 
-/** The Simulator's reset count, shared by every copy of this module in the process. */
-function epoch(): number {
-    return resets.count
-}
-
-/**
- * Makes every strategy in the process forget what it remembers of past sightings: the Simulator's world reset and
- * snapshot restore call it (./fake/simulator-admin.ts), since the rows remembered as written went with the world.
- */
-export function forgetSightings(): void {
-    resets.count += 1
-}
-
 interface Remembered {
     /** A keyed hash of what was recorded (or decided not to be), never the name or the address themselves. */
     hash: string
@@ -180,7 +163,7 @@ const newMemory = (): SightingMemory => ({
     chains: new Map(),
     inFlight: new Map(),
     pausedUntil: 0,
-    seenEpoch: epoch(),
+    seenEpoch: worldEpoch(),
 })
 
 interface SignInOptions {
@@ -278,7 +261,7 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
      * One sighting's write. It is remembered only when it settled something: written, or the rules declined the person.
      * Not when it went stale, nor when the database declined it (an erasure under way, or stale by its clock): that
      * person is asked again {@link FAILED_KEY_MS} later. Nothing at all once the Simulator's world was reset under it
-     * (`forgetSightings`).
+     * (`leaveWorld`, ./world-epoch.ts).
      */
     const record = async (
         session: SeenSession,
@@ -287,7 +270,7 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
         deadline: number,
         startedIn: number,
     ): Promise<void> => {
-        const current = () => epoch() === startedIn
+        const current = () => worldEpoch() === startedIn
         // Held up past its deadline (behind another write of theirs, or a frozen function): stale, so nothing.
         if (!current() || wallClock() >= deadline) return
         const org = await admittedTeam(db, session, { fixed, rule: options.rule })
@@ -318,7 +301,7 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
 
     const failed = (key: string, error: unknown, startedIn: number) => {
         // A failure of a write the Simulator's reset let go of belongs to a world that is gone.
-        if (epoch() !== startedIn) return
+        if (worldEpoch() !== startedIn) return
         const at = now()
         // A write that ran over and then failed is one failure: reported once.
         const reported = (failedUntil.get(key) ?? 0) > at
@@ -341,8 +324,8 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
         async seen(session) {
             const { user } = session
             if (user.orgSlug === '' || user.id === '' || user.id.includes(':')) return
-            if (epoch() !== memory.seenEpoch) {
-                memory.seenEpoch = epoch()
+            if (worldEpoch() !== memory.seenEpoch) {
+                memory.seenEpoch = worldEpoch()
                 forget()
             }
             const key = JSON.stringify([user.tenantSlug, user.orgSlug, user.id])

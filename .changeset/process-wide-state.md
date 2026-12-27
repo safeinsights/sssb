@@ -14,4 +14,4 @@ port's record of refused bindings, the refused-token recorder and every once-per
 line among them) now keep one memory for the process: the first page after the first API request writes no sign-in or
 sighting again, a refused binding is recorded once, and each notice is logged once. What `authorize` checks an
 org id against is still each copy's own. In a Vitest file, `vi.resetModules()` no longer makes one of these notices or
-memories start afresh; the next test file does.
+memories start afresh; a test file of its own does, under Vitest's default isolation.

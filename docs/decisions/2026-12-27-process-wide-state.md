@@ -37,16 +37,16 @@ splits it. A deployment itself was not probed.
 
 ### Shared
 
-| State                                                                                | Where                                                                                                                                                                                                                   |
-| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sessions written to the trail, declined, in flight, the pause, the clock-skew notice | `adapters/sign-in-audit.ts`                                                                                                                                                                                             |
-| Sightings, failures, writes in order and in flight, the pause, and the hashes' key   | `adapters/people-directory.ts`                                                                                                                                                                                          |
-| Both of those's count of world resets (it was on `globalThis` already, by hand)      | the same two                                                                                                                                                                                                            |
-| Refused bindings recorded, ambiguous invitees said, invitees with no tenant to write | `adapters/configured-auth.ts`                                                                                                                                                                                           |
-| Clerk's reverification check, and the accounts said to be invited again              | `adapters/real/clerk-reverification.ts`, `adapters/real/auth.ts`                                                                                                                                                        |
-| Refused tokens recorded, and the counts behind the two lines a minute                | `server-lib/failed-sign-ins.ts`                                                                                                                                                                                         |
-| Tokens the member list still names, and the missing-account-check notice             | `server-lib/personal-tokens.ts`                                                                                                                                                                                         |
-| Once-per-process notices                                                             | `authz/authorize.ts`, `adapters/index.ts` (no erasure log), `adapters/server-seam.ts`, `adapters/dev-host.ts`, `server-lib/audit-list.ts`, `server-lib/notify.ts`, `inbound-email/intake.ts`, `service-auth/mailgun.ts` |
+| State                                                                                                         | Where                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sessions written to the trail, declined, in flight, the pause, the clock-skew notice                          | `adapters/sign-in-audit.ts`                                                                                                                                                                                             |
+| Sightings, failures, writes in order and in flight, the pause, and the hashes' key                            | `adapters/people-directory.ts`                                                                                                                                                                                          |
+| How many simulated worlds were left behind, at which both forget (two counts, on `globalThis` by hand before) | `adapters/world-epoch.ts`                                                                                                                                                                                               |
+| Refused bindings recorded, ambiguous invitees said, invitees with no tenant to write                          | `adapters/configured-auth.ts`                                                                                                                                                                                           |
+| Clerk's reverification check, and the accounts said to be invited again                                       | `adapters/real/clerk-reverification.ts`, `adapters/real/auth.ts`                                                                                                                                                        |
+| Refused tokens recorded, and the counts behind the two lines a minute                                         | `server-lib/failed-sign-ins.ts`                                                                                                                                                                                         |
+| Tokens the member list still names, and the missing-account-check notice                                      | `server-lib/personal-tokens.ts`                                                                                                                                                                                         |
+| Once-per-process notices                                                                                      | `authz/authorize.ts`, `adapters/index.ts` (no erasure log), `adapters/server-seam.ts`, `adapters/dev-host.ts`, `server-lib/audit-list.ts`, `server-lib/notify.ts`, `inbound-email/intake.ts`, `service-auth/mailgun.ts` |
 
 The Data API dialect's parameter types and its describes in flight are safeinsights/sssb#1230's, which puts them on
 `globalThis` itself. Until it lands, a first page after a first API request still repeats the type lookups.
@@ -80,9 +80,11 @@ no such index, so its second write was a second audit row.
 
 ## What it costs
 
-- Under `next dev` this memory outlives a hot reload. The one place it shows: a person the app's
-  `peopleDirectoryRecords` declined is asked again after five minutes, where editing the rule used to forget them.
-- In a Vitest file, `vi.resetModules()` no longer starts a notice or one of these memories afresh; the next file does.
-  The kit's own tests call `forgetProcessState()`.
+- Under `next dev` this memory outlives a hot reload. A notice already said is not said again when the same mistake comes
+  back, and a person the app's `peopleDirectoryRecords` declined or threw for is asked again after five minutes, where
+  editing the rule used to forget them.
+- In one Vitest file, `vi.resetModules()` no longer starts a notice or one of these memories afresh; a file of its own
+  does, under Vitest's default isolation. The kit's own tests call `forgetProcessState()`. Closing the simulated
+  database (`closeFakeDb`) now makes both recorders forget, so a second world in one process is written afresh.
 - Left: with `DATABASE_TRANSPORT=pg` each copy still opens a pool of its own, so a server may hold twice the pool's
   five connections and handshakes twice. A pool is a handle, not data (safeinsights/sssb#1253).

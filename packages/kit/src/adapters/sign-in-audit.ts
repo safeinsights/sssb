@@ -14,6 +14,7 @@ import {
     type SeenSession,
 } from './people-directory'
 import { serverSeam } from './server-seam'
+import { worldEpoch } from './world-epoch'
 
 /**
  * `sign-in.succeeded` on the audit trail (safeinsights/sssb#959): a browser session, recorded the first time the auth
@@ -57,16 +58,9 @@ const WRITE_BUDGET_MS = 1_000
 export const FAILED_PROCESS_MS = 30 * 1_000
 /** How many sessions' keys a process remembers; past it, it forgets them all and starts again. */
 export const REMEMBERED = 10_000
-/** Where every copy of this module in the process looks for the Simulator's resets, as the people directory's do. */
-const resets = processState('sign-in-audit.resets:v1', () => ({ count: 0 }))
-
 /** A session id as the trail holds it: the first 16 hex digits of its SHA-256. Never the id. */
 export function sessionHash(sessionId: string): string {
     return createHash('sha256').update(sessionId, 'utf8').digest('hex').slice(0, 16)
-}
-
-function epoch(): number {
-    return resets.count
 }
 
 /** What a recorder remembers: the deployment's is the process's ({@link signInAuditOf}). */
@@ -88,16 +82,8 @@ const newMemory = (): SignInMemory => ({
     inFlight: new Map(),
     pausedUntil: 0,
     loggedSkew: false,
-    seenEpoch: epoch(),
+    seenEpoch: worldEpoch(),
 })
-
-/**
- * Makes every recorder in the process forget what it remembers: the Simulator's world reset and snapshot restore call
- * it (./fake/simulator-admin.ts), since the rows it remembers writing went with the world.
- */
-export function forgetSignIns(): void {
-    resets.count += 1
-}
 
 interface SignInAuditOptions {
     /** Whether the deployment places people under a fixed org source (`AUTH_ORG_SOURCE=fixed`). */
@@ -136,7 +122,7 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
     }
 
     const failed = (error: unknown, startedIn: number, key: string) => {
-        if (epoch() !== startedIn) return
+        if (worldEpoch() !== startedIn) return
         if (error instanceof RuleThrew) {
             // The app's code, not the write: the key is left alone a while, and the process only when the rule's own
             // error says the database could not answer. Its message is the app's, and may name the person: never logged.
@@ -160,7 +146,7 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
             // Under the provider's organizations the session's own facts decide, at no database cost, so the next
             // request looks again (the person may have gained standing). Under a fixed org source the answer cost the
             // rule's call and the home org's lookups, so it stands a while.
-            if (options.fixed && epoch() === startedIn) decline(key)
+            if (options.fixed && worldEpoch() === startedIn) decline(key)
             return
         }
         const { user } = session
@@ -182,7 +168,7 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
             // A write held up past its window (the process frozen mid-write) is tried again by the next request. One
             // that came back late within the write budget was not held up: the database's clock differs from the
             // server's by more than the window, which every later attempt meets too, so stop trying for a while.
-            if (now() - began < WRITE_BUDGET_MS && epoch() === startedIn) {
+            if (now() - began < WRITE_BUDGET_MS && worldEpoch() === startedIn) {
                 memory.pausedUntil = now() + FAILED_PROCESS_MS
                 if (!memory.loggedSkew) {
                     memory.loggedSkew = true
@@ -193,7 +179,7 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
             }
             return
         }
-        if (epoch() === startedIn) remember(key)
+        if (worldEpoch() === startedIn) remember(key)
     }
 
     const remember = (key: string) => {
@@ -206,8 +192,8 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
             const { user } = session
             const id = user.session?.id
             if (id === undefined || id === '' || user.orgSlug === '' || user.id === '' || user.id.includes(':')) return
-            if (epoch() !== memory.seenEpoch) {
-                memory.seenEpoch = epoch()
+            if (worldEpoch() !== memory.seenEpoch) {
+                memory.seenEpoch = worldEpoch()
                 forget()
             }
             const hash = sessionHash(id)

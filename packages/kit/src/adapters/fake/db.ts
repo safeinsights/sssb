@@ -5,6 +5,7 @@ import type { DB } from '../../db/schema'
 import { seedDb } from '../../db/seed'
 import { family, setWorldClock } from '../../db/family'
 import type { DbPort } from '../../ports/db'
+import { leaveWorld } from '../world-epoch'
 import { worldNow } from './clock'
 import { dataDir } from './data-dir'
 import { fakeEmail } from './email'
@@ -77,7 +78,8 @@ function instance() {
  * pointing at a client that failed to close cleanly — a caller (Snapshots reset/restore) that can't
  * drop its old pglite handle can never get a working fresh one either, since `instance()` only
  * re-creates when the cache slot is empty. Because `instance()` is lazy, the very next call
- * re-creates, re-migrates, and re-seeds a fresh pglite instance — no server restart needed.
+ * re-creates, re-migrates, and re-seeds a fresh pglite instance — no server restart needed. What the recorders remember
+ * writing is forgotten too (../world-epoch.ts): the next world may be another directory's.
  */
 export async function closeFakeDb(): Promise<void> {
     const store = globalStore.__appFakeDb
@@ -85,6 +87,7 @@ export async function closeFakeDb(): Promise<void> {
     await store.ready.catch(() => {})
     await store.client.close().catch(() => {})
     delete globalStore.__appFakeDb
+    leaveWorld()
 }
 
 export const fakeDb: DbPort = {
