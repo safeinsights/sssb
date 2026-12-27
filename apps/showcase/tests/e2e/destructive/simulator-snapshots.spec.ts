@@ -92,8 +92,8 @@ test('snapshots: save, mutate, restore, then reset returns to the seed baseline'
     await expect(page.getByTestId('dashboard-link')).toBeVisible()
 
     // Navigate the way a user would (a click, not a raw goto racing the reset's own in-flight
-    // navigation) — pglite lazily re-migrates + re-seeds on the next escalation after a reset, so
-    // give the resulting page generous room to show up.
+    // navigation) — the page compiles and renders on a world the reset has just migrated and seeded, so
+    // give it generous room to show up.
     await page.getByTestId('dashboard-link').click()
     await page.waitForURL('**/dashboard')
     await expect(page.getByTestId('signed-in-as')).toContainText('Dana Okoye', { timeout: 20_000 })
@@ -112,7 +112,7 @@ test('snapshots: save, mutate, restore, then reset returns to the seed baseline'
 test('presets: loading one replays it on the server, signs this browser in, and reserves its name', async ({
     page,
 }) => {
-    // Three world resets (each lazily re-migrates + re-seeds pglite) plus the replays, and the actor frames'
+    // Three world resets (each re-migrates + re-seeds pglite before it answers) plus the replays, and the actor frames'
     // first tick after the last one: more room than the project's on `next dev`, where every route of it compiles
     // first. On a production build the project's own budget holds (support/budgets.ts).
     slowerOnDev(180_000)

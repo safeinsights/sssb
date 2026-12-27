@@ -80,7 +80,7 @@ test.describe('the world knobs', () => {
     })
 
     test('the Simulator turns a world knob and resets the world to the seed', async ({ page }) => {
-        // A reset closes the world's database, and the next request migrates and seeds it again: on `next dev` that takes
+        // A reset closes the world's database, and migrates and seeds a new one before it answers: on `next dev` that takes
         // more than the config's budget, compiling as it goes; on a production build the config's budget holds.
         if (process.env['E2E_BUILD'] !== '1') test.setTimeout(120_000)
         // From the seed, so a retry after a failure part-way does not start with the knob already turned.

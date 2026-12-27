@@ -62,6 +62,14 @@ export const DRILLS = [
         ...overlap,
         fails: 'one claims it',
     },
+    {
+        id: 'simulated-world-rewrite-lock',
+        file: 'packages/kit/src/adapters/fake/pglite-dialect.ts',
+        take: 'const release = await this.#lock.acquire()\n        try {\n            return await work()',
+        leave: 'const release = () => {}\n        try {\n            return await work()',
+        ...unit('packages/kit/src/adapters/fake/world-rewrite.test.ts'),
+        fails: 'a query asked for while a reset waits to start runs on the new world',
+    },
     // ---- who may act, and where ----
     {
         id: 'tenant-role',
