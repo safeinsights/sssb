@@ -32,7 +32,7 @@ export async function proveRlsThroughDataApi(server: ContractServer, database: s
     const port = createRealDataApiDb({ ...EMULATED_ARNS, database, client: emulator })
     try {
         await port.migrateToLatest()
-        await runRlsProofs(port.getDb(), expect)
+        await runRlsProofs(port.getDb(), expect, { withTenant: port.withTenant })
     } finally {
         await port.getDb().destroy()
         await emulator.close()
@@ -79,6 +79,7 @@ export async function runDataApiOwnerPass(server: ContractServer): Promise<void>
                     migration = asOwner.calls.slice(from)
                     migratedAs = login
                 },
+                withTenantOf: (ownerDb) => opened.get(ownerDb)!.port.withTenant,
             },
             expect,
         )

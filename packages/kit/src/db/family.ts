@@ -1,6 +1,6 @@
 import { type Kysely, type RawBuilder, type SelectQueryBuilder, sql, type SqlBool, type Transaction } from 'kysely'
 import type { KeysetPosition } from '../core/keyset'
-import type { DbIsolation } from '../ports/db'
+import type { DbIsolation, TenantWork } from '../ports/db'
 import { jsonb } from './jsonb'
 import type { DB } from './schema'
 import { runWithTenant, transactionKeepingWorkError } from './with-tenant'
@@ -98,8 +98,17 @@ export interface DbFamily {
         query: SelectQueryBuilder<DB, TB, O>,
         page: { orderColumn: string; after: KeysetPosition | null; take: number },
     ): SelectQueryBuilder<DB, TB, O & { keyset_at: string }>
-    /** The tenant scope every transport's `withTenant` runs: `fn` inside one transaction scoped to `tenantId`. */
-    runWithTenant<T>(db: Kysely<DB>, tenantId: string, fn: (trx: Transaction<DB>) => Promise<T>): Promise<T>
+    /**
+     * The tenant scope every transport's `withTenant` runs: `fn` inside one transaction scoped to `tenantId`, a read-only
+     * one when `work` says so. (The RDS Data API's own read-only path runs without one:
+     * `../adapters/real/rds-data-tenant-read.ts`.)
+     */
+    runWithTenant<T>(
+        db: Kysely<DB>,
+        tenantId: string,
+        fn: (trx: Transaction<DB>) => Promise<T>,
+        work?: TenantWork,
+    ): Promise<T>
     /**
      * Runs a PERSON ERASER inside `trx`, a transaction `runWithTenant` scoped, and returns what it returned: in Postgres
      * a `SECURITY DEFINER` function, the framework's `sssb_erase_person` (migration 0023) or one an app's migration

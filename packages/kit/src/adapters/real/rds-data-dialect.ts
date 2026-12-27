@@ -7,6 +7,7 @@ import {
     type BeginTransactionCommandOutput,
     type CommitTransactionCommandOutput,
     type ExecuteStatementCommandOutput,
+    type Field,
 } from '@aws-sdk/client-rds-data'
 import {
     AbortedTransactionError,
@@ -32,12 +33,14 @@ import {
     castPlaceholder,
     commitOutcome,
     decodeRow,
+    decodeText,
     describableSql,
     leadingKeyword,
     mayChangeSchema,
     setsApart,
     normalizeDatabaseError,
     RdsDataUnsupportedError,
+    readParameters,
     rewritePlaceholders,
     toSqlParameter,
     unsupportedStatement,
@@ -84,7 +87,8 @@ export interface RdsDataDialectConfig {
  * Statements outside a transaction are independent HTTPS calls, each autocommitted, and the Data API
  * resets the session (`DISCARD ALL`) between them — so session state exists only inside a transaction,
  * which is the one place SSSB ever sets it (`runWithTenant`'s one statement setting `role` and
- * `app.current_tenant`, both with `set_config(…, true)`). What it cannot do fails loudly: streaming
+ * `app.current_tenant`, both with `set_config(…, true)`), or for the run of one function, which is how a read-only
+ * `withTenant` needs no transaction (./rds-data-tenant-read.ts). What it cannot do fails loudly: streaming
  * (`RdsDataConnection.streamQuery` below), and (./rds-data-codec.ts, `unsupportedStatement`) transaction
  * control in SQL and session state outside a transaction (session-level advisory locks included — which is
  * why the migrator runs in one transaction, ./db-data-api.ts).
@@ -298,6 +302,22 @@ const HAS_DESCRIBER = `SELECT has_function_privilege(to_regprocedure('public.sss
 const NOT_CALLABLE =
     /function public\.sssb_describe\(text\) does not exist|permission denied for function sssb_describe/
 
+/** A read of one tenant in one call (migration 0048), and its answers when it is not there or not this login's to call. */
+const TENANT_READ =
+    'SELECT head, cells FROM public.sssb_tenant_read(CAST(:kp1 AS text), CAST(:kp2 AS text), CAST(:kp3 AS jsonb))'
+const NO_TENANT_READ =
+    /function public\.sssb_tenant_read\(text, text, jsonb\) does not exist|permission denied for function sssb_tenant_read/
+
+/** What the function takes: a statement PREPARE takes that returns rows, with no semicolon in it. */
+const tenantReadTakes = (sql: string): boolean =>
+    !sql.includes(';') && ['select', 'with', 'values', 'table'].includes(leadingKeyword(sql))
+
+/** The Data API's answer to a result over 1 MiB. */
+const TOO_LARGE = /more than the allowed response size limit/i
+
+/** What a call is for: as the timing line has it, but for a tenant's read, which only this driver tells apart. */
+type CallKind = DatabaseCallKind | 'read'
+
 interface DescriberSeen {
     readonly present: boolean
     readonly at: number
@@ -314,6 +334,8 @@ interface DatabaseMemory {
      * a transaction had switched to. Two answers, since the role may lack a grant the login needs none of.
      */
     readonly describer: { outside?: DescriberSeen; inside?: DescriberSeen }
+    /** When `public.sssb_tenant_read` was last found missing, or not this login's to call. */
+    noTenantReadAt?: number
     /** When the database last answered a call. */
     answeredAt: number
 }
@@ -323,7 +345,7 @@ interface DatabaseMemory {
  * pages and one for route handlers (safeinsights/sssb#1252), and each would ask for every type again. Change the key's version
  * with the shape. It holds SQL texts and type names, never a value, a session's or a tenant's.
  */
-const MEMORIES = Symbol.for('sssb:data-api-describe:v1')
+const MEMORIES = Symbol.for('sssb:data-api-describe:v2')
 
 const memories = (): Map<string, DatabaseMemory> =>
     ((globalThis as { [MEMORIES]?: Map<string, DatabaseMemory> })[MEMORIES] ??= new Map())
@@ -537,6 +559,41 @@ class RdsDataDriver implements Driver {
     }
 
     /**
+     * One read of one tenant through `public.sssb_tenant_read` (migration 0048), which describes the statement and runs it
+     * in the one call. Undefined, with nothing read, when the read has to be made in a transaction instead: the function
+     * cannot take the text, the database has none, or the answer is too large with its values as text.
+     *
+     * REFUSED on a connection with a transaction open. The call would not be part of it, so it would read none of its
+     * writes; and sent into it, the function would leave the rest of it read-only.
+     */
+    async readTenant(
+        compiled: CompiledQuery,
+        tenantId: string,
+        conn: RdsDataConnection,
+    ): Promise<QueryResult<unknown> | undefined> {
+        if (conn.transactionId) {
+            throw new RdsDataUnsupportedError(
+                'a read-only withTenant is no part of a transaction, and one is open here',
+            )
+        }
+        const problem = unsupportedStatement(compiled.sql, false)
+        if (problem) throw new RdsDataUnsupportedError(problem)
+        const { memory } = this
+        const missing = Date.now() - (memory.noTenantReadAt ?? -Infinity) < NO_DESCRIBER_TTL_MS
+        if (missing || !tenantReadTakes(compiled.sql)) return undefined
+        const sent = [tenantId, compiled.sql, readParameters(compiled.parameters)]
+        try {
+            const parameters = sent.map((value, i) => toSqlParameter(i + 1, value))
+            return { rows: tenantReadRows(await this.statement(TENANT_READ, undefined, parameters, 'read')) }
+        } catch (error) {
+            const message = error instanceof Error ? error.message : ''
+            if (NO_TENANT_READ.test(message)) memory.noTenantReadAt = Date.now()
+            else if (!TOO_LARGE.test(message)) throw error
+            return undefined
+        }
+    }
+
+    /**
      * The types of `sql`'s `$n` placeholders as Postgres infers them, the same inference node-postgres relies on: read
      * from the statement where it casts every one (./rds-data-casts.ts), else asked of Postgres and cached by SQL text
      * (Kysely compiles one text per query shape, so a warm process asks once per shape) for `TYPE_CACHE_TTL_MS`.
@@ -705,7 +762,7 @@ class RdsDataDriver implements Driver {
         sql: string,
         transactionId: string | undefined,
         parameters?: ReturnType<typeof toSqlParameter>[],
-        kind: DatabaseCallKind = 'statement',
+        kind: CallKind = 'statement',
         deadline?: number,
     ): Promise<ExecuteStatementCommandOutput> {
         const { resourceArn, secretArn, database } = this.config
@@ -738,11 +795,13 @@ class RdsDataDriver implements Driver {
      * parameter-type describe, and a wait for a resuming cluster is the call's own time. `until` is when that wait must
      * end, for a caller that has waited already; a budget of the call's own when omitted.
      */
-    private call(command: RdsDataCommand, kind: DatabaseCallKind = 'statement', deadline?: number): Promise<unknown> {
-        return measureDatabaseCall(kind, () => this.callUntimed(command, kind, deadline))
+    private call(command: RdsDataCommand, kind: CallKind = 'statement', deadline?: number): Promise<unknown> {
+        return measureDatabaseCall(kind === 'read' ? 'statement' : kind, () =>
+            this.callUntimed(command, kind, deadline),
+        )
     }
 
-    private async callUntimed(command: RdsDataCommand, kind: DatabaseCallKind, until?: number): Promise<unknown> {
+    private async callUntimed(command: RdsDataCommand, kind: CallKind, until?: number): Promise<unknown> {
         let deadline = until
         const wait = (error?: unknown): Promise<void> => {
             deadline ??= Date.now() + this.resumeBudgetMs
@@ -786,7 +845,8 @@ class RdsDataDriver implements Driver {
      * - A statement only after `DatabaseResumingException` itself, which AWS documents as cancelled. AWS's Data API
      *   pages do not say that a throttled statement did not run, so a throttled one is not sent again.
      * - A describe outside a transaction after anything a BeginTransaction is sent again after: it reads the catalog, runs
-     *   nothing of the statement it asks about, and writes nothing.
+     *   nothing of the statement it asks about, and writes nothing. So is a tenant's read (`readTenant`), which the
+     *   database lets write nothing.
      * - In a transaction, only until a statement has succeeded in it. After that the session existed, and a pause has
      *   ended it and the work in it: there is no transaction left to go on with.
      * - A rollback after a throttle (safeinsights/sssb#358). Sending a rollback twice changes nothing: if the first one
@@ -797,9 +857,9 @@ class RdsDataDriver implements Driver {
      * - A commit, never: one whose first attempt went through would be answered that the transaction is not found, and
      *   its outcome lost.
      */
-    private mayResend(command: RdsDataCommand, error: unknown, kind: DatabaseCallKind): boolean {
-        const describesOutside = kind === 'describe' && transactionIdOf(command) === undefined
-        if (command instanceof BeginTransactionCommand || describesOutside) {
+    private mayResend(command: RdsDataCommand, error: unknown, kind: CallKind): boolean {
+        const writesNothing = kind === 'read' || (kind === 'describe' && transactionIdOf(command) === undefined)
+        if (command instanceof BeginTransactionCommand || writesNothing) {
             const reason = unavailableReason(error)
             return reason === 'resuming' || reason === 'throttled'
         }
@@ -810,7 +870,7 @@ class RdsDataDriver implements Driver {
     }
 }
 
-class RdsDataConnection implements DatabaseConnection {
+export class RdsDataConnection implements DatabaseConnection {
     transactionId: string | undefined
     /**
      * A statement in the open transaction failed, so Postgres has likely aborted it (see commitTransaction).
@@ -852,13 +912,37 @@ class RdsDataConnection implements DatabaseConnection {
         return result as QueryResult<R>
     }
 
+    /** `RdsDataDriver.readTenant`, on this connection. */
+    async readTenant<R>(compiled: CompiledQuery, tenantId: string): Promise<QueryResult<R> | undefined> {
+        return (await this.driver.readTenant(compiled, tenantId, this)) as QueryResult<R> | undefined
+    }
+
     // eslint-disable-next-line require-yield -- an async generator that refuses before its first chunk
     async *streamQuery(): AsyncIterableIterator<never> {
         throw new RdsDataUnsupportedError('the Data API returns whole result sets (at most 1 MiB); it cannot stream')
     }
 }
 
-function asConnection(connection: DatabaseConnection): RdsDataConnection {
+/** The rows of a tenant's read: its first record names the result's types, and the first row's carries the columns'. */
+function tenantReadRows(out: ExecuteStatementCommandOutput): Record<string, unknown>[] {
+    const json = (record: readonly Field[] | undefined, i: number): unknown =>
+        record?.[i]?.stringValue === undefined ? undefined : JSON.parse(record[i].stringValue)
+    const [head, ...records] = out.records ?? []
+    const types = json(head, 0) as string[] | undefined
+    const names = json(records[0], 0) as string[] | undefined
+    if (!types || (records.length > 0 && names?.length !== types.length)) {
+        throw new Error('RDS Data API: could not read the answer of public.sssb_tenant_read')
+    }
+    return records.map((record) => {
+        const cells = json(record, 1) as (string | null)[]
+        // Of two columns with one name the last is kept, as node-postgres does.
+        return Object.fromEntries(
+            types.map((type, i) => [names![i], cells[i] === null ? null : decodeText(cells[i]!, type)]),
+        )
+    })
+}
+
+export function asConnection(connection: DatabaseConnection): RdsDataConnection {
     if (!(connection instanceof RdsDataConnection)) throw new Error('not an RDS Data API connection')
     return connection
 }

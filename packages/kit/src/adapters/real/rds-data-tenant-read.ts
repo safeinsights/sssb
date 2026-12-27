@@ -1,0 +1,74 @@
+import {
+    Transaction,
+    type CompiledQuery,
+    type DatabaseConnection,
+    type Dialect,
+    type Kysely,
+    type QueryResult,
+} from 'kysely'
+import { readsOnly } from '../../db/reads-only'
+import type { DB } from '../../db/schema'
+import { runWithTenant } from '../../db/with-tenant'
+import { RdsDataUnsupportedError } from './rds-data-codec'
+import { asConnection, type RdsDataConnection } from './rds-data-dialect'
+
+/**
+ * A read-only `withTenant` over the RDS Data API (safeinsights/sssb#1233). There every statement, begin and commit is an HTTPS
+ * call, so a transaction around one read costs four calls for one, and a fifth while the statement is new. Here each
+ * statement is ONE call, to `public.sssb_tenant_read` (migration 0048), which takes the tenant's role and scope for its own
+ * run and describes the statement itself. So the driver keeps no types for it, and none can go stale.
+ *
+ * What the function cannot take, or a database cannot run, is read in a read-only transaction instead, with the same
+ * answer: a text with a semicolon in it, an `EXPLAIN`, a result over the Data API's 1 MiB once its values are text, and any
+ * read at all where the function is missing or not granted to this login. So a server deployed before its migration works.
+ */
+
+/**
+ * What `withTenant` hands read-only work: a `Transaction` by its type, so that a query written for one runs on it, with no
+ * transaction behind it. Its statements stand alone (`TenantWork`, ../../ports/db), and those started together run
+ * together.
+ */
+export function tenantReads(db: Kysely<DB>, dialect: Dialect, tenantId: string): Transaction<DB> {
+    const executor = db.getExecutor()
+    return readsOnly(
+        new Transaction<DB>({
+            config: { dialect },
+            dialect,
+            // Asked for by the type alone: a Transaction opens no connection and no transaction of its own.
+            driver: dialect.createDriver(),
+            executor: executor.withConnectionProvider({
+                provideConnection: (consumer, options) =>
+                    executor.provideConnection(
+                        (connection) => consumer(new TenantReadConnection(db, asConnection(connection), tenantId)),
+                        options,
+                    ),
+            }),
+        }),
+    )
+}
+
+class TenantReadConnection implements DatabaseConnection {
+    readonly #db: Kysely<DB>
+    readonly #connection: RdsDataConnection
+    readonly #tenantId: string
+
+    constructor(db: Kysely<DB>, connection: RdsDataConnection, tenantId: string) {
+        this.#db = db
+        this.#connection = connection
+        this.#tenantId = tenantId
+    }
+
+    async executeQuery<R>(compiled: CompiledQuery): Promise<QueryResult<R>> {
+        return (
+            (await this.#connection.readTenant<R>(compiled, this.#tenantId)) ??
+            runWithTenant(this.#db, this.#tenantId, (trx) => trx.executeQuery(compiled as CompiledQuery<R>), {
+                readOnly: true,
+            })
+        )
+    }
+
+    // eslint-disable-next-line require-yield -- an async generator that refuses before its first chunk
+    async *streamQuery(): AsyncIterableIterator<never> {
+        throw new RdsDataUnsupportedError('the Data API returns whole result sets (at most 1 MiB); it cannot stream')
+    }
+}

@@ -23,6 +23,21 @@ export type DbIsolation = 'rls'
  */
 export type Alongside<Result> = (trx: Transaction<DB>, result: Result) => Promise<void>
 
+/** How `withTenant` is to run its work. */
+export interface TenantWork {
+    /**
+     * The work only READS, and each of its statements stands alone. A write is refused, by every adapter: a statement that
+     * is not a read before it is sent (`NotAReadError`, `../db/reads-only`), and one that writes some other way, a locking
+     * read included, by the database.
+     *
+     * In exchange the adapter owes the statements no shared transaction. Over the RDS Data API each is then one call, where
+     * a transaction adds three; `pg` and the simulated database still run them in one. So count on nothing passing from one
+     * to the next: each may see its own snapshot and its own `now()`, and a lock or a `set_config` ends with the statement
+     * that made it. Statements started together (`Promise.all`) may run together.
+     */
+    readonly readOnly?: boolean
+}
+
 /**
  * Database port (ADR-0002, ADR-0004). All tenant-scoped access goes through withTenant, which
  * runs fn inside a transaction whose first statements set the app_user role and tenant context —
@@ -37,7 +52,7 @@ export interface DbPort {
      */
     readonly isolation: DbIsolation
     getDb(): Kysely<DB>
-    withTenant<T>(tenantId: string, fn: (trx: Transaction<DB>) => Promise<T>): Promise<T>
+    withTenant<T>(tenantId: string, fn: (trx: Transaction<DB>) => Promise<T>, work?: TenantWork): Promise<T>
     /** Resolves once the database is usable (fake: migrated + seeded). Await before raw getDb reads. */
     ready(): Promise<void>
     /** Applies pending migrations (dev boot, tests, and the migrator Lambda all share this). */
