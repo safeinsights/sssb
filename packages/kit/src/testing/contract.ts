@@ -241,14 +241,17 @@ export interface EmulatedDataApi {
  * stops it after them.
  *
  *     const dataApi = emulatedDataApi({ port: portFor('contractPg') })
- *     vi.mock('@sssb/kit/adapters/index', async (load) => ({ ...(await load<object>()), db: dataApi.db }))
+ *     vi.mock('@sssb/kit/adapters/index', () => ({ db: dataApi.db, auth: { requireUser: async () => user } }))
  *
  *     test('the list costs what it did', async () => {
- *         const { GET } = await import('@/app/api/items/route')
+ *         const { GET } = await import('../../src/app/api/items/route')
  *         const { result, cost } = await dataApi.measure(() => GET(request), { cold: true })
  *         expect(result.status).toBe(200)
- *         expect(cost).toMatchObject({ calls: 7, chain: 7 })
+ *         expect(cost).toMatchObject({ calls: 8, chain: 8 })
  *     })
+ *
+ * The route is imported inside the test, once `dataApi` exists for the mock to hand it. Put the rows it needs there first
+ * through `dataApi.db`: only what `measure` runs is counted, or delayed.
  *
  * It mocks nothing itself: which module gives a route its database, and who is signed in, are the app's to say. The
  * counts are the driver's own over an emulator, so they are exact; what a call takes on AWS is not measured here.

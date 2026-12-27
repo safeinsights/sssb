@@ -250,3 +250,15 @@ statement has succeeded. What outlasts the wait, and a throttle, a statement tim
 not retried, reach the app as `DatabaseUnavailableError` (`@sssb/kit/ports/errors`). `docs/decision-log.md`
 (2026-11-24) has the reasons and AWS's wording. Still owed live by the `data-api` row: step 6 of
 `docs/runbooks/data-api.md`.
+
+## Addendum (2026-12-27): the Data API's describe is one call
+
+This changes what the addendum of 2026-11-16 says of the describe. The dialect now learns a new statement's parameter
+types in one call to `public.sssb_describe` (migration 0047), and in none where the statement casts every parameter to a
+built-in type. It keeps PREPARE, the read of `pg_prepared_statements` and DEALLOCATE as three calls for a text with a
+semicolon, for a transaction that may have changed the schema, and for a database without the function. Such a
+transaction no longer uses the types cached before its change. The other limits stand, the five-minute cache and its silent window
+among them, but for one: a statement PREPARE cannot take, such as `CALL proc($1)`, runs when it casts its parameters.
+Outside a transaction a describe is also sent again after a throttle, as `BeginTransaction` is.
+`docs/decisions/2026-12-27-one-call-describe.md` has the reasons. Still owed live by the `data-api` row: step 2 of
+`docs/runbooks/data-api.md`.

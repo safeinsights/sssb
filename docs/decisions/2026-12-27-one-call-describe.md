@@ -1,0 +1,82 @@
+# One call to describe a Data API statement, none where it casts its parameters
+
+2026-12-27 · `feat/one-call-describe` · safeinsights/sssb#1230, safeinsights/sssb#1234
+
+The RDS Data API driver asks Postgres for a statement's parameter types the first time a server sends it: three calls
+inside a transaction, five outside. Those were most of a cold request's calls. Calls per request, counted by the new
+budget test on the contract suite's emulator, before this change and after it:
+
+| Request                      | Cold before | Cold now | Warm (unchanged) |
+| ---------------------------- | ----------: | -------: | ---------------: |
+| A list                       |          16 |        7 |                5 |
+| A create, with its audit row |          20 |        9 |                6 |
+| The bell's feed              |          20 |        9 |                6 |
+| A session's first sighting   |          26 |       12 |                9 |
+| The list, four at once       |          64 |       25 |               20 |
+
+"Before" is after safeinsights/sssb#1232, so it is lower than the counts in the issues. No AWS timing was taken.
+
+## The describe
+
+- **`public.sssb_describe` (migration 0047) does the three statements in one**, inside a transaction or outside one. It
+  is an invoker function with no settings, which switches no role, so the RLS coverage check passes it unchanged. It
+  must run as `app_user`, since `withTenant`'s statements are described there. So everyone may execute it, and it gives a
+  caller nothing PREPARE does not.
+- **It refuses any text with a semicolon**, in a literal too, because PL/pgSQL's `EXECUTE` runs every statement in its
+  string. The driver keeps the three calls for such a text. Telling a harmless semicolon from the other kind in SQL
+  would be a second scanner to get right, and Kysely writes none.
+- **The driver never calls a function it has not seen from inside a transaction**, since a failed call would abort it. It
+  asks first, once per server, with a question that fails on no database. So a server deployed before its migration
+  works, in the three calls, and looks again five minutes later. The cost that is left: a server that has seen the
+  function, on a database that then loses it (a migration taken back), fails one transaction before it falls back.
+
+## Types read from the statement
+
+- **A parameter that every use casts to one built-in type is not asked about.** A small tokenizer reads the casts, and
+  anything but a bare built-in name (a length or `[]` allowed) is asked: quoted and schema-qualified names, domains, types of
+  two words. A test holds each name it reads to what Postgres infers for it.
+- **Cast here:** `withTenant`'s scope, the tenant and team lookups, and the auth port's binding read. Other statements
+  of the kit's cost one call per server each, and are left.
+- **A cast hid a guarantee, so a call was added back.** `BeginTransaction` can be sent again when a resuming cluster
+  throttles it, and a statement cannot. The describe used to open with one, so a request that began with a lookup waited out a
+  resume. A statement with nothing to ask would now fail at once there. So outside a transaction, when the database has not
+  answered this server for five minutes (Aurora's shortest auto-pause delay), such a statement is preceded by one call
+  that can be sent again. It asks whether the function is there, which the next describe needs anyway. It is one of the cold
+  list's 7 calls. Refused: sending a throttled `SELECT` again, since a select can call a function that writes.
+
+## Sharing a describe in flight
+
+- **Only outside a transaction**, only an answer, never a failure.
+- **A transaction never waits on a describe outside it.** It may hold the lock that describe is waiting for (`LOCK TABLE`,
+  a migration's `ALTER`), and Postgres cannot see a wait inside the server, so both would hang. Waiting would also save
+  no time, now that a describe is one call. So four cold lists at once make 4 describes of the list, not the 1 the
+  issue's arithmetic hoped for: 3 more calls, side by side, on a new server only. The chain a person waits for is the same.
+- **A transaction that may have changed the schema keeps to itself.** It neither reads the driver's cache nor adds to it,
+  and forgets what it learned at each such statement. Before this, a migration that retyped a column and then wrote to it
+  could send the old type. "May have changed" is any leading keyword not known to be harmless, and the migrator counts
+  from its lock on. A `SELECT` of a function that alters a table is not seen.
+- **The price:** the migrator describes its bookkeeping insert again after each migration, three calls each. On a fresh
+  database that is about 150 more calls, once.
+
+## The five-minute cache is left as it is
+
+A miss now costs one call, so a longer life would save little, and the silent window it bounds (ADR-0002) is real.
+
+## The budgets, and the harness apps get
+
+safeinsights/sssb#1234 left two questions open:
+
+- **Exact budgets, not ceilings.** The counts are deterministic, and headroom would hide the first call someone adds.
+  A saving fails the test too, so it is written down in the PR that makes it.
+- **The helper hands over a db port and mocks nothing.** `emulatedDataApi` (`@sssb/kit/testing/contract`) gives an object
+  a test passes to its own mock of the registry. Which module hands a route its database, and who is signed in, differ
+  by app. The port is one object for the whole file, and a cold measure swaps the driver behind it.
+- **`chain` is read from the calls**, not from wall time over the delay: a call's place is one more than the deepest call
+  that had ended when it started. Each call takes at least 25 ms, long beside what a request does between calls.
+- The showcase's `tests/contract/data-api-cost.test.ts` is the worked example, on a route handler.
+
+## Left
+
+- Deriving types from the schema (safeinsights/sssb#1230's first idea) would save about one call per new statement on
+  a cold server. It waits for the timing line to show cold starts that need it.
+- The one-call read (safeinsights/sssb#1233) describes for itself, and will not use this driver's cache.
