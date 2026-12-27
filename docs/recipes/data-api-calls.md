@@ -1,0 +1,165 @@
+# Recipe: fewer calls on the RDS Data API
+
+On the Data API (`params.database.transport` `'data-api'`) every statement, every begin and every commit is an HTTPS call
+of its own. A request waits for each one that follows another, so what a route costs there is mostly how many calls it
+makes one after the other. An adopter's sandbox measured about 32 ms a call on a warm server
+(safeinsights/sssb#1230). The `pg` transport makes the same round trips on one connection, where each is far cheaper.
+
+The counts here are from the contract suite's Data API emulator, on 2026-12-27, with safeinsights/sssb#1230 and
+safeinsights/sssb#1232 in. Nothing was timed on AWS. **Warm** is a server that has run the statements before. A **new
+server** also asks Postgres for the parameter types of each statement it has not seen, and asks again five minutes
+later.
+
+One limit holds for every saving here: none may let a removed person act longer, or skip or delay an audit row. So no
+role or standing is cached between requests.
+
+## Measure your own routes
+
+- In a test: `emulatedDataApi` (`@sssb/kit/testing/contract`) counts a route handler's calls, its describes and its
+  longest chain of calls made one after the other. SSSB's showcase has the worked example,
+  `apps/showcase/tests/contract/data-api-cost.test.ts`. `sssb doctor` and `pnpm test:contract` run such a file beside
+  your other contract tests.
+- In a deployment: turn on the request-timing line (SSSB's guide, topic `vendors-and-environment`). A request's Data
+  API calls are its `dbCalls` plus its `dbDescribeCalls`, and `dbWallMs` is the time any of them was in flight.
+
+## What a tenant read costs
+
+A `withTenant` that reads once is four calls: begin, the scope statement, the read, commit. Each further statement in it
+adds one. The first row below is a whole request's database work, the auth port's read of the session's team included.
+The others are the `withTenant` work alone.
+
+| Choice                                                               | Warm      | New server | Calls saved, warm |
+| -------------------------------------------------------------------- | --------- | ---------- | ----------------- |
+| A list: `sessionOrgOf`, not `tenantIdForSlug` and `orgIdForSlug`     | 5, not 7  | 7, not 9   | 2                 |
+| Two reads in one `withTenant`, not in two, one after the other       | 5, not 8  | 8, not 11  | 3                 |
+| A list's total inside the list's statement, not beside it            | 4, not 5  | 6, not 8   | 1                 |
+| Five rows in one `insert`, not five inserts                          | 4, not 8  | 6, not 10  | 4                 |
+| Four things a screen shows in one statement, not four                | 4, not 7  | 6, not 12  | 3                 |
+| An audited read's three statements in one `withTenant`, not in three | 6, not 12 | 10, not 16 | 6                 |
+| Every parameter of a raw statement cast                              | the same  | one fewer  | 0                 |
+
+## The session's team
+
+The auth port reads the session's team on every request. `sessionOrgOf(db, user)` from `@sssb/kit/db/session-scope`
+answers from that row, and `sessionTenantOf` for the tenant alone; hand them the `user` the auth port returned, itself
+and not a copy. The generated app's `apps/starter/src/app/api/items/route.ts` does. Under a fixed org source the port
+reads no row, so they read as the two lookups do.
+
+## One transaction, not one after another
+
+Each `withTenant` costs a begin, a scope and a commit of its own, so put what runs one after the other in one.
+
+Blocks that already run side by side are another matter. Two reads in two `withTenant` blocks started together are 8
+calls, but the request waits for only 4 of them, where one block with both reads is 5 calls and waits for all 5. On a
+new server it is 12 calls and a wait of 6, against 8 and 8. Merge them to make fewer calls, not to answer sooner.
+
+`keysetPage` opens its own `withTenant`, and so does any function of SSSB's that takes `db`. Keep two blocks, too,
+where a call to a provider or a model comes between them (the Data API ends a transaction left idle for three minutes),
+or where one must commit whether or not the other does.
+
+## A list and its total
+
+Give the page's query the total as a column:
+
+```ts
+const page = await keysetPage(db, { tenantId: org.tenantId, after, limit }, (trx) =>
+    trx
+        .selectFrom('items')
+        .select(['id', 'title', 'created_at'])
+        .select((eb) =>
+            eb.selectFrom('items').select(eb.fn.countAll<string>().as('n')).where('org_id', '=', org.id).as('total'),
+        )
+        .where('org_id', '=', org.id),
+)
+const total = Number(page.rows[0]?.total ?? 0)
+```
+
+Not `count(*) over ()`: `keysetPage` adds the cursor to your query, so from the second page on a window counts only the
+rows from the cursor on. An empty page carries no total, which is right for a first page and unknown after a cursor.
+
+## Writes
+
+- A multi-row insert, `.values(rows)`, is one call. A statement's text holds at most 65,536 characters, so split a very
+  large one.
+- Each number of rows is a statement of its own, described once per server and again five minutes later.
+- SSSB's driver sends no `BatchExecuteStatement`, and there is no use for one: it repeats one statement, and returns no
+  rows on Aurora PostgreSQL.
+
+## Raw SQL: cast every parameter
+
+A statement whose parameters are all cast to built-in types is never described:
+
+```ts
+await sql`select id from items where org_id = ${org.id}::uuid and title = ${title}::text`.execute(trx)
+```
+
+- Every parameter, each time it is used. A statement with one uncast parameter is described whole.
+- A one-word built-in name (`uuid`, `text`, `int`, `bigint`, `bool`, `numeric`, `date`, `timestamptz`, `jsonb`; an array
+  `[]` is fine). Not `timestamp with time zone` or `double precision`, not a domain or an enum of yours, not a quoted or
+  schema-qualified name.
+- Never a length: `::varchar(3)` cuts a long value off, where an uncast one is refused.
+
+A statement Kysely builds is described once per server and again five minutes later. Leave it as it is.
+
+## A screen in one statement
+
+What a screen shows around its rows, in bounded numbers, can be one statement with Kysely's `jsonArrayFrom` and
+`jsonObjectFrom`:
+
+```ts
+import { jsonArrayFrom } from 'kysely/helpers/postgres'
+
+const summary = await db.withTenant(org.tenantId, (trx) =>
+    trx
+        .selectNoFrom((eb) => [
+            jsonArrayFrom(
+                eb
+                    .selectFrom('items')
+                    .select(['id', 'title', 'created_at'])
+                    .where('org_id', '=', org.id)
+                    .orderBy('created_at', 'desc')
+                    .limit(5),
+            ).as('newest'),
+            eb.selectFrom('items').select(eb.fn.countAll<string>().as('n')).where('org_id', '=', org.id).as('total'),
+        ])
+        .executeTakeFirstOrThrow(),
+)
+```
+
+Row-level security applies to each sub-select. A list that can grow still pages through `keysetPage`: this is for what
+stands beside it. What it changes:
+
+- **A value inside the JSON comes back as JSON**, whatever its Kysely type says. An instant is a string with an offset
+  (`2026-12-27T10:11:12.123456+00:00`), not a `Date`, and its offset follows the database session's time zone. A
+  `bigint`, a `count(*)` and a `numeric` are numbers, not strings: `9007199254740993` comes back as `9007199254740992`,
+  and `1.10` as `1.1`. Cast such a column to text in the sub-select. `bytea` is hex text (`\x00ff`). A scalar sub-select
+  beside the arrays, as `total` above, is not JSON and reads as any column does.
+- **The 1 MiB response limit is the whole statement's.** Two reads of 600 kB each pass; one statement holding both is
+  refused.
+- **It fails or succeeds whole.**
+
+## Audited reads
+
+A read that must be on the trail does its check, the count its rate limit needs and `recordAuditEventIn` in one
+`withTenant`, and returns the secret only after that commits (SSSB's guide, topic `data`). One block is also the cheapest
+way to write it. A limit that must hold against requests at the same instant needs a lock taken first, as any count does.
+
+## What saves no call
+
+- **Indexes that lead with `tenant_id`.** Every read of a tenant table is filtered by it, under row-level security.
+  Without it in the index, an index-only read can become an index scan with a filter. The generated app's
+  `apps/starter/src/app-config/db/migrations/1002_items_keyset_index.ts` is the shape for a paged list:
+  `(tenant_id, org_id, created_at desc, id desc)`.
+- **Page sizes under 1 MiB.** A larger response fails, where `pg` would return it. `keysetPage` caps a page at 100 rows:
+  keep a list's columns narrow, and fetch a large field one row at a time.
+- **A minimum capacity above 0.** `SssbApp` keeps 1 for a production stack and 0 for any other, with no parameter for
+  it. A paused cluster makes the first request wait for its resume, about 15 seconds or more (`data-api.md` in SSSB's
+  runbooks, "A paused cluster").
+
+## Left out
+
+A first read sent beside the read of the caller's role, and thrown away if the role turns out otherwise, is not here: a
+safe form has to settle the abandoned read without letting the refusal depend on it, and the timing line has not yet
+shown a route that needs it.
+
+The kit's bell feed still reads its list and its unread count as two statements (safeinsights/sssb#1258).
