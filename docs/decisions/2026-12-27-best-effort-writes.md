@@ -34,8 +34,11 @@ first, on one `withTenant`.
 - **The one-call read (safeinsights/sssb#1233) does not reach these**, which are writes.
 - **A database function doing both inserts in one call** would shorten the chain, but it has to switch role in its body,
   which SSSB's rules bar. Not tried.
-- **Under a fixed org source** each write looks the tenant and the team up for itself. Sharing the answer would save 2
-  calls and no time, since the two look up side by side. Left.
+
+Two savings remain that keep both transactions, read from the source and not measured, filed as safeinsights/sssb#1256.
+Under a fixed org source each write reads the tenant and then the team: sharing the answer between the writes would save
+calls and no time, since they read side by side, but one joined read would take a call off the chain. And casting every
+parameter of the two inserts would spare a new server their describes.
 
 ## The budget stays at a second
 
@@ -51,4 +54,5 @@ safeinsights/sssb#1230 a first sighting was 26 calls on a new server, against 12
 ## The test
 
 `data-api-budget.contract.test.ts` now runs the two recorders themselves, not the two statements under them. It holds
-the counts for both org sources, and checks that both rows are there and that neither recorder gave up.
+the counts for both org sources, and checks that both rows are there and that neither recorder gave up. It starts the
+two side by side itself, so `configured-auth.test.ts` holds the auth port to doing the same.

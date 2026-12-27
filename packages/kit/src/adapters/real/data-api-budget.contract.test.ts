@@ -54,8 +54,9 @@ const docket = () => ({
 const failures: string[] = []
 
 /**
- * A session's first request in a team, as the auth port hands it to its two recorders (safeinsights/sssb#1231): side by
- * side, each writing in a transaction of its own. Both remember nothing, as on a server that has not seen the session.
+ * A session's first request in a team, handed to the two recorders (safeinsights/sssb#1231) as the auth port hands it:
+ * side by side (../configured-auth.test.ts holds the port to that), each writing in a transaction of its own. Both
+ * remember nothing, as on a server that has not seen the session.
  * Returns the check that both rows are there, run outside the measure.
  */
 async function firstSighting(source: 'provider' | 'fixed'): Promise<() => Promise<void>> {
