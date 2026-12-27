@@ -1,7 +1,7 @@
 /**
  * Walking a tour in a Playwright spec, step by step, as a viewer does (press Next, read, press Next), and failing the
  * step that misses (safeinsights/sssb#920). Shipped through `@sssb/kit/testing/e2e`, so it is SEAM-FREE and imports
- * nothing (scripts/build-testing-e2e.mjs refuses anything else): the spec hands it the tour, from the app's own tours
+ * only the seam-free files scripts/build-testing-e2e.mjs allows (it refuses anything else): the spec hands it the tour, from the app's own tours
  * seam, and the page, which it reaches only through the methods `TourPage` names.
  *
  * THE SETTLED SIGNAL. The bar counts the current step's misses (`data-step-misses`), and that count is 0 when a step
@@ -12,9 +12,9 @@
  *
  * THE WATCHERS. Three faults a miss count cannot see, each judged in the page as the ghost cursor acts, each on by
  * default with an opt-out of its own (`TourWatchers`):
- * - `hiddenPress`: the ghost pressed an element the viewer cannot see (no box, or hidden by `display`, `visibility` or
- *   `opacity`, an element fading in excepted), unless it is a control one of whose labels they can (a switch's visually
- *   hidden input);
+ * - `hiddenPress`: the ghost pressed an element the viewer cannot see (not shown, as the driver judges it in
+ *   demo-static/tour/shown.ts, or fully transparent, an element fading in excepted), unless it is a control one of whose
+ *   labels they can see (a switch's visually hidden input);
  * - `ringContrast`: the click ring, as drawn (its colour and its two edges), has less than 3:1 against the fill of the
  *   control it lands on;
  * - `typingOutsideLight`: the ghost typed into a field outside the lit target while a light was up.
@@ -23,6 +23,8 @@
  * input a button's handler clicks) is skipped; one the app makes later (from a timer, after an `await`) while the bar
  * is driving is judged as if it were the ghost's.
  */
+
+import { whyUnshown } from '../demo-static/tour/shown'
 
 /** A tour as the walk needs it: its id, its steps (only counted) and whether it opens on a page of its own. */
 export interface WalkableTour {
@@ -56,9 +58,9 @@ export interface TourLocator {
 /* eslint-disable @typescript-eslint/no-explicit-any -- see above: `any` is what lets a Playwright `Page` be a `TourPage` */
 export interface TourPage {
     getByTestId(testId: string): TourLocator
-    evaluate(pageFunction: (arg: any) => unknown, arg: any): Promise<any>
+    evaluate(pageFunction: ((arg: any) => unknown) | string, arg?: any): Promise<any>
     waitForFunction(pageFunction: (arg: any) => unknown, arg: any, options?: { timeout?: number }): Promise<unknown>
-    addInitScript(script: (arg: any) => unknown, arg: any): Promise<unknown>
+    addInitScript(script: ((arg: any) => unknown) | string, arg?: any): Promise<unknown>
     exposeFunction(name: string, callback: (text: string) => void): Promise<unknown>
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
@@ -335,6 +337,10 @@ export async function watchTour(page: TourPage, watchers?: TourWatchers): Promis
             state = mine
         }
         state.options = options
+        // The watchers judge "shown" as the driver does: its source goes into the page first (the page has no imports).
+        const shown = `document.__sssbTourWhyUnshown = ${whyUnshown.toString()}`
+        await page.addInitScript(shown)
+        await page.evaluate(shown)
         await page.addInitScript(installWatchers, options)
         await inPage(page, installWatchers, options)
         state.installed = true
@@ -408,7 +414,7 @@ declare function __sssbTourWatchFault(text: string): void
  * page's globals and the binding faults are reported through.
  */
 function installWatchers(options: { hiddenPress: boolean; ringContrast: boolean; typingOutsideLight: boolean }) {
-    const flag = document as unknown as { __sssbTourWatching?: boolean }
+    const flag = document as unknown as { __sssbTourWatching?: boolean; __sssbTourWhyUnshown: typeof whyUnshown }
     if (flag.__sssbTourWatching) return
     flag.__sssbTourWatching = true
 
@@ -469,17 +475,13 @@ function installWatchers(options: { hiddenPress: boolean; ringContrast: boolean;
     }
 
     /**
-     * Why the viewer cannot see `element`, or null: it has no box, or it or an ancestor is `display: none`,
-     * `visibility: hidden` or fully transparent. An ancestor on its way in (a menu fading in, whose opacity has a
-     * transition or an animation) is not counted: the press landed as it appeared.
+     * Why the viewer cannot see `element`, or null: it is not shown (demo-static/tour/shown.ts), or it or an ancestor is
+     * fully transparent. An ancestor on its way in (a menu fading in, whose opacity has a transition or an animation) is
+     * not counted: the press landed as it appeared.
      */
-    const unseen = (element: Element): string | null => {
-        const box = element.getBoundingClientRect()
-        if (box.width === 0 || box.height === 0) return 'it has no box'
-        if (getComputedStyle(element).visibility === 'hidden') return 'visibility: hidden'
+    const faded = (element: Element): string | null => {
         for (let node: Element | null = element; node; node = node.parentElement) {
             const style = getComputedStyle(node)
-            if (style.display === 'none') return `display: none on ${describe(node)}`
             if (Number(style.opacity) !== 0) continue
             const fading =
                 node.getAnimations().length > 0 ||
@@ -504,12 +506,8 @@ function installWatchers(options: { hiddenPress: boolean; ringContrast: boolean;
             if (!ghostAtWork()) return
             const target = event.target
             if (options.hiddenPress) {
-                // A control drawn by its label (a switch or a checkbox whose native input is visually hidden) is seen
-                // where its label is.
-                const labels = 'labels' in target ? [...((target as HTMLInputElement).labels ?? [])] : []
-                const why = unseen(target)
-                if (why && !labels.some((label) => unseen(label) === null))
-                    report(`the ghost pressed ${describe(target)}, which the viewer cannot see (${why})`)
+                const why = flag.__sssbTourWhyUnshown(target, faded)
+                if (why) report(`the ghost pressed ${describe(target)}, which the viewer cannot see (${why})`)
             }
             if (options.ringContrast) {
                 const ring = document.getElementById('sssb-tour-cursor-ring')

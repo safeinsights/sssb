@@ -16,7 +16,8 @@
  * storyboard — twenty lines you can scan — and the driver (./driver.ts) is the only thing that
  * executes them.
  *
- * SELECTOR CONVENTION: any CSS selector resolves, but prefer a role-named hook that survives a
+ * SELECTOR CONVENTION: any CSS selector resolves (`click`, `move` and `type` take the first match that is SHOWN, else
+ * the first match, so a list of alternatives such as a folded menu's item and a header link works), but prefer a role-named hook that survives a
  * restyle. Existing `data-testid` attributes ARE such hooks and are reused rather than duplicated;
  * `data-tour="..."` is added only where a screen has no stable hook (see docs/recipes or /sssb:new-tour).
  */
@@ -27,9 +28,10 @@ export type TourAction =
      * Move, ripple, then fire a REAL click — React handles it exactly like a user's. A click in a step's `script` lands
      * early, a beat after the ring starts, so the ring plays on over what the press did; a click in its `advance` lands
      * late, after the ring and a pause, so the viewer registers it before the page changes. The optional third item
-     * (`{ lands: 'early' | 'late' }`) overrides that for this click.
+     * overrides that for this click (`{ lands: 'early' | 'late' }`), and `{ optional: true }` skips it, with no miss,
+     * when nothing matching is shown (a menu button where the nav is not folded).
      */
-    | ['click', string, { lands?: 'early' | 'late' }?]
+    | ['click', string, { lands?: 'early' | 'late'; optional?: boolean }?]
     /** Move, focus, hide the cursor, and type character by character (native setter + input event, so
      *  controlled components update). While a tour replays for Back, or the viewer presses Next mid-type, the whole value
      *  is set at once, with the one `input` event the last character would have sent. */

@@ -79,6 +79,7 @@ const ALLOWED = new Set([
     'src/core/sha1.ts',
     'src/core/totp.ts',
     'src/core/webhook-hmac.ts',
+    'src/demo-static/tour/shown.ts',
     'src/testing/tour-walk.ts',
     'src/testing/webhook-card.ts',
 ])
