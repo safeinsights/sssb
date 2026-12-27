@@ -69,9 +69,11 @@ no such index, so its second write was a second audit row.
   **a slug's organization id at Clerk** (`recentOrgIds` in `adapters/real/auth.ts`, ten seconds), and **the scopes the
   audit list minted** (`db/audit-list-scope.ts`): access rests on each. Two copies ask the provider at most twice.
 - **Handles and code**: the ports and strategies, the `built` maps keyed by a database handle, the replay's scan plans
-  (keyed the same way, and only the tick reads them), the replay stores (a deployment's claims are in the database), the
-  server seam's loaded module, React's per-render `cache`s, the `AsyncLocalStorage`s, and the erasure log's key, a
-  secret only the tick and routes read.
+  (keyed the same way, and only the tick reads them), the replay stores (a deployment's claims are in the
+  database, but for the deprecated `verifyMailgunWebhook`'s), the
+  server seam's loaded module, React's per-render `cache`s, the `AsyncLocalStorage`s, the Data API's wait for a resuming
+  cluster, and the erasure log's key, a secret only the tick and routes read. The `Intl` formatters `core/time-zone.ts`
+  keeps are cheap to make twice.
 - **What the app's files make**: the composed catalogs (`i18n/request.ts`) and the emails' brand. On `globalThis` an
   edited message would never show under `next dev`, since a hot reload replaces the module and not the global.
 - **The simulated world's own** (catch stores' counters, the reset queue, the hosted demo's compose queue, the loud

@@ -20,7 +20,8 @@
  * "The process", here and in what says so elsewhere, is this copy of the kit: a server loads one for pages and one for
  * route handlers, a request is served by one of them throughout, and what one notes the other does not know. The maps
  * are never shared through `../core/process-state.ts`, since `authorize` rests on them
- * (docs/decisions/2026-12-27-process-wide-state.md in SSSB's repository). Only the count of writes below is.
+ * (docs/decisions/2026-12-27-process-wide-state.md in SSSB's repository). Only the count of writes
+ * below is the whole process's.
  */
 
 /** Each org row read: its tenant's id and its slug, by its id. What tells a slug apart from another org's id. */
