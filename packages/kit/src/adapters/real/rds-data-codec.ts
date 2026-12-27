@@ -28,7 +28,8 @@ import type { ArrayValue, ColumnMetadata, Field, SqlParameter } from '@aws-sdk/c
 // SQL scanning
 // ---------------------------------------------------------------------------------------------
 
-const IDENT_CHAR = /[A-Za-z0-9_$\u0080-￿]/
+/** A character an identifier may hold after its first. */
+export const IDENT_CHAR = /[A-Za-z0-9_$\u0080-￿]/
 
 /** A stretch of SQL: real code, or something Postgres reads as one token whose inside is not code. */
 export interface SqlSegment {
@@ -253,6 +254,54 @@ export function describableSql(sql: string): string {
         }
         return sql.slice(i)
     }
+}
+
+/** Statements that leave every table's columns as they were. */
+const KEEPS_SCHEMA = new Set([
+    'select',
+    'insert',
+    'update',
+    'delete',
+    'merge',
+    'with',
+    'values',
+    'table',
+    'explain',
+    'set',
+    'show',
+    'savepoint',
+    'release',
+    'notify',
+    'declare',
+    'fetch',
+    'move',
+    'close',
+    'copy',
+    'analyze',
+    'analyse',
+    'refresh',
+])
+
+/**
+ * Whether `sql` may change what another statement's parameters are, for everyone: anything but the statements above and
+ * below, by its leading keyword. `DO` and `CALL` count, since they may. A `SELECT` of a function that alters a table is
+ * not seen.
+ */
+export function mayChangeSchema(sql: string): boolean {
+    const keyword = leadingKeyword(sql)
+    return !KEEPS_SCHEMA.has(keyword) && !SETS_APART.has(keyword)
+}
+
+/** Statements that change no schema, but after which a transaction's answers and everyone else's are not each other's. */
+const SETS_APART = new Set(['lock', 'rollback', 'truncate', 'reset', 'discard'])
+
+/**
+ * Whether what the transaction that sends `sql` knows of a statement is its own from then on, though the schema is as it was:
+ * a lock a PREPARE waits for, a `ROLLBACK TO` that takes a change back, or a `search_path` of its own or reset, under which
+ * the same name is another table.
+ */
+export function setsApart(sql: string): boolean {
+    return SETS_APART.has(leadingKeyword(sql)) || /search_path/i.test(sql)
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -17,6 +17,12 @@ const SERVER = 'packages/kit/src/server-lib'
 
 /** Two workers on one row, on real Postgres. */
 const overlap = /** @type {const} */ ({ suite: 'contract', project: 'kit', test: `${DB}/overlap.contract.test.ts` })
+/** The RDS Data API driver's describe, on real Postgres through the emulator. */
+const describing = /** @type {const} */ ({
+    suite: 'contract',
+    project: 'kit',
+    test: 'packages/kit/src/adapters/real/rds-data-describe.contract.test.ts',
+})
 const unit = (/** @type {string} */ test) => /** @type {const} */ ({ suite: 'unit', project: 'kit', test })
 
 /** @type {Drill[]} */
@@ -201,6 +207,23 @@ export const DRILLS = [
         leave: 'if (hasSecondFactor(user)) return',
         ...unit(`${SERVER}/second-factor.test.ts`),
         fails: 'refuses an older one, with the age it asks for',
+    },
+    // ---- what the Data API driver asks about a statement ----
+    {
+        id: 'describe-one-statement',
+        file: `${DB}/migrations/0047_describe_statement.ts`,
+        take: "IF p_sql IS NULL OR pg_catalog.strpos(p_sql, ';') OPERATOR(pg_catalog.>) 0 THEN",
+        leave: 'IF p_sql IS NULL THEN',
+        ...describing,
+        fails: 'what follows the semicolon does not run',
+    },
+    {
+        id: 'describe-own-schema',
+        file: 'packages/kit/src/adapters/real/rds-data-dialect.ts',
+        take: 'if (transactionId && ownTypes) {',
+        leave: 'if (false) {',
+        ...describing,
+        fails: 'it asks again about a column it has retyped',
     },
     // ---- what the server may reach ----
     {

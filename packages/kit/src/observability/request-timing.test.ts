@@ -474,7 +474,9 @@ describe('the request-timing line', () => {
             }
             const text = 'sql' in command.input ? (command.input.sql ?? '') : ''
             sent.push(text)
-            if (text.includes('format_type(w.oid')) {
+            if (text.includes('has_function_privilege'))
+                return { records: [[{ booleanValue: true }]], columnMetadata: [] }
+            if (text.includes('public.sssb_describe(CAST')) {
                 return { records: [[{ arrayValue: { stringValues: ['integer'] } }]], columnMetadata: [] }
             }
             return { records: [], columnMetadata: [] }
@@ -488,17 +490,17 @@ describe('the request-timing line', () => {
                 response.end('ok')
             }
         }
-        // Cold, outside a transaction: the describe opens one of its own (begin, prepare, read, deallocate, rollback).
+        // Cold, outside a transaction: one call describes the statement.
         answer(() => sql`select ${1} as n`.execute(db))
-        expect(await ask('/')).toMatchObject({ dbCalls: 1, dbDescribeCalls: 5, dbAcquires: 0 })
+        expect(await ask('/')).toMatchObject({ dbCalls: 1, dbDescribeCalls: 1, dbAcquires: 0 })
         // Warm: the types are cached, so only the statement.
         expect(await ask('/')).toMatchObject({ dbCalls: 1, dbDescribeCalls: 0 })
-        // Cold, inside a transaction: begin, the statement and commit are work; prepare, read and deallocate describe.
+        // Cold, inside a transaction: begin, the statement and commit are work, the describe is one call there too.
         answer(() => db.transaction().execute((trx) => sql`select ${2} as m`.execute(trx)))
         const line = await ask('/')
-        expect(line).toMatchObject({ dbCalls: 3, dbDescribeCalls: 3 })
+        expect(line).toMatchObject({ dbCalls: 3, dbDescribeCalls: 1 })
         expect(line.dbWallMs).toBeGreaterThanOrEqual(line.dbMs + line.dbDescribeMs - 1)
-        expect(sent.filter((text) => text.startsWith('PREPARE sssb_describe_'))).toHaveLength(2)
+        expect(sent.filter((text) => text.includes('public.sssb_describe(CAST'))).toHaveLength(2)
         await db.destroy()
     })
 })

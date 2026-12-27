@@ -351,11 +351,7 @@ describe('SSSB on the RDS Data API driver (contract, through the emulator)', () 
         const first = await callsDuring(() => shape(1))
         const second = await callsDuring(() => shape(2))
         expect(first.map((c) => c.operation)).toEqual([
-            'BeginTransaction',
-            'ExecuteStatement', // PREPARE
-            'ExecuteStatement', // read pg_prepared_statements
-            'ExecuteStatement', // DEALLOCATE
-            'RollbackTransaction',
+            'ExecuteStatement', // public.sssb_describe
             'ExecuteStatement', // the statement itself, autocommitted
         ])
         expect(second.map((c) => c.operation)).toEqual(['ExecuteStatement'])

@@ -10,7 +10,7 @@ import type { DB } from './schema'
  * on the RDS Data API every statement is its own HTTPS call (ADR-0004, addendum 2026-11-16); on `pg` and
  * pglite it is simply one round trip fewer. Transaction-scoped, so it is safe under pooling, required
  * under pglite (whose default user bypasses RLS), and the only shape that survives the Data API's
- * connection reset between transactions.
+ * connection reset between transactions. The tenant id is cast so that the Data API driver need not ask its type.
  *
  * If the work throws and the rollback that follows throws too, the work's error is the one thrown (safeinsights/sssb#189):
  * `transactionKeepingWorkError` below says how, and `keepRollbackFailure` what is kept of the other.
@@ -21,7 +21,7 @@ export async function runWithTenant<T>(
     fn: (trx: Transaction<DB>) => Promise<T>,
 ): Promise<T> {
     return transactionKeepingWorkError(db, async (trx) => {
-        await sql`SELECT set_config('role', 'app_user', true), set_config('app.current_tenant', ${tenantId}, true)`.execute(
+        await sql`SELECT set_config('role', 'app_user', true), set_config('app.current_tenant', ${tenantId}::text, true)`.execute(
             trx,
         )
         return fn(trx)

@@ -72,6 +72,7 @@ const MIGRATIONS = [
     '0044_personal_token_hardening',
     '0045_login_sweep',
     '0046_personal_token_cap_and_app_revoke',
+    '0047_describe_statement',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */

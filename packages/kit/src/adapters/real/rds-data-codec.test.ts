@@ -5,6 +5,8 @@ import {
     decodeField,
     describableSql,
     isMultistatement,
+    mayChangeSchema,
+    setsApart,
     leadingKeyword,
     normalizeDatabaseError,
     RdsDataDatabaseError,
@@ -152,6 +154,62 @@ describe('isMultistatement: a `;` in code with more SQL after it', () => {
         expect(unsupportedStatement('select 1; select 2', true)).toMatch(/more than one statement/)
         expect(unsupportedStatement('select 1; select 2', false)).toMatch(/more than one statement/)
         expect(unsupportedStatement('select 1;', true)).toBeNull()
+    })
+})
+
+describe('mayChangeSchema: anything not known to keep the schema', () => {
+    it.each([
+        'select 1',
+        '/* tag */ (select 1)',
+        'with a as (select 1) insert into t select * from a',
+        'INSERT INTO t DEFAULT VALUES',
+        'update t set a = 1',
+        'delete from t',
+        'merge into t using s on true when matched then do nothing',
+        'values (1)',
+        'explain select 1',
+        'set local statement_timeout = 1000',
+        'savepoint a',
+        'release savepoint a',
+        'truncate t',
+        'lock table t',
+        'rollback to savepoint a',
+        'set local search_path = a, b',
+        'notify changed',
+        'fetch 10 from c',
+        'refresh materialized view v',
+        'reset all',
+    ])('keeps it: %s', (sql) => {
+        expect(mayChangeSchema(sql)).toBe(false)
+    })
+    it.each([
+        'alter table t add column a int',
+        '-- a note\ncreate table t (a int)',
+        'drop table t',
+        'comment on table t is null',
+        'do $$ begin end $$',
+        'call p()',
+        'grant select on t to app_user',
+        'something new',
+    ])('may change it: %s', (sql) => {
+        expect(mayChangeSchema(sql)).toBe(true)
+    })
+})
+
+describe('setsApart: what makes a transaction’s answers its own', () => {
+    it.each([
+        ['lock table t', true],
+        ['truncate t', true],
+        ['rollback to savepoint a', true],
+        ['set local search_path = a, b', true],
+        ["select set_config('search_path', 'a', true)", true],
+        ["select set_config('role', 'app_user', true)", false],
+        ['insert into t default values', false],
+        ['savepoint a', false],
+        ['reset all', true],
+        ['notify changed', false],
+    ])('%s: %s', (sql, expected) => {
+        expect(setsApart(sql)).toBe(expected)
     })
 })
 
