@@ -126,6 +126,7 @@ import {
     registryLockProblems,
     registryPackument,
 } from './pack-and-consume/checks.mjs'
+import { contractPorts } from './pack-and-consume/contract-ports.mjs'
 import { WORKAROUNDS, unusedWorkarounds } from './pack-and-consume/workarounds.mjs'
 import { standIns } from '../packages/tools/src/commands/check-server.js'
 import { candidateNotes } from './release.mjs'
@@ -1022,7 +1023,7 @@ function unitTests() {
 /**
  * Each app's contract suite (`tests/contract`, which calls `@sssb/kit/testing/contract`) RUN from the tarball, under
  * the consumer's own contract config, on an embedded Postgres of its own (`embedded-postgres`, the starter's
- * devDependency and the framework's optional peer) on a free port; CONTRACT_DATABASE_URL is blanked so a developer's
+ * devDependency and the framework's optional peer) on the shape's contract port; CONTRACT_DATABASE_URL is blanked so a developer's
  * server is never used. Held, like the unit suite, to every contract test the PACKED registry names.
  */
 function contractTests() {
@@ -2225,14 +2226,13 @@ function notice(note) {
 
 const started = Date.now()
 const port = await freePort()
-// The consumer's contract suites' embedded Postgres: a free port, never the per-checkout one this repo's own uses.
-const contractPort = await freePort()
+// The consumer's contract suites' embedded Postgres, one port per shape (./pack-and-consume/contract-ports.mjs).
+const { multiApp: contractPort, generated: generatedContractPort } = contractPorts(REPO)
 const generatedPort = await freePort()
 // The local server the release notes' install recipe takes the tarballs from.
 const notesPort = await freePort()
 // The local registry the by-version install recipe resolves `@sssb/*` from.
 const registryPort = await freePort()
-const generatedContractPort = await freePort()
 console.log(
     `pack and consume (${[RUN_MULTI_APP && 'multi-app', RUN_GENERATED && 'generated'].filter(Boolean).join(' and ')}): ${BASE}`,
 )

@@ -70,6 +70,16 @@ describe('portForRoot', () => {
         }
     })
 
+    // A port in the OS's ephemeral range can be taken by an outbound connection before Postgres binds it
+    // (safeinsights/sssb#1227). macOS's starts at 49152, Linux's at 32768.
+    it('keeps every contract database port, the default and each worktree’s, below both ephemeral ranges', () => {
+        const roots = [
+            MAIN,
+            ...Array.from({ length: 2000 }, (_, i) => path.join('/r', '.claude', 'worktrees', `w${i}`)),
+        ]
+        for (const root of roots) expect(portForRoot(root, 'contractPg', {})).toBeLessThan(32_768)
+    })
+
     it('lets an explicit env var win, which is the one-off isolated-run escape hatch', () => {
         expect(portForRoot(MAIN, 'showcase', { SHOWCASE_PORT: '3210' })).toBe(3210)
         expect(portForRoot(WORKTREE, 'showcase', { SHOWCASE_PORT: '3210' })).toBe(3210)

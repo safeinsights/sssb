@@ -18,8 +18,8 @@ import { makeTestTmpDir } from '../../testing/tmp-dir'
  * Two modes, picked by the environment and the same for every caller:
  *  - CONTRACT_DATABASE_URL set (CI's service container): that server, which several suites share, each in its own
  *    database. The URL must be a SUPERUSER's, to a database that already exists (`postgres`).
- *  - unset (a developer's machine): an embedded-postgres of the suite's own, on `port` (or CONTRACT_PG_PORT), its
- *    data in a scratch directory, stopped when the suite ends. `embedded-postgres` is an OPTIONAL peer of
+ *  - unset (a developer's machine): an embedded-postgres of the suite's own, on `port` (or CONTRACT_PG_PORT), or on
+ *    another port when that one turns out to be taken (PORT_TRIES), its data in a scratch directory, stopped when the suite ends. `embedded-postgres` is an OPTIONAL peer of
  *    @sssb/kit, loaded only in this mode (docs/decision-log.md, "The contract runner ships in @sssb/kit/testing").
  */
 
@@ -56,7 +56,10 @@ export interface ContractServer {
 }
 
 export interface ContractServerOptions {
-    /** The embedded server's port; CONTRACT_PG_PORT when omitted. Unused when CONTRACT_DATABASE_URL is set. */
+    /**
+     * The embedded server's port; CONTRACT_PG_PORT when omitted. A taken one is replaced (PORT_TRIES). Unused when
+     * CONTRACT_DATABASE_URL is set.
+     */
     port?: number | undefined
 }
 
@@ -136,61 +139,129 @@ const serverProcess = (server: object): ExitWatch | undefined => {
     return typeof child === 'object' && child !== null && 'once' in child ? (child as ExitWatch) : undefined
 }
 
+/** How many ports a suite's embedded server tries, the one it was given included, before it gives up. */
+export const PORT_TRIES = 5
+
+/**
+ * Where a replacement port comes from: below Linux's ephemeral range (32768) and macOS's (49152), so the OS never hands
+ * one to an outbound connection, and clear of the ports `@sssb/tools/ports` gives out.
+ */
+const RETRY_PORTS = { start: 30_000, size: 2_768 }
+
+/**
+ * Whether the server's log says its port is in someone else's hands. A port taken on one of `localhost`'s two addresses
+ * only is taken too: Postgres starts on the other one, and the suite's client may reach whoever holds the first.
+ */
+const portTaken = (log: string): boolean =>
+    /could not bind IPv[46] address "[^"]*": Address already in use|lock file "[^"]*\.s\.PGSQL\.\d+\.lock" already exists/.test(
+        log,
+    )
+
+function otherPort(tried: readonly number[]): number {
+    let port: number
+    do port = RETRY_PORTS.start + Math.floor(Math.random() * RETRY_PORTS.size)
+    while (tried.includes(port))
+    return port
+}
+
+interface EmbeddedServer {
+    readonly port: number
+    stop(): Promise<void>
+}
+
+/** One server on one port, from a data directory of its own: the running server, or that the port was taken. */
+async function startOnPort(label: string, port: number): Promise<EmbeddedServer | { taken: string }> {
+    const EmbeddedPostgres = await loadEmbeddedPostgres()
+    const log = embeddedServerLog(process.env['SSSB_CONTRACT_PG_LOG'] === '1')
+    // onError stays embedded-postgres's own (console.error).
+    const server = new EmbeddedPostgres({
+        databaseDir: makeTestTmpDir(`${label}-pg-`),
+        user: 'postgres',
+        password: 'postgres',
+        port,
+        persistent: false,
+        onLog: log.onLog,
+    })
+    try {
+        await server.initialise()
+        await server.start()
+    } catch (error) {
+        // embedded-postgres stops every server it made when the process exits, and waits for good on one already gone:
+        // it must not take this one for running.
+        Reflect.set(server, 'process', undefined)
+        if (portTaken(log.tail())) return { taken: log.tail() }
+        // embedded-postgres's `start` rejects with nothing when the server exits before it says it is ready.
+        const cause =
+            error instanceof Error
+                ? error.message
+                : error === undefined
+                  ? 'it exited before it was ready'
+                  : String(error)
+        throw new Error(
+            `the contract suite's embedded Postgres (port ${port}) did not start (${cause}); ${logTail(log.tail())}`,
+            { cause: error },
+        )
+    }
+    if (portTaken(log.tail())) {
+        await server.stop()
+        return { taken: log.tail() }
+    }
+    // A server that dies mid-run (a crash, an OOM kill, a full disk) fails the proofs with client errors only, so
+    // its own reason is printed here, from the log it kept. `close`, not `exit`: it comes after the last of the
+    // server's stderr is read. An orderly shutdown (code 0) was asked for, by the suite or by a Ctrl-C, and says
+    // nothing.
+    let stopping = false
+    let exited = false
+    serverProcess(server)?.once('close', (code, signal) => {
+        exited = true
+        if (stopping || (code === 0 && signal === null)) return
+        console.error(
+            `the contract suite's embedded Postgres (port ${port}) exited before the suite stopped it ` +
+                `(code ${String(code)}, signal ${String(signal)}); ${logTail(log.tail())}`,
+        )
+    })
+    return {
+        port,
+        async stop() {
+            stopping = true
+            // embedded-postgres's stop waits for an exit that a server already gone never sends again; its data
+            // directory is the test's scratch directory, removed when the file ends.
+            if (!exited) await server.stop()
+        },
+    }
+}
+
+/**
+ * The embedded server, on `port` or, when that one was taken between being chosen and being bound, on another: at most
+ * PORT_TRIES of them, each move logged.
+ */
+async function startEmbeddedServer(label: string, port: number): Promise<EmbeddedServer> {
+    const tried = [port]
+    for (;;) {
+        const current = tried[tried.length - 1]!
+        const started = await startOnPort(label, current)
+        if (!('taken' in started)) return started
+        if (tried.length === PORT_TRIES) {
+            throw new Error(
+                `the contract suite's embedded Postgres found each of ${PORT_TRIES} ports taken (${tried.join(', ')}); ` +
+                    logTail(started.taken),
+            )
+        }
+        const next = otherPort(tried)
+        console.warn(
+            `the contract suite's embedded Postgres: port ${current} is taken; ` +
+                `trying port ${next} (try ${tried.length + 1} of ${PORT_TRIES})`,
+        )
+        tried.push(next)
+    }
+}
+
 export async function startContractServer(label: string, options: ContractServerOptions = {}): Promise<ContractServer> {
-    let embedded: { stop(): Promise<void> } | null = null
+    let embedded: EmbeddedServer | null = null
     let serverUrl = process.env['CONTRACT_DATABASE_URL'] ?? ''
     if (!serverUrl) {
-        const port = embeddedPort(options.port)
-        const EmbeddedPostgres = await loadEmbeddedPostgres()
-        const log = embeddedServerLog(process.env['SSSB_CONTRACT_PG_LOG'] === '1')
-        // onError stays embedded-postgres's own (console.error).
-        const server = new EmbeddedPostgres({
-            databaseDir: makeTestTmpDir(`${label}-pg-`),
-            user: 'postgres',
-            password: 'postgres',
-            port,
-            persistent: false,
-            onLog: log.onLog,
-        })
-        try {
-            await server.initialise()
-            await server.start()
-        } catch (error) {
-            // embedded-postgres's `start` rejects with nothing when the server exits before it says it is ready.
-            const cause =
-                error instanceof Error
-                    ? error.message
-                    : error === undefined
-                      ? 'it exited before it was ready'
-                      : String(error)
-            throw new Error(
-                `the contract suite's embedded Postgres (port ${port}) did not start (${cause}); ${logTail(log.tail())}`,
-                { cause: error },
-            )
-        }
-        // A server that dies mid-run (a crash, an OOM kill, a full disk) fails the proofs with client errors only, so
-        // its own reason is printed here, from the log it kept. `close`, not `exit`: it comes after the last of the
-        // server's stderr is read. An orderly shutdown (code 0) was asked for, by the suite or by a Ctrl-C, and says
-        // nothing.
-        let stopping = false
-        let exited = false
-        serverProcess(server)?.once('close', (code, signal) => {
-            exited = true
-            if (stopping || (code === 0 && signal === null)) return
-            console.error(
-                `the contract suite's embedded Postgres (port ${port}) exited before the suite stopped it ` +
-                    `(code ${String(code)}, signal ${String(signal)}); ${logTail(log.tail())}`,
-            )
-        })
-        embedded = {
-            async stop() {
-                stopping = true
-                // embedded-postgres's stop waits for an exit that a server already gone never sends again; its data
-                // directory is the test's scratch directory, removed when the file ends.
-                if (!exited) await server.stop()
-            },
-        }
-        serverUrl = `postgres://postgres:postgres@localhost:${port}/postgres`
+        embedded = await startEmbeddedServer(label, embeddedPort(options.port))
+        serverUrl = `postgres://postgres:postgres@localhost:${embedded.port}/postgres`
     }
 
     // Loaded here, not at the top: ./db reaches the migration registry, which imports the app's seam

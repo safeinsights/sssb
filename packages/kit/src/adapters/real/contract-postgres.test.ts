@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
+import { createServer, type Server } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { embeddedServerLog, SERVER_LOG_TAIL, startContractServer } from './contract-postgres'
+import { embeddedServerLog, PORT_TRIES, SERVER_LOG_TAIL, startContractServer } from './contract-postgres'
 
 // A stand-in for embedded-postgres, so no server is started: what it was handed and what the contract server makes of
 // its log is all this file looks at. `start` fails after logging, or starts a "server" (an emitter, where
@@ -14,18 +15,42 @@ const embedded = vi.hoisted(() => ({
     startLogs: true,
     /** What a failed start rejects with: an Error, or nothing, as the real `start` does when postgres exits early. */
     startReason: 'error' as 'error' | 'nothing',
+    /** `start` binds its port for real, and logs what Postgres logs when it cannot. */
+    binds: false,
+    /** Every `start` fails to bind. */
+    bindFails: false,
+    /** How many starts succeed with only one address bound. */
+    halfBound: 0,
+    /** Every port `start` was asked for. */
+    ports: [] as number[],
+    /** Every server `start` left running or failed on: what the exit hook would find as its process. */
+    servers: [] as { process: unknown }[],
 }))
 vi.mock('embedded-postgres', () => ({
     default: class {
         process: EventEmitter | undefined
-        constructor(options: { onLog?: (message: string) => void }) {
+        private port: number
+        constructor(options: { onLog?: (message: string) => void; port: number }) {
             embedded.options = options
+            this.port = options.port
         }
         initialise() {
             if (embedded.startLogs) for (let n = 1; n <= SERVER_LOG_TAIL + 5; n++) this.log(`line ${n}\n`)
             return Promise.resolve()
         }
-        start() {
+        async start() {
+            embedded.ports.push(this.port)
+            embedded.servers.push(this)
+            if (embedded.binds) return this.bind()
+            const taken = 'could not bind IPv4 address "127.0.0.1": Address already in use\n'
+            if (embedded.bindFails) {
+                this.log(`LOG:  ${taken}`)
+                return Promise.reject()
+            }
+            if (embedded.halfBound > 0) {
+                embedded.halfBound--
+                this.log(`LOG:  ${taken}`)
+            }
             if (!embedded.startLogs) return Promise.reject(new Error('cannot find package @embedded-postgres/x'))
             this.log('FATAL:  could not bind IPv4 address\n')
             if (embedded.startFails) {
@@ -35,6 +60,17 @@ vi.mock('embedded-postgres', () => ({
             this.process = new EventEmitter()
             embedded.process = this.process
             return Promise.resolve()
+        }
+        private async bind() {
+            this.process = new EventEmitter()
+            const probe = createServer()
+            const bound = await new Promise<boolean>((resolve) => {
+                probe.once('error', () => resolve(false))
+                probe.listen(this.port, '127.0.0.1', () => probe.close(() => resolve(true)))
+            })
+            if (bound) return
+            this.log('LOG:  could not bind IPv4 address "127.0.0.1": Address already in use\n')
+            throw new Error('postgres exited with code 1')
         }
         stop() {
             embedded.stops++
@@ -57,7 +93,18 @@ describe('the embedded server log', () => {
         error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
         vi.stubEnv('CONTRACT_DATABASE_URL', '')
         vi.stubEnv('SSSB_CONTRACT_PG_LOG', '')
-        Object.assign(embedded, { startFails: true, startLogs: true, startReason: 'error', stops: 0, crashed: false })
+        Object.assign(embedded, {
+            startFails: true,
+            startLogs: true,
+            startReason: 'error',
+            stops: 0,
+            crashed: false,
+            binds: false,
+            bindFails: false,
+            halfBound: 0,
+            ports: [],
+            servers: [],
+        })
     })
     afterEach(() => {
         vi.unstubAllEnvs()
@@ -151,5 +198,61 @@ describe('the embedded server log', () => {
         vi.stubEnv('SSSB_CONTRACT_PG_LOG', '1')
         await startContractServer('echo', { port: 54_329 }).catch(() => undefined)
         expect(log).toHaveBeenCalledWith('FATAL:  could not bind IPv4 address\n')
+    })
+
+    const hold = () =>
+        new Promise<{ server: Server; port: number }>((resolve) => {
+            const server = createServer()
+            server.listen(0, '127.0.0.1', () => {
+                const address = server.address()
+                resolve({ server, port: typeof address === 'object' && address ? address.port : 0 })
+            })
+        })
+
+    it('starts on another port, below every ephemeral range, when its own was bound first, and says so', async () => {
+        embedded.binds = true
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const { server: holder, port } = await hold()
+        try {
+            const started = await startContractServer('taken', { port })
+            const used = Number(new URL(started.url).port)
+            expect(used).not.toBe(port)
+            expect(used).toBeLessThan(32_768)
+            expect(embedded.ports).toEqual([port, used])
+            expect(warn).toHaveBeenCalledExactlyOnceWith(
+                `the contract suite's embedded Postgres: port ${port} is taken; trying port ${used} (try 2 of ${PORT_TRIES})`,
+            )
+            // The server that failed is not one the exit hook waits for.
+            expect(embedded.servers[0]!.process).toBeUndefined()
+            await started.stop()
+        } finally {
+            holder.close()
+        }
+    })
+
+    it('gives up after a bounded number of ports, naming each', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const servers = embedded.ports
+        embedded.startReason = 'nothing'
+        embedded.bindFails = true
+        const failed = await startContractServer('full', { port: 54_329 }).catch((error: unknown) => error)
+        expect(servers).toHaveLength(PORT_TRIES)
+        expect(new Set(servers).size).toBe(PORT_TRIES)
+        expect((failed as Error).message).toContain(
+            `found each of ${PORT_TRIES} ports taken (${servers.join(', ')}); the last of its log:`,
+        )
+        expect(warn).toHaveBeenCalledTimes(PORT_TRIES - 1)
+    })
+
+    it('moves off a port Postgres bound on only one of its addresses, stopping the server it started', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        embedded.startFails = false
+        embedded.halfBound = 1
+        const started = await startContractServer('half', { port: 54_329 })
+        expect(embedded.ports).toHaveLength(2)
+        expect(embedded.stops).toBe(1)
+        expect(warn).toHaveBeenCalledOnce()
+        expect(Number(new URL(started.url).port)).toBe(embedded.ports[1])
+        await started.stop()
     })
 })
