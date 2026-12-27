@@ -259,8 +259,8 @@ export const DRILLS = [
     {
         id: 'tenant-read-outside-transactions',
         file: 'packages/kit/src/adapters/real/rds-data-dialect.ts',
-        take: '): Promise<QueryResult<unknown> | undefined> {\n        if (conn.transactionId) {',
-        leave: '): Promise<QueryResult<unknown> | undefined> {\n        if (false) {',
+        take: 'if (conn.transactionId) {',
+        leave: 'if (false) {',
         ...reading,
         fails: 'refuses a one-call read on a connection with a transaction open',
     },

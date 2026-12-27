@@ -43,10 +43,9 @@ import {
 } from '../db/personal-data-replay'
 import { family } from '../db/family'
 import { tenantSlugForId } from '../db/personal-data-lookups'
-import { readsOnly } from '../db/reads-only'
 import type { DB } from '../db/schema'
 import type { AuthPort } from '../ports/auth'
-import type { DbPort, TenantWork } from '../ports/db'
+import type { DbPort } from '../ports/db'
 import { DatabaseUnavailableError } from '../ports/errors'
 import {
     type ErasureLogDeps,
@@ -1124,12 +1123,11 @@ function portIn(db: DbPort, tenantId: string, trx: Transaction<DB>): DbPort {
     return {
         isolation: db.isolation,
         getDb: () => trx,
-        withTenant: <U>(id: string, fn: (inner: Transaction<DB>) => Promise<U>, work?: TenantWork): Promise<U> => {
+        withTenant: <U>(id: string, fn: (inner: Transaction<DB>) => Promise<U>): Promise<U> => {
             if (id !== tenantId) {
                 return Promise.reject(new Error('SSSB personal data: one transaction holds one tenant'))
             }
-            // The transaction writes for others, so its database cannot refuse this work's writes; what it can see, it does.
-            return fn(work?.readOnly === true ? readsOnly(trx) : trx)
+            return fn(trx)
         },
         ready: () => db.ready(),
         migrateToLatest: () => db.migrateToLatest(),

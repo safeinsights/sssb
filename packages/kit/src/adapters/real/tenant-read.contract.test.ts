@@ -719,7 +719,9 @@ describe('the Data API driver', () => {
         const quotes = (trx: Transaction<DB>) => sql<{ x: string }>`select repeat('"', 300000) as x`.execute(trx)
         expect((await port.withTenant(harbor.id, quotes, readOnly)).rows[0]!.x).toHaveLength(300_000)
         expect(sent).toEqual([expect.stringContaining(READ), ...IN_A_TRANSACTION])
-        expect(warn.mock.calls).toEqual([[expect.stringContaining('failed in one Data API call (no SQLSTATE)')]])
+        expect(warn.mock.calls).toEqual([
+            [expect.stringContaining('failed in one Data API call (RdsDataDatabaseError)')],
+        ])
         // One that is over it either way fails, as it does in ordinary work.
         const over = (trx: Transaction<DB>) => sql`select repeat('x', 1100000) as x`.execute(trx)
         expect(await outcomeOf(port.withTenant(harbor.id, over, readOnly))).toMatch(/response size limit/)
@@ -734,10 +736,17 @@ describe('the Data API driver', () => {
             driver(emulator, (statement) => {
                 if (statement.includes(READ)) throw Object.assign(new Error(message), { name })
             })
-        const aRow = failing('DatabaseErrorException', 'ERROR: packet too large')
-        expect(await aRow.port.withTenant(harbor.id, count, readOnly)).toEqual([{ n: '30' }])
-        expect(aRow.sent).toEqual([expect.stringContaining(READ), ...IN_A_TRANSACTION])
-        expect(warn).toHaveBeenCalledTimes(1)
+        for (const [name, message] of [
+            ['DatabaseErrorException', 'ERROR: packet too large'],
+            ['BadRequestException', 'Database returned more than the allowed response size limit'],
+            ['UnsupportedResultException', 'The size was too large'],
+        ] as const) {
+            warn.mockClear()
+            const { port, sent } = failing(name, message)
+            expect(await port.withTenant(harbor.id, count, readOnly)).toEqual([{ n: '30' }])
+            expect(sent).toEqual([expect.stringContaining(READ), ...IN_A_TRANSACTION])
+            expect(warn).toHaveBeenCalledTimes(1)
+        }
         // What is not the database's answer, or would only take as long again, is the answer.
         for (const [name, message] of [
             ['AccessDeniedException', 'not authorized to perform rds-data:ExecuteStatement'],

@@ -69,10 +69,11 @@ class TenantReadConnection implements DatabaseConnection {
             (trx) => trx.executeQuery(compiled as CompiledQuery<R>),
             { readOnly: true },
         )
-        // Its code alone: a message can quote a value.
         if (read.failed) {
+            // Its code or its name: a message can quote a value.
+            const { code } = read.failed as { code?: string }
             console.warn(
-                `SSSB db: a read-only read failed in one Data API call (${read.failed.code ?? 'no SQLSTATE'}) and was made in a transaction`,
+                `SSSB db: a read-only read failed in one Data API call (${code ?? read.failed.name}) and was made in a transaction`,
             )
         }
         return result

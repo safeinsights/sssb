@@ -325,7 +325,7 @@ const tenantReadTakes = (sql: string): boolean =>
 
 /** Why a tenant's read is to be made in a transaction, when a call failed first. */
 export interface NotInOneCall {
-    readonly failed?: RdsDataDatabaseError
+    readonly failed?: Error
 }
 
 /** What a call is for: as the timing line has it, but for a tenant's read, which only this driver tells apart. */
@@ -602,8 +602,12 @@ class RdsDataDriver implements Driver {
             const parameters = [tenantId, compiled.sql, values].map((value, i) => toSqlParameter(i + 1, value))
             return { rows: tenantReadRows(await this.statement(TENANT_READ, undefined, parameters, 'read')) }
         } catch (error) {
-            // One that was cut short for its time would only take it again.
-            if (!(error instanceof RdsDataDatabaseError) || /canceling statement/.test(error.message)) throw error
+            // The database's own answers, and the Data API's to a result it will not carry, which may be this one's size: its
+            // columns are JSON. One that was cut short for its time would only take it again.
+            const answered =
+                error instanceof RdsDataDatabaseError ||
+                (error instanceof Error && error.name === 'UnsupportedResultException')
+            if (!answered || /canceling statement/.test(error.message)) throw error
             // The words alone prove nothing: an error can quote a value, and a value can say anything. The catalog is asked.
             if (!NO_TENANT_READ.test(error.message) || (await this.mayReadTenants())) return { failed: error }
             memory.noTenantReadAt = Date.now()
