@@ -118,11 +118,11 @@ describe('the request-timing line', () => {
         expect(raw[0]).not.toContain('private')
     })
 
-    it('says cold until a request Next routed has been answered: a readiness check warms nothing', async () => {
+    it('says cold of the routed requests that start before one is answered: a readiness check is neither', async () => {
         stopRequestTiming()
         startRequestTiming({ write: writer })
-        // A readiness check of `/`, which the proxy redirects: Next routes it nowhere.
-        expect((await ask('/')).cold).toBe(true)
+        // A readiness check of `/`, which the proxy redirects: Next routes it nowhere, so it is neither cold nor warms.
+        expect((await ask('/')).cold).toBe(false)
         handler = async (request, response) => {
             asNext(request, '/[locale]')
             await sleep(30)
@@ -214,8 +214,11 @@ describe('the request-timing line', () => {
         }
     })
 
-    it('ends a HEAD call with its headers, though nobody reads its empty body', async () => {
-        const upstream = http.createServer((_request, response) => void response.end())
+    it('ends a call with an empty body at its headers, though nobody reads the body', async () => {
+        const upstream = http.createServer((_request, response) => {
+            response.setHeader('content-length', '0')
+            response.end()
+        })
         await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
         const port = (upstream.address() as AddressInfo).port
         try {
@@ -227,11 +230,15 @@ describe('the request-timing line', () => {
                         .on('error', reject)
                         .end(),
                 )
+                // A GET whose caller reads only the status of an empty answer.
+                await new Promise<void>((resolve, reject) =>
+                    http.get({ host: '127.0.0.1', port, path: '/' }, () => resolve()).on('error', reject),
+                )
                 await sleep(80)
                 response.end('ok')
             }
             const line = await askFor('/', '/head')
-            expect(line.otherCalls).toBe(1)
+            expect(line.otherCalls).toBe(2)
             expect(line.otherMs).toBeLessThan(40)
             expect(line.appMs).toBeGreaterThanOrEqual(75)
         } finally {

@@ -114,7 +114,7 @@ class RequestRecord {
             route,
             method: this.#method,
             status,
-            cold: this.#cold,
+            cold: this.#cold && route !== null,
             aborted,
             totalMs: tenths(totalMs),
             appMs: tenths(Math.max(0, totalMs - this.#outside.total)),
@@ -161,8 +161,9 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
 
     const write = options.write ?? ((line: string) => console.info(line))
     const requests = new AsyncLocalStorage<RequestRecord>()
-    // Cold: no response to a request Next routed had closed when this one started. A request routed nowhere (the
-    // proxy's redirect of `/`, which a load balancer's or the Lambda Web Adapter's readiness check gets) warms nothing.
+    // Cold: a request Next routed, started before any other routed request's response had closed. A request routed
+    // nowhere (the proxy's redirect of `/`, which a load balancer's or the Lambda Web Adapter's readiness check gets) is
+    // never cold, and warms nothing.
     let warm = false
     let stopped = false
 
@@ -242,7 +243,11 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
         }
         if (!pending.has(request)) return
         // A response with no body to read (HEAD, 204, 304) may never emit 'end' unless its reader resumes it.
-        const bodiless = request.method === 'HEAD' || response?.statusCode === 204 || response?.statusCode === 304
+        const bodiless =
+            request.method === 'HEAD' ||
+            response?.statusCode === 204 ||
+            response?.statusCode === 304 ||
+            response?.headers?.['content-length'] === '0'
         if (
             bodiless ||
             typeof response?.once !== 'function' ||
