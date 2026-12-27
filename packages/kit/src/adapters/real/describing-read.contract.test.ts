@@ -8,6 +8,7 @@ import { ExecuteStatementCommand, type Field } from '@aws-sdk/client-rds-data'
 import { CompiledQuery, sql, type Kysely } from 'kysely'
 import { types } from 'pg'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { proveRlsCoverage } from '../../db/rls-coverage'
 import type { DB } from '../../db/schema'
 import type { DbPort } from '../../ports/db'
 import { EMULATED_ARNS } from './contract-data-api'
@@ -30,86 +31,104 @@ const TIMING_RUNS = Number(process.env['SSSB_SPIKE_TIMINGS'] || 0)
 
 /**
  * The prototype. Invoker (never SECURITY DEFINER), VOLATILE (PREPARE is refused in a STABLE function), its settings
- * `role = app_user` and `app.current_tenant = ''`, which Postgres restores when the call ends. Its body:
+ * `role = app_user`, `app.current_tenant = ''` and `sssb.read_params = ''`, which Postgres restores when the call ends.
+ * Its body:
  *
  * 1. makes the rest of the transaction read-only, first, before anything the caller's text runs;
- * 2. refuses a text with a semicolon, since PL/pgSQL's EXECUTE runs every statement in its string;
- * 3. sets the tenant, transaction-locally (restored at exit by the setting above);
+ * 2. refuses a text with a semicolon, since PL/pgSQL's EXECUTE runs every statement in its string, and parameters that
+ *    are not a jsonb array (a SQL NULL would otherwise skip the count check below and bind every parameter as NULL);
+ * 3. sets the tenant and the parameters, transaction-locally (restored at exit by the settings above);
  * 4. PREPAREs the caller's text to learn its result types (and so its column count), then DEALLOCATEs it;
  * 5. PREPAREs a wrapper that returns each row as an array of each value's text OUTPUT form by position (`format('%s')`,
  *    which calls the type's output function, as the wire protocol does; `::text` does not for bool, inet, char(n)),
- *    with the column names (as `row_to_json` keeps them, duplicates included) on the first row;
+ *    with the column names (as `row_to_json` keeps them, duplicates included) on the first row. Its aliases are named
+ *    from the call's random id, so no column of the caller's can capture them, and the caller's text ends a line, so
+ *    a trailing `--` comment ends with it;
  * 6. returns a header row (parameter types, domains walked to their base as the dialect's describe does; result type
- *    OIDs) and then the rows, running the wrapper with each parameter (sent as text in a jsonb array) quoted as a
- *    literal into EXECUTE's argument list and cast to its type, since EXECUTE takes no USING parameters;
- * 7. DEALLOCATEs the wrapper, and on any error DEALLOCATEs whatever it prepared before re-raising, because a prepared
- *    statement is session state that no rollback removes.
+ *    OIDs) and then the rows. EXECUTE of a prepared statement is a utility command, which takes no USING parameters,
+ *    so each argument reads its value from the transaction-local setting and casts it to its type: the values never
+ *    enter any SQL text, and the EXECUTE's text is the same for every call of a shape;
+ * 7. DEALLOCATEs the wrapper, and on any error, a cancel or a statement timeout included, DEALLOCATEs whatever it
+ *    prepared before re-raising, because a prepared statement is session state that no rollback removes.
  *
- * The SQL text is the app's own code, as trusted as a `withTenant` callback (#1233's trust model); values arrive only
- * as bound parameters. `{{HANDLER}}` and `{{READ_ONLY}}` are cut out by the negative controls.
+ * Every operator and type the body names is qualified with pg_catalog: the function cannot pin search_path, since the
+ * caller's text resolves its own names through it. The SQL text is the app's own code, as trusted as a `withTenant`
+ * callback (#1233's trust model); values arrive only as parameters. `handler` and `readOnly` false are the negative
+ * controls.
  */
 const READ_FUNCTION = (name: string, { handler = true, readOnly = true } = {}) => `
-CREATE FUNCTION ${name}(p_tenant uuid, p_sql text, p_params jsonb)
-RETURNS TABLE(head jsonb, cells jsonb)
+CREATE FUNCTION ${name}(p_tenant pg_catalog.uuid, p_sql pg_catalog.text, p_params pg_catalog.jsonb)
+RETURNS TABLE(head pg_catalog.jsonb, cells pg_catalog.jsonb)
 LANGUAGE plpgsql VOLATILE
 SET role = app_user
 SET app.current_tenant = ''
+SET sssb.read_params = ''
 AS $f$
 DECLARE
-    v_id text := pg_catalog.replace(pg_catalog.gen_random_uuid()::text, '-', '');
-    v_inner text := 'sssb_ri_' || v_id;
-    v_outer text := 'sssb_ro_' || v_id;
-    v_result oid[];
-    v_params text[];
-    v_n int;
-    v_cols text;
-    v_aliases text;
-    v_args text;
+    v_id pg_catalog.text := pg_catalog.replace(pg_catalog.gen_random_uuid()::pg_catalog.text, '-', '');
+    v_inner pg_catalog.text := pg_catalog.concat('sssb_ri_', v_id);
+    v_outer pg_catalog.text := pg_catalog.concat('sssb_ro_', v_id);
+    v_o pg_catalog.text := pg_catalog.concat('sssb_o_', v_id);
+    v_q pg_catalog.text := pg_catalog.concat('sssb_q_', v_id);
+    v_result pg_catalog.oid[];
+    v_params pg_catalog.text[];
+    v_n pg_catalog.int4;
+    v_cols pg_catalog.text;
+    v_aliases pg_catalog.text;
+    v_args pg_catalog.text;
 BEGIN
     ${readOnly ? "PERFORM pg_catalog.set_config('transaction_read_only', 'on', true);" : ''}
-    IF pg_catalog.strpos(p_sql, ';') > 0 THEN
+    IF pg_catalog.strpos(p_sql, ';') OPERATOR(pg_catalog.<>) 0 THEN
         RAISE EXCEPTION 'a tenant read is one statement with no semicolon' USING ERRCODE = '42601';
     END IF;
-    PERFORM pg_catalog.set_config('app.current_tenant', COALESCE(p_tenant::text, ''), true);
+    IF pg_catalog.jsonb_typeof(p_params) IS DISTINCT FROM 'array' THEN
+        RAISE EXCEPTION 'a tenant read takes its parameters as a jsonb array' USING ERRCODE = '22023';
+    END IF;
+    PERFORM pg_catalog.set_config('app.current_tenant', COALESCE(p_tenant::pg_catalog.text, ''), true);
+    PERFORM pg_catalog.set_config('sssb.read_params', p_params::pg_catalog.text, true);
     ${handler ? 'BEGIN' : ''}
-        EXECUTE pg_catalog.format('PREPARE %I AS %s', v_inner, p_sql);
-        SELECT s.result_types::oid[] INTO v_result FROM pg_catalog.pg_prepared_statements s WHERE s.name = v_inner;
+        EXECUTE pg_catalog.format(E'PREPARE %I AS %s\n', v_inner, p_sql);
+        SELECT s.result_types::pg_catalog.oid[] INTO v_result
+          FROM pg_catalog.pg_prepared_statements s WHERE s.name OPERATOR(pg_catalog.=) v_inner;
         EXECUTE pg_catalog.format('DEALLOCATE %I', v_inner);
         v_n := COALESCE(pg_catalog.array_length(v_result, 1), 0);
-        IF v_n = 0 THEN
+        IF v_n OPERATOR(pg_catalog.=) 0 THEN
             RAISE EXCEPTION 'a tenant read returns rows' USING ERRCODE = '42601';
         END IF;
         SELECT pg_catalog.string_agg(pg_catalog.format(
-                   'CASE WHEN pg_catalog.num_nulls(q.c%s) = 0 THEN pg_catalog.format(''%%s'', q.c%s) END', i, i), ', ' ORDER BY i),
-               pg_catalog.string_agg('c' || i, ', ' ORDER BY i)
+                   'CASE WHEN pg_catalog.num_nulls(%1$I.c%2$s) OPERATOR(pg_catalog.=) 0 '
+                   'THEN pg_catalog.format(''%%s'', %1$I.c%2$s) END', v_q, i), ', ' ORDER BY i),
+               pg_catalog.string_agg(pg_catalog.concat('c', i), ', ' ORDER BY i)
           INTO v_cols, v_aliases FROM pg_catalog.generate_series(1, v_n) AS i;
         EXECUTE pg_catalog.format(
-            'PREPARE %I AS SELECT CASE WHEN pg_catalog.row_number() OVER () = 1 THEN '
-            '(SELECT pg_catalog.jsonb_agg(k) FROM pg_catalog.json_object_keys(pg_catalog.row_to_json(o)) AS k) END, '
-            'pg_catalog.to_jsonb(ARRAY[%s]::text[]) FROM (%s) AS o CROSS JOIN LATERAL (SELECT o.*) AS q(%s)',
-            v_outer, v_cols, p_sql, v_aliases);
+            'PREPARE %1$I AS SELECT CASE WHEN pg_catalog.row_number() OVER () OPERATOR(pg_catalog.=) 1 THEN '
+            '(SELECT pg_catalog.jsonb_agg(k) FROM pg_catalog.json_object_keys(pg_catalog.row_to_json(%2$I)) AS k) END, '
+            E'pg_catalog.to_jsonb(ARRAY[%3$s]::pg_catalog.text[]) FROM (%4$s\n) AS %2$I '
+            'CROSS JOIN LATERAL (SELECT %2$I.*) AS %5$I(%6$s)',
+            v_outer, v_o, v_cols, p_sql, v_q, v_aliases);
         WITH RECURSIVE params AS (
-            SELECT u.i, u.t::oid AS oid FROM pg_catalog.pg_prepared_statements p,
-                pg_catalog.unnest(p.parameter_types) WITH ORDINALITY AS u(t, i) WHERE p.name = v_outer
+            SELECT u.i, u.t::pg_catalog.oid AS oid FROM pg_catalog.pg_prepared_statements p,
+                pg_catalog.unnest(p.parameter_types) WITH ORDINALITY AS u(t, i) WHERE p.name OPERATOR(pg_catalog.=) v_outer
         ), walk AS (
             SELECT i, oid FROM params
             UNION ALL
-            SELECT w.i, ty.typbasetype FROM walk w JOIN pg_catalog.pg_type ty ON ty.oid = w.oid WHERE ty.typtype = 'd'
+            SELECT w.i, ty.typbasetype FROM walk w JOIN pg_catalog.pg_type ty ON ty.oid OPERATOR(pg_catalog.=) w.oid
+             WHERE ty.typtype OPERATOR(pg_catalog.=) 'd'
         )
         SELECT COALESCE(pg_catalog.array_agg(pg_catalog.format_type(w.oid, -1) ORDER BY w.i), '{}')
-          INTO v_params FROM walk w JOIN pg_catalog.pg_type ty ON ty.oid = w.oid WHERE ty.typtype <> 'd';
-        IF pg_catalog.jsonb_array_length(p_params) <> COALESCE(pg_catalog.array_length(v_params, 1), 0) THEN
+          INTO v_params FROM walk w JOIN pg_catalog.pg_type ty ON ty.oid OPERATOR(pg_catalog.=) w.oid
+         WHERE ty.typtype OPERATOR(pg_catalog.<>) 'd';
+        IF pg_catalog.jsonb_array_length(p_params) OPERATOR(pg_catalog.<>) COALESCE(pg_catalog.array_length(v_params, 1), 0) THEN
             RAISE EXCEPTION 'the read takes % parameters, and was sent %',
                 COALESCE(pg_catalog.array_length(v_params, 1), 0), pg_catalog.jsonb_array_length(p_params)
                 USING ERRCODE = '08P01';
         END IF;
-        -- EXECUTE of a prepared statement is a utility command, which takes no USING parameters: each value goes into
-        -- its argument list as a quoted literal (format's %L, quote_nullable), cast to its type. Only into the
-        -- arguments: the statement itself was prepared from the caller's text with its $n untouched.
-        SELECT pg_catalog.string_agg(pg_catalog.format('%L::%s', p_params->>(u.i::int - 1), u.t), ', ' ORDER BY u.i)
+        SELECT pg_catalog.string_agg(pg_catalog.format(
+                   '(pg_catalog.current_setting(''sssb.read_params'')::pg_catalog.jsonb OPERATOR(pg_catalog.->>) %s)::%s',
+                   u.i OPERATOR(pg_catalog.-) 1, u.t), ', ' ORDER BY u.i)
           INTO v_args FROM pg_catalog.unnest(v_params) WITH ORDINALITY AS u(t, i);
         RETURN QUERY SELECT pg_catalog.jsonb_build_object('parameterTypes', pg_catalog.to_jsonb(v_params),
-                                                          'resultTypes', pg_catalog.to_jsonb(v_result)), NULL::jsonb;
+                                                          'resultTypes', pg_catalog.to_jsonb(v_result)), NULL::pg_catalog.jsonb;
         IF v_args IS NULL THEN
             RETURN QUERY EXECUTE pg_catalog.format('EXECUTE %I', v_outer);
         ELSE
@@ -118,11 +137,11 @@ BEGIN
         EXECUTE pg_catalog.format('DEALLOCATE %I', v_outer);
     ${
         handler
-            ? `EXCEPTION WHEN OTHERS THEN
-        IF EXISTS (SELECT FROM pg_catalog.pg_prepared_statements WHERE name = v_inner) THEN
+            ? `EXCEPTION WHEN OTHERS OR query_canceled OR assert_failure THEN
+        IF EXISTS (SELECT FROM pg_catalog.pg_prepared_statements WHERE name OPERATOR(pg_catalog.=) v_inner) THEN
             EXECUTE pg_catalog.format('DEALLOCATE %I', v_inner);
         END IF;
-        IF EXISTS (SELECT FROM pg_catalog.pg_prepared_statements WHERE name = v_outer) THEN
+        IF EXISTS (SELECT FROM pg_catalog.pg_prepared_statements WHERE name OPERATOR(pg_catalog.=) v_outer) THEN
             EXECUTE pg_catalog.format('DEALLOCATE %I', v_outer);
         END IF;
         RAISE;
@@ -217,7 +236,8 @@ const parserFor = (oid: number): ((value: string) => unknown) => {
 
 interface Described {
     parameterTypes: string[]
-    resultTypes: number[]
+    /** As Postgres's to_jsonb writes an oid: a string of digits. */
+    resultTypes: (number | string)[]
     rows: Record<string, unknown>[]
     /** The raw text cells, by position, for the duplicate-name case. */
     cells: (string | null)[][]
@@ -227,8 +247,8 @@ interface Described {
 /** Decodes the function's answer: a header row, then rows of text by position, names on the first. */
 function decode(records: { head: unknown; cells: unknown }[]): Described {
     const parse = (value: unknown) => (typeof value === 'string' ? JSON.parse(value) : value)
-    const header = parse(records[0]!.head) as { parameterTypes: string[]; resultTypes: number[] }
-    const parsers = header.resultTypes.map(parserFor)
+    const header = parse(records[0]!.head) as { parameterTypes: string[]; resultTypes: (number | string)[] }
+    const parsers = header.resultTypes.map((oid) => parserFor(Number(oid)))
     let names: string[] | undefined
     const cells: (string | null)[][] = []
     const rows = records.slice(1).map((record, i) => {
@@ -517,6 +537,70 @@ describe("#1233's conditions, under the describing form", () => {
         }
     })
 
+    test('construction: parameters that are not an array, a column that names an alias, a trailing comment', async () => {
+        const a = tenants[0]!
+        const emulator = new RdsDataEmulator(server.urlFor(DATABASE))
+        try {
+            const nullParams = await settle(() =>
+                emulator.send(
+                    new ExecuteStatementCommand({
+                        ...EMULATED_ARNS,
+                        database: DATABASE,
+                        sql: CALL(FN),
+                        parameters: [
+                            { name: 't', value: { stringValue: a.id } },
+                            {
+                                name: 'q',
+                                value: {
+                                    stringValue: `select "id" from "dockets" where ($1::uuid is null or "org_id" = $1)`,
+                                },
+                            },
+                            { name: 'p', value: { isNull: true } },
+                        ],
+                    }),
+                ),
+            )
+            expect(nullParams).toMatch(/jsonb array/)
+            const objectParams = await settle(() =>
+                su.executeQuery(
+                    CompiledQuery.raw(`select * from ${FN}($1::uuid, 'select 1 as "x"', '{}'::jsonb)`, [a.id]),
+                ),
+            )
+            expect(objectParams).toMatch(/jsonb array/)
+            const aliasNames = await viaDataApi(emulator, a.id, `select 1 as "o", 2 as "q", 3 as "c1"`, [])
+            expect(aliasNames.rows).toEqual([{ o: 1, q: 2, c1: 3 }])
+            const wholeRow = await viaDataApi(emulator, a.id, `select t as "o", 1 as "x" from "dockets" t limit 1`, [])
+            expect(wholeRow.names).toEqual(['o', 'x'])
+            const comment = await viaDataApi(emulator, a.id, `select 1 as "x" -- a note`, [])
+            expect(comment.rows).toEqual([{ x: 1 }])
+            record('q4 construction', {
+                nullParams,
+                objectParams,
+                aliasNames: aliasNames.rows,
+                wholeRow: wholeRow.names,
+            })
+        } finally {
+            await emulator.close()
+        }
+    })
+
+    test('a statement timeout cancels the read, and the handler still removes what it prepared', async () => {
+        const a = tenants[0]!
+        const out = await su.connection().execute(async (conn) => {
+            await sql`SET statement_timeout = '300ms'`.execute(conn)
+            const error = await settle(() => viaPg(conn, a.id, `select pg_sleep(5) as "x"`, []))
+            await sql`RESET statement_timeout`.execute(conn)
+            const state = Object.values(
+                (await conn.executeQuery<Record<string, string>>(CompiledQuery.raw(STATE_SQL))).rows[0]!,
+            )
+            return { error, state }
+        })
+        record('q3 statement timeout', out)
+        expect(out.error).toMatch(/statement timeout/)
+        expect(out.state[2]).toBe('off')
+        expect(out.state[3]).toBe('0')
+    })
+
     test('a stacked statement is refused and creates nothing', async () => {
         const emulator = new RdsDataEmulator(server.urlFor(DATABASE))
         try {
@@ -573,6 +657,30 @@ describe("#1233's conditions, under the describing form", () => {
         expect(out.write).toMatch(/read-only transaction/)
     })
 
+    test('the unchanged RLS coverage check passes the revoked function, and fails it once PUBLIC may execute it', async () => {
+        const failuresNaming = async () => {
+            let said = ''
+            await proveRlsCoverage(su, (actual) => ({
+                toBe: () => {
+                    said = String(actual)
+                },
+            }))
+            return said.split('\n').filter((line) => line.includes(`${FN}(`))
+        }
+        const revoked = await failuresNaming()
+        await sql.raw(`GRANT EXECUTE ON FUNCTION ${FN}(uuid, text, jsonb) TO PUBLIC`).execute(su)
+        let granted: string[]
+        try {
+            granted = await failuresNaming()
+        } finally {
+            await sql.raw(`REVOKE EXECUTE ON FUNCTION ${FN}(uuid, text, jsonb) FROM PUBLIC`).execute(su)
+        }
+        record('q4 coverage check', { revoked, granted })
+        expect(revoked).toEqual([])
+        expect(granted).toHaveLength(1)
+        expect(granted[0]).toMatch(/whose settings switch its role/)
+    })
+
     test('the RLS coverage check sees what it saw: a role-switching function app_user cannot execute', async () => {
         const rows = await sql<{
             name: string
@@ -592,7 +700,7 @@ describe("#1233's conditions, under the describing form", () => {
             {
                 name: FN,
                 volatility: 'v',
-                config: ['role=app_user', 'app.current_tenant='],
+                config: ['role=app_user', 'app.current_tenant=', 'sssb.read_params='],
                 definer: false,
                 app_user: false,
                 public: false,
