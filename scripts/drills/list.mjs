@@ -246,7 +246,7 @@ export const DRILLS = [
         take: "PERFORM pg_catalog.set_config('transaction_read_only', 'on', true);",
         leave: '',
         ...reading,
-        fails: 'on the Data API > refuses a function that writes',
+        fails: 'on the Data API refuses a function that writes',
     },
     {
         id: 'tenant-read-restores-tenant',
@@ -259,8 +259,8 @@ export const DRILLS = [
     {
         id: 'tenant-read-outside-transactions',
         file: 'packages/kit/src/adapters/real/rds-data-dialect.ts',
-        take: "if (conn.transactionId) {\n            throw new RdsDataUnsupportedError('a read-only withTenant",
-        leave: "if (false) {\n            throw new RdsDataUnsupportedError('a read-only withTenant",
+        take: '): Promise<QueryResult<unknown> | undefined> {\n        if (conn.transactionId) {',
+        leave: '): Promise<QueryResult<unknown> | undefined> {\n        if (false) {',
         ...reading,
         fails: 'refuses a one-call read on a connection with a transaction open',
     },
@@ -270,7 +270,7 @@ export const DRILLS = [
         take: "readOnly ? sql`, set_config('transaction_read_only', 'on', true)` : sql``",
         leave: 'sql``',
         ...reading,
-        fails: 'on pg > refuses a function that writes',
+        fails: 'on pg refuses a function that writes',
     },
     // ---- what the server may reach ----
     {
