@@ -13,7 +13,8 @@ Read this before writing a query, a migration, a table, a database role or funct
   audit row as its last argument, `(trx, row) => recordAuditEventIn(db, trx, {...})`. A change a provider makes (a
   role at the identity provider) has no transaction to share: record it with `recordAuditEvent(db, {...})` once the
   call has returned. An outbound webhook event for the change is queued the same way, in its transaction:
-  `await enqueueWebhookEventIn(db, trx, { orgId, kind, payload })` (`@sssb/kit/db/webhooks`), never after the commit.
+  `await enqueueWebhookEventIn(db, trx, { orgId, kind, payload })` (`@sssb/kit/db/webhooks`), never after the commit; for
+  a batch of changes, `enqueueWebhookEventsIn` takes a list, as `recordAuditEventsIn` does.
 - A read that must be on the audit trail (revealing a secret, say) writes its row before it answers: after `authorize`,
   do the read, any count its rate limit needs and `recordAuditEventIn` in one `withTenant`, and return what was read
   only once that has resolved, so only after the commit. A refusal that is counted or recorded has to commit too: return
