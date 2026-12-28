@@ -259,6 +259,8 @@ describe("the org is the session's active org (safeinsights/sssb#377)", () => {
             for (const line of said()) expect(line).not.toMatch(/org-never-read|forged|xxxx/)
 
             const unreadTenant = user({ role: 'admin', tenantSlug: 'tenant-never-read' })
+            // Looked for and not found is no row read: nothing is kept for a slug that never named one.
+            noteNoTenantForSlug('tenant-never-read')
             expect(() => authorize(unreadTenant, 'org-a', 'read', { type: 'Job', orgId: 'org-a' })).toThrow(
                 ForbiddenError,
             )

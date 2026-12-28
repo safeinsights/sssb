@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from 'pg'
 import { DatabaseUnavailableError } from '../../ports/errors'
 
 /**
- * How long a caller waits for a connection of a full `pg` pool before it is refused (safeinsights/sssb#1330): 18
+ * How long a caller waits on a full `pg` pool that has stopped before it is refused (safeinsights/sssb#1330): 18
  * seconds, as long as a Data API call waits for a resuming cluster (`RESUME_BUDGET_MS`, ./rds-data-resume.ts), and for
  * the same reason. It leaves 12 of the 30 seconds a server function has by default, and CloudFront waits for an answer
  * whatever the function's limit is (`params.server.timeoutSeconds`), so this one does not follow it.
@@ -15,28 +15,33 @@ export const POOL_WAIT_MS = 18_000
 
 /** What {@link limitedPool} knows of a pool that pg-pool's own counts do not say. Plain data, shared with the pool. */
 export interface PoolUse {
-    /** How many of the pool's connections are checked out. pg-pool's `totalCount` counts those still being made too. */
+    /** How many of the pool's connections are checked out. */
     inUse: number
-    /** When the pool last finished making a connection, on `performance.now()`'s clock. */
-    connectedAt: number
+    /** When a connection was last taken or given back, on `performance.now()`'s clock. */
+    movedAt: number
 }
 
 /** Counts a pool's use from here on: called once, when the pool is made. */
 export function countPoolUse(pool: Pool): PoolUse {
-    const use: PoolUse = { inUse: 0, connectedAt: 0 }
-    pool.on('connect', () => void (use.connectedAt = performance.now()))
-    pool.on('acquire', () => void (use.inUse += 1))
-    pool.on('release', () => void (use.inUse -= 1))
+    const use: PoolUse = { inUse: 0, movedAt: 0 }
+    const moved = (by: 1 | -1) => () => {
+        use.inUse += by
+        use.movedAt = performance.now()
+    }
+    pool.on('acquire', moved(1))
+    pool.on('release', moved(-1))
     return use
 }
 
 /**
- * The pool, whose callers are refused with a `DatabaseUnavailableError` once they have waited `waitMs` with every
- * connection in use. Nothing of theirs has run then: they never had a connection.
+ * The pool, whose callers are refused with a `DatabaseUnavailableError` once they have waited `waitMs` in which no
+ * connection was taken or given back. Nothing of theirs has run then: they never had a connection.
  *
- * Only that wait is limited. pg-pool's own `connectionTimeoutMillis` limits the making of a connection too, and would
- * refuse a request whose first handshake wakes a paused cluster, which can take longer than any limit that fits in a
- * request. Here no one is refused while a connection is being made, and the wait counts from when the last one was.
+ * Only a pool that has stopped is limited. pg-pool serves its queue in order, so while connections change hands every
+ * caller gets one in time, and a long queue in a process with no 30-second limit (a job's build) is waited out as pg-pool
+ * alone would. Nor is anyone refused while a connection is being made: a first handshake that wakes a paused cluster can
+ * take longer than any limit that fits in a request, which is why this is not pg-pool's `connectionTimeoutMillis`, which
+ * limits that too. Making one ends in its being taken, so the wait counts from there.
  *
  * pg-pool cannot take a caller out of its queue, so a refused one keeps its place, and gives the connection it gets
  * there back at once.
@@ -58,12 +63,16 @@ async function connectWithin(pool: Pool, use: PoolUse, waitMs: number): Promise<
     const refused = new Promise<never>((_resolve, reject) => {
         const lookIn = (delay: number) => {
             timer = setTimeout(() => {
-                // A connection is being made, for this caller or for one before it.
-                if (use.inUse < pool.options.max) return lookIn(waitMs)
-                const left = Math.max(asked, use.connectedAt) + waitMs - performance.now()
+                // pg-pool counts a connection from when it starts to make it.
+                const beingMade = pool.totalCount - pool.idleCount - use.inUse
+                if (beingMade > 0) return lookIn(waitMs)
+                const left = Math.max(asked, use.movedAt) + waitMs - performance.now()
                 if (left > 0) return lookIn(Math.ceil(left))
-                reject(poolFull(pool.options.max, waitMs))
+                reject(poolStopped(use.inUse, waitMs))
             }, delay)
+            // The pool's own sockets keep a process alive while there is anything to wait for. After the pool has ended,
+            // which leaves its queue unanswered, this must not.
+            timer.unref()
         }
         lookIn(waitMs)
     })
@@ -80,12 +89,12 @@ async function connectWithin(pool: Pool, use: PoolUse, waitMs: number): Promise<
     }
 }
 
-/** Says in the server's log what probably filled the pool, and makes the error its caller gets. */
-function poolFull(max: number, waitMs: number): DatabaseUnavailableError {
-    const waited = `no database connection came free in ${waitMs} ms, with all ${max} of the pool in use`
+/** Says in the server's log what probably stopped the pool, and makes the error its caller gets. */
+function poolStopped(inUse: number, waitMs: number): DatabaseUnavailableError {
+    const waited = `no database connection was given back in ${waitMs} ms, with ${inUse} in use`
     console.warn(
-        `SSSB db: ${waited}: look for a withTenant inside another, which holds one connection while it waits for a ` +
-            'second, then for slow statements, or more work at once than the pool can serve',
+        `SSSB db: ${waited}, so a caller waiting for one was refused: look for a withTenant inside another, which holds ` +
+            'one connection while it waits for a second, then for a statement or a transaction that runs that long',
     )
-    return new DatabaseUnavailableError('throttled', `SSSB db: ${waited}`)
+    return new DatabaseUnavailableError('timed-out', `SSSB db: ${waited}`)
 }

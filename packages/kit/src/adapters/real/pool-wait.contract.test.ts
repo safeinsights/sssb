@@ -78,7 +78,7 @@ describe('a full pool', () => {
         expect(waited).toBeLessThan(WAIT_MS * 3)
         const answer = mapPortError(error)!
         expect([answer.status, answer.headers.get('retry-after')]).toEqual([503, '5'])
-        expect(await answer.json()).toEqual({ error: 'database-unavailable', reason: 'throttled' })
+        expect(await answer.json()).toEqual({ error: 'database-unavailable', reason: 'timed-out' })
         expect(warned).toHaveBeenCalledWith(expect.stringContaining('look for a withTenant inside another'))
         letGo()
         await Promise.all(holders)
@@ -87,9 +87,11 @@ describe('a full pool', () => {
 
     test('of nested transactions that all wait for each other lets every one go, and then answers', async () => {
         const holders = await fill(() => db.withTenant(TENANT, async () => 'nested'))
-        for (const outcome of await Promise.allSettled(holders)) {
-            expect(outcome).toMatchObject({ status: 'rejected', reason: { name: 'DatabaseUnavailableError' } })
-        }
+        const outcomes = await Promise.allSettled(holders)
+        const refused = outcomes.filter((outcome) => outcome.status === 'rejected')
+        // All five as a rule. One refused a moment before the rest may free its connection in time for them.
+        expect(refused.length).toBeGreaterThan(0)
+        for (const { reason } of refused) expect(reason).toMatchObject({ name: 'DatabaseUnavailableError' })
         expect(await ask(db.getDb())).toEqual([{ slug: 'harbor' }])
     })
 

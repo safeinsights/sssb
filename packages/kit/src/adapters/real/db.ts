@@ -48,7 +48,7 @@ const pgTypes: CustomTypesConfig = {
  * `sslmode` in the URL and no PGSSLMODE, are no TLS at all): the deployment's `databaseSsl()`
  * (./database-transport.ts), or `{ mode: 'disable' }` for a server that has none, as a contract run's.
  *
- * `poolWaitMs` is how long a caller waits while every connection is in use (./pool-wait.ts): a test's to shorten.
+ * `poolWaitMs` is how long a caller waits on a full pool that has stopped (./pool-wait.ts): a test's to shorten.
  */
 export function createRealDb(databaseUrl: string, ssl: DatabaseSsl, poolWaitMs = POOL_WAIT_MS): DbPort {
     return dbPortOver(openPool(databaseUrl, ssl), poolWaitMs)
@@ -105,7 +105,7 @@ interface SharedPool extends OpenPool {
  * pool still open; its earlier self never closed its handle, so there the pool lives as long as the process.
  * docs/decisions/2026-12-28-one-pg-pool-per-server.md, in SSSB's repository, has the counts.
  */
-export function createServerDb(databaseUrl: string, ssl: DatabaseSsl): DbPort {
+export function createServerDb(databaseUrl: string, ssl: DatabaseSsl, poolWaitMs = POOL_WAIT_MS): DbPort {
     const pools = processState('pg-pools:v2', () => new Map<string, SharedPool>())
     // The settings as given, the password among them: the pool holds the same URL, and the process its environment.
     const settings = JSON.stringify([databaseUrl, ssl.mode, ssl.mode === 'disable' ? null : (ssl.rootCert ?? null)])
@@ -114,7 +114,7 @@ export function createServerDb(databaseUrl: string, ssl: DatabaseSsl): DbPort {
     const held = shared
     held.handles += 1
     // Called once per handle: Kysely's driver ends its pool once, however often it is destroyed.
-    return dbPortOver(held, POOL_WAIT_MS, async () => {
+    return dbPortOver(held, poolWaitMs, async () => {
         held.handles -= 1
         if (held.handles > 0) return
         pools.delete(settings)
@@ -136,7 +136,7 @@ function leftInTransaction(client: PostgresPoolClient): boolean {
 
 /**
  * Says so when the installed `pg` cannot tell `leftInTransaction` what it asks, as a version a package-manager override
- * brings may not: the check would then pass every connection. Asked when a pool is made, so once for a server.
+ * brings may not: the check would then pass every connection. Asked when a pool is made, so once for a server's.
  */
 function warnWithoutTransactionStatus(): void {
     if (typeof (Client.prototype as Partial<Client>).getTransactionStatus === 'function') return

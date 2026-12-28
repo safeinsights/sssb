@@ -15,14 +15,16 @@ import { countPoolUse, limitedPool, POOL_WAIT_MS } from './pool-wait'
 class HandPool extends EventEmitter {
     readonly options = { max: 2 }
     readonly queue: ((client: PoolClient) => void)[] = []
+    totalCount = 0
+    readonly idleCount = 0
 
     connect(): Promise<PoolClient> {
+        this.totalCount = Math.min(this.options.max, this.totalCount + 1)
         return new Promise((resolve) => this.queue.push(resolve))
     }
 
     /** A connection is made, and goes to the first in the queue. */
     made(): void {
-        this.emit('connect')
         this.next()
     }
 
@@ -64,9 +66,9 @@ describe('limitedPool', () => {
         )
         return seen
     }
-    const full = { name: 'DatabaseUnavailableError', reason: 'throttled' }
+    const full = { name: 'DatabaseUnavailableError', reason: 'timed-out' }
 
-    it('refuses a caller once every connection has been in use for the limit, and says why once', async () => {
+    it('refuses a caller once no connection has changed hands for the limit, and says why once', async () => {
         const { hand, limited } = make()
         const holders = [limited.connect(), limited.connect()]
         hand.made()
@@ -79,9 +81,7 @@ describe('limitedPool', () => {
         await vi.advanceTimersByTimeAsync(1)
         expect(third.now).toMatchObject(full)
         expect(warned).toHaveBeenCalledTimes(1)
-        expect(warned).toHaveBeenCalledWith(
-            expect.stringMatching(/all 2 of the pool in use.*withTenant inside another/),
-        )
+        expect(warned).toHaveBeenCalledWith(expect.stringMatching(/with 2 in use.*withTenant inside another/))
 
         // Its place in pg-pool's queue costs the next caller nothing: the connection it gets there is passed on.
         const fourth = watch(limited.connect())
@@ -98,12 +98,40 @@ describe('limitedPool', () => {
         hand.made()
         await vi.advanceTimersByTimeAsync(40_300)
         expect([first!.now, second!.now, third!.now]).toEqual(['connected', 'waiting', 'waiting'])
-        // The last one made, the pool is full, and the wait counts from here.
+        // The last one made and taken, the pool is full, and the wait counts from here.
         hand.made()
         await vi.advanceTimersByTimeAsync(999)
         expect([second!.now, third!.now]).toEqual(['connected', 'waiting'])
         await vi.advanceTimersByTimeAsync(1)
         expect(third!.now).toMatchObject(full)
+    })
+
+    it('refuses nobody while connections change hands, however long the queue is', async () => {
+        const { hand, limited } = make()
+        const waited: number[] = []
+        // Eight pieces of work of 900 ms, two at a time: the last waits 2,700 ms, with a limit of 1,000.
+        const work = Array.from({ length: 8 }, async () => {
+            const client = await limited.connect()
+            waited.push(Math.round(performance.now()))
+            await new Promise((resolve) => setTimeout(resolve, 900))
+            client.release()
+        })
+        const start = Math.round(performance.now())
+        hand.made()
+        hand.made()
+        await vi.advanceTimersByTimeAsync(3_600)
+        await Promise.all(work)
+        expect(waited.map((at) => at - start)).toEqual([0, 0, 900, 900, 1_800, 1_800, 2_700, 2_700])
+        expect(warned).not.toHaveBeenCalled()
+    })
+
+    it('answers a caller the pool left waiting when it ended', async () => {
+        const { hand, limited } = make()
+        const left = watch(limited.connect())
+        // pg-pool drops its connections, and never answers its queue.
+        hand.totalCount = 0
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(left.now).toMatchObject(full)
     })
 })
 
