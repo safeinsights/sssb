@@ -55,7 +55,8 @@ are the framework's). You register the app side, and never edit a framework unio
    framework composes `framework ∪ app` for `isJobKind` and the handler map.
    Every kind notifies its team's admins and staff when it ends, completed or failed. A routine or frequent kind, and one
    whose handler tells them itself (they would get two notices a run), says otherwise in the optional `jobNotify` export of the same file (`'failure'` or `'never'`; the guide's jobs rule has the shape).
-3. **Submit path** (a kind only a schedule starts has none: go to step 4): a route creates the job with `submitJob`
+3. **Submit path** (a kind only a schedule starts has none, and a route that takes the kind from
+   its request must refuse it: go to step 4): a route creates the job with `submitJob`
    (`@sssb/kit/db/jobs`) over the jobs port, after
    `authorize(user, orgId, 'create', { type: 'Job', orgId })`, passing `requestedBy: user.id` (and, for a handler
    that tells the person who asked, `payload: { requestedBy: user.id }`): when the team has no

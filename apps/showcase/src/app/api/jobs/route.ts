@@ -1,8 +1,8 @@
 import { auth, db, jobs, storage } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
-import { isJobKind } from '@sssb/kit/core/jobs'
 import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { listJobs, submitJob } from '@sssb/kit/db/jobs'
+import { startableJobKinds } from '@/app-config/job-settings'
 import { resolveOrgContext } from '../org-context'
 import { readJsonObject, withPortErrors } from '../respond'
 
@@ -40,7 +40,8 @@ export async function POST(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {
         const user = await auth.requireUser()
         const { kind, payload } = await readJsonObject(request)
-        if (typeof kind !== 'string' || !isJobKind(kind))
+        // Not `isJobKind`, which knows every registered kind: the nightly sweep is a schedule's to start, not a person's.
+        if (typeof kind !== 'string' || !startableJobKinds.includes(kind))
             return Response.json({ error: 'unknown job kind' }, { status: 400 })
         // The payload is a jsonb blob the HANDLER interprets, so the route validates only its SHAPE
         // (a plain object) and leaves meaning to the handler — which must then treat it as untrusted

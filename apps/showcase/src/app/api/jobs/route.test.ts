@@ -131,4 +131,12 @@ describe('POST /api/jobs (submit)', () => {
             expect.objectContaining({ action: 'job.submitted', subjectId: 'job-new' }),
         )
     })
+
+    test.each(['close-idle-tickets', 'digest-email', 'no-such-kind'])(
+        '400 for %s, which no person may start: a sweep on the trail as the scheduler’s was the scheduler’s',
+        async (kind) => {
+            expect((await submit(kind)).status).toBe(400)
+            expect(h.submitJob).not.toHaveBeenCalled()
+        },
+    )
 })

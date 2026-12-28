@@ -81,12 +81,16 @@ async function notices(orgId: string, kind: string) {
 }
 
 /** Runs the handler alone at `now`, and says what it handed `ctx.notify.admins`. */
-async function sweepAt(now: Date, app?: { timeZone: string | undefined }) {
+async function sweepAt(
+    now: Date,
+    app?: { timeZone: string | undefined },
+    listMembers: () => Promise<unknown[]> = async () => [],
+) {
     const { db, tenantId, orgId } = await desk()
     const admins = vi.fn(async () => 1)
     const ctx = {
         db: { ...db, now: () => now },
-        auth: { listMembers: async () => [] },
+        auth: { listMembers },
         notify: { admins, member: async () => true },
         tenantId,
         orgId,
@@ -162,6 +166,35 @@ describe("the team's day", () => {
         expect(await statusOf(id!)).toBe(status)
         expect(admins).toHaveBeenCalledTimes(status === 'resolved' ? 1 : 0)
     })
+
+    test("begins at the team's midnight, not at UTC's", async () => {
+        const { orgId } = await desk()
+        await setZone('America/Chicago')
+        // Chicago's 27 November begins at 06:00 UTC.
+        const [before] = await tickets(orgId, new Date('2026-11-27T05:59:00Z'))
+        const [after] = await tickets(orgId, new Date('2026-11-27T06:01:00Z'))
+        await sweepAt(NIGHT)
+        expect(await statusOf(before!)).toBe('resolved')
+        expect(await statusOf(after!)).toBe('pending')
+    })
+})
+
+test('a member list that cannot be read fails the run before it changes anything, so nothing is closed untold', async () => {
+    const { orgId } = await desk()
+    const [id] = await tickets(orgId, new Date(Date.now() - 40 * DAY_MS))
+    const unavailable = async () => {
+        throw new Error('the identity provider did not answer')
+    }
+    await expect(sweepAt(new Date(), undefined, unavailable)).rejects.toThrow('did not answer')
+    expect(await statusOf(id!)).toBe('pending')
+})
+
+test('a run is bounded: what it leaves is the next one’s, and each says what it closed', async () => {
+    const { orgId } = await desk()
+    await tickets(orgId, new Date(Date.now() - 40 * DAY_MS), 2001)
+    const counts = async () => (await sweepAt(new Date())).mock.calls.map((call: unknown[]) => call[0])
+    expect(await counts()).toEqual([expect.objectContaining({ payload: { count: 2000 } })])
+    expect(await counts()).toEqual([expect.objectContaining({ payload: { count: 1 } })])
 })
 
 test('more than a batch is closed in one run, and counted in one notice', async () => {

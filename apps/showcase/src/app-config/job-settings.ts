@@ -12,6 +12,12 @@ import type { ScheduleSpec } from '@sssb/kit/core/schedules'
 import { analyzerOrgSlug } from './actors'
 import type { AppJobKind } from './jobs'
 
+/**
+ * The kinds a person may start (`POST /api/jobs`). The nightly sweep is not one: only a schedule starts it, and its audit
+ * rows say so.
+ */
+export const startableJobKinds: readonly string[] = ['export-tickets', 'analyze-bundle'] satisfies AppJobKind[]
+
 /** The recurring kinds every team runs, in a deployment too: the desk's nightly sweep of idle tickets, 09:00 UTC. */
 export const teamSchedules: Partial<Record<AppJobKind, ScheduleSpec>> = {
     'close-idle-tickets': { type: 'daily', atUtcHour: 9, atUtcMinute: 0 },

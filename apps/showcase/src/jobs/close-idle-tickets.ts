@@ -1,7 +1,7 @@
 import { sql } from 'kysely'
 import { SCHEDULER_AUDIT_ACTOR } from '@sssb/kit/core/audit'
 import { zonedDayStart } from '@sssb/kit/core/time-zone'
-import { recordAuditEventIn } from '@sssb/kit/db/audit'
+import { recordAuditEventsIn } from '@sssb/kit/db/audit'
 import { orgIdentityForId } from '@sssb/kit/db/org-lookup'
 import { orgTimeZone } from '@sssb/kit/db/org-time-zone'
 import type { JobHandler } from '@sssb/kit/ports/jobs'
@@ -18,6 +18,7 @@ import type { JobHandler } from '@sssb/kit/ports/jobs'
 const IDLE_DAYS = 30
 const DAY_MS = 86_400_000
 const BATCH = 100
+const MAX_BATCHES = 20
 
 export const closeIdleTicketsHandler: JobHandler = async (_payload, ctx) => {
     const { db, tenantId, orgId } = ctx
@@ -33,11 +34,17 @@ export const closeIdleTicketsHandler: JobHandler = async (_payload, ctx) => {
     const idleBefore = zonedDayStart(lastIdleDay, timeZone)
     if (idleBefore === null) return {}
 
-    // A batch a transaction, each with its audit rows, until none is left.
+    // Who to tell, read before anything changes: if the identity provider does not answer, the run fails with the
+    // tickets as they were, and the next one finds them. `ctx.auth` reads the job's own tenant, so the call names none.
+    const org = await orgIdentityForId(db, tenantId, orgId)
+    if (!org) return {}
+    const members = await ctx.auth.listMembers(org.slug)
+
+    // A batch a transaction, with its audit rows, and only so many a run: the rest is the next night's.
     let closed = 0
-    let batch: number
-    do {
-        batch = await db.withTenant(tenantId, async (trx) => {
+    for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
+        const ids = await db.withTenant(tenantId, async (trx) => {
+            // Locked, so a ticket someone is changing meanwhile is judged as they leave it.
             const idle = await trx
                 .selectFrom('tickets')
                 .select('id')
@@ -47,31 +54,28 @@ export const closeIdleTicketsHandler: JobHandler = async (_payload, ctx) => {
                 .limit(BATCH)
                 .forUpdate()
                 .execute()
-            if (idle.length === 0) return 0
-            const ids = idle.map((ticket) => ticket.id)
+            const found = idle.map((ticket) => ticket.id)
+            if (found.length === 0) return found
             await trx
                 .updateTable('tickets')
                 .set({ status: 'resolved', updated_at: sql`now()` })
-                .where('id', 'in', ids)
+                .where('id', 'in', found)
                 .execute()
-            for (const id of ids) {
-                await recordAuditEventIn(db, trx, {
-                    orgId,
-                    actorUserId: SCHEDULER_AUDIT_ACTOR, // the schedule started it, not a person
-                    action: 'ticket.updated',
-                    subjectType: 'Ticket',
-                    subjectId: id,
-                })
-            }
-            return ids.length
+            const rows = found.map((id) => ({
+                orgId,
+                actorUserId: SCHEDULER_AUDIT_ACTOR, // the schedule started it, not a person
+                action: 'ticket.updated' as const,
+                subjectType: 'Ticket' as const,
+                subjectId: id,
+            }))
+            await recordAuditEventsIn(db, trx, rows)
+            return found
         })
-        closed += batch
-    } while (batch > 0)
+        if (ids.length === 0) break
+        closed += ids.length
+    }
     if (closed === 0) return {}
 
-    // `ctx.auth` reads the list in the job's own tenant, so the call names none.
-    const org = await orgIdentityForId(db, tenantId, orgId)
-    const members = org ? await ctx.auth.listMembers(org.slug) : []
     // `admins` tells the admins and the staff. For the admins alone: members.filter((m) => m.role === 'admin').
     await ctx.notify?.admins({ members, tenantId, orgId, kind: 'tickets.closed', payload: { count: closed } })
     return {}
