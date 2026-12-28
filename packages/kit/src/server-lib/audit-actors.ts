@@ -1,8 +1,7 @@
 import { authorize } from '../authz/authorize'
 import { type AuditActors, auditActorsOf } from '../core/audit'
 import type { PeopleDirectoryReader } from '../core/people-directory'
-import { orgIdForSlug } from '../db/org-lookup'
-import { tenantIdForSlug } from '../db/tenant-lookup'
+import { sessionOrgOf } from '../db/session-scope'
 import type { AuthPort, AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { loadPeopleNames } from './people-names'
@@ -49,11 +48,10 @@ export async function loadAuditActors(
             )
         }
         authorize(user, user.orgSlug, 'read', { type: 'Membership', orgId: user.orgSlug })
-        const tenantId = await tenantIdForSlug(deps.db, user.tenantSlug)
-        const orgId = tenantId === null ? null : await orgIdForSlug(deps.db, tenantId, user.orgSlug)
+        const org = await sessionOrgOf(deps.db, user)
         // A session whose org has no row names nobody, rather than names under an id no row carries.
-        if (orgId === null) return auditActorsOf('', [])
-        return auditActorsOf(orgId, await deps.auth.listMembers(user.orgSlug, { tenantSlug: user.tenantSlug }))
+        if (org === null) return auditActorsOf('', [])
+        return auditActorsOf(org.id, await deps.auth.listMembers(user.orgSlug, { tenantSlug: user.tenantSlug }))
     }
     const { orgId, people } = await loadPeopleNames(deps, user, ids, {
         ...(naming.appPeople ? { appPeople: naming.appPeople } : {}),

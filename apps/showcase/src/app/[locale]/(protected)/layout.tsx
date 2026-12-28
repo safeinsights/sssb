@@ -12,7 +12,7 @@ import {
 import { authorize } from '@sssb/kit/authz/authorize'
 import { advisoryGates, evaluateGates, firstBlockingGate } from '@sssb/kit/core/gates'
 import { listAgreementsForTenant, readAcceptancesForUser } from '@sssb/kit/db/agreements'
-import { tenantIdForSlug } from '@sssb/kit/db/tenant-lookup'
+import { sessionTenantOf } from '@sssb/kit/db/session-scope'
 import { AgreementAdvisoryBanner } from '@sssb/kit/components/agreements/agreement-advisory-banner'
 import { DemoBanner } from '@sssb/kit/components/demo-banner'
 import { AgreementGateGlue } from './agreement-gate-glue'
@@ -49,7 +49,7 @@ export default async function ProtectedLayout({
     // this layout, so they are never gated — no redirect loop is possible.
     let blockingAgreement: PendingAgreement | undefined
     let advisoryAgreements: PendingAgreement[] = []
-    const tenantId = await tenantIdForSlug(db, user.tenantSlug)
+    const tenantId = await sessionTenantOf(db, user)
     if (tenantId) {
         const [current, acceptances] = await Promise.all([
             listAgreementsForTenant(db, tenantId),

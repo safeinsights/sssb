@@ -30,6 +30,10 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
 - Read `process.env` only in `adapters/real/` (and never the run mode there), in Next's instrumentation hooks, in
   tests and in the app-root tool configs (Playwright, Vite). Every other module imports the resolved value: deployment
   parameters from `config/params.ts`, the run mode from `isSimulated`.
+- State at the top of a module of yours (a `Map`, a client, a "said once" flag) is not one per server: Next's bundler
+  loads your modules once for pages and once for route handlers, in a production build and under `next dev`, so each has
+  its own. SSSB shares its once-per-process notices and its memory of what it already recorded between the two; keep a
+  limit, a lock or a count of your own in the database, which every server shares too.
 - The fences hold in `src/` and `config/`, so a module there loads no code they do not lint
   (`sssb/no-unfenced-import`): nothing of the app's from beside them (a `lib/`, `infra/`, `tests/`, a script, a root
   tool config), whether by a path or an alias of the app's own, nothing by a path beside the app, and no test, story or
@@ -109,6 +113,16 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
   sign-in and invite forms call the auth provider's client hooks, which throw outside it. The conformance suite's
   `real-auth-provider` check fails a page that reaches one of those forms through its imports unless a layout or
   template wrapping it reaches the provider.
+- To see where a deployed request's time goes, turn on SSSB's request-timing line: in `register()` of your
+  `src/instrumentation.ts`,
+  `if (process.env.NEXT_RUNTIME === 'nodejs') (await import('@sssb/kit/observability/request-timing')).startRequestTiming()`.
+  Each request the server answers then logs one JSON line: the route's pattern (never its path or query string), the
+  total, the calls and milliseconds spent on the database (timed at SSSB's drivers, the Data API's parameter-type
+  describes apart), on the identity provider, on storage and on other outbound calls, the app's own time, and whether
+  the server was cold. Its fields are `RequestTimingLine` in `@sssb/kit/core/log-terms`, and
+  `REQUEST_TIMING_FILTER_PATTERN` there matches the lines for a metric filter or a Logs Insights query. A call counts
+  against the request current when it starts: work that outlives the response (`after()`, a timer) counts nowhere. It
+  is off by default, since it costs a line per request.
 - A Content-Security-Policy is the app's to send, from its proxy; SSSB sends none. One that allows scripts by nonce
   needs the nonce on every script the layout renders: the locale layout reads it once with `cspNonce()`
   (`@sssb/kit/server-lib/csp-nonce`) and passes it to `RealAuthProviders`, to Mantine's `ColorSchemeScript` and to

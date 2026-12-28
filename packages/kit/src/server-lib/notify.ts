@@ -16,6 +16,7 @@ import {
     notificationNamesDay,
     resolveEnabledChannels,
 } from '../core/notifications'
+import { processState } from '../core/process-state'
 import { canManageOrg, type Role } from '../core/roles'
 import { BROWSER_TIME_ZONE, resolveDisplayTimeZone } from '../core/time-zone'
 import { jobKindAndOrg } from '../db/jobs'
@@ -125,7 +126,7 @@ interface NotifyInput {
 }
 
 /** Kinds already warned about, so a bad `actionUrl` is said once per process rather than on every send. */
-const refusedActionUrlKinds = new Set<string>()
+const refusedActionUrlKinds = processState('notify.action-urls:v1', () => new Set<string>())
 
 /**
  * A kind whose copy has a link was sent with an `actionUrl` that is not an absolute `http:` or `https:` URL: the email

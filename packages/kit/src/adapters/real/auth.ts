@@ -2,6 +2,7 @@ import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
 import { auth, clerkClient, currentUser } from '@clerk/nextjs/server'
 import { cache } from 'react'
 import { DEFAULT_LOCALE, isLocale, type Locale } from '../../core/locale'
+import { processState } from '../../core/process-state'
 import { canonicalPersonTimeZone } from '../../core/time-zone'
 import { isRestricted, isRole, type Role } from '../../core/roles'
 import {
@@ -347,10 +348,13 @@ async function markHeldClaim(
 }
 
 /** The accounts `invitedTenants` has said were invited again after their claim was removed, so each is said once. */
-const reinvitedAccounts = new Set<string>()
+const reinvitedAccounts = processState('clerk-auth.reinvited:v1', () => new Set<string>())
 const REINVITED_ACCOUNTS_REMEMBERED = 1000
 
-/** How long a slug's org id is remembered, and how many are: see {@link rememberedOrganizationId}. */
+/**
+ * How long a slug's org id is remembered, and how many are: see {@link rememberedOrganizationId}. This copy of the kit's
+ * own, never the process's (../../core/process-state.ts): the binding check rests on it.
+ */
 const ORG_ID_REMEMBERED_MS = 10_000
 const ORG_IDS_REMEMBERED = 500
 const recentOrgIds = new Map<string, { id: string; until: number }>()

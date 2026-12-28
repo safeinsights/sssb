@@ -6,6 +6,7 @@ import type {
     PeopleDirectoryReader,
     PeopleDirectoryRule,
 } from '../core/people-directory'
+import { processState } from '../core/process-state'
 import { hasStanding } from '../core/roles'
 import { orgIdForSlug } from '../db/org-lookup'
 import { readDirectory, readSightings, recordSighting } from '../db/people-directory'
@@ -14,6 +15,7 @@ import type { AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { type AuthOrgSource, type AuthPeopleDirectory, authSettings } from './auth-tenancy'
 import { serverSeam } from './server-seam'
+import { worldEpoch } from './world-epoch'
 
 /**
  * The people directory's strategies (safeinsights/sssb#474): what fills `people_directory` (migration 0028), and the
@@ -36,7 +38,7 @@ export interface PeopleDirectoryStrategy extends PeopleDirectoryReader {
      * People tab alone (../server-lib/simulator-sightings.ts). A strategy that keeps no sightings omits it.
      */
     lastSeen?(scope: DirectoryScope, ids: readonly string[]): Promise<ReadonlyMap<string, Date>>
-    /** Forgets what this process remembers of past sightings (the Simulator's world reset and restore call it). */
+    /** Forgets what this process remembers of past sightings (`seen` calls it once the world has changed: ./world-epoch.ts). */
     forget?(): void
 }
 
@@ -86,11 +88,6 @@ const ADDRESS = /^[^@\s]+@[^@\s]+$/
  * can blank a name or reorder what a trail shows around it, and Postgres's text refuses one (NUL).
  */
 const INVISIBLE = /[\p{Cc}\p{Cf}]/gu
-/**
- * Where every copy of this module in the process looks for the Simulator's resets: the dev server loads separate
- * copies for the pages, the Simulator's routes and each hot reload, so a reset in one must reach the memo of all.
- */
-const EPOCH = Symbol.for('sssb.people-directory.epoch')
 /** A SQLSTATE: five characters, its class starting with a digit (Node's errno codes, `EPIPE`, are not one). */
 const SQLSTATE = /^[0-9][0-9A-Z]{4}$/
 /** SQLSTATE classes of a database that could not take the write: connection, resources, operator intervention. */
@@ -136,19 +133,6 @@ export const askAppPeopleDirectoryRule: PeopleDirectoryRule = async (person, ctx
     return rule === undefined ? undefined : rule(person, ctx)
 }
 
-/** The Simulator's reset count, shared by every copy of this module in the process. */
-function epoch(): number {
-    return ((globalThis as Record<symbol, unknown>)[EPOCH] as number | undefined) ?? 0
-}
-
-/**
- * Makes every strategy in the process forget what it remembers of past sightings: the Simulator's world reset and
- * snapshot restore call it (./fake/simulator-admin.ts), since the rows remembered as written went with the world.
- */
-export function forgetSightings(): void {
-    ;(globalThis as Record<symbol, unknown>)[EPOCH] = epoch() + 1
-}
-
 interface Remembered {
     /** A keyed hash of what was recorded (or decided not to be), never the name or the address themselves. */
     hash: string
@@ -156,6 +140,31 @@ interface Remembered {
     /** Whether the rules declined the person, which is remembered for {@link DECLINED_TTL_MS} alone. */
     declined: boolean
 }
+
+/** What a strategy remembers: the deployment's is the process's ({@link peopleDirectoryOf}). */
+interface SightingMemory {
+    /** A key of the memory's own, so its hashes of names and addresses cannot be guessed back. */
+    readonly hashKey: Buffer
+    /** In insertion order, so the oldest is forgotten first once full (a Map iterates in insertion order). */
+    readonly remembered: Map<string, Remembered>
+    readonly failedUntil: Map<string, number>
+    /** One write per person per team at a time, so a later sighting never lands before an earlier one. None rejects. */
+    readonly chains: Map<string, Promise<void>>
+    /** The write of a sighting already on its way, shared by every request that brings the same one. */
+    readonly inFlight: Map<string, Promise<void>>
+    pausedUntil: number
+    seenEpoch: number
+}
+
+const newMemory = (): SightingMemory => ({
+    hashKey: randomBytes(32),
+    remembered: new Map(),
+    failedUntil: new Map(),
+    chains: new Map(),
+    inFlight: new Map(),
+    pausedUntil: 0,
+    seenEpoch: worldEpoch(),
+})
 
 interface SignInOptions {
     orgSource: AuthOrgSource
@@ -170,6 +179,8 @@ interface SignInOptions {
     wallClock?: () => number
     /** Where a failure is reported: its SQLSTATE and constraint, never the row (Postgres's detail prints it whole). */
     log?: (message: string) => void
+    /** What it remembers in: its own when omitted. */
+    memory?: SightingMemory
 }
 
 /** The team's ids under a fixed org source, which the port reads no org row for, or null where either has none. */
@@ -228,17 +239,8 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
     const wallClock = options.wallClock ?? Date.now
     const log = options.log ?? ((message: string) => console.error(message))
     const fixed = options.orgSource.kind === 'fixed'
-    // A key of the process's own, so the memo's hashes of names and addresses cannot be guessed back.
-    const hashKey = randomBytes(32)
-    // In insertion order, so the oldest is forgotten first once full (a Map iterates in insertion order).
-    const remembered = new Map<string, Remembered>()
-    const failedUntil = new Map<string, number>()
-    /** One write per person per team at a time, so a later sighting never lands before an earlier one. */
-    const chains = new Map<string, Promise<void>>()
-    /** The write of a sighting already on its way, shared by every request that brings the same one. */
-    const inFlight = new Map<string, Promise<void>>()
-    let pausedUntil = 0
-    let seenEpoch = epoch()
+    const memory = options.memory ?? newMemory()
+    const { hashKey, remembered, failedUntil, chains, inFlight } = memory
 
     const bounded = <V>(map: Map<string, V>, key: string, value: V) => {
         map.delete(key)
@@ -252,14 +254,14 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
         failedUntil.clear()
         chains.clear()
         inFlight.clear()
-        pausedUntil = 0
+        memory.pausedUntil = 0
     }
 
     /**
      * One sighting's write. It is remembered only when it settled something: written, or the rules declined the person.
      * Not when it went stale, nor when the database declined it (an erasure under way, or stale by its clock): that
      * person is asked again {@link FAILED_KEY_MS} later. Nothing at all once the Simulator's world was reset under it
-     * (`forgetSightings`).
+     * (`leaveWorld`, ./world-epoch.ts).
      */
     const record = async (
         session: SeenSession,
@@ -268,7 +270,7 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
         deadline: number,
         startedIn: number,
     ): Promise<void> => {
-        const current = () => epoch() === startedIn
+        const current = () => worldEpoch() === startedIn
         // Held up past its deadline (behind another write of theirs, or a frozen function): stale, so nothing.
         if (!current() || wallClock() >= deadline) return
         const org = await admittedTeam(db, session, { fixed, rule: options.rule })
@@ -299,7 +301,7 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
 
     const failed = (key: string, error: unknown, startedIn: number) => {
         // A failure of a write the Simulator's reset let go of belongs to a world that is gone.
-        if (epoch() !== startedIn) return
+        if (worldEpoch() !== startedIn) return
         const at = now()
         // A write that ran over and then failed is one failure: reported once.
         const reported = (failedUntil.get(key) ?? 0) > at
@@ -307,11 +309,11 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
         if (error instanceof RuleThrew) {
             // The app's code, not the write: a rule that throws for one person stops nobody else's sightings, unless its
             // error says the database could not answer.
-            if (saysDatabaseUnavailable(error.thrown)) pausedUntil = at + FAILED_PROCESS_MS
+            if (saysDatabaseUnavailable(error.thrown)) memory.pausedUntil = at + FAILED_PROCESS_MS
             if (!reported) log(`[people-directory] peopleDirectoryRecords threw: ${describeFailure(error.thrown)}`)
             return
         }
-        if (unavailable(error)) pausedUntil = at + FAILED_PROCESS_MS
+        if (unavailable(error)) memory.pausedUntil = at + FAILED_PROCESS_MS
         if (!reported) log(`[people-directory] a sighting was not recorded: ${describeFailure(error)}`)
     }
 
@@ -322,8 +324,8 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
         async seen(session) {
             const { user } = session
             if (user.orgSlug === '' || user.id === '' || user.id.includes(':')) return
-            if (epoch() !== seenEpoch) {
-                seenEpoch = epoch()
+            if (worldEpoch() !== memory.seenEpoch) {
+                memory.seenEpoch = worldEpoch()
                 forget()
             }
             const key = JSON.stringify([user.tenantSlug, user.orgSlug, user.id])
@@ -331,14 +333,14 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
             const at = now()
             const last = remembered.get(key)
             if (last && last.hash === hash && at - last.at < (last.declined ? DECLINED_TTL_MS : SIGHTING_TTL_MS)) return
-            if (at < pausedUntil) return
+            if (at < memory.pausedUntil) return
             const held = failedUntil.get(key)
             if (held !== undefined) {
                 if (at < held) return
                 failedUntil.delete(key)
             }
             const flightKey = `${key} ${hash}`
-            const startedIn = seenEpoch
+            const startedIn = memory.seenEpoch
             let flight = inFlight.get(flightKey)
             // Joined only while it is the person's newest write: a sighting that came between them must not land last.
             if (!flight || chains.get(key) !== flight) {
@@ -446,8 +448,8 @@ const NETWORK_ERRNOS: ReadonlySet<string> = new Set([
  * with it, so one session's write running past its second does not hold off the process.
  * ({@link unavailable} reads a directory write's error with no code the other way: only the driver and the deadline
  * throw there.)
- * Matched by name, not by class, so it holds whichever copy of the errors module threw it (the dev server loads
- * several copies of a module, as {@link EPOCH} says).
+ * Matched by name, not by class, so it holds whichever copy of the errors module threw it (a server loads
+ * several copies of a module: ../core/process-state.ts).
  */
 export function saysDatabaseUnavailable(error: unknown): boolean {
     let current: unknown = error
@@ -476,12 +478,13 @@ export function describeFailure(error: unknown): string {
     return typeof fields.name === 'string' && /^[A-Za-z]{1,64}$/.test(fields.name) ? fields.name : 'unknown error'
 }
 
-/** One strategy per database handle, built from the deployment's settings on first use. */
+/** One strategy per database handle, built from the deployment's settings on first use: a handle belongs to one copy of the kit. */
 const built = new WeakMap<DbPort, PeopleDirectoryStrategy>()
 
 /**
  * The deployment's strategy over `db` (`AUTH_PEOPLE_DIRECTORY`): what the configured auth port is handed, and what
- * SSSB's loaders read names through. Built once per handle, so every reader shares one memo.
+ * SSSB's loaders read names through. Built once per handle, and every one remembers in the process's one memory, so a
+ * person seen by a page is not written again for a route.
  */
 export function peopleDirectoryOf(db: DbPort): PeopleDirectoryStrategy {
     let strategy = built.get(db)
@@ -490,7 +493,11 @@ export function peopleDirectoryOf(db: DbPort): PeopleDirectoryStrategy {
         strategy =
             settings.peopleDirectory === 'off'
                 ? noDirectory
-                : signInDirectory(db, { orgSource: settings.orgSource, rule: askAppPeopleDirectoryRule })
+                : signInDirectory(db, {
+                      orgSource: settings.orgSource,
+                      rule: askAppPeopleDirectoryRule,
+                      memory: processState('people-directory:v1', newMemory),
+                  })
         // Under a fixed org source the first sighting asks the rule: start loading the server seam now, so the first
         // person's request does not wait for it inside its second. Never awaited here, so no cycle; a failure is the
         // rule's to report when it is asked.

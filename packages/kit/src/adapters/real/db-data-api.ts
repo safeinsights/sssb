@@ -5,6 +5,7 @@ import type { DB } from '../../db/schema'
 import { transactionKeepingWorkError } from '../../db/with-tenant'
 import type { DbPort } from '../../ports/db'
 import { dbPortFor } from './db-port'
+import { tenantReads } from './rds-data-tenant-read'
 import { lockMigrations, RdsDataDialect, type RdsDataClientLike } from './rds-data-dialect'
 
 export interface DataApiDbConfig {
@@ -48,8 +49,14 @@ export function createRealDataApiDb(config: DataApiDbConfig): DbPort {
         resumeBudgetMs: config.resumeBudgetMs,
     })
     const db = new Kysely<DB>({ dialect })
+    const port = dbPortFor(db)
     return {
-        ...dbPortFor(db),
+        ...port,
+        async withTenant(tenantId, fn, work) {
+            return work?.readOnly === true
+                ? fn(tenantReads(db, dialect, tenantId))
+                : port.withTenant(tenantId, fn, work)
+        },
         // ONE explicit transaction for the whole run, opened with a transaction-scoped lock and handed to the
         // Migrator. Left to itself the Migrator locks on db.connection() — a separate Data API call whose
         // session-level lock the connection reset drops at once — and creates its bookkeeping tables before

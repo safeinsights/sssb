@@ -4,8 +4,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { makeTestTmpDir } from '../../testing/tmp-dir'
 
 // Point all fake-adapter state at a throwaway dir BEFORE importing the module (fake-adapters.test.ts /
-// simulator.test.ts pattern). closeFakeDb() no-ops here since these tests never spin up pglite —
-// resetWorld/saveSnapshot/restoreSnapshot only touch it if some earlier code in THIS process already did.
+// simulator.test.ts pattern). Every reset, save and restore opens, migrates and seeds the world's pglite there before it
+// answers (./world-rewrite.test.ts holds that); these tests read only the files around it.
 const tmp = makeTestTmpDir('app-simulator-admin-')
 beforeAll(() => {
     process.env['APP_DATA_DIR'] = tmp

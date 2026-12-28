@@ -29,12 +29,12 @@ import {
 import type { KeysetPosition } from '../core/keyset'
 import { PEOPLE_DIRECTORY_MAX_IDS, type PeopleDirectoryReader } from '../core/people-directory'
 import { personIds } from '../core/person-ids'
+import { processState } from '../core/process-state'
 import { canonicalTimeZone, zonedDayEnd, zonedDayStart } from '../core/time-zone'
 import { AUDIT_LIST_MAX_IDS, auditActorActsIn, listAuditActorIds, listAuditEvents } from '../db/audit-list'
 import { auditListScope, type AuditListScope } from '../db/audit-list-scope'
-import { orgIdForSlug } from '../db/org-lookup'
 import type { DB } from '../db/schema'
-import { tenantIdForSlug } from '../db/tenant-lookup'
+import { sessionOrgOf } from '../db/session-scope'
 import type { AuthPort, AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { NotFoundError } from '../ports/errors'
@@ -101,7 +101,7 @@ export async function canReadAuditList(user: AuthUser): Promise<boolean> {
 }
 
 /** The judgements' messages already warned of, so a broken export is one line, not one per page that offers the list. */
-const warnedSubjects = new Set<string>()
+const warnedSubjects = processState('audit-list.subjects:v1', () => new Set<string>())
 /** How many distinct messages are remembered before they are forgotten all at once. */
 const WARNED_SUBJECTS_MAX = 100
 
@@ -124,16 +124,15 @@ function warnSubjectFailed(error: unknown): void {
  */
 export async function authorizeAuditList(deps: { db: DbPort }, user: AuthUser): Promise<AuditListScope> {
     authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))
-    const tenantId = await tenantIdForSlug(deps.db, user.tenantSlug)
-    const orgId = tenantId === null ? null : await orgIdForSlug(deps.db, tenantId, user.orgSlug)
-    if (tenantId === null || orgId === null) throw new NotFoundError()
+    const org = await sessionOrgOf(deps.db, user)
+    if (org === null) throw new NotFoundError()
     return auditListScope({
-        tenantId,
-        orgId,
-        orgSlug: user.orgSlug,
+        tenantId: org.tenantId,
+        orgId: org.id,
+        orgSlug: org.slug,
         // Anchored to the org's row id, as `sessionCaller` anchors one: what the list later asks of the reader is asked
         // about rows, whose `orgId` is that id, never the slug.
-        actor: abilityActorFromUser(user, orgId),
+        actor: abilityActorFromUser(user, org.id),
     })
 }
 

@@ -98,7 +98,7 @@ interface Wake {
 }
 
 /**
- * One wait for a resuming cluster, for the driver that makes it (the db port builds one per process). The first call
+ * One wait for a resuming cluster, for the driver that makes it (each db port builds one). The first call
  * that finds it resuming starts a poll of `probe`; every call that joins before the poll ends waits on the same one, each
  * for no longer than its own deadline. The poll ends when the probe answers or fails for another reason (the joined
  * calls then go and get their own answers), or when nobody waits for it any more. A probe that does not answer holds up

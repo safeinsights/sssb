@@ -798,3 +798,116 @@ describe('a script cancelled under it (an engine unmounted, a test torn down)', 
         expect(misses).toEqual([{ action: 'expect', target: '#never (broken page)' }])
     })
 })
+
+/**
+ * An optional click and a selector's first shown match (safeinsights/sssb#1223): one script opens a folded menu where it
+ * is folded and presses the item, at every width.
+ */
+describe('the driver and what is shown (safeinsights/sssb#1223)', () => {
+    const hidden = () => rectOf(0, 0, 0, 0)
+
+    function target(where: () => DOMRect, attrs: Record<string, string>) {
+        const el = placed(where, attrs)
+        el.scrollIntoView = vi.fn()
+        const clicks = vi.fn()
+        el.addEventListener('click', clicks)
+        return { el, clicks }
+    }
+
+    async function run(script: TourAction[]) {
+        const misses: TourMiss[] = []
+        await runScript(script, (miss) => misses.push(miss))
+        return misses
+    }
+
+    it.each([
+        ['with no box', hidden, {}],
+        ['display: none', () => rectOf(300), { style: 'display: none' }],
+        ['visibility: hidden', () => rectOf(300), { style: 'visibility: hidden' }],
+        ['hidden', () => rectOf(300), { hidden: '' }],
+    ])('skips an optional click on a target %s, with no miss, and runs on', async (_what, where, attrs) => {
+        setUp()
+        const menu = target(where, { id: 'menu', ...attrs })
+        const after = target(() => rectOf(200), { id: 'after' })
+        expect(
+            await run([
+                ['click', '#menu', { optional: true }],
+                ['click', '#after'],
+            ]),
+        ).toEqual([])
+        expect(menu.clicks).not.toHaveBeenCalled()
+        expect(after.clicks).toHaveBeenCalledTimes(1)
+    })
+
+    it('skips an optional click on a target that is not there, with no miss', async () => {
+        setUp()
+        expect(await run([['click', '#nothing', { optional: true }]])).toEqual([])
+    })
+
+    it('presses an optional click on a shown target', async () => {
+        setUp()
+        const menu = target(() => rectOf(300), { id: 'menu' })
+        expect(await run([['click', '#menu', { optional: true }]])).toEqual([])
+        expect(menu.clicks).toHaveBeenCalledTimes(1)
+    })
+
+    it('resolves a selector list to its first shown match, not the first in the document', async () => {
+        setUp()
+        const desktop = target(hidden, { id: 'nav' })
+        const mobile = target(() => rectOf(300), { id: 'nav-mobile' })
+        expect(await run([['click', '#nav-mobile, #nav']])).toEqual([])
+        expect(mobile.clicks).toHaveBeenCalledTimes(1)
+        expect(desktop.clicks).not.toHaveBeenCalled()
+    })
+
+    it('presses the first in the document where several of a list are shown', async () => {
+        setUp()
+        const first = target(() => rectOf(300), { id: 'nav' })
+        const second = target(() => rectOf(200), { id: 'nav-mobile' })
+        await run([['click', '#nav-mobile, #nav']])
+        expect(first.clicks).toHaveBeenCalledTimes(1)
+        expect(second.clicks).not.toHaveBeenCalled()
+    })
+
+    it('waits for the shown one of a list that is still being drawn', async () => {
+        setUp()
+        const desktop = target(hidden, { id: 'nav' })
+        let mobile: ReturnType<typeof target> | undefined
+        const drawn = sleep(300).then(() => {
+            mobile = target(() => rectOf(300), { id: 'nav-mobile' })
+        })
+        expect(await run([['click', '#nav-mobile, #nav']])).toEqual([])
+        await drawn
+        expect(mobile?.clicks).toHaveBeenCalledTimes(1)
+        expect(desktop.clicks).not.toHaveBeenCalled()
+    })
+
+    it('falls back to the first match where none is shown', async () => {
+        setUp()
+        const first = target(hidden, { id: 'nav' })
+        const second = target(hidden, { id: 'nav-mobile' })
+        expect(await run([['click', '#nav-mobile, #nav']])).toEqual([])
+        expect(first.clicks).toHaveBeenCalledTimes(1)
+        expect(second.clicks).not.toHaveBeenCalled()
+    }, 10_000)
+
+    it('moves to and types into the first shown match', async () => {
+        const { cursor } = setUp()
+        const make = (where: () => DOMRect, id: string) => {
+            const el = placed(where, { id }, 'input') as HTMLInputElement
+            el.scrollIntoView = vi.fn()
+            return el
+        }
+        const offscreen = make(hidden, 'a')
+        const shown = make(() => rectOf(300), 'b')
+        expect(
+            await run([
+                ['move', '#a, #b'],
+                ['type', '#a, #b', 'hi'],
+            ]),
+        ).toEqual([])
+        expect(shown.value).toBe('hi')
+        expect(offscreen.value).toBe('')
+        expect(cursor.style.transform).toBe('translate(200px, 320px)')
+    })
+})

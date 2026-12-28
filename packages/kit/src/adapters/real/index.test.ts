@@ -141,6 +141,31 @@ afterEach(() => {
     vi.unstubAllEnvs()
 })
 
+it("hands the auth port the process's memory, which every copy of the kit in the server shares", async () => {
+    const memories: unknown[] = []
+    vi.doMock('../configured-auth', async (importOriginal) => {
+        const actual = await importOriginal<typeof import('../configured-auth')>()
+        return {
+            ...actual,
+            configuredAuth: (...args: Parameters<typeof actual.configuredAuth>) => {
+                memories.push(args[8])
+                return actual.configuredAuth(...args)
+            },
+        }
+    })
+    try {
+        transportOverride.db = { createRealDb: vi.fn().mockReturnValue({}) }
+        stubEnv({ DATABASE_TRANSPORT: 'pg', DATABASE_URL: 'postgres://u:p@localhost:5432/app' })
+        await (await import('./index')).createRealPorts(HOOKS)
+        vi.resetModules()
+        await (await import('./index')).createRealPorts(HOOKS)
+        expect(memories[0]).toBeTypeOf('object')
+        expect(memories[1]).toBe(memories[0])
+    } finally {
+        vi.doUnmock('../configured-auth')
+    }
+})
+
 describe('the database transport is chosen by DATABASE_TRANSPORT, and the Data API is opt-in', () => {
     it.each([
         ['unset', undefined],

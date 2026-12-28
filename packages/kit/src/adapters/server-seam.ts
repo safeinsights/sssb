@@ -1,4 +1,5 @@
 import type { AppContext } from '../core/app-context'
+import { processState } from '../core/process-state'
 
 /**
  * The app's server-only seam module (`@sssb/app-config/server`, `src/app-config/server.ts`), loaded the first time
@@ -34,7 +35,7 @@ export async function appContext(): Promise<AppContext | undefined> {
  * line on each. The error stays in the log: it can name a module path or the missing environment of the app's
  * registry, which nothing an admin reads should carry.
  */
-const warned = new Set<string>()
+const warned = processState('server-seam.failed:v1', () => new Set<string>())
 export function warnSeamFailed(error: unknown, consequence: string): void {
     const message = error instanceof Error ? error.message : String(error)
     // Keyed on what it stops too: a job's warning must not silence the line saying erasures cannot run.

@@ -17,6 +17,18 @@ const SERVER = 'packages/kit/src/server-lib'
 
 /** Two workers on one row, on real Postgres. */
 const overlap = /** @type {const} */ ({ suite: 'contract', project: 'kit', test: `${DB}/overlap.contract.test.ts` })
+/** The RDS Data API driver's describe, on real Postgres through the emulator. */
+const describing = /** @type {const} */ ({
+    suite: 'contract',
+    project: 'kit',
+    test: 'packages/kit/src/adapters/real/rds-data-describe.contract.test.ts',
+})
+/** The one-call tenant read, on real Postgres. */
+const reading = /** @type {const} */ ({
+    suite: 'contract',
+    project: 'kit',
+    test: 'packages/kit/src/adapters/real/tenant-read.contract.test.ts',
+})
 const unit = (/** @type {string} */ test) => /** @type {const} */ ({ suite: 'unit', project: 'kit', test })
 
 /** @type {Drill[]} */
@@ -62,6 +74,14 @@ export const DRILLS = [
         ...overlap,
         fails: 'one claims it',
     },
+    {
+        id: 'simulated-world-rewrite-lock',
+        file: 'packages/kit/src/adapters/fake/pglite-dialect.ts',
+        take: 'const release = await this.#lock.acquire()\n        try {\n            return await work()',
+        leave: 'const release = () => {}\n        try {\n            return await work()',
+        ...unit('packages/kit/src/adapters/fake/world-rewrite.test.ts'),
+        fails: 'a query asked for while a reset waits to start runs on the new world',
+    },
     // ---- who may act, and where ----
     {
         id: 'tenant-role',
@@ -78,6 +98,78 @@ export const DRILLS = [
         leave: 'if (false) {',
         ...unit('packages/kit/src/authz/authorize.test.ts'),
         fails: 'throws ForbiddenError when the action is denied',
+    },
+    {
+        id: 'session-org-slug',
+        file: `${DB}/session-org.ts`,
+        take: 'if (row.slug !== user.orgSlug) return null',
+        leave: '',
+        ...unit(`${DB}/session-scope.test.ts`),
+        fails: 'for a team the user object names now that is not the one its row was read for',
+    },
+    {
+        id: 'session-org-tenant',
+        file: `${DB}/session-org.ts`,
+        take: 'if (row.tenantSlug !== user.tenantSlug) return null',
+        leave: '',
+        ...unit(`${DB}/session-scope.test.ts`),
+        fails: 'for a tenant the user object names now that is not the one its row was read for',
+    },
+    {
+        id: 'session-org-database',
+        file: `${DB}/session-org.ts`,
+        take: 'if (row.db !== db) return null',
+        leave: '',
+        ...unit(`${DB}/session-scope.test.ts`),
+        fails: 'from another database than the one its row was read from',
+    },
+    {
+        id: 'session-org-write',
+        file: `${DB}/session-org.ts`,
+        take: 'if (row.asOf !== orgWrites()) return null',
+        leave: '',
+        ...unit(`${DB}/session-scope.test.ts`),
+        fails: 'after the kit writes an org row',
+    },
+    {
+        id: 'session-org-write-during-read',
+        file: 'packages/kit/src/adapters/org-rows.ts',
+        take: 'readAt.set(row, asOf)',
+        leave: 'readAt.set(row, orgWrites())',
+        ...unit(`${DB}/session-scope.test.ts`),
+        fails: 'after a kit write that landed while the binding read was under way',
+    },
+    {
+        id: 'session-org-rename',
+        file: `${DB}/org-name.ts`,
+        take: 'return renamed.finally(noteOrgWrite)',
+        leave: 'return renamed',
+        ...unit(`${DB}/session-scope.test.ts`),
+        fails: 'after the kit writes an org row',
+    },
+    {
+        id: 'session-org-time-zone',
+        file: `${DB}/org-time-zone.ts`,
+        take: 'return set.finally(noteOrgWrite)',
+        leave: 'return set',
+        ...unit(`${DB}/session-scope.test.ts`),
+        fails: 'after the kit writes an org row',
+    },
+    {
+        id: 'session-org-reset',
+        file: `${DB}/session-scope.ts`,
+        take: '    await db.ready()\n',
+        leave: '',
+        ...unit(`${DB}/session-scope.test.ts`),
+        fails: 'a world reset during a request is answered from the new world',
+    },
+    {
+        id: 'session-org-seed',
+        file: `${DB}/seed.ts`,
+        take: '        noteOrgWrite()\n',
+        leave: '',
+        ...unit(`${DB}/session-scope.test.ts`),
+        fails: 'a world reset during a request is answered from the new world',
     },
     {
         id: 'cross-site-refused',
@@ -145,6 +237,96 @@ export const DRILLS = [
         leave: 'if (hasSecondFactor(user)) return',
         ...unit(`${SERVER}/second-factor.test.ts`),
         fails: 'refuses an older one, with the age it asks for',
+    },
+    // ---- what the Data API driver asks about a statement ----
+    {
+        id: 'describe-one-statement',
+        file: `${DB}/migrations/0047_describe_statement.ts`,
+        take: "IF p_sql IS NULL OR pg_catalog.strpos(p_sql, ';') OPERATOR(pg_catalog.>) 0 THEN",
+        leave: 'IF p_sql IS NULL THEN',
+        ...describing,
+        fails: 'what follows the semicolon does not run',
+    },
+    {
+        id: 'describe-own-schema',
+        file: 'packages/kit/src/adapters/real/rds-data-dialect.ts',
+        take: 'if (transactionId && ownTypes) {',
+        leave: 'if (false) {',
+        ...describing,
+        fails: 'it asks again about a column it has retyped',
+    },
+    // ---- the one-call read of one tenant ----
+    {
+        id: 'tenant-read-role',
+        file: `${DB}/migrations/0048_tenant_read.ts`,
+        take: '        SET role = app_user\n        AS $fn$',
+        leave: '        AS $fn$',
+        ...reading,
+        fails: 'is clean as shipped, and the RLS coverage check needs no exception for it',
+    },
+    {
+        id: 'tenant-read-scope',
+        file: `${DB}/migrations/0048_tenant_read.ts`,
+        take: "PERFORM pg_catalog.set_config('app.current_tenant', COALESCE(p_tenant, ''), true);",
+        leave: '',
+        ...reading,
+        fails: 'reads what ordinary work reads, in its order',
+    },
+    {
+        id: 'tenant-read-one-statement',
+        file: `${DB}/migrations/0048_tenant_read.ts`,
+        take: "IF p_sql IS NULL OR pg_catalog.strpos(p_sql, ';') OPERATOR(pg_catalog.>) 0 THEN",
+        leave: 'IF p_sql IS NULL THEN',
+        ...reading,
+        fails: 'fails a second statement, and leaves nothing on the connection',
+    },
+    {
+        id: 'tenant-read-asks-the-catalog',
+        file: 'packages/kit/src/adapters/real/rds-data-dialect.ts',
+        take: ' || (await this.mayReadTenants())',
+        leave: '',
+        ...reading,
+        fails: 'a value that says the function is missing is not believed',
+    },
+    {
+        id: 'tenant-read-login-only',
+        file: `${DB}/migrations/0048_tenant_read.ts`,
+        take: 'REVOKE EXECUTE ON FUNCTION public.sssb_tenant_read(text, text, jsonb) FROM PUBLIC, app_user',
+        leave: 'SELECT 1',
+        ...reading,
+        fails: 'is clean as shipped, and the RLS coverage check needs no exception for it',
+    },
+    {
+        id: 'tenant-read-writes-nothing',
+        file: `${DB}/migrations/0048_tenant_read.ts`,
+        take: "PERFORM pg_catalog.set_config('transaction_read_only', 'on', true);",
+        leave: '',
+        ...reading,
+        fails: 'on the Data API refuses a function that writes',
+    },
+    {
+        id: 'tenant-read-restores-tenant',
+        file: `${DB}/migrations/0048_tenant_read.ts`,
+        take: "PERFORM pg_catalog.set_config('app.current_tenant', COALESCE(v_tenant_before, ''), true);",
+        leave: '',
+        ...reading,
+        fails: 'in a longer transaction it puts back the role, the tenant and the parameters',
+    },
+    {
+        id: 'tenant-read-outside-transactions',
+        file: 'packages/kit/src/adapters/real/rds-data-dialect.ts',
+        take: 'if (conn.transactionId) {',
+        leave: 'if (false) {',
+        ...reading,
+        fails: 'refuses a one-call read on a connection with a transaction open',
+    },
+    {
+        id: 'read-only-work-writes-nothing',
+        file: `${DB}/with-tenant.ts`,
+        take: "readOnly ? sql`, set_config('transaction_read_only', 'on', true)` : sql``",
+        leave: 'sql``',
+        ...reading,
+        fails: 'on pg refuses a function that writes',
     },
     // ---- what the server may reach ----
     {

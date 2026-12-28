@@ -319,7 +319,7 @@ describe('how often it writes', () => {
     })
 
     it('forgets on a Simulator reset in any copy of the module: every strategy in the process writes again', async () => {
-        const { forgetSightings } = await import('./people-directory')
+        const { leaveWorld } = await import('./world-epoch')
         const one = provider()
         const another = provider()
         await one.seen!(inDepot())
@@ -328,7 +328,7 @@ describe('how often it writes', () => {
         await one.seen!(inDepot())
         await another.seen!(inDepot())
         expect(writes).toBe(2)
-        forgetSightings()
+        leaveWorld()
         await one.seen!(inDepot())
         await another.seen!(inDepot())
         expect(writes).toBe(4)
@@ -547,7 +547,7 @@ describe('the lifecycle of a write (round 2 of its review)', () => {
     })
 
     it('lets a Simulator reset reach a write already on its way: its failure is the old world’s', async () => {
-        const { forgetSightings } = await import('./people-directory')
+        const { leaveWorld } = await import('./world-epoch')
         const strategy = provider()
         let release: () => void = () => {}
         beforeWrite = () =>
@@ -556,7 +556,7 @@ describe('the lifecycle of a write (round 2 of its review)', () => {
             })
         const first = strategy.seen!(inDepot())
         await new Promise((resolve) => setTimeout(resolve, 20))
-        forgetSightings()
+        leaveWorld()
         beforeWrite = null
         // A sighting after the reset does not join the write the reset let go of.
         await strategy.seen!(inDepot())

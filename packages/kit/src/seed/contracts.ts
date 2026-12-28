@@ -119,7 +119,8 @@ export interface SeedJobSchedule {
  * What an app's product-row seeder is handed, once the framework's own tables (tenants, orgs,
  * agreements, schedules) exist. The db handle is the PRIVILEGED migration-user connection the framework
  * seeder itself uses, not a tenant-scoped one — seeding predates any session, so it writes rows for
- * every tenant and RLS is not in tour. `storage` and `email` are here because a believable starting
+ * every tenant and RLS is not in tour. Use only this handle: in the simulated world `withTenant` waits for the
+ * world to be ready, which it is once this seeder has finished. `storage` and `email` are here because a believable starting
  * world is not only rows: an attachment needs its bytes on disk or its download link is dead, and a
  * demo that opens with an empty outbox has to be talked into looking used.
  */

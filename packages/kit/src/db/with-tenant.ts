@@ -1,4 +1,6 @@
 import { sql, type Kysely, type Transaction } from 'kysely'
+import type { TenantWork } from '../ports/db'
+import { readsOnly } from './reads-only'
 import type { DB } from './schema'
 
 /**
@@ -10,7 +12,10 @@ import type { DB } from './schema'
  * on the RDS Data API every statement is its own HTTPS call (ADR-0004, addendum 2026-11-16); on `pg` and
  * pglite it is simply one round trip fewer. Transaction-scoped, so it is safe under pooling, required
  * under pglite (whose default user bypasses RLS), and the only shape that survives the Data API's
- * connection reset between transactions.
+ * connection reset between transactions. The tenant id is cast so that the Data API driver need not ask its type.
+ *
+ * READ-ONLY work (`{ readOnly: true }`, safeinsights/sssb#1233) sets `transaction_read_only` in that statement too, which is
+ * `SET TRANSACTION READ ONLY` without a round trip of its own, and which Postgres lets nothing turn off again.
  *
  * If the work throws and the rollback that follows throws too, the work's error is the one thrown (safeinsights/sssb#189):
  * `transactionKeepingWorkError` below says how, and `keepRollbackFailure` what is kept of the other.
@@ -19,12 +24,14 @@ export async function runWithTenant<T>(
     db: Kysely<DB>,
     tenantId: string,
     fn: (trx: Transaction<DB>) => Promise<T>,
+    work: TenantWork = {},
 ): Promise<T> {
+    const readOnly = work.readOnly === true
     return transactionKeepingWorkError(db, async (trx) => {
-        await sql`SELECT set_config('role', 'app_user', true), set_config('app.current_tenant', ${tenantId}, true)`.execute(
-            trx,
-        )
-        return fn(trx)
+        await sql`SELECT set_config('role', 'app_user', true), set_config('app.current_tenant', ${tenantId}::text, true)${
+            readOnly ? sql`, set_config('transaction_read_only', 'on', true)` : sql``
+        }`.execute(trx)
+        return fn(readOnly ? readsOnly(trx) : trx)
     })
 }
 
