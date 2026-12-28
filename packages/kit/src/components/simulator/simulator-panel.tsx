@@ -92,7 +92,7 @@ function readCoachDismissed(): boolean {
 /**
  * Where the first-visit coachmark sits, as a side of the pill and an alignment along it (Mantine's floating positions:
  * `'top'`, `'top-start'`, `'top-end'`, `'left'`, and so on). The default is `'top-end'`: above the pill, right edges
- * level. The pill is fixed at the viewport's bottom-right corner, 76 px up from the bottom edge, so the sides with room
+ * level. The pill is fixed at the viewport's bottom-right corner, 76 px up or above a taller tour bar, so the sides with room
  * are `top` and `left`; a placement that would put the coachmark off the screen (every `right` one, and a `bottom` one,
  * which has less than 76 px under the pill) is moved back on, over the pill.
  */
@@ -464,7 +464,7 @@ export function SimulatorPanel({
     }, [totalUnread, collapsed])
 
     // A coachmark off its default spot is placed by measuring the pill (its width moves with its label and badge) and
-    // itself, so it is hidden until it has a spot. The default needs none: it keeps the fixed offsets it always had.
+    // itself, so it is hidden until it has a spot. The default needs none: its offsets are the pill's.
     const coachVisible = hydrated && !coachDismissed && collapsed && focus?.pill !== 'hidden' && coachPlacement !== null
     useEffect(() => {
         if (!coachVisible || coachPlacement === null || coachPlacement === DEFAULT_COACHMARK_PLACEMENT) return

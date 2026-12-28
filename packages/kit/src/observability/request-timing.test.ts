@@ -457,7 +457,7 @@ describe('the request-timing line', () => {
     it("times every Data API call at the dialect, a parameter-type describe's calls apart from the work", async () => {
         const sent: string[] = []
         const send = async (command: RdsDataCommand): Promise<unknown> => {
-            await sleep('sql' in command.input && command.input.sql?.includes('public.sssb_describe(CAST') ? 40 : 2)
+            await sleep(2)
             // Told apart by name: the SDK is imported only in adapters.
             const name = command.constructor.name
             if (name === 'BeginTransactionCommand') {
@@ -477,10 +477,13 @@ describe('the request-timing line', () => {
             if (text.includes('has_function_privilege'))
                 return { records: [[{ booleanValue: true }]], columnMetadata: [] }
             if (text.includes('public.sssb_describe(CAST')) {
+                await describes.held
                 return { records: [[{ arrayValue: { stringValues: ['integer'] } }]], columnMetadata: [] }
             }
             return { records: [], columnMetadata: [] }
         }
+        /** What a describe waits for before it answers, when a test sets it. */
+        const describes: { held?: Promise<unknown> } = {}
         const db = new Kysely<Record<string, never>>({
             dialect: new RdsDataDialect({ client: { send }, resourceArn: 'r', secretArn: 's', database: 'd' }),
         })
@@ -503,7 +506,15 @@ describe('the request-timing line', () => {
         expect(sent.filter((text) => text.includes('public.sssb_describe(CAST'))).toHaveLength(2)
         // Two requests at once, new to one statement: one describes it and the other waits for that call, which is
         // the database's time on its line and no call of its own.
-        answer(() => sql`select ${3} as k`.execute(db))
+        let release!: () => void
+        describes.held = new Promise<void>((resolve) => (release = resolve))
+        let entered = 0
+        answer(() => {
+            const work = sql`select ${3} as k`.execute(db)
+            // Held for a while after both are waiting on the one describe.
+            if (++entered === 2) setTimeout(release, 40)
+            return work
+        })
         const before = lines.length
         await Promise.all(['/', '/'].map(async (path) => (await fetch(`${origin}${path}`)).text()))
         for (let i = 0; i < 100 && lines.length < before + 2; i++) await sleep(5)

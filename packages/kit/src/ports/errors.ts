@@ -84,7 +84,9 @@ export class DemoWorldFullError extends Error {
     }
 
     static override [Symbol.hasInstance](value: unknown): boolean {
-        return value instanceof Error && value.name === 'DemoWorldFullError'
+        if (Function.prototype[Symbol.hasInstance].call(this, value)) return true
+        // A class that extends this one is known by itself alone.
+        return this === DemoWorldFullError && value instanceof Error && value.name === 'DemoWorldFullError'
     }
 }
 

@@ -216,6 +216,13 @@ describe('an error the shared simulated database throws', () => {
         expect(DemoWorldFullError).not.toBe(opened.DemoWorldFullError)
         expect(routes.mapPortError(new opened.DemoWorldFullError())?.status).toBe(507)
         expect(routes.mapPortError(new Error('another'))).toBeUndefined()
+        // A subclass is still told from the class, and from another copy's.
+        class Fuller extends DemoWorldFullError {
+            override name = 'Fuller'
+        }
+        expect(new Fuller()).toBeInstanceOf(DemoWorldFullError)
+        expect(new Fuller()).toBeInstanceOf(Fuller)
+        expect(new DemoWorldFullError()).not.toBeInstanceOf(Fuller)
     })
 })
 

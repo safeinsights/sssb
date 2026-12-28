@@ -364,14 +364,15 @@ describe("DemoShell's app routes", () => {
         expect(window.location.hash).toBe('#/items/7')
         await press(`person-${CREW}`)
         await pickerCode(totpCode(secret, Date.now() + 30_000))
-        expect(world.current.person?.id).toBe(CREW)
-        expect(world.current.pendingSecondFactor).toBe(false)
-        expect(window.location.hash).toBe('#/items/7')
-        // The shell hears of the hash by an event on a timer, which a busy machine may deliver after `run`'s one turn.
+        // One turn is enough on a quiet machine. A loaded one once had no page here with the two lines below already
+        // true, which they are for nobody signed in, too: so this waits, and says who is.
         await vi.waitFor(async () => {
             await settle()
+            expect(world.current.person?.id).toBe(CREW)
             expect(there('item-7')).toBe(true)
         })
+        expect(world.current.pendingSecondFactor).toBe(false)
+        expect(window.location.hash).toBe('#/items/7')
     })
 })
 

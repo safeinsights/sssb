@@ -85,9 +85,9 @@ export function recordLine(name: RecordLineName, fields: Readonly<Record<string,
  *
  * - `db*`: the database, timed at the driver. `dbCalls`/`dbMs` are the work (statements, begins, commits and
  *   rollbacks); `dbDescribeCalls`/`dbDescribeMs` the Data API's lookups of a statement's parameter types; `dbAcquires`/
- *   `dbAcquireMs` the waits for a pooled `pg` connection. `dbWallMs` is the time any of them was in flight, which is
- *   less than their sum when calls overlap, or the request waited for a describe another request was making, which is
- *   a call of that one's alone.
+ *   `dbAcquireMs` the waits for a pooled `pg` connection. `dbWallMs` is the time any of them was in flight, or the
+ *   request waited for a describe another request was making, which is a call of that one's and in no count here. It is
+ *   less than their sum when calls overlap, and may be more after such a wait.
  * - `idp*`: the identity provider (Clerk); `storage*`: S3; `other*`: every other outbound HTTP call. The Data API's own
  *   HTTPS calls are the `db*` buckets', never `other*`'s.
  * - `appMs`: `totalMs` less the time any of those calls was in flight.
