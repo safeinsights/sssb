@@ -554,7 +554,7 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
                                 orgSlug: activeOrgSlug,
                                 changes,
                                 actor: { id: person.id, name: world.name },
-                                at: world.clock.worldNowIso,
+                                at: new Date(Date.now() + world.clock.offsetMs).toISOString(),
                             },
                             {
                                 setTickets: setDemoTickets,

@@ -110,10 +110,12 @@ export interface DemoCompletedJob {
 
 /**
  * What `DemoWorldOptions.onJobCompleted` records and tells people with: the world's own, handed over because the callback is
- * written before `useDemoWorld` has answered. Give `logAudit` its `by`: a job is seldom the signed-in person's change in
- * the team on screen.
+ * written before `useDemoWorld` has answered. `logAudit` asks for its `by` here: a job's change is seldom the signed-in
+ * person's, in the team on screen.
  */
-export type DemoJobEffects = Pick<DemoWorld, 'logAudit' | 'notifyAdminsOf' | 'notifyMemberOf'>
+export interface DemoJobEffects extends Pick<DemoWorld, 'notifyAdminsOf' | 'notifyMemberOf'> {
+    logAudit: (...change: Required<Parameters<DemoWorld['logAudit']>>) => void
+}
 
 /**
  * What a STATIC half of a demo-preset operation kind is given (@sssb/kit/core/presets.ts) — the twin of the

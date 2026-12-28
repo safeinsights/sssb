@@ -540,20 +540,20 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     useEffect(() => {
         jobsRef.current = jobs
     }, [jobs])
-    // The jobs that have completed and whose effect the composition root has yet to apply (`onJobCompleted`), by id, in the
-    // order they ended. A ref, so a reset empties it at once: no call for a job of the old world lands in the new one.
-    const completedJobs = useRef<string[]>([])
+    // The jobs that have completed, by id in the order they ended, and whether the composition root has been told of each
+    // (`onJobCompleted`). A ref, so a reset empties it at once: no call for a job of the old world lands in the new one.
+    const completedJobs = useRef(new Map<string, boolean>())
     const [, nextCompletedJob] = useReducer((calls: number) => calls + 1, 0)
     // One call a commit, so each reads the rows and the clock as the last left them, as the server's handlers do. An id is
     // taken once its job shows completed: the commit it is found in may be older than the one that ends the job.
     useEffect(() => {
-        const job = completedJobs.current
-            .map((id) => jobs.find((candidate) => candidate.id === id))
+        const job = [...completedJobs.current]
+            .filter(([, told]) => !told)
+            .map(([id]) => jobs.find((candidate) => candidate.id === id))
             .find((candidate) => candidate?.status === 'completed')
-        if (!job) return
-        completedJobs.current = completedJobs.current.filter((id) => id !== job.id)
+        if (!job || !onJobCompleted) return
+        completedJobs.current.set(job.id, true)
         nextCompletedJob()
-        if (!onJobCompleted) return
         const ended: DemoCompletedJob = {
             kind: job.kind,
             jobId: job.id,
@@ -964,7 +964,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         job: { id: string; kind: string; tenantSlug: string; orgSlug: string | null },
         status: JobStatus = 'completed',
     ) {
-        if (status === 'completed') completedJobs.current.push(job.id)
+        if (status === 'completed' && !completedJobs.current.has(job.id)) completedJobs.current.set(job.id, false)
         if (job.orgSlug === null || !JOB_STATUS_CHANGED_STATUSES.includes(status)) return
         enqueueWebhookFor({ tenantSlug: job.tenantSlug, orgSlug: job.orgSlug }, 'job.status_changed', {
             jobId: job.id,
@@ -2444,7 +2444,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setFlags(INITIAL_FLAGS)
         setActorHolds({})
         setJobs([])
-        completedJobs.current = []
+        completedJobs.current.clear()
         setInbound([])
         setEndpoints([])
         setDeliveries([])

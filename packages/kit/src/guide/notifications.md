@@ -70,7 +70,7 @@ Read this before adding a notification kind, a channel, or changing notification
     `vi.mock('@sssb/kit/server-lib/notify-deps', () => ({ makeNotifyDeps: async () => held.deps }))`, `held` a
     `vi.hoisted` object you set in the callback. A channel that fails in a deployment leaves a line in the server's log
     and nothing else; here it fails the test, naming the channel and the cause (a message the catalog lacks, an address no
-    mailer would take). A notice due to nobody is no failure: `notices` and `mail` are empty. The mail is in the app's
+    mailer would take, a relative `actionUrl`). A notice due to nobody is no failure: `notices` and `mail` are empty. The mail is in the app's
     default locale, as a deployment's is; pass `locale` to read another.
 
 - Under `pnpm dev` a notification's email and SMS are written in the recipient's own locale, and name their days in

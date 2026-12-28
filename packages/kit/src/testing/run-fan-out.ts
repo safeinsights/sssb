@@ -88,7 +88,7 @@ async function bellRows(db: DbPort) {
  */
 export async function runFanOut(
     { db, locale }: FanOutOptions,
-    produce: (notifier: FanOutNotifier) => unknown,
+    produce: (notifier: FanOutNotifier) => Promise<unknown>,
 ): Promise<FanOutResult> {
     // Loaded here, not with this module: the fan-out reads the app's jobs seam, which not every test of the suite loads.
     const { notifyAdmins, notifyMember } = await import('../server-lib/notify')
@@ -119,7 +119,11 @@ export async function runFanOut(
             },
             failed(failure) {
                 // An in-app failure is told twice, on its channel and as it leaves the fan-out.
-                if (failure.channel === null && failures.some(({ cause }) => cause === failure.cause)) return
+                const told = failures.some(
+                    ({ cause, recipientUserId }) =>
+                        cause === failure.cause && recipientUserId === failure.recipientUserId,
+                )
+                if (failure.channel === null && told) return
                 failures.push(failure)
             },
         },

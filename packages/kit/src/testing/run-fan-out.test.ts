@@ -195,6 +195,36 @@ describe('runFanOut fails where a server would only log', () => {
         expect(error.message).not.toContain('before any channel')
     })
 
+    it('names every recipient, even when one error stopped them all', async () => {
+        const shared = new Error('no such payload')
+        seam.copy = () => {
+            throw shared
+        }
+        const staff = member('fixture-staff', 'staff')
+        const error = await failure(
+            runFanOut({ db }, ({ notify }) => notify.admins({ ...notice(LEAD), members: [LEAD, staff] })),
+        )
+        expect(error.message).toContain('docket.flagged to fixture-lead, before any channel: no such payload')
+        expect(error.message).toContain('docket.flagged to fixture-staff, before any channel: no such payload')
+    })
+
+    it('names a link the email had to leave out', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const error = await failure(
+            runFanOut({ db }, ({ deps }) =>
+                notifyMember(deps, {
+                    ...notice(HAND),
+                    kind: 'personal-data.export-ready',
+                    payload: { requestId: 'r-1', expiresAt: '2026-12-19' },
+                    actionUrl: '/es/profile',
+                }),
+            ),
+        )
+        expect(error.message).toContain('on email: its actionUrl is not an absolute http(s) URL')
+        expect(error.message).not.toContain('/es/profile')
+        vi.restoreAllMocks()
+    })
+
     it('names what stopped a notice before any channel, first even when the code under test then threw', async () => {
         seam.copy = () => {
             throw new Error('no such payload')

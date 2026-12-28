@@ -89,9 +89,9 @@ export interface NotifyHarness {
 }
 
 /**
- * The defer seam (./defer.ts), loaded once, when a channel is first deferred, and never with this module: it imports the
- * adapter registry, which `server-only` keeps out of a test. One load for recipients told side by side; one that fails is
- * tried again.
+ * The defer seam (./defer.ts), loaded once, with the first notice, and never with this module: it imports the adapter
+ * registry, which `server-only` keeps out of a test. One load for recipients told side by side; one that fails is tried
+ * again.
  */
 let deferLoad: Promise<typeof import('./defer')> | undefined
 const deferSeam = () =>
@@ -101,23 +101,24 @@ const deferSeam = () =>
     }))
 
 /**
- * Sends one deferred channel: after the response, where a failure is recorded and swallowed (./defer.ts), or, under a
- * test's harness, at once, where the harness is told of it.
+ * How this notice sends its deferred channels: after the response, where a failure is recorded and swallowed (./defer.ts),
+ * or, under a test's harness, at once, where the harness is told of it. Asked before any channel is tried, so a server that
+ * cannot load the seam delivers none of the notice and says so, never the bell's row alone.
  */
-async function sendDeferred(
+async function deferrer(
     deps: NotifyDeps,
     input: NotifyInput,
-    channel: 'email' | 'sms',
-    work: () => Promise<void>,
-): Promise<void> {
+): Promise<(channel: 'email' | 'sms', work: () => Promise<void>) => Promise<void>> {
     if (!deps.harness) {
         const { deferAfterResponse } = await deferSeam()
-        return deferAfterResponse(`notify-${channel}:${input.kind}`, work)
+        return (channel, work) => deferAfterResponse(`notify-${channel}:${input.kind}`, work)
     }
-    try {
-        await work()
-    } catch (cause) {
-        tellHarness(deps, input, channel, cause)
+    return async (channel, work) => {
+        try {
+            await work()
+        } catch (cause) {
+            tellHarness(deps, input, channel, cause)
+        }
     }
 }
 
@@ -222,6 +223,7 @@ interface Fanned {
  * `notifyMember` turn the throw into "not reached".
  */
 async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
+    const sendDeferred = await deferrer(deps, input)
     const prefs = await readPrefRows(deps.db, input.tenantId, input.orgId, input.recipientUserId)
     // Email to a recipient with no address (a member list's account known by a phone or a username) cannot be tried, so
     // it is not due: a member whose own preferences leave only that channel counts as reached, as one who turned the
@@ -274,7 +276,7 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
     if (channels.includes('email') && input.recipientEmail) {
         const to = input.recipientEmail
         const actionUrl = input.actionUrl
-        await sendDeferred(deps, input, 'email', async () => {
+        await sendDeferred('email', async () => {
             const t = await translator()
             const copy = await copyForRecipient()
             const ns = copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE
@@ -289,7 +291,16 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
                 copy,
                 actionUrl,
                 (key, values) => t(key, values),
-                () => warnRefusedActionUrl(input.kind),
+                () => {
+                    warnRefusedActionUrl(input.kind)
+                    // Never the URL itself, here as in the warning.
+                    tellHarness(
+                        deps,
+                        input,
+                        'email',
+                        new Error('its actionUrl is not an absolute http(s) URL, so it has no link'),
+                    )
+                },
             )
             // The app's template, if it registers one (`notificationEmailHtml`), makes the HTML part from escaped copy;
             // SSSB's template still makes the plain-text part, from the same copy.
@@ -317,7 +328,7 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
     // Deferred + isolated like email.
     if (channels.includes('sms')) {
         const to = input.recipientName ?? input.recipientEmail ?? input.recipientUserId
-        await sendDeferred(deps, input, 'sms', async () => {
+        await sendDeferred('sms', async () => {
             const t = await translator()
             const copy = await copyForRecipient()
             const ns = copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE

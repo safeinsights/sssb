@@ -159,6 +159,16 @@ describe("useDemoWorld's onJobCompleted", () => {
         ])
     })
 
+    it('is called once for a job run again through an old hold on the world', async () => {
+        const app = await renderApp()
+        act(() => app.world.setFeatureFlag('jobs-held', true))
+        act(() => app.world.startJob('export-dockets'))
+        const old = app.world
+        act(() => old.runPendingJobs())
+        act(() => old.runPendingJobs())
+        expect(app.calls).toHaveLength(1)
+    })
+
     it('is not called for an attempt that failed, and once when its retry completes', async () => {
         const app = await renderApp({
             jobRetry: { 'export-dockets': { attempts: 2, delaysMs: [60_000] } },
