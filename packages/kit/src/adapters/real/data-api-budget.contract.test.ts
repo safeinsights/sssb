@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, test } from 'vitest'
-import { listAgreementsForTenant, listUserAcceptanceRecords, readAcceptancesForUser } from '../../db/agreements'
+import {
+    listAgreementsForTenant,
+    listUserAcceptanceRecords,
+    readAcceptancesForUser,
+    readAgreement,
+} from '../../db/agreements'
 import { recordAuditEventIn } from '../../db/audit'
 import { keysetPage } from '../../db/keyset'
 import { getNotificationsForRecipient, readPrefRows } from '../../db/notifications'
@@ -145,6 +150,11 @@ const requests: Record<string, () => Promise<unknown>> = {
         const tenantId = (await sessionTenantOf(db, await signedIn()))!
         await Promise.all([listAgreementsForTenant(db, tenantId), readAcceptancesForUser(db, tenantId, 'user_ana')])
     },
+    // What accepting one reads before it writes.
+    'the agreement a person accepts': async () => {
+        const org = (await sessionOrgOf(db, await signedIn()))!
+        await readAgreement(db, org.tenantId, randomUUID())
+    },
     'the agreements a person accepted': async () => {
         const tenantId = (await sessionTenantOf(db, await signedIn()))!
         await listUserAcceptanceRecords(db, tenantId, 'user_ana')
@@ -195,6 +205,7 @@ const BUDGETS: Record<string, { cold: DataApiCost; warm: DataApiCost }> = {
         cold: cost(3, 2, { work: 3, describe: 1 }),
         warm: cost(2, 2, { work: 3 }),
     },
+    'the agreement a person accepts': ONE_READ,
     'the agreements a person accepted': ONE_READ,
     'the notification preferences': ONE_READ,
     "the team's time zone": ONE_READ,
