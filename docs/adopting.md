@@ -71,7 +71,7 @@ first table. Then take Items out in one step, from `apps/<app>`:
 ```sh
 pnpm exec sssb remove-items --drop-migrations --dry-run   # says what it will change
 pnpm exec sssb remove-items --drop-migrations
-rm -rf .data                                              # the local database still holds the Items migrations
+rm -rf .data                                              # the app's, not the root's: its database holds the Items migrations
 ```
 
 `--drop-migrations` is right only for a database that never ran Items' migrations, which is true of a workspace you just
@@ -154,7 +154,8 @@ open with "Upgrading to this release", which gives steps 2 to 6 below as command
    to apply by hand" entry that touches how packages install, or the install keeps the old release. `sssb doctor` fails
    on packages out of step.
 3. **`pnpm exec sssb guide`** refreshes `.claude/sssb-guide.md` and its topic files beside it, the rules your agents
-   follow, so their change reaches your diff.
+   follow, so their change reaches your diff. Each file's stamp changes every release;
+   `git diff -I'^<!-- sssb-guide sha256:'` shows only the text that did.
 4. **`pnpm exec sssb pin`** raises your CI workflow's pin and your plugin's to the release's commit, and the secret
    scan's `@sssb/tools` floor to your range. Then, for each person,
    `pnpm exec sssb doctor` prints the commands that update their installed plugin; they run them and restart Claude Code.

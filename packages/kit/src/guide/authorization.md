@@ -206,7 +206,10 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   where they have something to see.
 - In `appAbilityRules`, grant org-scoped access through the `sameOrg` you are handed, never by a role alone: `sameOrg` is
   false for a person without standing, and a rule that grants because a role is not some other role would grant
-  `none` too.
+  `none` too. A rule that turns on a role asks the role, `!actor.restricted` and `sameOrg`:
+  `canManageOrg(actor.role) && !actor.restricted && sameOrg(subject)` (`canManageOrg`, `@sssb/kit/core/roles`), under the
+  action the route authorizes. The actions are a closed set, so an act with no verb of its own that only a team's admins
+  and staff may do to a record (assigning it, say) is `manage` on its subject.
 - Under a fixed org source (`params.auth.orgSource` `'fixed'`) everyone has the role `none` or `restricted`, and both
   are restricted (`AuthUser.restricted` and the actor's `restricted`), so `restricted` cannot tell your own admins from
   anyone else. Grant your own people from your own data (a field on the subject, such as its publishers; your own table

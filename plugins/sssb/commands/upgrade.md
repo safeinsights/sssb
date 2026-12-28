@@ -32,10 +32,14 @@ each one changed. This command is the release you are on; where it and the new r
     ```
 
 4. **Refresh the app guide**, which rewrites `.claude/sssb-guide.md` and its topic files beside it. Read the diff: it is
-   what the rules your agents follow changed to, and a new rule may ask something of code you already have.
+   what the rules your agents follow changed to, and a new rule may ask something of code you already have. Every file's
+   first line is a stamp that changes each release, so `-I` leaves out the files where nothing else did (a new topic is
+   untracked: `git status` shows it).
 
     ```sh
     pnpm exec sssb guide
+    git diff -I'^<!-- sssb-guide sha256:' -- .claude/sssb-guide.md .claude/sssb-guide
+    git status --short .claude
     ```
 
 5. **Raise the pins**: `pnpm exec sssb pin` moves the CI workflow's pin and the plugin marketplace's to the release's

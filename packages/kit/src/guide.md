@@ -116,5 +116,5 @@ long one a line per parameter or field beneath): search it before you read a sou
   live in `tests/e2e/`, reach the kit only through `@sssb/kit/testing/e2e`, and run with one worker.
 - Dead code fails `knip`: never silence it with a broad ignore.
 - Before finishing a change, run `pnpm verify` from the workspace root; format with `pnpm lint:fix`. Commit messages
-  are conventional commits, lowercase, with a header line (type, scope and subject) of at most 100 characters (the
-  commit-msg hook runs commitlint).
+  are conventional commits, lowercase, with no line, the header or the body's, over 100 characters (the commit-msg
+  hook runs commitlint).

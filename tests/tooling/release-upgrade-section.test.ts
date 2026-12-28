@@ -212,7 +212,7 @@ describe('what the section tells an adopter to run exists', () => {
     it('`pnpm knip` and `pnpm verify` are scripts of the workspace the generator writes', () => {
         const files = readFileSync(path.join(ROOT, 'packages/create/src/files.js'), 'utf8')
         expect(files).toMatch(/^\s+knip: 'knip',$/m)
-        expect(files).toMatch(/pnpm:knip/)
+        expect(files).toMatch(/VERIFY_TOGETHER = \[[^\]]*'knip'/)
         expect(files).toMatch(/^\s+verify: /m)
     })
 })

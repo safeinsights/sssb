@@ -2024,7 +2024,9 @@ in them. The steps say why each is there:
    `@sssb/eslint-plugin`) are not all at one version; `@sssb/cdk` and the infra's `@sssb/tools` are checked when
    `SssbApp` synthesizes, which refuses a version other than its own.
 3. **Refresh the app guide's copy**: `pnpm exec sssb guide` from the workspace root, then read the diff of
-   `.claude/sssb-guide.md`. Those are the rules every agent in your repository follows, and they change only through
+   `.claude/sssb-guide.md` and its topic files. Every file's first line is a stamp that changes each release
+   (`sssb guide --check` reads it in each), so `git diff -I'^<!-- sssb-guide sha256:'` shows only the text that changed,
+   and `git status` a new topic. Those are the rules every agent in your repository follows, and they change only through
    a diff of your own; `sssb doctor` fails until the copy is the installed kit's.
 4. **Raise both pins to the release commit**, the commit of SSSB's repository the release was cut from: `pnpm exec sssb pin`
    from the workspace root (after the install in step 2, which brings the kit it reads). Your CI's `sssb` job calls SSSB's

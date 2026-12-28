@@ -950,6 +950,19 @@ describe('@sssb/create: the generated workspace', () => {
         expect(verifyGateProblems(scripts).problems).toEqual([])
     })
 
+    it('ends a green `pnpm verify` by naming every script it ran, one a line', () => {
+        const scripts: Record<string, string> = readJson(ws, 'package.json').scripts
+        const [run, summary] = scripts['verify']!.split(' && node -e ')
+        const ran = [...run!.matchAll(/'pnpm:([^']+)'|pnpm ([\w:-]+)/g)].map((m) => m[1] ?? m[2])
+        expect(ran.length).toBeGreaterThan(10)
+        // Through the shell, as pnpm runs the script: the `\\n`s reach Node as they are written.
+        const printed = execFileSync('sh', ['-c', `node -e ${summary!}`], { encoding: 'utf8' })
+        expect(printed.trimEnd().split('\n')).toEqual([
+            'verify passed, every script ran green:',
+            ...ran.map((name) => `  ${name}`),
+        ])
+    })
+
     it("typechecks each app's infra/, as the starter's own typecheck does in SSSB's repository", () => {
         for (const app of [path.join(REPO, 'apps/starter'), path.join(ws, 'apps/acme')])
             expect(readJson(app, 'package.json').scripts.typecheck).toMatch(/ && tsc --noEmit -p infra$/)

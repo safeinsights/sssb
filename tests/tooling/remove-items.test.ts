@@ -5,6 +5,7 @@ import path from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { generate } from '../../packages/create/src/generate.js'
 import { buildTemplate, filesUnder } from '../../packages/create/src/template.js'
+import { README_ITEMS_OPENING } from '../../packages/tools/src/commands/remove-items.js'
 import { applyFilePatch, parsePatch } from '../../packages/tools/src/remove-items/exact-patch.js'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
@@ -19,6 +20,8 @@ const CLI = path.join(REPO, 'packages/tools/bin/sssb.js')
 const APP = 'apps/acme'
 
 let template = ''
+/** The generated workspace the app copies come from: never written to. */
+let generated = ''
 /** A fresh copy of the generated workspace's app, per test. */
 let fresh: () => string
 const read = (dir: string, file: string) => readFileSync(path.join(dir, file), 'utf8')
@@ -28,6 +31,7 @@ beforeAll(() => {
     buildTemplate({ repoRoot: REPO, outDir: template })
     const ws = path.join(makeTestTmpDir('remove-items-ws-'), 'acme')
     generate({ templateDir: template, target: ws, slug: 'acme', name: "Acme's Research" })
+    generated = ws
     const pristine = path.join(ws, APP)
     fresh = () => {
         const copy = path.join(makeTestTmpDir('remove-items-app-'), 'acme')
@@ -223,6 +227,25 @@ describe('sssb remove-items', () => {
         expect(Object.keys(en)).toEqual(['welcome', 'nav', 'dashboard'])
         expect(Object.keys(es)).toEqual(Object.keys(en))
         expect(out).toContain('delete the')
+    })
+
+    it("names the app's .data from the workspace root, and the README paragraph that still describes Items", () => {
+        const ws = path.join(makeTestTmpDir('remove-items-named-'), 'acme')
+        cpSync(generated, ws, { recursive: true })
+        // The generator writes the paragraph the command looks for: a reworded README would leave it unnamed.
+        expect(read(ws, 'README.md')).toContain(README_ITEMS_OPENING)
+        const first = removeItems(path.join(ws, APP), '--drop-migrations')
+        expect(first.status, first.out + first.err).toBe(0)
+        expect(first.out).toContain('apps/acme/.data from the workspace root (not a `.data` at the root itself)')
+        expect(first.out).toContain(`"${README_ITEMS_OPENING}"`)
+
+        // Once the paragraph is gone there is nothing to name.
+        const clean = path.join(makeTestTmpDir('remove-items-clean-'), 'acme')
+        cpSync(generated, clean, { recursive: true })
+        writeFileSync(path.join(clean, 'README.md'), '# acme\n')
+        const second = removeItems(path.join(clean, APP), '--drop-migrations')
+        expect(second.status, second.out + second.err).toBe(0)
+        expect(second.out).not.toContain('README.md')
     })
 
     it('refuses, naming the file and writing nothing, when a file the slice removes was edited', () => {

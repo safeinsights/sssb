@@ -44,6 +44,7 @@ import {
     vitestRunsFor,
 } from '../../packages/tools/src/commands/doctor-vitest.js'
 import { kitDirOf } from '../../packages/tools/src/kit.js'
+import { portForRoot } from '../../packages/tools/src/ports.js'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
 /**
@@ -1489,8 +1490,8 @@ else {
             declarePort(ws, 'apps/b', { name: 'portal', default: 3710 })
             const distinct = await doctor(ws, 'apps/a')
             expect(distinct.out).toMatch(/^ok +port slots: no two apps bind one port$/m)
-            expect(distinct.out).toMatch(/apps\/a: slot "ledger", port 3700 in a main checkout/)
-            expect(distinct.out).toMatch(/apps\/b: slot "portal", port 3710 in a main checkout/)
+            expect(distinct.out).toMatch(/apps\/a: slot "ledger", port 3700, the slot's default in a main checkout/)
+            expect(distinct.out).toMatch(/apps\/b: slot "portal", port 3710, the slot's default in a main checkout/)
             expect(distinct.code, distinct.out).toBe(0)
 
             // A built-in beside a custom slot is fine too, and an app with no declaration is not checked.
@@ -1670,12 +1671,12 @@ describe('portSlotProblems', () => {
             c: 'starter',
             d: undefined,
         })
-        expect(portSlotProblems(ws, dirs)).toEqual({
+        expect(portSlotProblems(ws, dirs, {})).toEqual({
             problems: [],
             slots: [
-                'apps/a: slot "ledger", port 3700 in a main checkout',
-                'apps/b: slot "portal", port 3710 in a main checkout',
-                'apps/c: slot "starter", port 3100 in a main checkout',
+                'apps/a: slot "ledger", port 3700, the slot\'s default in a main checkout',
+                'apps/b: slot "portal", port 3710, the slot\'s default in a main checkout',
+                'apps/c: slot "starter", port 3100, the slot\'s default in a main checkout',
             ],
         })
     })
@@ -1694,7 +1695,24 @@ describe('portSlotProblems', () => {
         expect(problems[1]).toContain('apps/c and apps/d and apps/e declare the same port slot "starter"')
     })
 
-    it('reads a derived port in a worktree workspace as a main checkout’s default, never the derived one', () => {
+    it('says the port in use is the one <SLOT>_PORT sets, and that a value which is no port is not one', () => {
+        const { ws, dirs } = apps({ a: { name: 'ledger', default: 3700 }, b: 'starter' })
+        const { problems, slots } = portSlotProblems(ws, dirs, { LEDGER_PORT: '3710', STARTER_PORT: 'abc' })
+        expect(problems).toEqual([])
+        expect(slots).toEqual([
+            'apps/a: slot "ledger", port 3710, from LEDGER_PORT (3700 in a main checkout without it)',
+            'apps/b: slot "starter", STARTER_PORT must be a port number, got "abc"',
+        ])
+    })
+
+    it('says when a variable puts two apps on one port here, without failing', () => {
+        const { ws, dirs } = apps({ a: { name: 'ledger', default: 3700 }, b: { name: 'portal', default: 3710 } })
+        const { problems, slots } = portSlotProblems(ws, dirs, { LEDGER_PORT: '3710' })
+        expect(problems).toEqual([])
+        expect(slots.at(-1)).toBe('apps/a and apps/b both use port 3710 here, so their servers cannot run at once')
+    })
+
+    it('says a worktree workspace uses a derived port, and holds apps apart on their defaults there', () => {
         const { ws, dirs } = apps({ a: { name: 'ledger', default: 3700 } })
         const inWorktree = path.join(ws, '.claude', 'worktrees', 'x')
         const moved = pkg(path.join(inWorktree, 'apps', 'a'), {
@@ -1702,8 +1720,11 @@ describe('portSlotProblems', () => {
             sssb: { port: { name: 'ledger', default: 3700 } },
         })
         expect(dirs).toHaveLength(1)
-        expect(portSlotProblems(inWorktree, [moved]).slots).toEqual([
-            'apps/a: slot "ledger", port 3700 in a main checkout',
+        writeFileSync(path.join(inWorktree, 'pnpm-workspace.yaml'), 'packages:\n    - apps/*\n')
+        const derived = portForRoot(inWorktree, { name: 'ledger', default: 3700 }, {})
+        expect(derived).not.toBe(3700)
+        expect(portSlotProblems(inWorktree, [moved], {}).slots).toEqual([
+            `apps/a: slot "ledger", port ${derived}, derived for this linked worktree (3700 in a main checkout)`,
         ])
     })
 })
