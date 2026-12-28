@@ -21,7 +21,7 @@
     },
     "dependencies": {
         "@electric-sql/pglite": "^0.6.3",
-        "@mantine/core": "^9.9.1",
+        "@mantine/core": "^9.9.2",
         "@sssb/kit": "workspace:*",
         "kysely": "^0.29.10",
         "next": "^16.5.3",

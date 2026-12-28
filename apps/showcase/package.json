@@ -30,8 +30,8 @@
     "dependencies": {
         "@app/seed": "workspace:*",
         "@electric-sql/pglite": "^0.6.3",
-        "@mantine/core": "^9.9.1",
-        "@mantine/form": "^9.9.1",
+        "@mantine/core": "^9.9.2",
+        "@mantine/form": "^9.9.2",
         "@sentry/nextjs": "^11.28.0",
         "@sssb/kit": "workspace:*",
         "kysely": "^0.29.10",
