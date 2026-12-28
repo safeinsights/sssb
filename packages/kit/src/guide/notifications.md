@@ -53,6 +53,26 @@ Read this before adding a notification kind, a channel, or changing notification
   team, its admins and its staff, and so does a job's end. To tell the admins alone, hand it the members filtered by role,
   `members: members.filter((m) => m.role === 'admin')`; the static demo's twin takes no list, so there call
   `world.notifyMemberOf` for each.
+- Prove that a change tells whom it should with `runFanOut` (`@sssb/kit/testing`), over the simulated database (`db` is
+  set up as the `tests-and-dev-loop` topic shows). It runs SSSB's real fan-out, your channels and copy included, and hands
+  back the bell's rows and the mail and SMS it made; nothing is sent:
+
+    ```ts
+    const { notices, mail } = await runFanOut({ db }, ({ deps }) =>
+        assignItem(db, deps, { itemId, to: 'person-staff' }),
+    )
+    expect(notices).toEqual([expect.objectContaining({ recipientUserId: 'person-staff', kind: 'item.assigned' })])
+    expect(mail.map((message) => message.to)).toEqual(['sam.rivera@example.test'])
+    ```
+
+    Hand `deps` to the code that calls `notifyMember` or `notifyAdmins`, and await it; a job handler takes `notify`
+    instead, as its `ctx.notify`. Code that builds its own, with `makeNotifyDeps()`, gets them through
+    `vi.mock('@sssb/kit/server-lib/notify-deps', () => ({ makeNotifyDeps: async () => held.deps }))`, `held` a
+    `vi.hoisted` object you set in the callback. A channel that fails in a deployment leaves a line in the server's log
+    and nothing else; here it fails the test, naming the channel and the cause (a message the catalog lacks, an address no
+    mailer would take). A notice due to nobody is no failure: `notices` and `mail` are empty. The mail is in the app's
+    default locale, as a deployment's is; pass `locale` to read another.
+
 - Under `pnpm dev` a notification's email and SMS are written in the recipient's own locale, and name their days in
   their own display zone, because the fake auth port can read both for anyone. A deployment's port reads them only from
   a person's own session, so there they are in the app's default locale and name days in the team's zone, else the

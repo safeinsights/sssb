@@ -91,6 +91,9 @@ export type DemoInboundResult =
 
 export type DemoInboundHandler = (ctx: DemoInboundContext) => DemoInboundResult
 
+/** A job in the world's list (`DemoWorld.jobs`): its status, its timeline, and who started it. */
+export type { DemoJob } from './rows'
+
 /** A job that ended `completed`, as `DemoWorldOptions.onJobCompleted` is told of it. */
 export interface DemoCompletedJob {
     kind: string

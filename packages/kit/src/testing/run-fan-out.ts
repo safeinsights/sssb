@@ -49,6 +49,7 @@ export interface FanOutNotifier {
     notify: JobNotifier
 }
 
+/** Where the fan-out runs, and in what language it writes. */
 export interface FanOutOptions {
     /** The simulated database (`fakeDb` from `@sssb/kit/adapters/fake/db`), or another port over the app's migrated schema. */
     db: DbPort

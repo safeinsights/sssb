@@ -8,6 +8,10 @@
  */
 export { expectAuditHooksScoped } from './audit-hooks'
 export { conformanceSuite } from './conformance/suite'
-export { erasePerson, type ErasePersonOptions } from './erase-person'
+export { erasePerson } from './erase-person'
+/** @public */
+export type { ErasePersonOptions } from './erase-person'
 export { type ErasedAccount, expectPersonErased } from './person-erased'
-export { type FanOutNotice, type FanOutNotifier, type FanOutOptions, type FanOutResult, runFanOut } from './run-fan-out'
+export { runFanOut } from './run-fan-out'
+/** @public */
+export type { FanOutNotice, FanOutNotifier, FanOutOptions, FanOutResult } from './run-fan-out'

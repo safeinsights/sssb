@@ -235,6 +235,7 @@ export const unfinished = (erasure: ErasureRun): string =>
     (erasure.runs.length > 0 ? ` (runs: ${runsLine(erasure.runs)})` : '') +
     (erasure.hookError === null ? '' : `; ${erasure.hookError}`)
 
+/** What the app's own erasure hooks are handed. */
 export interface ErasePersonOptions {
     /**
      * What the app's `precheck` and `erase` hooks are handed as `context.app`: the test's own fakes. Absent, they are handed

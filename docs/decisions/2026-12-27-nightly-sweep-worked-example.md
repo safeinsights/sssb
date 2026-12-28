@@ -38,3 +38,11 @@ a nightly sweep that tells a team's managers, had no complete example.
   handler that records who asked has only the payload to read it from.
 - **Its row lock is proved on real Postgres** (`apps/showcase/tests/contract/close-idle-tickets.contract.test.ts`, drill
   `sweep-ticket-lock`): a ticket someone reopens while the sweep waits on it stays open.
+
+## Addendum, 2026-12-28: the static demo has the sweep's effect
+
+safeinsights/sssb#1270 gave `useDemoWorld` an `onJobCompleted` callback, so the bullet above on the static demo no longer
+holds: `apps/showcase/src/demo-static/close-idle-tickets.ts` resolves a team's tickets that have waited 30 days, as the
+scheduler, and tells its admins and staff. A viewer sees it by moving the clock on five weeks. It differs from the handler
+in one thing: its day is UTC's, since the demo keeps no team's zone.
+[`2026-12-28-test-helpers-and-demo-job-effects.md`](./2026-12-28-test-helpers-and-demo-job-effects.md) has the design.
