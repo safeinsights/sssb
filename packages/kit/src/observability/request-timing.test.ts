@@ -4,6 +4,7 @@ import { channel } from 'node:diagnostics_channel'
 import { EventEmitter } from 'node:events'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { Worker } from 'node:worker_threads'
 import { Kysely, PostgresDialect, sql, type PostgresPool, type PostgresPoolClient } from 'kysely'
 // Next's own record of a request, and the shape of the match it keeps there: a Next that moves either fails here.
 import { addRequestMeta } from 'next/dist/server/request-meta'
@@ -180,6 +181,38 @@ describe('the request-timing line', () => {
         await sleep(20)
         expect(lines).toHaveLength(1)
         expect(lines[0]!.aborted).toBe(true)
+    })
+
+    it('says aborted of an answer written to a connection the client has just reset', async () => {
+        // The client is a thread of its own, so that it can reset the connection while the server is busy: Node has not
+        // seen the reset when the answer is written, and only the write itself finds out.
+        const flags = new Int32Array(new SharedArrayBuffer(8))
+        const client = new Worker(
+            `const { connect } = require('node:net')
+             const { workerData: { port, flags } } = require('node:worker_threads')
+             const socket = connect(port, '127.0.0.1', () => socket.write('GET / HTTP/1.1\\r\\nhost: x\\r\\n\\r\\n'))
+             Atomics.wait(flags, 0, 0, 5000)
+             socket.resetAndDestroy()
+             Atomics.store(flags, 1, 1)
+             Atomics.notify(flags, 1)`,
+            { eval: true, workerData: { port: (server.address() as AddressInfo).port, flags } },
+        )
+        try {
+            handler = (_request, response) => {
+                Atomics.store(flags, 0, 1)
+                Atomics.notify(flags, 0)
+                Atomics.wait(flags, 1, 0, 5000)
+                // Long enough for the reset to cross the loopback.
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+                response.end('ok')
+            }
+            await vi.waitFor(() => expect(lines).toHaveLength(1), 10_000)
+            await sleep(20)
+            expect(lines).toHaveLength(1)
+            expect(lines[0]!.aborted).toBe(true)
+        } finally {
+            await client.terminate()
+        }
     })
 
     it("tells a page's data from its document, and a prefetch from a click, by Next's headers alone", async () => {

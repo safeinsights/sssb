@@ -24,11 +24,19 @@ have, even when the client already holds the whole answer. `prefinish` is emitte
 not outlast it: `end()` is called after the last part is written, and waits for a slow reader's backpressure first, so
 no body follows `prefinish` but what already sits in the socket.
 
-So the line is written on `prefinish` when the socket is alive and holds nothing. That is the only case in which
-`aborted: false` is safe to say there, and in every run above with a client that stayed, it was the case. Where bytes
-still wait in the socket (a large `end(chunk)` the socket cannot take at once), the line is written on `finish`, or on
-`close` if the connection goes first, so `aborted` means what it meant. Such a response still counts a freeze. On
-`close` alone: a request aborted before its answer. Whichever comes first writes; the rest do nothing.
+So the line is written on `prefinish` when the socket is alive, has met no error and holds nothing. Where bytes still
+wait in the socket (a large `end(chunk)` the socket cannot take at once), the line is written on `finish`, or on
+`close` if that comes first, so `aborted` means what it meant. Such a response still counts a freeze. A request aborted
+before its answer is written on `close`. Whichever comes first writes; the rest do nothing.
+
+## `aborted` asks the socket, not `writableFinished`
+
+A review ran the line on Node 24.18.0, which CI runs, and 24.21.0, and found them to differ. Before 24.21, `finish` is
+emitted for a write that failed, and `writableFinished` is computed from the socket's buffer, which is empty once a
+dead socket has thrown it away. So an answer cut off by its client read `aborted: false`, on the old `close` line too.
+And on either version, a client that resets the connection while the server is busy leaves a socket that is not yet
+destroyed, holding nothing, when `end()` writes to it: only `socket.errored` says so. So `prefinish` and `finish` both
+ask the socket, and `close`, reached without a line, is always an abort.
 
 A call still in flight when the line is written is counted up to then, and work after it is counted nowhere, as work
 after `close` was before. `cold` is judged from that moment too.

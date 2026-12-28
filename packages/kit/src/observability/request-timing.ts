@@ -164,6 +164,11 @@ class RequestRecord {
     }
 }
 
+/** Neither destroyed nor failed: a failed write sets `errored` at once, and destroys the socket only later. */
+function isSound(socket: NonNullable<ServerResponse['socket']>): boolean {
+    return !socket.destroyed && !socket.errored
+}
+
 function tenths(ms: number): number {
     return Math.round(ms * 10) / 10
 }
@@ -237,14 +242,19 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
                 // A line that cannot be written is lost; the response is not.
             }
         }
-        // `end()` has been called and Node has passed everything on to the socket. Only an empty, live socket says the
-        // answer is out: bytes still waiting there may never leave, which `finish` or `close` then tells.
+        // `end()` has been called and Node has passed everything on to the socket. Only an empty socket that is alive
+        // and has met no error says the answer is out: one whose write has just failed is empty too, and bytes still
+        // waiting may never leave. `finish` or `close` then tells.
         response.once('prefinish', () => {
             const socket = response.socket
-            if (socket !== null && !socket.destroyed && socket.writableLength === 0) answered(false)
+            if (socket !== null && isSound(socket) && socket.writableLength === 0) answered(false)
         })
-        response.once('finish', () => answered(false))
-        response.once('close', () => answered(!response.writableFinished))
+        // Node 22 and 24.18 emit `finish` for a write that failed too, so the socket is asked there as well. This
+        // listener runs before Node's own, which takes the socket off the response.
+        response.once('finish', () => answered(response.socket === null || !isSound(response.socket)))
+        // A response that finished has had its `finish`, which wrote the line. `writableFinished` is not asked: before
+        // Node 24.21 it is true of a socket whose buffer was thrown away.
+        response.once('close', () => answered(true))
         // The request's own context, entered before Node emits 'request': everything its handler runs inherits it.
         // Entered only once its end is listened for, so a context never holds a record that cannot end.
         requests.enterWith(record)
