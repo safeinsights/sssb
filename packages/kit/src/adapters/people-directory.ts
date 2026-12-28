@@ -47,6 +47,12 @@ export interface SeenSession {
     user: AuthUser
     /** The team's org row, where the port read it (under the provider's organizations, bound); null under a fixed source. */
     org: { tenantId: string; orgId: string; providerOrgId: string | null } | null
+    /**
+     * The simulated world the session was resolved in (`worldEpoch`, ./world-epoch.ts), taken before its org row was
+     * read: once that world is gone nothing is recorded, since the row's ids went with it. A deployment has one world.
+     * Left out (a test), the world of the moment.
+     */
+    world?: number
 }
 
 /**
@@ -328,6 +334,7 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
                 memory.seenEpoch = worldEpoch()
                 forget()
             }
+            if (session.world !== undefined && session.world !== memory.seenEpoch) return
             const key = JSON.stringify([user.tenantSlug, user.orgSlug, user.id])
             const hash = sightingHash(hashKey, session)
             const at = now()

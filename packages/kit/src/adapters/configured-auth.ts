@@ -35,6 +35,7 @@ import {
 import { type AuthSettings, fixedOrgProblem } from './auth-tenancy'
 import type { PeopleDirectoryStrategy } from './people-directory'
 import type { SignInAudit } from './sign-in-audit'
+import { worldEpoch } from './world-epoch'
 
 /** A signed-in person as the identity provider knows them: who they are, and any tenant they claim. */
 export interface ProviderIdentity {
@@ -361,6 +362,13 @@ function adapterAccountMethods(base: AuthPort): AccountMethods {
     }
 }
 
+/** A resolved session, as it is handed out and seen. */
+interface Placed {
+    user: AuthUser
+    row: OrgBinding | null
+    world: number
+}
+
 /** How many refusals one process remembers having recorded, so a refused session does not write a row per request. */
 const REFUSALS_REMEMBERED = 1000
 
@@ -402,8 +410,8 @@ export function refuseTeamChange(change: { userId: string; actorUserId: string; 
  *
  * An unbound row and a mismatch get the same answer, and nothing here ever writes a binding: an operator binds a row
  * (the cutover row `auth-org-binding`), so a person can neither bind a row by reaching it first nor rebind one. A
- * refusal in `getCurrentUser` or `getMember` is recorded through `OrgRows.refused`, once per process for each row, what it
- * is bound to, and the refused provider organization: the record names the first person refused, not every one, and a
+ * refusal in `getCurrentUser` or `getMember` is recorded through `OrgRows.refused`, once per process (and simulated
+ * world) for each row, what it is bound to, and the refused provider organization: the record names the first person refused, not every one, and a
  * failed write is tried again by the next refusal. Refusals in `listMembers`, `createInvite` and `listMyOrgs`, and an
  * org with no row or two, are not recorded.
  *
@@ -516,8 +524,9 @@ export function configuredAuth(
     }
 
     const record = async (row: OrgBinding, userId: string, providerOrgId: string): Promise<void> => {
-        // Keyed on what the row holds too, so a row an operator rebinds or unbinds is recorded again.
-        const key = `${row.id} ${row.providerOrgId ?? ''} ${providerOrgId}`
+        // Keyed on what the row holds too, so a row an operator rebinds or unbinds is recorded again; and on the
+        // simulated world, since a restored snapshot brings the row back without the event (safeinsights/sssb#1260).
+        const key = `${worldEpoch()} ${row.id} ${row.providerOrgId ?? ''} ${providerOrgId}`
         if (!rows.refused || recorded.has(key)) return
         if (recorded.size >= REFUSALS_REMEMBERED) recorded.delete(recorded.values().next().value!)
         recorded.add(key)
@@ -712,7 +721,10 @@ export function configuredAuth(
         orgs: () => Promise<OrgRef[]>
         /** The org row of the team the session acts in, where the binding check read it; null under a fixed source. */
         row: OrgBinding | null
+        /** The simulated world the person was placed in, taken before anything of it was read (`SeenSession.world`). */
+        world: number
     } | null> => {
+        const world = worldEpoch()
         const placement = await placed()
         if (!placement) return null
         const { user, row } = placement
@@ -721,9 +733,9 @@ export function configuredAuth(
         // Passed only by a session that passed a second factor of a person who has one set up: a provider may count a
         // check that is no factor of theirs (Clerk's emailed code for a new device) as the session's second factor.
         if (secondFactor.kind === 'off' || (passedSecondFactor(user) && hasSecondFactor(user))) {
-            return { user, pending: false, orgs, row }
+            return { user, pending: false, orgs, row, world }
         }
-        return { user, pending: await requiresSecondFactor(user, orgs), orgs, row }
+        return { user, pending: await requiresSecondFactor(user, orgs), orgs, row, world }
     }
 
     /**
@@ -843,11 +855,12 @@ export function configuredAuth(
      * the request. Each writes in a transaction of its own (safeinsights/sssb#1231): one for both would save calls on
      * the Data API and make the request wait for one more, and a failed sighting would take the audit row with it.
      */
-    const see = async (resolved: { user: AuthUser; row: OrgBinding | null }): Promise<void> => {
+    const see = async (resolved: Placed): Promise<void> => {
         if (resolved.user.orgSlug === '' || (!people?.seen && !signIns?.seen)) return
-        const { user, row } = resolved
+        const { user, row, world } = resolved
         const session = {
             user,
+            world,
             org: row ? { tenantId: row.tenantId, orgId: row.id, providerOrgId: row.providerOrgId } : null,
         }
         // Each reports its own failures; a sighting or a sign-in row is never worth a request.
@@ -858,7 +871,7 @@ export function configuredAuth(
     }
 
     /** Hands a resolved session's person to the app: their team's row kept for the kit's lookup, and the session seen. */
-    const handOut = async (resolved: { user: AuthUser; row: OrgBinding | null }): Promise<AuthUser> => {
+    const handOut = async (resolved: Placed): Promise<AuthUser> => {
         if (resolved.row) rows.accepted?.(resolved.user, resolved.row)
         await see(resolved)
         return resolved.user

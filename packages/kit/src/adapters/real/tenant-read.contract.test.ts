@@ -254,6 +254,7 @@ describe.each(['pglite', 'pg', 'the Data API'] as const)('read-only tenant work 
             '{"a": {"b": null}}'::json as doc, array[[1,2],[3,4]] as grid,
             array[1.5::numeric, null] as nums, array['{"a": 1}'::jsonb] as docs, '{}'::int4[] as empty,
             array[$4::timestamptz] as ats, array[$3::date] as days, null::int4[] as no_array,
+            '[0:1]={5,6}'::int4[] as bounded, '[0:1][2:2]={{"a b"},{NULL}}'::text[] as bounded_grid,
             'x' as "a column, 'named'", 1 as twice, 2 as twice`
         const read = (trx: Transaction<DB>) => trx.executeQuery<Record<string, unknown>>(raw(text, values))
         const { rows } = await port.withTenant(harbor.id, read, readOnly)
@@ -267,6 +268,8 @@ describe.each(['pglite', 'pg', 'the Data API'] as const)('read-only tenant work 
             tide_day: '2026-10-04',
             quoted: HOSTILE,
             texts: values[8],
+            bounded: [5, 6],
+            bounded_grid: [['a b'], [null]],
         })
     })
 
