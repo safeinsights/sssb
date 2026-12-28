@@ -122,10 +122,10 @@ function noErasureUnderWay(tenantId: string, userId: string) {
 function erasuresUnderWay(selectFrom: ExpressionBuilder<DB, never>['selectFrom'], tenantId: string, userId: string) {
     return selectFrom('personal_data_requests')
         .select('id')
-        .where('tenant_id', '=', uuidValue(tenantId))
-        .where('kind', '=', textValue('erase'))
-        .where('state', 'in', [textValue('running'), textValue('settling')])
-        .where('subject_user_id', '=', textValue(userId))
+        .where((eb) => eb('tenant_id', '=', uuidValue(eb, tenantId)))
+        .where((eb) => eb('kind', '=', textValue(eb, 'erase')))
+        .where((eb) => eb('state', 'in', [textValue(eb, 'running'), textValue(eb, 'settling')]))
+        .where((eb) => eb('subject_user_id', '=', textValue(eb, userId)))
 }
 
 /**
@@ -160,7 +160,7 @@ function fewerFailedInWindow(tenantId: string, orgId: string, since: string, cap
  */
 function endsIdleTransaction(eb: ExpressionBuilder<DB, never>) {
     return eb(
-        eb.fn('set_config', [textValue('idle_in_transaction_session_timeout'), textValue('10s'), eb.lit(true)]),
+        eb.fn('set_config', [textValue(eb, 'idle_in_transaction_session_timeout'), textValue(eb, '10s'), eb.lit(true)]),
         'is not',
         null,
     )

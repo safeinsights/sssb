@@ -24,7 +24,7 @@ vi.mock('../adapters/index', () => ({
     db: {},
 }))
 vi.mock('../db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
-vi.mock('../db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
+vi.mock('../db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug, orgBindingsForSlugs: async () => [] }))
 vi.mock('./second-factor', () => ({ requireRecentSecondFactor: h.stepUp }))
 vi.mock('./personal-tokens', async (original) => ({
     ...(await original<typeof import('./personal-tokens')>()),

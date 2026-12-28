@@ -17,7 +17,7 @@ import { tenantIdForSlug } from './tenant-lookup'
 /**
  * The session's team and tenant answered from the row the auth port read (safeinsights/sssb#1232), over the simulated
  * world and its configured auth port: `fixture-hand` acts in `depot` of tenant `harbor`. A call to the database outside
- * a transaction goes through `getDb()`, once each, and each lookup makes one, so counting those counts the lookups.
+ * a transaction goes through `getDb()`, once each, so counting those counts the reads.
  */
 const tmp = makeTestTmpDir('app-session-scope-')
 let db: DbPort
@@ -105,7 +105,7 @@ describe('sessionOrgOf reads again when the kept row is not the answer', () => {
         const user = { ...(await requireUser()) }
         expect(await counted(() => sessionOrgOf(db, user))).toEqual({
             answer: { id: depot, slug: 'depot', tenantId: harbor },
-            reads: 2,
+            reads: 1,
         })
         expect((await counted(() => sessionTenantOf(db, user))).reads).toBe(1)
     })
@@ -114,7 +114,7 @@ describe('sessionOrgOf reads again when the kept row is not the answer', () => {
         const user = await requireUser()
         user.orgSlug = 'annex'
         const annex = await counted(() => sessionOrgOf(db, user))
-        expect(annex.reads).toBe(2)
+        expect(annex.reads).toBe(1)
         expect(annex.answer).toEqual({ id: await orgIdForSlug(db, harbor, 'annex'), slug: 'annex', tenantId: harbor })
     })
 
@@ -131,18 +131,18 @@ describe('sessionOrgOf reads again when the kept row is not the answer', () => {
         const other: DbPort = { ...db }
         const spy = vi.spyOn(other, 'getDb')
         await sessionOrgOf(other, user)
-        expect(spy).toHaveBeenCalledTimes(2)
+        expect(spy).toHaveBeenCalledTimes(1)
     })
 
     test('after the kit writes an org row', async () => {
         const user = await requireUser()
         await setOrgName(db, { tenantId: harbor, orgId: depot, name: 'Harbor Depot', actorUserId: user.id })
-        expect((await counted(() => sessionOrgOf(db, user))).reads).toBe(2)
+        expect((await counted(() => sessionOrgOf(db, user))).reads).toBe(1)
 
         const next = await requireUser()
         expect((await counted(() => sessionOrgOf(db, next))).reads).toBe(0)
         await setOrgTimeZone(db, { tenantId: harbor, orgId: depot, timeZone: null, actorUserId: user.id })
-        expect((await counted(() => sessionOrgOf(db, next))).reads).toBe(2)
+        expect((await counted(() => sessionOrgOf(db, next))).reads).toBe(1)
     })
 
     test('after a kit write that landed while the binding read was under way', async () => {
@@ -153,7 +153,7 @@ describe('sessionOrgOf reads again when the kept row is not the answer', () => {
         const [row] = await reading
         const user = { ...(await requireUser()) }
         rows.accepted!(user, row!)
-        expect((await counted(() => sessionOrgOf(db, user))).reads).toBe(2)
+        expect((await counted(() => sessionOrgOf(db, user))).reads).toBe(1)
     })
 
     test("and a team with no row is null, and its last id stops counting as the session's", async () => {

@@ -57,7 +57,7 @@ vi.mock('../db/personal-data', async (importOriginal) => ({
     listPersonalDataRequestsOfPerson: h.listPersonalDataRequestsOfPerson,
 }))
 vi.mock('../db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
-vi.mock('../db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
+vi.mock('../db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug, orgBindingsForSlugs: async () => [] }))
 vi.mock('../db/agreements', () => ({ listUserAcceptanceRecords: h.listUserAcceptanceRecords }))
 vi.mock('./personal-data', async (importOriginal) => ({
     ...(await importOriginal<typeof import('./personal-data')>()),

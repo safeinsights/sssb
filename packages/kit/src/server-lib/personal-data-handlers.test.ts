@@ -52,7 +52,7 @@ vi.mock('../adapters/index', () => ({
     isSimulated: false,
 }))
 vi.mock('../db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
-vi.mock('../db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
+vi.mock('../db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug, orgBindingsForSlugs: async () => [] }))
 vi.mock('../db/personal-data', async (importOriginal) => ({
     ...(await importOriginal<typeof import('../db/personal-data')>()),
     getPersonalDataRequest: h.getPersonalDataRequest,

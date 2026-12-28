@@ -1686,8 +1686,9 @@ session's org slug, or the id the kit's latest read gave it: what `sessionOrgOf(
 (`@sssb/kit/db/session-scope`), or `orgIdForSlug` after `tenantIdForSlug`, on the request in hand. An id from a query
 of your own, or from a lookup cached across requests, is refused once it is stale, and where the process holds no such
 read, which under a fixed org source means every person on a fresh server instance (the guide's "Authorization" section).
-A route test that mocks `tenantIdForSlug` and `orgIdForSlug`, which `sessionOrgOf` falls back to, says which row they stand for with `noteSessionOrg` from
-`@sssb/kit/testing/session-org`.
+A route test that mocks `tenantIdForSlug` and `orgIdForSlug` says which row they stand for with `noteSessionOrg` from
+`@sssb/kit/testing/session-org`, and mocks `orgBindingsForSlugs` beside `orgIdForSlug` to answer `[]`: `sessionOrgOf` asks
+it first, and the two only where it finds nothing.
 
 **An identity-provider instance shared with another product admits all its users.** Everyone who can sign in to the
 instance is a signed-in person of your app. With a fixed org source, each of them is placed in your home org with the

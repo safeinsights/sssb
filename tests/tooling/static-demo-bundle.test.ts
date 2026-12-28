@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
+import { build, type Plugin } from 'esbuild'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -10,7 +10,10 @@ import { describe, expect, it } from 'vitest'
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url))
 
 /** Bundles a tiny entry the way the static demo imports the module, and says what survived. */
-async function bundleOf(entry: string): Promise<{ code: string; validatorBytes: number }> {
+async function bundleOf(
+    entry: string,
+    plugins: Plugin[] = [],
+): Promise<{ code: string; validatorBytes: number; kyselyBytes: number; inputs: string[] }> {
     const result = await build({
         stdin: { contents: entry, resolveDir: REPO_ROOT, loader: 'ts' },
         bundle: true,
@@ -20,13 +23,20 @@ async function bundleOf(entry: string): Promise<{ code: string; validatorBytes: 
         platform: 'browser',
         treeShaking: true,
         logLevel: 'silent',
+        plugins,
     })
     const outputs = Object.values(result.metafile.outputs)
-    const validatorBytes = outputs
-        .flatMap((output) => Object.entries(output.inputs))
-        .filter(([input]) => input.includes('/valibot/'))
-        .reduce((sum, [, { bytesInOutput }]) => sum + bytesInOutput, 0)
-    return { code: result.outputFiles[0]!.text, validatorBytes }
+    const inputs = outputs.flatMap((output) => Object.entries(output.inputs))
+    const bytesOf = (name: string) =>
+        inputs
+            .filter(([input]) => input.includes(`/${name}/`))
+            .reduce((sum, [, { bytesInOutput }]) => sum + bytesInOutput, 0)
+    return {
+        code: result.outputFiles[0]!.text,
+        validatorBytes: bytesOf('valibot'),
+        kyselyBytes: bytesOf('kysely'),
+        inputs: inputs.filter(([, { bytesInOutput }]) => bytesInOutput > 0).map(([input]) => input),
+    }
 }
 
 describe('@sssb/kit/core/presets, as the static demo imports it', () => {
@@ -51,5 +61,42 @@ describe('@sssb/kit/core/presets, as the static demo imports it', () => {
                 'console.log(composePresetOperations([]))',
         )
         expect(validatorBytes).toBeGreaterThan(0)
+    })
+})
+
+describe('an abilities seam that looks its tenant up, as the static demo bundles it', () => {
+    // The kit's own rules import the app's abilities seam, and the demo runs those rules. Such a seam may look a tenant
+    // or a team up with the database it is handed (`secondFactorRequiredFor`, `peopleDirectoryRecords`), and the lookups
+    // once built their casts from an import of Kysely's: 38 KB in the starter's demo (safeinsights/sssb#1315).
+    const seamThatImports = (lookup: string): Plugin => ({
+        name: 'abilities-seam',
+        setup(b) {
+            b.onResolve({ filter: /^@sssb\/app-config\/abilities$/ }, () => ({ path: 'abilities', namespace: 'seam' }))
+            b.onLoad({ filter: /.*/, namespace: 'seam' }, () => ({
+                contents:
+                    `import * as lookup from './packages/kit/src/db/${lookup}'\n` +
+                    "export * from './packages/kit/test-fixture/app-config/abilities'\n" +
+                    'export const secondFactorRequiredFor = (_scope, { db }) => Object.values(lookup).map((ask) => ask(db))',
+                resolveDir: REPO_ROOT,
+                loader: 'ts',
+            }))
+        },
+    })
+    const demoWith = (lookup: string) =>
+        bundleOf("import * as abilities from '@sssb/app-config/abilities'\nconsole.log(abilities)", [
+            seamThatImports(lookup),
+        ])
+
+    it.each(['tenant-lookup', 'org-lookup', 'session-scope'])(
+        'carries no Kysely for @sssb/kit/db/%s',
+        async (lookup) => {
+            const { inputs, kyselyBytes } = await demoWith(lookup)
+            expect(inputs).toContain(`packages/kit/src/db/${lookup}.ts`)
+            expect(kyselyBytes).toBe(0)
+        },
+    )
+
+    it('would show it: a module that builds SQL text of its own does carry Kysely', async () => {
+        expect((await demoWith('jsonb')).kyselyBytes).toBeGreaterThan(10_000)
     })
 })

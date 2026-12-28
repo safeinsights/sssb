@@ -15,8 +15,8 @@ export async function orgIdForSlug(db: DbPort, tenantId: string, orgSlug: string
         .getDb()
         .selectFrom('organizations')
         .select('id')
-        .where('tenant_id', '=', uuidValue(tenantId))
-        .where('slug', '=', textValue(orgSlug))
+        .where((eb) => eb('tenant_id', '=', uuidValue(eb, tenantId)))
+        .where((eb) => eb('slug', '=', textValue(eb, orgSlug)))
         .executeTakeFirst()
     if (row) noteOrgRow({ id: row.id, tenantId, slug: orgSlug })
     else noteNoOrgForSlug(tenantId, orgSlug)
@@ -48,8 +48,14 @@ export async function orgBindingsForSlugs(
             'organizations.slug as slug',
             'organizations.provider_org_id as provider_org_id',
         ])
-        .where('organizations.slug', 'in', orgSlugs.map(textValue))
-    if (tenantSlug !== undefined) query = query.where('tenants.slug', '=', textValue(tenantSlug))
+        .where((eb) =>
+            eb(
+                'organizations.slug',
+                'in',
+                orgSlugs.map((slug) => textValue(eb, slug)),
+            ),
+        )
+    if (tenantSlug !== undefined) query = query.where((eb) => eb('tenants.slug', '=', textValue(eb, tenantSlug)))
     const rows = await query.execute()
     return rows.map((row) => {
         noteTenantRow({ id: row.tenant_id, slug: row.tenant_slug })
@@ -94,8 +100,8 @@ export async function orgIdentityForSlug(db: DbPort, tenantId: string, orgSlug: 
         .getDb()
         .selectFrom('organizations')
         .select(['id', 'slug'])
-        .where('tenant_id', '=', uuidValue(tenantId))
-        .where('slug', '=', textValue(orgSlug))
+        .where((eb) => eb('tenant_id', '=', uuidValue(eb, tenantId)))
+        .where((eb) => eb('slug', '=', textValue(eb, orgSlug)))
         .executeTakeFirst()
     if (row) noteOrgRow({ id: row.id, tenantId, slug: row.slug })
     else noteNoOrgForSlug(tenantId, orgSlug)
@@ -112,8 +118,8 @@ export async function orgIdentityForId(db: DbPort, tenantId: string, orgId: stri
         .getDb()
         .selectFrom('organizations')
         .select(['id', 'slug'])
-        .where('tenant_id', '=', uuidValue(tenantId))
-        .where('id', '=', uuidValue(orgId))
+        .where((eb) => eb('tenant_id', '=', uuidValue(eb, tenantId)))
+        .where((eb) => eb('id', '=', uuidValue(eb, orgId)))
         .executeTakeFirst()
     if (row) noteOrgRow({ id: row.id, tenantId, slug: row.slug })
     return row ? ({ id: row.id, slug: row.slug, tenantId } as OrgIdentity) : null
