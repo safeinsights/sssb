@@ -1,6 +1,6 @@
 import { loadAppMessages } from '@sssb/app-config/messages'
 import { NextIntlClientProvider } from 'next-intl'
-import { act, useState } from 'react'
+import { act, useLayoutEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SCHEDULER_AUDIT_ACTOR } from '../core/audit'
@@ -39,6 +39,8 @@ interface Rendered {
 async function renderApp(
     options: DemoWorldOptions = {},
     before: (job: DemoCompletedJob) => void = () => undefined,
+    /** Runs as each commit lands, before the world's own effects. */
+    committed: (world: DemoWorld) => void = () => undefined,
 ): Promise<Rendered> {
     const messages = mergeMessages(enFramework, await loadAppMessages('en'))
     const shown = { calls: [] } as unknown as Rendered
@@ -58,6 +60,7 @@ async function renderApp(
             },
             ...options,
         })
+        useLayoutEffect(() => committed(world))
         shown.world = world
         shown.dockets = dockets
         return null
@@ -205,6 +208,19 @@ describe("useDemoWorld's onJobCompleted", () => {
         // The new world's own jobs are still told of.
         act(() => app.world.clock.advance(DAY_MS))
         expect(late(app)).toEqual(['d-depot', 'd-annex'])
+    })
+
+    it('is never called for a job a reset took away once the world had shown it completed', async () => {
+        let reset = false
+        const app = await renderApp({ teamSchedules: NIGHTLY }, undefined, (world) => {
+            if (reset || !world.jobs.some((job) => job.status === 'completed')) return
+            reset = true
+            void world.resetWorld()
+        })
+        act(() => app.world.clock.advance(DAY_MS))
+        expect(reset).toBe(true)
+        expect(app.calls).toEqual([])
+        expect(app.dockets).toEqual(DOCKETS)
     })
 
     it("drops the calls still to come when a call resets the world, as a preset's load does", async () => {

@@ -154,6 +154,36 @@ describe("the server's notification email with the app's template", () => {
         expect(said.join('')).not.toContain('s3cret')
     })
 
+    it('writes no bell row alone when the defer seam cannot be loaded, and tries it again for the next notice', async () => {
+        vi.resetModules()
+        const { insertNotification } = await import('../db/notifications')
+        const insert = vi.fn(insertNotification)
+        vi.doMock('../db/notifications', () => ({ readPrefRows: async () => [], insertNotification: insert }))
+        let broken = true
+        vi.doMock('./defer', () => {
+            if (broken) throw new Error('the chunk is missing')
+            return { deferAfterResponse: async (_label: string, fn: () => Promise<void>) => fn() }
+        })
+        const { notifyMember } = await import('./notify')
+        const send = () =>
+            notifyMember(
+                { db: {} as DbPort, email: { send: async () => undefined }, sms: async () => undefined },
+                {
+                    members: [MEMBER],
+                    tenantId: 'tenant',
+                    orgId: 'org',
+                    recipientUserId: MEMBER.id,
+                    kind: 'docket.flagged',
+                    payload: { docketId: 'd-1', label: 'Rope', orgName: 'Depot' },
+                },
+            )
+        expect(await send()).toBe(false)
+        expect(insert).not.toHaveBeenCalled()
+        broken = false
+        expect(await send()).toBe(true)
+        expect(insert).toHaveBeenCalledOnce()
+    })
+
     it("gives every admin the kind's one link, as it gives the one member", async () => {
         vi.resetModules()
         const received: Array<{ action?: { href: string } }> = []
