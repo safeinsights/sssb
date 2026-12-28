@@ -16,18 +16,19 @@ on this date, so the range holds no other version yet.
   in `handshake.ts` at the release's tag ("In development, the handshake token is being transferred in the URL as a query
   parameter"), `resolveHandshake`, which for a development instance redirects to the address without the parameters, and
   Clerk's own integration tests, which send every development result in the query and every production one in the cookie.
-  A development instance's Frontend API is on Clerk's domain, so it could not set a cookie for the app's.
+  A development instance's Frontend API is on one of Clerk's own domains, so it could not set a cookie for the app's.
 - **No other path uses the cookies.** Satellite domains, a proxy URL and the nonce exchange all read through the same two
   fields. A satellite of a development instance is synced by a redirect through the primary's sign-in address. Whether
   Clerk's API would ever set the cookie for a development instance behind a proxy URL on the app's own domain cannot be
   read from the client's source; Clerk's comment admits no exception, and SSSB configures no proxy URL.
 - **The nonce fails differently.** Clerk asks its API for the nonce's payload, logs the refusal, and redirects to the
   same address, which carries the cookie again: an endless redirect with an API call each time. Clerk also prefers a nonce
-  to a token, so a stray one broke the test instance's own sign-in as it came back.
+  to a token, so a stray one broke the test instance's own handshake where that came back as a token.
 - **Clerk's other cookies do no such harm.** A live `__session` is recognised as another instance's by its issuer, and a
   person signed in to the test instance stays so beside a live `__client_uat`. A signed-out person with a live
-  `__client_uat` is sent through the test instance's handshake first, at most three times in a row, which Clerk counts;
-  then the page is served. That is Clerk's own behaviour and is left alone.
+  `__client_uat` is sent through the test instance's handshake first, until Clerk's count of redirects reaches three (a
+  cookie that lives two seconds); then the page is served. That is Clerk's own behaviour, left alone here because the
+  cookie carries a test instance's own state too (safeinsights/sssb#1279).
 
 **Decisions.**
 
@@ -38,8 +39,8 @@ on this date, so the range holds no other version yet.
   own request headers. Clerk forwards the request it was shown, and putting back another instance's credential for a route
   that has no use for it would be more code for less. Clerk's `auth()` and `currentUser()` read the headers its middleware
   wrote, never these cookies, so a route that does get them is unharmed.
-- **A throw out of `clerkMiddleware` is not caught.** With the cookies gone, the handshake it still throws for is the
-  instance's own, in the query string, signed by a key it does not have: a wrong pair of keys. Answering as if signed out
-  would hide that, and Clerk throws there on purpose, to stop a redirect loop.
+- **A throw out of `clerkMiddleware` is not caught.** With the cookies gone, the handshake it still throws for is in
+  the query string: the instance's own, and so a wrong pair of keys, or one somebody made up, which fails that one request.
+  Answering as if signed out would hide the first, and Clerk throws there on purpose, to stop a redirect loop.
 - **The key is read as Clerk reads it**, from `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, which Next inlines into the proxy in
   this form (`process.env['...']`) under Turbopack and webpack alike, checked by building a small app with each.

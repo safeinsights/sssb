@@ -26,6 +26,9 @@ import { AUTHORIZED_PARTIES_UNSET, authorizedPartiesRequired, clerkAuthorizedPar
  *   that: Clerk does not read it from the environment, so it is passed on here as `jwtKey`, and Clerk then verifies
  *   every session token locally.
  *
+ * A third is still open: a handshake nonce in the query string, or on a live instance in its cookie, which Clerk
+ * exchanges at its API whatever it holds (safeinsights/sssb#1281).
+ *
  * `CLERK_AUTHORIZED_PARTIES`, the app's own origins, is passed on as `authorizedParties` the same way (Clerk does not
  * read it from the environment either), and refused at once if it is malformed, or unset under NODE_ENV=production
  * (./clerk-authorized-parties.ts). With it, Clerk refuses a session token minted for any other origin, or naming none. This is the one place SSSB verifies a
@@ -96,9 +99,9 @@ const HANDSHAKE_COOKIE = /^[ \t]*__clerk_handshake(?:_nonce)?[ \t]*=/
  * development instance on a subdomain too, and their names say nothing of whose they are. Clerk's middleware reads them
  * for either kind of instance. On a development one it throws for a token it cannot verify (a 500 on every page), and for
  * a nonce it calls Clerk's API and redirects to the same address, for as long as the cookie is there. A development
- * instance's own handshake comes back in the query string (`resolveHandshake` and
- * `handleTokenVerificationErrorInDevelopment` in @clerk/backend 3.41), which is left alone, so it loses nothing; and one
- * that Clerk cannot verify still throws, since that means a wrong pair of keys.
+ * instance's own handshake comes back in the query string (`resolveHandshake` in @clerk/backend 3.41, and the comment in
+ * its source on `handleTokenVerificationErrorInDevelopment`), which is left alone, so it loses nothing; and one that
+ * Clerk cannot verify still throws, since that usually means a wrong pair of keys.
  *
  * The route is not sent them either, unless the app's proxy lists its own request headers: Clerk forwards the request it
  * was shown, and nothing that reads the session behind the proxy reads them.
