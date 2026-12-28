@@ -190,10 +190,7 @@ const BUDGETS: Record<string, { cold: DataApiCost; warm: DataApiCost }> = {
         cold: cost(9, 1, { begin: 1, scope: 1, commit: 1, work: 3, describe: 3 }),
         warm: cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 3 }),
     },
-    "the bell's feed": {
-        cold: cost(3, 2, { work: 3, describe: 1 }),
-        warm: cost(2, 2, { work: 3 }),
-    },
+    "the bell's feed": ONE_READ,
     'the agreements gate': {
         cold: cost(3, 2, { work: 3, describe: 1 }),
         warm: cost(2, 2, { work: 3 }),
