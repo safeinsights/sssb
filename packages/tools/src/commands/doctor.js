@@ -438,6 +438,8 @@ async function inRepoAliases(root, workspace, plans) {
             own: shown(own),
             tsconfig: tsconfigRoutes(appDir).map(show),
             projects,
+            // No main run because a listing ran out of time: its projects are unknown, not absent.
+            unlisted: plan.main === null && plan.timedOut.length > 0,
         })
     }
     const problems = aliasProblems(apps)
@@ -451,7 +453,12 @@ async function inRepoAliases(root, workspace, plans) {
         problems.length > 0
             ? "in-repo mode: an app's aliases send @sssb/app-config somewhere other than its own src/app-config"
             : `in-repo mode: each app's tsconfig and Vitest projects alias @sssb/app-config to its own src/app-config: ${apps
-                  .map((a) => `${a.app} (${a.projects.map((p) => `${p.config}:${p.project}`).join(', ')})`)
+                  .map((a) => {
+                      const checked = a.unlisted
+                          ? 'its Vitest projects not checked: a `vitest list` ran out of time'
+                          : a.projects.map((p) => `${p.config}:${p.project}`).join(', ')
+                      return `${a.app} (${checked})`
+                  })
                   .join('; ')}`,
         problems,
         others.length
@@ -813,10 +820,16 @@ function conformance(root, app, runner, plans, cache) {
     } else {
         const checked = plan.contract.map(check)
         const passing = checked.filter((c) => c.passes)
-        if (passing.length === 0) results.push(...checked.map(failed))
+        const late = checked.filter((c) => c.timedOut)
+        if (passing.length === 0 && late.length === 0) results.push(...checked.map(failed))
         else {
+            // With none passing, one doctor did not finish listing may be the one that runs them all: it fails as
+            // that, and the others are only reported.
+            if (passing.length === 0) results.push(ranOutOfTime(late.map((c) => `${c.where}: ${c.error}`)))
             const names = passing.map((c) => configName(root, c.selected.run)).join(', ')
-            for (const c of checked)
+            for (const c of checked) {
+                if (passing.length === 0 && c.timedOut) continue
+                const instead = names && `: if CI runs it instead of ${names}, `
                 results.push(
                     c.passes
                         ? passed(c)
@@ -825,12 +838,13 @@ function conformance(root, app, runner, plans, cache) {
                               title:
                                   `${rel(app)}: ${configName(root, c.selected.run)} runs its tests/contract/ files but ` +
                                   (c.error === null
-                                      ? `${c.missing.length} of its ${c.expected} contract tests would not run: ` +
-                                        `if CI runs it instead of ${names}, those checks do not run`
-                                      : `doctor cannot list its tests (${c.error}): if CI runs it instead of ` +
-                                        `${names}, doctor has not checked that the contract checks run`),
+                                      ? `${c.missing.length} of its ${c.expected} contract tests would not run` +
+                                        (instead && `${instead}those checks do not run`)
+                                      : `doctor cannot list its tests (${c.error})` +
+                                        (instead && `${instead}doctor has not checked that the contract checks run`)),
                           },
                 )
+            }
         }
     }
     for (const [id, reason] of opted)

@@ -789,20 +789,22 @@ export function aliasRoutes(entries, own) {
  * so every tsconfig `paths` key that is or starts with `@sssb/app-config` (every one of its targets), and every alias of
  * each Vitest project that runs the app's files and would match an `@sssb/app-config` specifier, must send the seam
  * into THAT app's own `src/app-config`.
- * @param {{ app: string, own: string, tsconfig: SeamRoute[], projects: { config: string, project: string, routes: SeamRoute[] }[] }[]} apps
- *   `own` and every `resolved` path are real paths shown the same way (relative to the workspace root)
+ * @param {{ app: string, own: string, tsconfig: SeamRoute[], projects: { config: string, project: string, routes: SeamRoute[] }[], unlisted?: boolean }[]} apps
+ *   `own` and every `resolved` path are real paths shown the same way (relative to the workspace root); `unlisted`:
+ *   which projects run the app's files is not known
  * @returns {string[]}
  */
 export function aliasProblems(apps) {
     /** @type {string[]} */
     const problems = []
-    for (const { app, own, tsconfig, projects } of apps) {
+    for (const { app, own, tsconfig, projects, unlisted } of apps) {
         const inside = (/** @type {SeamRoute} */ route) =>
             route.resolved.every((target) => target === own || target.startsWith(own + path.sep))
         if (tsconfig.length === 0) problems.push(`${app}: its tsconfig maps no ${SEAM} path`)
         for (const route of tsconfig.filter((r) => !inside(r)))
             problems.push(`${app}: its tsconfig sends ${route.find} to ${route.to}, not its own ${own}`)
-        if (projects.length === 0) problems.push(`${app}: no Vitest project runs its files, so none aliases its seam`)
+        if (projects.length === 0 && !unlisted)
+            problems.push(`${app}: no Vitest project runs its files, so none aliases its seam`)
         for (const { config, project, routes } of projects) {
             const name = project === '' ? 'the root project' : `project ${project}`
             if (routes.length === 0) problems.push(`${app}: Vitest ${name} (${config}) has no ${SEAM} alias`)

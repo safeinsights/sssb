@@ -126,22 +126,24 @@ export function listTimeoutMs(fallbackSeconds = 120) {
     return Math.min(Math.ceil(seconds * 1000), 2 ** 31 - 1)
 }
 
-/** The exit code the launcher gives when it stopped Vitest at the limit. */
-const TIMED_OUT = 124
-
 /**
- * Runs Vitest (`process.argv` after the limit) in a process group of its own and, at the limit (ms), kills the whole
- * group, so no pool worker of a listing that never finished outlives it (killing Vitest's own process leaves them
- * running), then exits TIMED_OUT. Otherwise it exits with Vitest's code. Run with `node -e`, so it ships as this string.
+ * Runs Vitest (`process.argv` after the limit and the marker) in a process group of its own and, at the limit (ms),
+ * kills the whole group, so no pool worker of a listing that never finished outlives it (killing Vitest's own process
+ * leaves them running), after writing the marker file: an exit code would not tell, since Vitest may give any. Otherwise
+ * it exits with Vitest's code. Run with `node -e`, so it ships as this string.
  */
 const LAUNCHER = `
 const { spawn } = require('node:child_process')
-const [limit, ...args] = process.argv.slice(1)
+const [limit, marker, ...args] = process.argv.slice(1)
 const child = spawn(process.execPath, args, { stdio: 'inherit', detached: process.platform !== 'win32' })
 const stop = () => {
     try { process.kill(process.platform === 'win32' ? child.pid : -child.pid, 'SIGKILL') } catch {}
 }
-const timer = setTimeout(() => { stop(); process.exit(${TIMED_OUT}) }, Number(limit))
+const timer = setTimeout(() => {
+    require('node:fs').writeFileSync(marker, '')
+    stop()
+    process.exit(1)
+}, Number(limit))
 child.on('exit', (code) => { clearTimeout(timer); stop(); process.exit(code ?? 1) })
 `
 
@@ -164,12 +166,13 @@ export function vitestList(run, { filesOnly = false, projects = [], filters = []
     const scratch = mkdtempSync(path.join(tmpdir(), 'sssb-doctor-'))
     try {
         const out = path.join(scratch, 'list.json')
+        const stopped = path.join(scratch, 'timed-out')
         const args = [cli, 'list', `--json=${out}`]
         if (filesOnly) args.push('--filesOnly')
         if (run.config) args.push('--config', run.config)
         for (const project of projects) args.push('--project', project)
         args.push(...filters)
-        const result = spawnSync(process.execPath, ['-e', LAUNCHER, String(timeoutMs), ...args], {
+        const result = spawnSync(process.execPath, ['-e', LAUNCHER, String(timeoutMs), stopped, ...args], {
             cwd: run.cwd,
             encoding: 'utf8',
             env: { ...process.env, VITE_CONFIG_NATIVE_IGNORE_WARNING: 'true' },
@@ -180,7 +183,7 @@ export function vitestList(run, { filesOnly = false, projects = [], filters = []
         })
         const output = `${result.stderr ?? ''}\n${result.stdout ?? ''}`
         if (
-            result.status === TIMED_OUT ||
+            existsSync(stopped) ||
             /** @type {NodeJS.ErrnoException | undefined} */ (result.error)?.code === 'ETIMEDOUT'
         ) {
             return {
