@@ -154,7 +154,7 @@ it("hands the auth port the process's memory, which every copy of the kit in the
         }
     })
     try {
-        transportOverride.db = { createRealDb: vi.fn().mockReturnValue({}) }
+        transportOverride.db = { createServerDb: vi.fn().mockReturnValue({}) }
         stubEnv({ DATABASE_TRANSPORT: 'pg', DATABASE_URL: 'postgres://u:p@localhost:5432/app' })
         await (await import('./index')).createRealPorts(HOOKS)
         vi.resetModules()
@@ -209,8 +209,8 @@ describe('the database transport is chosen by DATABASE_TRANSPORT, and the Data A
     })
 
     it('DATABASE_SSL_MODE and DATABASE_SSL_ROOT_CERT reach the pg transport, and a malformed pair fails at boot', async () => {
-        const createRealDb = vi.fn().mockReturnValue({})
-        transportOverride.db = { createRealDb }
+        const createServerDb = vi.fn().mockReturnValue({})
+        transportOverride.db = { createServerDb }
         const url = 'postgres://u:p@localhost:5432/app'
         stubEnv({ DATABASE_TRANSPORT: 'pg', DATABASE_URL: url })
         const { assertRealEnv, createRealPorts } = await import('./index')
@@ -218,17 +218,17 @@ describe('the database transport is chosen by DATABASE_TRANSPORT, and the Data A
         for (const unset of [undefined, '']) {
             stubEnv({ DATABASE_SSL_MODE: unset })
             await createRealPorts(HOOKS)
-            expect(createRealDb).toHaveBeenLastCalledWith(url, { mode: 'verify-full', rootCert: undefined })
+            expect(createServerDb).toHaveBeenLastCalledWith(url, { mode: 'verify-full', rootCert: undefined })
         }
         stubEnv({ DATABASE_SSL_MODE: 'verify-full', DATABASE_SSL_ROOT_CERT: '/var/runtime/ca-cert.pem' })
         await createRealPorts(HOOKS)
-        expect(createRealDb).toHaveBeenLastCalledWith(url, {
+        expect(createServerDb).toHaveBeenLastCalledWith(url, {
             mode: 'verify-full',
             rootCert: '/var/runtime/ca-cert.pem',
         })
         stubEnv({ DATABASE_SSL_MODE: 'disable', DATABASE_SSL_ROOT_CERT: undefined })
         await createRealPorts(HOOKS)
-        expect(createRealDb).toHaveBeenLastCalledWith(url, { mode: 'disable' })
+        expect(createServerDb).toHaveBeenLastCalledWith(url, { mode: 'disable' })
 
         // libpq's other modes are not modes here, and a mode's name has one spelling.
         for (const bad of ['require', 'prefer', 'verify-ca', 'no-verify', 'VERIFY-FULL', 'true']) {

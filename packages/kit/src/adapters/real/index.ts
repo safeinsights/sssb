@@ -136,9 +136,9 @@ export function assertRealEnv(): void {
             throw new CutoverPendingError(['data-api'], (error as Error).message)
         }
     } else {
-        // The TLS settings and a URL that would override them, as createRealDb refuses both. The root file is not read
+        // The TLS settings and a URL that would override them, as ./db.ts refuses both. The root file is not read
         // here: the path `SssbApp` sets (the Lambda runtime's bundle) exists only there, and `sssb check-real-env` runs
-        // anywhere; createRealDb reads it when the pool is built.
+        // anywhere; ./db.ts reads it when the pool is built.
         try {
             databaseSsl()
             refuseTlsInUrl(process.env['DATABASE_URL'] ?? '')
@@ -277,7 +277,7 @@ export async function createRealPorts(hooks: RealPortsHooks = {}): Promise<RealP
                   region: need('AWS_REGION'),
                   resumeBudgetMs: databaseResumeBudgetMs(),
               })
-            : (await import('./db')).createRealDb(need('DATABASE_URL'), databaseSsl())
+            : (await import('./db')).createServerDb(need('DATABASE_URL'), databaseSsl())
     // Clerk, placed as the auth settings say (../auth-tenancy.ts), on the defaults too: under the provider's org source
     // each organization is checked against its org row's binding (safeinsights/sssb#438), and a fixed org source names
     // its home org from its row, both read from this database. Every port that reaches the people (the in-process

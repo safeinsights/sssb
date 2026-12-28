@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import type { ConnectionOptions } from 'node:tls'
 import { Kysely, PostgresDialect, type PostgresPool, type PostgresPoolClient } from 'kysely'
 import { Pool, types, type CustomTypesConfig } from 'pg'
+import { processState } from '../../core/process-state'
 import type { DB } from '../../db/schema'
 import { measureDatabaseCall } from '../../observability/request-timing-probe'
 import type { DbPort } from '../../ports/db'
@@ -46,15 +47,65 @@ const pgTypes: CustomTypesConfig = {
  * (./database-transport.ts), or `{ mode: 'disable' }` for a server that has none, as a contract run's.
  */
 export function createRealDb(databaseUrl: string, ssl: DatabaseSsl): DbPort {
+    return dbPortOver(openPool(databaseUrl, ssl))
+}
+
+/** The most connections one pool opens. A server has one pool (`createServerDb`), so it is the server's bound too. */
+const POOL_MAX = 5
+
+function openPool(databaseUrl: string, ssl: DatabaseSsl): Pool {
     refuseTlsInUrl(databaseUrl)
-    const pool = new Pool({ connectionString: databaseUrl, ssl: pgSslOptions(ssl), max: 5, types: pgTypes })
+    const pool = new Pool({ connectionString: databaseUrl, ssl: pgSslOptions(ssl), max: POOL_MAX, types: pgTypes })
     // Every client gets its own listener as it connects, for its whole life, idle or checked out.
     pool.on('connect', (client) => client.on('error', logConnectionError))
     // pg-pool re-emits an IDLE client's error on the pool. The client's listener above has logged it, and
     // any other error the pool emits (a failed connect, a client being removed) has already reached the
     // caller that asked for it, so this listener exists only so the event is not an uncaught exception.
     pool.on('error', () => undefined)
-    return dbPortFor(new Kysely<DB>({ dialect: new PostgresDialect({ pool: timedPool(pool) }) }))
+    return pool
+}
+
+const dbPortOver = (pool: Pool, end?: () => Promise<void>): DbPort =>
+    dbPortFor(new Kysely<DB>({ dialect: new PostgresDialect({ pool: timedPool(pool, end) }) }))
+
+/** A pool every copy of the kit in the process shares, and how many handles are open over it. */
+interface SharedPool {
+    readonly pool: Pool
+    handles: number
+}
+
+/**
+ * `createRealDb` for a server's own ports (./index.ts), over the process's ONE pool for these connection settings.
+ * Next's bundler loads this module once for pages and once for route handlers (../../core/process-state.ts), and a pool
+ * each would open twice `POOL_MAX` connections and repeat the first one's handshake (safeinsights/sssb#1253). What is
+ * shared is the raw `pg` pool alone: each copy keeps its own Kysely and port over it, so its own error classes and
+ * timing. The contract tests and the migrator make and end pools of their own, with `createRealDb`.
+ *
+ * Why this handle may be kept on the process where others may not: `pg` is external to the bundle
+ * (`serverExternalPackages`), so both copies load one `pg`, and what the pool holds of the copy that made it (the
+ * listeners, the `date` parser, the TLS options) reaches only `pg`, `console` and values fixed when it was made.
+ * Nothing about a tenant outlives a transaction (../../db/with-tenant.ts), and a connection whose rollback failed is
+ * released to be closed, so a connection passes between the copies as it passes between two requests.
+ *
+ * Different settings get different pools. Destroying one copy's Kysely (a script's last act) closes that handle, and
+ * the pool ends with the last one, so neither copy can end it under the other. Under `next dev` a reloaded copy finds the
+ * pool still open; its earlier self never closed its handle, so there the pool lives as long as the process.
+ */
+export function createServerDb(databaseUrl: string, ssl: DatabaseSsl): DbPort {
+    const pools = processState('pg-pools:v1', () => new Map<string, SharedPool>())
+    // The settings as given, the password among them: the pool holds the same URL, and the process its environment.
+    const settings = JSON.stringify([databaseUrl, ssl.mode, ssl.mode === 'disable' ? null : (ssl.rootCert ?? null)])
+    let shared = pools.get(settings)
+    if (shared === undefined) pools.set(settings, (shared = { pool: openPool(databaseUrl, ssl), handles: 0 }))
+    const held = shared
+    held.handles += 1
+    // Called once per handle: Kysely's driver ends its pool once, however often it is destroyed.
+    return dbPortOver(held.pool, async () => {
+        held.handles -= 1
+        if (held.handles > 0) return
+        pools.delete(settings)
+        await held.pool.end()
+    })
 }
 
 /**
@@ -63,8 +114,9 @@ export function createRealDb(databaseUrl: string, ssl: DatabaseSsl): DbPort {
  * `commit` and `rollback` as queries, so they are timed with the statements. Each call is timed against the request
  * current when it starts: a pooled connection's socket keeps the async context of the request that opened it, so
  * nothing is read from its events. A cursor (a streamed query) passes through untimed; SSSB streams none.
+ * `end` is what closing this handle does: ending the pool, unless the pool is shared (`createServerDb`).
  */
-export function timedPool(pool: PostgresPool): PostgresPool {
+export function timedPool(pool: PostgresPool, end = () => pool.end()): PostgresPool {
     // One wrapper per client, so Kysely's own map from a client to its connection keeps finding it.
     const wrapped = new WeakMap<PostgresPoolClient, PostgresPoolClient>()
     const timedClient = (client: PostgresPoolClient): PostgresPoolClient => {
@@ -87,7 +139,7 @@ export function timedPool(pool: PostgresPool): PostgresPool {
         options: pool.options,
         ...(pool.Client === undefined ? {} : { Client: pool.Client }),
         connect: async () => timedClient(await measureDatabaseCall('acquire', () => pool.connect())),
-        end: () => pool.end(),
+        end,
     }
 }
 
