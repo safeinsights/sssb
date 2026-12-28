@@ -152,7 +152,17 @@ ends as the signal asked.
   alone): worth it once the unit tests are your pull requests' longest job. Its `coverage` input (true unless you set
   it) set to false runs `test:unit` rather than `test:coverage`. Its `e2e-browsers` input (`chromium` unless you set it)
   names the browsers the e2e job installs: add `webkit` or `firefox` (`e2e-browsers: chromium webkit`) when a project of
-  your Playwright config runs in it, and install the same ones where you run that project. `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
+  your Playwright config runs in it, and install the same ones where you run that project. Its `e2e-shards` input (1
+  unless you set it, up to 8) splits each app's browser tests over that many runners, with Playwright's `--shard`, in
+  jobs named `e2e (<app>-<i>-of-<n>)`; an app may set a number of its own in its `package.json`,
+  `"sssb": { "e2eShards": 1 }` for a small suite beside a large one. Each shard has a server and a world of its own, so
+  it is the safe way to go faster where more Playwright workers are not. A project named `destructive` stays one job,
+  never split. What changes when you split: the shards run `playwright test` themselves, so whatever else your `test:e2e`
+  script does is not run (every project a bare `playwright test` runs is); a project another project depends on runs
+  whole in every shard that has a test of a dependent, which is right for a set-up project and repeats a suite named as a
+  dependency only to order it; Playwright splits by spec file (by test with `fullyParallel`), so specs that lean on what
+  an earlier file left behind can fail apart; and a shard left with no test fails, so ask for no more shards than your
+  files fill. `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
   `secret-scan` runs gitleaks with your `.gitleaks.toml` over every commit a pull request would bring to your default
   branch (measured from that branch, not the pull request's base, so a pull request opened into another branch and
   retargeted later was already read in full), and over a push to `main`'s whole history, never every branch

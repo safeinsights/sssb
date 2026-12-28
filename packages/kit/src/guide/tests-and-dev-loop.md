@@ -54,7 +54,8 @@ Read this before writing tests, running the app in development, or ticking sched
   `@sssb/tools/testing/tmp-dir`, never `mkdtemp` directly. A script that runs Vitest as a gate goes through
   `sssb check-tmpdir-leak`.
 - E2E specs live in `tests/e2e/` and reach the framework only through `@sssb/kit/testing/e2e` (`sssb check-e2e`).
-  Playwright's `workers` stays 1: every worker shares one `.data` behind one dev server.
+  Playwright's `workers` stays 1: every worker shares one `.data` behind one dev server. To make a long suite faster on
+  CI, give SSSB's workflow `e2e-shards`, which runs it over several runners, each with a world of its own.
 - A tour spec walks a tour with `walkTour` (or its parts, `startTour`, `runTo`, `onStep`) from
   `@sssb/kit/testing/e2e`, whose checks read a step's misses only once the bar says the step has settled
   (`data-step-settled`): the count is 0 when a step arrives and stays 0 until a miss lands, seconds later. Its three
