@@ -1,60 +1,80 @@
 #!/usr/bin/env bash
-# What a pull request's base change owes the integration fast path (retarget.yml; docs/decisions/2026-12-21-int-pr-retarget.md).
+# Do the required passes on a pull request's head commit still stand for the base it has NOW? retarget.yml runs this on
+# every `edited` event (a title, a body or a base change), in two jobs named `adoption-probe` and `pack-and-consume`
+# (docs/decisions/2026-12-21-int-pr-retarget.md; docs/decisions/2026-12-28-retarget-live-proof.md).
 #
-# A required check is judged on the head commit, by name, and GitHub runs no `pull_request` workflow when a pull
-# request's base changes. So a pull request opened into an integration branch (where checks.yml's `adoption-probe` and
-# `pack-and-consume` only say they skipped) and then retargeted at `main`, with no new push, would keep those passes.
-# retarget.yml's two jobs run on `edited` and are named `adoption-probe` and `pack-and-consume` ONLY when the base
-# changed; this script is what they run. It reports what checks.yml would have reported for the NEW base:
-#   - the base did not change (a title or body edit): nothing to do, exit 0 (the job is not under a required name);
-#   - the new base is an integration branch, and it is still the pull request's base (int-pr.sh says both, the second
-#     from the API): the fast path applies there, exit 0;
-#   - anything else, an API that cannot be read included: exit 1, asking for a push. Only a push makes checks.yml run
-#     the two jobs in full against the new base.
+# checks.yml skips those two on a pull request into an integration branch, where their checks pass unrun, and GitHub runs
+# no `pull_request` workflow when a base changes. So a pull request retargeted at `main` keeps those passes until
+# something fails them. And EVERY EDIT HAS TO JUDGE THAT AFRESH: of a workflow's runs on one commit, GitHub counts only
+# the latest one's checks towards the required ones, so a title edit after a retarget drops whatever the retarget's run
+# reported (seen live, safeinsights/sssb#1189). A pass here overrides no failure of checks.yml: every workflow's latest run
+# must pass.
 #
-# Inputs, all environment: EVENT_NAME (github.event_name), BASE_CHANGED (`true` exactly when the event carries
-# `changes.base`, the condition the jobs' names use, so the name and this script read one thing), BASE_REF
-# (github.base_ref: the base the edit set), BASE_FROM (github.event.changes.base.ref.from: the base BEFORE the edit,
-# for the message only; a base change with none is judged all the same), and int-pr.sh's PR_NUMBER, REPO and GH_TOKEN,
-# passed as environment, never interpolated into the script. Prints what it decided and why; the exit status is the
-# verdict.
+# The verdict is exit 0 when
+#   - the pull request is into an integration branch, by the run's base AND its base now (int-pr.sh says so), where the
+#     fast path applies; or
+#   - its base has never changed, so whatever checked this commit checked it against this base; or
+#   - this commit was pushed after the last base change, so checks.yml ran on it against the new base.
+# Anything else is exit 1, asking for a push, an API that cannot be read included. A push makes checks.yml run both jobs
+# against the base; a re-run of this job reads the same facts again, so it cures only a read that failed.
 #
-# A RE-RUN reuses its event, so BASE_REF is the base that edit set, which may no longer be the pull request's: int-pr.sh
-# reads the current one, and a re-run of a passing run, after the pull request was retargeted at `main`, fails
-# (docs/decisions/2026-12-28-retarget-live-proof.md). A re-run of a failing run fails again.
+# Inputs, all environment, never interpolated into the script: EVENT_NAME (github.event_name), BASE_REF (github.base_ref),
+# PR_NUMBER (github.event.pull_request.number), REPO (github.repository), HEAD_SHA, HEAD_REF and HEAD_REPO (the head
+# commit, its branch and that branch's repository, from github.event.pull_request.head) and GH_TOKEN (github.token, with
+# `pull-requests: read` for the timeline and the pull request, and `contents: read` for the branch's activity). Prints what
+# it decided and why; the exit status is the verdict.
 set -euo pipefail
 
-[ "${EVENT_NAME:-}" = pull_request ] || {
-    echo "::error::not a pull request (${EVENT_NAME:-unset}): this check judges a base change on one"
+fail() {
+    echo "::error::$1 The passes this commit holds may have been judged on another base (the integration fast path skips adoption-probe and pack-and-consume, and the docs-only and changeset checks read the base too). Push a commit to the pull request: GitHub runs the checks on a push, against its base then."
     exit 1
 }
 
-if [ "${BASE_CHANGED:-}" != true ]; then
-    echo "The pull request's base did not change: nothing to do (this job is not reporting under a required check's name)."
-    exit 0
-fi
+[ "${EVENT_NAME:-}" = pull_request ] || {
+    echo "::error::not a pull request (${EVENT_NAME:-unset}): this check judges one's base"
+    exit 1
+}
 
-from=${BASE_FROM:-an unknown base}
-base=${BASE_REF:-}
 here=$(dirname "${BASH_SOURCE[0]}")
 # int-pr.sh's own answer, read from its first line, and why, from its second: it writes to $GITHUB_OUTPUT too, which this
-# run has no use for.
-# The whole output is read before the first line is cut, never `| head -n 1`: int-pr.sh writes two lines, and a reader
-# that quits after the first can hand it a SIGPIPE, which `pipefail` turns into exit 141 for a base that should pass.
-output=$(GITHUB_OUTPUT='' EVENT_NAME=pull_request BASE_REF="$base" bash "$here/int-pr.sh")
-answer=${output%%$'\n'*}
-why=${output#*$'\n'}
-
-case "$answer" in
+# run has no use for. The whole output is read before a line is cut, never `| head -n 1`: a reader that quits after the
+# first can hand int-pr.sh a SIGPIPE, which `pipefail` turns into exit 141 for a base that should pass.
+output=$(GITHUB_OUTPUT='' bash "$here/int-pr.sh")
+case "${output%%$'\n'*}" in
 int-pr=true)
-    echo "The base moved from $from to $base, an integration branch: the integration fast path applies to it, as to any pull request into it."
+    echo "${output#*$'\n'}"
+    exit 0
     ;;
-int-pr=false)
-    echo "::error::The base moved from $from to $base, and this run cannot pass it: $why. The passes this commit holds may have been judged on another base (the integration fast path skips adoption-probe and pack-and-consume, and the docs-only and changeset checks read the base too). Push a commit to the pull request: GitHub runs the checks on a push, against its base then. A re-run of this job judges the same base change again."
-    exit 1
-    ;;
-*)
-    echo "::error::int-pr.sh gave no answer ('$answer'): failing, so nothing passes on a base change it could not judge."
-    exit 1
-    ;;
+int-pr=false) why=${output#*$'\n'} ;;
+*) fail "int-pr.sh gave no answer ('${output%%$'\n'*}')." ;;
 esac
+
+number=${PR_NUMBER:-}
+[[ $number =~ ^[0-9]+$ ]] || fail "There is no pull request number to read the history of."
+sha=${HEAD_SHA:-}
+[[ $sha =~ ^[0-9a-f]{40}$ ]] || fail "There is no head commit to judge."
+time_format='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+
+# Every base change, automatic ones included (GitHub moves a pull request when its base branch is deleted).
+changes=$(gh api --paginate "repos/${REPO:-}/issues/$number/timeline?per_page=100" \
+    --jq '.[] | select(.event == "base_ref_changed" or .event == "automatic_base_change_succeeded") | .created_at') ||
+    fail "The pull request's history could not be read from the API."
+if [ -z "$changes" ]; then
+    echo "The pull request's base has never changed, so this commit was checked against it. ($why)"
+    exit 0
+fi
+changed=$(sort <<<"$changes" | tail -n 1)
+[[ $changed =~ $time_format ]] || fail "The time of the last base change could not be read ('$changed')."
+
+# When the head branch was moved to this commit, the last time it was: GitHub's own record of pushes, not the commit's
+# date, which whoever made it chose.
+pushes=$(gh api -X GET "repos/${HEAD_REPO:-}/activity" -f "ref=refs/heads/${HEAD_REF:-}" -f per_page=100 \
+    --jq ".[] | select(.after == \"$sha\") | .timestamp") ||
+    fail "The head branch's pushes could not be read from the API."
+pushed=$(sort <<<"$pushes" | tail -n 1)
+[[ $pushed =~ $time_format ]] || fail "No push of this commit is on record for the head branch."
+
+# Strictly after: in the same second, which came first is not known.
+[[ $pushed > $changed ]] ||
+    fail "The base changed at $changed, and this commit was pushed before that, at $pushed."
+echo "This commit was pushed at $pushed, after the last base change at $changed, so it was checked against the base it has. ($why)"

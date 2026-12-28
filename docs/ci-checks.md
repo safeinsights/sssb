@@ -10,7 +10,8 @@ flags), a job has no row, a row names a job that no longer exists, a "yes" names
 workflow file is neither mapped nor named there as one no pull request is judged on. On a pull request that changes
 only documentation, the expensive jobs skip their work (`.github/scripts/docs-only.sh` decides, and the reusable
 workflow's `docs-only` input passes the answer on); lint, typecheck, the unit tests and the cheap checks still run. On a
-pull request into an integration branch (`integration`, `int-*`; `.github/scripts/int-pr.sh` decides), `adoption-probe`
+pull request into an integration branch (`integration`, `int-*`; `.github/scripts/int-pr.sh` decides, from the base
+the run started with and the one the pull request has now), `adoption-probe`
 and `pack-and-consume` skip their work the same way, and every other job runs in full; each push to an integration
 branch then runs both, and every other check, in full on the merged tree (`docs/decisions/2026-12-19-int-pr-fast-path.md`).
 
@@ -82,12 +83,13 @@ request's real one (`docs/decisions/2026-12-19-wave4-review-code-fixes.md`).
 A workflow of its own that only a pull request's `edited` activity starts (a title, a body or a base change), because
 GitHub runs nothing else when a pull request's base changes, and a required check is judged on the head commit by name:
 a pull request retargeted from an integration branch at `main` would keep the integration fast path's passes of
-`adoption-probe` and `pack-and-consume`. Each job's name is computed, the required name on a base change and
-`edit (base unchanged)` otherwise (`docs/decisions/2026-12-21-int-pr-retarget.md`), so a title or body edit posts no
-pass under a required name. On a base change the job fails unless the new base is an integration branch, and its message
-asks for a push, which is what makes `checks.yml` run both in full against the new base.
+`adoption-probe` and `pack-and-consume`. Its two jobs report under those names on every edit, since of a workflow's runs
+on a commit GitHub counts only the latest one's checks, so an edit reporting under other names would drop an earlier
+failure (`docs/decisions/2026-12-28-retarget-live-proof.md`). A job fails where the base changed since the head commit
+was pushed, unless the base is an integration branch, and its message asks for a push, which is what makes `checks.yml`
+run both in full against the base.
 
-| Job                | Runs                                                                                                                                         | Local command                                                                                                                                                        | In `pnpm verify` |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| `adoption-probe`   | `.github/scripts/retarget.sh`, which judges the new base with `.github/scripts/int-pr.sh`; named `adoption-probe` only when the base changed | `bash .github/scripts/retarget.sh`, given the event's `EVENT_NAME`, `BASE_CHANGED=true`, `BASE_REF` (the base now) and `BASE_FROM` (the base before) as the job sets | no               |
-| `pack-and-consume` | `.github/scripts/retarget.sh`, as above; named `pack-and-consume` only when the base changed                                                 | `bash .github/scripts/retarget.sh`, as above                                                                                                                         | no               |
+| Job                | Runs                          | Local command                                                                                                                                                  | In `pnpm verify` |
+| ------------------ | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `adoption-probe`   | `.github/scripts/retarget.sh` | `bash .github/scripts/retarget.sh`, given the job's `env`: `EVENT_NAME`, `BASE_REF`, `PR_NUMBER`, `REPO`, `HEAD_SHA`, `HEAD_REF`, `HEAD_REPO` and a `GH_TOKEN` | no               |
+| `pack-and-consume` | `.github/scripts/retarget.sh` | `bash .github/scripts/retarget.sh`, as above                                                                                                                   | no               |

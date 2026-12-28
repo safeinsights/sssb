@@ -682,7 +682,14 @@ describe('the integration fast path', () => {
         writeFileSync(output, '')
         const result = spawnSync('bash', [path.join(ROOT, '.github/scripts/int-pr.sh')], {
             // The runner's environment, with the script's inputs only as each case gives them.
-            env: { ...process.env, ...fakeGhPr(current), EVENT_NAME: '', BASE_REF: '', GITHUB_OUTPUT: output, ...env },
+            env: {
+                ...process.env,
+                ...fakeGhPr({ base: current }),
+                EVENT_NAME: '',
+                BASE_REF: '',
+                GITHUB_OUTPUT: output,
+                ...env,
+            },
             encoding: 'utf8',
         })
         expect(result.status, result.stderr).toBe(0)

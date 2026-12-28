@@ -1,23 +1,22 @@
-# A pull request whose BASE changed, judged on the integration fast path's two required checks
-# (docs/decisions/2026-12-21-int-pr-retarget.md, safeinsights/sssb#1090).
+# The integration fast path's two required checks, judged again on every edit of a pull request
+# (docs/decisions/2026-12-21-int-pr-retarget.md, safeinsights/sssb#1090;
+# docs/decisions/2026-12-28-retarget-live-proof.md, safeinsights/sssb#1189).
 #
 # checks.yml skips `adoption-probe` and `pack-and-consume` on a pull request into an integration branch
-# (docs/decisions/2026-12-19-int-pr-fast-path.md), and a required check is judged on the head commit, by name. GitHub
-# runs no `pull_request` workflow when the base changes, so a pull request retargeted from an integration branch at `main`
-# with no new push would keep those skipped, passing checks. This workflow runs on the `edited` activity, which a base
-# change is, and reports under the two required names ONLY then: a job's `name` is computed from the event's `changes`,
-# so a title or body edit makes two jobs of other names, which no ruleset requires. (A job whose `if` is false still
-# reports a check, concluded skipped, which satisfies a required check, and GitHub shows a skipped job's name
-# unevaluated: so no job here has an `if`, and what separates the cases is the name and the step's exit status.) On a
-# base change the jobs run `.github/scripts/retarget.sh`: green for a new base that is an integration branch and is
-# still the pull request's base (read from the API, since a re-run reuses its event), red otherwise, asking for a push, because a push makes checks.yml run both jobs in full against the new base. The newer
-# check of a name is the one that counts, and a push moves the pull request to a new head commit, so the red one is
-# then no longer on it.
+# (docs/decisions/2026-12-19-int-pr-fast-path.md), and GitHub runs no `pull_request` workflow when the base changes, so a
+# pull request retargeted from an integration branch at `main` with no new push would keep those skipped, passing checks.
+# This workflow runs on the `edited` activity, which a base change is, and its two jobs report under the two required
+# names, ON EVERY EDIT, a title or body edit included. That is the point: a required check is judged on the head commit,
+# by name, and of each workflow's runs there GitHub counts only the latest one's checks, so an edit whose run reported
+# under other names would drop the failure an earlier run of this workflow reported. Across workflows every latest
+# check of a name must pass, so a pass here overrides nothing checks.yml reported.
+# `.github/scripts/retarget.sh` is the verdict: red where the base changed since the head commit was pushed, unless the
+# base is an integration branch. (A job whose `if` is false still reports a check, concluded skipped, which satisfies a
+# required check: so no job here has an `if`.)
 #
 # Pull requests only: no push may create a check of these names (tests/tooling/retarget-workflow.test.ts).
-# No concurrency group: a title edit seconds after a retarget would cancel the retarget's run, and a cancelled check is no
-# pass, so the pull request would wait for a push; and a group shared with checks.yml would let an edit cancel the pull
-# request's real run. Each run here takes seconds.
+# No concurrency group: two edits seconds apart would cancel the first one's run, and a group shared with checks.yml
+# would let an edit cancel the pull request's real run. Each run here takes seconds.
 name: retarget
 
 on:
@@ -29,47 +28,45 @@ permissions: {}
 
 jobs:
     adoption-probe:
-        # The name the ruleset requires, only for a base change. `changes.base` is an object there and absent for a title
-        # or body edit; an object is truthy in an expression.
-        name: ${{ github.event.changes.base && 'adoption-probe' || 'edit (base unchanged)' }}
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions:
-            contents: read
-            pull-requests: read # retarget.sh reads the pull request's current base
+            contents: read # the checkout, and the head branch's activity
+            pull-requests: read # the pull request's base, and its history
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
-            - name: judge the base change
+            - name: judge the base
               run: bash .github/scripts/retarget.sh
               env:
                   EVENT_NAME: ${{ github.event_name }}
-                  BASE_CHANGED: ${{ github.event.changes.base != null }}
                   BASE_REF: ${{ github.base_ref }}
-                  BASE_FROM: ${{ github.event.changes.base.ref.from }}
                   PR_NUMBER: ${{ github.event.pull_request.number }}
                   REPO: ${{ github.repository }}
+                  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+                  HEAD_REF: ${{ github.event.pull_request.head.ref }}
+                  HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
                   GH_TOKEN: ${{ github.token }}
 
     pack-and-consume:
-        name: ${{ github.event.changes.base && 'pack-and-consume' || 'edit (base unchanged)' }}
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions:
             contents: read
-            pull-requests: read # retarget.sh reads the pull request's current base
+            pull-requests: read
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
-            - name: judge the base change
+            - name: judge the base
               run: bash .github/scripts/retarget.sh
               env:
                   EVENT_NAME: ${{ github.event_name }}
-                  BASE_CHANGED: ${{ github.event.changes.base != null }}
                   BASE_REF: ${{ github.base_ref }}
-                  BASE_FROM: ${{ github.event.changes.base.ref.from }}
                   PR_NUMBER: ${{ github.event.pull_request.number }}
                   REPO: ${{ github.repository }}
+                  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+                  HEAD_REF: ${{ github.event.pull_request.head.ref }}
+                  HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
                   GH_TOKEN: ${{ github.token }}
