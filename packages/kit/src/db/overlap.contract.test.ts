@@ -13,7 +13,7 @@ import { recordJobStatus, submitJob } from './jobs'
 import { claimPersonalDataRequest, openPersonalDataRequest } from './personal-data'
 import { runDueSchedules } from './schedules'
 import type { DB } from './schema'
-import { createEndpoint, enqueueWebhookEventIn, runDueDeliveries } from './webhooks'
+import { createEndpoint, enqueueWebhookEventIn, enqueueWebhookEventsIn, runDueDeliveries } from './webhooks'
 
 /*
  * TWO WORKERS ON ONE ROW, ON REAL POSTGRES. Ticks overlap, a webhook is redelivered while its first run is open, a
@@ -145,6 +145,50 @@ async function deliveryIsPostedOnce({ db, observer, tenantId, orgId }: World): P
         .select(['status', 'attempt_count'])
         .executeTakeFirstOrThrow()
     expect(row).toEqual({ status: 'delivered', attempt_count: 1 })
+}
+
+/** Two bounded ticks at once over several endpoints' backlogs, which each takes in turns of its own: every row once. */
+async function backlogIsPostedOnce({ db, observer, tenantId, orgId }: World): Promise<void> {
+    await observer.deleteFrom('webhook_deliveries').execute()
+    for (const name of ['second', 'third']) {
+        await createEndpoint(db, {
+            tenantId,
+            orgId,
+            url: `https://${name}.example.test/in`,
+            eventKinds: ['docket.filed'],
+            secret: `whsec_${name}`,
+            createdBy: 'fixture-lead',
+        })
+    }
+    const events = Array.from({ length: 20 }, (_, i) => ({
+        orgId,
+        kind: 'docket.filed' as const,
+        payload: { docketId: `d${i}`, label: `d${i}`, orgId },
+    }))
+    const queued = await db.withTenant(tenantId, (trx) => enqueueWebhookEventsIn(db, trx, events, NOW))
+    expect(queued).toBe(60)
+    const posted: string[] = []
+    const drained = values(
+        await overlapping(
+            observer,
+            (trx) => trx.selectFrom('webhook_deliveries').select('id').forUpdate().execute(),
+            () =>
+                runDueDeliveries(
+                    db,
+                    NOW,
+                    ({ deliveryId }) => {
+                        posted.push(deliveryId)
+                        return { delivered: true, status: 200 }
+                    },
+                    { maxItems: 100, deadline: Number.MAX_SAFE_INTEGER },
+                ),
+        ),
+    )
+    expect(posted).toHaveLength(60)
+    expect(new Set(posted).size).toBe(60)
+    expect(drained.reduce((sum, result) => sum + result.delivered, 0)).toBe(60)
+    const rows = await observer.selectFrom('webhook_deliveries').select(['status', 'attempt_count']).execute()
+    expect(rows.every((row) => row.status === 'delivered' && row.attempt_count === 1)).toBe(true)
 }
 
 async function scheduleSpawnsOnce({ db, observer, tenantId, orgId }: World): Promise<void> {
@@ -290,6 +334,7 @@ describe.each(['pg', 'data-api'] as const)('two workers on one row, through the 
     }, 120_000)
 
     test('two ticks post a due webhook delivery once', () => deliveryIsPostedOnce(world))
+    test('two ticks post a backlog of several endpoints once each', () => backlogIsPostedOnce(world))
     test('two ticks spawn a due schedule once', () => scheduleSpawnsOnce(world))
     test('two reports of one job status move it once, and the other is refused', () => jobIsMovedOnce(world))
     test('two polls of one device login are judged in turn, and one collects it', () =>

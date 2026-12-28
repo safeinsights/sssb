@@ -3,6 +3,7 @@ import type { AnyAppPersonalData, PersonMatch } from '../core/personal-data'
 import type { DbPort } from '../ports/db'
 import type { PersonalDataRequestState } from './personal-data'
 import { family } from './family'
+import { insertLots } from './insert-lots'
 import type { DB } from './schema'
 
 /**
@@ -391,6 +392,9 @@ async function lockedScan(trx: Transaction<DB>, tenantId: string, plan: string):
     throw new Error("SSSB personal data: the replay's scan row vanished as it was locked")
 }
 
+/** The most targets one insert holds: a restore may have undone a tenant's erasures by the hundred (./insert-lots.ts). */
+const TARGETS_PER_INSERT = 250
+
 /**
  * Adds `targets` (each a stale entry, read and verified) to the tenant's replay, with its scan's row locked. When any
  * is new, the scan starts again from its first read, since what it read before was not matched against it; what it
@@ -405,26 +409,30 @@ export async function addReplayTargets(
     if (targets.length === 0) return 0
     return db.withTenant(tenantId, async (trx) => {
         await lockedScan(trx, tenantId, plan)
-        const added = await trx
-            .insertInto('personal_data_replay_targets')
-            .values(
-                targets.map(({ requestId, entry }) => ({
-                    tenant_id: tenantId,
-                    request_id: requestId,
-                    entry: family.json(entry),
-                })),
-            )
-            .onConflict((oc) => oc.columns(['tenant_id', 'request_id']).doNothing())
-            .returning('request_id')
-            .execute()
-        if (added.length > 0) {
+        let added = 0
+        for (const lot of insertLots(targets, { rows: TARGETS_PER_INSERT })) {
+            const inserted = await trx
+                .insertInto('personal_data_replay_targets')
+                .values(
+                    lot.map(({ requestId, entry }) => ({
+                        tenant_id: tenantId,
+                        request_id: requestId,
+                        entry: family.json(entry),
+                    })),
+                )
+                .onConflict((oc) => oc.columns(['tenant_id', 'request_id']).doNothing())
+                .returning('request_id')
+                .execute()
+            added += inserted.length
+        }
+        if (added > 0) {
             await trx
                 .updateTable('personal_data_replay_scans')
                 .set({ read_index: 0, after_sealed: null, done: false, updated_at: family.currentTime() })
                 .where('tenant_id', '=', tenantId)
                 .execute()
         }
-        return added.length
+        return added
     })
 }
 

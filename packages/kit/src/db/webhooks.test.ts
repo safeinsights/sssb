@@ -392,6 +392,85 @@ describe('the delivery drain is bounded per tick and fair across tenants (safein
         expect(sent).toHaveLength(21)
     })
 
+    test("one endpoint's backlog, larger than a tick and slow, holds up no other endpoint of its tenant (safeinsights/sssb#1349)", async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { createEndpoint, deleteEndpoint, enqueueWebhookEvent, listEndpointsForOrg, runDueDeliveries } =
+            await import('./webhooks')
+        // Before every other test's rows, so only this test's deliveries are due at `due`.
+        const enqueuedAt = new Date('2024-01-01T00:00:00.000Z')
+        const due = new Date('2024-01-01T01:00:00.000Z')
+        const team = await ids('harbor', 'annex')
+        const other = await ids('harbor', 'depot')
+        // Earlier tests leave endpoints in both teams, which would take turns of their own.
+        for (const { tenantId, orgId } of [team, other]) {
+            for (const left of await listEndpointsForOrg(fakeDb, tenantId, orgId)) {
+                await deleteEndpoint(fakeDb, tenantId, left.id)
+            }
+        }
+        const endpoint = async (orgId: string, url: string, eventKinds: ('docket.filed' | 'job.status_changed')[]) =>
+            (
+                await createEndpoint(fakeDb, {
+                    tenantId: team.tenantId,
+                    orgId,
+                    url,
+                    eventKinds,
+                    secret: 'whsec_turns',
+                    createdBy: 'test',
+                })
+            ).id
+        const busyId = await endpoint(team.orgId, 'https://busy.example.test/hook', ['docket.filed'])
+        const quietId = await endpoint(team.orgId, 'https://quiet.example.test/hook', ['job.status_changed'])
+        const otherId = await endpoint(other.orgId, 'https://other.example.test/hook', ['docket.filed'])
+        const filed = (orgId: string, docketId: string, at: Date) => {
+            const payload = { docketId, label: docketId, orgId }
+            return enqueueWebhookEvent(fakeDb, { tenantId: team.tenantId, orgId, kind: 'docket.filed', payload }, at)
+        }
+        const later = new Date(enqueuedAt.getTime() + 60_000)
+        for (let i = 0; i < 12; i++) await filed(team.orgId, `busy-${i}`, new Date(enqueuedAt.getTime() + i * 1_000))
+        const quietEvents = async (at: Date) => {
+            await filed(other.orgId, 'other', at)
+            await enqueueWebhookEvent(
+                fakeDb,
+                {
+                    ...team,
+                    kind: 'job.status_changed',
+                    payload: { jobId: 'quiet', jobKind: 'export-dockets', status: 'completed', orgId: team.orgId },
+                },
+                at,
+            )
+        }
+        try {
+            // A bound of rows: the tick may start five, and twelve older ones are due.
+            await quietEvents(later)
+            const sent: { endpointId: string; docketId: string }[] = []
+            const note = (input: { endpointId: string; body: string }) => {
+                const { data } = JSON.parse(input.body) as { data: { docketId?: string } }
+                sent.push({ endpointId: input.endpointId, docketId: data.docketId ?? '' })
+                return { delivered: true }
+            }
+            await runDueDeliveries(fakeDb, due, note, { maxItems: 5, deadline: Number.MAX_SAFE_INTEGER })
+            const by = (id: string) => sent.filter((s) => s.endpointId === id)
+            expect([by(busyId).length, by(quietId).length, by(otherId).length]).toEqual([3, 1, 1])
+            // Of its own backlog the endpoint's oldest are taken: the four listed, three of them started.
+            expect(['busy-0', 'busy-1', 'busy-2', 'busy-3']).toEqual(
+                expect.arrayContaining(by(busyId).map((s) => s.docketId)),
+            )
+
+            // A bound of time: each POST to the busy endpoint takes ten seconds, and the window closes after 25.
+            await quietEvents(later)
+            sent.length = 0
+            let clock = 0
+            const slow = (input: { endpointId: string; body: string }) => {
+                if (input.endpointId === busyId) clock += 10_000
+                return note(input)
+            }
+            await runDueDeliveries(fakeDb, due, slow, { maxItems: 100, deadline: 25_000, clock: () => clock })
+            expect([by(busyId).length, by(quietId).length, by(otherId).length]).toEqual([3, 1, 1])
+        } finally {
+            for (const id of [busyId, quietId, otherId]) await deleteEndpoint(fakeDb, team.tenantId, id)
+        }
+    })
+
     test('a drain whose deadline has already passed lists nothing and sends nothing', async () => {
         const { fakeDb } = await import('../adapters/fake/db')
         const { runDueDeliveries } = await import('./webhooks')

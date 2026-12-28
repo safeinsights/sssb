@@ -4,6 +4,7 @@ import { type Actor, type Credential, principalIdOf, type SubjectType } from '..
 import type { FrameworkAuditAction } from '../core/audit'
 import type { DbPort } from '../ports/db'
 import { family } from './family'
+import { insertLots } from './insert-lots'
 import type { DB } from './schema'
 
 /**
@@ -356,8 +357,8 @@ export async function recordAuditEventIn(
 }
 
 /**
- * {@link recordAuditEventIn} for several events at once, in one statement through `trx` (the replay's batch of
- * reopenings, safeinsights/sssb#842): each recorded in the transaction's tenant, at the database's clock as the
+ * {@link recordAuditEventIn} for several events at once, through `trx` (the replay's batch of reopenings,
+ * safeinsights/sssb#842), in one statement for each `AUDIT_ROWS_PER_INSERT` of them (safeinsights/sssb#1350): each recorded in the transaction's tenant, at the database's clock as the
  * statement writes it (or the world clock's instant, where there is one).
  */
 export async function recordAuditEventsIn(
@@ -374,8 +375,16 @@ export async function recordAuditEventsIn(
         }
     }
     const rows = inputs.map((input) => eventRow(db, input, detailToWrite(input.detail)))
-    await trx.insertInto('audit_events').values(rows).execute()
+    for (const lot of insertLots(rows, { rows: AUDIT_ROWS_PER_INSERT })) {
+        await trx.insertInto('audit_events').values(lot).execute()
+    }
 }
+
+/**
+ * The most rows one insert holds, for the RDS Data API's 65,536 characters of SQL a statement (./insert-lots.ts): the
+ * driver sends about ROWCHARS for each. A detail is at most {@link AUDIT_DETAIL_MAX_BYTES}, so the request's size never decides.
+ */
+const AUDIT_ROWS_PER_INSERT = 200
 
 /**
  * Records an audit event in a transaction of its own: for a change that was NOT made in this database (a provider
