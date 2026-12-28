@@ -79,7 +79,7 @@ long one a line per parameter or field beneath): search it before you read a sou
   `sessionOrgOf(db, user)` from `@sssb/kit/db/session-scope` answers), never one the request names.
 - Every mutation a browser can send runs inside `return withPortErrors(request, async () => …)` from
   `src/app/api/respond.ts`, whose first lines are SSSB's cross-site guard; send `content-type: application/json` on
-  every mutating `fetch`. (Machine callers under `webhooks/` and `service/` have wrappers of their own: the topic.)
+  every mutating `fetch`. A `DELETE` carries no body: name what it deletes in the path or the query. (Machine callers under `webhooks/` and `service/` have wrappers of their own: the topic.)
 - A person who may not act gets the same answer whether or not the thing the request names exists: authorize on the
   session's org first, then look the row up scoped to it (a two-sided subject, which only its row can judge, is the
   topic's exception).
