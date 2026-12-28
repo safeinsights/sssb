@@ -89,7 +89,7 @@ failure (`docs/decisions/2026-12-28-retarget-live-proof.md`). A job fails on a b
 changed since the head commit was pushed, unless the base is an integration branch, and its message asks for a push, which is what makes `checks.yml`
 run both in full against the base.
 
-| Job                | Runs                          | Local command                                                                                                                                                  | In `pnpm verify` |
-| ------------------ | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| `adoption-probe`   | `.github/scripts/retarget.sh` | `bash .github/scripts/retarget.sh`, given the job's `env`: `EVENT_NAME`, `BASE_REF`, `PR_NUMBER`, `REPO`, `HEAD_SHA`, `HEAD_REF`, `HEAD_REPO` and a `GH_TOKEN` | no               |
-| `pack-and-consume` | `.github/scripts/retarget.sh` | `bash .github/scripts/retarget.sh`, as above                                                                                                                   | no               |
+| Job                | Runs                          | Local command                                                                                                                                                                  | In `pnpm verify` |
+| ------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------- |
+| `adoption-probe`   | `.github/scripts/retarget.sh` | `bash .github/scripts/retarget.sh`, given the job's `env`: `EVENT_NAME`, `BASE_REF`, `BASE_CHANGED`, `PR_NUMBER`, `REPO`, `HEAD_SHA`, `HEAD_REF`, `HEAD_REPO` and a `GH_TOKEN` | no               |
+| `pack-and-consume` | `.github/scripts/retarget.sh` | `bash .github/scripts/retarget.sh`, as above                                                                                                                                   | no               |
