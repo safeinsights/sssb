@@ -14,7 +14,11 @@ with what it remembers writing. `adapters/world-epoch.ts` counts the worlds.
   so the shapes `processState` shares stay as they are and take no new version. The old world's keys age out of the
   bounded sets that hold them.
 
+The org rows a server render shares (`adapters/org-rows.ts`) are keyed on the world too: without that, a reset between
+two reads of one render paired the new world with a row of the old one, and the sighting failed as before.
+
 A deployment has no simulated world: the count stays 0 there, so every key and every write is as before.
 
-Left: the 60 s memory of an invitee with no tenant to write, and the once-per-process line about one with several, are
+Left: the two refusal writers take the world when they write, not when the row was read, so a reset in that gap still
+reaches the next world (safeinsights/sssb#1305). And the 60 s memory of an invitee with no tenant to write, and the once-per-process line about one with several, are
 keyed by person alone. Neither is a record a restored world would lack.
