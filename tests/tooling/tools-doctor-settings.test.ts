@@ -678,6 +678,7 @@ describe('pluginReport: the installed commit against the marketplace’s pin', (
         entries: Record<string, unknown>[],
         given = settings(),
         repository: string | null = 'safeinsights/sssb',
+        registered: Record<string, unknown> | null = null,
     ) =>
         pluginReport({
             settings: given,
@@ -687,6 +688,10 @@ describe('pluginReport: the installed commit against the marketplace’s pin', (
             },
             root,
             repository,
+            known:
+                registered === null
+                    ? null
+                    : { file: '/home/x/known_marketplaces.json', text: JSON.stringify(registered) },
         })!
     const text = (report: { title: string; lines?: string[] }) => [report.title, ...(report.lines ?? [])].join('\n')
 
@@ -722,6 +727,7 @@ describe('pluginReport: the installed commit against the marketplace’s pin', (
         ['`unknown`, a directory that is no git checkout', { version: 'unknown' }],
         ['neither a version nor a SHA', { version: undefined }],
         ['a SHA cut short and no version', { version: undefined, gitCommitSha: 'd0d3' }],
+        ['a version of digits alone, a date’s say', { version: '202612271200' }],
     ])('says it cannot tell for %s: not another commit, and not ok', (_, over) => {
         const report = judge([at(PIN, { gitCommitSha: undefined, ...over })])
         expect(report.status).toBe('report')
@@ -732,9 +738,9 @@ describe('pluginReport: the installed commit against the marketplace’s pin', (
     })
 
     it.each([
-        ['a branch', 'main', 'pins `main`, a branch or tag'],
-        ['a tag', 'v0.41.0', 'pins `v0.41.0`, a branch or tag'],
-        ['an abbreviated SHA', 'c2954983', 'pins `c2954983`, a branch or tag'],
+        ['a branch', 'main', 'pins `main`, which is not a full commit SHA'],
+        ['a tag', 'v0.41.0', 'pins `v0.41.0`, which is not a full commit SHA'],
+        ['an abbreviated SHA', 'c2954983', 'pins `c2954983`, which is not a full commit SHA'],
     ])('does not call it another commit where the pin is %s', (_, ref, said) => {
         const report = judge([at(OLD)], settings({ ...SOURCE, ref }))
         expect(report.status).toBe('ok')
@@ -754,6 +760,64 @@ describe('pluginReport: the installed commit against the marketplace’s pin', (
             expect(report.status).toBe('ok')
             expect(report.lines).toEqual(['sssb@sssb: installed (d0d3296ef8a4), scope project'])
         }
+    })
+
+    it('does not compare where the marketplace registered on the machine is a local directory’s', () => {
+        const registered = (source: string) => ({ sssb: { source: { source, path: '/src/sssb' } } })
+        for (const source of ['directory', 'file']) {
+            const report = judge([at(OLD)], settings(), 'safeinsights/sssb', registered(source))
+            expect(report.status).toBe('ok')
+            expect(text(report)).toContain('a local directory')
+            expect(text(report)).not.toContain('claude plugin update')
+        }
+        const github = judge([at(OLD)], settings(), 'safeinsights/sssb', { sssb: { source: SOURCE } })
+        expect(github.status).toBe('report')
+    })
+
+    it('takes a `git` source for SSSB’s only at github.com itself, so no other host’s url reaches a command', () => {
+        for (const url of [
+            'https://evil.example/github.com/safeinsights/sssb',
+            'https://notgithub.com/safeinsights/sssb.git',
+        ]) {
+            const report = judge([at(OLD)], settings({ source: 'git', url, ref: PIN }))
+            expect(text(report), url).not.toContain('claude plugin marketplace')
+            expect(report.status, url).toBe('ok')
+        }
+        for (const url of ['git@github.com:safeinsights/sssb.git', 'ssh://git@github.com/safeinsights/sssb'])
+            expect(judge([at(OLD)], settings({ source: 'git', url, ref: PIN })).status, url).toBe('report')
+    })
+
+    it('cannot tell where the record’s SHA and its commit-shaped version disagree', () => {
+        const report = judge([at(PIN, { version: OLD.slice(0, 12) })])
+        expect(report.status).toBe('report')
+        expect(report.title).toContain('not checked')
+    })
+
+    it('lets no control or format character of the settings or the record reach the terminal', () => {
+        const report = judge([at(OLD, { scope: 'user\u001b[2K', version: 'v\u202e1' })])
+        expect(text(report)).not.toContain('\u001b')
+        expect(text(report)).not.toContain('\u202e')
+    })
+
+    it('quotes a plugin or marketplace name the shell would read as more than a name', () => {
+        const given = {
+            file: '.claude/settings.json',
+            text: JSON.stringify({
+                extraKnownMarketplaces: { 'x; touch p': { source: { ...SOURCE, ref: PIN } } },
+                enabledPlugins: { 'sssb@x; touch p': true },
+            }),
+        }
+        const report = pluginReport({
+            settings: given,
+            installed: {
+                file: 'installed_plugins.json',
+                text: JSON.stringify({ version: 2, plugins: { 'sssb@x; touch p': [at(OLD)] } }),
+            },
+            root,
+            repository: 'safeinsights/sssb',
+        })!
+        expect(report.lines).toContain("claude plugin marketplace update 'x; touch p'")
+        expect(report.lines).toContain("claude plugin update 'sssb@x; touch p' --scope project")
     })
 
     it('reads a `git` source’s url, and adds that source back, so the settings stay as they are', () => {

@@ -218,23 +218,70 @@ export function secretScanBranchReport(workflows) {
     return []
 }
 
-/** A line of the workflow that runs the check, comments aside. */
-const runsCheck = (/** @type {string} */ text) =>
-    text.split('\n').some((line) => !line.trimStart().startsWith('#') && line.includes('check-gitleaks'))
+/** The floor, read by a script, and set by one. */
+const READS_FLOOR = /\$\{?SSSB_TOOLS_FLOOR\b/
+const SETS_FLOOR = /(?:^\s*|[;&|]\s*|\bexport\s+)SSSB_TOOLS_FLOOR=/
+
+/** A script's lines, its comments left out. */
+const scriptLines = (/** @type {unknown} */ run) =>
+    typeof run === 'string' ? run.split('\n').filter((line) => !line.trimStart().startsWith('#')) : []
+
+/** Whether a script runs the check's scan: `--no-scan` judges the config's shape alone. */
+const runsCheck = (/** @type {unknown} */ run) =>
+    scriptLines(run).some((line) => line.includes('check-gitleaks') && !line.includes('--no-scan'))
+
+/** @param {unknown} env */
+const setsFloor = (env) => isMap(env) && 'SSSB_TOOLS_FLOOR' in env
+
+/**
+ * The jobs of a workflow that run the check and that no floor is seen to bind: `none`, no `env` of the job's holds one;
+ * `unread`, one does and no step's script reads it, which checks nothing; `assigned`, a script sets the name, and doctor
+ * does not run scripts. Null: not YAML.
+ * @param {string} text
+ * @returns {{ job: string, why: 'none' | 'unread' | 'assigned' }[] | null}
+ */
+function unboundJobs(text) {
+    /** @type {unknown} */
+    let workflow
+    try {
+        workflow = parse(text)
+    } catch {
+        return null
+    }
+    if (!isMap(workflow) || !isMap(workflow['jobs'])) return []
+    const everywhere = setsFloor(workflow['env'])
+    /** @returns {{ job: string, why: 'none' | 'unread' | 'assigned' }[]} */
+    const judge = (/** @type {[string, unknown]} */ [id, job]) => {
+        if (!isMap(job)) return []
+        const steps = (Array.isArray(job['steps']) ? job['steps'] : []).filter(isMap)
+        if (!steps.some((step) => runsCheck(step['run']))) return []
+        const inJob = everywhere || setsFloor(job['env'])
+        const bound = steps.some(
+            (step) =>
+                (inJob || setsFloor(step['env'])) && scriptLines(step['run']).some((line) => READS_FLOOR.test(line)),
+        )
+        if (steps.some((step) => scriptLines(step['run']).some((line) => SETS_FLOOR.test(line))))
+            return [{ job: id, why: 'assigned' }]
+        if (bound) return []
+        const declared = inJob || steps.some((step) => setsFloor(step['env']))
+        return [{ job: id, why: declared ? 'unread' : 'none' }]
+    }
+    return Object.entries(workflow['jobs']).flatMap(judge)
+}
 
 /**
  * The secret scan's floor against the root `package.json`'s `@sssb/tools` range. A floor below the range's lower bound
  * lets a pull request lower the range to the floor, to a release whose check lacks a later pass, and nothing else says
- * so. Reported: a floor behind the range, a floor line `sssb pin` cannot edit, and a workflow that runs the check with
- * no floor. A range that is no registry version is "not checked", never `ok`. None for a workspace with neither a floor
- * nor the check.
+ * so. Reported: a floor behind the range, a floor line `sssb pin` cannot edit, and a job that runs the check with no
+ * floor, or with one no script reads. A range that is no registry version, or a workflow that is not YAML, is "not
+ * checked", never `ok`. None for a workspace with neither a floor nor the check.
  * @param {readonly { file: string, text: string }[]} workflows
  * @param {string | null} toolsSpec the root `package.json`'s `@sssb/tools` (`toolsSpecOf`)
  * @returns {Report[]}
  */
 export function secretScanFloorReport(workflows, toolsSpec) {
     const bound = lowerBoundOf(toolsSpec)
-    const range = `package.json's @sssb/tools (${toolsSpec ?? 'none'})`
+    const range = `package.json's @sssb/tools (${shown([toolsSpec ?? 'none'])})`
     /** @type {string[]} */
     const problems = []
     /** @type {string[]} */
@@ -243,13 +290,22 @@ export function secretScanFloorReport(workflows, toolsSpec) {
     const agreed = []
     let behind = false
     for (const { file, text } of workflows) {
-        const floors = floorLines(text)
-        if (floors.length === 0) {
-            if (runsCheck(text))
-                problems.push(`${file} runs sssb check-gitleaks with no SSSB_TOOLS_FLOOR: ${NO_FLOOR_ADVICE}`)
-            continue
+        const jobs = text.includes('check-gitleaks') ? unboundJobs(text) : []
+        if (jobs === null) unread.push(`${file}: not YAML doctor can read`)
+        for (const { job, why } of jobs ?? []) {
+            if (why === 'assigned') {
+                unread.push(
+                    `${file} (job ${shown([job])}): a script sets SSSB_TOOLS_FLOOR, and doctor does not run scripts`,
+                )
+                continue
+            }
+            problems.push(
+                `${file} (job ${shown([job])}) runs sssb check-gitleaks ` +
+                    (why === 'none' ? 'with no SSSB_TOOLS_FLOOR' : 'and no step of it reads SSSB_TOOLS_FLOOR') +
+                    `: ${NO_FLOOR_ADVICE}`,
+            )
         }
-        for (const { line, floor, text: written } of floors) {
+        for (const { line, floor, text: written } of floorLines(text)) {
             const at = `${file}:${line}`
             if (floor === null) {
                 problems.push(
@@ -265,7 +321,13 @@ export function secretScanFloorReport(workflows, toolsSpec) {
                     `${at}: SSSB_TOOLS_FLOOR is ${floor}, below ${bound}, the lower bound of ${range}: ` +
                         '`pnpm exec sssb pin` raises it (where it refuses, write the version by hand)',
                 )
-            } else agreed.push(`${at}: ${floor}`)
+            } else
+                agreed.push(
+                    `${at}: ${floor}` +
+                        (compareVersions(floor, bound) > 0
+                            ? ' (above the range, which the scan refuses until the range reaches it)'
+                            : ''),
+                )
         }
     }
     if (problems.length > 0)
@@ -274,7 +336,9 @@ export function secretScanFloorReport(workflows, toolsSpec) {
                 status: 'report',
                 title:
                     'secret scan: ' +
-                    (behind ? 'SSSB_TOOLS_FLOOR is behind the @sssb/tools range' : 'no floor doctor can read') +
+                    (behind
+                        ? 'SSSB_TOOLS_FLOOR is behind the @sssb/tools range'
+                        : 'no SSSB_TOOLS_FLOOR that doctor can read holds the @sssb/tools range') +
                     ' (reported, not failed: a pull request can lower @sssb/tools to a release whose sssb ' +
                     "check-gitleaks lacks a later pass; the workflow is this workspace's own)",
                 lines: [...problems, ...unread.map((line) => `not checked: ${line}`)],

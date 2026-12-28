@@ -416,33 +416,48 @@ const real = (dir) => {
     }
 }
 
+/** @param {string} text @returns {any} the JSON, or null for a text that is none */
+function jsonOrNull(text) {
+    try {
+        return JSON.parse(text)
+    } catch {
+        return null
+    }
+}
+
 /** A full commit SHA: what a pin must be for a commit to be compared with it. */
 const COMMIT = /^[0-9a-f]{40}$/i
 
 /**
  * The commit an install record says a plugin was copied from: its `gitCommitSha`, else its `version` where that is a
  * commit's first 12 characters or more (what Claude Code writes where the plugin's manifest names no version), lower
- * cased. Null: the record does not say (a manifest's own version number, or `unknown`).
+ * cased. Null: the record does not say (a manifest's own version number, or `unknown`). Digits alone are taken for a
+ * version number, a date's say, rather than a commit's. A SHA and a commit-shaped version that disagree say nothing.
  * @param {any} entry
  * @returns {string | null}
  */
 function installedCommit(entry) {
     const { gitCommitSha, version } = entry
-    if (typeof gitCommitSha === 'string' && COMMIT.test(gitCommitSha)) return gitCommitSha.toLowerCase()
-    if (typeof version === 'string' && /^[0-9a-f]{12,40}$/i.test(version)) return version.toLowerCase()
-    return null
+    const named =
+        typeof version === 'string' && /^(?=\d*[a-f])[0-9a-f]{12,40}$/i.test(version) ? version.toLowerCase() : null
+    if (typeof gitCommitSha !== 'string' || !COMMIT.test(gitCommitSha)) return named
+    const sha = gitCommitSha.toLowerCase()
+    return named === null || sha.startsWith(named) ? sha : null
 }
 
-/** A value from the workspace's settings as printed: no control character reaches the terminal. */
-const printable = (/** @type {string} */ value) => value.replace(/\p{Cc}/gu, '?')
+/** A value from the settings or the record as printed: no control or format character reaches the terminal. */
+const printable = (/** @type {string} */ value) => value.replace(/[\p{Cc}\p{Cf}]/gu, '?')
 
 /** One POSIX shell word, for a command someone copies. */
 const shellWord = (/** @type {string} */ value) => `'${printable(value).replaceAll("'", "'\\''")}'`
 
+/** A plugin's or a marketplace's name in a command: as it is, unless a shell would read more into it. */
+const nameWord = (/** @type {string} */ name) => (/^[\w.@-]+$/.test(name) ? name : shellWord(name))
+
 /**
  * The commands that bring an install to the pinned commit. The two the release notes give (`marketplace update`, then
- * `update`) leave it where it is while Claude Code still holds the marketplace at its old commit, answering "already at
- * the latest version", so the marketplace is added at the new one first (observed with 2.1.354).
+ * `update`) leave it where it is after the pin has moved while Claude Code still holds the marketplace at its old commit,
+ * answering "already at the latest version", so the marketplace is added at the new one first (observed with 2.1.354).
  * @param {string} key `plugin@marketplace`
  * @param {string} marketplace
  * @param {any} source the settings' `source` of that marketplace
@@ -454,27 +469,39 @@ function updateCommands(key, marketplace, source, ref, scope) {
     const at = ['user', 'project', 'local', 'managed'].find((known) => known === scope) ?? 'project'
     return [
         `claude plugin marketplace add ${shellWord(`${from}#${ref}`)} --scope project`,
-        `claude plugin marketplace update ${marketplace}`,
-        `claude plugin update ${key} --scope ${at}`,
+        `claude plugin marketplace update ${nameWord(marketplace)}`,
+        `claude plugin update ${nameWord(key)} --scope ${at}`,
         'then restart Claude Code',
     ]
 }
 
 /**
+ * Whether a marketplace `source` is SSSB's repository. A `git` url must name github.com as its host, since it is printed
+ * in a command: `sourceRepository` alone reads the name off the end of any url.
+ * @param {any} source
+ * @param {string} repository `owner/name`, lowercased
+ */
+const isSssbSource = (source, repository) =>
+    sourceRepository(source) === repository &&
+    (source.source !== 'git' || /^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[/:]/i.test(source.url))
+
+/**
  * One installed plugin's line, and whether it is at the commit the settings pin its marketplace at (safeinsights/sssb#1200).
  * Only a marketplace the settings declare from SSSB's `repository` is compared: its plugins are directories of the
  * marketplace's own repository, so the commit installed is the marketplace's. `state`: `stale` another commit, `unknown`
- * the record does not say which; `ok` otherwise, which includes a marketplace with nothing to compare (no ref, a branch
- * or tag, a directory, another repository's).
- * @param {{ key: string, entry: any, settings: any, file: string, repository: string | null }} input
+ * the record does not say which; `ok` otherwise, which includes a marketplace with nothing to compare (no ref, one that
+ * is no full SHA, a directory, another repository's), and one this machine has registered from a local directory, whose
+ * plugins are read in place whatever the record says.
+ * @param {{ key: string, entry: any, settings: any, file: string, repository: string | null, known: any }} input
+ *   `known`: this machine's `known_marketplaces.json`, parsed, or null
  * @returns {{ state: 'ok' | 'stale' | 'unknown', lines: string[] }}
  */
-function installedLines({ key, entry, settings, file, repository }) {
+function installedLines({ key, entry, settings, file, repository, known }) {
     const version = typeof entry.version === 'string' && entry.version ? ` (${entry.version})` : ''
-    const line = `${key}: installed${version}, scope ${entry.scope}`
+    const line = `${printable(key)}: installed${printable(version)}, scope ${entry.scope}`
     const marketplace = key.slice(key.lastIndexOf('@') + 1)
     const source = settings?.extraKnownMarketplaces?.[marketplace]?.source
-    if (repository === null || sourceRepository(source) !== repository) return { state: 'ok', lines: [line] }
+    if (repository === null || !isSssbSource(source, repository)) return { state: 'ok', lines: [line] }
     // Every workspace's README and CLAUDE.md ask for `--scope project`.
     const scope =
         entry.scope === 'user'
@@ -482,12 +509,20 @@ function installedLines({ key, entry, settings, file, repository }) {
               'this machine)'
             : ''
     const ref = typeof source.ref === 'string' ? source.ref : null
+    const registered = known?.[marketplace]?.source?.source
+    if (registered === 'directory' || registered === 'file')
+        return {
+            state: 'ok',
+            lines: [`${line} (not compared: this machine has its marketplace from a local directory)${scope}`],
+        }
     if (ref === null)
         return { state: 'ok', lines: [`${line} (not compared: ${file} pins no commit for its marketplace)${scope}`] }
     if (!COMMIT.test(ref))
         return {
             state: 'ok',
-            lines: [`${line} (not compared: ${file} pins \`${printable(ref)}\`, a branch or tag)${scope}`],
+            lines: [
+                `${line} (not compared: ${file} pins \`${printable(ref)}\`, which is not a full commit SHA)${scope}`,
+            ],
         }
     const commit = installedCommit(entry)
     if (commit === null)
@@ -522,11 +557,25 @@ function installedLines({ key, entry, settings, file, repository }) {
  *   installed: { file: string, text: string } | null,
  *   root: string,
  *   repository?: string | null,
+ *   known?: { file: string, text: string } | null,
  * }} input `installed`: the install record, null when this machine has none; `repository`: SSSB's `owner/name`,
- *   lowercased, whose marketplace's commit an install is compared with (left out: nothing is compared)
+ *   lowercased, whose marketplace's commit an install is compared with (left out: nothing is compared); `known`: this
+ *   machine's `known_marketplaces.json`
  * @returns {Report | null} null: the workspace enables no plugin, so there is nothing to report
  */
-export function pluginReport({ settings, installed, root, repository = null }) {
+export function pluginReport(input) {
+    const report = judgePlugin(input)
+    if (report === null) return null
+    const { status, title, lines } = report
+    return { status, title: printable(title), ...(lines === undefined ? {} : { lines: lines.map(printable) }) }
+}
+
+/**
+ * `pluginReport`, before what it prints is cleaned.
+ * @param {Parameters<typeof pluginReport>[0]} input
+ * @returns {Report | null}
+ */
+function judgePlugin({ settings, installed, root, repository = null, known = null }) {
     const what = 'claude plugin'
     if (settings === null) return null
     /** @type {unknown} */
@@ -542,7 +591,7 @@ export function pluginReport({ settings, installed, root, repository = null }) {
         .map(([key]) => key)
     if (enabled.length === 0) return null
     const names = enabled.join(', ')
-    const install = enabled.map((key) => `claude plugin install ${key} --scope project`)
+    const install = enabled.map((key) => `claude plugin install ${nameWord(key)} --scope project`)
     if (installed === null)
         return {
             status: 'report',
@@ -569,6 +618,8 @@ export function pluginReport({ settings, installed, root, repository = null }) {
     const stale = []
     /** @type {string[]} */
     const unknown = []
+    // What the machine has registered only spares a comparison, so one that cannot be read spares none.
+    const registered = known === null ? null : jsonOrNull(known.text)
     for (const key of enabled) {
         // An older record keeps one entry, not a list, for a plugin: a user-level install.
         const recorded = plugins[key]
@@ -584,7 +635,14 @@ export function pluginReport({ settings, installed, root, repository = null }) {
                 (typeof entry?.projectPath === 'string' && real(entry.projectPath) === here),
         )
         if (mine.length > 0) {
-            const judged = installedLines({ key, entry: mine[0], settings: parsed, file: settings.file, repository })
+            const judged = installedLines({
+                key,
+                entry: mine[0],
+                settings: parsed,
+                file: settings.file,
+                repository,
+                known: registered,
+            })
             lines.push(...judged.lines)
             if (judged.state === 'stale') stale.push(key)
             if (judged.state === 'unknown') unknown.push(key)
@@ -597,7 +655,7 @@ export function pluginReport({ settings, installed, root, repository = null }) {
         lines.push(
             `${key}: not installed for this workspace` +
                 (elsewhere.length > 0 ? ` (installed only for ${elsewhere.join(', ')})` : '') +
-                `: claude plugin install ${key} --scope project`,
+                `: claude plugin install ${nameWord(key)} --scope project`,
         )
     }
     if (missing.length > 0)
@@ -672,11 +730,14 @@ export function settingsReports({ root, env = process.env, gh = ghGet(env), work
             const settingsText = read(path.join(root, '.claude', 'settings.json'))
             const installedFile = path.join(claudeConfigDir(env), 'plugins', 'installed_plugins.json')
             const installedText = read(installedFile)
+            const knownFile = path.join(claudeConfigDir(env), 'plugins', 'known_marketplaces.json')
+            const knownText = read(knownFile)
             const plugin = pluginReport({
                 settings: settingsText === null ? null : { file: '.claude/settings.json', text: settingsText },
                 installed: installedText === null ? null : { file: installedFile, text: installedText },
                 root,
                 repository: kitRepository,
+                known: knownText === null ? null : { file: knownFile, text: knownText },
             })
             return plugin === null ? [] : [plugin]
         }),

@@ -89,9 +89,10 @@ const FLOOR_LINE = /^(\s*SSSB_TOOLS_FLOOR:[ \t]*['"]?)(\d{1,9}\.\d{1,9}\.\d{1,9}
 /**
  * A line that declares the floor as a key, which `FLOOR_LINE` may still fail to read (a flow map, a space before the
  * colon, a placeholder). The step's own script names the variable too (`$SSSB_TOOLS_FLOOR`, and its messages), and those
- * lines declare nothing: as `doctor-secret-scan.js` reads a name a script may set.
+ * lines declare nothing: a key starts its line (after a list's dash) or follows a flow map's `{` or `,`, so a script
+ * line that prints the name is none.
  */
-const FLOOR_KEY = /(?<![$\w{])['"]?SSSB_TOOLS_FLOOR['"]?[ \t]*:/
+const FLOOR_KEY = /(?:^\s*(?:-\s+)?|[{,]\s*)['"]?SSSB_TOOLS_FLOOR['"]?[ \t]*:/
 
 /** What the floor is called in the run's output. */
 const FLOOR = "SSSB_TOOLS_FLOOR (the secret scan's @sssb/tools floor)"
