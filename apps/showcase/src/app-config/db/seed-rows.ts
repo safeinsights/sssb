@@ -20,8 +20,8 @@ import type { AppSeedContext, AppSeedRows } from '@sssb/kit/seed/contracts'
  *
  * IDEMPOTENCE + RESET. One check-then-insert guard over the whole block: if the world already has a
  * ticket, nothing here runs. That makes boot idempotent (dev restarts do not duplicate the queue) and
- * makes Simulator's "Reset world" work correctly — reset wipes `.data/`, the next DB access re-migrates
- * and re-seeds, and the desk comes back exactly as it started. Seeding from the app's own boot hook
+ * makes Simulator's "Reset world" work correctly — reset wipes `.data/`, then re-migrates and re-seeds
+ * before it answers, and the desk comes back exactly as it started. Seeding from the app's own boot hook
  * instead would NOT survive a reset, which is why this hangs off the framework seeder.
  *
  * AGES ARE RELATIVE. Every row's `created_at` is computed backwards from boot, so the oldest ticket is

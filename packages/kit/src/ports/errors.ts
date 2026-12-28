@@ -73,11 +73,20 @@ export class NotFoundError extends Error {
  * (`DEMO_WORLD_MAX_BYTES` of disk, or 50,000 files: safeinsights/sssb#829): the world is full until it is reset from the Simulator. SSSB's
  * `mapPortError` (@sssb/kit/server-lib/route-respond) answers it with 507 `{ "error": "demo-world-full" }`. Nothing
  * throws it outside a hosted demo.
+ *
+ * `instanceof` knows it by name. Next's bundler loads the kit once for pages and once for route handlers in one server
+ * (safeinsights/sssb#1252), and the simulated database both share throws the class of the copy that opened it.
  */
 export class DemoWorldFullError extends Error {
     constructor(message = 'the demo world is full: reset it from the Simulator') {
         super(message)
         this.name = 'DemoWorldFullError'
+    }
+
+    static override [Symbol.hasInstance](value: unknown): boolean {
+        if (Function.prototype[Symbol.hasInstance].call(this, value)) return true
+        // A class that extends this one is known by itself alone.
+        return this === DemoWorldFullError && value instanceof Error && value.name === 'DemoWorldFullError'
     }
 }
 

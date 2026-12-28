@@ -12,6 +12,7 @@ import {
 import { migrateToLatest } from './migrate'
 import { runRlsProofs } from './rls-proof-runner'
 import type { ProofExpectation } from './rls-proofs'
+import type { DbPort } from '../ports/db'
 import type { DB } from './schema'
 import { runWithTenant } from './with-tenant'
 
@@ -60,6 +61,8 @@ export interface OwnerPassConnections {
     connect: (login: Login) => Kysely<DB>
     /** Run the migrations on a connection `connect` opened, the way that transport does; `migrateToLatest` when omitted. */
     migrate?: (db: Kysely<DB>) => Promise<void>
+    /** `withTenant` as that transport's port runs it, on a connection `connect` opened; in a transaction when omitted. */
+    withTenantOf?: (db: Kysely<DB>) => DbPort['withTenant']
 }
 
 /**
@@ -220,7 +223,10 @@ export async function runOwnerPass(
         expect(inside.rows[0]!.tenant).toBe(tenant!.id)
 
         // ...and the whole composed proof suite, every role switch made by the owner.
-        await runRlsProofs(superDb, expect, { appDb: ownerDb })
+        await runRlsProofs(superDb, expect, {
+            appDb: ownerDb,
+            ...(connections.withTenantOf ? { withTenant: connections.withTenantOf(ownerDb) } : {}),
+        })
     } catch (error) {
         failed = { error }
     }

@@ -1,6 +1,6 @@
 {
     "name": "@sssb/kit",
-    "version": "0.40.3",
+    "version": "0.41.0",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -158,6 +158,7 @@
         "./db/rls-proofs": "./src/db/rls-proofs.ts",
         "./db/schedules": "./src/db/schedules.ts",
         "./db/schema": "./src/db/schema.ts",
+        "./db/session-scope": "./src/db/session-scope.ts",
         "./db/tenant-lookup": "./src/db/tenant-lookup.ts",
         "./db/webhooks": "./src/db/webhooks.ts",
         "./db/with-tenant": "./src/db/with-tenant.ts",
@@ -182,6 +183,7 @@
         "./inbound-email/handlers": "./src/inbound-email/handlers.ts",
         "./inbound-email/intake": "./src/inbound-email/intake.ts",
         "./jobs/digest-email": "./src/jobs/digest-email.ts",
+        "./observability/request-timing": "./src/observability/request-timing.ts",
         "./observability/scrub": "./src/observability/scrub.ts",
         "./ports/analytics": "./src/ports/analytics.ts",
         "./ports/auth": "./src/ports/auth.ts",

@@ -12,7 +12,8 @@ import { requestDisplayTimeZone } from '../server-lib/display-time-zone'
  * `messages/*.json` directly.
  */
 // The composed catalog is a pure function of the locale and the underlying JSON is static per build, so
-// compose once per locale per process instead of re-walking the whole catalog on every request.
+// compose once per locale in each copy of the kit instead of re-walking the whole catalog on every request. Not on the
+// process (../core/process-state.ts), which a hot reload of an edited catalog would not replace.
 const composedByLocale = new Map<string, MessageTree>()
 
 async function messagesFor(locale: string): Promise<MessageTree> {

@@ -2,6 +2,7 @@ import { auth, db } from '../adapters/index'
 import { describeFailure } from '../adapters/people-directory'
 import { issuedBeforeMembership } from '../authz/authorize'
 import type { Credential } from '../core/abilities'
+import { processState } from '../core/process-state'
 import { orgIdentityForId } from '../db/org-lookup'
 import { tenantSlugForId } from '../db/personal-data-lookups'
 import {
@@ -80,26 +81,29 @@ const KEPT_RECHECK_MS = 5 * 60 * 1_000
 /** The most tokens {@link keptUntil} remembers; past it, it forgets them all. */
 const KEPT_MAX = 1_000
 /** Token row id → until when `standingLost` leaves it alone. */
-const keptUntil = new Map<string, number>()
+const keptUntil = processState('personal-tokens.kept:v1', () => new Map<string, number>())
 
 /**
  * How long a person the deployment does not require a second factor of is not asked about again, for a token minted
- * without one: each ask reads their teams from the identity provider. In this process only.
+ * without one: each ask reads their teams from the identity provider. In this copy of the kit only.
  */
 const UNCOVERED_RECHECK_MS = 5 * 60 * 1_000
 /** The most people {@link uncoveredUntil} remembers; past it, it forgets them all. */
 const UNCOVERED_MAX = 1_000
-/** `<tenant id> <user id>` → until when a token of theirs minted without a second factor is not asked about. */
+/**
+ * `<tenant id> <user id>` → until when a token of theirs minted without a second factor is not asked about. This copy
+ * of the kit's own, never the process's (../core/process-state.ts): a token's access rests on it.
+ */
 const uncoveredUntil = new Map<string, number>()
 /**
  * How long after it was given a "not required" answer still stands when an ask fails (the identity provider throttles
  * or is down), so a provider's bad minute does not refuse every token minted without a second factor; and how long a
- * failed ask waits before the next. In this process only.
+ * failed ask waits before the next. In this copy of the kit only.
  */
 const UNCOVERED_STALE_MS = 15 * 60 * 1_000
 const FAILED_ASK_BACKOFF_MS = 60 * 1_000
 /** Whether the missing coverage read has been said once, in this process. */
-let warnedNoAccountCheck = false
+const said = processState('personal-tokens:v1', () => ({ noAccountCheck: false }))
 /** `<tenant id> <user id>` → when the provider last said a factor is not required of them. */
 const uncoveredAt = new Map<string, number>()
 
@@ -109,8 +113,8 @@ const uncoveredAt = new Map<string, number>()
  */
 async function secondFactorNowRequired(tenantId: string, userId: string): Promise<boolean> {
     if (!auth.secondFactorCoversAccount) {
-        if (!warnedNoAccountCheck) {
-            warnedNoAccountCheck = true
+        if (!said.noAccountCheck) {
+            said.noAccountCheck = true
             console.warn(
                 'SSSB personal tokens: the auth port has no secondFactorCoversAccount, so a token minted without a second ' +
                     'factor is never revoked when one becomes required (safeinsights/sssb#985)',
@@ -178,8 +182,9 @@ function tenantOf(token: string): string | null {
  * Call it ONLY for a person authorized from their own session, in the team that session is acting in:
  *
  *     const user = await auth.requireUser()
- *     const tenantId = await tenantIdForSlug(db, user.tenantSlug)       // SSSB's lookups, for the session's slugs
- *     const orgId = await orgIdForSlug(db, tenantId, user.orgSlug)
+ *     const org = await sessionOrgOf(db, user)     // SSSB's lookup (@sssb/kit/db/session-scope), for the session's team
+ *     if (!org) throw new NotFoundError()
+ *     const { id: orgId, tenantId } = org
  *     authorize(user, orgId, 'create', { type: 'PersonalToken', ownerId: user.id, orgId })
  *     if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })
  *     const secondFactor = sessionPassedOwnSecondFactor(user)     // @sssb/kit/core/second-factor
@@ -302,7 +307,7 @@ async function refused(tenantId: string, hash: string): Promise<void> {
  * A token minted without a second factor (`second_factor` false, every token from before migration 0044 included) is
  * judged before it acts: where the auth port says the deployment requires a second factor of its person
  * (`secondFactorCoversAccount`), it is refused and revoked (`second-factor`). A "not required" answer is kept for five
- * minutes in the process, and while the provider cannot answer it stands for fifteen minutes from when it was given,
+ * minutes in the server's memory, and while the provider cannot answer it stands for fifteen minutes from when it was given,
  * asking again at most once a minute; past that, or with no answer yet, the call is refused and nothing revoked. A port
  * without the read leaves such a token alone, and says so once in the server's log.
  *

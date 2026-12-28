@@ -1,7 +1,6 @@
 import { auth, db } from '../adapters/index'
 import { authorize } from '../authz/authorize'
-import { orgIdForSlug } from '../db/org-lookup'
-import { tenantIdForSlug } from '../db/tenant-lookup'
+import { sessionOrgOf } from '../db/session-scope'
 import { NotFoundError } from '../ports/errors'
 import { CliLoginRefusedError, approveCliLogin, redeemCliLoginCode } from './cli-login'
 import { PersonalTokenRefusedError } from './personal-tokens'
@@ -48,10 +47,9 @@ export async function approveCliLoginPOST(request: Request): Promise<Response> {
         const wrong = refuseOtherMethod(request, 'POST')
         if (wrong) return wrong
         const user = await auth.requireUser()
-        const tenantId = await tenantIdForSlug(db, user.tenantSlug)
-        if (!tenantId) throw new NotFoundError()
-        const orgId = user.orgSlug === '' ? null : await orgIdForSlug(db, tenantId, user.orgSlug)
-        if (!orgId) throw new NotFoundError()
+        const org = await sessionOrgOf(db, user)
+        if (!org) throw new NotFoundError()
+        const { id: orgId, tenantId } = org
         authorize(user, orgId, 'create', { type: 'PersonalToken', ownerId: user.id, orgId })
         const body = await readJsonObject(request)
         if (await auth.secondFactorCoversPerson?.()) {

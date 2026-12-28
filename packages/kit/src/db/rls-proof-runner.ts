@@ -38,7 +38,12 @@ export async function runRlsProofs(
      * `db`. The contract suite's non-superuser pass passes the database owner here, with a superuser as
      * `db` for the seeding and the negative control.
      */
-    { appDb = db }: { appDb?: Kysely<DB> } = {},
+    {
+        appDb = db,
+        // How the port under proof runs a tenant's work on `appDb`. The RDS Data API's reads one without a transaction, so
+        // its passes hand over their own port's, and every proof that takes the port runs that path.
+        withTenant = (tenantId, fn, work) => family.runWithTenant(appDb, tenantId, fn, work),
+    }: { appDb?: Kysely<DB>; withTenant?: DbPort['withTenant'] } = {},
 ): Promise<void> {
     // The shared fixtures, seeded as the privileged migration user: two tenants to isolate against, and
     // one organization inside each. Both halves need a valid org id on the right tenant AND one on the
@@ -72,7 +77,7 @@ export async function runRlsProofs(
     const dbPort: DbPort = {
         isolation: family.isolation,
         getDb: () => db,
-        withTenant: (tenantId, fn) => family.runWithTenant(appDb, tenantId, fn),
+        withTenant,
         ready: () => Promise.resolve(),
         migrateToLatest: () => Promise.resolve(),
     }

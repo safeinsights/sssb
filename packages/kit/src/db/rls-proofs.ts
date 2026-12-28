@@ -15,6 +15,7 @@ import { personalDataProofs } from './personal-data-proofs'
 import { auditRetentionProofs } from './audit-retention-proofs'
 import { loginSweepProofs } from './login-sweep-proofs'
 import { signInsProofs } from './sign-ins-proofs'
+import { tenantReadProofs } from './tenant-read-proofs'
 import { valueTypeProofs } from './value-type-proofs'
 import { webhookReplayProofs } from './webhook-replay-proofs'
 import type { DB } from './schema'
@@ -1636,6 +1637,13 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // Not an isolation proof: one query read on pglite, `pg` and the Data API, whose JavaScript values must agree, so
     // the fake never passes what a deployment breaks. In its own module (./value-type-proofs.ts).
     await valueTypeProofs(context)
+
+    // ---- read-only tenant work, and `sssb_tenant_read` (0048, safeinsights/sssb#1233) ----
+    //
+    // The function that reads for whatever tenant it is told, on the RDS Data API: its exact definition, who may call it, and
+    // that it and `withTenant`'s read-only work keep to the tenant and write nothing. In its own module
+    // (./tenant-read-proofs.ts).
+    await tenantReadProofs(context)
 
     // ---- personal data: `personal_data_requests` and `sssb_erase_person` (0023, safeinsights/sssb#101) ----
     //

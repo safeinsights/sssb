@@ -4,6 +4,7 @@ import {
     ExecuteStatementCommand,
     RollbackTransactionCommand,
 } from '@aws-sdk/client-rds-data'
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Kysely, sql } from 'kysely'
@@ -12,6 +13,7 @@ import { runWithTenant, transactionKeepingWorkError } from '../../db/with-tenant
 import type { DB } from '../../db/schema'
 import { DatabaseUnavailableError, ForbiddenError } from '../../ports/errors'
 import { RdsDataDialect, type RdsDataCommand } from './rds-data-dialect'
+import { tenantReads } from './rds-data-tenant-read'
 import { PROBE_ABORT_MS, RESUME_BUDGET_MS, unavailableReason } from './rds-data-resume'
 
 const RESUMING = 'The Aurora DB instance db-1 is resuming after being auto-paused. Please wait a few seconds and retry.'
@@ -48,7 +50,7 @@ function database(send: Send, resumeBudgetMs?: number) {
     const dialect = new RdsDataDialect({
         client: { send },
         resourceArn: 'r',
-        secretArn: 's',
+        secretArn: randomUUID(),
         database: 'd',
         resumeBudgetMs,
     })
@@ -76,10 +78,14 @@ function harness(fail: (call: Call, nth: number) => Error | undefined, resumeBud
             case 'commit':
                 return { transactionStatus: 'Transaction Committed' }
             default:
-                // The dialect's read of a statement's parameter types (one, for the tenant scope's `set_config`).
-                if (call.sql?.includes('format_type(w.oid')) {
+                if (call.sql?.includes('has_function_privilege'))
+                    return { records: [[{ booleanValue: true }]], columnMetadata: [] }
+                // The dialect's describe of a statement's one parameter.
+                if (call.sql?.includes('public.sssb_describe(CAST')) {
                     return { records: [[{ arrayValue: { stringValues: ['text'] } }]], columnMetadata: [] }
                 }
+                // A tenant's read of no rows: the names of its types alone.
+                if (call.sql?.includes('public.sssb_tenant_read(')) return { records: [[{ stringValue: '["text"]' }]] }
                 return { records: [], columnMetadata: [] }
         }
     }
@@ -87,7 +93,7 @@ function harness(fail: (call: Call, nth: number) => Error | undefined, resumeBud
         dialect: new RdsDataDialect({
             client: { send },
             resourceArn: 'r',
-            secretArn: 's',
+            secretArn: randomUUID(),
             database: 'd',
             resumeBudgetMs,
         }),
@@ -460,6 +466,119 @@ describe('what is sent again, and what never is', () => {
         await done
         expect(h.at('begin')).toEqual([0, 1000])
         expect(h.sent('insert into t default values')).toBe(1)
+    })
+
+    const DESCRIBE = 'SELECT public.sssb_describe(CAST(:kp1 AS text)) AS types'
+    const OPENING = `SELECT CASE WHEN has_schema_privilege(to_regnamespace('public'), 'USAGE') THEN has_function_privilege(to_regprocedure('public.sssb_describe(text)'), 'EXECUTE') END IS TRUE AS present`
+    /** Fails the first call that sends `text`. */
+    const failFirst = (text: string, error: () => Error) => {
+        let failed = false
+        return (call: Call) => {
+            if (failed || call.sql !== text) return undefined
+            failed = true
+            return error()
+        }
+    }
+
+    it.each([
+        ['a throttle', throttled],
+        ['a resume', resuming],
+        ['a BadRequestException saying so', () => named('BadRequestException', RESUMING)],
+    ])('a describe outside a transaction is sent again after %s: it runs nothing', async (_label, error) => {
+        const h = harness(failFirst(DESCRIBE, error))
+        const done = sql`insert into t values (${'a'})`.execute(h.db)
+        await vi.advanceTimersByTimeAsync(5000)
+        await done
+        expect(h.sent(DESCRIBE)).toBe(2)
+        expect(h.sent('insert into t values ((CAST(:kp1 AS text)))')).toBe(1)
+    })
+
+    /** What `tenantReads` takes for its type alone. */
+    const unasked = new RdsDataDialect({
+        client: { send: () => Promise.reject(new Error('never asked')) },
+        resourceArn: 'r',
+        secretArn: 's',
+        database: 'd',
+    })
+
+    it.each([
+        ['a throttle', throttled],
+        ['a resume', resuming],
+    ])('a one-call tenant read is sent again after %s: it writes nothing', async (_label, error) => {
+        const h = harness((_call, nth) => (nth === 1 ? error() : undefined))
+        const read = tenantReads(h.db as unknown as Kysely<DB>, unasked, 'harbor')
+            .selectFrom('jobs')
+            .select('id')
+        const done = read.execute()
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(await done).toEqual([])
+        expect(h.calls.filter((call) => call.sql?.includes('public.sssb_tenant_read('))).toHaveLength(2)
+        expect(h.at('begin')).toEqual([])
+    })
+
+    it('a one-call tenant read is not sent again after a BadRequestException, whose words can quote its values', async () => {
+        const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const h = harness((_call, nth) => (nth === 1 ? named('BadRequestException', RESUMING) : undefined))
+        const read = tenantReads(h.db as unknown as Kysely<DB>, unasked, 'harbor')
+            .selectFrom('jobs')
+            .select('id')
+        const done = read.execute()
+        await vi.advanceTimersByTimeAsync(60_000)
+        // It is made in a transaction, whose begin would wait out a real resume.
+        expect(await done).toEqual([])
+        expect(h.calls.filter((call) => call.sql?.includes('public.sssb_tenant_read('))).toHaveLength(1)
+        expect(h.at('begin')).toHaveLength(1)
+        expect(warned).toHaveBeenCalledTimes(1)
+        warned.mockRestore()
+    })
+
+    it('a describe inside a transaction that is throttled is not sent again', async () => {
+        const h = harness(failFirst(DESCRIBE, throttled))
+        const done = outcome(h.db.transaction().execute((trx) => sql`insert into t values (${'a'})`.execute(trx)))
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect((await done).error).toMatchObject({ name: 'DatabaseUnavailableError', reason: 'throttled' })
+        expect(h.sent(DESCRIBE)).toBe(1)
+    })
+
+    it.each([
+        ['asked about', () => sql`insert into t values (${'a'})`],
+        ['that states its types', () => sql`select ${'a'}::text`],
+    ])('a call that waits on another’s waits out one budget, not two: a statement %s', async (_label, statement) => {
+        const h = harness((call) => (call.kind === 'statement' || call.kind === 'probe' ? resuming() : undefined))
+        const failedAt = (after: number) =>
+            new Promise((resolve) => setTimeout(resolve, after)).then(async () => {
+                const { error } = await outcome(statement().execute(h.db))
+                expect(error).toMatchObject({ name: 'DatabaseUnavailableError', reason: 'resuming' })
+                return h.now() - after
+            })
+        // The second joins at once, the third late: each has its own budget, from when it began to wait.
+        const waits = Promise.all([failedAt(0), failedAt(0), failedAt(5000)])
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(await waits).toEqual([RESUME_BUDGET_MS, RESUME_BUDGET_MS, RESUME_BUDGET_MS])
+    })
+
+    it('a statement with nothing to ask opens with a call that can be, when the cluster may have paused', async () => {
+        const stated = 'select (CAST(:kp1 AS text))::text'
+        const h = harness(failFirst(OPENING, throttled))
+        const read = () => sql`select ${'a'}::text`.execute(h.db)
+        // A server that has just started: a throttled resume is waited out before the statement, which could not be.
+        const first = Promise.all([read(), read()])
+        await vi.advanceTimersByTimeAsync(5000)
+        await first
+        // The two asked together; the one that waited on the throttled call asked no more than the call did.
+        expect(h.sent(OPENING)).toBe(2)
+        expect(h.sent(stated)).toBe(2)
+        // One that has heard from the database lately has no need to.
+        await vi.advanceTimersByTimeAsync(4 * 60_000)
+        await read()
+        expect(h.sent(OPENING)).toBe(2)
+        await vi.advanceTimersByTimeAsync(5 * 60_000)
+        await read()
+        expect(h.sent(OPENING)).toBe(3)
+        // Inside a transaction the BeginTransaction is that call.
+        await vi.advanceTimersByTimeAsync(5 * 60_000)
+        await h.db.transaction().execute((trx) => sql`select ${'a'}::text`.execute(trx))
+        expect(h.sent(OPENING)).toBe(3)
     })
 
     it('a throttle during a resume is part of it', async () => {

@@ -1,8 +1,7 @@
 import { auth, db } from '../adapters/index'
 import { authorize } from '../authz/authorize'
 import { currentInstant } from '../db/family'
-import { orgIdForSlug } from '../db/org-lookup'
-import { tenantIdForSlug } from '../db/tenant-lookup'
+import { sessionOrgOf, sessionTenantOf } from '../db/session-scope'
 import type { AuthUser } from '../ports/auth'
 import { NotFoundError } from '../ports/errors'
 import {
@@ -48,7 +47,7 @@ type IdParams = { params: Promise<{ id: string }> }
 
 /** The session's tenant, or a 404 where its slug names none. A person's tokens are theirs across the tenant. */
 async function sessionTenant(user: AuthUser): Promise<string> {
-    const tenantId = await tenantIdForSlug(db, user.tenantSlug)
+    const tenantId = await sessionTenantOf(db, user)
     if (!tenantId) throw new NotFoundError()
     return tenantId
 }
@@ -94,9 +93,9 @@ export async function mintPersonalTokenPOST(request: Request): Promise<Response>
         const wrong = refuseOtherMethod(request, 'POST')
         if (wrong) return wrong
         const user = await auth.requireUser()
-        const tenantId = await sessionTenant(user)
-        const orgId = user.orgSlug === '' ? null : await orgIdForSlug(db, tenantId, user.orgSlug)
-        if (!orgId) throw new NotFoundError()
+        const org = await sessionOrgOf(db, user)
+        if (!org) throw new NotFoundError()
+        const { id: orgId, tenantId } = org
         authorize(user, orgId, 'create', { type: 'PersonalToken', ownerId: user.id, orgId })
         const body = await readJsonObject(request)
         const label = personalTokenLabel(body['label'])

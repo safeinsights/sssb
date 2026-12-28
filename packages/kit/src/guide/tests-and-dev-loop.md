@@ -11,6 +11,9 @@ Read this before writing tests, running the app in development, or ticking sched
   file sits in. Where a check that sets its own timeout (`rls-pglite`, `migration-order`, `app-roles`, `personal-data`,
   `demo-presets`) times out on a slow or loaded machine, raise the suite's `timeoutMs` (the least time each of those tests gets, in
   milliseconds; every other check keeps your Vitest `testTimeout`) rather than opting the check out.
+- On the RDS Data API every statement, begin and commit is an HTTPS call. To hold a route to a number of them, call
+  `emulatedDataApi` (`@sssb/kit/testing/contract`) in a contract test file of its own and hand its `db` to the route:
+  `measure(() => GET(request), { cold: true })` answers the calls, how many ran at once, and the longest chain of them.
 - Route tests run in Node, not happy-dom: the preset gives every test under `src/app/api`, and a `route.test.ts` beside
   a route file, a Vitest project of its own, `<app>-routes`. happy-dom drops the `sec-*` request headers (and `cookie`,
   `origin`), so a test that sends `sec-fetch-site: cross-site` would get a 200 from the cross-site guard there, with no

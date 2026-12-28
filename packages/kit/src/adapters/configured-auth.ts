@@ -1,4 +1,5 @@
 import { bindingHolds } from '../core/org-binding'
+import { processState } from '../core/process-state'
 import { hasStanding, isRestricted, isRole, type Role } from '../core/roles'
 import type { Locale } from '../core/locale'
 import {
@@ -278,6 +279,20 @@ const AMBIGUOUS_INVITEES_REMEMBERED = 500
 const UNCLAIMABLE_REMEMBERED_MS = 60_000
 const UNCLAIMABLE_REMEMBERED = 1000
 
+/** What the port remembers, so that a provider or the audit trail is not asked, or told, the same thing again. */
+interface AuthMemory {
+    /** The refused bindings recorded, in insertion order, so the oldest is forgotten first once it is full. */
+    readonly recorded: Set<string>
+    readonly ambiguousInvitees: Set<string>
+    /** Until when each invitee found to have no tenant to write is not asked about again. */
+    readonly unclaimable: Map<string, number>
+}
+
+const newMemory = (): AuthMemory => ({ recorded: new Set(), ambiguousInvitees: new Set(), unclaimable: new Map() })
+
+/** The process's memory: what the registry's port is handed, so every copy of the kit in a server remembers the same. */
+export const authMemory = (): AuthMemory => processState('configured-auth:v1', newMemory)
+
 /** An org row as the binding check reads it (`organizations`, migration 0026). */
 export interface OrgBinding {
     id: string
@@ -319,6 +334,12 @@ export interface OrgRows {
      * in every tenant when it is not.
      */
     bindings(orgSlugs: readonly string[], tenantSlug?: string): Promise<OrgBinding[]>
+    /**
+     * Told the row a session's person was accepted in, with the very `AuthUser` object the port is about to return, so the
+     * kit's `sessionOrgOf` (../db/session-scope.ts) answers from it instead of reading it again. Left out (a test),
+     * nothing is kept.
+     */
+    accepted?(user: AuthUser, row: OrgBinding): void
     /** Records a refusal (an audit event). Best effort: a failure is logged, and the answer stays a refusal. */
     refused?(refusal: OrgBindingRefusal): Promise<void>
 }
@@ -452,7 +473,10 @@ export function configuredAuth(
      * sight in a team (`sign-in.succeeded`); left out (a test), nothing is recorded.
      */
     signIns?: Pick<SignInAudit, 'seen'>,
+    /** What the port remembers in: the process's (`authMemory`) for the registry's port, its own when left out (a test). */
+    memory: AuthMemory = newMemory(),
 ): AuthPort {
+    const { recorded, ambiguousInvitees, unclaimable } = memory
     const { tenancy, orgSource, secondFactor } = settings
     const problem = fixedOrgProblem(orgSource, staffOrgSlug)
     if (problem) throw new Error(problem)
@@ -491,8 +515,6 @@ export function configuredAuth(
         }
     }
 
-    // In insertion order, so the oldest is forgotten first once it is full (a Set iterates in insertion order).
-    const recorded = new Set<string>()
     const record = async (row: OrgBinding, userId: string, providerOrgId: string): Promise<void> => {
         // Keyed on what the row holds too, so a row an operator rebinds or unbinds is recorded again.
         const key = `${row.id} ${row.providerOrgId ?? ''} ${providerOrgId}`
@@ -767,7 +789,6 @@ export function configuredAuth(
         return row ? { user, row } : { user: inNoOrg(user), row: null }
     }
 
-    const ambiguousInvitees = new Set<string>()
     /**
      * A multi tenancy's invitee who holds no tenant claim yet (safeinsights/sssb#1064): Clerk keeps an invitation's
      * metadata on the membership it makes (its guide to organization invitations), so nothing else writes the claim. The
@@ -780,7 +801,6 @@ export function configuredAuth(
      * once held a claim beside an invitation is never claimed from one again, so revoking the claim (an empty value, the
      * key removed, or the membership removed) holds: the invitation is a one-time bootstrap, not a standing grant.
      */
-    const unclaimable = new Map<string, number>()
     const claimInvitedTenant = async (user: AuthUser): Promise<AuthUser> => {
         if (!source.invitedTenants || !source.writeTenantClaim) return user
         const until = unclaimable.get(user.id)
@@ -820,7 +840,8 @@ export function configuredAuth(
      * session the port resolved, of a person acting in a team: only from `getCurrentUser` and `requireUser`, after the
      * second-factor check, so a session still owing a required factor, a refused one and a credential (`getMember`) are
      * never recorded. Both at once; each never throws and waits a bounded time, and a failure here still never fails
-     * the request.
+     * the request. Each writes in a transaction of its own (safeinsights/sssb#1231): one for both would save calls on
+     * the Data API and make the request wait for one more, and a failed sighting would take the audit row with it.
      */
     const see = async (resolved: { user: AuthUser; row: OrgBinding | null }): Promise<void> => {
         if (resolved.user.orgSlug === '' || (!people?.seen && !signIns?.seen)) return
@@ -834,6 +855,13 @@ export function configuredAuth(
             people?.seen?.(session).catch(() => undefined),
             signIns?.seen?.(session).catch(() => undefined),
         ])
+    }
+
+    /** Hands a resolved session's person to the app: their team's row kept for the kit's lookup, and the session seen. */
+    const handOut = async (resolved: { user: AuthUser; row: OrgBinding | null }): Promise<AuthUser> => {
+        if (resolved.row) rows.accepted?.(resolved.user, resolved.row)
+        await see(resolved)
+        return resolved.user
     }
 
     /**
@@ -894,16 +922,14 @@ export function configuredAuth(
             // route that reads the session treats them as signed out, so none can forget the requirement.
             const resolved = await resolve()
             if (!resolved || resolved.pending) return null
-            await see(resolved)
-            return resolved.user
+            return handOut(resolved)
         },
 
         async requireUser(): Promise<AuthUser> {
             const resolved = await resolve()
             if (!resolved) throw new AuthRequiredError()
             if (resolved.pending) throw new SecondFactorRequiredError()
-            await see(resolved)
-            return resolved.user
+            return handOut(resolved)
         },
 
         async requireRole(...roles): Promise<AuthUser> {

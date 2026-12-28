@@ -1,5 +1,6 @@
 import 'server-only'
 
+import { processState } from '../core/process-state'
 import type { AnalyticsPort } from '../ports/analytics'
 import type { AuthPort } from '../ports/auth'
 import type { DbPort } from '../ports/db'
@@ -144,11 +145,13 @@ export const storageInUse: StoragePort | null = optional.storageInUse
  * entry to and the tick's replay reads, and the key both hash with (`ERASURE_LOG_KEY` in a deployment, a per-checkout
  * key under `.data/` in a simulated world). Null exactly where the app declared storage `none`, in a deployment and in
  * a simulated world alike: no log is kept, an erasure is not replayed after a restore, and the personal tokens' restore
- * guard does not run (a deployment's server says so at boot, `sssb doctor` reports it).
+ * guard does not run (a deployment's server says so once, `sssb doctor` reports it).
  */
 export const erasureLog: ErasureLogDeps | null =
     storageInUse === null ? null : { storage: storageInUse, key: real ? real.erasureLogKey : devErasureLogKey }
-if (real && storageInUse === null) {
+const said = processState('registry:v1', () => ({ noErasureLog: false }))
+if (real && storageInUse === null && !said.noErasureLog) {
+    said.noErasureLog = true
     console.warn(
         "SSSB: storage is `none`, so no erasure log is kept: an erasure is not replayed after a database restore (SSSB's guide, topic `personal-data`)",
     )

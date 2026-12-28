@@ -28,7 +28,8 @@ import type { ArrayValue, ColumnMetadata, Field, SqlParameter } from '@aws-sdk/c
 // SQL scanning
 // ---------------------------------------------------------------------------------------------
 
-const IDENT_CHAR = /[A-Za-z0-9_$\u0080-￿]/
+/** A character an identifier may hold after its first. */
+export const IDENT_CHAR = /[A-Za-z0-9_$\u0080-￿]/
 
 /** A stretch of SQL: real code, or something Postgres reads as one token whose inside is not code. */
 export interface SqlSegment {
@@ -255,6 +256,54 @@ export function describableSql(sql: string): string {
     }
 }
 
+/** Statements that leave every table's columns as they were. */
+const KEEPS_SCHEMA = new Set([
+    'select',
+    'insert',
+    'update',
+    'delete',
+    'merge',
+    'with',
+    'values',
+    'table',
+    'explain',
+    'set',
+    'show',
+    'savepoint',
+    'release',
+    'notify',
+    'declare',
+    'fetch',
+    'move',
+    'close',
+    'copy',
+    'analyze',
+    'analyse',
+    'refresh',
+])
+
+/**
+ * Whether `sql` may change what another statement's parameters are, for everyone: anything but the statements above and
+ * below, by its leading keyword. `DO` and `CALL` count, since they may. A `SELECT` of a function that alters a table is
+ * not seen.
+ */
+export function mayChangeSchema(sql: string): boolean {
+    const keyword = leadingKeyword(sql)
+    return !KEEPS_SCHEMA.has(keyword) && !SETS_APART.has(keyword)
+}
+
+/** Statements that change no schema, but after which a transaction's answers and everyone else's are not each other's. */
+const SETS_APART = new Set(['lock', 'rollback', 'truncate', 'reset', 'discard'])
+
+/**
+ * Whether what the transaction that sends `sql` knows of a statement is its own from then on, though the schema is as it was:
+ * a lock a PREPARE waits for, a `ROLLBACK TO` that takes a change back, or a `search_path` of its own or reset, under which
+ * the same name is another table.
+ */
+export function setsApart(sql: string): boolean {
+    return SETS_APART.has(leadingKeyword(sql)) || /search_path/i.test(sql)
+}
+
 // ---------------------------------------------------------------------------------------------
 // What the Data API cannot do
 // ---------------------------------------------------------------------------------------------
@@ -341,6 +390,19 @@ function serializeScalar(value: unknown): string {
     }
     if (value instanceof Uint8Array) return `\\x${Buffer.from(value).toString('hex')}`
     return JSON.stringify(value)
+}
+
+/**
+ * A statement's parameters as `public.sssb_tenant_read` takes them (migration 0048): one JSON array of the texts
+ * `toSqlParameter` would send, null for a NULL. JSON has no half of a surrogate pair, which Postgres would refuse there;
+ * node-postgres sends one as U+FFFD, and so does this.
+ */
+export function readParameters(values: readonly unknown[]): string {
+    return JSON.stringify(
+        values.map((value) =>
+            value === null || value === undefined ? null : serializeValue(value).replace(/\p{Surrogate}/gu, '\ufffd'),
+        ),
+    )
 }
 
 /**
@@ -453,10 +515,72 @@ function decodeArray(value: ArrayValue, baseType: string): unknown[] {
     if (value.arrayValues) return value.arrayValues.map((inner) => (inner ? decodeArray(inner, baseType) : null))
     const items: readonly unknown[] =
         value.stringValues ?? value.longValues ?? value.doubleValues ?? value.booleanValues ?? []
-    // node-postgres parses `numeric[]` elements as floats while a bare `numeric` stays a string.
-    const elementType = baseType === 'numeric' ? 'float8' : baseType
+    const elementType = elementTypeOf(baseType)
     return items.map((item) => (item === null || item === undefined ? null : decodeScalar(item, elementType)))
 }
+
+/** `format_type`'s names for the types this decodes that `pg_type.typname` names otherwise. */
+const TYPNAME: Readonly<Record<string, string>> = {
+    bigint: 'int8',
+    boolean: 'bool',
+    'character varying': 'varchar',
+    'double precision': 'float8',
+    integer: 'int4',
+    real: 'float4',
+    smallint: 'int2',
+    'time with time zone': 'timetz',
+    'time without time zone': 'time',
+    'timestamp with time zone': 'timestamptz',
+    'timestamp without time zone': 'timestamp',
+}
+
+/**
+ * A value given as its type's output text, which is how node-postgres gets every value and how `public.sssb_tenant_read`
+ * returns one, as the JS value `decodeField` makes of the same value. `type` is the type's name as `format_type` gives it.
+ */
+export function decodeText(text: string, type: string): unknown {
+    const isArray = type.endsWith('[]')
+    const formatted = isArray ? type.slice(0, -2) : type
+    const name = TYPNAME[formatted] ?? formatted
+    if (!isArray) return decodeScalar(text, name)
+    // An array node-postgres has no parser for is its text, as in `decodeField`.
+    if (!PG_PARSED_ARRAYS.has(name)) return text
+    const elementType = elementTypeOf(name)
+    const decode = (item: ArrayText[number]): unknown =>
+        Array.isArray(item) ? item.map(decode) : decodeScalar(item, elementType)
+    return parseArrayText(text).map(decode)
+}
+
+type ArrayText = (string | null | ArrayText)[]
+
+/** Postgres's array output, `{a,"b \\"c\\"",NULL,{1,2}}`, past the bounds (`[0:1]=`) it writes when they are not from 1. */
+function parseArrayText(text: string): ArrayText {
+    let i = text.indexOf('{')
+    const list = (): ArrayText => {
+        const items: ArrayText = []
+        i += 1
+        while (i < text.length && text[i] !== '}') {
+            if (text[i] === '{') items.push(list())
+            else if (text[i] === '"') {
+                const end = quotedEnd(text, i, '"', true)
+                items.push(text.slice(i + 1, end - 1).replace(/\\(.)/gs, '$1'))
+                i = end
+            } else {
+                const start = i
+                while (i < text.length && text[i] !== ',' && text[i] !== '}') i += 1
+                const item = text.slice(start, i)
+                items.push(item === 'NULL' ? null : item)
+            }
+            if (text[i] === ',') i += 1
+        }
+        i += 1
+        return items
+    }
+    return list()
+}
+
+/** node-postgres parses `numeric[]` elements as floats while a bare `numeric` stays a string. */
+const elementTypeOf = (baseType: string): string => (baseType === 'numeric' ? 'float8' : baseType)
 
 function decodeScalar(raw: unknown, type: string): unknown {
     if (raw === undefined || raw === null) return null
@@ -485,13 +609,22 @@ function decodeScalar(raw: unknown, type: string): unknown {
         case 'timestamp':
             return parseTimestamp(String(raw), false)
         case 'bytea':
-            return raw instanceof Uint8Array ? Buffer.from(raw) : Buffer.from(String(raw).replace(/^\\x/, ''), 'hex')
+            return raw instanceof Uint8Array ? Buffer.from(raw) : byteaOf(String(raw))
         default:
             return raw
     }
 }
 
-const TIMESTAMP = /^(\d{4,})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.(\d+))?(Z|[+-]\d\d(?::?\d\d)?)?( BC)?$/
+/** A `bytea`'s output text: hex after `\x`, or, under `bytea_output = 'escape'`, its bytes with `\\` and `\ooo` escaped. */
+function byteaOf(text: string): Buffer {
+    if (text.startsWith('\\x')) return Buffer.from(text.slice(2), 'hex')
+    const bytes = text.replace(/\\(?:\\|([0-7]{3}))/g, (_, octal: string | undefined) =>
+        octal === undefined ? '\\' : String.fromCharCode(Number.parseInt(octal, 8)),
+    )
+    return Buffer.from(bytes, 'latin1')
+}
+
+const TIMESTAMP = /^(\d{4,})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.(\d+))?(Z|[+-]\d\d(?::?\d\d){0,2})?( BC)?$/
 
 /**
  * The Data API returns `timestamptz` as a UTC wall-clock string (`2026-11-16 23:00:00.123456`), and
@@ -515,12 +648,13 @@ function parseTimestamp(value: string, utc: boolean): Date | number | string {
         date.setUTCHours(Number(h), Number(mi), Number(s), ms)
         if (zone && zone !== 'Z') {
             const sign = zone.startsWith('-') ? -1 : 1
-            const [zh, zm] = zone
+            // With seconds before a place had standard time: Postgres writes 1880's Denver as `-06:59:56`.
+            const [zh, zm, zs] = zone
                 .slice(1)
-                .replace(':', '')
-                .match(/^(\d\d)(\d\d)?$/)!
+                .replace(/:/g, '')
+                .match(/^(\d\d)(\d\d)?(\d\d)?$/)!
                 .slice(1)
-            date.setTime(date.getTime() - sign * (Number(zh) * 60 + Number(zm ?? 0)) * 60_000)
+            date.setTime(date.getTime() - sign * (Number(zh) * 3600 + Number(zm ?? 0) * 60 + Number(zs ?? 0)) * 1000)
         }
         return date
     }
@@ -585,6 +719,7 @@ const MESSAGE_CODES: readonly [RegExp, string][] = [
     // A `lock_timeout` that ran out: on an advisory lock's wait as on a row's.
     [/canceling statement due to lock timeout/, '55P03'],
     [/relation "[^"]+" does not exist/, '42P01'],
+    [/cannot execute .{1,80} in a read-only transaction/, '25006'],
 ]
 
 const DATABASE_ERROR_NAMES = new Set(['DatabaseErrorException', 'BadRequestException'])

@@ -3,11 +3,15 @@ import {
     castPlaceholder,
     commitOutcome,
     decodeField,
+    decodeText,
     describableSql,
     isMultistatement,
+    mayChangeSchema,
+    setsApart,
     leadingKeyword,
     normalizeDatabaseError,
     RdsDataDatabaseError,
+    readParameters,
     rewritePlaceholders,
     sqlSegments,
     toSqlParameter,
@@ -152,6 +156,62 @@ describe('isMultistatement: a `;` in code with more SQL after it', () => {
         expect(unsupportedStatement('select 1; select 2', true)).toMatch(/more than one statement/)
         expect(unsupportedStatement('select 1; select 2', false)).toMatch(/more than one statement/)
         expect(unsupportedStatement('select 1;', true)).toBeNull()
+    })
+})
+
+describe('mayChangeSchema: anything not known to keep the schema', () => {
+    it.each([
+        'select 1',
+        '/* tag */ (select 1)',
+        'with a as (select 1) insert into t select * from a',
+        'INSERT INTO t DEFAULT VALUES',
+        'update t set a = 1',
+        'delete from t',
+        'merge into t using s on true when matched then do nothing',
+        'values (1)',
+        'explain select 1',
+        'set local statement_timeout = 1000',
+        'savepoint a',
+        'release savepoint a',
+        'truncate t',
+        'lock table t',
+        'rollback to savepoint a',
+        'set local search_path = a, b',
+        'notify changed',
+        'fetch 10 from c',
+        'refresh materialized view v',
+        'reset all',
+    ])('keeps it: %s', (sql) => {
+        expect(mayChangeSchema(sql)).toBe(false)
+    })
+    it.each([
+        'alter table t add column a int',
+        '-- a note\ncreate table t (a int)',
+        'drop table t',
+        'comment on table t is null',
+        'do $$ begin end $$',
+        'call p()',
+        'grant select on t to app_user',
+        'something new',
+    ])('may change it: %s', (sql) => {
+        expect(mayChangeSchema(sql)).toBe(true)
+    })
+})
+
+describe('setsApart: what makes a transaction’s answers its own', () => {
+    it.each([
+        ['lock table t', true],
+        ['truncate t', true],
+        ['rollback to savepoint a', true],
+        ['set local search_path = a, b', true],
+        ["select set_config('search_path', 'a', true)", true],
+        ["select set_config('role', 'app_user', true)", false],
+        ['insert into t default values', false],
+        ['savepoint a', false],
+        ['reset all', true],
+        ['notify changed', false],
+    ])('%s: %s', (sql, expected) => {
+        expect(setsApart(sql)).toBe(expected)
     })
 })
 
@@ -306,6 +366,65 @@ describe('decodeField: what node-postgres would have returned through SSSB’s p
                 '_int4',
             ),
         ).toEqual([[1, 2], [3]])
+    })
+})
+
+describe('decodeText: a value from its type’s output text, as decodeField has it from a field', () => {
+    it.each([
+        ['7', 'integer', 7],
+        ['7', 'smallint', 7],
+        ['9007199254740993', 'bigint', '9007199254740993'],
+        ['1.50', 'numeric', '1.50'],
+        ['1.5', 'double precision', 1.5],
+        ['NaN', 'real', NaN],
+        ['t', 'boolean', true],
+        ['f', 'boolean', false],
+        ['{"a":[1]}', 'jsonb', { a: [1] }],
+        ['\\x00ff', 'bytea', Buffer.from([0, 255])],
+        ['\\x', 'bytea', Buffer.from([])],
+        // `bytea_output = 'escape'`: a zero byte, 255, an `a` and a backslash.
+        ['\\000\\377a\\\\', 'bytea', Buffer.from([0, 255, 97, 92])],
+        ['2026-10-03', 'date', '2026-10-03'],
+        ['1879-12-31 17:00:04-06:59:56', 'timestamp with time zone', new Date('1880-01-01T00:00:00Z')],
+        ['1880-01-01 05:21:10+05:21:10', 'timestamp with time zone', new Date('1880-01-01T00:00:00Z')],
+        ['2026-11-16 23:04:05.678+00', 'timestamp with time zone', new Date('2026-11-16T23:04:05.678Z')],
+        ['2026-11-16 23:04:05', 'timestamp without time zone', new Date(2026, 10, 16, 23, 4, 5)],
+        ['x', 'character varying', 'x'],
+        ['ebb', 'public.tide', 'ebb'],
+    ])('%s of %s', (text, type, expected) => {
+        expect(decodeText(text, type)).toEqual(expected)
+    })
+
+    it.each([
+        ['{}', 'integer[]', []],
+        ['{1,NULL,3}', 'integer[]', [1, null, 3]],
+        ['{{1,2},{3,4}}', 'integer[]', [[1, 2], [3, 4]]], // prettier-ignore
+        // Bounds, which Postgres writes when an array does not start at 1.
+        ['[0:1]={5,6}', 'integer[]', [5, 6]],
+        ['{1.5,2}', 'numeric[]', [1.5, 2]],
+        ['{t,f}', 'boolean[]', [true, false]],
+        ['{a,"b c","","NULL","null",NULL}', 'text[]', ['a', 'b c', '', 'NULL', 'null', null]],
+        ['{"a \\"b\\" \\\\ c","x,y","{z}"}', 'text[]', ['a "b" \\ c', 'x,y', '{z}']],
+        ['{"{\\"a\\": 1}"}', 'jsonb[]', [{ a: 1 }]],
+        ['{"2026-11-16 23:04:05+00"}', 'timestamp with time zone[]', [new Date('2026-11-16T23:04:05Z')]],
+        // One node-postgres has no parser for is left as its text.
+        ['{ebb,"flood tide"}', 'public.tide[]', '{ebb,"flood tide"}'],
+    ])('%s of %s', (text, type, expected) => {
+        expect(decodeText(text, type)).toEqual(expected)
+    })
+})
+
+describe('readParameters: a statement’s parameters as one JSON array', () => {
+    it('sends each as the text it goes as on its own, and a NULL as null', () => {
+        const at = new Date('2026-11-16T23:04:05.678Z')
+        const values = ['a "b"', 7n, true, at, ['x', null], { k: 1 }, new Uint8Array([1]), null, undefined]
+        const alone = values.map((value, i) => toSqlParameter(i + 1, value).value?.stringValue ?? null)
+        expect(JSON.parse(readParameters(values))).toEqual(alone)
+        expect(readParameters([])).toBe('[]')
+    })
+
+    it('sends half a surrogate pair as U+FFFD, as node-postgres does, and a whole one as it is', () => {
+        expect(JSON.parse(readParameters(['a\ud83d', '\ude00b', '\ud83d\ude00']))).toEqual(['a\ufffd', '\ufffdb', '😀'])
     })
 })
 

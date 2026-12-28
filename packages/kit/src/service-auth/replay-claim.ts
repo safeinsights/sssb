@@ -8,7 +8,7 @@ import { databaseReplayStore, type InProcessReplayStore, type WebhookReplayStore
  * is loaded by the isolation proofs too.
  */
 
-/** The deployment's database store, built once per process, so its prune count runs across requests. */
+/** The deployment's database store, built once and kept, so its prune count runs across requests. */
 let deploymentStore: WebhookReplayStore | undefined
 
 /** What a verifier's claim came to: whether the key was free, and how to release it. */

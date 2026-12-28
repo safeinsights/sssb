@@ -53,6 +53,22 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // A folded menu (safeinsights/sssb#1223): the advance opens it where it is, then presses the item.
+            id: 'folding',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    advance: [
+                        ['click', '[data-testid="app-menu"]', { optional: true }],
+                        ['click', '[data-testid="app-go-mobile"], [data-testid="app-go"]'],
+                    ],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
             // Misses on two steps: two on the first, one on the second, none on the third.
             id: 'missy',
             titleKey: 'probe.title',
@@ -619,6 +635,22 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
         await act(() => sleep(400))
         expect(appClicks).toHaveBeenCalledTimes(2)
     })
+
+    it('counts a click on a target after an optional click as Next (safeinsights/sssb#1223)', async () => {
+        await mountGuarded({ tour: 'folding' })
+        const original = document.elementsFromPoint
+        document.elementsFromPoint = () => [byTestId('tour-shield')!, byTestId('app-go')!, document.body]
+        try {
+            await viewerClick()
+            // The optional click waits for a menu that is not there; the list, for a shown match, of which a page with no
+            // layout has none.
+            for (let i = 0; i < 80 && step() !== '2'; i += 1) await act(() => sleep(100))
+        } finally {
+            document.elementsFromPoint = original
+        }
+        expect(step()).toBe('2')
+        expect(byTestId('tour-guard')).toBeNull()
+    }, 15_000)
 
     it('lets the driver click through the shield', async () => {
         const { appClicks } = await mountGuarded()

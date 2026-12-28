@@ -1,5 +1,6 @@
 import type { DbPort } from '../ports/db'
 import { recordAuditEventIn } from './audit'
+import { noteOrgWrite } from './session-org'
 
 /**
  * Renames an org's row (`organizations.name`) as `app_user` inside the tenant (`withTenant`), so only one of the
@@ -18,7 +19,7 @@ export async function setOrgName(
     input: { tenantId: string; orgId: string; name: string; actorUserId: string },
 ): Promise<boolean> {
     const { tenantId, orgId, name, actorUserId } = input
-    return db.withTenant(tenantId, async (trx) => {
+    const renamed = db.withTenant(tenantId, async (trx) => {
         const result = await trx.updateTable('organizations').set({ name }).where('id', '=', orgId).executeTakeFirst()
         if (Number(result.numUpdatedRows) === 0) return false
         // The name itself stays out of the detail: the row holds it, and an audit row is never rewritten.
@@ -31,4 +32,5 @@ export async function setOrgName(
         })
         return true
     })
+    return renamed.finally(noteOrgWrite)
 }

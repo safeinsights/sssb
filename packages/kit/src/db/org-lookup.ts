@@ -1,5 +1,6 @@
 import type { DbPort } from '../ports/db'
-import { noteNoOrgForSlug, noteOrgRow } from './session-org'
+import { noteNoOrgForSlug, noteOrgRow, noteTenantRow } from './session-org'
+import { textValue, uuidValue } from './typed-value'
 
 /**
  * Resolves an org slug (what sessions carry) to its uuid, scoped to the tenant it belongs to. Reads
@@ -14,8 +15,8 @@ export async function orgIdForSlug(db: DbPort, tenantId: string, orgSlug: string
         .getDb()
         .selectFrom('organizations')
         .select('id')
-        .where('tenant_id', '=', tenantId)
-        .where('slug', '=', orgSlug)
+        .where('tenant_id', '=', uuidValue(tenantId))
+        .where('slug', '=', textValue(orgSlug))
         .executeTakeFirst()
     if (row) noteOrgRow({ id: row.id, tenantId, slug: orgSlug })
     else noteNoOrgForSlug(tenantId, orgSlug)
@@ -26,7 +27,8 @@ export async function orgIdForSlug(db: DbPort, tenantId: string, orgSlug: string
  * The org rows holding any of `orgSlugs`, with the identity provider's id each is bound to (null while unbound,
  * migration 0026): in the tenant `tenantSlug` names when it is given, in every tenant when it is not. The same
  * cross-tenant raw read as {@link orgIdForSlug}; what the auth port checks a provider organization against before it
- * places anyone in an org (../adapters/configured-auth.ts, safeinsights/sssb#438).
+ * places anyone in an org (../adapters/configured-auth.ts, safeinsights/sssb#438). Each row and its tenant are noted as
+ * the lookups' are (./session-org.ts), bound or not: a fact about the row, never a grant.
  */
 export async function orgBindingsForSlugs(
     db: DbPort,
@@ -46,19 +48,23 @@ export async function orgBindingsForSlugs(
             'organizations.slug as slug',
             'organizations.provider_org_id as provider_org_id',
         ])
-        .where('organizations.slug', 'in', [...orgSlugs])
-    if (tenantSlug !== undefined) query = query.where('tenants.slug', '=', tenantSlug)
+        .where('organizations.slug', 'in', orgSlugs.map(textValue))
+    if (tenantSlug !== undefined) query = query.where('tenants.slug', '=', textValue(tenantSlug))
     const rows = await query.execute()
-    return rows.map((row) => ({
-        id: row.id,
-        tenantId: row.tenant_id,
-        tenantSlug: row.tenant_slug,
-        slug: row.slug,
-        providerOrgId: row.provider_org_id,
-    }))
+    return rows.map((row) => {
+        noteTenantRow({ id: row.tenant_id, slug: row.tenant_slug })
+        noteOrgRow({ id: row.id, tenantId: row.tenant_id, slug: row.slug })
+        return {
+            id: row.id,
+            tenantId: row.tenant_id,
+            tenantSlug: row.tenant_slug,
+            slug: row.slug,
+            providerOrgId: row.provider_org_id,
+        }
+    })
 }
 
-/** The brand only this module writes: a value of {@link OrgIdentity} came from {@link orgIdentityForSlug}. */
+/** The brand only the kit's lookups write: a value of {@link OrgIdentity} came from one of them. */
 declare const fromOneRow: unique symbol
 
 /**
@@ -66,7 +72,8 @@ declare const fromOneRow: unique symbol
  * person's standing by slug (the auth port names orgs that way) and applies it to the id every sameOrg
  * check compares, so a pair taken from two places could carry one org's role into another's.
  *
- * BRANDED: {@link orgIdentityForSlug} and {@link orgIdentityForId} are the only producers, so a hand-paired `{ id, slug }` literal does
+ * BRANDED: the kit's lookups are the only producers ({@link orgIdentityForSlug}, {@link orgIdentityForId},
+ * {@link orgsForSlugInEveryTenant}, and `sessionOrgOf` in ./session-scope.ts), so a hand-paired `{ id, slug }` literal does
  * not compile where one is expected. (A test may cast one; an app that casts has chosen to.)
  */
 export interface OrgIdentity {
@@ -87,8 +94,8 @@ export async function orgIdentityForSlug(db: DbPort, tenantId: string, orgSlug: 
         .getDb()
         .selectFrom('organizations')
         .select(['id', 'slug'])
-        .where('tenant_id', '=', tenantId)
-        .where('slug', '=', orgSlug)
+        .where('tenant_id', '=', uuidValue(tenantId))
+        .where('slug', '=', textValue(orgSlug))
         .executeTakeFirst()
     if (row) noteOrgRow({ id: row.id, tenantId, slug: row.slug })
     else noteNoOrgForSlug(tenantId, orgSlug)
@@ -105,8 +112,8 @@ export async function orgIdentityForId(db: DbPort, tenantId: string, orgId: stri
         .getDb()
         .selectFrom('organizations')
         .select(['id', 'slug'])
-        .where('tenant_id', '=', tenantId)
-        .where('id', '=', orgId)
+        .where('tenant_id', '=', uuidValue(tenantId))
+        .where('id', '=', uuidValue(orgId))
         .executeTakeFirst()
     if (row) noteOrgRow({ id: row.id, tenantId, slug: row.slug })
     return row ? ({ id: row.id, slug: row.slug, tenantId } as OrgIdentity) : null

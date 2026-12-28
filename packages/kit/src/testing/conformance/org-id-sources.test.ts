@@ -147,6 +147,7 @@ describe('the org-id-sources scan: module state beside a kit lookup', () => {
             1,
         )
         expect(kinds('src/a.ts', `export { orgIdForSlug } from '@sssb/kit/db/org-lookup'\n${map}`)).toHaveLength(1)
+        expect(kinds('src/a.ts', `import { sessionOrgOf } from '@sssb/kit/db/session-scope'\n${map}`)).toHaveLength(1)
         expect(kinds('src/a.ts', `const m = await import('@sssb/kit/db/org-lookup')\n${map}`)).toHaveLength(1)
         expect(kinds('src/a.ts', `${map}\nawait db.selectFrom('tenants').execute()`)).toEqual([
             '1 module-state ids = new Map',

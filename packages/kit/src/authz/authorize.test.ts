@@ -224,7 +224,7 @@ describe("the org is the session's active org (safeinsights/sssb#377)", () => {
             expect(unreadOrg).toThrow("not the session's active org")
             expect(unreadOrg).toThrow("not the session's active org")
             expect(said()).toHaveLength(1)
-            expect(said()[0]).toContain(`no kit lookup in this process has read the org id ${id}`)
+            expect(said()[0]).toContain(`no kit lookup here has read the org id ${id}`)
             expect(said()[0]).toContain("'use cache'")
 
             // Anything else a route hands it may be text a request sent: never written to the log, and said at most

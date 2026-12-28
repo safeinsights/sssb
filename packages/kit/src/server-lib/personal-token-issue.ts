@@ -52,9 +52,9 @@ export function personalTokenLabel(value: unknown): string | null {
 
 /** What {@link issuePersonalToken} needs. */
 export interface IssuePersonalTokenInput {
-    /** The tenant of the team, from SSSB's lookup for the person's session (`tenantIdForSlug`). */
+    /** The tenant of the team, from SSSB's lookup for the person's session (`sessionOrgOf`). */
     tenantId: string
-    /** The team the token acts in: the session's active team, by SSSB's lookup (`orgIdForSlug`). */
+    /** The team the token acts in: the session's active team, by the same lookup. */
     orgId: string
     /** The person it acts as: the authorized person's own id, never one a request names. */
     userId: string
