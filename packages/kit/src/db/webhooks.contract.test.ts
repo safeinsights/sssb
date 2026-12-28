@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Kysely } from 'kysely'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { EMULATED_ARNS } from '../adapters/real/contract-data-api'
@@ -210,19 +211,25 @@ async function provePass(db: DbPort, database: string, world: World): Promise<vo
     expect(crossed.rows).toEqual([])
 
     // Many events in one call, two teams' among them and one that names another tenant's team, which reaches nothing.
-    // depot has 301 of them, more than one insert holds.
+    // depot has 304 of them, more than one insert holds.
     const many = Array.from({ length: 300 }, (_, i) => filed(world.depot, `many-${i}`))
     const mixed = [...many, filed(world.annex, 'many-annex'), filed(world.wharf, 'many-crossed')]
-    // Postgres reads a uuid in capitals as the same team.
-    mixed.push(filed(world.depot.toUpperCase(), 'many-capitals'))
-    expect(await db.withTenant(world.harbor, (trx) => enqueueWebhookEventsIn(db, trx, mixed, NOW))).toBe(302)
+    // However Postgres lets a team's uuid be spelled, its event is that team's: none is dropped for its spelling.
+    const spellings = {
+        'many-capitals': world.depot.toUpperCase(),
+        'many-braces': `{${world.depot}}`,
+        'many-bare': world.depot.replaceAll('-', ''),
+        'many-fours': world.depot.replaceAll('-', '').replace(/(.{4})(?=.)/g, '$1-'),
+    }
+    for (const [label, orgId] of Object.entries(spellings)) mixed.push(filed(orgId, label))
+    expect(await db.withTenant(world.harbor, (trx) => enqueueWebhookEventsIn(db, trx, mixed, NOW))).toBe(305)
     const queuedMany = (await allDeliveries(database)).filter((row) => labelOf(row).startsWith('many-'))
     const byEndpoint = (id: string) =>
         queuedMany
             .filter((row) => row.endpoint_id === id)
             .map(labelOf)
             .sort()
-    expect(byEndpoint(endpoint.depot)).toEqual([...many.map((e) => e.payload.label), 'many-capitals'].sort())
+    expect(byEndpoint(endpoint.depot)).toEqual([...many.map((e) => e.payload.label), ...Object.keys(spellings)].sort())
     expect(byEndpoint(endpoint.annex)).toEqual(['many-annex'])
     expect(byEndpoint(endpoint.wharf)).toEqual([])
     expect(new Set(queuedMany.map((row) => row.tenant_id))).toEqual(new Set([world.harbor]))
@@ -230,11 +237,11 @@ async function provePass(db: DbPort, database: string, world: World): Promise<vo
     // All of a batch's inserts are the transaction's: what fails after them takes every one back.
     await expect(
         db.withTenant(world.harbor, async (trx) => {
-            expect(await enqueueWebhookEventsIn(db, trx, mixed, NOW)).toBe(302)
+            expect(await enqueueWebhookEventsIn(db, trx, mixed, NOW)).toBe(305)
             throw new Error('the change failed')
         }),
     ).rejects.toThrow('the change failed')
-    expect((await allDeliveries(database)).filter((row) => labelOf(row).startsWith('many-'))).toHaveLength(302)
+    expect((await allDeliveries(database)).filter((row) => labelOf(row).startsWith('many-'))).toHaveLength(305)
 }
 
 const labelOf = (row: { payload: unknown }): string => (row.payload as { label: string }).label
@@ -291,6 +298,15 @@ describe('outbound webhooks (contract, real Postgres)', () => {
         for (const { sql } of full) expect(sql).toBeLessThan(65_536 * 0.8)
         const large = await queue(Array.from({ length: 5 }, () => filed(world.depot, '"'.repeat(150 * 1024))))
         expect(large, 'about 1.2 MB each on the wire (the label is in it twice), so two to an insert').toHaveLength(3)
-        for (const { request } of large) expect(request).toBeLessThan(4 * 1024 * 1024)
+        // Three bytes a character, so counted in characters all five would go in one request.
+        const wide = await queue(Array.from({ length: 5 }, () => filed(world.depot, '記'.repeat(200 * 1024))))
+        expect(wide, 'about 1.2 MB each on the wire').toHaveLength(3)
+        for (const { request } of [...large, ...wide]) expect(request).toBeLessThan(4 * 1024 * 1024)
+
+        // More teams than one statement can name: the endpoints are read in parts, and the last part's team is found.
+        // Named in the first part too, in another spelling, it still gets each event once.
+        const strangers = Array.from({ length: 2_700 }, () => filed(randomUUID(), 'stranger'))
+        const crowd = [filed(world.depot.toUpperCase(), 'first'), ...strangers, filed(world.depot, 'last')]
+        expect(await db.withTenant(world.harbor, (trx) => enqueueWebhookEventsIn(db, trx, crowd, NOW))).toBe(2)
     }, 240_000)
 })

@@ -7,7 +7,7 @@ event, each an HTTPS call on the RDS Data API. `enqueueWebhookEventsIn(db, trx, 
 is now a call of it, so there is one implementation.
 
 **One call may hold several teams' events**, as `recordAuditEventsIn` does. The endpoints of all the teams named are
-read in one statement, and each event is matched to its own team's. The match is made in JavaScript, where the single
+read in one statement (a further one for each 1,000 teams more, for the same limit as the insert's below), and each event is matched to its own team's. The match is made in JavaScript, where the single
 call left it to Postgres, so it compares the ids as Postgres does, whatever their capitals, braces or hyphens: compared
 as text, an event whose team id came in capitals would have been dropped with no error.
 

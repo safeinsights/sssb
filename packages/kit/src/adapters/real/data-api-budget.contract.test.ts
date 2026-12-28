@@ -252,9 +252,11 @@ describe('what a request costs on the RDS Data API', () => {
 })
 
 describe('what queueing webhook events costs (safeinsights/sssb#1338)', () => {
+    // Every second event of a batch is a second team's, which has no endpoint.
+    const annex = randomUUID()
     const events = (count: number) =>
         Array.from({ length: count }, (_, i) => ({
-            orgId: team.orgId,
+            orgId: i % 2 === 0 ? team.orgId : annex,
             kind: 'docket.filed' as const,
             payload: { docketId: `d-${i}`, label: 'a docket', orgId: team.orgId },
         }))
@@ -270,7 +272,7 @@ describe('what queueing webhook events costs (safeinsights/sssb#1338)', () => {
         return { queued: warm.result, cold: cold.cost, warm: warm.cost }
     }
 
-    test('100 events cost what one does, and none cost nothing of their own', async () => {
+    test('100 events for a team and 100 for another, in one call, cost what one event does', async () => {
         await createEndpoint(db, {
             ...team,
             url: 'https://depot.example.test/in',
@@ -284,7 +286,7 @@ describe('what queueing webhook events costs (safeinsights/sssb#1338)', () => {
             warm: cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 3 }),
         }
         expect(await queue(1)).toEqual({ queued: 1, ...budget })
-        expect(await queue(100)).toEqual({ queued: 100, ...budget })
+        expect(await queue(200), 'the first team’s 100 have an endpoint').toEqual({ queued: 100, ...budget })
         expect((await queue(0)).warm.byKind.work).toBe(0)
     })
 })

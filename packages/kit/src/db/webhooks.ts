@@ -77,10 +77,11 @@ export async function enqueueWebhookEventIn(
 /**
  * {@link enqueueWebhookEventIn} for many events at once (safeinsights/sssb#1338): what a job that changes a batch of
  * records calls beside its `recordAuditEventsIn`. However many events it is handed, it reads the transaction's tenant
- * once and the teams' endpoints once, and inserts every delivery together: one statement for up to
- * `DELIVERIES_PER_INSERT` deliveries (events times the endpoints that take them), and one more for each further lot,
- * all on `trx`, so they commit with the change or not at all. The events may be several teams', each reaching its own
- * team's endpoints alone. Returns how many deliveries were enqueued in all; an empty list is 0, and asks nothing.
+ * once and the teams' endpoints once (once more for each further `TEAMS_PER_READ` teams), and inserts every delivery
+ * together: one statement for up to `DELIVERIES_PER_INSERT` deliveries (events times the endpoints that take them), and
+ * one more for each further lot, all on `trx`, so they commit with the change or not at all. The events may be several
+ * teams', each reaching its own team's endpoints alone. Returns how many deliveries were enqueued in all; an empty list
+ * is 0, and asks nothing.
  *
  * Nothing is sent here. The scheduled tick's drain starts a bounded number of deliveries a tick, a tenant at a time in
  * turn (./drain-budget.ts), so a large batch is delivered over many ticks, and holds up no other tenant's.
@@ -104,12 +105,17 @@ export async function enqueueWebhookEventsIn(
             'SSSB: enqueueWebhookEventIn, like enqueueWebhookEventsIn, runs inside db.withTenant(), on the transaction it hands you',
         )
     }
-    const endpoints = await trx
-        .selectFrom('webhook_endpoints')
-        .select(['id', 'org_id', 'event_kinds'])
-        .where('org_id', 'in', [...new Set(inputs.map((input) => input.orgId))])
-        .where('enabled', '=', true)
-        .execute()
+    const endpoints: { id: string; org_id: string; event_kinds: unknown }[] = []
+    // Each team once, however its events spell it: named in two reads, it would be sent everything twice.
+    const teams = [...new Map(inputs.map(({ orgId }) => [uuidKey(orgId), orgId])).values()]
+    for (let from = 0; from < teams.length; from += TEAMS_PER_READ) {
+        const read = trx
+            .selectFrom('webhook_endpoints')
+            .select(['id', 'org_id', 'event_kinds'])
+            .where('org_id', 'in', teams.slice(from, from + TEAMS_PER_READ))
+            .where('enabled', '=', true)
+        endpoints.push(...(await read.execute()))
+    }
     const deliveries = inputs.flatMap(({ orgId, kind, payload }) =>
         endpoints
             .filter((e) => uuidKey(e.org_id) === uuidKey(orgId) && (e.event_kinds as string[]).includes(kind))
@@ -134,6 +140,9 @@ export async function enqueueWebhookEventsIn(
 
 /** A uuid however it was spelled: Postgres reads capitals, braces and missing hyphens as the same one. */
 const uuidKey = (id: string): string => id.toLowerCase().replace(/[{}-]/g, '')
+
+/** The most teams one read of the endpoints names: about 25 characters of SQL each, under the limit below. */
+const TEAMS_PER_READ = 1_000
 
 /**
  * The most deliveries one insert holds. The RDS Data API takes at most 65,536 characters of SQL a statement (AWS's
