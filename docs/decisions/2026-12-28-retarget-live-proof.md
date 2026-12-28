@@ -95,6 +95,8 @@ On a second throwaway pull request carrying it (safeinsights/sssb#1298, closed u
 - A fork's head activity is read with this repository's token as public data: read without any token on another public
   repository's fork pull requests it answered; with the token it was not tried. Where it cannot be read, a retargeted
   fork pull request fails on each edit until a push.
+- An edit within seconds of a base change trusts the timeline to show that change already. If it did not yet, the edit's
+  run would pass as "never changed" and drop the base change's failure. Not seen, and not tried.
 - The docs-only fast path and `changeset-required` are still judged on the base their run had, as before.
 - **Two runs of one workflow on one commit from different events or pull requests** (an integration branch's push run
   beside its pull request into `main`; two pull requests with one head, the stacked case of the earlier record) were not

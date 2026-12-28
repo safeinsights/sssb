@@ -18,7 +18,7 @@ Read this before adding a notification kind, a channel, or changing notification
   without it), and the fan-out sends on no other: the declaration governs the delivery of every kind, SSSB's own included (a
   job's end, a copy of a person's data being ready), not only what the grid offers. The two notices of an erasure that
   must reach someone go out in-app as well, whatever it says: a held erasure's (`personal-data.erasure-held`), from
-  whose entry in the bell a team admin pauses it, and the operators' alarm that one keeps failing
+  whose entry in the bell a team's admin or staff pauses it, and the operators' alarm that one keeps failing
   (`personal-data.erasure-stuck`). They arrive in the bell, `NotificationBell` as your frame's `bell`, which the
   generated app renders: its frame glue reads the person's feed with `useNotificationFeed`
   (`@sssb/kit/components/notifications/notification-bell`) from two routes that each re-export a kit handler,

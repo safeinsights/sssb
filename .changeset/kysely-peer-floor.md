@@ -16,10 +16,6 @@
 pnpm update -r kysely
 ```
 
-Then check that `pnpm why -r kysely` shows 0.29.10 or later and nothing older (an exact version in a `package.json` is moved by hand). Upgrading `@sssb/kit` alone does not move an older `kysely` your lockfile holds, and nothing stops you there: pnpm prints a warning (`Issues with peer dependencies found`, which `pnpm peers check` lists) and `sssb doctor` does not look at the version.
+Then check that `pnpm why -r kysely` shows 0.29.10 or later and nothing older (move an exact version by hand, in a `package.json` or your catalog; if it stops at 0.29.9, your `minimumReleaseAge` is longer than 0.29.10 is old: add `kysely@0.29.10` to `minimumReleaseAgeExclude` in `pnpm-workspace.yaml` and run it again). Upgrading `@sssb/kit` alone does not move an older `kysely` your lockfile holds, and nothing stops you there: pnpm prints a warning (`Issues with peer dependencies found`, which `pnpm peers check` lists) and `sssb doctor` does not look at the version.
 
-Check the role your server connects as too, connected as that role. Both columns must be `false` (cutover row `db-role-not-superuser`):
-
-```sql
-SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user;
-```
+Whether the fault could reach other tenants' rows depends on the role your server connects as: the operator entry "Check that the server's database role cannot bypass row-level security" says how to look.

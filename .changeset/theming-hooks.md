@@ -13,12 +13,11 @@ Mantine `variant` of SSSB's main buttons (sign-in, accepting an invitation, the 
 buttons), and `other.sssbAvatar`, the fill behind the user menu's initials. The contrast judgement of the
 `theme-contrast` check is a function, `themeContrastFailures`, at `@sssb/kit/theme-contrast`. The `button` and
 `primaryButton` parts of a `ScreenLayout` now also reach the main button of the sign-in form, its second-factor step,
-accepting an invitation and a refused sign-in. With neither setting and no parts, every screen looks as before. The
-`theme-contrast` check now judges the initials, so an override of Mantine's `dark` palette that left them unreadable
-fails it.
+accepting an invitation and a refused sign-in. With neither setting and no parts, every screen looks as before.
 
-**To adopt.** Nothing unless you want it. Where your main buttons are a variant of your own, name it in the identity
-seam, and pass your `themeFunctions` to the conformance suite as before:
+**To adopt.** Nothing unless you want it. Where your main buttons are a variant your
+`variantColorResolver` paints in plain colours (not a gradient, nor CSS alone), name it in the identity seam's
+`themeOverride`, beside what it already holds, and pass your `themeFunctions` to the conformance suite as before:
 
 ```ts
 export const themeOverride = { other: { sssbMainButtonVariant: 'brand', sssbAvatar: 'grape.9' } }

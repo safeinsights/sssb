@@ -9,7 +9,7 @@
 **Action.** optional
 
 **What changed.** A new workspace's `pnpm verify` ends by listing every script it ran, so the end of a long log says what
-was checked. The starter's `tests/people.ts` says that `teamAdmin` has the locale `en` (an invitation's link is in its
+was checked. The generated app's `tests/people.ts` says that `teamAdmin` has the locale `en` (an invitation's link is in its
 inviter's locale, and the team spec follows it to `/en/`), and `src/seed/people.test.ts` fails, naming the person, when
 it has another.
 

@@ -892,7 +892,7 @@
     "heldNotice": {
         "title": "{email} has asked to be erased",
         "willBeErased": "Their data will be erased on {holdUntil}.",
-        "pauseHint": "As a team admin you may pause the erasure so that you can hand over the person's work first. An operator then decides what happens next.",
+        "pauseHint": "You may pause the erasure so that the person's work can be handed over first. An operator then decides what happens next.",
         "reasonLabel": "Reason for pausing",
         "reasonPlaceholder": "Choose a reason",
         "pause": "Pause the erasure",
