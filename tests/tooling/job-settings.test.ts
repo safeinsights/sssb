@@ -12,8 +12,8 @@ import { makeTestTmpDir } from '../support/tmp-dir'
  *
  * Shown on the generated app's shape: the starter's own files, given a first job whose handler calls a kit lookup, as
  * the guide tells it to, and a `teamSchedules` entry passed to the static demo. The conformance suite's
- * `org-id-sources` check names a constant beside a lookup, so what this holds for it is that the starter's `jobs.ts`
- * declares the registrations alone; the check's verdict on that shape is its own test's, in @sssb/kit.
+ * `org-id-sources` check names an empty list or a `Map` beside a lookup, so what this holds for it is that the starter's
+ * `jobs.ts` declares the registrations alone; the check's verdict on that shape is its own test's, in @sssb/kit.
  */
 const REPO = path.resolve(__dirname, '../..')
 const STARTER = path.join(REPO, 'apps/starter')
@@ -39,6 +39,9 @@ async function bundled(appDir: string, entry: string): Promise<string[]> {
         JSON.stringify({
             compilerOptions: {
                 jsx: 'react-jsx',
+                // An import without `type` stays in the bundle even when only a type is used, as `org-id-sources`
+                // reads it: `import { AppJobKind } from './jobs'` in job-settings would load every handler for it.
+                verbatimModuleSyntax: true,
                 paths: {
                     '@/*': [path.join(appDir, 'src/*')],
                     '@sssb/app-config/*': [path.join(appDir, 'src/app-config/*')],

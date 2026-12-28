@@ -38,11 +38,13 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   SSSB's runners (simulated and `in-process`) set `ctx.app` whenever the seam exports one and loads (one that fails to
   load leaves it absent, with a warning in the server's log); under the `codebuild` runner your build harness sets it,
   from the seam's `appContext`, as it sets `notify`. A test that calls a handler directly passes its own `app`.
+- The jobs seam's settings (`teamSchedules`, `jobNotify` and `jobRetry`, below, and `serviceManagedOrgSlugs`) are
+  declared in `src/app-config/job-settings.ts`, which `src/app-config/jobs.ts` re-exports; an app without that file
+  creates it and adds `export * from './job-settings'` to `jobs.ts`. It imports types and modules of plain values only,
+  never a handler or a db module, and the static demo imports the settings from it, never from `jobs.ts`, which would
+  bundle every handler.
 - A recurring app job runs on a schedule that a deployment must have too, and a deployment has no seed. A kind every
-  team runs is named in the jobs seam's optional `teamSchedules` export, with its timing. It, `jobNotify`, `jobRetry`
-  and `serviceManagedOrgSlugs` are declared in `src/app-config/job-settings.ts`, which `jobs.ts` re-exports and which
-  imports types and plain values only, never a handler or a db module; the static demo imports them from there, never
-  from `jobs.ts`, which would bundle every handler:
+  team runs is named in the seam's optional `teamSchedules` export, with its timing:
   `export const teamSchedules: Partial<Record<AppJobKind, ScheduleSpec>> = { 'sweep-items': { type: 'daily', atUtcHour: 2, atUtcMinute: 0 } }`,
   with `ScheduleSpec` from `@sssb/kit/core/schedules` (`interval` in minutes, `daily` or `weekly`, all UTC). The
   scheduled tick gives every team that has none of that kind its schedule, a team created later included, first due at

@@ -3,9 +3,9 @@
  * the framework reads it from the jobs seam.
  *
  * THIS MODULE LOADS NO HANDLER AND NO DATABASE MODULE: import types (`import type`) and, at most, modules of plain
- * values. The static demo imports its maps from here, so whatever this loads is in the demo's bundle. And a constant in
- * `./jobs.ts`, which loads every handler, fails the conformance suite's `org-id-sources` check once a handler calls one
- * of the kit's lookups.
+ * values. A static demo that shows a kind imports its map from here, so whatever this loads is in the demo's bundle. And
+ * an empty list or a `Map` declared in `./jobs.ts`, which loads every handler, fails the conformance suite's
+ * `org-id-sources` check once a handler calls one of the kit's lookups.
  *
  * Declare here, when a kind needs one (the guide's jobs rules give each one's shape):
  *   - `teamSchedules`: the recurring kinds every team runs, and when;
