@@ -112,8 +112,8 @@ export interface DemoCompletedJob {
  * What `DemoWorldOptions.onJobCompleted` records and tells people with: the world's own, handed over because the callback is
  * written before `useDemoWorld` has answered. `logAudit` asks for its `by` here: a job's change is seldom the signed-in
  * person's, in the team on screen. `notifyAdminsOf` tells the job's own tenant's team of that slug, and no other's.
- * `enqueueWebhook` queues the event for the endpoints of the job's own team, never the team on screen's, and does nothing
- * for a job with no team.
+ * `enqueueWebhook` queues the event for the endpoints of the job's own team, whichever team is on screen, and does
+ * nothing for a job with no team.
  */
 export interface DemoJobEffects extends Pick<DemoWorld, 'notifyAdminsOf' | 'notifyMemberOf' | 'enqueueWebhook'> {
     logAudit: (...change: Required<Parameters<DemoWorld['logAudit']>>) => void

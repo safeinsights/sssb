@@ -10,7 +10,7 @@ import { mergeMessages } from '../i18n/messages'
 /**
  * The static demo offers only what the app declares it uses (safeinsights/sssb#515): an app with no webhook endpoints
  * and no SMS shows no webhook cards on its team page and no SMS tab in the Simulator. Each case loads the shell
- * afresh over the declarations it names.
+ * afresh over the declarations it names. The deliveries card lists the team on screen's alone, to its managers.
  */
 
 /** Signs `personId` in and goes to their team page, which signing in may leave. */

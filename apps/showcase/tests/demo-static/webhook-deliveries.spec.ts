@@ -40,7 +40,7 @@ test("the team page shows the team's webhook deliveries", async ({ page }) => {
     await page.getByTestId('webhook-create').click()
     await expect(page.getByTestId('webhook-new-secret-value')).toBeVisible()
 
-    // A day on, the team's nightly job runs, and its event is queued for the endpoint.
+    // A day on, the team's daily job runs, and its event is queued for the endpoint.
     await page.getByTestId('simulator-pill').click()
     await page.getByTestId('simulator-tab-jobs').click()
     await page.getByTestId('simulator-clock-advance-day').click()

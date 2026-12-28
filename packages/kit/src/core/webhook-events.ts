@@ -31,8 +31,8 @@ export const WEBHOOK_EVENT_KINDS: readonly WebhookEventKind[] = [
 /**
  * Whether this app offers its teams outbound webhook endpoints (safeinsights/sssb#515): the seam's optional
  * `webhookEndpoints` export (`@sssb/app-config/webhooks`), else `true`, as before the setting existed. `false` hides
- * the endpoints card where SSSB renders it (the static demo's team page); on the server the app's own team page
- * decides whether it mounts the card. Read through the namespace, so an app without the export still builds; a value
+ * the webhook cards where SSSB renders them (the static demo's team page); on the server the app's own team page
+ * decides whether it mounts them. Read through the namespace, so an app without the export still builds; a value
  * that is not a boolean counts as absent.
  */
 export const WEBHOOK_ENDPOINTS_OFFERED: boolean =
