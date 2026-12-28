@@ -10,7 +10,8 @@ import { tenantIdForSlug } from './tenant-lookup'
 
 /**
  * WHAT THE JOINED READ NOTES FOR `authorize` (safeinsights/sssb#1313), against what the two lookups it stands for note:
- * the same facts and the same answer, on every path. The noting functions are the real ones, with what each is told kept.
+ * the same facts, in the same order, and the same answer, on each path a session can take. The noting functions are the
+ * real ones, with what each is told kept.
  */
 const noted: string[] = []
 vi.mock('./session-org', async (importOriginal) => {
@@ -36,21 +37,18 @@ const tmp = makeTestTmpDir('app-org-by-slugs-')
 let db: DbPort
 let harbor = ''
 let depot = ''
-/** A team of tenant `lakeside` under the slug of harbor's `depot`: a slug names one team within a tenant alone. */
-let twin = ''
 beforeAll(async () => {
     process.env['APP_DATA_DIR'] = tmp
     db = (await import('../adapters/fake/db')).fakeDb
     harbor = (await tenantIdForSlug(db, 'harbor'))!
     depot = (await orgIdForSlug(db, harbor, 'depot'))!
     const lakeside = (await tenantIdForSlug(db, 'lakeside'))!
-    const made = await db
+    // Under the slug of harbor's `depot`: a slug names one team within a tenant alone.
+    await db
         .getDb()
         .insertInto('organizations')
         .values({ tenant_id: lakeside, slug: 'depot', name: 'Lakeside Depot' })
-        .returning('id')
-        .executeTakeFirstOrThrow()
-    twin = made.id
+        .execute()
 }, 120_000)
 afterAll(() => {
     delete process.env['APP_DATA_DIR']
@@ -67,13 +65,13 @@ async function twoLookups(tenantSlug: string, orgSlug: string) {
     return tenantId === null || id === null ? null : { id, slug: orgSlug, tenantId }
 }
 
-/** What `work` answers, what it noted (each fact once, in its order), and the reads it made. */
+/** What `work` answers, what it noted, in order, and the reads it made. */
 async function observed<T>(work: () => Promise<T>) {
     noted.length = 0
     const spy = vi.spyOn(db, 'getDb')
     try {
         const answer = await work()
-        return { answer, facts: [...new Set(noted)], reads: spy.mock.calls.length }
+        return { answer, facts: [...noted], reads: spy.mock.calls.length }
     } finally {
         spy.mockRestore()
     }
@@ -122,8 +120,28 @@ test('a team that lost its slug stops counting, and one that took the slug count
     }
 })
 
+test('a team that gets its row after the joined read found none is answered, and noted, from that row', async () => {
+    const user = person('harbor', 'late')
+    // Each read waits for the database first: the joined read, then the lookup of the tenant, before which the row lands.
+    let waits = 0
+    const landing: DbPort = {
+        ...db,
+        async ready() {
+            waits += 1
+            if (waits === 2)
+                await db
+                    .getDb()
+                    .insertInto('organizations')
+                    .values({ tenant_id: harbor, slug: 'late', name: 'Late' })
+                    .execute()
+        },
+    }
+    const org = (await sessionOrgOf(landing, user))!
+    expect(waits).toBe(3)
+    expect(org).toEqual({ id: await orgIdForSlug(db, harbor, 'late'), slug: 'late', tenantId: harbor })
+    expect(isSessionOrg(user, org.id)).toBe(true)
+})
+
 test('a user with no tenant slug is never answered with a team of the same slug in some tenant', async () => {
-    const answer = await orgBySlugs(db, undefined as never, 'depot').catch(() => null)
-    expect(answer).toBeNull()
-    expect(twin).not.toBe(depot)
+    expect(await orgBySlugs(db, undefined as never, 'depot')).toBeNull()
 })

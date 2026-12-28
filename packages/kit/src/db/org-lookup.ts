@@ -79,7 +79,7 @@ declare const fromOneRow: unique symbol
  * check compares, so a pair taken from two places could carry one org's role into another's.
  *
  * BRANDED: the kit's lookups are the only producers ({@link orgIdentityForSlug}, {@link orgIdentityForId},
- * {@link orgsForSlugInEveryTenant}, and `sessionOrgOf` in ./session-scope.ts), so a hand-paired `{ id, slug }` literal does
+ * {@link orgsForSlugInEveryTenant}, and what `sessionOrgOf` answers, ./session-scope.ts and ./org-by-slugs.ts), so a hand-paired `{ id, slug }` literal does
  * not compile where one is expected. (A test may cast one; an app that casts has chosen to.)
  */
 export interface OrgIdentity {

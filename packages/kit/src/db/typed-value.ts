@@ -9,7 +9,7 @@ import type { ExpressionBuilder, ExpressionWrapper } from 'kysely'
  *
  * `eb` is the expression builder Kysely hands the query's own callback, `where((eb) => …)`. This module takes Kysely's
  * types alone, and so must the lookups that use it: an abilities seam may import one, and the static demo bundles that
- * seam, so an import of Kysely's code here is some 39 KB in the demo (safeinsights/sssb#1315).
+ * seam, so an import of Kysely's code here is some 38 KB in the demo (safeinsights/sssb#1315).
  */
 export const textValue = <DB, TB extends keyof DB>(
     eb: ExpressionBuilder<DB, TB>,

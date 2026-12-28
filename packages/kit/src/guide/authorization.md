@@ -64,9 +64,9 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   act in another org a person switches to it, and a person who must be judged in an org their session is not in (a
   token bound to it) is built with `abilityActorFromCredential`, which reads their standing there. A unit test that
   mocks those lookups tells the kit which row the session's org is with `noteSessionOrg` from
-  `@sssb/kit/testing/session-org`, passing the ids the mocks answer; never call it outside a test. Its mock of
-  `@sssb/kit/db/org-lookup` also has `orgBindingsForSlugs: async () => []`, the read `sessionOrgOf` makes first: finding
-  nothing there, it asks the mocked `tenantIdForSlug` and `orgIdForSlug`.
+  `@sssb/kit/testing/session-org`, passing the ids the mocks answer; never call it outside a test. It also
+  mocks `orgBindingsForSlugs` (`@sssb/kit/db/org-lookup`), the read `sessionOrgOf` makes first, as `async () => []`:
+  finding nothing there, `sessionOrgOf` asks the mocked `tenantIdForSlug` and `orgIdForSlug`.
 - Two checks hold the rule above. The conformance suite's `org-id-sources` check reads each module of `src` and
   `config` (tests, `src/app-config/db/` and `src/demo-static/` aside) and fails three things:
     - a query of the app's own on `organizations` or `tenants`;

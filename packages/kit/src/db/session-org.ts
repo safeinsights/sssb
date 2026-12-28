@@ -3,8 +3,9 @@
  * (safeinsights/sssb#377). A person's role comes from their session's ACTIVE org (`user.orgSlug`), so the org the
  * actor is judged in must be that org, never one the request names. `authorize` is synchronous and the session carries
  * the org's slug, not its row id, so it cannot look the id up itself; instead the kit's own lookups
- * (`tenantIdForSlug`, `orgIdForSlug`, `orgIdentityForSlug`, `orgIdentityForId`, and `orgBindingsForSlugs`, which the
- * auth port reads the session's team with, and `sessionOrgOf` and a first sighting under a fixed org source) note here every row they read, and {@link isSessionOrg} accepts an id only
+ * (`tenantIdForSlug`, `orgIdForSlug`, `orgIdentityForSlug`, `orgIdentityForId`, and `orgBindingsForSlugs`, through which
+ * the auth port reads the session's team, and `sessionOrgOf` and a first sighting read it under a fixed org source) note
+ * here every row they read, and {@link isSessionOrg} accepts an id only
  * when the row it names is the session's active org in the session's tenant.
  *
  * INTERNAL: no `exports` entry of `@sssb/kit` reaches this module. Outside the kit a row is noted only through

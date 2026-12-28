@@ -25,20 +25,21 @@ not drop the call at the top of `typed-value.ts`.
 - **Which other `@sssb/kit/db/*` modules load Kysely?** Bundled alone for a browser, `agreements` no longer does (it
   loaded it only through the lookups). `audit`, `audit-list`, `inbound-email`, `jobs`, `jsonb`, `keyset`,
   `notifications`, `org-name`, `org-time-zone`, `person-eraser`, `webhooks` and `with-tenant` each do, at about 41 KB,
-  for the `sql` tag, and `migrate` at 106 KB. They read or write a tenant's rows, which the rules in an abilities seam
-  have no need to. `personal-data`, `schedules` and the proofs need Node, and bundle for no browser.
+  for the `sql` tag, and `migrate` at 106 KB. A rule in an abilities seam that reads the app's own
+  rows does so through the `db` it is handed, and needs none of them. `personal-data`, `schedules` and the proofs need Node, and bundle for no browser.
 
 ## `sessionOrgOf` reads the tenant and the team at once (safeinsights/sssb#1313)
 
 Where no row was kept for the user, `sessionOrgOf` now makes the joined read a first sighting's home org makes
-(safeinsights/sssb#1256). Both call one function, `orgBySlugs` (`packages/kit/src/db/org-by-slugs.ts`), internal to the kit. A list
-under a fixed org source is 3 calls on a new server, not 4, and 2 on a warm one, not 3, which
+(safeinsights/sssb#1256). Both call one function, `orgBySlugs` (`packages/kit/src/db/org-by-slugs.ts`), internal to
+the kit. A list under a fixed org source is 3 calls on a new server, not 4, and 2 on a warm one, not 3, which
 `data-api-budget.contract.test.ts` holds. This closes what `2026-12-27-session-org-from-binding-read.md` left.
 
 - **`authorize` rests on what the lookups note, so the notes are held to be the same.** A test runs the two lookups and
   `sessionOrgOf` on each path and compares what the noting functions were told: the tenant and its team, a team two
   tenants name alike, a team only another tenant has, a tenant with no such team, no tenant, a person in no tenant, a
-  person in no team. Another renames a team off its slug and gives the slug to a second one.
+  person in no team. Others rename a team off its slug and give the slug to a second one, and give a team its row between
+  the joined read and the lookups.
 - **One path costs a call more.** The joined read finds nothing where the tenant or the team has no row, and only the two
   lookups can note which. So that session, whose routes answer 404, makes 3 calls where it made 2 (2 where it made 1, with
   no tenant). Refused: one read that starts from the tenant and joins the team if there is one. It would note everything
@@ -46,8 +47,8 @@ under a fixed org source is 3 calls on a new server, not 4, and 2 on a warm one,
 - **The row is checked against both slugs before it is answered.** `orgBindingsForSlugs` reads every tenant when it is
   handed no tenant slug. `AuthUser` always has one, but a user object a caller built without one must not be answered
   with a team of that slug somewhere.
-- **Do apps' route tests reach `sessionOrgOf` with the two lookups mocked? Yes**: 17 test files of the two apps and 3 of the kit's
-  did, and failed with `No "orgBindingsForSlugs" export is defined on the mock`. A mock that adds
+- **Do apps' route tests reach `sessionOrgOf` with the two lookups mocked? Yes**: 17 test files of
+  the two apps and 3 of the kit's did, and failed with `No "orgBindingsForSlugs" export is defined on the mock`. A mock that adds
   `orgBindingsForSlugs: async () => []` sends `sessionOrgOf` on to the two it already mocks. An app's tests need the
   same line, so the changeset is a `minor` whose action is required.
 - **`sessionTenantOf` is unchanged**: it was one read.
