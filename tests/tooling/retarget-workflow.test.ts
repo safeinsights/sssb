@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
+import { fakeGhPr } from '../support/fake-gh-pr'
 
 /**
  * `.github/workflows/retarget.yml` and `.github/scripts/retarget.sh` (docs/decisions/2026-12-21-int-pr-retarget.md,
@@ -96,6 +97,9 @@ describe('retarget.yml', () => {
                 BASE_CHANGED: '${{ github.event.changes.base != null }}',
                 BASE_REF: '${{ github.base_ref }}',
                 BASE_FROM: '${{ github.event.changes.base.ref.from }}',
+                PR_NUMBER: '${{ github.event.pull_request.number }}',
+                REPO: '${{ github.repository }}',
+                GH_TOKEN: '${{ github.token }}',
             })
         }
     })
@@ -109,21 +113,23 @@ describe('retarget.yml', () => {
         expect(checks.concurrency).toBeDefined()
     })
 
-    it('reads and writes nothing but the checkout, and bounds each job', () => {
+    it('reads the checkout and the pull request, writes nothing, and bounds each job', () => {
         expect(retarget.permissions).toEqual({})
         for (const [id, job] of Object.entries(retarget.jobs)) {
-            expect(job.permissions, id).toEqual({ contents: 'read' })
+            expect(job.permissions, id).toEqual({ contents: 'read', 'pull-requests': 'read' })
             expect(job['timeout-minutes'], id).toBeGreaterThan(0)
         }
     })
 })
 
 describe('retarget.sh', () => {
-    const run = (env: Record<string, string>) => {
+    // `current` is what the API says the pull request's base is now: the base the edit set, unless a case says otherwise.
+    const run = (env: Record<string, string>, current: string | null = env['BASE_REF'] ?? '') => {
         const result = spawnSync('bash', [path.join(ROOT, '.github/scripts/retarget.sh')], {
             // The runner's environment, with the script's inputs only as each case gives them.
             env: {
                 ...process.env,
+                ...fakeGhPr(current),
                 EVENT_NAME: 'pull_request',
                 BASE_CHANGED: '',
                 BASE_REF: '',
@@ -181,6 +187,23 @@ describe('retarget.sh', () => {
         expect(run({ BASE_CHANGED: 'true', BASE_REF: 'int-x', BASE_FROM: '' }).status).toBe(0)
         // Anything but `true` is no base change; the old base alone does not make it one.
         expect(run({ BASE_CHANGED: '', BASE_REF: 'main', BASE_FROM: 'int-x' }).status).toBe(0)
+    })
+
+    // A re-run reuses its event: a passing run re-run after the pull request was retargeted again posts newer passes
+    // unless the current base is read (docs/decisions/2026-12-28-retarget-live-proof.md).
+    it.each([
+        ['main', 'main'],
+        ['unreadable: the API fails', null],
+        ['unreadable: the API answers nothing', ''],
+    ])('fails a re-run of a pass into int-x when the base now is %s', (_label, current) => {
+        const result = run({ BASE_CHANGED: 'true', BASE_REF: 'int-x', BASE_FROM: 'main' }, current)
+        expect(result.status).toBe(1)
+        expect(result.out).toMatch(/^::error::.*Push a commit/m)
+    })
+
+    // Only a narrowing: a re-run of a failure stays a failure however the pull request moved since.
+    it('fails a re-run of a failure into main when the base is an integration branch again', () => {
+        expect(run({ BASE_CHANGED: 'true', BASE_REF: 'main', BASE_FROM: 'int-x' }, 'int-x').status).toBe(1)
     })
 
     it('fails when the event is not a pull request', () => {

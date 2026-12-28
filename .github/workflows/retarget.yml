@@ -9,8 +9,8 @@
 # so a title or body edit makes two jobs of other names, which no ruleset requires. (A job whose `if` is false still
 # reports a check, concluded skipped, which satisfies a required check, and GitHub shows a skipped job's name
 # unevaluated: so no job here has an `if`, and what separates the cases is the name and the step's exit status.) On a
-# base change the jobs run `.github/scripts/retarget.sh`: green for a new base that is an integration branch, red for
-# any other, asking for a push, because a push makes checks.yml run both jobs in full against the new base. The newer
+# base change the jobs run `.github/scripts/retarget.sh`: green for a new base that is an integration branch and is
+# still the pull request's base (read from the API, since a re-run reuses its event), red otherwise, asking for a push, because a push makes checks.yml run both jobs in full against the new base. The newer
 # check of a name is the one that counts, and a push moves the pull request to a new head commit, so the red one is
 # then no longer on it.
 #
@@ -24,7 +24,7 @@ on:
     pull_request:
         types: [edited]
 
-# Least privilege: the jobs read the repository, and nothing else.
+# Least privilege: the jobs read the repository and the pull request, and write nothing.
 permissions: {}
 
 jobs:
@@ -36,6 +36,7 @@ jobs:
         timeout-minutes: 5
         permissions:
             contents: read
+            pull-requests: read # retarget.sh reads the pull request's current base
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -47,6 +48,9 @@ jobs:
                   BASE_CHANGED: ${{ github.event.changes.base != null }}
                   BASE_REF: ${{ github.base_ref }}
                   BASE_FROM: ${{ github.event.changes.base.ref.from }}
+                  PR_NUMBER: ${{ github.event.pull_request.number }}
+                  REPO: ${{ github.repository }}
+                  GH_TOKEN: ${{ github.token }}
 
     pack-and-consume:
         name: ${{ github.event.changes.base && 'pack-and-consume' || 'edit (base unchanged)' }}
@@ -54,6 +58,7 @@ jobs:
         timeout-minutes: 5
         permissions:
             contents: read
+            pull-requests: read # retarget.sh reads the pull request's current base
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -65,3 +70,6 @@ jobs:
                   BASE_CHANGED: ${{ github.event.changes.base != null }}
                   BASE_REF: ${{ github.base_ref }}
                   BASE_FROM: ${{ github.event.changes.base.ref.from }}
+                  PR_NUMBER: ${{ github.event.pull_request.number }}
+                  REPO: ${{ github.repository }}
+                  GH_TOKEN: ${{ github.token }}
