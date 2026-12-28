@@ -22,8 +22,8 @@ import { createEndpoint, enqueueWebhookEventIn, enqueueWebhookEventsIn, listDeli
  *   transaction's tenant, and a change that fails takes it back with it. The simulated database has one connection and
  *   cannot show a transaction's isolation; this is where it is proved.
  * - `enqueueWebhookEventsIn` queues each event for its own team's endpoints, and splits a batch no one statement can
- *   hold on the Data API, by its rows and by its bytes; a batch that fails after its first insert leaves none of it.
- *   What it costs in calls is ../adapters/real/data-api-budget.contract.test.ts's.
+ *   hold on the Data API, by its rows and by its bytes; a change that fails after a batch's inserts takes all of them
+ *   back. What it costs in calls is ../adapters/real/data-api-budget.contract.test.ts's.
  * - `listDeliveriesForOrg` is one team's deliveries, newest first, and its keyset cursor walks a page boundary inside a
  *   batch written in one transaction (one `created_at` to the microsecond) without losing or repeating a row.
  */

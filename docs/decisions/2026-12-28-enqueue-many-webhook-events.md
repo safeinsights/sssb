@@ -7,9 +7,10 @@ event, each an HTTPS call on the RDS Data API. `enqueueWebhookEventsIn(db, trx, 
 is now a call of it, so there is one implementation.
 
 **One call may hold several teams' events**, as `recordAuditEventsIn` does. The endpoints of all the teams named are
-read in one statement (a further one for each 1,000 teams more, for the same limit as the insert's below), and each event is matched to its own team's. The match is made in JavaScript, where the single
-call left it to Postgres, so it compares the ids as Postgres does, whatever their capitals, braces or hyphens: compared
-as text, an event whose team id came in capitals would have been dropped with no error.
+read in one statement (a further one for each 1,000 teams more, for the same limit as the insert's below), and each
+event is matched to its own team's. The match is made in JavaScript, where the single call left it to Postgres, so it
+compares the ids as Postgres does, whatever their capitals, braces or hyphens: compared as text, an event whose team
+id came in capitals would have been dropped with no error.
 
 **An event for another tenant's team queues nothing and is not an error**, as before. Row-level security hides that
 team's endpoints, so to this code it is a team with none. Telling the two apart would take a read of `organizations` on
@@ -33,9 +34,10 @@ engine SQL of its own in the database family, to save one call for each 250 deli
 
 **What a large batch does to the drain.** Queueing sends nothing. A tick starts at most 100 deliveries
 (`DEFAULT_DRAIN_MAX_ITEMS`), none after 16 seconds under a 30-second server limit, and takes the tenants in turn. So
-2,000 deliveries take at least 20 ticks, 100 minutes at one every five minutes; they take no other drain's window, and
-every other tenant keeps its turn. Within the tenant it is different: a tick lists the tenant's oldest due deliveries
-first, whichever team's they are, so an event another of its teams queues later waits until the backlog is nearly gone.
-That was so before, for a loop of single calls. The guide now says it, and safeinsights/sssb#1349 has the design.
+2,000 deliveries take at least 20 ticks, 100 minutes at one every five minutes; every other drain of the tick has a
+window of its own, and every other tenant keeps its turn. Within the tenant it is different: a tick lists the tenant's
+oldest due deliveries first, whichever team's they are, so an event another of its teams queues later waits until the
+backlog is nearly gone. That was so before, for a loop of single calls. The guide now says it, and
+safeinsights/sssb#1349 has the design.
 
 `recordAuditEventsIn` splits nothing, so on the Data API a list of more than 233 rows fails (safeinsights/sssb#1350).
