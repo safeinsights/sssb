@@ -87,7 +87,7 @@ function shownToClerk(request: NextRequest, development: boolean): NextRequest {
     return new NextRequest(request.url, { method: request.method, headers })
 }
 
-const HANDSHAKE_COOKIES = ['__clerk_handshake', '__clerk_handshake_nonce']
+const HANDSHAKE_COOKIE = /^[ \t]*__clerk_handshake(?:_nonce)?[ \t]*=/
 
 /**
  * A `Cookie` header less Clerk's two handshake cookies, every other cookie byte for byte as it was sent.
@@ -104,11 +104,11 @@ const HANDSHAKE_COOKIES = ['__clerk_handshake', '__clerk_handshake_nonce']
  * was shown, and nothing that reads the session behind the proxy reads them.
  */
 function withoutHandshakeCookies(cookie: string): string {
-    // As Clerk's own parser does (the `cookie` package): split on every semicolon, quotes or not, and trim the name.
-    const isHandshake = (pair: string) => HANDSHAKE_COOKIES.some((name) => pair.split('=', 1)[0]?.trim() === name)
+    // As Clerk's own parser reads it (the `cookie` package): a pair ends at any semicolon, quoted or not, needs an `=`,
+    // and has spaces and tabs trimmed from its name.
     return cookie
         .split(';')
-        .filter((pair) => !isHandshake(pair))
+        .filter((pair) => !HANDSHAKE_COOKIE.test(pair))
         .join(';')
 }
 

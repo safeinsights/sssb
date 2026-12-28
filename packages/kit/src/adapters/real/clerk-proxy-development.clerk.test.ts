@@ -49,9 +49,10 @@ function handshakeToken(key: string): string {
 const event = { waitUntil: () => {} } as unknown as NextFetchEvent
 const fetchSpy = vi.fn(() => Promise.reject(new Error('Clerk tried to reach the network')))
 
-async function answerTo(cookie: string, url = PAGE) {
+async function answerTo(cookie: string, url = PAGE, method = 'GET') {
     const { withClerk } = await import('./clerk-proxy')
-    const request = new NextRequest(url, { headers: { cookie, 'sec-fetch-dest': 'document', accept: 'text/html' } })
+    const headers = { cookie, 'sec-fetch-dest': 'document', accept: 'text/html' }
+    const request = new NextRequest(url, { method, headers })
     const response = await withClerk(() => NextResponse.next())(request, event)
     return {
         status: response?.status,
@@ -96,6 +97,15 @@ describe("withClerk around Clerk's own middleware, on a development instance", (
             expect(await answerTo(`${cookie}; ${signedIn}`)).toEqual({ ...page, auth: 'signed-in' })
         },
     )
+
+    test.each(stray)('does not turn a form post into a handshake redirect beside %s', async (_, cookie) => {
+        // With no dev-browser cookie Clerk redirects a GET for a document, and only a GET.
+        const signedOut = { status: 200, location: null, auth: 'signed-out', setCookie: [] }
+        expect(await answerTo(cookie, PAGE, 'POST')).toEqual(signedOut)
+        expect((await answerTo(cookie)).location).toMatch(
+            /^https:\/\/test\.clerk\.accounts\.dev\/v1\/client\/handshake/,
+        )
+    })
 
     test("takes no session from a handshake cookie, not even one this instance's own key signed", async () => {
         const answer = await answerTo(`${DEV_BROWSER}; __clerk_handshake=${handshakeToken(privateKey)}`)

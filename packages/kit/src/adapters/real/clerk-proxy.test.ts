@@ -292,6 +292,8 @@ describe('withClerk', () => {
                 'empty=',
                 '__clerk_handshake_other=1',
                 'x__clerk_handshake=1',
+                '\u00a0__clerk_handshake=1',
+                '__clerk_handshake',
                 '__Clerk_Handshake=1',
                 'v=__clerk_handshake=1',
                 'latin=caf\u00e9',
