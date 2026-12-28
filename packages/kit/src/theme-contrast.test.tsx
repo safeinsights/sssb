@@ -15,7 +15,8 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { THEME_PRIMARY_COLOR_CHOICES } from './core/theme-tokens'
-import { filledPairs, providerTheme, textPairs, themeContrastFailures } from './testing/conformance/theme-contrast'
+import { themeContrastFailures } from './theme-contrast'
+import { filledPairs, providerTheme, textPairs } from './theme-contrast-pairs'
 import { getTenantTheme } from './theme'
 import { AA_TEXT, contrastRatio } from './theme-text'
 
@@ -66,6 +67,13 @@ describe("getTenantTheme: text clears WCAG's minimums (safeinsights/sssb#458, #7
             if (pair.control.endsWith('hover')) continue
             if (contrastRatio('#ffffff', pair.background) >= AA_TEXT) expect(pair.text, pair.control).toBe('#fff')
         }
+    })
+
+    it("judges the seam's sssbAvatar fill, kept beside the text colours it writes", () => {
+        deployment.themeOverride = { other: { sssbAvatar: '#f1f3f5' } }
+        const theme = getTenantTheme('no-such-tenant')
+        expect(theme.other).toMatchObject({ sssbAvatar: '#f1f3f5', sssbText: expect.anything() })
+        expect(themeContrastFailures(theme).map((failure) => failure.control)).toEqual(['user menu initials'])
     })
 
     // An app's own settings go through the identity seam's `themeOverride`; the text colours follow what it makes.

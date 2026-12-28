@@ -4,11 +4,14 @@ import { Avatar, Group, Stack, Text } from '@mantine/core'
 import type { ReactNode } from 'react'
 import { avatarInitials } from './initials'
 
-// Avatars are a dark filled neutral (white initials on near-black): the hash-colored
+// Avatars are a dark filled neutral (white initials on near-black) unless the theme's `other.sssbAvatar` names a fill
+// for the user menu's (../../theme-settings.ts): the hash-colored
 // `color="initials"` variants — and even Mantine's default gray placeholder — land at ~3.7–4.4:1 for
 // many hue+initials combinations and can't clear WCAG AA reliably (Mantine's default autoContrast
 // threshold doesn't align with 4.5:1 either; SSSB's theme sets its own, ../../theme.ts). White-on-dark
 // is ~15:1 for any initials. See docs/build-notes.md.
+
+const DEFAULT_AVATAR = { color: '#fff', background: 'var(--mantine-color-dark-6)' }
 
 /**
  * The one identity row behind both the OrgSwitcher and the UserMenu — an initials avatar plus a
@@ -23,6 +26,7 @@ export function PreviewRow({
     badge,
     rounded = false,
     size = 'md',
+    avatar = DEFAULT_AVATAR,
 }: {
     /** Seeds the initials avatar (org name or person name). */
     name: string
@@ -35,6 +39,8 @@ export function PreviewRow({
     /** Round avatar for people, squared for orgs (mirrors Clerk's org-vs-user distinction). */
     rounded?: boolean
     size?: 'sm' | 'md'
+    /** The initials' text and fill: the user menu passes the theme's (`avatarColors`). */
+    avatar?: { color: string; background: string }
 }) {
     const dim = size === 'sm' ? 30 : 38
     return (
@@ -45,9 +51,7 @@ export function PreviewRow({
                 // Decorative: the title beside it already says the name, so assistive tech skips the
                 // initials rather than read "DO Dana Okoye".
                 aria-hidden
-                styles={{
-                    placeholder: { color: '#fff', background: 'var(--mantine-color-dark-6)' },
-                }}
+                styles={{ placeholder: avatar }}
             >
                 {avatarInitials(name, fallback ?? title)}
             </Avatar>

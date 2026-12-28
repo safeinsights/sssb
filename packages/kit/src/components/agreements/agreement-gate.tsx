@@ -6,6 +6,7 @@ import { useState } from 'react'
 import type { PendingAgreement } from '../../core/agreements'
 import { GateInterstitial } from '../gates/gate-interstitial'
 import { AgreementBody } from './agreement-body'
+import { useMainButtonVariant } from '../parts'
 
 /**
  * The agreements worked example filling the generic gate interstitial: the pending
@@ -16,6 +17,7 @@ import { AgreementBody } from './agreement-body'
  */
 export function AgreementGate({ agreement, onAccept }: { agreement: PendingAgreement; onAccept: () => Promise<void> }) {
     const t = useTranslations('agreements')
+    const mainVariant = useMainButtonVariant()
     const [busy, setBusy] = useState(false)
 
     return (
@@ -29,6 +31,7 @@ export function AgreementGate({ agreement, onAccept }: { agreement: PendingAgree
                 </Text>
                 <AgreementBody bodyMd={agreement.bodyMd} />
                 <Button
+                    variant={mainVariant}
                     data-testid="agreement-accept"
                     loading={busy}
                     onClick={() => {

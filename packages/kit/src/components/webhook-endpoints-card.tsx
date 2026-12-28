@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatInstant } from '../core/time-zone'
 import { useKitFetch } from './kit-fetch'
 import { useDisplayTimeZone } from './time-zone'
+import { useMainButtonVariant } from './parts'
 
 export interface WebhookEndpointItem {
     id: string
@@ -42,6 +43,7 @@ export function WebhookEndpointsCard({
     onDismissSecret: () => void
 }) {
     const t = useTranslations('webhooks')
+    const mainVariant = useMainButtonVariant()
     const [url, setUrl] = useState('')
     const [kinds, setKinds] = useState<string[]>([])
     const [busy, setBusy] = useState(false)
@@ -153,6 +155,7 @@ export function WebhookEndpointsCard({
                         onChange={setKinds}
                     />
                     <Button
+                        variant={mainVariant}
                         loading={busy}
                         disabled={!url.trim() || kinds.length === 0}
                         data-testid="webhook-create"

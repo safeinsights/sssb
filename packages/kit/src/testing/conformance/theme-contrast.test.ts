@@ -2,12 +2,15 @@ import {
     DEFAULT_THEME,
     defaultVariantColorsResolver,
     type MantineColorsTuple,
+    type MantineThemeOverride,
     type VariantColorsResolver,
 } from '@mantine/core'
 import { describe, expect, it } from 'vitest'
 import { deriveThemeText } from '../../theme-text'
 import { getTenantTheme } from '../../theme'
-import { appVariantPairs, providerTheme, themeContrast, themeContrastFailures } from './theme-contrast'
+import { themeContrastFailures } from '../../theme-contrast'
+import { appVariantPairs, providerTheme } from '../../theme-contrast-pairs'
+import { themeContrast } from './theme-contrast'
 
 // The `theme-contrast` check's computation on themes written here. Each app's run holds its own themes; SSSB's run
 // holds the theme `getTenantTheme` gives every primary colour (../../theme-contrast.test.tsx).
@@ -83,7 +86,7 @@ describe("the theme-contrast check, with the app's variant resolver", () => {
     const functions = { variantColorResolver: resolver }
     const theme = { ...getTenantTheme(), ...functions }
     const controls = (variants: readonly string[] = []) =>
-        themeContrastFailures(theme, variants).map((failure) => failure.control)
+        themeContrastFailures(theme, { themeVariants: variants }).map((failure) => failure.control)
 
     it("judges Mantine's variants as the app's resolver paints them, its hover text included", () => {
         expect(controls()).toEqual(
@@ -140,6 +143,62 @@ describe("the theme-contrast check, with the app's variant resolver", () => {
                 : defaultVariantColorsResolver(input)
         const theme = { ...getTenantTheme(), variantColorResolver: gradient }
         expect(appVariantPairs(providerTheme(theme), ['docket'])).toEqual([])
-        expect(themeContrastFailures(theme, ['docket'])).toEqual([])
+        expect(themeContrastFailures(theme, { themeVariants: ['docket'] })).toEqual([])
+    })
+})
+
+/**
+ * The main button variant the theme names (`other.sssbMainButtonVariant`) and the user menu's initials
+ * (`other.sssbAvatar`), safeinsights/sssb#1247.
+ */
+describe("the theme-contrast check, with SSSB's own theme settings", () => {
+    /** An app's variant `cta`: `text` on `fill`, at rest and on hover. */
+    const cta = (text: string, fill: string): VariantColorsResolver => {
+        return (input) =>
+            input.variant === 'cta'
+                ? { background: fill, hover: fill, color: text, border: 'none' }
+                : defaultVariantColorsResolver(input)
+    }
+    const named = (other: Record<string, unknown>): MantineThemeOverride => {
+        const theme = getTenantTheme()
+        return { ...theme, other: { ...theme.other, ...other } }
+    }
+    const failing = (theme: MantineThemeOverride, options?: Parameters<typeof themeContrastFailures>[1]) =>
+        themeContrastFailures(theme, options).map((failure) => failure.control)
+
+    it('judges a named main button variant, at rest and on hover, with no themeVariants naming it', () => {
+        const theme = named({ sssbMainButtonVariant: 'cta' })
+        const pale = { themeFunctions: { variantColorResolver: cta('#ffffff', '#ffd43b') } }
+        expect(failing(theme, pale)).toEqual(['main button (cta)', 'main button (cta), hover'])
+        const dark = { themeFunctions: { variantColorResolver: cta('#ffffff', '#0b3d91') } }
+        expect(failing(theme, dark)).toEqual([])
+        // The resolver on the theme itself is as good as one passed beside it.
+        expect(failing({ ...theme, variantColorResolver: cta('#ffffff', '#ffd43b') })).toContain('main button (cta)')
+    })
+
+    it('refuses a named variant it cannot judge', () => {
+        const theme = named({ sssbMainButtonVariant: 'cta' })
+        // Without the app's resolver Mantine answers nothing for it.
+        expect(() => themeContrastFailures(theme)).toThrow(/sssbMainButtonVariant "cta".*themeFunctions/)
+        const gradient = { themeFunctions: { variantColorResolver: cta('#ffffff', 'linear-gradient(red, blue)') } }
+        expect(() => themeContrastFailures(theme, gradient)).toThrow(/cannot measure/)
+    })
+
+    it("judges a variant of Mantine's own, and nothing where none is named", () => {
+        expect(failing(named({ sssbMainButtonVariant: 'light' }))).toEqual([])
+        expect(failing(getTenantTheme())).toEqual([])
+    })
+
+    it('holds the initials to 4.5:1 on the fill the theme names', () => {
+        for (const fill of ['#f1f3f5', 'yellow', 'lime.3', 'var(--mantine-color-gray-1)']) {
+            expect(failing(named({ sssbAvatar: fill })), fill).toEqual(['user menu initials'])
+        }
+        for (const fill of ['#0b3d91', 'grape', 'grape.9', 'var(--mantine-primary-color-filled)']) {
+            expect(failing(named({ sssbAvatar: fill })), fill).toEqual([])
+        }
+    })
+
+    it('refuses a fill Mantine cannot measure', () => {
+        expect(() => themeContrastFailures(named({ sssbAvatar: 'tomato' }))).toThrow(/Not a colour Mantine can measure/)
     })
 })

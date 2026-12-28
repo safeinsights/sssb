@@ -7,6 +7,7 @@ import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react'
 import type { AuthenticatorKey } from '../../ports/second-factor'
 import { DemoFill } from '../demo-fill'
 import { CopyButton } from './copy-button'
+import { useMainButtonVariant } from '../parts'
 
 /** Why a code was not taken, as `SecondFactorOutcome`'s refusals say it. */
 export type SetupError = 'invalid-code' | 'too-many-attempts' | 'failed'
@@ -52,6 +53,7 @@ export function AuthenticatorSetup({
     onCancel: () => void
 }) {
     const t = useTranslations('auth')
+    const mainVariant = useMainButtonVariant()
     const id = useId()
     const [code, setCode] = useState('')
     const field = useRef<HTMLInputElement>(null)
@@ -113,7 +115,7 @@ export function AuthenticatorSetup({
                         {t(ERROR_COPY[error])}
                     </Text>
                 ) : null}
-                <Button type="submit" loading={busy} data-testid="security-setup-confirm">
+                <Button variant={mainVariant} type="submit" loading={busy} data-testid="security-setup-confirm">
                     {t('securitySetupConfirm')}
                 </Button>
                 <Button variant="subtle" disabled={busy} onClick={onCancel} data-testid="security-cancel">

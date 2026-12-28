@@ -246,7 +246,8 @@
         "./testing/contract": "./src/testing/contract.ts",
         "./testing/e2e": "./dist/testing/e2e.js",
         "./testing/session-org": "./src/testing/session-org.ts",
-        "./theme": "./src/theme.ts"
+        "./theme": "./src/theme.ts",
+        "./theme-contrast": "./src/theme-contrast.ts"
     },
     "dependencies": {
         "@anthropic-ai/sdk": "^1.23.0",

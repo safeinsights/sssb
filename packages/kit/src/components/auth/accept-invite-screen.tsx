@@ -5,6 +5,7 @@ import { useForm } from '@mantine/form'
 import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
 import { useState } from 'react'
+import { useScreenParts } from '../parts'
 
 /**
  * Shared shell for every accept-invite state — the fake name-form flow below AND the real
@@ -73,6 +74,7 @@ export function AcceptInviteScreen({
     onSignIn: () => void
 }) {
     const t = useTranslations('acceptInvite')
+    const parts = useScreenParts({})
     const [busy, setBusy] = useState(false)
     const form = useForm({
         initialValues: { name: '' },
@@ -116,7 +118,7 @@ export function AcceptInviteScreen({
                             required
                             {...form.getInputProps('name')}
                         />
-                        <Button type="submit" loading={busy} data-testid="accept-submit">
+                        <Button type="submit" loading={busy} data-testid="accept-submit" {...parts.button('primary')}>
                             {t('acceptButton')}
                         </Button>
                         {/* Clickwrap notice: joining ALSO records acceptance of the tenant's

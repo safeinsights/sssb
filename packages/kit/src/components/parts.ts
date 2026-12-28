@@ -1,4 +1,4 @@
-import { Box, Container, type MantineSize } from '@mantine/core'
+import { Box, Container, useMantineTheme, type MantineSize } from '@mantine/core'
 import {
     createContext,
     createElement,
@@ -8,6 +8,7 @@ import {
     type ReactNode,
     type Ref,
 } from 'react'
+import { mainButtonVariantOf } from '../theme-settings'
 
 /**
  * A part of one of SSSB's page screens that takes a class (`classNames`) and inline styles (`styles`), and carries
@@ -50,6 +51,15 @@ export interface ScreenLayoutProps extends ScreenLayoutOptions {
 }
 
 export const ScreenLayoutContext = createContext<ScreenLayoutOptions>({})
+
+/**
+ * The `variant` of SSSB's main buttons, the ones filled in the theme's colour: the theme's
+ * `other.sssbMainButtonVariant` (`../theme-settings.ts`), `undefined` where unset. A main button that is no part of a
+ * screen takes it from here; a `primaryButton` part carries it already (`useScreenParts`).
+ */
+export function useMainButtonVariant(): string | undefined {
+    return mainButtonVariantOf(useMantineTheme())
+}
 
 /** The attributes `partProps` gives a part's element. */
 export interface PartProps {
@@ -95,8 +105,8 @@ export interface ScreenParts {
     /** The `root`, `heading` or `table` part. */
     part: (name: 'root' | 'heading' | 'table', structure?: CSSProperties) => PartProps
     card: (structure?: CSSProperties) => CardPartProps
-    /** Every button is `button` and the part of its weight. */
-    button: (weight: ButtonWeight, structure?: CSSProperties) => PartProps
+    /** Every button is `button` and the part of its weight; a primary one carries the theme's main button variant. */
+    button: (weight: ButtonWeight, structure?: CSSProperties) => PartProps & { variant?: string }
 }
 
 /**
@@ -126,6 +136,7 @@ export function useScreenParts(props: ScreenLayoutOptions): ScreenParts {
     const embedded = merged.embedded ?? false
     const bare = merged.bare ?? false
     const layout = { classNames: merged.classNames, styles: merged.styles }
+    const mainVariant = useMainButtonVariant()
     return {
         embedded,
         part: (name, structure) => partProps(name, layout, structure ? { structure } : {}),
@@ -133,8 +144,10 @@ export function useScreenParts(props: ScreenLayoutOptions): ScreenParts {
             ...partProps('card', layout, structure ? { structure } : {}),
             ...(bare ? {} : { withBorder: true, padding: 'lg' as const, radius: 'md' as const }),
         }),
-        button: (weight, structure) =>
-            partProps<ScreenPart>(['button', `${weight}Button`], layout, structure ? { structure } : {}),
+        button: (weight, structure) => ({
+            ...partProps<ScreenPart>(['button', `${weight}Button`], layout, structure ? { structure } : {}),
+            ...(weight === 'primary' && mainVariant ? { variant: mainVariant } : {}),
+        }),
     }
 }
 
