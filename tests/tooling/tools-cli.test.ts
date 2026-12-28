@@ -533,6 +533,7 @@ picked.forEach(add)
 const listing = {
     projects: projects.map((p) => ({ name: p.name, dependencies: p.dependencies ?? [], teardown: p.teardown ?? null })),
     reached: [...seen],
+    runnable: [...seen],
 }
 process.stdout.write('[dotenv] injecting env from .env\\n')
 if (process.env.SSSB_PLAYWRIGHT_LISTING) fs.writeFileSync(process.env.SSSB_PLAYWRIGHT_LISTING, JSON.stringify(listing))
@@ -950,6 +951,76 @@ process.exit(run.status ?? 1)
             }
             for (const run of runs.filter((r) => r.tests.length > 0)) expect(run.result.status).toBe(0)
         }, 120_000)
+
+        // A skipped test is listed, and weighs nothing in Playwright's split, so it can be all a shard gets.
+        it('fails a shard that has skipped tests alone, set-up and teardown aside', () => {
+            const { root, runShard } = realApp(
+                'ci-shards-skipped',
+                [
+                    'module.exports = {',
+                    "    testDir: './t', workers: 1,",
+                    '    projects: [',
+                    "        { name: 'setup', testMatch: /setup\\.spec/ },",
+                    "        { name: 'chromium', testMatch: /main-\\w\\.spec/, dependencies: ['setup'] },",
+                    '    ],',
+                    '}',
+                ],
+                { setup: ['set up'], 'main-a': ['a1', 'a2', 'a3'] },
+            )
+            write(
+                path.join(root, 'apps/alpha/t/main-z.spec.cjs'),
+                "require('@playwright/test').test.skip('z', () => {})\n",
+            )
+            const [first, second] = matrix(root, ['--e2e-shards', '2']).shards.map(runShard)
+            expect(second!.result.status).not.toBe(0)
+            expect(second!.result.stderr).toContain('has no test to run (none, or skipped ones alone)')
+            expect(first!.result.status, first!.result.stderr).toBe(0)
+        }, 120_000)
+
+        // The matrix finds the project by the config's text. A name it cannot see must not be split.
+        it('refuses a shard that would run a `destructive` project the matrix did not find', () => {
+            const { root, runShard } = realApp(
+                'ci-shards-hidden-destructive',
+                [
+                    "const wipes = ['destr', 'uctive'].join('')",
+                    'module.exports = {',
+                    "    testDir: './t',",
+                    "    projects: [{ name: 'chromium', testMatch: /main/ }, { name: wipes, testMatch: /wipe/ }],",
+                    '}',
+                ],
+                { main: ['1'], wipe: ['wipe'] },
+            )
+            const shards = matrix(root, ['--e2e-shards', '2']).shards
+            expect(shards.map((shard) => shard.name)).toEqual(['alpha-1-of-2', 'alpha-2-of-2'])
+            const runs = shards.map(runShard)
+            const refused = runs.filter((run) => run.result.status !== 0)
+            expect(refused).toHaveLength(1)
+            expect(refused[0]!.result.stderr).toContain("Write `name: 'destructive'` literally")
+            expect(runs.flatMap((run) => run.tests)).not.toContain('destructive wipe')
+        }, 120_000)
+
+        it.each<[string, boolean]>([
+            ['playwright test', false],
+            ['NEXT_TELEMETRY_DISABLED=1 playwright test', false],
+            ['playwright test && playwright test -c other.config.cjs', true],
+            ['playwright test --workers=1', true],
+        ])(
+            'warns that splitting leaves `test:e2e` out when it is %j: %s',
+            (script, warns) => {
+                const { root, runShard } = realApp('ci-shards-script', ["module.exports = { testDir: './t' }"], {
+                    one: ['1'],
+                    two: ['2'],
+                })
+                write(
+                    path.join(root, 'apps/alpha/package.json'),
+                    JSON.stringify({ name: 'alpha', scripts: { 'test:e2e': script } }),
+                )
+                const run = runShard(matrix(root, ['--e2e-shards', '2']).shards[0]!)
+                expect(run.result.status, run.result.stderr).toBe(0)
+                expect(run.result.stdout.includes('WARNING: the shards run `playwright test`, not')).toBe(warns)
+            },
+            120_000,
+        )
     })
 
     it('appends `matrix=<json>` to $GITHUB_OUTPUT when it is set', () => {
