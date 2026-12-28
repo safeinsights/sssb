@@ -207,6 +207,16 @@ export const DRILLS = [
         test: 'apps/showcase/tests/contract/close-idle-tickets.contract.test.ts',
         fails: 'reopened while the sweep waits on it stays open',
     },
+    {
+        id: 'job-kinds-a-person-may-start',
+        file: 'apps/showcase/src/app/api/jobs/route.ts',
+        take: "typeof kind !== 'string' || !startableJobKinds.includes(kind)",
+        leave: "typeof kind !== 'string'",
+        suite: 'unit',
+        project: 'showcase-routes',
+        test: 'apps/showcase/src/app/api/jobs/route.test.ts',
+        fails: '400 for close-idle-tickets, which no person may start',
+    },
     // ---- credentials ----
     {
         id: 'token-revoked',

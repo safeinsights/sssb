@@ -625,6 +625,7 @@ a lint fence enforces the direction. Each module there is the app-side half of o
 | `db/rls-proofs.ts`                            | tenant-isolation proofs for those tables                                                                                                                                                                                      | an empty async body                                 |
 | `personal-data.ts`                            | the personal-data policy, and every table classified: what erasure does to the tables that name a person (required)                                                                                                           | `tables: []`, `noPersonalData: [...]`, `covers: []` |
 | `jobs.ts`                                     | your background job kinds + handlers                                                                                                                                                                                          | `[] as const`, `{}`                                 |
+| `job-settings.ts`                             | what `jobs.ts` re-exports about those kinds: schedules, notices, retries; it loads no handler                                                                                                                                 | `serviceManagedOrgSlugs = []`                       |
 | `digest.ts`                                   | the rows the framework's scheduled digest summarizes                                                                                                                                                                          | `async () => []`                                    |
 | `actors.ts`                                   | your simulated counterparties for dev/demo                                                                                                                                                                                    | `actors = []`, `type ActorId = never`               |
 | `simulator.ts`                                | your extra Simulator tabs + feature flags                                                                                                                                                                                     | `flags = []`                                        |
@@ -1612,7 +1613,7 @@ exist, a changed or mistyped setting (a migrator of your own infra needs `AUTH_T
     submit a `Job` through SSSB's rules (creating one needs a member who is not restricted), so a job a person starts is
     one your own rules let them start: authorize it on a subject of your app's, and pass `submitJob` their id as
     `requestedBy`. Its end then goes to them, while they still have standing. A job no person submitted, a scheduled
-    run, has no one to tell, so set its kind's `jobNotify` to `'never'` (`apps/<app>/src/app-config/jobs.ts`) to skip the
+    run, has no one to tell, so set its kind's `jobNotify` to `'never'` (`apps/<app>/src/app-config/job-settings.ts`) to skip the
     lookup. The scheduled digest email goes to an org admin, or else the first member, so in a deployment it has no
     recipient. Address your own notifications to the people your app knows (`notifyMember` with a membership you
     build).

@@ -54,10 +54,12 @@ are the framework's). You register the app side, and never edit a framework unio
 2. **Register** in `src/app-config/jobs.ts`: add the kind to `appJobKinds` and the handler to `appJobHandlers`. The
    framework composes `framework ∪ app` for `isJobKind` and the handler map.
    Every kind notifies its team's admins and staff when it ends, completed or failed. A routine or frequent kind, and one
-   whose handler tells them itself (they would get two notices a run), says otherwise in the optional `jobNotify` export of the same file (`'failure'` or `'never'`; the guide's jobs rule has the shape).
-3. **Submit path** (a kind only a schedule starts has none, and a route that takes the kind from
-   its request must refuse it: go to step 4): a route creates the job with `submitJob`
-   (`@sssb/kit/db/jobs`) over the jobs port, after
+   whose handler tells them itself (they would get two notices a run), says otherwise in the optional `jobNotify` export
+   of `src/app-config/job-settings.ts` (`'failure'` or `'never'`; the guide's jobs rule has the shape). That file holds
+   the kinds' settings and `src/app-config/jobs.ts` re-exports it (`export * from './job-settings'`; an app without the
+   file adds both): import types and plain values there, never a handler or a db module.
+3. **Submit path** (a kind only a schedule starts has none, and a route that takes the kind from its request must refuse
+   it: go to step 4): a route creates the job with `submitJob` (`@sssb/kit/db/jobs`) over the jobs port, after
    `authorize(user, orgId, 'create', { type: 'Job', orgId })`, passing `requestedBy: user.id` (and, for a handler
    that tells the person who asked, `payload: { requestedBy: user.id }`): when the team has no
    admin or staff to tell, the job's end reaches the person who started it. Under a fixed org source (`params.auth.orgSource`)
@@ -68,16 +70,18 @@ are the framework's). You register the app side, and never edit a framework unio
    that app's own, which a generated app does not have. Job authorization rides the framework's `Job` subject, so no
    new ability rules unless your kind implies a new entity.
 4. **Recurring?** A deployment has no seed, so a seed row alone never runs there. If every team runs the kind, name it
-   in the seam's `teamSchedules` in `src/app-config/jobs.ts`
+   in the seam's `teamSchedules` in `src/app-config/job-settings.ts`
    (`export const teamSchedules: Partial<Record<AppJobKind, ScheduleSpec>> = { '<kind>': { type: 'daily', atUtcHour: 2, atUtcMinute: 0 } }`,
    `ScheduleSpec` from `@sssb/kit/core/schedules`): the scheduled tick and the seeder give every team its schedule.
    If a team opts in, the route that turns it on calls `ensureTeamSchedule` (`@sssb/kit/db/schedules`) inside its
    `withTenant`, after it authorizes. The conformance suite's `job-schedules` check fails an app kind only the seed's
-   `jobSchedules` schedules. If the static demo shows the kind, pass the same map as `useDemoWorld`'s `teamSchedules`.
+   `jobSchedules` schedules. If the static demo shows the kind, pass the same map, imported from
+   `src/app-config/job-settings.ts` (never `src/app-config/jobs.ts`), as `useDemoWorld`'s `teamSchedules`.
 5. **Colocated test** beside the handler: it is what runs your handler. With stub ports, the reference app's
    `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/jobs/export-tickets.test.ts`; for a sweep, over the
    simulated database, from the scheduled drain to the notices and at a team's midnight,
-   `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/jobs/close-idle-tickets.test.ts`. On `pnpm dev`, Simulator → Jobs lists the app's jobs and runs what is queued (or, with the world
+   `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/jobs/close-idle-tickets.test.ts`. On
+   `pnpm dev`, Simulator → Jobs lists the app's jobs and runs what is queued (or, with the world
    clock, what is due), so you can watch a real one there too. The static demo's panel has a Jobs tab, but its jobs are the in-memory world's: a job the
    composition root starts with `world.startJob('<kind>')` walks the status timeline (held while the `jobs-held` flag
    is on) without running your handler. Mirror a new demo surface there, in `src/demo-static/app.tsx`, if the slice
