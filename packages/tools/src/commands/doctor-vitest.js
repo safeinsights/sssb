@@ -1,9 +1,10 @@
 // @ts-check
 // How `sssb doctor` asks Vitest what would actually run (ADR-0014 part 3), instead of reading the config: `vitest
 // list --filesOnly` with each config that could run an app's tests (it loads the config and globs, and runs no
-// globalSetup), then a full `vitest list` with only the configs that must list check names, each read back as JSON
-// from a file (stdout carries Vite's warnings beside it). What a CI step adds on its command line is not here to see
-// (doctor reports what its scripts add).
+// globalSetup), then a `vitest list` of test names with only the configs that must list check names, of only the files
+// that can prove one (every name it lists means importing its file), each read back as JSON from a file (stdout carries
+// Vite's warnings beside it). What a CI step adds on its command line is not here to see (doctor reports what its
+// scripts add).
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -112,12 +113,17 @@ function vitestCli(cwd) {
 }
 
 /** The environment variable that sets the limit on one `vitest list`, in seconds. */
-const TIMEOUT_ENV = 'SSSB_DOCTOR_VITEST_TIMEOUT'
+export const TIMEOUT_ENV = 'SSSB_DOCTOR_VITEST_TIMEOUT'
 
-/** The limit on one `vitest list`, in whole milliseconds: `SSSB_DOCTOR_VITEST_TIMEOUT` seconds when set, else 120 s. */
-function listTimeoutMs() {
-    const seconds = Number(process.env[TIMEOUT_ENV])
-    return Number.isFinite(seconds) && seconds > 0 ? Math.min(Math.ceil(seconds * 1000), 2 ** 31 - 1) : 120_000
+/**
+ * The limit on one `vitest list`, in whole milliseconds: `SSSB_DOCTOR_VITEST_TIMEOUT` seconds when set, else
+ * `fallbackSeconds` (`sssb ci` asks for more than a bare `sssb doctor`, for a slow runner).
+ * @param {number} [fallbackSeconds]
+ */
+export function listTimeoutMs(fallbackSeconds = 120) {
+    const set = Number(process.env[TIMEOUT_ENV])
+    const seconds = Number.isFinite(set) && set > 0 ? set : fallbackSeconds
+    return Math.min(Math.ceil(seconds * 1000), 2 ** 31 - 1)
 }
 
 /** The exit code the launcher gives when it stopped Vitest at the limit. */
@@ -143,15 +149,16 @@ child.on('exit', (code) => { clearTimeout(timer); stop(); process.exit(code ?? 1
 /** @typedef {{ file: string, projectName?: string }} ListedFile */
 
 /**
- * `vitest list --json=<file>`, with `--filesOnly` or not, from `run.cwd`, selecting `projects` (none: all). Returns
+ * `vitest list --json=<file>`, with `--filesOnly` or not, from `run.cwd`, selecting `projects` (none: all) and the test
+ * files `filters` match (none: all; an absolute path matches every test file whose path starts with it). Returns
  * what it listed, or the error Vitest stopped with (a test file that throws while it is collected stops the list,
  * and Vitest then writes no JSON at all). A listing that runs past `timeoutMs` is killed, its workers with it, and
  * reported as an error with `timedOut`, so nothing it waits on can hang doctor.
  * @param {VitestRun} run
- * @param {{ filesOnly?: boolean, projects?: readonly string[], timeoutMs?: number }} [options]
+ * @param {{ filesOnly?: boolean, projects?: readonly string[], filters?: readonly string[], timeoutMs?: number }} [options]
  * @returns {{ ok: true, listed: ListedTest[] } | { ok: false, error: string, timedOut?: true }}
  */
-export function vitestList(run, { filesOnly = false, projects = [], timeoutMs = listTimeoutMs() } = {}) {
+export function vitestList(run, { filesOnly = false, projects = [], filters = [], timeoutMs = listTimeoutMs() } = {}) {
     const cli = vitestCli(run.cwd)
     if (cli === null) return { ok: false, error: `no vitest is installed for ${run.cwd}` }
     const scratch = mkdtempSync(path.join(tmpdir(), 'sssb-doctor-'))
@@ -161,6 +168,7 @@ export function vitestList(run, { filesOnly = false, projects = [], timeoutMs = 
         if (filesOnly) args.push('--filesOnly')
         if (run.config) args.push('--config', run.config)
         for (const project of projects) args.push('--project', project)
+        args.push(...filters)
         const result = spawnSync(process.execPath, ['-e', LAUNCHER, String(timeoutMs), ...args], {
             cwd: run.cwd,
             encoding: 'utf8',

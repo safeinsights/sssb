@@ -286,6 +286,14 @@ const UNIT_RUN = ['test:unit']
 const BLOB_DIR = '.vitest-reports'
 
 /**
+ * The limit on each `vitest list` of CI's doctor run, where SSSB_DOCTOR_VITEST_TIMEOUT sets none: well over a bare
+ * `sssb doctor`'s 120 s, since a shared runner can be many times slower, and a caller of app-checks.yml cannot set the
+ * variable. Doctor waits out one such limit at most, and both jobs that run it have longer (`timeout-minutes` in
+ * app-checks.yml: 30 and 45).
+ */
+const CI_LIST_SECONDS = 600
+
+/**
  * The most Vitest shards a unit run splits into, as app-checks.yml's `unit-shards` input allows.
  */
 export const MAX_UNIT_SHARDS = 8
@@ -469,7 +477,8 @@ export async function run(args) {
         // the workspace names: an app the workspace's packages do not reach fails here, with doctor's own line.
         const { doctorFor } = await import('./doctor.js')
         const named = apps.map((app) => path.join(root, app))
-        const doctor = async () => doctorFor({ dir: path.join(root, apps[0] ?? '.'), defaulted: false, named })
+        const doctor = async () =>
+            doctorFor({ dir: path.join(root, apps[0] ?? '.'), defaulted: false, named, listSeconds: CI_LIST_SECONDS })
         checks.push(['doctor', doctor, ['--app', path.join(root, apps[0] ?? '.')]])
         const { run: checkE2e } = await import('./check-e2e.js')
         for (const app of apps) checks.push(['check-e2e', checkE2e, ['--app', path.join(root, app)]])

@@ -469,10 +469,14 @@ than `isolated`, pnpm's default (`pnp` or `hoisted`, from `pnpm-workspace.yaml`,
 or a `--config.node-linker` flag): every app needs its own `@sssb/kit` linked to its own seam, which `hoisted` cannot
 give, and under `pnp` scripts run under Plug'n'Play, where Vitest's listing never finishes; nothing else is checked
 until it is. It fails the same way while `.pnp.cjs` is left at the root, since `pnpm run` keeps loading it after the
-setting is gone: delete it and reinstall. Each `vitest list` doctor runs is stopped after 120 seconds, with every
-process it started (on macOS and Linux; on Windows only Vitest's own process; `SSSB_DOCTOR_VITEST_TIMEOUT`, in
-seconds, changes the limit), so a listing that never finishes is a problem doctor names rather than a hang; after one
-listing runs out of time, doctor does not wait on the rest. It also fails a second copy of
+setting is gone: delete it and reinstall. Test names are listed only from the files that can prove a check, your
+`apps/<app>/src/sssb.conformance.test.ts` and the files under `apps/<app>/tests/contract/`, so doctor imports no other
+test file (one that throws as it is collected is your test run's to report). Each `vitest list` doctor runs is stopped
+after 120 seconds, or 600 under `sssb ci`, which the workflow runs (its caller cannot set the variable below, since an
+`env` of yours does not reach a reusable workflow). It is stopped with every process it started (on macOS and Linux; on
+Windows only Vitest's own process), and `SSSB_DOCTOR_VITEST_TIMEOUT`, in seconds, sets the limit in either place. So a
+listing that never finishes is a problem doctor names rather than a hang: it says doctor could not tell, never that
+tests would not run, and after one listing runs out of time, doctor does not wait on the rest. It also fails a second copy of
 any peer `@sssb/kit` declares (React, Next,
 Kysely...), an importer of the framework anywhere in the workspace that does not run on its own seam or declares it as
 a `link:` (which the next `pnpm add <pkg>` for the app unlinks) or by a name that no workspace package, or several,
