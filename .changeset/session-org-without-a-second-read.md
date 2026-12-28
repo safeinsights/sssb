@@ -34,9 +34,12 @@ authorize(user, org.id, 'read', { type: 'Item', orgId: org.id })
 // then db.withTenant(org.tenantId, …)
 ```
 
-If your app still has the generated Items example and you mean to run `sssb remove-items`, make this change to
-`src/app/api/items/route.ts` as the generated app has it first, or run the command before you upgrade: the new command
-expects it, and otherwise refuses, naming the file.
+If your app still has the generated Items example and you mean to remove it, run `sssb remove-items` before you upgrade:
+the new command expects the new items route, and otherwise refuses, naming the file. Once you have upgraded, replace
+`src/app/api/items/route.ts` with
+[this release's](https://github.com/safeinsights/sssb/blob/v0.41.0/apps/starter/src/app/api/items/route.ts) before you
+run it: the lines above are only part of what changed there (the imports, the POST and its audit row did too). If you
+keep Items, that file is the worked example of this change, and your route works without it.
 
 **Now deletable.** A helper of your own that resolves the session's tenant and team ids with the two lookups, passes them
 along to save reading them again, or keeps them for the request. Keep one that resolves a team for a token, a job or an
