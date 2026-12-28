@@ -73,6 +73,7 @@ export async function runDataApiOwnerPass(server: ContractServer, subject?: Owne
                 superuser: server.superuser,
                 maintenanceDatabase: server.maintenanceDatabase,
                 connect,
+                // As the port's own `migrateToLatest` runs them (./db-data-api.ts), over the registry the pass hands it.
                 migrate: async (ownerDb, registry) => {
                     const { emulator: asOwner, login } = opened.get(ownerDb)!
                     const from = asOwner.calls.length

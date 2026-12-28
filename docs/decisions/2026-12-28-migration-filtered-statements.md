@@ -13,7 +13,8 @@ such a statement (`packages/kit/src/db/migration-row-security.ts`).
   `FORCE` on both tables and a row pointing at nothing: `ADD CONSTRAINT ... FOREIGN KEY` succeeds and
   `convalidated` is true. From a table without row-level security to one with `FORCE`, it fails on a row that is good.
   With `FORCE` lifted on both, it finds the orphan. `ADD COLUMN ... REFERENCES` without a default, and a key in
-  `CREATE TABLE`, are not refused: there are no values to check.
+  `CREATE TABLE`, are not refused: there are no values to check. A key added by a statement of its own is, even to a
+  column that is still empty, since the check cannot tell; lifting `FORCE` around it does no harm.
 - **Around each migration, not on the role or the connection.** Setting it transaction-locally before each `up` and
   putting it back after lets the message name the migration, lets one be excepted, works on both transports, and cannot
   reach the proofs, which need the policies applied. The pass fails if a transport ran a migration from any registry but the one
@@ -24,14 +25,15 @@ such a statement (`packages/kit/src/db/migration-row-security.ts`).
   read it with nothing threaded through, and an app finds the three in one file. Each entry names one of the app's
   migrations and a reason. Unlike its siblings, an entry the check did not need is not failed as stale: finding out
   would take running the migration twice.
-- **An app's `down`s run too,** newest first, in a transaction that is rolled back. SSSB never runs one, so a `DELETE` there was
-  the least likely to be noticed. A `down` that fails for a reason of its own is a warning that names what went unread,
-  not a failure: whether an app keeps its `down`s working is not this check's to decide.
+- **An app's `down`s run too,** newest first, each in a savepoint, in a transaction that is rolled back. SSSB never
+  runs one, so a `DELETE` there was the least likely to be noticed. A `down` that fails for a reason of its own (one that
+  throws because it cannot be undone) is a warning, not a failure, and the older ones still run: whether an app keeps
+  its `down`s working is not this check's to decide.
 - **`check_function_bodies` goes off with it.** Creating a function in the SQL language plans its body, so one that
   names a forced table was refused though the migration never ran it. The superuser's passes still check bodies.
 
-What it does not see: a statement not reached on an empty database (the body of a loop over the tenants), and a refusal
-a migration catches itself. Not putting a tenant there for the loops was a choice: every right loop would then need
+What it does not see: a statement not reached on an empty database (the body of a loop over the tenants, a branch on what
+a table holds, a function or a trigger that runs once a row), and a refusal a migration catches and does not throw again. Not putting a tenant there for the loops was a choice: every right loop would then need
 an exception, and a wrong one is rarer than a plain backfill.
 
 The framework's migrations, both apps' and the fixture's pass, `up` and `down`.

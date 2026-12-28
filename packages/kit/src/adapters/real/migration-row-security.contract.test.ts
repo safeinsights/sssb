@@ -166,11 +166,47 @@ describe('the owner pass refuses', () => {
         )
     })
 
+    const deletes = async (db: Db) => {
+        await sql`DELETE FROM dockets WHERE status = 'void'`.execute(db)
+    }
+
     test('a DELETE in a down', async () => {
-        const down = async (db: Db) => {
-            await sql`DELETE FROM dockets WHERE status = 'void'`.execute(db)
-        }
-        expectRefused(await passWith({ '1901_void': { up: async () => {}, down } }), 'migration 1901_void (its down)')
+        expectRefused(
+            await passWith({ '1901_void': { up: async () => {}, down: deletes } }),
+            'migration 1901_void (its down)',
+        )
+    })
+
+    // Both transports: each down has a savepoint, which each driver makes its own way.
+    test.for(['pg', 'data-api'] as const)(
+        'a DELETE in a down older than ones that fail for reasons of their own, through %s',
+        async (through) => {
+            const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+            onTestFinished(() => warned.mockRestore())
+            const more: Record<string, Migration> = {
+                '1901_void': { up: async () => {}, down: deletes },
+                '1902_statement': {
+                    up: async () => {},
+                    down: async (db) => {
+                        await sql`DROP TABLE never_made`.execute(db)
+                    },
+                },
+                '1903_irreversible': { up: async () => {}, down: () => Promise.reject(new Error('irreversible')) },
+            }
+            expectRefused(await passWith(more, {}, through), 'migration 1901_void (its down)')
+            expect(downsWarned(warned)).toEqual([
+                expect.stringMatching(/migration 1903_irreversible failed.*irreversible/),
+                expect.stringMatching(/migration 1902_statement failed.*never_made/),
+            ])
+        },
+    )
+
+    test('a refusal a down throws again as the cause of an error of its own', async () => {
+        const down = (db: Db) =>
+            deletes(db).catch((cause: unknown) => {
+                throw new Error('cleanup failed', { cause })
+            })
+        expectRefused(await passWith({ '1901_void': { up: async () => {}, down } }), 'filters on "dockets"')
     })
 
     test('a foreign key added between tables with FORCE, until it is lifted on both', async () => {
@@ -226,6 +262,7 @@ const right: Record<string, Migration> = {
             await dropTouched(db)
         },
     },
+    // Never reached: there is no tenant. A loop's body, right or wrong, is not judged.
     '1902_loop': {
         async up(db) {
             await loopOverTenants.execute(db)
@@ -239,6 +276,15 @@ const right: Record<string, Migration> = {
         },
         async down(db) {
             await sql`DROP FUNCTION touch_dockets()`.execute(db)
+        },
+    },
+    '1905_key': {
+        async up(db) {
+            for (const table of ['docket_stamps', 'dockets']) await lift(db, table)
+            await addKey(db)
+            // Not kept: the fixture's proofs, which run next, stamp dockets that do not exist.
+            await sql`ALTER TABLE docket_stamps DROP CONSTRAINT stamps_docket`.execute(db)
+            for (const table of ['docket_stamps', 'dockets']) await force(db, table)
         },
     },
     '1904_one_tenant': {

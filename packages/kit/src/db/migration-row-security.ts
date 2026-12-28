@@ -20,8 +20,8 @@ import type { DB } from './schema'
  * because it sets each tenant in turn.
  *
  * What it does not see: a statement the migration never reaches on an empty database (the body of a loop over the
- * tenants, of which there are none, right or wrong), and a refusal the migration catches in a block of its own
- * (plpgsql's `EXCEPTION`).
+ * tenants, of which there are none, right or wrong; a branch on what a table holds; a trigger or a function that runs
+ * once a row), and a refusal the migration catches and does not throw again (plpgsql's `EXCEPTION`).
  *
  * `check_function_bodies` goes off with it: creating a function in the SQL language plans its body, which would refuse
  * one that names a forced table though the migration never runs it. The superuser's passes migrate with it on.
@@ -65,12 +65,24 @@ export class FilteredMigrationError extends Error {
 /** Postgres's refusal under `row_security = off`, in either transport's error, with the table it names. */
 const REFUSAL = /query would be affected by row-level security policy for table "([^"]+)"/
 
+/** The table a refusal names, in the error or in what it says caused it: a migration may wrap one in its own. */
+function refusedTable(error: unknown): string | undefined {
+    const seen = new Set<unknown>()
+    for (let at = error; at !== undefined && at !== null && !seen.has(at);) {
+        seen.add(at)
+        const table = REFUSAL.exec(at instanceof Error ? at.message : String(at))?.[1]
+        if (table !== undefined) return table
+        at = at instanceof Error ? at.cause : undefined
+    }
+    return undefined
+}
+
 function filtered(name: string, direction: 'up' | 'down', table: string, cause: unknown): FilteredMigrationError {
     return new FilteredMigrationError(
         `migration ${name} (its ${direction}) runs a statement that row-level security filters on "${table}". On a ` +
             "deployment the migrating role is the table's owner, FORCE ROW LEVEL SECURITY holds it, and a migration " +
-            'has no tenant: the statement reaches no row and reports no error, and a foreign key is marked valid ' +
-            'without its rows being checked. In the migration, lift FORCE around the statement (for a foreign key, on ' +
+            'has no tenant: an UPDATE, a DELETE or a SELECT reaches no row and reports no error, an INSERT is refused, ' +
+            'and a foreign key is marked valid without its rows being checked. In the migration, lift FORCE around the statement (for a foreign key, on ' +
             `both tables that have it): ALTER TABLE ${table} NO FORCE ROW LEVEL SECURITY; the statement; ` +
             `ALTER TABLE ${table} FORCE ROW LEVEL SECURITY. Leave a migration that has already run on a deployment as ` +
             'it is: if it is right because it sets each tenant itself, or a later migration repairs what it missed, ' +
@@ -93,7 +105,7 @@ async function refusing(
     try {
         await run()
     } catch (error) {
-        const table = REFUSAL.exec(error instanceof Error ? error.message : String(error))?.[1]
+        const table = refusedTable(error)
         throw table === undefined ? error : filtered(name, direction, table, error)
     }
     // Still off: so it was off for the statements above, which a run outside a transaction would not have shown.
@@ -134,8 +146,9 @@ export function refusingFilteredStatements(
  * Runs the `down` of each of the app's migrations, newest first, under the gate, in one transaction that is always
  * rolled back. SSSB never runs an app's `down`, so nothing else says that its `DELETE` would reach no row.
  *
- * Only that is judged. A `down` that fails any other way is not this gate's to fail, but it ends the transaction, so the
- * older ones go unread, and a warning says which. A migration without a `down` is passed over, as Kysely passes over it.
+ * Only that is judged. A `down` that fails any other way (one that throws because it cannot be undone, say) is not this
+ * gate's to fail: it is taken back to its savepoint, a warning names it, and the older ones still run, over the schema it
+ * left. A migration without a `down` is passed over, as Kysely passes over it.
  */
 export async function refuseFilteredDowns(
     db: Kysely<DB>,
@@ -149,16 +162,18 @@ export async function refuseFilteredDowns(
         for (const name of Object.keys(registry).filter(which).sort().reverse()) {
             const migration = registry[name]!
             if (!migration.down) continue
-            const down = () => migration.down!(trx)
+            const saved = await trx.savepoint('sssb_down').execute()
+            const down = () => migration.down!(saved)
             try {
-                await (Object.hasOwn(exceptions, name) ? down() : refusing(trx, name, 'down', down))
+                await (Object.hasOwn(exceptions, name) ? down() : refusing(saved, name, 'down', down))
+                await saved.releaseSavepoint('sssb_down').execute()
             } catch (error) {
                 if (error instanceof FilteredMigrationError) throw error
+                await saved.rollbackToSavepoint('sssb_down').execute()
                 console.warn(
-                    `SSSB owner pass: the down of migration ${name} failed, so it and the older ones were not checked ` +
-                        `for statements row-level security filters: ${error instanceof Error ? error.message : String(error)}`,
+                    `SSSB owner pass: the down of migration ${name} failed, so it was not checked to its end for ` +
+                        `statements row-level security filters: ${error instanceof Error ? error.message : String(error)}`,
                 )
-                return
             }
         }
     } finally {
