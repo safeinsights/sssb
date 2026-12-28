@@ -1,5 +1,27 @@
 # @sssb/kit
 
+## 0.41.0
+
+### Minor Changes
+
+- A contract test can count what a route costs on the RDS Data API
+- A database role of your own on the RDS Data API needs `USAGE` on schema `public`
+- A new statement on the RDS Data API costs one extra call, not three to five
+- A read-only `withTenant`, which costs one RDS Data API call a statement
+- A per-request timing line, with the database timed at the driver
+- A route can take the session's team and tenant ids without reading them again
+- Tours can click what is only sometimes there
+
+### Patch Changes
+
+- A taken contract database port no longer fails the run
+- Guide rules for transactions, audited reads, SQL text and module state, and a recipe for the Data API
+- A full hosted demo answers 507 on every route
+- A server keeps SSSB's caches and once-per-process notices once, not once for pages and once for routes
+- A Simulator reset answers with the new world ready, and holds the requests around it
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.41.0/docs/releases/v0.41.0.md
+
 ## 0.40.3
 
 ### Patch Changes

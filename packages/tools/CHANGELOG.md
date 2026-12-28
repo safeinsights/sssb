@@ -1,5 +1,13 @@
 # @sssb/tools
 
+## 0.41.0
+
+### Minor Changes
+
+- A route can take the session's team and tenant ids without reading them again
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.41.0/docs/releases/v0.41.0.md
+
 ## 0.40.3
 
 No changes in this release.
