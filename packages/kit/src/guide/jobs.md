@@ -113,7 +113,8 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
     - **The actor** of a change a scheduled run makes is `SCHEDULER_AUDIT_ACTOR`: the audit list shows "The scheduler",
       filters by it and finds it in a search, and an erasure never touches it. A `system:` name of your own reads as
       "System" there and is in neither the filter nor the search. A kind a person starts records that person, from the
-      payload.
+      payload, where the route that submits it wrote them from the session, over anything the request sent:
+      `payload: { ...payload, requestedBy: user.id }`.
     - **The change** and its audit rows commit together, a batch a transaction, the rows in one statement
       (`recordAuditEventsIn`), and nobody is told before they have. Read whom to tell first, and tell them in a
       `finally`: a run that closed some records and then failed would otherwise tell nobody, and the next finds nothing

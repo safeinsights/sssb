@@ -58,12 +58,14 @@ are the framework's). You register the app side, and never edit a framework unio
    of `src/app-config/job-settings.ts` (`'failure'` or `'never'`; the guide's jobs rule has the shape). That file holds
    the kinds' settings and `src/app-config/jobs.ts` re-exports it (`export * from './job-settings'`; an app without the
    file adds both): import types and plain values there, never a handler or a db module.
-3. **Submit path** (a kind only a schedule starts has none, and a route that takes the kind from its request must refuse
-   it: go to step 4): a route creates the job with `submitJob` (`@sssb/kit/db/jobs`) over the jobs port, after
-   `authorize(user, orgId, 'create', { type: 'Job', orgId })`, passing `requestedBy: user.id` (and, for a handler
-   that tells the person who asked, `payload: { requestedBy: user.id }`): when the team has no
-   admin or staff to tell, the job's end reaches the person who started it. Under a fixed org source (`params.auth.orgSource`)
-   no one passes the `Job` rule, so authorize the submission on a subject of the app's own instead. A generated app has no jobs route: create
+3. **Submit path** (a kind only a schedule starts has none: go to step 4): a route creates the job with `submitJob`
+   (`@sssb/kit/db/jobs`) over the jobs port, after `authorize(user, orgId, 'create', { type: 'Job', orgId })`, passing
+   `requestedBy: user.id` (and, for a handler that tells or records the person who asked,
+   `payload: { ...payload, requestedBy: user.id }`, last, so the request cannot name someone else). A route that takes `kind` from the request
+   checks it against the app's own list of the kinds a person may start, never `isJobKind`, which admits every
+   registered kind, SSSB's and a schedule's included. When the team has no admin or staff to tell, the job's end
+   reaches the person who started it. Under a fixed org source (`params.auth.orgSource`) no one passes the `Job` rule,
+   so authorize the submission on a subject of the app's own instead. A generated app has no jobs route: create
    `src/app/api/jobs/route.ts`, resolving the tenant and team the way `src/app/api/items/route.ts` does. The reference
    app's (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app/api/jobs/route.ts`, with its
    dashboard glue for the submit and timeline pattern) is the fuller example; its `resolveOrgContext` is a helper of

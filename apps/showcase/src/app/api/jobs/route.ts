@@ -62,7 +62,8 @@ export async function POST(request: Request): Promise<Response> {
                 tenantId,
                 orgId,
                 kind,
-                payload: payload ?? {},
+                // Who asked, for a handler that tells or records them: the session's person, over whatever the body says.
+                payload: { ...payload, requestedBy: user.id },
                 requestedBy: user.id,
             },
             (trx, job) =>

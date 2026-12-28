@@ -34,6 +34,7 @@ a nightly sweep that tells a team's managers, had no complete example.
   server's limit tells nobody; the bound is what makes that unlikely.
 - **A person cannot start it.** The showcase's `POST /api/jobs` took any registered kind, so a member could have run the
   sweep with "The scheduler" on the trail. It now takes the kinds in `startableJobKinds`, which leaves out SSSB's
-  `digest-email` too.
+  `digest-email` too, and it writes `requestedBy` into the payload from the session, over anything the body names, since a
+  handler that records who asked has only the payload to read it from.
 - **Its row lock is proved on real Postgres** (`apps/showcase/tests/contract/close-idle-tickets.contract.test.ts`, drill
   `sweep-ticket-lock`): a ticket someone reopens while the sweep waits on it stays open.

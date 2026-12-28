@@ -100,12 +100,12 @@ describe('GET /api/jobs (list)', () => {
 
 describe('POST /api/jobs (submit)', () => {
     const KIND = 'export-tickets'
-    const submit = (kind: string) =>
+    const submit = (kind: string, payload?: Record<string, unknown>) =>
         POST(
             new Request('http://h/api/jobs', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ kind }),
+                body: JSON.stringify({ kind, payload }),
             }),
         )
 
@@ -120,7 +120,7 @@ describe('POST /api/jobs (submit)', () => {
                 tenantId: 'tenant-northwind',
                 orgId: 'org-frontline',
                 kind: KIND,
-                payload: {},
+                payload: { requestedBy: 'user-ada' },
                 requestedBy: 'user-ada',
             },
             expect.any(Function),
@@ -130,6 +130,20 @@ describe('POST /api/jobs (submit)', () => {
             TRX,
             expect.objectContaining({ action: 'job.submitted', subjectId: 'job-new' }),
         )
+    })
+
+    test('the person a handler reads from the payload is the session’s, whatever the body names', async () => {
+        await submit(KIND, { attachmentId: 'a-1', requestedBy: 'a-colleague' })
+        expect(h.submitJob.mock.calls[0]![2].payload).toEqual({ attachmentId: 'a-1', requestedBy: 'user-ada' })
+    })
+
+    test.each([
+        ['restricted', true],
+        ['none', true],
+    ] as const)('403 for a person with the role %s, who may not start a job', async (role, restricted) => {
+        h.requireUser.mockResolvedValue(user({ role, restricted }))
+        expect((await submit(KIND)).status).toBe(403)
+        expect(h.submitJob).not.toHaveBeenCalled()
     })
 
     test.each(['close-idle-tickets', 'digest-email', 'no-such-kind'])(
