@@ -26,8 +26,10 @@ export async function orgTimeZoneForSlugs(db: DbPort, tenantSlug: string, orgSlu
 
 /** An org's display time zone by its id, read inside the tenant (`withTenant`); null when it has none. */
 export async function orgTimeZone(db: DbPort, tenantId: string, orgId: string): Promise<string | null> {
-    const row = await db.withTenant(tenantId, (trx) =>
-        trx.selectFrom('organizations').select('time_zone').where('id', '=', orgId).executeTakeFirst(),
+    const row = await db.withTenant(
+        tenantId,
+        (trx) => trx.selectFrom('organizations').select('time_zone').where('id', '=', orgId).executeTakeFirst(),
+        { readOnly: true },
     )
     return canonicalTimeZone(row?.time_zone) ?? null
 }

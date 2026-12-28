@@ -136,19 +136,22 @@ export async function readPrefRows(
     orgId: string,
     userId: string,
 ): Promise<NotificationPrefRow[]> {
-    return db.withTenant(tenantId, async (trx) => {
-        const rows = await trx
-            .selectFrom('notification_prefs')
-            .select(['kind', 'channel', 'enabled'])
-            .where('org_id', '=', orgId)
-            .where('user_id', '=', userId)
-            .execute()
-        return rows.flatMap((r) =>
-            isNotificationKind(r.kind) && isNotificationChannel(r.channel)
-                ? [{ kind: r.kind, channel: r.channel, enabled: r.enabled }]
-                : [],
-        )
-    })
+    const rows = await db.withTenant(
+        tenantId,
+        (trx) =>
+            trx
+                .selectFrom('notification_prefs')
+                .select(['kind', 'channel', 'enabled'])
+                .where('org_id', '=', orgId)
+                .where('user_id', '=', userId)
+                .execute(),
+        { readOnly: true },
+    )
+    return rows.flatMap((r) =>
+        isNotificationKind(r.kind) && isNotificationChannel(r.channel)
+            ? [{ kind: r.kind, channel: r.channel, enabled: r.enabled }]
+            : [],
+    )
 }
 
 /**

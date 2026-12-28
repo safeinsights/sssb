@@ -135,18 +135,21 @@ async function rowsFor(db: DbPort, scope: DirectoryScope, ids: readonly string[]
     }
     const wanted = personIds(ids)
     if (wanted.length === 0) return []
-    return db.withTenant(scope.tenantId, (trx) =>
-        trx
-            .selectFrom('people_directory')
-            .select(['user_id', 'name', 'email', 'last_seen_at'])
-            .where('tenant_id', '=', scope.tenantId)
-            .where('org_id', '=', scope.orgId)
-            .where('user_id', 'in', wanted)
-            .where((eb) =>
-                scope.providerOrgId === null
-                    ? eb('provider_org_id', 'is', null)
-                    : eb('provider_org_id', '=', scope.providerOrgId),
-            )
-            .execute(),
+    return db.withTenant(
+        scope.tenantId,
+        (trx) =>
+            trx
+                .selectFrom('people_directory')
+                .select(['user_id', 'name', 'email', 'last_seen_at'])
+                .where('tenant_id', '=', scope.tenantId)
+                .where('org_id', '=', scope.orgId)
+                .where('user_id', 'in', wanted)
+                .where((eb) =>
+                    scope.providerOrgId === null
+                        ? eb('provider_org_id', 'is', null)
+                        : eb('provider_org_id', '=', scope.providerOrgId),
+                )
+                .execute(),
+        { readOnly: true },
     )
 }

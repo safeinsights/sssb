@@ -3,7 +3,7 @@ import type { Alongside, DbPort } from '../ports/db'
 import { toIso } from './jobs'
 
 /**
- * The agreements DB layer. Every function goes through db.withTenant — the tenant is the
+ * The agreements DB layer. Every function goes through db.withTenant (a read's is read-only) — the tenant is the
  * WHOLE isolation boundary here (agreements are tenant-level, NOT org-scoped; migration 0013). Reads
  * feed the gate seam: the protected layout assembles a user's pending agreements from
  * listAgreementsForTenant + readAcceptancesForUser and hands them to packages/kit/src/core/gates.ts. Writes are the
@@ -34,46 +34,55 @@ function toAgreementView(row: {
 
 /** All current agreements for a tenant (the universe the gate registry is built from). */
 export async function listAgreementsForTenant(db: DbPort, tenantId: string): Promise<AgreementView[]> {
-    return db.withTenant(tenantId, async (trx) => {
-        const rows = await trx
-            .selectFrom('agreements')
-            .select(['id', 'kind', 'version', 'title', 'body_md', 'gating'])
-            .orderBy('created_at', 'asc')
-            .execute()
-        return rows.flatMap((r) => {
-            const view = toAgreementView(r)
-            return view ? [view] : []
-        })
+    const rows = await db.withTenant(
+        tenantId,
+        (trx) =>
+            trx
+                .selectFrom('agreements')
+                .select(['id', 'kind', 'version', 'title', 'body_md', 'gating'])
+                .orderBy('created_at', 'asc')
+                .execute(),
+        { readOnly: true },
+    )
+    return rows.flatMap((r) => {
+        const view = toAgreementView(r)
+        return view ? [view] : []
     })
 }
 
 /** One agreement by id (the accept route reads the CURRENT version to denormalize onto the acceptance —
  *  never trusting a client-supplied version). Null when absent in the tenant. */
 export async function readAgreement(db: DbPort, tenantId: string, agreementId: string): Promise<AgreementView | null> {
-    return db.withTenant(tenantId, async (trx) => {
-        const row = await trx
-            .selectFrom('agreements')
-            .select(['id', 'kind', 'version', 'title', 'body_md', 'gating'])
-            .where('id', '=', agreementId)
-            .executeTakeFirst()
-        return row ? toAgreementView(row) : null
-    })
+    const row = await db.withTenant(
+        tenantId,
+        (trx) =>
+            trx
+                .selectFrom('agreements')
+                .select(['id', 'kind', 'version', 'title', 'body_md', 'gating'])
+                .where('id', '=', agreementId)
+                .executeTakeFirst(),
+        { readOnly: true },
+    )
+    return row ? toAgreementView(row) : null
 }
 
 /** A user's acceptance rows (agreementId + the version they accepted), for the pending computation. */
 export async function readAcceptancesForUser(db: DbPort, tenantId: string, userId: string): Promise<AcceptanceView[]> {
-    return db.withTenant(tenantId, async (trx) => {
-        const rows = await trx
-            .selectFrom('agreement_acceptances')
-            .select(['agreement_id', 'agreement_version', 'accepted_at'])
-            .where('user_id', '=', userId)
-            .execute()
-        return rows.map((r) => ({
-            agreementId: r.agreement_id,
-            version: Number(r.agreement_version),
-            acceptedAt: toIso(r.accepted_at),
-        }))
-    })
+    const rows = await db.withTenant(
+        tenantId,
+        (trx) =>
+            trx
+                .selectFrom('agreement_acceptances')
+                .select(['agreement_id', 'agreement_version', 'accepted_at'])
+                .where('user_id', '=', userId)
+                .execute(),
+        { readOnly: true },
+    )
+    return rows.map((r) => ({
+        agreementId: r.agreement_id,
+        version: Number(r.agreement_version),
+        acceptedAt: toIso(r.accepted_at),
+    }))
 }
 
 /** One acceptance joined to its agreement (title/kind), for the profile "which have I accepted" list.
@@ -91,28 +100,31 @@ export async function listUserAcceptanceRecords(
     tenantId: string,
     userId: string,
 ): Promise<AcceptanceRecord[]> {
-    return db.withTenant(tenantId, async (trx) => {
-        const rows = await trx
-            .selectFrom('agreement_acceptances as a')
-            .innerJoin('agreements as g', 'g.id', 'a.agreement_id')
-            .select([
-                'a.agreement_id as agreement_id',
-                'a.agreement_version as agreement_version',
-                'a.accepted_at as accepted_at',
-                'g.title as title',
-                'g.kind as kind',
-            ])
-            .where('a.user_id', '=', userId)
-            .orderBy('a.accepted_at', 'desc')
-            .execute()
-        return rows.map((r) => ({
-            agreementId: r.agreement_id,
-            title: r.title,
-            kind: r.kind,
-            version: Number(r.agreement_version),
-            acceptedAt: toIso(r.accepted_at),
-        }))
-    })
+    const rows = await db.withTenant(
+        tenantId,
+        (trx) =>
+            trx
+                .selectFrom('agreement_acceptances as a')
+                .innerJoin('agreements as g', 'g.id', 'a.agreement_id')
+                .select([
+                    'a.agreement_id as agreement_id',
+                    'a.agreement_version as agreement_version',
+                    'a.accepted_at as accepted_at',
+                    'g.title as title',
+                    'g.kind as kind',
+                ])
+                .where('a.user_id', '=', userId)
+                .orderBy('a.accepted_at', 'desc')
+                .execute(),
+        { readOnly: true },
+    )
+    return rows.map((r) => ({
+        agreementId: r.agreement_id,
+        title: r.title,
+        kind: r.kind,
+        version: Number(r.agreement_version),
+        acceptedAt: toIso(r.accepted_at),
+    }))
 }
 
 /**
