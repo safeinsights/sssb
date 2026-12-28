@@ -305,7 +305,22 @@ describe('webhook emission + drain', () => {
     })
 })
 
+/** Deletes the endpoints earlier tests left in harbor's teams, and their deliveries with them. */
+async function noEndpointsInHarbor(): Promise<void> {
+    const { fakeDb } = await import('../adapters/fake/db')
+    const { listEndpointsForOrg, deleteEndpoint } = await import('./webhooks')
+    for (const orgSlug of ['depot', 'annex']) {
+        const team = await ids('harbor', orgSlug)
+        for (const e of await listEndpointsForOrg(fakeDb, team.tenantId, team.orgId)) {
+            await deleteEndpoint(fakeDb, team.tenantId, e.id)
+        }
+    }
+}
+
 describe('the delivery drain is bounded per tick and fair across tenants (safeinsights/sssb#97)', () => {
+    // An endpoint takes a turn of its own, so each test here starts with none.
+    beforeEach(noEndpointsInHarbor)
+
     test("a tenant with a long backlog to a slow endpoint cannot starve another tenant's delivery, and nothing it leaves is lost or sent twice", async () => {
         const { fakeDb } = await import('../adapters/fake/db')
         const { createEndpoint, enqueueWebhookEvent, runDueDeliveries, listDeliveriesForWorld } =
@@ -394,19 +409,12 @@ describe('the delivery drain is bounded per tick and fair across tenants (safein
 
     test("one endpoint's backlog, larger than a tick and slow, holds up no other endpoint of its tenant (safeinsights/sssb#1349)", async () => {
         const { fakeDb } = await import('../adapters/fake/db')
-        const { createEndpoint, deleteEndpoint, enqueueWebhookEvent, listEndpointsForOrg, runDueDeliveries } =
-            await import('./webhooks')
+        const { createEndpoint, deleteEndpoint, enqueueWebhookEvent, runDueDeliveries } = await import('./webhooks')
         // Before every other test's rows, so only this test's deliveries are due at `due`.
         const enqueuedAt = new Date('2024-01-01T00:00:00.000Z')
         const due = new Date('2024-01-01T01:00:00.000Z')
         const team = await ids('harbor', 'annex')
         const other = await ids('harbor', 'depot')
-        // Earlier tests leave endpoints in both teams, which would take turns of their own.
-        for (const { tenantId, orgId } of [team, other]) {
-            for (const left of await listEndpointsForOrg(fakeDb, tenantId, orgId)) {
-                await deleteEndpoint(fakeDb, tenantId, left.id)
-            }
-        }
         const endpoint = async (orgId: string, url: string, eventKinds: ('docket.filed' | 'job.status_changed')[]) =>
             (
                 await createEndpoint(fakeDb, {
@@ -471,6 +479,79 @@ describe('the delivery drain is bounded per tick and fair across tenants (safein
         }
     })
 
+    test('with more endpoints behind than a tick may start, each still gets its turn, and an unbounded drain keeps oldest first', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { createEndpoint, deleteEndpoint, enqueueWebhookEvent, runDueDeliveries } = await import('./webhooks')
+        const due = new Date('2023-01-01T01:00:00.000Z')
+        const at = (second: number) => new Date(Date.parse('2023-01-01T00:00:00.000Z') + second * 1_000)
+        const team = await ids('harbor', 'annex')
+        const other = await ids('harbor', 'depot')
+        const endpoint = async (orgId: string, n: number) =>
+            (
+                await createEndpoint(fakeDb, {
+                    tenantId: team.tenantId,
+                    orgId,
+                    url: `https://many-${n}.example.test/hook`,
+                    eventKinds: ['docket.filed'],
+                    secret: 'whsec_many',
+                    createdBy: 'test',
+                })
+            ).id
+        const filed = (orgId: string, label: string, second: number) =>
+            enqueueWebhookEvent(
+                fakeDb,
+                { tenantId: team.tenantId, orgId, kind: 'docket.filed', payload: { docketId: label, label, orgId } },
+                at(second),
+            )
+        // Five endpoints of one team, each twenty behind, and one of another team with one newer event.
+        const busy: string[] = []
+        for (let n = 0; n < 5; n++) busy.push(await endpoint(team.orgId, n))
+        const fresh = await endpoint(other.orgId, 5)
+        try {
+            for (let i = 0; i < 20; i++) await filed(team.orgId, `old-${i}`, i)
+            await filed(other.orgId, 'fresh', 60)
+            const sent: string[] = []
+            const note = ({ endpointId }: { endpointId: string }) => {
+                sent.push(endpointId)
+                return { delivered: true }
+            }
+            const budget = { maxItems: 2, deadline: Number.MAX_SAFE_INTEGER }
+            // Twelve are listed, two for each of the six: every endpoint is in the draw, though a tick starts only two.
+            expect(await runDueDeliveries(fakeDb, due, note, budget)).toMatchObject({ delivered: 2, deferred: 10 })
+            // Two of six endpoints go in each tick, so forty ticks without the fresh one are one chance in ten million;
+            // taken by age alone it would be the hundred-and-first.
+            let ticks = 1
+            while (!sent.includes(fresh) && ticks < 40) {
+                await runDueDeliveries(fakeDb, due, note, budget)
+                ticks += 1
+            }
+            expect(sent).toContain(fresh)
+
+            // With no bound everything due runs, and in the order it fell due, whatever its endpoint.
+            const [first, second] = busy as [string, string]
+            await fakeDb.getDb().deleteFrom('webhook_deliveries').where('endpoint_id', 'in', busy).execute()
+            const queue = (endpointId: string, second: number) =>
+                fakeDb
+                    .getDb()
+                    .insertInto('webhook_deliveries')
+                    .values({
+                        tenant_id: team.tenantId,
+                        endpoint_id: endpointId,
+                        event_kind: 'docket.filed',
+                        payload: JSON.stringify({}),
+                        next_attempt_at: at(second),
+                    })
+                    .execute()
+            for (const age of [1, 2, 3]) await queue(first, age)
+            await queue(second, 4)
+            sent.length = 0
+            await runDueDeliveries(fakeDb, due, note)
+            expect(sent).toEqual([first, first, first, second])
+        } finally {
+            for (const id of [...busy, fresh]) await deleteEndpoint(fakeDb, team.tenantId, id)
+        }
+    })
+
     test('a drain whose deadline has already passed lists nothing and sends nothing', async () => {
         const { fakeDb } = await import('../adapters/fake/db')
         const { runDueDeliveries } = await import('./webhooks')
@@ -524,16 +605,7 @@ describe('the delivery drain and the database (safeinsights/sssb#394)', () => {
 
 describe('enqueueWebhookEventIn and listDeliveriesForOrg', () => {
     // Earlier tests leave endpoints in both teams; each test here starts with none (their deliveries go with them).
-    beforeEach(async () => {
-        const { fakeDb } = await import('../adapters/fake/db')
-        const { listEndpointsForOrg, deleteEndpoint } = await import('./webhooks')
-        for (const orgSlug of ['depot', 'annex']) {
-            const team = await ids('harbor', orgSlug)
-            for (const e of await listEndpointsForOrg(fakeDb, team.tenantId, team.orgId)) {
-                await deleteEndpoint(fakeDb, team.tenantId, e.id)
-            }
-        }
-    })
+    beforeEach(noEndpointsInHarbor)
 
     async function deliveriesOf(endpointId: string): Promise<{ status: string }[]> {
         const { fakeDb } = await import('../adapters/fake/db')

@@ -23,9 +23,9 @@ runs of the listing, in milliseconds:
 
 | Due deliveries | Before | In turn | In turn, per endpoint through an index |
 | -------------- | ------ | ------- | -------------------------------------- |
-| 2,000          | 0.7    | 1.2     | not measured                           |
-| 50,000         | 7.5    | 22.6    | not measured                           |
-| 200,000        | 29.9   | 109.2   | 0.4                                    |
+| 2,000          | 0.7    | 1.3     | not measured                           |
+| 50,000         | 7.0    | 23.2    | not measured                           |
+| 200,000        | 30.0   | 108.9   | 0.4                                    |
 
 Both listings read every due row through `webhook_deliveries_due_idx`; the new one also sorts them. A tick lists a
 tenant once, in a window of seconds, so 23 ms at 50,000 is not worth an index that every enqueue, claim and outcome
@@ -33,8 +33,12 @@ would have to keep. If a deployment's backlogs reach the hundreds of thousands, 
 index on `(endpoint_id, next_attempt_at, id)` where the status is `pending` or `failed`, and a listing that reads each
 endpoint through it. Without that index the same query is the slowest of the three (569 ms at 200,000).
 
-**What it does not do.** A tick starts 100 deliveries at most. A tenant with more than 100 endpoints that all have a
-backlog gives the first turns to those whose oldest delivery is oldest, so a newly queued event can still wait there.
+**At least two deliveries are listed for each endpoint**, where that is more than the 101 a tick needs. With 101 alone, a
+tenant with more endpoints behind than that would list only those whose oldest delivery is oldest, and a new event for
+another would wait again. And each endpoint would list one row, so one whose claim fails every time would hold its
+endpoint's place for good. Listing two puts every endpoint in the tick's shuffle: with 150 behind, a tick starts 100 of
+them, a fresh 100 each time. The listing stops at 4,000 rows, 2,000 endpoints, for the RDS Data API's 1 MiB a response.
+
 Nothing about the claim, the backoff or the turns between tenants changed: two overlapping ticks still start each
 delivery once (`packages/kit/src/db/overlap.contract.test.ts`).
 
@@ -54,4 +58,4 @@ The kit's other inserts of a list were read for the same fault. Two had it:
 - The replay after a restore added all of a tenant's stale erasures in one insert. It now adds 250 at a time.
 
 The others are bounded well below the limit: the schedules' reconcile inserts 100 rows, and the replay's reopenings are
-batches of 25.
+batches of 25. What is still not split, and at what size it fails, is safeinsights/sssb#1355.

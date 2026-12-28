@@ -52,7 +52,8 @@ export interface DrainLeft {
     /**
      * Due rows the drain listed and did not start, which the next tick lists again. A lower bound: a drain lists at
      * most one row more than `maxItems` for each tenant (enough to know it stopped on its bound, since no tick could
-     * start more of one tenant's), and lists no tenant once its listing deadline (`LISTING_SHARE`) has passed.
+     * start more of one tenant's; the deliveries drain lists two for each of a tenant's endpoints where that is more), and
+     * lists no tenant once its listing deadline (`LISTING_SHARE`) has passed.
      */
     deferred: number
     /** What stopped the drain, or null when it started every due row there was. */
@@ -408,8 +409,11 @@ function inLanes<T>(
     const lanes = shuffled([...byLane.keys()], budget, (lane) => lane).map((lane) =>
         shuffled(byLane.get(lane)!, budget, rowKey),
     )
-    const longest = Math.max(0, ...lanes.map((lane) => lane.length))
-    return Array.from({ length: longest }, (_, turn) => lanes.flatMap((lane) => lane.slice(turn, turn + 1))).flat()
+    const order: T[] = []
+    for (let turn = 0, left = lanes; left.length > 0; turn += 1, left = left.filter((lane) => lane.length > turn)) {
+        for (const lane of left) order.push(lane[turn]!)
+    }
+    return order
 }
 
 /**

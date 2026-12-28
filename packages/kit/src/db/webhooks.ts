@@ -12,7 +12,7 @@ import {
     WEBHOOK_SIGNATURE_HEADER,
     webhookSignatureHeader,
 } from '../core/webhook-signing'
-import type { Transaction } from 'kysely'
+import type { ExpressionBuilder, Transaction } from 'kysely'
 import type { Alongside, DbPort } from '../ports/db'
 import { DatabaseUnavailableError } from '../ports/errors'
 // TYPE-ONLY import (erased): keeps packages/kit/src/db free of a runtime @/adapters dependency — see WebhookDispatch.
@@ -275,7 +275,7 @@ export async function runDueDeliveries(
                     .$if(perTenant !== null, (qb) => qb.orderBy('turn'))
                     .orderBy('next_attempt_at')
                     .orderBy('id')
-                    .$if(perTenant !== null, (qb) => qb.limit(perTenant ?? 0))
+                    .$if(perTenant !== null, (qb) => qb.limit((eb) => deliveriesListed(eb, perTenant ?? 0)))
                     .execute(),
             ),
         (row) => row.id,
@@ -303,6 +303,24 @@ export async function runDueDeliveries(
     )
     return { ...counts, ...left }
 }
+
+/**
+ * How many due deliveries a bounded drain lists for a tenant: `least`, or two for each of its endpoints where that is
+ * more. So every endpoint is among those the drain shuffles, however many have a backlog, and one whose oldest delivery
+ * cannot be claimed has another to offer. `DELIVERIES_LISTED_MOST` keeps the answer inside the RDS Data API's 1 MiB.
+ */
+const deliveriesListed = (eb: ExpressionBuilder<DB, never>, least: number) =>
+    eb
+        .selectFrom('webhook_endpoints')
+        .select((e) =>
+            e
+                .fn<number>('greatest', [
+                    e.val(least),
+                    e.fn('least', [e(e.fn.countAll(), '*', e.lit(2)), e.lit(DELIVERIES_LISTED_MOST)]),
+                ])
+                .as('listed'),
+        )
+const DELIVERIES_LISTED_MOST = 4_000
 
 interface Claim {
     attempt: number
