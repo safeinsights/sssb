@@ -18,7 +18,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({
     db: {},
 }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
-vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
+vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug, orgBindingsForSlugs: async () => [] }))
 vi.mock('@sssb/kit/server-lib/assistant', () => ({ assistantExecutor: () => async () => '{}' }))
 vi.mock('@sssb/app-config/assistant', () => ({
     ASSISTANT_COMPOSE_SYSTEM: 'compose',

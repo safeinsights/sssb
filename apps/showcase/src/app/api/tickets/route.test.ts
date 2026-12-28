@@ -21,6 +21,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({ auth: { requireUser: h.requireUser,
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 // The org lookups `requirePersonCaller` makes, answered from the same table as the session's slug.
 vi.mock('@sssb/kit/db/org-lookup', () => ({
+    orgBindingsForSlugs: async () => [],
     orgIdForSlug: h.orgIdForSlug,
     orgIdentityForId: async (_db: unknown, tenantId: string, id: string) =>
         id === TOKEN_ORG ? { id, slug: 'platform', tenantId } : null,

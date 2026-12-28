@@ -55,3 +55,19 @@ describe('a package declares its peers as devDependencies too', () => {
         expect(problems({ ...kit, devDependencies: { next: '^16.5.3' } }, top)).toEqual([])
     })
 })
+
+describe("the kit's kysely peer range", () => {
+    /** The lowest version a `^x.y.z` admits, as numbers that compare in order. */
+    const lowest = (range: string) => {
+        const found = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(range)
+        if (!found) throw new Error(`cannot read the kysely range ${range}`)
+        return Number(found[1]) * 1e6 + Number(found[2]) * 1e3 + Number(found[3])
+    }
+
+    it('admits no release that sends a transaction’s waiting query after its rollback (safeinsights/sssb#1311)', () => {
+        // Those are 0.29.9 and below. The behaviour is held, on the version installed here, by
+        // packages/kit/src/adapters/real/late-query.contract.test.ts.
+        const range = read('packages/kit/package.json').peerDependencies?.['kysely'] ?? ''
+        expect(lowest(range)).toBeGreaterThanOrEqual(lowest('^0.29.10'))
+    })
+})

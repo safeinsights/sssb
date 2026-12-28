@@ -22,7 +22,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({
     storage: { getSignedDownloadUrl: h.getSignedDownloadUrl },
 }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
-vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
+vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug, orgBindingsForSlugs: async () => [] }))
 vi.mock('@sssb/kit/db/jobs', () => ({ listJobs: h.listJobs, submitJob: h.submitJob }))
 vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEventIn: h.recordAuditEventIn }))
 

@@ -1686,8 +1686,9 @@ session's org slug, or the id the kit's latest read gave it: what `sessionOrgOf(
 (`@sssb/kit/db/session-scope`), or `orgIdForSlug` after `tenantIdForSlug`, on the request in hand. An id from a query
 of your own, or from a lookup cached across requests, is refused once it is stale, and where the process holds no such
 read, which under a fixed org source means every person on a fresh server instance (the guide's "Authorization" section).
-A route test that mocks `tenantIdForSlug` and `orgIdForSlug`, which `sessionOrgOf` falls back to, says which row they stand for with `noteSessionOrg` from
-`@sssb/kit/testing/session-org`.
+A route test that mocks `tenantIdForSlug` and `orgIdForSlug` says which row they stand for with `noteSessionOrg` from
+`@sssb/kit/testing/session-org`, and mocks `orgBindingsForSlugs` beside `orgIdForSlug` to answer `[]`: `sessionOrgOf` asks
+it first, and the two only where it finds nothing.
 
 **An identity-provider instance shared with another product admits all its users.** Everyone who can sign in to the
 instance is a signed-in person of your app. With a fixed org source, each of them is placed in your home org with the
@@ -1800,7 +1801,11 @@ handed, a `styles` function over SSSB's styles for that component rather than re
 check computes every pair above for the theme with no tenant and each seed tenant's, through the theme's variant
 resolver (the app's, where the `themeFunctions` it passes the conformance suite has one) and the CSS variables
 Mantine's provider and SSSB's write, plus every colour of each variant the suite's `themeVariants` names at 4.5:1, and
-fails the app naming each control below its minimum; SSSB's own test of its theme runs the same computation.
+fails the app naming each control below its minimum; SSSB's own test of its theme runs the same computation. The
+computation is also `themeContrastFailures` from `@sssb/kit/theme-contrast`, for a tool that builds a brand outside a
+test. An override may name two settings of SSSB's under `other`, both judged: `sssbMainButtonVariant`, the Mantine
+variant of SSSB's main buttons, and `sssbAvatar`, the fill behind the user menu's white initials (the guide's `ui`
+topic).
 
 ### The display time zone: `params.ui.timeZone`
 

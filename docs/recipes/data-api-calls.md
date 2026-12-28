@@ -88,8 +88,9 @@ and saves nothing there.
 Under the identity provider's organizations, the auth port reads the session's team on every request.
 `sessionOrgOf(db, user)` from `@sssb/kit/db/session-scope` answers from that row, and `sessionTenantOf` for the tenant
 alone; hand them the `user` the auth port returned, itself and not a copy. The generated app's
-`apps/starter/src/app/api/items/route.ts` does. Under a fixed org source the port reads no row, so they read as the two
-lookups do.
+`apps/starter/src/app/api/items/route.ts` does. Under a fixed org source the port reads no row, so each makes one read,
+`sessionOrgOf` of the tenant and the team together (safeinsights/sssb#1313). A list there is 2 calls on a warm server and
+3 on a new one, as under the provider's organizations, where the two lookups one after the other make it 3 and 4.
 
 ## One transaction, not one after another
 
