@@ -15,7 +15,8 @@ import { RdsDataEmulator } from './rds-data-emulator'
  * at once and let the waiting one follow, outside the transaction, with neither its role nor its tenant. So the kit's peer range
  * starts at 0.29.10, and this fails on a Kysely that goes back to that.
  *
- * The failure is one no query made. A query's own error ends the transaction in the database first.
+ * The failure is one no query made. A query's own error ends the transaction in the database first. A COMMIT that fails is
+ * not covered: 0.29.10 has a window of one microtask there (safeinsights/sssb#1322).
  */
 
 const DATABASE = 'sssb_late_query'

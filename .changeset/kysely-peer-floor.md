@@ -16,7 +16,7 @@
 pnpm update -r kysely
 ```
 
-Then check that `pnpm why -r kysely` shows 0.29.10 or later and nothing older. Upgrading `@sssb/kit` alone does not move an older `kysely` your lockfile holds, and nothing stops you there: pnpm prints a warning (`Issues with peer dependencies found`, which `pnpm peers check` lists) and `sssb doctor` does not look at the version.
+Then check that `pnpm why -r kysely` shows 0.29.10 or later and nothing older (an exact version in a `package.json` is moved by hand). Upgrading `@sssb/kit` alone does not move an older `kysely` your lockfile holds, and nothing stops you there: pnpm prints a warning (`Issues with peer dependencies found`, which `pnpm peers check` lists) and `sssb doctor` does not look at the version.
 
 Check the role your server connects as too, connected as that role. Both columns must be `false` (cutover row `db-role-not-superuser`):
 
