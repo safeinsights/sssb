@@ -36,7 +36,9 @@ The others are the `withTenant` work alone.
 | Five rows in one `insert`, not five inserts                          | 4, not 8  | 6, not 10  | 4                 |
 | Four things a screen shows in one statement, not four                | 4, not 7  | 6, not 12  | 3                 |
 | An audited read's three statements in one `withTenant`, not in three | 6, not 12 | 10, not 16 | 6                 |
-| Every parameter of a raw statement cast                              | the same  | one fewer  | 0                 |
+| Every parameter of a raw statement cast                              | the same  | one fewer¹ | 0                 |
+
+¹ Two fewer where that statement would have been the first the server asks about.
 
 ## The session's team
 

@@ -27,9 +27,10 @@ Read this before writing a query, a migration, a table, a database role or funct
 - Don't open one `withTenant` after another for database work that one would hold: each costs a begin, a scope and a
   commit of its own, and on the RDS Data API each of those is an HTTPS call. Two are right where something else comes
   between them (a provider, a model, storage, an HTTP call, slow computation: hold no transaction open over it), where
-  one must commit whether or not the other does, where a failed statement is tried again, where a job commits in
-  batches, or where a function of SSSB's opens its own (`keysetPage` does). Blocks already running side by side may stay
-  apart, since the request waits for fewer calls.
+  `authorize` needs the row before the change (the authorization topic's two-sided subject), where one must commit
+  whether or not the other does, where a failed statement is tried again, where a job commits in batches, or where a
+  function of SSSB's opens its own (`keysetPage` does). Blocks already running side by side may stay apart, since the
+  request waits for fewer calls.
 - What else adds calls on the Data API, and what saves them, is SSSB's recipe `data-api-calls`, in its repository.
 - A list that can grow pages through `@sssb/kit/db/keyset`, never a hand-rolled `LIMIT`/`OFFSET`. Parse the cursor
   with `parseDbKeysetCursor` and answer 400 when it is `invalid`; clamp the page size on the server; fix the
