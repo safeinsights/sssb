@@ -8,7 +8,7 @@
         "test": "vitest run"
     },
     "devDependencies": {
-        "@electric-sql/pglite": "^0.5.11",
+        "@electric-sql/pglite": "^0.6.4",
         "@types/node": "^26.6.12",
         "kysely": "^0.29.10",
         "typescript": "^6.0.3",
