@@ -1,3 +1,5 @@
+// @vitest-environment node
+import { createRequire } from 'node:module'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '@sssb/tools/testing/tmp-dir'
 import { orgIdForSlug } from '@sssb/kit/db/org-lookup'
@@ -13,6 +15,9 @@ import { closeIdleTicketsHandler } from './close-idle-tickets'
  * scheduled drain, the runner's own `ctx`), then handler by hand where the instant matters.
  */
 
+// The Simulator's routes load the adapter registry, a server-only module; the marker package is the kit's dependency.
+const fromKit = createRequire(new URL('../../../../packages/kit/package.json', import.meta.url))
+vi.doMock(fromKit.resolve('server-only'), () => ({}))
 // The in-app rows are what is asserted; the deferred email and SMS are the kit's to test.
 vi.mock('@sssb/kit/server-lib/defer', () => ({ deferAfterResponse: async () => undefined }))
 
@@ -224,3 +229,46 @@ test('more than a batch is closed in one run, and counted in one notice', async 
         expect.objectContaining({ orgId, kind: 'tickets.closed', payload: { count: 101 } }),
     )
 })
+
+// Last in the file: it moves the world's clock.
+test("after the Simulator's clock moves, a ticket set waiting a day ago is left alone", async () => {
+    const { db, tenantId, orgId } = await desk()
+    const { simulatorPOST } = await import('@sssb/kit/server-lib/simulator-routes')
+    const { createTicket, updateTicket } = await import('../domain/db/tickets')
+    const clock = async (body: object) => {
+        const request = new Request('http://localhost/api/simulator/clock', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        })
+        expect((await simulatorPOST(request, { params: Promise.resolve({ path: ['clock'] }) })).status).toBe(200)
+    }
+    const open = async (status?: 'pending') => {
+        const input = { tenantId, fallbackSlug: 'northwind', orgId, subject: 'Waiting', body: '', status }
+        return (await createTicket(db, input)).id
+    }
+    const wait = async (id: string) => {
+        await updateTicket(db, tenantId, orgId, id, { status: 'pending' })
+        return id
+    }
+    try {
+        await clock({ action: 'advance', deltaMs: 31 * DAY_MS })
+        const setWaiting = await wait(await open())
+        const openedWaiting = await open('pending')
+        await clock({ action: 'advance', deltaMs: DAY_MS })
+        expect([await statusOf(setWaiting), await statusOf(openedWaiting)]).toEqual(['pending', 'pending'])
+
+        // The same moves do reach the sweep: a month on, both have waited long enough, and it dates what it closes.
+        await clock({ action: 'advance', deltaMs: 31 * DAY_MS })
+        expect([await statusOf(setWaiting), await statusOf(openedWaiting)]).toEqual(['resolved', 'resolved'])
+        const { updated_at } = await db
+            .getDb()
+            .selectFrom('tickets')
+            .select('updated_at')
+            .where('id', '=', setWaiting)
+            .executeTakeFirstOrThrow()
+        expect(new Date(updated_at).getTime()).toBeGreaterThan(Date.now() + 62 * DAY_MS)
+    } finally {
+        await clock({ action: 'reset' })
+    }
+}, 60_000)

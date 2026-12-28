@@ -8,8 +8,9 @@ import { readJsonObject, withPortErrors } from '../respond'
 
 /**
  * Jobs are tenant-scoped by RLS AND filtered to the active org — the same two boundaries as the
- * tickets route (ADR-0004). GET returns the team's ten most recent jobs, each with its full
- * status timeline, plus a signed download URL for any completed job that produced a result. POST
+ * tickets route (ADR-0004). GET returns the team's ten most recent jobs that a person asked for, so that a
+ * schedule's runs never push those off the list, each with its full status timeline, plus a signed download URL for
+ * any completed job that produced a result. POST
  * submits a new job via the execution seam (fake: in-process; real: CodeBuild).
  */
 export async function GET(request: Request): Promise<Response> {
@@ -21,7 +22,7 @@ export async function GET(request: Request): Promise<Response> {
         // A read is authorized as a write is: being placed in an org is not membership of it (a signed-in person
         // with the role `none` has no standing there), so the session's org alone never decides what it may read.
         authorize(user, orgId, 'read', { type: 'Job', orgId })
-        const views = await listJobs(db, tenantId, orgId, { limit: 10 })
+        const views = await listJobs(db, tenantId, orgId, { requestedOnly: true, limit: 10 })
         // A completed job's result lives in storage; hand the browser a time-limited URL to fetch it.
         const withUrls = await Promise.all(
             views.map(async (job) => ({

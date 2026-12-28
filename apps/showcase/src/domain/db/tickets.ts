@@ -1,4 +1,3 @@
-import { sql } from 'kysely'
 import type { KeysetPosition } from '@sssb/kit/core/keyset'
 import { toIso } from '@sssb/kit/db/jobs'
 import { keysetPage } from '@sssb/kit/db/keyset'
@@ -38,6 +37,11 @@ function toView(row: {
         createdAt: toIso(row.created_at),
         updatedAt: toIso(row.updated_at),
     }
+}
+
+/** What `updated_at` is written as: the Simulator's clock, which the nightly sweep compares it with. */
+function touched(db: DbPort): string {
+    return (db.now?.() ?? new Date()).toISOString()
 }
 
 const COLUMNS = ['id', 'ref', 'subject', 'body', 'status', 'assignee_user_id', 'created_at', 'updated_at'] as const
@@ -135,6 +139,7 @@ export async function createTicket(
                         body: input.body,
                         status: input.status ?? 'open',
                         assignee_user_id: input.assigneeUserId ?? null,
+                        updated_at: touched(db),
                     })
                     .returning(COLUMNS)
                     .executeTakeFirstOrThrow()
@@ -204,7 +209,7 @@ export async function updateTicket(
             .set({
                 ...(changes.status !== undefined ? { status: changes.status } : {}),
                 ...(changes.assigneeUserId !== undefined ? { assignee_user_id: changes.assigneeUserId } : {}),
-                updated_at: sql`now()`,
+                updated_at: touched(db),
             })
             .where('id', '=', ticketId)
             .where('org_id', '=', orgId)

@@ -21,7 +21,6 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   a ticket waiting on its customer for 30 days is closed):
 
     ```ts
-    import { sql } from 'kysely'
     import { SCHEDULER_AUDIT_ACTOR } from '@sssb/kit/core/audit'
     import { zonedDayStart } from '@sssb/kit/core/time-zone'
     import { recordAuditEventsIn } from '@sssb/kit/db/audit'
@@ -74,7 +73,8 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
                     if (found.length === 0) return found
                     await trx
                         .updateTable('tickets')
-                        .set({ status: 'resolved', updated_at: sql`now()` })
+                        // The clock `idleBefore` was read from. SQL's `now()` stays on real time, wherever the world's is.
+                        .set({ status: 'resolved', updated_at: now.toISOString() })
                         .where('id', 'in', found)
                         .execute()
                     const rows = found.map((id) => ({
@@ -109,7 +109,9 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
 
     - **The day** is the team's: `orgTimeZone`, else the deployment's zone, which a handler reads through `ctx.app`
       (`export const appContext = { timeZone: params.ui.timeZone }` in `src/app-config/server.ts`), else UTC. The instant
-      is `db.now?.() ?? new Date()`, which the Simulator's clock moves. `Date.now()`'s day in UTC passes every gate, and
+      is `db.now?.() ?? new Date()`, which the Simulator's clock moves. Write the column the sweep compares from that
+      clock too, in every write, the insert included: SQL's `now()`, and a column's default, stay on real time, so there a
+      record touched after the clock moved already reads as idle. `Date.now()`'s day in UTC passes every gate, and
       for some hours of every day it is not the team's, wherever their clock is not UTC's.
     - **The actor** of a change a scheduled run makes is `SCHEDULER_AUDIT_ACTOR`: the audit list shows "The scheduler",
       filters by it and finds it in a search, and an erasure never touches it. A `system:` name of your own reads as
