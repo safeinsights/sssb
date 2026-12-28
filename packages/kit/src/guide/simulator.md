@@ -6,7 +6,8 @@ Read this before using or extending the Simulator, moving the world clock, hosti
 
 - The Simulator's world clock (Jobs tab: advance +1h, +1d, +1w) moves what the kit judges as an expiry, so advancing it
   past a personal token's, a device login's or a command-line login code's expiry refuses each, as production's clock
-  would after the wait. It also moves schedules, retries, the personal-data routes and the `at` of audit rows, and ages
+  would after the wait. It also moves schedules, retries, the personal-data routes and the `at` of audit rows (a reset
+  brings each schedule back to its next slot; retry delays, holds and rows stamped ahead stay ahead), and ages
   audit rows out: the simulated world's tick purges the trail by the period the server-only seam declares
   (`auditRetentionDays`, which the generated app sets to `params.audit.retentionDays`; a deployment reads
   `AUDIT_RETENTION_DAYS` alone, and the period is left undefined by default, which keeps the trail forever). What it

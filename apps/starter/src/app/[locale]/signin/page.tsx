@@ -5,7 +5,7 @@ import { auth, isSimulated } from '@sssb/kit/adapters/index'
 import { listAllPeople } from '@sssb/kit/adapters/fake/auth'
 import { SignInScreen } from '@sssb/kit/components/auth/sign-in-screen'
 import { sameOriginPath } from '@sssb/kit/core/same-origin-path'
-import { findTenant } from '@/seed'
+import { findTenant, organizations } from '@/seed'
 import { SimulatedAccountRefused, SimulatedSignInPicker } from '@sssb/kit/components/auth/simulated-sign-in'
 
 // Legal links (terms, privacy notice, copyright) are yours to add: give every `SignInScreen` below
@@ -60,12 +60,15 @@ export default async function SignInPage({
     const people = listAllPeople().flatMap((p) => {
         const membership = p.memberships[0]
         if (!membership) return []
+        const teams = organizations.filter((o) => o.tenantSlug === p.tenantSlug)
         return [
             {
                 id: p.id,
                 name: p.name,
                 role: membership.role,
                 tenantName: findTenant(p.tenantSlug)?.name ?? p.tenantSlug,
+                // Named where the tenant has more than one team, or two of its people could read the same.
+                teamName: teams.length > 1 ? teams.find((o) => o.slug === membership.orgSlug)?.name : undefined,
             },
         ]
     })

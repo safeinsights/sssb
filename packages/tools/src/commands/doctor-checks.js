@@ -7,6 +7,7 @@ import { existsSync, globSync, readdirSync, readFileSync, realpathSync } from 'n
 import path from 'node:path'
 import { readJson, UsageError, workspaceApps } from '../app.js'
 import { describePort, portForRoot, readPortDeclaration } from '../ports.js'
+import { readWorkflowYaml } from './workflow-yaml.js'
 
 const KIT = '@sssb/kit'
 const SEAM = '@sssb/app-config'
@@ -1311,23 +1312,29 @@ export const WORKFLOW_USES =
     /^(\s*(?:-\s+)?uses:\s*['"]?([\w.-]+\/[\w.-]+)\/(\.github\/workflows\/[^@\s'"]+)@)([^\s'"#]+)([\s\S]*)$/
 
 /**
- * Every call of a reusable workflow of `repository` in the workspace's workflow files, the owner and name compared as
- * GitHub compares them, without case.
+ * Every call of a reusable workflow of `repository` in the workspace's workflow files, a `uses:` as the YAML reads it,
+ * the owner and name compared as GitHub compares them, without case. `unread`: a file that is not YAML and holds a
+ * pin's line.
  * @param {string} repository `owner/name`, lowercased
  * @param {{ file: string, text: string }[]} workflows
- * @returns {Pin[]}
+ * @returns {{ pins: Pin[], unread: string[] }}
  */
 function workflowPins(repository, workflows) {
     /** @type {Pin[]} */
     const pins = []
+    /** @type {string[]} */
+    const unread = []
     for (const { file, text } of workflows) {
-        for (const line of text.split('\n')) {
-            const match = WORKFLOW_USES.exec(line)
-            if (match?.[2]?.toLowerCase() === repository)
-                pins.push({ where: `${file} (${match[3]})`, ref: /** @type {string} */ (match[4]) })
+        const read = readWorkflowYaml(text)
+        if (read === null) {
+            if (text.split('\n').some((line) => WORKFLOW_USES.exec(line)?.[2]?.toLowerCase() === repository))
+                unread.push(`${file} is not YAML doctor can read, so its pin was not checked`)
+            continue
         }
+        for (const call of read.calls)
+            if (call.repository === repository) pins.push({ where: `${file} (${call.workflow})`, ref: call.ref })
     }
-    return pins
+    return { pins, unread }
 }
 
 /**
@@ -1451,8 +1458,9 @@ export function pinReport({ inRepo, version, stamp, repository, workflows, setti
         }
     /** @type {string[]} */
     const lines = []
-    const workflowFound = workflowPins(repository, workflows)
-    if (workflowFound.length === 0)
+    const { pins: workflowFound, unread } = workflowPins(repository, workflows)
+    lines.push(...unread)
+    if (workflowFound.length === 0 && unread.length === 0)
         lines.push(`no workflow under .github/workflows calls a reusable workflow of ${repository}: no workflow pin`)
     /** @type {Pin[]} */
     let marketplaceFound = []
@@ -1486,7 +1494,7 @@ export function pinReport({ inRepo, version, stamp, repository, workflows, setti
                 ...found.map((pin) => `${pin.where} pins ${pin.ref ?? 'no ref'}`),
                 ...lines,
                 ...(unused === null ? [] : [unused]),
-            ],
+            ].map(printable),
         }
 
     const differing = found.filter((pin) => pin.ref !== commit)
@@ -1502,7 +1510,7 @@ export function pinReport({ inRepo, version, stamp, repository, workflows, setti
         return {
             status: 'ok',
             title: `${label}: the reusable workflow and the plugin marketplace pin @sssb/kit ${version}'s release commit ${commit}`,
-            lines: found.map((pin) => pin.where),
+            lines: found.map((pin) => printable(pin.where)),
         }
     return {
         status: 'report',
@@ -1515,6 +1523,6 @@ export function pinReport({ inRepo, version, stamp, repository, workflows, setti
                       ? `${differing.length} pin(s) differ from @sssb/kit ${version}'s release commit ${commit}`
                       : `not every pin is there to compare with @sssb/kit ${version}'s release commit ${commit}`) +
                   " (reported, not failed: the pins are in this workspace's own files; `pnpm exec sssb pin` raises both to the release commit)"),
-        lines,
+        lines: lines.map(printable),
     }
 }

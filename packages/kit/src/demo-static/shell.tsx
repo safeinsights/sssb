@@ -1,4 +1,4 @@
-import { findOrg, findTenant, type SeedPerson } from '@sssb/app-config/seed'
+import { findOrg, findTenant, organizations, type SeedPerson } from '@sssb/app-config/seed'
 import { presets } from '@sssb/app-config/presets'
 import { Anchor, Badge, Button, Group, localStorageColorSchemeManager, Stack, Text } from '@mantine/core'
 import { useTranslations } from 'next-intl'
@@ -626,12 +626,17 @@ export function DemoShell({
             legal={legal}
             body={
                 <PeoplePicker
-                    people={world.allPeople.map((p) => ({
-                        id: p.id,
-                        name: p.name,
-                        role: p.memberships[0]?.role ?? '',
-                        tenantName: findTenant(p.tenantSlug)?.name ?? p.tenantSlug,
-                    }))}
+                    people={world.allPeople.map((p) => {
+                        const orgSlug = p.memberships[0]?.orgSlug
+                        const teams = organizations.filter((o) => o.tenantSlug === p.tenantSlug)
+                        return {
+                            id: p.id,
+                            name: p.name,
+                            role: p.memberships[0]?.role ?? '',
+                            tenantName: findTenant(p.tenantSlug)?.name ?? p.tenantSlug,
+                            teamName: orgSlug && teams.length > 1 ? world.orgName(orgSlug) : undefined,
+                        }
+                    })}
                     onPick={(personId) => Promise.resolve(world.signIn(personId, returnTo(personId)))}
                     onVerify={(personId, kind, code) => world.verifySignIn(personId, kind, code, returnTo(personId))}
                 />

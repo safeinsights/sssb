@@ -205,7 +205,7 @@ const anyKey = (path, name) =>
 export const getDbSelector = {
     selector: 'MemberExpression[property.name="getDb"]',
     message:
-        "App code and SSSB's screens must not use the raw db handle — use db.withTenant() (or a @sssb/kit/db helper) so RLS tenant context is set (SSSB's guide, topic `data`).",
+        "App code, SSSB's screens and a route's or a screen's test must not use the raw db handle — use db.withTenant() (or a @sssb/kit/db helper) so RLS tenant context is set (SSSB's guide, topic `data`).",
 }
 export const getDbComputedSelector = {
     selector: `MemberExpression[computed=true]${quotedKey('property', '"getDb"')}`,

@@ -1401,6 +1401,17 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
 
     function resetClock() {
         setClockOffsetMs(0)
+        // An Advance moved each fired schedule's next run ahead with the world: pulled back to its next slot from here,
+        // never later (safeinsights/sssb#1339; the server's clock route does the same).
+        setSchedules((prev) =>
+            prev.map((schedule) => {
+                if (!schedule.enabled || schedule.spec === null) return schedule
+                const next = computeNextRunAt(schedule.spec, new Date(mountedAtMs))
+                return next.getTime() < new Date(schedule.nextRunAt).getTime()
+                    ? { ...schedule, nextRunAt: next.toISOString() }
+                    : schedule
+            }),
+        )
         pushNotice(tSimulator('noticeClockReset'))
     }
 

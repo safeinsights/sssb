@@ -464,6 +464,29 @@ describe('secretScanFloorReport', () => {
         expect(both.text).toContain('with no SSSB_TOOLS_FLOOR')
     })
 
+    // safeinsights/sssb#1326: a comment reads nothing, and a script's text declares nothing.
+    it.each([
+        ['a trailing comment', 'echo hi # $SSSB_TOOLS_FLOOR'],
+        ['a comment after a command', 'echo hi;# $SSSB_TOOLS_FLOOR'],
+    ])('does not take %s for a read of the floor', (_, line) => {
+        const result = judged([scripted(line)], '^0.3.1')
+        expect(result.text).toContain('no step of it reads SSSB_TOOLS_FLOOR')
+    })
+
+    it('takes a `#` inside quotes, or one that ends a word, for no comment', () => {
+        for (const line of ['echo "#1 $SSSB_TOOLS_FLOOR"', 'echo a#b \\# $SSSB_TOOLS_FLOOR'])
+            expect(judged([scripted(line)], '^0.3.1').status, line).toBe('ok')
+    })
+
+    it('takes a floor line in a script’s heredoc for no floor', () => {
+        const heredoc = floored('SSSB_TOOLS_FLOOR: 0.3.1')
+        heredoc.text = heredoc.text.replace(
+            '[ -n "$SSSB_TOOLS_FLOOR" ]',
+            () => '[ -n "$SSSB_TOOLS_FLOOR" ]\n                  SSSB_TOOLS_FLOOR: 0.1.0',
+        )
+        expect(judged([heredoc], '^0.3.1').status).toBe('ok')
+    })
+
     it('lets no format character of a floor line reach the terminal', () => {
         const result = judged([floored('SSSB_TOOLS_FLOOR: \u202e0.1.0')], '^0.3.1')
         expect(result.text).not.toContain('\u202e')

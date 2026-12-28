@@ -353,7 +353,7 @@ of the starter are still reachable by anyone who opens your app or your static d
 | The seed world: two tenants, three teams, 5 people           | `apps/<app>/src/seed/index.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | every sign-in picker (the app's, the static demo's, the Simulator's People tab); tenant themes |
 | The welcome subtitle                                         | `welcome.subtitle` in `apps/<app>/messages/en.json` + `es.json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | the app's root page AND the static demo's first screen — they share one component              |
 | The Items slice (`pnpm exec sssb remove-items` takes it out) | `apps/<app>/src/components/items-card.tsx`, `apps/<app>/src/app/api/items/route.ts`, `apps/<app>/src/domain/db/items.ts`, the dashboard route's `page.tsx` and `dashboard-glue.tsx` under `apps/<app>/src/app/`, the `Item` case in `apps/<app>/src/app-config/abilities.ts`, the `item.created` audit verb in `apps/<app>/src/app-config/audit.ts`, the table, migrations and RLS proofs under `apps/<app>/src/app-config/db/`, the `items` and `auditActions` namespaces in both catalogs and in `APP_NAMESPACES` (`apps/<app>/src/app-config/messages.ts`) | every signed-in person's dashboard                                                             |
-| The static demo's composition root                           | `apps/<app>/src/demo-static/app.tsx`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | the whole `file://` demo: it passes `nav={null}`, the starter's welcome screen and Items card  |
+| The static demo's composition root                           | `apps/<app>/src/demo-static/app.tsx`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | the whole `file://` demo: it passes the starter's `AppNav`, welcome screen and Items card      |
 
 None of it fails a gate, which is why it is listed here: a real adopter shipped a product demo that
 opened on the starter's tenants and its Items card, four days after adopting. The team had been
@@ -363,13 +363,10 @@ looking at the product signed in as its own people, and nothing they used showed
 all of it — `@sssb/kit/seed/contracts` has no notion of a person who exists but is not offered. A product
 world added NEXT TO `northwind` and `westgate` therefore puts both on every sign-in screen. Nothing in
 `@sssb/kit` needs the starter's names: SSSB's own tests run against `packages/kit/test-fixture` in SSSB's repository.
-What does read them by literal id is yours to change in the same commit:
+What does name them is yours to change in the same commit:
 
-- `apps/<app>/tests/e2e/items.spec.ts`, `simulator.spec.ts`, `profile.spec.ts` and `security.spec.ts` sign in as
-  `person-owner`, `person-other-tenant` and `person-teammate`, and the first three assert the tenant names or the
-  person's address (`sssb remove-items` deletes the first); `apps/<app>/tests/demo-static/static-shell.spec.ts` signs in
-  as `person-owner` and `person-teammate` and asserts their names, and `apps/<app>/tests/demo-static/security.spec.ts`
-  signs in as `person-owner`.
+- `apps/<app>/tests/people.ts`, the one file the specs take the seed's people and tenants from: edit its ids
+  (`apps/<app>/src/seed/people.test.ts` fails, naming the role, until they fit).
 - `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name a real seed org, with a person in it who has
   standing there (the conformance suite's `operator-team` check).
 
@@ -383,8 +380,9 @@ you can see by using the app and not only in tests. WHERE it lives is yours.
 ([ADR-0004](adr/0004-tenancy-rls.md), addendum of 2026-11-16), as long as the isolation proofs for your own
 tables still use two. They always can: `apps/<app>/src/app-config/db/rls-proofs.ts` is handed two tenants and an
 organization in each by the framework's proof runner, which creates them on every run and never reads your
-seed. Drop the second tenant's sign-in and its cross-tenant assertions from the specs above in the same commit,
-and keep the cross-tenant proofs. Nothing gates that last part — the RLS coverage check proves every table
+seed. The tests still ask for a second tenant, as `otherTenantAdmin` in `apps/<app>/tests/people.ts`: in the same commit drop
+that role, what `apps/<app>/src/seed/people.test.ts` asks of it and the specs' cross-tenant assertions, give its other
+uses another person, and keep the cross-tenant proofs. Nothing gates that last part — the RLS coverage check proves every table
 is protected, not that your proofs exercise two tenants — so it is yours to keep honest.
 
 **The Items slice is a worked example, so read what it teaches before you delete it, and delete it before you register your own.**
@@ -795,8 +793,8 @@ simulates (people, mail, jobs, schedules, webhooks, notifications, agreements, a
 table that is under a hundred lines; the showcase's, with three entities plus actors and the assistant, is over six
 hundred.
 Budget-gated per app (`pnpm check:demo-size`, each app passing its own byte budget). The starter's is
-the number you inherit, sized for YOUR growth (about 100 KB of room for your own screens over what the starter's demo
-measures, and below what it measures with the Mantine pruning taken out, so the gate fails if the pruning stops), and it is yours to
+the number you inherit, sized for YOUR growth (room for your own screens over what the starter's demo measures, which
+`pnpm check:demo-size` prints as headroom, and below what it measures with the Mantine pruning taken out, so the gate fails if the pruning stops), and it is yours to
 re-set in `apps/<app>/package.json`, with the reason recorded in `apps/<app>/DEMO-SIZE.md` beside it; the
 source of `sssb check-demo-size` (`packages/tools/src/commands/check-demo-size.js`, SSSB's, never yours to edit) says what it guards and what to do when
 it goes red. The demo's build also drops every Mantine style rule no shipped component can
@@ -2058,8 +2056,9 @@ in them. The steps say why each is there:
    writes it to both, printing each pin it changed with the commit it replaced; run again, it changes nothing. It edits the
    two files' text and nothing else in them but the version in a workflow comment (`# @sssb/create 0.2.0`, `# v0.2.0`) after the pin and the secret scan's `SSSB_TOOLS_FLOOR`, which it only raises. It refuses, and writes nothing, when there is no commit to read (SSSB's own
    repository, where the kit is source, or a kit packed by hand without a stamp) or when a file is not the shape it
-   edits: no workflow calls SSSB's reusable workflow, or `.claude/settings.json` is not JSON or declares no marketplace
-   from SSSB's repository. When it refuses, make the two edits by hand, to the release's commit: the one `sssb doctor` names beside a pin that differs, or, for a kit with no stamp,
+   edits: no workflow calls SSSB's reusable workflow, a call not yet on the commit is on a line it cannot edit, a workflow
+   that holds a pin is not YAML, or `.claude/settings.json` is not JSON or declares no marketplace from SSSB's
+   repository. When it refuses, make the two edits by hand, to the release's commit: the one `sssb doctor` names beside a pin that differs, or, for a kit with no stamp,
    which doctor cannot compare, the one the release's tag `v<version>` names; the pin takes the SHA, never the tag, and raise
    the secret scan's `SSSB_TOOLS_FLOOR`, where the workflow declares one, to the lower bound of your `@sssb/tools` range, as the command would. A workspace with no `.claude/settings.json` has no second pin, and the command raises
    the first alone. It also raises the secret scan's floor, `SSSB_TOOLS_FLOOR` in the `secret-scan` job's check step, to
@@ -2076,9 +2075,9 @@ in them. The steps say why each is there:
     ```
 
     The first command moves the marketplace to that commit. Without it `claude plugin update` can answer that the old one
-    is already the latest, so run all three now if an earlier upgrade left your plugin behind. Where `claude plugin list`
-    shows the install at user scope, end the last command with `--scope user`: a user-scope install is one copy for every
-    workspace on this machine. Where `claude plugin marketplace add` is refused,
+    is already the latest, so run all three now if an earlier upgrade left your plugin behind. End the last command with
+    the scope `claude plugin list` shows for the install, such as `--scope user` (a user-scope install is one copy for
+    every workspace on this machine). Where `claude plugin marketplace add` is refused,
     your user or managed settings declare that marketplace differently: change that entry, then run it again.
     `pnpm exec sssb doctor` says if a plugin is still behind, and prints these
     commands with the commit filled in.
