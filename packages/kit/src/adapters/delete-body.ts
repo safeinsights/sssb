@@ -9,7 +9,7 @@ import { processState } from '../core/process-state'
  *
  * It runs in the request proxy (./proxy.ts), which sees every `/api` route, those under `webhooks/` and `service/`
  * included, where the cross-site guard does not run. What is deployed is left alone, a real build and a hosted demo
- * alike: behind `SssbApp` the request never reaches it, and an app served another way may take one.
+ * alike: an app served other than through `SssbApp` may take such a request today.
  *
  * What says there is a body is the request's framing, never `request.body`: Next hands the proxy and a route handler a
  * stream for every DELETE, one without a body included (measured on 16.5.3). A `Content-Length` above zero is a body.

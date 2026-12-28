@@ -18,11 +18,12 @@ two other places:
 
 **Only a simulated server that is not a hosted demo refuses**: the servers the dev-host refusal beside it covers. On a
 deployed one, a real build or a demo (`DEMO_MODE=1`), there is nothing to gain and something to break: behind `SssbApp`
-the request does not reach the server, and an app served another way may take one today. A warning in a real server's log was
-rejected for the same reason: only a server that is not affected would ever print it. The cost is that such an app's
-`pnpm dev` and e2e runs refuse what its deployment accepts, so the changeset files the action as required. An option on
-`withAuthProxy` to switch the refusal off was rejected until an app needs it: RFC 9110 (section 9.3.5) gives a body on
-a `DELETE` no defined meaning and warns that some implementations reject it, so moving it is right there too.
+the request has been seen not to reach the server, and an app served another way may take one today. A warning in a real
+server's log was rejected for the same reason: mostly a server that is not affected would print it. The cost is that
+such an app's `pnpm dev` and e2e runs refuse what its deployment accepts, so the changeset files the action as required.
+An option on `withAuthProxy` to switch the refusal off was rejected until an app needs it: RFC 9110 (section 9.3.5)
+gives a body on a `DELETE` no defined meaning and says some implementations may reject it, so moving it is right there
+too.
 
 **How it knows there is a body.** Measured on Next 16.5.3, in the proxy and in a route handler, with `fetch` and
 `XMLHttpRequest` in Chromium, Playwright's request context, Node's `fetch` and `http`, and curl, under `next dev` and on a
