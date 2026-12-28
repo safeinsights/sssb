@@ -190,11 +190,17 @@ describe('the request-timing line', () => {
         const client = new Worker(
             `const { connect } = require('node:net')
              const { workerData: { port, flags } } = require('node:worker_threads')
-             const socket = connect(port, '127.0.0.1', () => socket.write('GET / HTTP/1.1\\r\\nhost: x\\r\\n\\r\\n'))
-             Atomics.wait(flags, 0, 0, 5000)
-             socket.resetAndDestroy()
-             Atomics.store(flags, 1, 1)
-             Atomics.notify(flags, 1)`,
+             const socket = connect(port, '127.0.0.1', () => {
+                 socket.write('GET / HTTP/1.1\\r\\nhost: x\\r\\n\\r\\n')
+                 // Blocks this thread only once the request is on its way.
+                 Atomics.wait(flags, 0, 0, 5000)
+                 socket.resetAndDestroy()
+             })
+             // By then the reset has been sent, not merely asked for.
+             socket.on('close', () => {
+                 Atomics.store(flags, 1, 1)
+                 Atomics.notify(flags, 1)
+             })`,
             { eval: true, workerData: { port: (server.address() as AddressInfo).port, flags } },
         )
         try {
