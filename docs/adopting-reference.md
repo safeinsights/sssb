@@ -356,7 +356,8 @@ What does read them by literal id is yours to change in the same commit:
   person's address (`sssb remove-items` deletes the first); `apps/<app>/tests/demo-static/static-shell.spec.ts` signs in
   as `person-owner` and `person-teammate` and asserts their names, and `apps/<app>/tests/demo-static/security.spec.ts`
   signs in as `person-owner`.
-- `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name a real seed org.
+- `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name a real seed org, with a person in it who has
+  standing there (the conformance suite's `operator-team` check).
 
 What the seed must keep is its SHAPE, not its content: the exports the framework reads through
 `@sssb/app-config/seed` (`tenants`, `organizations`, `people`, `agreements`, `jobSchedules`, `findTenant`,
@@ -443,7 +444,7 @@ against your app's world.
 
 What does run against your app is the conformance suite, `@sssb/kit/testing` — the authorization scan of
 your route tree, the i18n partition/parity checks, each notification kind's label and copy, the pglite RLS suite, migration order, the app's named roles, the
-demo-presets check, the seam map and the stream-failure check — which your app runs from its own tree: `apps/<app>/src/sssb.conformance.test.ts` calls
+operator team, the demo-presets check, the seam map and the stream-failure check — which your app runs from its own tree: `apps/<app>/src/sssb.conformance.test.ts` calls
 `conformanceSuite({ appDir, optOut })` (and `timeoutMs`, for the checks that set their own timeout, on a slow
 machine), against your catalog, your tables, your routes and your presets. Leaving a
 check out takes a named opt-out with a reason (the check ids are in `@sssb/kit/testing/checks.json`); a typo in one
