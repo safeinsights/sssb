@@ -108,11 +108,11 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
     ```
 
     - **The day** is the team's: `orgTimeZone`, else the deployment's zone, which a handler reads through `ctx.app`
-      (`export const appContext = { timeZone: params.ui.timeZone }` in `src/app-config/server.ts`), else UTC. The instant
-      is `db.now?.() ?? new Date()`, which the Simulator's clock moves. Write the column the sweep compares from that
-      clock too, in every write, the insert included: SQL's `now()`, and a column's default, stay on real time, so there a
-      record touched after the clock moved already reads as idle. `Date.now()`'s day in UTC passes every gate, and
-      for some hours of every day it is not the team's, wherever their clock is not UTC's.
+      (`export const appContext = { timeZone: params.ui.timeZone }` in `src/app-config/server.ts`), else UTC. The
+      instant is `db.now?.() ?? new Date()`, which the Simulator's clock moves. Write the column the sweep compares from
+      that clock too, in every write, the insert included: SQL's `now()`, and a column's default, stay on real time, so
+      once the clock has moved past the idle window, a record touched just now already reads as idle. `Date.now()`'s day
+      in UTC passes every gate, and for some hours of every day it is not the team's, wherever their clock is not UTC's.
     - **The actor** of a change a scheduled run makes is `SCHEDULER_AUDIT_ACTOR`: the audit list shows "The scheduler",
       filters by it and finds it in a search, and an erasure never touches it. A `system:` name of your own reads as
       "System" there and is in neither the filter nor the search. A kind a person starts records that person, from the
