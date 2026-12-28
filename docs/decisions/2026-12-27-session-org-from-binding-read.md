@@ -19,7 +19,8 @@ Routes then read the tenant and the team again, one call each. On the RDS Data A
   names the team it was read in; the next request makes a new one.
 - **The binding read notes its rows for `authorize`**, bound or not, as every lookup does. So the session's own id, however
   an app came by it, passes on a fresh instance under the provider's organizations. It is the row just read, so nothing is
-  granted that was refused for cause; a stale id is now refused there sooner. The `org-id-sources` check is unchanged.
+  granted that was refused for cause; a stale id is now refused there sooner. The `org-id-sources` check
+  counts `@sssb/kit/db/session-scope` among the kit's lookups, and is otherwise unchanged.
 - **A slug that moves to another team during a request.** The lookups would answer the new holder's id for a role held in
   the old one. The kept row answers the team the role came from, and `authorize` refuses it once any read has seen the
   slug move. So a kept row is never noted again when it answers.

@@ -52,7 +52,8 @@ splits it. A deployment itself was not probed.
 | Once-per-process notices                                                                                     | `authz/authorize.ts`, `adapters/index.ts` (no erasure log), `adapters/server-seam.ts`, `adapters/dev-host.ts`, `server-lib/audit-list.ts`, `server-lib/notify.ts`, `inbound-email/intake.ts`, `service-auth/mailgun.ts` |
 
 The Data API dialect's parameter types and its describes in flight are safeinsights/sssb#1230's, which puts them on
-`globalThis` itself. Until it lands, a first page after a first API request still repeats the type lookups.
+`globalThis` itself. Until it lands, a first page after a first API request still repeats the type lookups. (It landed
+later the same day: `rds-data-dialect.ts`.)
 
 Measured on the same production build, with a line logged at each write and a switch that made the state each copy's
 again: without sharing, `/api/items` wrote the sign-in and the sighting and `/en/dashboard` wrote both again; with it,
