@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { type Kysely, sql } from 'kysely'
+import { AbortedTransactionError, CommittedTransactionError, type Kysely, sql, type Transaction } from 'kysely'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { forgetProcessState } from '../../core/process-state'
 import type { DbPort } from '../../ports/db'
@@ -171,6 +171,44 @@ describe('two copies of the kit in one server process', () => {
         } finally {
             warned.mockRestore()
         }
+        await Promise.all([routes.getDb().destroy(), pages.getDb().destroy()])
+    })
+
+    test('a connection released with its transaction open is closed, and its work rolled back', async () => {
+        const name = `open-${randomUUID()}`
+        const [routes, pages] = [await copyOf(namedUrl(name)), await copyOf(namedUrl(name))]
+        const relabel = (trx: Transaction<DB>, label: string) =>
+            trx.updateTable('dockets').set({ label }).executeTakeFirstOrThrow()
+        const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+            // Each work throws an error of ANOTHER transaction's, which Kysely reads as this one's end.
+            const nested = routes.withTenant(TENANTS.harbor, async (trx) => {
+                await relabel(trx, 'nested')
+                await routes.withTenant(TENANTS.harbor, async (inner) => {
+                    await sql`SELECT 1 / 0`.execute(inner).catch(() => undefined)
+                })
+            })
+            await expect(nested).rejects.toBeInstanceOf(AbortedTransactionError)
+            let finished: Transaction<DB> | undefined
+            await routes.withTenant(TENANTS.harbor, async (trx) => void (finished = trx))
+            const stale = routes.withTenant(TENANTS.harbor, async (trx) => {
+                await relabel(trx, 'stale')
+                await relabel(finished!, 'stale')
+            })
+            await expect(stale).rejects.toBeInstanceOf(CommittedTransactionError)
+            expect(warned).toHaveBeenCalledTimes(2)
+            expect(warned).toHaveBeenCalledWith(expect.stringContaining('transaction still open'))
+        } finally {
+            warned.mockRestore()
+        }
+        // Whichever connections the other copy takes, none is in that transaction, and none commits it.
+        const scopes = await Promise.all(Array.from({ length: 5 }, () => scopeOf(pages)))
+        for (const { role, tenant } of scopes) expect([role, tenant]).toEqual([server.superuser.user, null])
+        const { rows } = await sql`
+            SELECT pid FROM pg_stat_activity WHERE application_name = ${name} AND state LIKE 'idle in transaction%'
+        `.execute(admin)
+        expect(rows).toEqual([])
+        expect((await docketsIn(pages, TENANTS.harbor)).labels).toEqual(['harbor'])
         await Promise.all([routes.getDb().destroy(), pages.getDb().destroy()])
     })
 })

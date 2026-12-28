@@ -53,6 +53,13 @@ under `pg-pools:v1`. It is the one handle kept there.
 - **A connection crosses between the copies as it crosses between two requests of one.** The role and the tenant are set
   for the transaction (`set_config(…, true)`), and a connection whose rollback failed is released to be closed, by
   Kysely's `release(true)` on the raw pool, not by a memory of its own.
+- **A connection released with its transaction still open is now closed**, on every `pg` pool. The branch's review found
+  the one way that happens: work that throws another transaction's `AbortedTransactionError` or
+  `CommittedTransactionError` (a `withTenant` inside a `withTenant`, a finished `trx` used again), which Kysely 0.29.10
+  takes for this transaction's end, so it sends no rollback. The next query on that connection ran as `app_user` in the
+  first one's tenant, and the next commit committed the work its caller had been told failed. It was so between two
+  requests of one copy already; one pool would have carried it to the other. The release reads the transaction status
+  `pg` keeps from Postgres's last answer, warns, and closes the connection, which rolls the work back.
 - **Any code in the process can reach the pool** through the registered symbol. It could already open one from
   `DATABASE_URL`.
 
@@ -69,6 +76,7 @@ meant. A Lambda serves one request at a time.
 
 `packages/kit/src/adapters/real/server-pool.contract.test.ts`, on real Postgres, with `vi.resetModules()` standing in for the
 second graph: one backend for both copies and five at most, different settings apart, one copy's close leaving the
-other's working, and the tenant scope over a connection the other copy just used. Seen to fail with a pool per copy, with a
-session-wide scope, and with the first close ending the pool. The production build's own count is this record's, not a
+other's working, the tenant scope over a connection the other copy just used, and a connection released with its
+transaction open. Seen to fail with a pool per copy, with a session-wide scope, with the first close ending the pool, and
+with an open transaction's connection kept. The production build's own count is this record's, not a
 gate: it needs a real-mode build and a Postgres in one job.

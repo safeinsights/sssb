@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import type { ConnectionOptions } from 'node:tls'
 import { Kysely, PostgresDialect, type PostgresPool, type PostgresPoolClient } from 'kysely'
-import { Pool, types, type CustomTypesConfig } from 'pg'
+import { Pool, types, type CustomTypesConfig, type PoolClient } from 'pg'
 import { processState } from '../../core/process-state'
 import type { DB } from '../../db/schema'
 import { measureDatabaseCall } from '../../observability/request-timing-probe'
@@ -84,8 +84,8 @@ interface SharedPool {
  * Why this handle may be kept on the process where others may not: `pg` is external to the bundle
  * (`serverExternalPackages`), so both copies load one `pg`, and what the pool holds of the copy that made it (the
  * listeners, the `date` parser, the TLS options) reaches only `pg`, `console` and values fixed when it was made.
- * Nothing about a tenant outlives a transaction (../../db/with-tenant.ts), and a connection whose rollback failed is
- * released to be closed, so a connection passes between the copies as it passes between two requests.
+ * A tenant's scope ends with its transaction (../../db/with-tenant.ts), and a connection whose rollback failed, or was
+ * never sent (`leftInTransaction`), is closed, so a connection passes between the copies as it passes between two requests.
  *
  * Different settings get different pools. Destroying one copy's Kysely (a script's last act) closes that handle, and
  * the pool ends with the last one, so neither copy can end it under the other. Under `next dev` a reloaded copy finds the
@@ -110,11 +110,29 @@ export function createServerDb(databaseUrl: string, ssl: DatabaseSsl): DbPort {
 }
 
 /**
+ * Whether a connection on its way back to the pool still has a transaction open, by the status Postgres sends with
+ * every answer: such a one is closed, which rolls the transaction back, and never handed to the next query, which would run
+ * in it, as its role and in its tenant. Kysely releases one so when the work throws ANOTHER transaction's
+ * `AbortedTransactionError` or `CommittedTransactionError` (a `withTenant` inside a `withTenant`, a finished `trx` used
+ * again): it takes that for this transaction's end, and sends no rollback.
+ */
+function leftInTransaction(client: PostgresPoolClient): boolean {
+    const status = (client as Partial<Pick<PoolClient, 'getTransactionStatus'>>).getTransactionStatus?.()
+    if (status !== 'T' && status !== 'E') return false
+    console.warn(
+        'SSSB db: a connection came back with its transaction still open, so it was closed and the transaction rolled ' +
+            'back: look for a withTenant inside another, or a trx used after its transaction ended',
+    )
+    return true
+}
+
+/**
  * The pool as Kysely sees it, with every acquire and every query timed for the request-timing line
  * (`@sssb/kit/observability/request-timing`, which does nothing until an app starts it). Kysely sends `begin`,
  * `commit` and `rollback` as queries, so they are timed with the statements. Each call is timed against the request
  * current when it starts: a pooled connection's socket keeps the async context of the request that opened it, so
  * nothing is read from its events. A cursor (a streamed query) passes through untimed; SSSB streams none.
+ * A connection released with its transaction open is closed (`leftInTransaction`).
  * `end` is what closing this handle does: ending the pool, unless the pool is shared (`createServerDb`).
  */
 export function timedPool(pool: PostgresPool, end = () => pool.end()): PostgresPool {
@@ -129,7 +147,7 @@ export function timedPool(pool: PostgresPool, end = () => pool.end()): PostgresP
                 typeof args[0] === 'string'
                     ? measureDatabaseCall('statement', async () => query(...args))
                     : query(...args),
-            release: (...args: unknown[]) => (client.release as (...a: unknown[]) => void)(...args),
+            release: (discard?: boolean) => client.release(discard === true || leftInTransaction(client)),
         } as PostgresPoolClient
         // Kysely reads the backend's pid from the client, as `pg` sets it once connected.
         Object.defineProperty(timed, 'processID', { get: () => client.processID, enumerable: true })
