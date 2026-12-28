@@ -1,8 +1,9 @@
-import { MantineProvider } from '@mantine/core'
+import { MantineProvider, type MantineThemeOverride } from '@mantine/core'
 import { NextIntlClientProvider } from 'next-intl'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ScreenLayout } from '../../components/screen-layout'
 import enFramework from '../../i18n/messages/en.json'
 
 /**
@@ -123,13 +124,15 @@ const submitForm = () =>
         form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     })
 
-async function render(returnTo: string): Promise<void> {
+async function render(returnTo: string, theme?: MantineThemeOverride): Promise<void> {
     const { RealSignInForm } = await import('./sign-in-form')
     await act(async () => {
         root.render(
             <NextIntlClientProvider locale="en" messages={enFramework}>
-                <MantineProvider>
-                    <RealSignInForm labels={LABELS} returnTo={returnTo} />
+                <MantineProvider {...(theme ? { theme } : {})}>
+                    <ScreenLayout classNames={{ primaryButton: 'brand' }}>
+                        <RealSignInForm labels={LABELS} returnTo={returnTo} />
+                    </ScreenLayout>
                 </MantineProvider>
             </NextIntlClientProvider>,
         )
@@ -180,6 +183,22 @@ function expectNotSignedIn(): void {
     expect(signIn.finalize).not.toHaveBeenCalled()
     expect(assign).not.toHaveBeenCalled()
 }
+
+describe("RealSignInForm's main button (safeinsights/sssb#1247)", () => {
+    const submitButton = () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!
+
+    it("takes the theme's main button variant and a screen layout's primaryButton part", async () => {
+        await render('/en/dashboard', { other: { sssbMainButtonVariant: 'cta' } })
+        expect(submitButton().getAttribute('data-variant')).toBe('cta')
+        expect(submitButton().getAttribute('data-part')).toBe('button primaryButton')
+        expect(submitButton().classList.contains('brand')).toBe(true)
+    })
+
+    it('names no variant where the theme names none', async () => {
+        await render('/en/dashboard')
+        expect(submitButton().getAttribute('data-variant')).toBeNull()
+    })
+})
 
 describe('RealSignInForm', () => {
     it.each([

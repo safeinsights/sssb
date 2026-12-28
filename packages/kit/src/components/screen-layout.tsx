@@ -22,6 +22,10 @@ export type { ScreenLayoutOptions, ScreenPart } from './parts'
  * agreement and personal-data sections, the team screen's webhook endpoints card, the security screen's set-up,
  * confirm-identity and backup-code steps) are not parts yet, and keep Mantine's look (safeinsights/sssb#695).
  *
+ * The `button` and `primaryButton` parts, and they alone, also reach the main button of the sign-in form, its
+ * second-factor step, accepting an invitation and a refused sign-in (safeinsights/sssb#1247). A main button's Mantine
+ * `variant` is no part: the theme names it (`other.sssbMainButtonVariant`).
+ *
  * A screen's own props win, key by key; for `classNames` and `styles`, part by part. A `ScreenLayout` inside another
  * wins over it the same way, so a page can add to its frame's. Every value is plain data, so a server component's frame
  * can pass them.

@@ -1801,7 +1801,11 @@ handed, a `styles` function over SSSB's styles for that component rather than re
 check computes every pair above for the theme with no tenant and each seed tenant's, through the theme's variant
 resolver (the app's, where the `themeFunctions` it passes the conformance suite has one) and the CSS variables
 Mantine's provider and SSSB's write, plus every colour of each variant the suite's `themeVariants` names at 4.5:1, and
-fails the app naming each control below its minimum; SSSB's own test of its theme runs the same computation.
+fails the app naming each control below its minimum; SSSB's own test of its theme runs the same computation. The
+computation is also `themeContrastFailures` from `@sssb/kit/theme-contrast`, for a tool that builds a brand outside a
+test. An override may name two settings of SSSB's under `other`, both judged: `sssbMainButtonVariant`, the Mantine
+variant of SSSB's main buttons, and `sssbAvatar`, the fill behind the user menu's white initials (the guide's `ui`
+topic).
 
 ### The display time zone: `params.ui.timeZone`
 

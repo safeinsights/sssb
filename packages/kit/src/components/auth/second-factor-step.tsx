@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import { useEffect, useEffectEvent, useId, useRef, useState, type SubmitEvent } from 'react'
 import { normalizeBackupCode } from '../../core/second-factor'
 import { DemoFill } from '../demo-fill'
+import { useScreenParts } from '../parts'
 
 /** A second factor the step can take a code for, in this app's words, never the identity provider's. */
 export type SecondFactorKind = 'authenticator' | 'phone' | 'email' | 'backup'
@@ -82,6 +83,7 @@ export function SecondFactorStep({
     person?: string | undefined
 }) {
     const t = useTranslations('auth')
+    const parts = useScreenParts({})
     const id = useId()
     const [factor, setFactor] = useState<SecondFactor>(factors[0])
     const [code, setCode] = useState('')
@@ -242,7 +244,13 @@ export function SecondFactorStep({
                         {t(error === 'code' ? 'codeError' : 'codeSendError')}
                     </Text>
                 ) : null}
-                <Button type="submit" {...WRAPS} loading={busy === 'verifying'} disabled={busy === 'sending'}>
+                <Button
+                    type="submit"
+                    {...WRAPS}
+                    loading={busy === 'verifying'}
+                    disabled={busy === 'sending'}
+                    {...parts.button('primary')}
+                >
                     {t('codeVerify')}
                 </Button>
                 {sends ? (

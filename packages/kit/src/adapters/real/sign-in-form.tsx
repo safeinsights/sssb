@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { sameOriginPath } from '../../core/same-origin-path'
 import { AttemptSecondFactorStep, stepFor, succeeds, type SignIn, type Step } from './sign-in-second-factor'
+import { useScreenParts } from '../../components/parts'
 
 /**
  * Clerk-headless credential form (ADR-0003) using @clerk/nextjs v7's signals API: `signIn.password`, then `status`, then
@@ -54,6 +55,7 @@ export function RealSignInForm({ labels, returnTo }: { labels: SignInLabels; ret
     const { signIn } = useSignIn()
     const clerk = useClerk()
     const t = useTranslations('auth')
+    const parts = useScreenParts({})
     const [formError, setFormError] = useState<string | null>(null)
     // Not the hook's `fetchStatus`, which a code still being sent holds after the person has gone back from the step.
     const [busy, setBusy] = useState(false)
@@ -188,7 +190,12 @@ export function RealSignInForm({ labels, returnTo }: { labels: SignInLabels; ret
             <Stack>
                 <TextInput label={labels.email} type="email" required {...form.getInputProps('email')} />
                 <PasswordInput label={labels.password} required ref={password} {...form.getInputProps('password')} />
-                <Button type="submit" loading={busy || leaving || !clerk.loaded} disabled={held !== null}>
+                <Button
+                    type="submit"
+                    loading={busy || leaving || !clerk.loaded}
+                    disabled={held !== null}
+                    {...parts.button('primary')}
+                >
                     {labels.submit}
                 </Button>
                 {signOutFailed || formError ? (
