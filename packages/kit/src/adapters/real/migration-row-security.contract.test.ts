@@ -193,13 +193,27 @@ describe('the owner pass refuses', () => {
                 },
                 '1903_irreversible': { up: async () => {}, down: () => Promise.reject(new Error('irreversible')) },
             }
-            expectRefused(await passWith(more, {}, through), 'migration 1901_void (its down)')
+            const outcome = await passWith(more, {}, through)
+            expectRefused(outcome, 'migration 1901_void (its down)')
+            expect((outcome as Error).message).toContain('failing: 1903_irreversible, 1902_statement.')
             expect(downsWarned(warned)).toEqual([
                 expect.stringMatching(/migration 1903_irreversible failed.*irreversible/),
                 expect.stringMatching(/migration 1902_statement failed.*never_made/),
             ])
         },
     )
+
+    test("a down that ends the pass's transaction, by name and with its own error", async () => {
+        const down = async (db: Db) => {
+            await sql`COMMIT`.execute(db)
+            throw new Error('mine')
+        }
+        const outcome = await passWith({ '1901_commits': { up: async () => {}, down } })
+        expect(outcome).toMatchObject({
+            message: expect.stringContaining('the down of migration 1901_commits failed'),
+            cause: expect.objectContaining({ message: 'mine' }),
+        })
+    })
 
     test('a refusal a down throws again as the cause of an error of its own', async () => {
         const down = (db: Db) =>
@@ -311,7 +325,7 @@ describe('the owner pass lets by', () => {
         },
     )
 
-    test('a down that fails for a reason of its own, with a warning that says what went unread', async () => {
+    test('a down that fails for a reason of its own, with a warning that names it', async () => {
         const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
         onTestFinished(() => warned.mockRestore())
         const down = async (db: Db) => {

@@ -82,8 +82,8 @@ function filtered(name: string, direction: 'up' | 'down', table: string, cause: 
         `migration ${name} (its ${direction}) runs a statement that row-level security filters on "${table}". On a ` +
             "deployment the migrating role is the table's owner, FORCE ROW LEVEL SECURITY holds it, and a migration " +
             'has no tenant: an UPDATE, a DELETE or a SELECT reaches no row and reports no error, an INSERT is refused, ' +
-            'and a foreign key is marked valid without its rows being checked. In the migration, lift FORCE around the statement (for a foreign key, on ' +
-            `both tables that have it): ALTER TABLE ${table} NO FORCE ROW LEVEL SECURITY; the statement; ` +
+            'and a foreign key is marked valid without its rows being checked. In the migration, lift FORCE around the ' +
+            `statement (for a foreign key, on both tables that have it): ALTER TABLE ${table} NO FORCE ROW LEVEL SECURITY; the statement; ` +
             `ALTER TABLE ${table} FORCE ROW LEVEL SECURITY. Leave a migration that has already run on a deployment as ` +
             'it is: if it is right because it sets each tenant itself, or a later migration repairs what it missed, ' +
             `name it with that reason in ${EXCEPTIONS_HOME}. SSSB's guide, the data topic, has both.`,
@@ -158,6 +158,7 @@ export async function refuseFilteredDowns(
     which: (name: string) => boolean = isAppMigration,
 ): Promise<void> {
     const trx = await db.startTransaction().execute()
+    const failed: string[] = []
     try {
         for (const name of Object.keys(registry).filter(which).sort().reverse()) {
             const migration = registry[name]!
@@ -168,8 +169,24 @@ export async function refuseFilteredDowns(
                 await (Object.hasOwn(exceptions, name) ? down() : refusing(saved, name, 'down', down))
                 await saved.releaseSavepoint('sssb_down').execute()
             } catch (error) {
-                if (error instanceof FilteredMigrationError) throw error
-                await saved.rollbackToSavepoint('sssb_down').execute()
+                if (error instanceof FilteredMigrationError) {
+                    if (failed.length === 0) throw error
+                    throw new FilteredMigrationError(
+                        `${error.message} (Judged over the schema that newer downs left by failing: ${failed.join(', ')}.)`,
+                        { cause: error },
+                    )
+                }
+                failed.push(name)
+                try {
+                    await saved.rollbackToSavepoint('sssb_down').execute()
+                } catch {
+                    throw new Error(
+                        `the down of migration ${name} failed, and it had ended the owner pass's transaction`,
+                        {
+                            cause: error,
+                        },
+                    )
+                }
                 console.warn(
                     `SSSB owner pass: the down of migration ${name} failed, so it was not checked to its end for ` +
                         `statements row-level security filters: ${error instanceof Error ? error.message : String(error)}`,
@@ -177,6 +194,10 @@ export async function refuseFilteredDowns(
             }
         }
     } finally {
-        await trx.rollback().execute()
+        // What failed above is the error to show, and a connection that cannot roll back has rolled back by ending.
+        await trx
+            .rollback()
+            .execute()
+            .catch((error: unknown) => console.warn(`SSSB owner pass: rolling the downs back failed: ${String(error)}`))
     }
 }

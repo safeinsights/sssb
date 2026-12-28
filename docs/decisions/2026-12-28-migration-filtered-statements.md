@@ -8,7 +8,7 @@ such a statement (`packages/kit/src/db/migration-row-security.ts`).
 
 - **`row_security = off`, not a scan of SQL text and not a planted row.** With it off, Postgres refuses a statement a
   policy would filter instead of filtering it, when it plans the statement, so an empty table refuses too. A scan would
-  miss a query builder's statement and one inside a `DO` block; a planted row needs a valid row for any table.
+  have to read a query builder's calls and the body of a `DO` block; a planted row needs a valid row for any table.
 - **A foreign key is the same fault, so its refusal stands.** Measured on PostgreSQL 18.4 as an ordinary owner, with
   `FORCE` on both tables and a row pointing at nothing: `ADD CONSTRAINT ... FOREIGN KEY` succeeds and
   `convalidated` is true. From a table without row-level security to one with `FORCE`, it fails on a row that is good.
