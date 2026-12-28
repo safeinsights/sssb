@@ -195,9 +195,9 @@ by listing it; so the plan's `packages/kit/src/ports/notify.ts` never materialis
 (`resolveEnabledChannels`, `notificationCopy`) lives in `packages/kit/src/core/notifications.ts`, shared
 verbatim by server and the static twin. Prefs are OPT-OUT (every channel on unless a row disables it) and
 org-scoped; the fan-out resolves them by the notification's org. Recipients where the obvious one is absent:
-`org.invited` → the inviting team's other admins (the invitee has no account yet); `job.completed` → the org's
-admins for the user-facing `export-tickets` kind only (the `jobs` table has no creator column);
-`escalation.received` → the responder team's admins (the demo headline). `in_app` is written synchronously
+`org.invited` → the inviting team's other admins and staff (the invitee has no account yet); `job.completed` → the org's
+admins and staff for the user-facing `export-tickets` kind only (the `jobs` table has no creator column);
+`escalation.received` → the responder team's admins and staff (the demo headline). `in_app` is written synchronously
 (durable bell), `email`/`sms` ride `deferAfterResponse` with per-channel fault isolation. The header bell
 polls on the house doctrine and marks ALL read on open; `Notification` / `NotificationPref` are new self-only
 ability subjects. Simulator grew a read-only **Messages** tab (the SMS catch-store, a new LIVE_DIR). The

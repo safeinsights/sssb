@@ -1,7 +1,7 @@
 import type { SeedAgreement, SeedJobSchedule, SeedOrg, SeedPerson, SeedTenant } from '@sssb/kit/seed/contracts'
 
 /**
- * This app's seed world — two tenants, three teams, four people.
+ * This app's seed world — two tenants, three teams, five people.
  *
  * WHY IT LIVES INSIDE THE APP (and not in a `packages/*-seed` workspace like SSSB's reference
  * app's `@app/seed`): the seed IS app content. The framework never imports it directly — it reads
@@ -12,8 +12,8 @@ import type { SeedAgreement, SeedJobSchedule, SeedOrg, SeedPerson, SeedTenant } 
  *
  * Deliberately smaller than SSSB's reference app's: two tenants (the minimum that makes tenant isolation
  * observable), a customer team in each, an operator team in the first, and the roles the framework's own screens need to
- * stay interesting — an admin who can invite and a plain member in one tenant's team, an admin in the other, and an
- * operator. `preAcceptedByAllInTenant` is unused because this app seeds no agreements.
+ * stay interesting — an admin who can invite, a staff member who manages the team beside them (SSSB's
+ * `notifyAdmins` tells both) and a plain member in one tenant's team, an admin in the other, and an operator. `preAcceptedByAllInTenant` is unused because this app seeds no agreements.
  *
  * This content came with the generated app, and every sign-in picker lists all of it. Replace it with
  * your own world rather than adding yours beside it (SSSB's adoption guide says what else the generated
@@ -61,6 +61,16 @@ export const people: SeedPerson[] = [
         locale: 'en',
         tenantSlug: 'northwind',
         memberships: [{ orgSlug: 'ops', role: 'admin' }],
+        restricted: false,
+    },
+    {
+        // The role `staff`: a rank that manages this team, below its admin. It is not membership of the operator team.
+        id: 'person-staff',
+        name: 'Lena Staff',
+        email: 'lena.staff@example.test',
+        locale: 'en',
+        tenantSlug: 'northwind',
+        memberships: [{ orgSlug: 'ops', role: 'staff' }],
         restricted: false,
     },
     {

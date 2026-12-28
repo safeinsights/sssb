@@ -95,7 +95,7 @@ export async function POST(request: Request): Promise<Response> {
                 })
             },
         )
-        // Notification fan-out: tell the TARGET (responder) team's admins a request landed —
+        // Notification fan-out: tell the TARGET (responder) team's admins and staff a request landed —
         // the demo's headline flow (the other team's bell rises). Notification is org-scoped to the
         // responder org (the recipients' team); after the commit, unlike the audit row and the webhook event, which are the creation's transaction's.
         const responderMembers = await auth.listMembers(responderOrgSlug, { tenantId })

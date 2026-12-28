@@ -21,7 +21,7 @@ are the framework's). You register the app side, and never edit a framework unio
    generated app has storage `none`, so its handlers return no `resultKey` until it configures storage); validate payloads
    defensively (they arrive as `unknown`). A handler that tells someone when it is done notifies through `ctx.notify`,
    never by importing `@sssb/kit/server-lib/notify` (the seam that registers the handler reaches the static demo's
-   bundle, and that module is the server's):
+   bundle, and that module is the server's). To tell the person who asked:
 
     ```ts
     // import { orgIdentityForId } from '@sssb/kit/db/org-lookup'
@@ -30,7 +30,7 @@ are the framework's). You register the app side, and never edit a framework unio
     const org = await orgIdentityForId(ctx.db, ctx.tenantId, ctx.orgId)
     const { requestedBy } = (payload ?? {}) as { requestedBy?: unknown } // carried by your submit, below
     if (!org || typeof requestedBy !== 'string') return {}
-    const members = await ctx.auth.listMembers(org.slug)
+    const members = await ctx.auth.listMembers(org.slug) // ctx.auth names the job's own tenant itself
     await ctx.notify?.member({
         members,
         tenantId: ctx.tenantId,
@@ -41,16 +41,26 @@ are the framework's). You register the app side, and never edit a framework unio
     })
     ```
 
-    (`ctx.notify?.admins(...)` tells every admin of the team; the kind is one the app registers, `/sssb:new-notification-kind`.)
+    `ctx.notify?.admins(...)`, without `recipientUserId`, tells everyone who manages the team, its admins and its staff;
+    for the admins alone, pass `members: members.filter((m) => m.role === 'admin')`. The kind is one the app registers
+    (`/sssb:new-notification-kind`).
+
+    **A sweep a schedule starts** (over a team's records, telling its admins and staff) has no `requestedBy`, so the
+    snippet above would return early. Copy the one the guide's `jobs` topic prints instead, whole: the handler
+    `closeIdleTicketsHandler`, with what to keep of it below it: the
+    team's day (never `Date.now()`), the batches with their audit rows, `SCHEDULER_AUDIT_ACTOR` as the actor, and who is
+    told. The reference app runs it:
+    `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/jobs/close-idle-tickets.ts`.
 
 2. **Register** in `src/app-config/jobs.ts`: add the kind to `appJobKinds` and the handler to `appJobHandlers`. The
    framework composes `framework ∪ app` for `isJobKind` and the handler map.
-   Every kind notifies its team's admins when it ends, completed or failed. A routine or frequent kind says otherwise in
+   Every kind notifies its team's admins and staff when it ends, completed or failed. A routine or frequent kind, and one
+   whose handler tells them itself (they would get two notices a run), says otherwise in
    the optional `jobNotify` export of the same file (`'failure'` or `'never'`; the guide's jobs rule has the shape).
-3. **Submit path**: a route creates the job with `submitJob` (`@sssb/kit/db/jobs`) over the jobs port, after
+3. **Submit path** (a kind only a schedule starts has none: go to step 4): a route creates the job with `submitJob` (`@sssb/kit/db/jobs`) over the jobs port, after
    `authorize(user, orgId, 'create', { type: 'Job', orgId })`, passing `requestedBy: user.id` (and, for a handler
    that tells the person who asked, `payload: { requestedBy: user.id }`): when the team has no
-   admin to tell, the job's end reaches the person who started it. Under a fixed org source (`params.auth.orgSource`)
+   admin or staff to tell, the job's end reaches the person who started it. Under a fixed org source (`params.auth.orgSource`)
    no one passes the `Job` rule, so authorize the submission on a subject of the app's own instead. A generated app has no jobs route: create
    `src/app/api/jobs/route.ts`, resolving the tenant and team the way `src/app/api/items/route.ts` does. The reference
    app's (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app/api/jobs/route.ts`, with its
@@ -64,9 +74,10 @@ are the framework's). You register the app side, and never edit a framework unio
    If a team opts in, the route that turns it on calls `ensureTeamSchedule` (`@sssb/kit/db/schedules`) inside its
    `withTenant`, after it authorizes. The conformance suite's `job-schedules` check fails an app kind only the seed's
    `jobSchedules` schedules. If the static demo shows the kind, pass the same map as `useDemoWorld`'s `teamSchedules`.
-5. **Colocated test** beside the handler (fake ports; the reference app's
-   `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app-config/jobs.test.ts`): it is what runs
-   your handler. On `pnpm dev`, Simulator → Jobs lists the app's jobs and runs what is queued (or, with the world
+5. **Colocated test** beside the handler: it is what runs your handler. With stub ports, the reference app's
+   `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/jobs/export-tickets.test.ts`; for a sweep, over the
+   simulated database, from the scheduled drain to the notices and at a team's midnight,
+   `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/jobs/close-idle-tickets.test.ts`. On `pnpm dev`, Simulator → Jobs lists the app's jobs and runs what is queued (or, with the world
    clock, what is due), so you can watch a real one there too. The static demo's panel has a Jobs tab, but its jobs are the in-memory world's: a job the
    composition root starts with `world.startJob('<kind>')` walks the status timeline (held while the `jobs-held` flag
    is on) without running your handler. Mirror a new demo surface there, in `src/demo-static/app.tsx`, if the slice

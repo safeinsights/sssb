@@ -49,6 +49,10 @@ Read this before adding a notification kind, a channel, or changing notification
   the absolute `http:` or `https:` URL its caller passes as `actionUrl` (`notifyMember` and `notifyAdmins` take one, and
   the static demo's `world.notifyMemberOf` and `world.notifyAdminsOf` take it as a last `{ actionUrl }`); a relative
   one, or one with a user name or password in it, is dropped, with a warning naming the kind.
+- `notifyAdmins` (`ctx.notify.admins` in a job, `world.notifyAdminsOf` in the static demo) tells everyone who manages the
+  team, its admins and its staff, and so does a job's end. To tell the admins alone, hand it the members filtered by role,
+  `members: members.filter((m) => m.role === 'admin')`; the static demo's twin takes no list, so there call
+  `world.notifyMemberOf` for each.
 - Under `pnpm dev` a notification's email and SMS are written in the recipient's own locale, and name their days in
   their own display zone, because the fake auth port can read both for anyone. A deployment's port reads them only from
   a person's own session, so there they are in the app's default locale and name days in the team's zone, else the

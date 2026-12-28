@@ -67,10 +67,12 @@ describe('tests/people.ts', () => {
  */
 const GENERATED_SEED = [
     'person-owner',
+    'person-staff',
     'person-teammate',
     'person-other-tenant',
     'person-operator',
     'Nadia Owner',
+    'Lena Staff',
     'Tomás Compañero',
     'Wes Westgate',
     'Priya Operator',

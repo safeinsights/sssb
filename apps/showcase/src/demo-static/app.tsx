@@ -46,6 +46,7 @@ import { useMailFrom } from '../components/mail-from'
 import { WelcomeScreen } from '../components/welcome-screen'
 import { staffOrgSlug } from '../app-config/abilities'
 import { actors, analyzerOrgSlug } from '../app-config/actors'
+import { jobNotify, teamSchedules } from '../app-config/job-settings'
 import { ticketAssignStatic } from '../app-config/presets/operations/ticket-assign/static'
 import { actorsHeldFlag, tabs as appSimulatorTabs } from '../app-config/simulator'
 import { type EscalationStatus, escalationMachine } from '../domain/escalations'
@@ -262,6 +263,10 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
     const world = useDemoWorld({
         secondFactor,
         inboundHandlers: { support: ticketFromEmail('open'), feedback: ticketFromEmail('resolved') },
+        // The nightly sweep's schedule and notices, as the server's. The world runs the job and not its handler, so here
+        // it closes no ticket and tells nobody (docs/decisions/2026-12-27-nightly-sweep-worked-example.md).
+        teamSchedules,
+        jobNotify,
         // Static halves of the app's demo-preset operation kinds — the twins of the server halves on
         // @sssb/app-config/preset-operations. Built from THIS render's rows, like the inbound twins above.
         presetOperations: {
@@ -596,7 +601,7 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
                             requesterOrgId: activeOrgSlug,
                             responderOrgId: responderOrgSlug,
                         })
-                        // The escalation lands on the RECEIVING team — notify its admins.
+                        // The escalation lands on the RECEIVING team — notify its admins and staff.
                         world.notifyAdminsOf(responderOrgSlug, 'escalation.received', {
                             escalationId: id,
                             subject,

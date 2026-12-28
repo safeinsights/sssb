@@ -264,7 +264,10 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
     return { enabled: channels, written }
 }
 
-/** What `notifyAdmins` is handed: the org's member list (the auth port's `listMembers`) and the notice. */
+/**
+ * What `notifyAdmins` is handed: the org's member list (the auth port's `listMembers`), of whom its admins and staff are
+ * told, and the notice.
+ */
 export interface NotifyAdminsInput {
     members: Membership[]
     tenantId: string
@@ -272,7 +275,7 @@ export interface NotifyAdminsInput {
     kind: NotificationKind
     payload: NotificationPayload
     excludeUserId?: string
-    /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`), the same for every admin. */
+    /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`), the same for every recipient. */
     actionUrl?: string | undefined
 }
 
@@ -290,13 +293,12 @@ export interface NotifyMemberInput {
 }
 
 /**
- * Fan a notification out to every ADMIN of an org (the recipient decision for org.invited / job.completed
- * and the app's own admin-addressed kinds — see the decision log). `members` is the auth port's
- * listMembers result for
- * the org; admins are its ACTIVE, org-managing members (canManageOrg). `excludeUserId` drops the actor
- * so an inviter isn't told about their own invite. Each admin is notified independently — one bad
- * recipient never stalls the rest (the fan-out already isolates per channel). Returns how many admins were reached,
- * as `notifyMember` counts one.
+ * Fan a notification out to every admin AND staff member of an org, everyone who manages it: for its admins alone, pass
+ * `members` filtered by `role === 'admin'`. (The recipient decision for org.invited / job.completed and the app's own
+ * manager-addressed kinds — see the decision log.) `members` is the auth port's listMembers result for the org; those
+ * told are its ACTIVE members whose role manages it (canManageOrg). `excludeUserId` drops the actor so an inviter isn't
+ * told about their own invite. Each recipient is notified independently — one bad one never stalls the rest (the fan-out
+ * already isolates per channel). Returns how many were reached, as `notifyMember` counts one.
  */
 export async function notifyAdmins(deps: NotifyDeps, input: NotifyAdminsInput): Promise<number> {
     const admins = input.members.filter(
@@ -385,7 +387,7 @@ function notifyModeFor(kind: string): JobNotify {
 }
 
 /**
- * Notify a job's org admins that a user-facing job reached a terminal state; when the org has no active admin to
+ * Notify a job's org's admins and staff that a user-facing job reached a terminal state; when the org has neither to
  * tell, the person who submitted the job (`requested_by`), while the auth port still lists them in the org (`getMember`
  * is not null), whatever their role: under a fixed org source every requester is `none`.
  * An org without admins is what a fixed org source makes (everyone in one org with one role, and an empty members
