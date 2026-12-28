@@ -119,6 +119,51 @@ describe('shuffled', () => {
 })
 
 describe('drainFairly', () => {
+    test('takes a tenant’s lanes in turn, whatever the shuffle, and other tenants in turn with it', async () => {
+        const rows: Record<string, string[]> = {
+            a: [...Array.from({ length: 9 }, (_, i) => `busy-${i}`), 'quiet-0', 'other-0', 'other-1'],
+            b: ['alone-0', 'alone-1'],
+        }
+        const firsts = new Set<string>()
+        for (let seed = 1; seed <= 40; seed++) {
+            const ran: { tenant: string; lane: string }[] = []
+            await drainFairly(
+                [{ id: 'a' }, { id: 'b' }],
+                { maxItems: 100, deadline: NONE, random: seeded(seed) },
+                async (tenantId) => rows[tenantId]!,
+                (row) => row,
+                async (row, tenant) => void ran.push({ tenant, lane: row.split('-')[0]! }),
+                (row) => row.split('-')[0]!,
+            )
+            expect(ran).toHaveLength(14)
+            const lanes = ran.filter((r) => r.tenant === 'a').map((r) => r.lane)
+            firsts.add(lanes[0]!)
+            expect([...lanes.slice(0, 3)].sort()).toEqual(['busy', 'other', 'quiet'])
+            expect([...lanes.slice(3, 5)].sort()).toEqual(['busy', 'other'])
+            // The lanes do not cost another tenant its turns.
+            expect(ran.slice(0, 4).filter((r) => r.tenant === 'b')).toHaveLength(2)
+        }
+        expect(firsts, 'no lane always goes first').toEqual(new Set(['busy', 'other', 'quiet']))
+    })
+
+    test('within a lane the rows are shuffled, so one that fails and stays due does not go first every tick', async () => {
+        const first = new Set<string>()
+        for (let seed = 1; seed <= 40; seed++) {
+            const ran: string[] = []
+            await drainFairly(
+                [{ id: 'a' }],
+                { maxItems: 100, deadline: NONE, random: seeded(seed) },
+                async () => ['stuck', 'next', 'last'],
+                (row) => row,
+                async (row) => void ran.push(row),
+                () => 'one lane',
+            )
+            expect([...ran].sort()).toEqual(['last', 'next', 'stuck'])
+            first.add(ran[0]!)
+        }
+        expect(first.size).toBe(3)
+    })
+
     test('stops listing at its share of the window, and runs what it listed in the rest', async () => {
         let now = 0
         const listed: string[] = []
