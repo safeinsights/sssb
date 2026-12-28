@@ -18,7 +18,11 @@ import { beginTimedCall, REQUEST_TIMING_HUB, type RequestTimingHub, type TimingB
  * inside `register()`. It runs on Node's own server only (never the edge runtime), and patches nothing:
  *
  * - A request starts on Node's `http.server.request.start` diagnostics channel, which enters an async context of its
- *   own for everything the request then runs, and ends when its response closes, which writes the line.
+ *   own for everything the request then runs, and ends when its answer is handed over, which writes the line.
+ * - Handed over is the response's `prefinish`, inside `end()`, with nothing left waiting in the socket. A server
+ *   function frozen as soon as it has answered may get `finish` and `close` only when it thaws, so a line written on
+ *   either would count the freeze (docs/decisions/2026-12-28-request-timing-handover.md). Where bytes still wait, the
+ *   line is written on `finish`, and a connection that closes before that writes it on `close`, as `aborted`.
  * - The database is timed at SSSB's drivers (`./request-timing-probe.ts`): the Data API at its dialect's single call,
  *   `pg` around its pool's acquire and every query, begin and commit among them.
  * - Outbound HTTP is timed on the `http.client` and `undici` (fetch) channels, from the moment the request is created
@@ -26,6 +30,9 @@ import { beginTimedCall, REQUEST_TIMING_HUB, type RequestTimingHub, type TimingB
  *   current when it was created, whatever context its answer arrives in. A call that never ends that way (an upgrade,
  *   a CONNECT, a body nobody reads) is counted to the end of its request. Its bucket is read from the host: Clerk's for the identity provider, S3's for storage, the Data
  *   API's not at all (the dialect has timed it), anything else other.
+ * - Whether the request is for a page's data (RSC) rather than its document is read from the header Next's router sends,
+ *   as the request arrives, before anything of Next's or the app's can change the request's headers. The line says only
+ *   yes or no, never a header's value.
  * - The route is the pattern Next matched (`/[locale]/dashboard`, `/api/items/[id]`), read from Next's own record of
  *   the request when it ends (docs/decisions/2026-12-27-request-timing-line.md says how, and what it costs to rely
  *   on). The path and the query string are never read into the line.
@@ -65,11 +72,29 @@ class Overlap {
     }
 }
 
+/** How the request asked, from the headers Next's router sends (next/dist/client/components/app-router-headers). */
+interface AskedFor {
+    readonly rsc: boolean
+    readonly prefetch: boolean
+}
+
+function askedFor(headers: IncomingMessage['headers']): AskedFor {
+    // `1` alone, as Next reads it.
+    const rsc = headers['rsc'] === '1'
+    return {
+        rsc,
+        prefetch:
+            rsc &&
+            (headers['next-router-prefetch'] !== undefined || headers['next-router-segment-prefetch'] !== undefined),
+    }
+}
+
 class RequestRecord {
     ended = false
     readonly #start: number
     readonly #cold: boolean
     readonly #method: string
+    readonly #asked: AskedFor
     readonly #sums = new Map<TimingBucket, { calls: number; ms: number }>(
         BUCKETS.map((bucket) => [bucket, { calls: 0, ms: 0 }] as const),
     )
@@ -77,9 +102,10 @@ class RequestRecord {
     readonly #outside = new Overlap()
     readonly #open = new Set<{ readonly bucket: TimingBucket; readonly start: number }>()
 
-    constructor(start: number, method: string, cold: boolean) {
+    constructor(start: number, method: string, asked: AskedFor, cold: boolean) {
         this.#start = start
         this.#method = method
+        this.#asked = asked
         this.#cold = cold
     }
 
@@ -114,6 +140,8 @@ class RequestRecord {
             v: 1,
             route,
             method: this.#method,
+            rsc: this.#asked.rsc,
+            prefetch: this.#asked.prefetch,
             status,
             cold: this.#cold && route !== null,
             aborted,
@@ -134,6 +162,11 @@ class RequestRecord {
             otherMs: tenths(sum('other').ms),
         }
     }
+}
+
+/** Neither destroyed nor failed: a failed write sets `errored` at once, and destroys the socket only later. */
+function isSound(socket: NonNullable<ServerResponse['socket']>): boolean {
+    return !socket.destroyed && !socket.errored
 }
 
 function tenths(ms: number): number {
@@ -162,7 +195,7 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
 
     const write = options.write ?? ((line: string) => console.info(line))
     const requests = new AsyncLocalStorage<RequestRecord>()
-    // Cold: a request Next routed, started before any other routed request's response had closed. A request routed
+    // Cold: a request Next routed, started before any other routed request's line was written. A request routed
     // nowhere (the proxy's redirect of `/`, which a load balancer's or the Lambda Web Adapter's readiness check gets) is
     // never cold, and warms nothing.
     let warm = false
@@ -188,8 +221,10 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
 
     guarded('http.server.request.start', (message) => {
         const { request, response } = message as { request: IncomingMessage; response: ServerResponse }
-        const record = new RequestRecord(performance.now(), String(request.method), !warm)
-        response.once('close', () => {
+        const record = new RequestRecord(performance.now(), String(request.method), askedFor(request.headers), !warm)
+        // Once per request, by whichever of the three events gets there first.
+        const answered = (aborted: boolean): void => {
+            if (record.ended) return
             if (stopped) {
                 record.ended = true
                 return
@@ -197,7 +232,7 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
             try {
                 const route = routePattern(request)
                 if (route !== null) warm = true
-                const line = record.end(performance.now(), route, response.statusCode, !response.writableFinished)
+                const line = record.end(performance.now(), route, response.statusCode, aborted)
                 const written: unknown = write(JSON.stringify(line))
                 // A writer that answers a promise (of any realm or library) may reject it: never an unhandled rejection.
                 if (typeof (written as { then?: unknown } | null | undefined)?.then === 'function') {
@@ -206,7 +241,20 @@ export function startRequestTiming(options: RequestTimingOptions = {}): void {
             } catch {
                 // A line that cannot be written is lost; the response is not.
             }
+        }
+        // `end()` has been called and Node has passed everything on to the socket. Only an empty socket that is alive
+        // and has met no error says the answer is out: one whose write has just failed is empty too, and bytes still
+        // waiting may never leave. `finish` or `close` then tells.
+        response.once('prefinish', () => {
+            const socket = response.socket
+            if (socket !== null && isSound(socket) && socket.writableLength === 0) answered(false)
         })
+        // Node 22 and 24.18 emit `finish` for a write that failed too, so the socket is asked there as well. This
+        // listener runs before Node's own, which takes the socket off the response.
+        response.once('finish', () => answered(response.socket === null || !isSound(response.socket)))
+        // A response that finished has had its `finish`, which wrote the line. `writableFinished` is not asked: before
+        // Node 24.21 it is true of a socket whose buffer was thrown away.
+        response.once('close', () => answered(true))
         // The request's own context, entered before Node emits 'request': everything its handler runs inherits it.
         // Entered only once its end is listened for, so a context never holds a record that cannot end.
         requests.enterWith(record)
@@ -317,6 +365,8 @@ function bucketOfHost(host: string | undefined): TimingBucket | undefined {
     if (host === undefined) return 'other'
     const name = host.toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '')
     if (name === 'clerk.com' || name.endsWith('.clerk.com') || name.endsWith('.clerk.accounts.dev')) return 'idp'
+    // `<account>.cloudfront-kvs.global.api.aws`: CloudFront KeyValueStore's data API.
+    if (name.endsWith('.cloudfront-kvs.global.api.aws')) return 'storage'
     const AWS = '.amazonaws.com'
     if (!name.endsWith(AWS)) return 'other'
     const labels = name.slice(0, -AWS.length).split('.')
