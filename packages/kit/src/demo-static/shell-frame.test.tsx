@@ -3,7 +3,7 @@ import { loadAppMessages } from '@sssb/app-config/messages'
 import { NextIntlClientProvider } from 'next-intl'
 import { act, type ReactElement } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppFrameProps } from '../components/app-frame'
 import type { NotificationItem } from '../components/notifications/notification-bell'
 import { totpCode } from '../core/totp'
@@ -364,9 +364,15 @@ describe("DemoShell's app routes", () => {
         expect(window.location.hash).toBe('#/items/7')
         await press(`person-${CREW}`)
         await pickerCode(totpCode(secret, Date.now() + 30_000))
+        // One turn is enough on a quiet machine. A loaded one once had no page here with the two lines below already
+        // true, which they are for nobody signed in, too: so this waits, and says who is.
+        await vi.waitFor(async () => {
+            await settle()
+            expect(world.current.person?.id).toBe(CREW)
+            expect(there('item-7')).toBe(true)
+        })
         expect(world.current.pendingSecondFactor).toBe(false)
         expect(window.location.hash).toBe('#/items/7')
-        expect(there('item-7')).toBe(true)
     })
 })
 
