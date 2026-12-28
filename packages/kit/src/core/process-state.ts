@@ -15,6 +15,9 @@
  *   them (its `instanceof`, its React `cache`, its database handle), and are wrong in the other;
  * - what is made from the app's own files (its catalogs), which a hot reload must replace.
  *
+ * One handle is kept here all the same: the raw `pg` pool (`createServerDb`, ../adapters/real/db.ts, which says why it
+ * may be), since two would open twice the connections (safeinsights/sssb#1253). Never the port or the Kysely over it.
+ *
  * docs/decisions/2026-12-27-process-wide-state.md, in SSSB's repository, has the inventory.
  */
 
