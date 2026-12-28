@@ -204,10 +204,14 @@ describe('two copies of the kit in one server process', () => {
         // Whichever connections the other copy takes, none is in that transaction, and none commits it.
         const scopes = await Promise.all(Array.from({ length: 5 }, () => scopeOf(pages)))
         for (const { role, tenant } of scopes) expect([role, tenant]).toEqual([server.superuser.user, null])
-        const { rows } = await sql`
-            SELECT pid FROM pg_stat_activity WHERE application_name = ${name} AND state LIKE 'idle in transaction%'
-        `.execute(admin)
-        expect(rows).toEqual([])
+        // Polled: the pool sends the close and does not wait for the server to act on it.
+        await vi.waitFor(async () => {
+            const { rows } = await sql`
+                SELECT pid FROM pg_stat_activity
+                WHERE application_name = ${name} AND state LIKE 'idle in transaction%'
+            `.execute(admin)
+            expect(rows).toEqual([])
+        })
         expect((await docketsIn(pages, TENANTS.harbor)).labels).toEqual(['harbor'])
         await Promise.all([routes.getDb().destroy(), pages.getDb().destroy()])
     })

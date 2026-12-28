@@ -30,10 +30,12 @@ Connections open after each step:
 - **`next dev` opened one more pool per copy at each reload**, which nobody had looked for. The old ones close as their
   connections idle out (ten seconds).
 - **`pg` is one module.** Both graphs load it by one external name (`pg-<hash>`), a link to the one `pg` in the standalone
-  output and one directory in the packaged bundle, so Node's module cache holds it once. Nothing here depends on it: a
+  output and a directory of that name in the packaged bundle, so Node's module cache holds it once. (The bundle also holds
+  `pg` under its plain name, which neither graph asks for.) Nothing here depends on it: a
   copy calls the pool's own methods, and asks no `instanceof`.
 
-Not run: a Lambda, Aurora, or TLS (`DATABASE_SSL_MODE=disable`).
+Counted before the last point of the decision below was added, which no request here meets. Not run: a Lambda, Aurora,
+or TLS (`DATABASE_SSL_MODE=disable`).
 
 ## The decision
 
@@ -53,13 +55,15 @@ under `pg-pools:v1`. It is the one handle kept there.
 - **A connection crosses between the copies as it crosses between two requests of one.** The role and the tenant are set
   for the transaction (`set_config(…, true)`), and a connection whose rollback failed is released to be closed, by
   Kysely's `release(true)` on the raw pool, not by a memory of its own.
-- **A connection released with its transaction still open is now closed**, on every `pg` pool. The branch's review found
-  the one way that happens: work that throws another transaction's `AbortedTransactionError` or
+- **A connection released with its transaction still open is now closed**, on every `pg` pool (the last
+  addition). The branch's review found how that happens: work that throws another transaction's `AbortedTransactionError` or
   `CommittedTransactionError` (a `withTenant` inside a `withTenant`, a finished `trx` used again), which Kysely 0.29.10
   takes for this transaction's end, so it sends no rollback. The next query on that connection ran as `app_user` in the
   first one's tenant, and the next commit committed the work its caller had been told failed. It was so between two
   requests of one copy already; one pool would have carried it to the other. The release reads the transaction status
   `pg` keeps from Postgres's last answer, warns, and closes the connection, which rolls the work back.
+  Two neighbours are left: a `query_timeout` in `DATABASE_URL` that gives up on `begin` (safeinsights/sssb#1301), and the
+  Data API's own transactions (safeinsights/sssb#1304).
 - **Any code in the process can reach the pool** through the registered symbol. It could already open one from
   `DATABASE_URL`.
 
@@ -69,8 +73,7 @@ what one kind of request may use.
 ## What it costs
 
 A server answering many requests at once has five connections where it had up to ten, so under a load of pages and API
-requests together, some wait where they did not. `max` is SSSB's constant, not a setting, and five was always the number
-meant. A Lambda serves one request at a time.
+requests together, some wait where they did not. `max` is SSSB's constant, not a setting. A Lambda serves one request at a time.
 
 ## What holds it
 
