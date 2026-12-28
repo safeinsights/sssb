@@ -94,8 +94,8 @@ export function recordLine(name: RecordLineName, fields: Readonly<Record<string,
  *   nothing of it. Not until the client has read it, and no time a server spends frozen afterwards.
  * - `rsc`: the request asked for a page's data (an RSC request: a click inside the app, a refresh or a prefetch), not
  *   its document. `prefetch`: an RSC request that Next's router marked as made ahead of a click. A click is `rsc` and
- *   not `prefetch`, a load of a page neither. A `<Link prefetch={true}>`'s full prefetch carries no mark, so it reads as
- *   a click.
+ *   not `prefetch`, a load of a page neither. What a `<Link prefetch={true}>` asks of a page's dynamic data carries no
+ *   mark, so it reads as a click.
  * - `appMs`: `totalMs` less the time any of those calls was in flight.
  * - `cold`: a request Next routed that started before any other routed request had been answered: the first routed
  *   requests a fresh server process answers. A request routed nowhere is never cold, so a readiness check of `/`,

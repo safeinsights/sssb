@@ -20,9 +20,9 @@ import { beginTimedCall, REQUEST_TIMING_HUB, type RequestTimingHub, type TimingB
  * - A request starts on Node's `http.server.request.start` diagnostics channel, which enters an async context of its
  *   own for everything the request then runs, and ends when its answer is handed over, which writes the line.
  * - Handed over is the response's `prefinish`, inside `end()`, with nothing left waiting in the socket. A server
- *   function frozen as soon as it has answered gets `finish` and `close` only when it thaws, so a line written on either
- *   would count the freeze (docs/decisions/2026-12-28-request-timing-handover.md). Where bytes still wait, the line is
- *   written on `finish`, and a connection that closes before that writes it on `close`, as `aborted`.
+ *   function frozen as soon as it has answered may get `finish` and `close` only when it thaws, so a line written on
+ *   either would count the freeze (docs/decisions/2026-12-28-request-timing-handover.md). Where bytes still wait, the
+ *   line is written on `finish`, and a connection that closes before that writes it on `close`, as `aborted`.
  * - The database is timed at SSSB's drivers (`./request-timing-probe.ts`): the Data API at its dialect's single call,
  *   `pg` around its pool's acquire and every query, begin and commit among them.
  * - Outbound HTTP is timed on the `http.client` and `undici` (fetch) channels, from the moment the request is created

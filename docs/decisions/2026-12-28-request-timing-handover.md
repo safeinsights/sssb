@@ -7,7 +7,7 @@ answered gets `close` only when it thaws, so the freeze was in `totalMs` and `ap
 
 ## `prefinish`, not `finish`
 
-Both were tried on a `next build` of the starter (Next 16.5.3, Node 24.18, served by `sssb serve-standalone`), with a
+Both were tried on a `next build` of the starter (Next 16.5.3, Node 24.21.0, served by `sssb serve-standalone`), with a
 temporary page that streams its body behind a 300 ms `Suspense` boundary and a 32 MB route. Times are from the
 request's arrival, in milliseconds:
 
@@ -17,12 +17,12 @@ request's arrival, in milliseconds:
 | The server busy for 400 ms from `end()`                                  | 305.5                  | 705.2    | 705.4   |
 | The server stopped (`SIGSTOP`) for 400 ms once the client had every byte | 305.8                  | 707.3    | 707.5   |
 | A reader of the 32 MB route that waits 1.5 s before reading              | 1558.7                 | 1558.9   | 1559.2  |
-| The client leaves in the middle of the body                              | 28, on a dead response | never    | 27.7    |
+| The client leaves early in the 32 MB route                               | 28, on a dead response | never    | 27.7    |
 
 `finish` is the callback of the last write, so it waits for a turn of the event loop that a frozen server does not
 have, even when the client already holds the whole answer. `prefinish` is emitted inside `end()`. A streamed page does
-not outlast it: `end()` is called after the last part is written, and waits for a slow reader's backpressure first, so
-no body follows `prefinish` but what already sits in the socket.
+not outlast it: `end()` is called after the last part is written. A piped body waits for a slow reader's backpressure
+before it calls `end()`, as the 32 MB route's did, so little or nothing of it follows `prefinish`.
 
 So the line is written on `prefinish` when the socket is alive, has met no error and holds nothing. Where bytes still
 wait in the socket (a large `end(chunk)` the socket cannot take at once), the line is written on `finish`, or on
@@ -38,6 +38,10 @@ And on either version, a client that resets the connection while the server is b
 destroyed, holding nothing, when `end()` writes to it: only `socket.errored` says so. So `prefinish` and `finish` both
 ask the socket, and `close`, reached without a line, is always an abort.
 
+One case errs the other way, and is left: a large answer whose client resets the connection, rather than closing it,
+the instant it has the last byte can read `aborted: true` (a review measured 0.7 to 3% of 3 MB answers to a client
+built to do that, on 24.18.0 and 22.23.3).
+
 A call still in flight when the line is written is counted up to then, and work after it is counted nowhere, as work
 after `close` was before. `cold` is judged from that moment too.
 
@@ -49,12 +53,12 @@ Next's router sends `rsc: 1` when it asks for a page's data (a click, a refresh,
 booleans. The `_rsc` query parameter is never read.
 
 Two fields, because a production build prefetches every link in view: with `rsc` alone, prefetches would be counted as
-clicks. A full prefetch (`<Link prefetch={true}>`) sends no prefetch header, since it asks for what a click would, and
-reads as a click.
+clicks. The request a `<Link prefetch={true}>` makes for a page's dynamic data sends no prefetch header, since it asks for
+what a click would, and reads as a click.
 
 ## KeyValueStore is storage
 
-AWS documents one data-plane host, `<account-id>.cloudfront-kvs.global.api.aws`. It is counted in `storage*` rather
+AWS's endpoint table lists one data-plane host, `<account-id>.cloudfront-kvs.global.api.aws`. It is counted in `storage*` rather
 than in a bucket of its own: it is a store of keys and values, and two more fields on every line are not worth it for a
 call few apps make. CloudFront's own API, which creates a store, stays `other`.
 
