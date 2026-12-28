@@ -78,7 +78,10 @@ describe('GET /api/jobs (list)', () => {
                 { id: 'job-2', status: 'running', resultKey: null, downloadUrl: null },
             ],
         })
-        expect(h.listJobs).toHaveBeenCalledWith({}, 'tenant-northwind', 'org-frontline', { limit: 10 })
+        expect(h.listJobs).toHaveBeenCalledWith({}, 'tenant-northwind', 'org-frontline', {
+            requestedOnly: true,
+            limit: 10,
+        })
     })
 
     test('a restricted member may still READ (Job read = sameOrg; only create is gated on restricted)', async () => {
