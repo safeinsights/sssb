@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { staffOrgSlug } from '@sssb/app-config/abilities'
-import { organizations, people } from '@sssb/app-config/seed'
+import { organizations, people, tenants } from '@sssb/app-config/seed'
 import { hasStanding } from '../../core/roles'
-import type { SeedOrg, SeedPerson } from '../../seed/contracts'
+import type { SeedOrg, SeedPerson, SeedTenant } from '../../seed/contracts'
 import type { CheckImpl } from './types'
 
 /**
@@ -11,8 +11,12 @@ import type { CheckImpl } from './types'
  * The operators are the people with standing in the team of that slug, so a slug that names no team, or a team nobody
  * holds a role in, is an app with no operators, and nothing else says so: the slug is only ever compared with the
  * session's. The seed is what the check can read of the app's teams (a deployment's are the identity provider's), and
- * it is the world the app is developed and tested in. Teams of that slug in several tenants are each an operator team,
- * of its own tenant.
+ * it is the world the app is developed and tested in.
+ *
+ * ONE TEAM of the slug is judged, the one somebody can act in. The seeder makes no row for a team whose tenant the seed
+ * lacks, and binds the provider's one organization of a slug to the first row it makes of it (`../../db/seed.ts`): the
+ * members of another tenant's team of that slug are placed in no org. A single tenancy (`params.auth.tenancy`) admits
+ * its own tenant's people only, so the team must be that tenant's.
  *
  * Under a fixed org source (`params.auth.orgSource`) there are no operators: everyone is placed in one home org with
  * the role `none` or `restricted`, and `fixedOrgProblem` refuses the pairing that would make them operators. So the
@@ -22,13 +26,15 @@ import type { CheckImpl } from './types'
 export const operatorTeam: CheckImpl = {
     tests: {
         'staffOrgSlug names a team of the seed': async ({ appDir }) => {
-            if (await hasFixedOrgSource(appDir)) return
-            const problem = operatorTeamProblem(staffOrgSlug, organizations)
+            const loaded = await paramsOf(appDir)
+            if (isFixedOrgSource(loaded)) return
+            const world = { tenants, organizations, singleTenant: singleTenantOf(loaded) }
+            const problem = operatorTeamProblem(staffOrgSlug, world)
             if (problem !== null) throw new Error(problem)
         },
         'the operator team has a seed person with standing in it': async ({ appDir }) => {
-            if (await hasFixedOrgSource(appDir)) return
-            const problem = operatorProblem(staffOrgSlug, organizations, people)
+            if (isFixedOrgSource(await paramsOf(appDir))) return
+            const problem = operatorProblem(staffOrgSlug, { tenants, organizations }, people)
             if (problem !== null) throw new Error(problem)
         },
     },
@@ -38,15 +44,14 @@ const SLUG_FILE = 'staffOrgSlug (src/app-config/abilities.ts)'
 const SEED = 'the seed (src/app-config/seed.ts, or the world it re-exports)'
 const OPT_OUT = "An app that wants no operator team opts out with its reason: optOut: { 'operator-team': '<why>' }."
 
-/** Whether the app's `config/params.ts` declares a fixed org source. An app with no such file has the provider's. */
-async function hasFixedOrgSource(appDir: string): Promise<boolean> {
-    const file = path.join(appDir, 'config/params.ts')
-    if (!existsSync(file)) return false
-    return isFixedOrgSource((await import(/* @vite-ignore */ file)) as ParamsModule)
+interface ParamsModule {
+    params?: { auth?: { orgSource?: unknown; tenancy?: unknown; tenantSlug?: unknown } }
 }
 
-interface ParamsModule {
-    params?: { auth?: { orgSource?: unknown } }
+/** The app's `config/params.ts`, or nothing for an app with no such file. */
+async function paramsOf(appDir: string): Promise<ParamsModule> {
+    const file = path.join(appDir, 'config/params.ts')
+    return existsSync(file) ? ((await import(/* @vite-ignore */ file)) as ParamsModule) : {}
 }
 
 /** Whether `params.auth.orgSource` is `fixed`: absent or anything else is the provider's. */
@@ -54,33 +59,72 @@ export function isFixedOrgSource(loaded: ParamsModule): boolean {
     return loaded.params?.auth?.orgSource === 'fixed'
 }
 
-/** Why no team of the seed is the operator team, or null when one is. */
-export function operatorTeamProblem(slug: string, orgs: readonly SeedOrg[]): string | null {
-    if (orgs.some((org) => org.slug === slug)) return null
-    const named = [...new Set(orgs.map((org) => org.slug))].join(', ') || 'none'
-    return (
-        `${SLUG_FILE} is '${slug}', which names no team of ${SEED}, so the app has no operators. Name your operators' ` +
-        `team there (the seed's teams: ${named}), or add a team of that slug to the seed's organizations with a person ` +
-        `in it. ${OPT_OUT}`
-    )
+/** The one tenant a single tenancy serves, or null for a multi tenancy. */
+export function singleTenantOf(loaded: ParamsModule): string | null {
+    const auth = loaded.params?.auth
+    return auth?.tenancy === 'single' && typeof auth.tenantSlug === 'string' ? auth.tenantSlug : null
+}
+
+interface SeedTeams {
+    tenants: readonly SeedTenant[]
+    organizations: readonly SeedOrg[]
+}
+
+/** The tenant of the team of `slug` the seeder binds: the first one whose tenant the seed has. */
+function operatorTenant(slug: string, world: SeedTeams): string | undefined {
+    const seeded = new Set(world.tenants.map((tenant) => tenant.slug))
+    return world.organizations.find((org) => org.slug === slug && seeded.has(org.tenantSlug))?.tenantSlug
+}
+
+/** Why no team of the seed can be the operator team, or null when one can. */
+export function operatorTeamProblem(slug: string, world: SeedTeams & { singleTenant: string | null }): string | null {
+    const tenant = operatorTenant(slug, world)
+    if (tenant === undefined) {
+        const orphan = world.organizations.find((org) => org.slug === slug)
+        if (orphan) {
+            return (
+                `The team '${slug}', which ${SLUG_FILE} names, is in the tenant '${orphan.tenantSlug}', which ${SEED} ` +
+                `does not have in its tenants, so the team is never made and the app has no operators. ${OPT_OUT}`
+            )
+        }
+        const named = [...new Set(world.organizations.map((org) => org.slug))].join(', ') || 'none'
+        return (
+            `${SLUG_FILE} is '${slug}', which names no team of ${SEED}, so the app has no operators. Name your ` +
+            `operators' team there (the seed's teams: ${named}), or add a team of that slug to the seed's ` +
+            `organizations with a person in it. ${OPT_OUT}`
+        )
+    }
+    if (world.singleTenant !== null && tenant !== world.singleTenant) {
+        return (
+            `The team '${slug}', which ${SLUG_FILE} names, is the tenant '${tenant}''s in ${SEED}, but ` +
+            `config/params.ts serves the tenant '${world.singleTenant}' alone (auth.tenancy 'single'), so nobody can ` +
+            `act in it and the app has no operators. Put the operators' team in '${world.singleTenant}', listed ` +
+            `before any other tenant's team of that slug. ${OPT_OUT}`
+        )
+    }
+    return null
 }
 
 /**
  * Why the operator team, if the seed has one, holds no operator, or null. A person is in the team of that slug in their
  * own tenant only, and is an operator there with any role but `none`.
  */
-export function operatorProblem(slug: string, orgs: readonly SeedOrg[], seeded: readonly SeedPerson[]): string | null {
-    const tenants = new Set(orgs.filter((org) => org.slug === slug).map((org) => org.tenantSlug))
+export function operatorProblem(slug: string, world: SeedTeams, seeded: readonly SeedPerson[]): string | null {
+    const tenant = operatorTenant(slug, world)
     // No such team is the other test's to report.
-    if (tenants.size === 0) return null
+    if (tenant === undefined) return null
     const operates = seeded.some(
         (person) =>
-            tenants.has(person.tenantSlug) && person.memberships.some((m) => m.orgSlug === slug && hasStanding(m.role)),
+            person.tenantSlug === tenant && person.memberships.some((m) => m.orgSlug === slug && hasStanding(m.role)),
     )
     if (operates) return null
+    const twins = world.organizations.filter((org) => org.slug === slug).length > 1
     return (
         `The team '${slug}', which ${SLUG_FILE} names, has nobody with standing in ${SEED}, so the app has no ` +
-        `operators. Give a person of its tenant (${[...tenants].join(', ')}) a membership there, ` +
-        `{ orgSlug: '${slug}', role: 'admin' }. ${OPT_OUT}`
+        `operators. Give a person of the tenant '${tenant}' a membership there, { orgSlug: '${slug}', role: 'admin' }.` +
+        (twins
+            ? ` Other tenants' teams of that slug do not count: the simulated world binds the first one the seed lists.`
+            : '') +
+        ` ${OPT_OUT}`
     )
 }

@@ -1,6 +1,6 @@
 ---
 '@sssb/kit': minor
-'@sssb/create': patch
+'@sssb/create': minor
 ---
 
 ### The conformance suite checks that the operator team exists
@@ -10,7 +10,8 @@
 **Action.** required
 
 **What changed.** A new conformance check, `operator-team`, fails an app whose `staffOrgSlug` names no team of its
-seed, or a team in which no seed person has standing (any role but `none`): such an app has no operators, and until now
+seed, a team in which no seed person has standing (any role but `none`), or a team nobody can act in (its tenant is
+not seeded, it is not a single tenancy's tenant, or the only people are in a second tenant's team of that slug): such an app has no operators, and until now
 every gate passed. It passes under a fixed org source (`params.auth.orgSource: 'fixed'`), which has no operators.
 
 **To adopt.** If `src/sssb.conformance.test.ts` goes red on `operator-team`, set `staffOrgSlug` in

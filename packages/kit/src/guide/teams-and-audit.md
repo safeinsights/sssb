@@ -16,7 +16,7 @@ Read this before touching team management, member roles, or anything that shows 
   tenant is that tenant's operator team, and no customer's team may take it. Where every tenant is a customer's, which
   tenant your operators sit in (and whether another needs a team of its own) is a product decision: ask its owner.
   The conformance suite's `operator-team` check fails a slug that names no seed team, or a seed team nobody has
-  standing in; it passes under a fixed org source, where there are no operators, and an app that wants no operator
+  standing in or can act in; it passes under a fixed org source, where there are no operators, and an app that wants no operator
   team opts out with its reason.
 - Team management is the kit's. Mount its handlers, one line each, from
   `@sssb/kit/server-lib/team-handlers` under `src/app/api/org/`, as the generated app does:
