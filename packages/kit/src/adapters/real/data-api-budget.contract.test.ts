@@ -155,20 +155,21 @@ const cost = (chain: number, mostOpen: number, kinds: Partial<Record<DataApiCall
 /**
  * The budgets. `work` is the statements the code asks for; `describe` is what the driver asks about them. Cold, that is
  * the driver's opening call (the binding read casts its parameters, so nothing is asked about it), then one for each new
- * statement in the transaction, whose scope is cast too.
+ * statement in a transaction, whose scope is cast too. A read-only read asks nothing and opens no transaction: a page, and
+ * the bell's two reads side by side.
  */
 const BUDGETS: Record<string, { cold: DataApiCost; warm: DataApiCost }> = {
     'a list': {
-        cold: cost(7, 1, { begin: 1, scope: 1, commit: 1, work: 2, describe: 2 }),
-        warm: cost(5, 1, { begin: 1, scope: 1, commit: 1, work: 2 }),
+        cold: cost(3, 1, { work: 2, describe: 1 }),
+        warm: cost(2, 1, { work: 2 }),
     },
     'a create': {
         cold: cost(9, 1, { begin: 1, scope: 1, commit: 1, work: 3, describe: 3 }),
         warm: cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 3 }),
     },
     "the bell's feed": {
-        cold: cost(9, 1, { begin: 1, scope: 1, commit: 1, work: 3, describe: 3 }),
-        warm: cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 3 }),
+        cold: cost(3, 2, { work: 3, describe: 1 }),
+        warm: cost(2, 2, { work: 3 }),
     },
     'a first sighting': {
         cold: cost(7, 2, { begin: 2, scope: 2, commit: 2, work: 3, describe: 3 }),
@@ -179,8 +180,8 @@ const BUDGETS: Record<string, { cold: DataApiCost; warm: DataApiCost }> = {
         warm: cost(6, 2, { begin: 2, scope: 2, commit: 2, work: 6 }),
     },
     'the list, four at once': {
-        cold: cost(7, 4, { begin: 4, scope: 4, commit: 4, work: 8, describe: 5 }),
-        warm: cost(5, 4, { begin: 4, scope: 4, commit: 4, work: 8 }),
+        cold: cost(3, 4, { work: 8, describe: 1 }),
+        warm: cost(2, 4, { work: 8 }),
     },
 }
 

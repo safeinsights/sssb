@@ -393,6 +393,19 @@ function serializeScalar(value: unknown): string {
 }
 
 /**
+ * A statement's parameters as `public.sssb_tenant_read` takes them (migration 0048): one JSON array of the texts
+ * `toSqlParameter` would send, null for a NULL. JSON has no half of a surrogate pair, which Postgres would refuse there;
+ * node-postgres sends one as U+FFFD, and so does this.
+ */
+export function readParameters(values: readonly unknown[]): string {
+    return JSON.stringify(
+        values.map((value) =>
+            value === null || value === undefined ? null : serializeValue(value).replace(/\p{Surrogate}/gu, '\ufffd'),
+        ),
+    )
+}
+
+/**
  * A Date as an instant Postgres's timestamp input reads. `toISOString` writes a year outside 1-9999 in its
  * expanded form (`-000043-…`, `+010000-…`), which Postgres refuses ("time zone displacement out of range"), where
  * node-postgres sends such a Date and Postgres stores it. So a year before 1 is written as its BC year (JavaScript's
@@ -502,10 +515,72 @@ function decodeArray(value: ArrayValue, baseType: string): unknown[] {
     if (value.arrayValues) return value.arrayValues.map((inner) => (inner ? decodeArray(inner, baseType) : null))
     const items: readonly unknown[] =
         value.stringValues ?? value.longValues ?? value.doubleValues ?? value.booleanValues ?? []
-    // node-postgres parses `numeric[]` elements as floats while a bare `numeric` stays a string.
-    const elementType = baseType === 'numeric' ? 'float8' : baseType
+    const elementType = elementTypeOf(baseType)
     return items.map((item) => (item === null || item === undefined ? null : decodeScalar(item, elementType)))
 }
+
+/** `format_type`'s names for the types this decodes that `pg_type.typname` names otherwise. */
+const TYPNAME: Readonly<Record<string, string>> = {
+    bigint: 'int8',
+    boolean: 'bool',
+    'character varying': 'varchar',
+    'double precision': 'float8',
+    integer: 'int4',
+    real: 'float4',
+    smallint: 'int2',
+    'time with time zone': 'timetz',
+    'time without time zone': 'time',
+    'timestamp with time zone': 'timestamptz',
+    'timestamp without time zone': 'timestamp',
+}
+
+/**
+ * A value given as its type's output text, which is how node-postgres gets every value and how `public.sssb_tenant_read`
+ * returns one, as the JS value `decodeField` makes of the same value. `type` is the type's name as `format_type` gives it.
+ */
+export function decodeText(text: string, type: string): unknown {
+    const isArray = type.endsWith('[]')
+    const formatted = isArray ? type.slice(0, -2) : type
+    const name = TYPNAME[formatted] ?? formatted
+    if (!isArray) return decodeScalar(text, name)
+    // An array node-postgres has no parser for is its text, as in `decodeField`.
+    if (!PG_PARSED_ARRAYS.has(name)) return text
+    const elementType = elementTypeOf(name)
+    const decode = (item: ArrayText[number]): unknown =>
+        Array.isArray(item) ? item.map(decode) : decodeScalar(item, elementType)
+    return parseArrayText(text).map(decode)
+}
+
+type ArrayText = (string | null | ArrayText)[]
+
+/** Postgres's array output, `{a,"b \\"c\\"",NULL,{1,2}}`, past the bounds (`[0:1]=`) it writes when they are not from 1. */
+function parseArrayText(text: string): ArrayText {
+    let i = text.indexOf('{')
+    const list = (): ArrayText => {
+        const items: ArrayText = []
+        i += 1
+        while (i < text.length && text[i] !== '}') {
+            if (text[i] === '{') items.push(list())
+            else if (text[i] === '"') {
+                const end = quotedEnd(text, i, '"', true)
+                items.push(text.slice(i + 1, end - 1).replace(/\\(.)/gs, '$1'))
+                i = end
+            } else {
+                const start = i
+                while (i < text.length && text[i] !== ',' && text[i] !== '}') i += 1
+                const item = text.slice(start, i)
+                items.push(item === 'NULL' ? null : item)
+            }
+            if (text[i] === ',') i += 1
+        }
+        i += 1
+        return items
+    }
+    return list()
+}
+
+/** node-postgres parses `numeric[]` elements as floats while a bare `numeric` stays a string. */
+const elementTypeOf = (baseType: string): string => (baseType === 'numeric' ? 'float8' : baseType)
 
 function decodeScalar(raw: unknown, type: string): unknown {
     if (raw === undefined || raw === null) return null
@@ -634,6 +709,7 @@ const MESSAGE_CODES: readonly [RegExp, string][] = [
     // A `lock_timeout` that ran out: on an advisory lock's wait as on a row's.
     [/canceling statement due to lock timeout/, '55P03'],
     [/relation "[^"]+" does not exist/, '42P01'],
+    [/cannot execute .+ in a read-only transaction/, '25006'],
 ]
 
 const DATABASE_ERROR_NAMES = new Set(['DatabaseErrorException', 'BadRequestException'])

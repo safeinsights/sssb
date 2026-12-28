@@ -24,7 +24,7 @@ test('the list costs what it did', async () => {
     const { GET } = await import('../../src/app/api/items/route')
     const { result, cost } = await dataApi.measure(() => GET(request), { cold: true })
     expect(result.status).toBe(200)
-    expect(cost.calls).toBe(8)
+    expect(cost.calls).toBe(4)
 })
 ```
 

@@ -6,9 +6,11 @@ import {
     isNotificationChannel,
     isNotificationKind,
 } from '../core/notifications'
+import type { Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
 import { family } from './family'
 import { toIso } from './jobs'
+import type { DB } from './schema'
 
 /**
  * The notifications DB layer. Every function goes through db.withTenant — RLS is the tenant
@@ -55,7 +57,7 @@ export async function insertNotification(
 /**
  * A recipient's recent notifications (newest-first, capped) PLUS their true unread count (counted over
  * ALL their rows, not just the returned page — the bell badge must not under-count when the list is
- * truncated). Two queries, one tenant-scoped transaction. Recipient-scoped: a user can never read
+ * truncated). Two reads side by side, read-only: over the RDS Data API two calls and no transaction. Recipient-scoped: a user can never read
  * another user's rows even within the same tenant.
  */
 export async function getNotificationsForRecipient(
@@ -65,20 +67,22 @@ export async function getNotificationsForRecipient(
     opts?: { limit?: number },
 ): Promise<{ items: NotificationView[]; unread: number }> {
     const limit = opts?.limit ?? 20
-    return db.withTenant(tenantId, async (trx) => {
-        const rows = await trx
-            .selectFrom('notifications')
-            .select(['id', 'kind', 'payload', 'read_at', 'created_at'])
-            .where('recipient_user_id', '=', recipientUserId)
-            .orderBy('created_at', 'desc')
-            .limit(limit)
-            .execute()
-        const unreadRow = await trx
-            .selectFrom('notifications')
-            .select((eb) => eb.fn.countAll<string>().as('n'))
-            .where('recipient_user_id', '=', recipientUserId)
-            .where('read_at', 'is', null)
-            .executeTakeFirst()
+    const feed = async (trx: Transaction<DB>) => {
+        const [rows, unreadRow] = await Promise.all([
+            trx
+                .selectFrom('notifications')
+                .select(['id', 'kind', 'payload', 'read_at', 'created_at'])
+                .where('recipient_user_id', '=', recipientUserId)
+                .orderBy('created_at', 'desc')
+                .limit(limit)
+                .execute(),
+            trx
+                .selectFrom('notifications')
+                .select((eb) => eb.fn.countAll<string>().as('n'))
+                .where('recipient_user_id', '=', recipientUserId)
+                .where('read_at', 'is', null)
+                .executeTakeFirst(),
+        ])
         return {
             items: rows.map((r) => ({
                 id: r.id,
@@ -89,7 +93,8 @@ export async function getNotificationsForRecipient(
             })),
             unread: Number(unreadRow?.n ?? 0),
         }
-    })
+    }
+    return db.withTenant(tenantId, feed, { readOnly: true })
 }
 
 /**

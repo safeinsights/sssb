@@ -87,6 +87,13 @@ const isDescribe = (call: Call): boolean => sqlOf(call).includes('sssb_describe'
 const sqlOf = (call: Call): string =>
     call.command instanceof ExecuteStatementCommand ? (call.command.input.sql ?? '') : ''
 
+/** A statement to print: of a one-call tenant read (migration 0048), the statement it was sent to read. */
+const readOf = (call: Call): string => {
+    const text = sqlOf(call)
+    if (!text.includes('public.sssb_tenant_read(') || !(call.command instanceof ExecuteStatementCommand)) return text
+    return call.command.input.parameters?.[1]?.value?.stringValue ?? text
+}
+
 /** `withTenant`'s statement (../../db/with-tenant.ts): the only one the kit's request path sends that sets the role. */
 const isScope = (call: Call): boolean => /^\s*select set_config\('role', 'app_user', true\)/i.test(sqlOf(call))
 
@@ -122,7 +129,7 @@ function costOf(tally: Tally): { cost: DataApiCost; statements: string[] } {
             byKind,
         },
         statements: tally.calls.map((call, i) => {
-            const text = sqlOf(call).replace(/\s+/g, ' ').trim().slice(0, 160)
+            const text = readOf(call).replace(/\s+/g, ' ').trim().slice(0, 160)
             return text === '' ? kinds[i]! : `${kinds[i]!}: ${text}`
         }),
     }

@@ -145,7 +145,8 @@ export function parseDbKeysetCursor(raw: string | null | undefined): KeysetCurso
  * has to settle `TB` while checking the literal `orderBy` — before `build` has been read — and falls
  * back to the whole `KeysetPagedTableName` bound, which then rejects `build`'s return type.
  *
- * Two things `build` must NOT do. It must not add its own `orderBy` — the total order is what makes the
+ * Three things `build` must NOT do. It must not write or lock (`forUpdate`): the page is read-only, and the database
+ * refuses it. It must not add its own `orderBy` — the total order is what makes the
  * cursor mean anything, and a caller's ordering would silently take precedence over it. And it should
  * select the columns it wants rather than `selectAll()`, because the returned rows also carry the
  * pager's internal `keyset_at` column; map to a view before anything reaches a client (the callers here
@@ -184,7 +185,9 @@ export async function keysetPage<TB extends KeysetPagedTableName, O extends { id
     // reaches it. The family writes the ordering, the cursor comparison and the cursor's rendering (./family.ts).
     // `created_at` is reached only where an overload let `orderBy` be left out, which is only for a table that has one.
     const orderColumn: string = orderBy ?? 'created_at'
-    return db.withTenant(request.tenantId, async (trx) => {
+    // Read-only: one statement, which over the RDS Data API is then one call. A `build` that locks its rows is refused;
+    // the lock would have ended with this transaction anyway, before the caller had the page.
+    const page = async (trx: Transaction<DB>): Promise<KeysetPage<O & { keyset_at: string }>> => {
         // The caller's scope, applied on EVERY page — this is the query, not a first-page-only one. The cursor can
         // only ADD a conjunct to it, and both its halves are bound parameters, pattern-checked before they got here
         // (parseDbKeysetCursor). One extra row is the "is there a next page" probe — cheaper and race-free compared
@@ -196,5 +199,6 @@ export async function keysetPage<TB extends KeysetPagedTableName, O extends { id
             rows,
             nextCursor: probed.length > limit && last ? encodeKeysetCursor({ at: last.keyset_at, id: last.id }) : null,
         }
-    })
+    }
+    return db.withTenant(request.tenantId, page, { readOnly: true })
 }

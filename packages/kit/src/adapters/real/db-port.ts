@@ -2,7 +2,7 @@ import type { Kysely, Transaction } from 'kysely'
 import { migrateToLatest } from '../../db/migrate'
 import type { DB } from '../../db/schema'
 import { family } from '../../db/family'
-import type { DbPort } from '../../ports/db'
+import type { DbPort, TenantWork } from '../../ports/db'
 
 /**
  * One port shape for both transports: they differ in how SQL reaches Postgres, never in what it says. Its own module,
@@ -17,8 +17,8 @@ export function dbPortFor(db: Kysely<DB>): DbPort {
         async ready() {
             // Real databases are provisioned/migrated by the deploy pipeline, not lazily.
         },
-        async withTenant<T>(tenantId: string, fn: (trx: Transaction<DB>) => Promise<T>): Promise<T> {
-            return family.runWithTenant(db, tenantId, fn)
+        async withTenant<T>(tenantId: string, fn: (trx: Transaction<DB>) => Promise<T>, work?: TenantWork): Promise<T> {
+            return family.runWithTenant(db, tenantId, fn, work)
         },
         async migrateToLatest() {
             await migrateToLatest(db)

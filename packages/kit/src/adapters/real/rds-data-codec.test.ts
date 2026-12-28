@@ -3,6 +3,7 @@ import {
     castPlaceholder,
     commitOutcome,
     decodeField,
+    decodeText,
     describableSql,
     isMultistatement,
     mayChangeSchema,
@@ -10,6 +11,7 @@ import {
     leadingKeyword,
     normalizeDatabaseError,
     RdsDataDatabaseError,
+    readParameters,
     rewritePlaceholders,
     sqlSegments,
     toSqlParameter,
@@ -364,6 +366,60 @@ describe('decodeField: what node-postgres would have returned through SSSB’s p
                 '_int4',
             ),
         ).toEqual([[1, 2], [3]])
+    })
+})
+
+describe('decodeText: a value from its type’s output text, as decodeField has it from a field', () => {
+    it.each([
+        ['7', 'integer', 7],
+        ['7', 'smallint', 7],
+        ['9007199254740993', 'bigint', '9007199254740993'],
+        ['1.50', 'numeric', '1.50'],
+        ['1.5', 'double precision', 1.5],
+        ['NaN', 'real', NaN],
+        ['t', 'boolean', true],
+        ['f', 'boolean', false],
+        ['{"a":[1]}', 'jsonb', { a: [1] }],
+        ['\\x00ff', 'bytea', Buffer.from([0, 255])],
+        ['2026-10-03', 'date', '2026-10-03'],
+        ['2026-11-16 23:04:05.678+00', 'timestamp with time zone', new Date('2026-11-16T23:04:05.678Z')],
+        ['2026-11-16 23:04:05', 'timestamp without time zone', new Date(2026, 10, 16, 23, 4, 5)],
+        ['x', 'character varying', 'x'],
+        ['ebb', 'public.tide', 'ebb'],
+    ])('%s of %s', (text, type, expected) => {
+        expect(decodeText(text, type)).toEqual(expected)
+    })
+
+    it.each([
+        ['{}', 'integer[]', []],
+        ['{1,NULL,3}', 'integer[]', [1, null, 3]],
+        ['{{1,2},{3,4}}', 'integer[]', [[1, 2], [3, 4]]], // prettier-ignore
+        // Bounds, which Postgres writes when an array does not start at 1.
+        ['[0:1]={5,6}', 'integer[]', [5, 6]],
+        ['{1.5,2}', 'numeric[]', [1.5, 2]],
+        ['{t,f}', 'boolean[]', [true, false]],
+        ['{a,"b c","","NULL","null",NULL}', 'text[]', ['a', 'b c', '', 'NULL', 'null', null]],
+        ['{"a \\"b\\" \\\\ c","x,y","{z}"}', 'text[]', ['a "b" \\ c', 'x,y', '{z}']],
+        ['{"{\\"a\\": 1}"}', 'jsonb[]', [{ a: 1 }]],
+        ['{"2026-11-16 23:04:05+00"}', 'timestamp with time zone[]', [new Date('2026-11-16T23:04:05Z')]],
+        // One node-postgres has no parser for is left as its text.
+        ['{ebb,"flood tide"}', 'public.tide[]', '{ebb,"flood tide"}'],
+    ])('%s of %s', (text, type, expected) => {
+        expect(decodeText(text, type)).toEqual(expected)
+    })
+})
+
+describe('readParameters: a statement’s parameters as one JSON array', () => {
+    it('sends each as the text it goes as on its own, and a NULL as null', () => {
+        const at = new Date('2026-11-16T23:04:05.678Z')
+        const values = ['a "b"', 7n, true, at, ['x', null], { k: 1 }, new Uint8Array([1]), null, undefined]
+        const alone = values.map((value, i) => toSqlParameter(i + 1, value).value?.stringValue ?? null)
+        expect(JSON.parse(readParameters(values))).toEqual(alone)
+        expect(readParameters([])).toBe('[]')
+    })
+
+    it('sends half a surrogate pair as U+FFFD, as node-postgres does, and a whole one as it is', () => {
+        expect(JSON.parse(readParameters(['a\ud83d', '\ude00b', '\ud83d\ude00']))).toEqual(['a\ufffd', '\ufffdb', '😀'])
     })
 })
 

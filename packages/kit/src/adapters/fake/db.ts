@@ -4,7 +4,7 @@ import { migrateToLatest } from '../../db/migrate'
 import type { DB } from '../../db/schema'
 import { seedDb } from '../../db/seed'
 import { family, setWorldClock } from '../../db/family'
-import type { DbPort } from '../../ports/db'
+import type { DbPort, TenantWork } from '../../ports/db'
 import { leaveWorld } from '../world-epoch'
 import { worldNow } from './clock'
 import { dataDir } from './data-dir'
@@ -196,11 +196,11 @@ export const fakeDb: DbPort = {
     async ready() {
         await readyWorld()
     },
-    async withTenant<T>(tenantId: string, fn: (trx: Transaction<DB>) => Promise<T>): Promise<T> {
+    async withTenant<T>(tenantId: string, fn: (trx: Transaction<DB>) => Promise<T>, work?: TenantWork): Promise<T> {
         const { db, dialect } = world()
         // Marked, so that a nested `withTenant` or `getDb()` read throws instead of waiting on itself forever. The
         // transaction takes the connection once the world is ready (`world`).
-        return family.runWithTenant(db, tenantId, (trx) => dialect.insideTransaction(() => fn(trx)))
+        return family.runWithTenant(db, tenantId, (trx) => dialect.insideTransaction(() => fn(trx)), work)
     },
     async migrateToLatest() {
         await readyWorld()

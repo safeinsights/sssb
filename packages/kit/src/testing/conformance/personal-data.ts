@@ -426,8 +426,8 @@ function portOver(db: Kysely<DB>, dialect: PGliteDialect): DbPort {
     return {
         isolation: family.isolation,
         getDb: () => db,
-        withTenant: (tenantId, fn) =>
-            family.runWithTenant(db, tenantId, (trx) => dialect.insideTransaction(() => fn(trx))),
+        withTenant: (tenantId, fn, work) =>
+            family.runWithTenant(db, tenantId, (trx) => dialect.insideTransaction(() => fn(trx)), work),
         ready: () => Promise.resolve(),
         migrateToLatest: () => Promise.resolve(),
     }

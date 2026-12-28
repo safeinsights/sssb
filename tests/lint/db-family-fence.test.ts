@@ -73,6 +73,7 @@ const MIGRATIONS = [
     '0045_login_sweep',
     '0046_personal_token_cap_and_app_revoke',
     '0047_describe_statement',
+    '0048_tenant_read',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */
@@ -101,6 +102,8 @@ const POSTGRES_FAMILY: Readonly<Record<string, string>> = {
         "the framework's half of the family's isolation proofs: the audit purge's grants, scope and bound",
     'db/login-sweep-proofs.ts':
         "the framework's half of the family's isolation proofs: the login sweep's grants, scope, grace and bound",
+    'db/tenant-read-proofs.ts':
+        "the framework's half of the family's isolation proofs: the one-call tenant read's definition, grants and scope",
     'db/value-type-proofs.ts':
         "the framework's half of the family's engine proofs: one SELECT of typed literals, whose JavaScript types every engine must agree on",
     'db/person-eraser.ts':
@@ -277,9 +280,9 @@ describe("the family's runtime half", () => {
     // The data modules and the transports import ./family.ts on the request path, and a bundler follows every literal
     // `import()` into the server build. So the runtime half loads nothing but Kysely and the two modules it reuses:
     // the migrations, the migrator and the proofs (the app's among them) are the suite half's (./family-suite.ts).
-    it('loads nothing but kysely, the jsonb encoding and the tenant scope', () => {
+    it('loads nothing but kysely, the jsonb encoding and the tenant scope, with what read-only work may send', () => {
         expect([...loadedFrom(path.join(KIT_SRC, 'db/family.ts'))].sort()).toEqual(
-            ['db/family.ts', 'db/jsonb.ts', 'db/with-tenant.ts', 'kysely'].sort(),
+            ['db/family.ts', 'db/jsonb.ts', 'db/reads-only.ts', 'db/with-tenant.ts', 'kysely'].sort(),
         )
     })
 

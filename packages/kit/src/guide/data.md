@@ -31,9 +31,21 @@ Read this before writing a query, a migration, a table, a database role or funct
   batches, or where a function of SSSB's opens its own (`keysetPage` does). Blocks already running side by side may stay
   apart, since the request waits for fewer calls.
 - What else adds calls on the Data API, and what saves them, is SSSB's recipe `data-api-calls`, in its repository.
+- Work that only reads may say so: `db.withTenant(tenantId, fn, { readOnly: true })`. On the RDS Data API each of its
+  statements is then one HTTPS call, where a transaction adds three (a few kinds are read in a transaction all the same),
+  so use it for a read on a person's path; `keysetPage` and the bell do. On every engine a statement that opens as
+  something other than a read, or a raw `select set_config(`, is refused before it is sent (`NotAReadError`), and the database
+  refuses any other write or row lock. Its statements stand alone, so start independent ones together with `Promise.all`,
+  and count on nothing one leaves for the next: no setting, no advisory lock (lost as soon as it is taken), no shared
+  `now()`. A read that is audited, that must see your own write or that holds a lock stays in an ordinary `withTenant`.
+  Reads that must agree with each other go in one statement: in an ordinary `withTenant` too, each statement sees what has
+  been committed by then.
+- The SQL text you run in `withTenant`, read-only or not, is trusted as your own code, and nothing below it stops a hostile
+  one: a statement can set the role or the tenant itself. So a value from a request goes in only as a parameter
+  (`${value}`), and no text is built from one: no `sql.raw` of it, and no table, column or direction taken from it.
 - A list that can grow pages through `@sssb/kit/db/keyset`, never a hand-rolled `LIMIT`/`OFFSET`. Parse the cursor
   with `parseDbKeysetCursor` and answer 400 when it is `invalid`; clamp the page size on the server; fix the
-  `orderBy` column per route, never from the client. `orderBy` is optional for a table with a `created_at` and required
+  `orderBy` column per route, never from the client. The page is read-only, so its `build` neither writes nor locks. `orderBy` is optional for a table with a `created_at` and required
   for one without (one whose time column has another name); when you pass it, type `build`'s parameter
   (`(trx: Transaction<DB>) => …`) so TypeScript reads the table before it checks the column.
 - The keyset's order column is a NOT NULL `timestamptz` (`created_at` unless `orderBy` names another). A list in the
