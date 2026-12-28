@@ -130,6 +130,17 @@ describe('sssb pin: raising both pins', () => {
         )
         expect(out.stdout).toContain(`.claude/settings.json (marketplace sssb): ${OLD} -> ${NEW}`)
         expect(out.stdout).toContain(`Raised 2 pin(s) to ${NEW}`)
+        // What each person runs next, in the form that moves a marketplace still registered at the old commit
+        // (safeinsights/sssb#1278), with the commit filled in.
+        expect(out.stdout).toContain(
+            [
+                `  claude plugin marketplace add 'safeinsights/sssb#${NEW}' --scope project`,
+                '  claude plugin marketplace update sssb',
+                '  claude plugin update sssb@sssb --scope project',
+            ].join('\n'),
+        )
+        expect(out.stdout).toContain('a user-scope install is one copy for every workspace on this machine')
+        expect(out.stdout).toContain('`--scope user`')
         // Nothing else in either file moves: the other workflow's `uses:`, the formatting, the inline array. The
         // comment that names the version moves with the pin, so it does not name the release the pin has left.
         expect(read(ws, WORKFLOW_FILE)).toBe(

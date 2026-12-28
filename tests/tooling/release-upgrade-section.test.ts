@@ -97,7 +97,8 @@ describe('the standing upgrade section, in a plain release', () => {
         expect(section).toContain('If it refuses, make the two edits by hand')
         expect(section).toContain('never the tag `v0.2.0`')
         expect(blocks(section, 'sh')).toContain(
-            'claude plugin marketplace update sssb\nclaude plugin update sssb@sssb --scope project',
+            "claude plugin marketplace add 'safeinsights/sssb#<commit>' --scope project\n" +
+                'claude plugin marketplace update sssb\nclaude plugin update sssb@sssb --scope project',
         )
     })
 
