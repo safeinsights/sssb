@@ -92,7 +92,7 @@ function readCoachDismissed(): boolean {
 /**
  * Where the first-visit coachmark sits, as a side of the pill and an alignment along it (Mantine's floating positions:
  * `'top'`, `'top-start'`, `'top-end'`, `'left'`, and so on). The default is `'top-end'`: above the pill, right edges
- * level. The pill is fixed at the viewport's bottom-right corner, 76 px up from the bottom edge, so the sides with room
+ * level. The pill is fixed at the viewport's bottom-right corner, 76 px up or above a taller tour bar, so the sides with room
  * are `top` and `left`; a placement that would put the coachmark off the screen (every `right` one, and a `bottom` one,
  * which has less than 76 px under the pill) is moved back on, over the pill.
  */
@@ -115,6 +115,8 @@ export interface CoachmarkOptions {
 export type CoachmarkSetting = CoachmarkOptions | false | ((route: string) => CoachmarkOptions | false)
 
 const DEFAULT_COACHMARK_PLACEMENT: CoachmarkPlacement = 'top-end'
+/** The pill's place: above a running tour's bar, which is taller than 76 px on a narrow screen (safeinsights/sssb#1223). */
+const PILL_BOTTOM = 'max(76px, var(--sssb-tour-clearance, 0px))'
 /** The space between the pill and a coachmark beside it, and the least it keeps from the viewport's edge. */
 const COACHMARK_GAP = 14
 const COACHMARK_EDGE = 8
@@ -462,7 +464,7 @@ export function SimulatorPanel({
     }, [totalUnread, collapsed])
 
     // A coachmark off its default spot is placed by measuring the pill (its width moves with its label and badge) and
-    // itself, so it is hidden until it has a spot. The default needs none: it keeps the fixed offsets it always had.
+    // itself, so it is hidden until it has a spot. The default needs none: its offsets are the pill's.
     const coachVisible = hydrated && !coachDismissed && collapsed && focus?.pill !== 'hidden' && coachPlacement !== null
     useEffect(() => {
         if (!coachVisible || coachPlacement === null || coachPlacement === DEFAULT_COACHMARK_PLACEMENT) return
@@ -619,7 +621,7 @@ export function SimulatorPanel({
                         style={{
                             position: 'fixed',
                             ...(coachPlacement === DEFAULT_COACHMARK_PLACEMENT
-                                ? { bottom: 132, right: 16 }
+                                ? { bottom: `calc(${PILL_BOTTOM} + 56px)`, right: 16 }
                                 : coachSpot?.placement === coachPlacement
                                   ? { left: coachSpot.left, top: coachSpot.top, width: 'max-content' }
                                   : { left: 0, top: 0, width: 'max-content', visibility: 'hidden' }),
@@ -665,8 +667,7 @@ export function SimulatorPanel({
                     onClick={() => toggle()}
                     style={{
                         position: 'fixed',
-                        // Above a running tour's bar, which is taller than 76 px on a narrow screen (safeinsights/sssb#1223).
-                        bottom: 'max(76px, var(--sssb-tour-clearance, 0px))',
+                        bottom: PILL_BOTTOM,
                         right: 16,
                         zIndex: 1000,
                         display: 'flex',

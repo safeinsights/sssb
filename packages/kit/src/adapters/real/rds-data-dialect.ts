@@ -678,7 +678,8 @@ class RdsDataDriver implements Driver {
         let pending = asking.get(key) as Promise<T> | undefined
         const joined = pending !== undefined
         while (pending) {
-            const answer = await answerWithin(pending, SHARED_WAIT_MS)
+            const others = pending
+            const answer = await measureDatabaseCall('sharedDescribe', () => answerWithin(others, SHARED_WAIT_MS))
             if (typeof answer === 'object') return answer.value
             // Of those that gave up on it together, one has asked again: the rest join that.
             const newer = asking.get(key) as Promise<T> | undefined

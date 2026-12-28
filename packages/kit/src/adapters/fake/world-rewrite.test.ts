@@ -215,6 +215,35 @@ describe('a world rewrite and the requests around it', () => {
         await fakeDb.ready()
     })
 
+    test('a rewrite refused inside withTenant leaves ready() waiting for the one that was queued before it', async () => {
+        const { fakeDb, rewriteFakeWorld } = await import('./db')
+        await fakeDb.ready()
+        const harbor = await fakeDb
+            .getDb()
+            .selectFrom('tenants')
+            .select('id')
+            .where('slug', '=', 'harbor')
+            .executeTakeFirstOrThrow()
+        const [inside, ask, finish] = [deferred(), deferred(), deferred()]
+        let refusal: unknown
+        const running = fakeDb.withTenant(harbor.id, async () => {
+            inside.settle()
+            await ask.promise
+            refusal = await rewriteFakeWorld(() => {}).catch((error: unknown) => error)
+            await finish.promise
+        })
+        await inside.promise
+        const rewriting = rewriteFakeWorld(() => {})
+        ask.settle()
+        await vi.waitFor(() => expect(String(refusal)).toMatch(/inside a withTenant transaction/))
+        let ready = false
+        const readying = fakeDb.ready().then(() => (ready = true))
+        await flush()
+        expect(ready).toBe(false)
+        finish.settle()
+        await Promise.all([running, rewriting, readying])
+    })
+
     test('a handle taken before closeFakeDb() refuses its queries, and getDb() hands out a new one', async () => {
         const { closeFakeDb, fakeDb } = await import('./db')
         await fakeDb.ready()

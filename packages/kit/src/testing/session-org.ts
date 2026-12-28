@@ -24,7 +24,7 @@ export function noteSessionOrg(row: { tenantSlug: string; tenantId: string; orgS
 
 /**
  * For a route test of a fresh server instance (safeinsights/sssb#949): forgets every org and tenant row the kit's
- * lookups noted in this process, as a cold instance starts with none. `authorize(user, orgId, …)` then accepts an org id
+ * lookups noted in this copy of it, as a cold instance starts with none. `authorize(user, orgId, …)` then accepts an org id
  * only once a read of the kit's in the request in hand has noted its row again, so a route that takes the id another way
  * (a query of its own, a memo a wrapper filled on an earlier request, a lookup through another module that caches it)
  * answers 403 here as it would on a fresh instance in production, where in development another request had read the row.

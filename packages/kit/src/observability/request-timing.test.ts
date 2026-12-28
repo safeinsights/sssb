@@ -477,10 +477,13 @@ describe('the request-timing line', () => {
             if (text.includes('has_function_privilege'))
                 return { records: [[{ booleanValue: true }]], columnMetadata: [] }
             if (text.includes('public.sssb_describe(CAST')) {
+                await describes.held
                 return { records: [[{ arrayValue: { stringValues: ['integer'] } }]], columnMetadata: [] }
             }
             return { records: [], columnMetadata: [] }
         }
+        /** What a describe waits for before it answers, when a test sets it. */
+        const describes: { held?: Promise<unknown> } = {}
         const db = new Kysely<Record<string, never>>({
             dialect: new RdsDataDialect({ client: { send }, resourceArn: 'r', secretArn: 's', database: 'd' }),
         })
@@ -501,6 +504,25 @@ describe('the request-timing line', () => {
         expect(line).toMatchObject({ dbCalls: 3, dbDescribeCalls: 1 })
         expect(line.dbWallMs).toBeGreaterThanOrEqual(line.dbMs + line.dbDescribeMs - 1)
         expect(sent.filter((text) => text.includes('public.sssb_describe(CAST'))).toHaveLength(2)
+        // Two requests at once, new to one statement: one describes it and the other waits for that call, which is
+        // the database's time on its line and no call of its own.
+        let release!: () => void
+        describes.held = new Promise<void>((resolve) => (release = resolve))
+        let entered = 0
+        answer(() => {
+            const work = sql`select ${3} as k`.execute(db)
+            // Held for a while after both are waiting on the one describe.
+            if (++entered === 2) setTimeout(release, 40)
+            return work
+        })
+        const before = lines.length
+        await Promise.all(['/', '/'].map(async (path) => (await fetch(`${origin}${path}`)).text()))
+        for (let i = 0; i < 100 && lines.length < before + 2; i++) await sleep(5)
+        const [waited, asked] = lines.slice(before).sort((a, b) => a.dbDescribeCalls - b.dbDescribeCalls)
+        expect(asked).toMatchObject({ dbCalls: 1, dbDescribeCalls: 1 })
+        expect(waited).toMatchObject({ dbCalls: 1, dbDescribeCalls: 0, dbDescribeMs: 0 })
+        expect(waited!.dbWallMs).toBeGreaterThan(waited!.dbMs + 20)
+        expect(sent.filter((text) => text.includes('public.sssb_describe(CAST'))).toHaveLength(3)
         await db.destroy()
     })
 })

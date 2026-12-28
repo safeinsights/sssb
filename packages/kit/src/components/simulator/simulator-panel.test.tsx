@@ -98,6 +98,9 @@ describe('SimulatorPanel: the tabs a host wires', () => {
  * alone it sits where it always has.
  */
 describe('SimulatorPanel: the coachmark', () => {
+    /** Clear of the pill, wherever a tour's bar has moved it. */
+    const OVER_THE_PILL = 'calc(max(76px, var(--sssb-tour-clearance, 0px)) + 56px)'
+
     async function mountPanel(props: { coachmark?: CoachmarkSetting; route?: string } = {}) {
         const messages = mergeMessages(enFramework, await loadAppMessages('en'))
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -154,7 +157,7 @@ describe('SimulatorPanel: the coachmark', () => {
         const { container } = await mountPanel()
         const mark = coachmark(container)
         expect(mark).not.toBeNull()
-        expect(mark?.style.bottom).toBe('132px')
+        expect(mark?.style.bottom).toBe(OVER_THE_PILL)
         expect(mark?.style.right).toBe('16px')
         expect(mark?.style.left).toBe('')
         expect(mark?.getAttribute('data-placement')).toBe('top-end')
@@ -162,7 +165,7 @@ describe('SimulatorPanel: the coachmark', () => {
 
     it("keeps those offsets for a setting that names the default's own placement", async () => {
         const { container } = await mountPanel({ coachmark: { placement: 'top-end' } })
-        expect(coachmark(container)?.style.bottom).toBe('132px')
+        expect(coachmark(container)?.style.bottom).toBe(OVER_THE_PILL)
         expect(coachmark(container)?.style.right).toBe('16px')
     })
 

@@ -208,6 +208,24 @@ describe('kept once for every copy', () => {
     })
 })
 
+describe('an error the shared simulated database throws', () => {
+    it("is answered 507 by the copy that did not open it: a full hosted demo's world", async () => {
+        const opened = await copy(() => import('../ports/errors'))
+        const routes = await copy(() => import('../server-lib/route-respond'))
+        const { DemoWorldFullError } = await import('../ports/errors')
+        expect(DemoWorldFullError).not.toBe(opened.DemoWorldFullError)
+        expect(routes.mapPortError(new opened.DemoWorldFullError())?.status).toBe(507)
+        expect(routes.mapPortError(new Error('another'))).toBeUndefined()
+        // A subclass is still told from the class, and from another copy's.
+        class Fuller extends DemoWorldFullError {
+            override name = 'Fuller'
+        }
+        expect(new Fuller()).toBeInstanceOf(DemoWorldFullError)
+        expect(new Fuller()).toBeInstanceOf(Fuller)
+        expect(new DemoWorldFullError()).not.toBeInstanceOf(Fuller)
+    })
+})
+
 describe("each copy's own", () => {
     it('the rows authorize checks an org id against: a row one copy read is not known to another', async () => {
         const load = () => import('../db/session-org')

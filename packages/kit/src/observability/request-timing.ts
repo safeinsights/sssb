@@ -47,8 +47,8 @@ interface StartedHub extends RequestTimingHub {
     readonly stop: () => void
 }
 
-const BUCKETS = ['db', 'dbDescribe', 'dbAcquire', 'idp', 'storage', 'other'] as const satisfies readonly TimingBucket[]
-const DATABASE_BUCKETS: ReadonlySet<TimingBucket> = new Set(['db', 'dbDescribe', 'dbAcquire'])
+const DATABASE_BUCKETS: ReadonlySet<TimingBucket> = new Set(['db', 'dbDescribe', 'dbAcquire', 'dbShared'])
+const BUCKETS: readonly TimingBucket[] = [...DATABASE_BUCKETS, 'idp', 'storage', 'other']
 
 /** Time in flight across a set of calls that may overlap: the union of their intervals. */
 class Overlap {
