@@ -111,6 +111,7 @@ const POSTGRES_FAMILY: Readonly<Record<string, string>> = {
     'db/person-eraser-proofs.ts': "the family's eraser proofs: reads pg_proc and calls the eraser as app_user",
     'db/rls-coverage.ts': "the family's coverage proof, reading pg_class, pg_policies and the grants",
     'db/owner-pass.ts': "the family's non-superuser owner proof: roles, databases and grants",
+    'db/migration-row-security.ts': "the owner proof's check on migrations: Postgres's row_security setting",
     'adapters/fake/pglite-dialect.ts': "the pglite transport's dialect: transaction control as raw statements",
     'adapters/real/rds-data-dialect.ts': "the Data API transport's dialect: its migration lock and transaction control",
     'adapters/real/contract-postgres.ts': 'the contract server: an embedded Postgres, its databases and roles',

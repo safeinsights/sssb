@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import * as appProofs from '@sssb/app-config/db/rls-proofs'
 import { type Kysely, sql } from 'kysely'
+import type { Migration } from 'kysely/migration'
 import {
     appRoles,
     checkAppRoles,
@@ -9,7 +11,9 @@ import {
     refusedOf,
     shownRefused,
 } from './app-roles'
-import { migrateToLatest } from './migrate'
+import { migrateRegistryToLatest } from './migrate'
+import { migrationExceptionsOf, refuseFilteredDowns, refusingFilteredStatements } from './migration-row-security'
+import { migrations } from './migrations/index'
 import { runRlsProofs } from './rls-proof-runner'
 import type { ProofExpectation } from './rls-proofs'
 import type { DbPort } from '../ports/db'
@@ -36,6 +40,11 @@ import { runWithTenant } from './with-tenant'
  * app_user`), which would otherwise keep the owner from being dropped (`dropPassRole`). An owner the teardown cannot
  * drop fails the pass.
  *
+ * Its migrations. The other passes migrate empty tables too, or as a superuser, so none could see a backfill that changes
+ * no row on a deployment, where row-level security holds the owner that migrates. This one runs each migration so that
+ * such a statement is refused, an app's `down`s included (./migration-row-security.ts), less the migrations the app names
+ * in `rlsMigrationExceptions`.
+ *
  * How it is built, so another transport can run it. The pass only ever reaches the server through
  * `admin` and `connect`, and migrates through `migrate`. The `pg` contract run (../adapters/real/db.contract.test.ts)
  * hands it pooled `pg` connections. The Data API run (../adapters/real/rds-data.contract.test.ts) hands it
@@ -59,10 +68,22 @@ export interface OwnerPassConnections {
     maintenanceDatabase: string
     /** Open a connection for a login, through whichever transport this pass is proving. */
     connect: (login: Login) => Kysely<DB>
-    /** Run the migrations on a connection `connect` opened, the way that transport does; `migrateToLatest` when omitted. */
-    migrate?: (db: Kysely<DB>) => Promise<void>
+    /**
+     * Run the migrations on a connection `connect` opened, the way that transport does; `migrateRegistryToLatest` when
+     * omitted. It runs the `registry` it is handed, whose migrations carry the check on filtered statements: the pass
+     * fails when one was run from anywhere else.
+     */
+    migrate?: (db: Kysely<DB>, registry: Record<string, Migration>) => Promise<void>
     /** `withTenant` as that transport's port runs it, on a connection `connect` opened; in a transaction when omitted. */
     withTenantOf?: (db: Kysely<DB>) => DbPort['withTenant']
+}
+
+/** What a test of the pass puts in place of the app's own; nothing else passes any. */
+export interface OwnerPassSubject {
+    /** The migrations; the framework's and the app's, composed, when omitted. */
+    registry?: Record<string, Migration>
+    /** The module holding `rlsMigrationExceptions`; the app's `@sssb/app-config/db/rls-proofs` when omitted. */
+    seam?: object
 }
 
 /**
@@ -116,10 +137,14 @@ export async function dropPassRole(admin: Kysely<DB>, role: string): Promise<voi
 export async function runOwnerPass(
     connections: OwnerPassConnections,
     expect: (actual: unknown) => ProofExpectation,
+    { registry = migrations, seam = appProofs }: OwnerPassSubject = {},
 ): Promise<void> {
     const { admin, connect } = connections
-    // Read before anything is created, so an invalid `appRoles` fails the pass with nothing to tear down.
+    // Read before anything is created, so an invalid `appRoles` or `rlsMigrationExceptions` fails the pass with nothing
+    // to tear down.
     const roles = await appRoles()
+    const exceptions = migrationExceptionsOf(seam, registry)
+    const refusing = refusingFilteredStatements(registry, exceptions)
     const stamp = Date.now()
     const owner = `sssb_owner_${stamp}`
     const probe = `${owner}_probe`
@@ -182,7 +207,16 @@ export async function runOwnerPass(
         expect(self.rows[0]!.rolsuper).toBe(false)
         expect(self.rows[0]!.rolbypassrls).toBe(false)
 
-        await (connections.migrate ?? migrateToLatest)(ownerDb)
+        await (connections.migrate ?? migrateRegistryToLatest)(ownerDb, refusing.registry)
+        // Every one of them ran as `refusing` wraps it: a transport that migrated from another registry checked nothing.
+        const unchecked = Object.keys(registry).filter((name) => !refusing.ran.includes(name))
+        if (unchecked.length > 0) {
+            throw new Error(
+                'owner pass: these migrations did not run from the registry `migrate` was handed, so their statements ' +
+                    `were not checked: ${unchecked.join(', ')}`,
+            )
+        }
+        await refuseFilteredDowns(ownerDb, registry, exceptions)
 
         // Whichever branch each named role took, the owner now stands where its creator does: the role exists, and the
         // owner holds ADMIN on it.

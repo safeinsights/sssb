@@ -29,6 +29,12 @@ const reading = /** @type {const} */ ({
     project: 'kit',
     test: 'packages/kit/src/adapters/real/tenant-read.contract.test.ts',
 })
+/** The owner pass's check on migrations, on real Postgres. */
+const migrating = /** @type {const} */ ({
+    suite: 'contract',
+    project: 'kit',
+    test: 'packages/kit/src/adapters/real/migration-row-security.contract.test.ts',
+})
 const unit = (/** @type {string} */ test) => /** @type {const} */ ({ suite: 'unit', project: 'kit', test })
 
 /** @type {Drill[]} */
@@ -359,6 +365,22 @@ export const DRILLS = [
         leave: 'if (false) {',
         ...reading,
         fails: 'refuses a one-call read on a connection with a transaction open',
+    },
+    {
+        id: 'migration-filtered-statement',
+        file: `${DB}/migration-row-security.ts`,
+        take: 'await refusing(db, name,',
+        leave: 'await ((_db, _name, _direction, run) => run())(db, name,',
+        ...migrating,
+        fails: "a backfill that reaches no row as a deployment's owner",
+    },
+    {
+        id: 'migration-filtered-down',
+        file: `${DB}/owner-pass.ts`,
+        take: 'await refuseFilteredDowns(ownerDb, registry, exceptions)',
+        leave: '',
+        ...migrating,
+        fails: 'a DELETE in a down',
     },
     {
         id: 'read-only-work-writes-nothing',

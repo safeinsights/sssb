@@ -1,12 +1,13 @@
 import type { Kysely } from 'kysely'
 import { expect } from 'vitest'
-import { runOwnerPass, type Login } from '../../db/owner-pass'
+import { migrateRegistryToLatest } from '../../db/migrate'
+import { runOwnerPass, type Login, type OwnerPassSubject } from '../../db/owner-pass'
 import { runRlsProofs } from '../../db/rls-proof-runner'
 import type { DB } from '../../db/schema'
 import type { DbPort } from '../../ports/db'
 import { CONTRACT_SSL, type ContractServer } from './contract-postgres'
 import { createRealDb } from './db'
-import { createRealDataApiDb } from './db-data-api'
+import { createRealDataApiDb, migrateInOneTransaction } from './db-data-api'
 import { RdsDataEmulator, type EmulatedCall } from './rds-data-emulator'
 
 /**
@@ -48,7 +49,7 @@ export async function proveRlsThroughDataApi(server: ContractServer, database: s
  * transaction-scoped lock, every statement on that one id, ending in a commit, all through the owner's emulator), and
  * its role switch inside withTenant did too (the one-statement setup, inside a transaction).
  */
-export async function runDataApiOwnerPass(server: ContractServer): Promise<void> {
+export async function runDataApiOwnerPass(server: ContractServer, subject?: OwnerPassSubject): Promise<void> {
     const admin = createRealDb(server.urlFor(server.maintenanceDatabase), CONTRACT_SSL).getDb()
     const opened = new Map<Kysely<DB>, { port: DbPort; emulator: RdsDataEmulator; login: Login }>()
     const closing: Promise<void>[] = []
@@ -72,16 +73,17 @@ export async function runDataApiOwnerPass(server: ContractServer): Promise<void>
                 superuser: server.superuser,
                 maintenanceDatabase: server.maintenanceDatabase,
                 connect,
-                migrate: async (ownerDb) => {
-                    const { port, emulator: asOwner, login } = opened.get(ownerDb)!
+                migrate: async (ownerDb, registry) => {
+                    const { emulator: asOwner, login } = opened.get(ownerDb)!
                     const from = asOwner.calls.length
-                    await port.migrateToLatest()
+                    await migrateInOneTransaction(ownerDb, (trx) => migrateRegistryToLatest(trx, registry))
                     migration = asOwner.calls.slice(from)
                     migratedAs = login
                 },
                 withTenantOf: (ownerDb) => opened.get(ownerDb)!.port.withTenant,
             },
             expect,
+            subject,
         )
     } finally {
         await Promise.all(closing)
