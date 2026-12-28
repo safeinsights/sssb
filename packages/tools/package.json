@@ -89,5 +89,10 @@
         "vitest": {
             "optional": true
         }
+    },
+    "devDependencies": {
+        "next": "^16.5.3",
+        "vite": "^8.4.4",
+        "vitest": "^4.1.12"
     }
 }

@@ -1,5 +1,9 @@
 version: 2
 updates:
+    # Dependabot moves every `dependencies` and `devDependencies` entry of a package at once, and leaves a peer range that
+    # still admits the old version alone, with the lockfile's old version under it: two copies of a package that must be
+    # one. So each package under `packages/` declares its peers as devDependencies too, which
+    # tests/tooling/peers-are-dev-dependencies.test.ts holds (docs/decisions/2026-12-26-peers-are-dev-dependencies.md).
     - package-ecosystem: npm
       directory: /
       schedule:
@@ -19,7 +23,45 @@ updates:
                   - '@types/react'
                   - '@types/react-dom'
               update-types: ['patch']
-          minor-and-patch:
+          # What builds, lints and tests the workspace, apart from what the apps run on, so a red PR says which half broke.
+          # A dependency joins the first group that matches it: one named here never reaches `runtime`, and one no list
+          # names does. `@next/eslint-plugin-next` is left to `runtime`, to move with `next`.
+          tooling:
+              update-types: ['minor', 'patch']
+              patterns:
+                  - '@changesets/*'
+                  - '@commitlint/*'
+                  - '@ladle/*'
+                  - '@pandacss/*'
+                  - '@playwright/test'
+                  - '@axe-core/*'
+                  - '@eslint/*'
+                  - '@testing-library/*'
+                  - '@types/node'
+                  - '@vitejs/*'
+                  - '@vitest/*'
+                  - 'aws-cdk'
+                  - 'aws-cdk-lib'
+                  - 'axe-core'
+                  - 'concurrently'
+                  - 'constructs'
+                  - 'esbuild'
+                  - 'eslint'
+                  - 'eslint-*'
+                  - 'happy-dom'
+                  - 'husky'
+                  - 'jscpd'
+                  - 'knip'
+                  - 'lint-staged'
+                  - 'postcss'
+                  - 'prettier'
+                  - 'tsx'
+                  - 'typescript'
+                  - 'typescript-eslint'
+                  - 'vite'
+                  - 'vite-*'
+                  - 'vitest'
+          runtime:
               update-types: ['minor', 'patch']
               # React never arrives in this group: it has the group above, and nothing minor or major of it is
               # taken here either. Nor does pglite: a 0.x minor of it is a new PostgreSQL major, whose engine cannot
