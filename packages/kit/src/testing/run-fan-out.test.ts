@@ -96,6 +96,17 @@ describe('runFanOut', () => {
         expect(mail.map((message) => message.to)).toEqual(['fixture-lead@example.test'])
     })
 
+    it('answers the notices in the order the people were told, though their rows share an instant', async () => {
+        const staff = member('fixture-staff', 'staff')
+        for (let run = 0; run < 20; run += 1) {
+            const { notices, mail } = await runFanOut({ db }, ({ notify }) =>
+                notify.admins({ ...notice(LEAD), members: [LEAD, staff] }),
+            )
+            expect(notices.map((row) => row.recipientUserId)).toEqual(['fixture-lead', 'fixture-staff'])
+            expect(mail.map((message) => message.to)).toEqual([LEAD.email, staff.email])
+        }
+    })
+
     it('writes the mail in the language it is given', async () => {
         const { mail } = await runFanOut({ db, locale: 'es' }, ({ deps }) => notifyMember(deps, notice(HAND)))
         expect(mail[0]!.subject).toBe('Expediente marcado: Rope')

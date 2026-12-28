@@ -62,15 +62,27 @@ const reason = (cause: unknown): string => (cause instanceof Error ? cause.messa
 const failureLine = ({ channel, kind, recipientUserId, cause }: NotifyFailure): string =>
     `${kind} to ${recipientUserId}, ${channel === null ? 'before any channel' : `on ${channel}`}: ${reason(cause)}`
 
-/** The bell's rows, oldest first. Read on the owner's handle: every recipient's, in every tenant. */
-async function bellRows(db: DbPort) {
-    return db
+/** The bell's rows of `ids`, in that order. Read on the owner's handle: any recipient's, in any tenant. */
+async function bellRows(db: DbPort, ids: readonly string[]): Promise<FanOutNotice[]> {
+    if (ids.length === 0) return []
+    const rows = await db
         .getDb()
         .selectFrom('notifications')
         .select(['id', 'tenant_id', 'org_id', 'recipient_user_id', 'kind', 'payload'])
-        .orderBy('created_at')
-        .orderBy('id')
+        .where('id', 'in', ids)
         .execute()
+    // Not by `created_at`: the rows of one call to several people can share a millisecond.
+    return ids.flatMap((id) =>
+        rows
+            .filter((row) => row.id === id)
+            .map((row) => ({
+                tenantId: row.tenant_id,
+                orgId: row.org_id,
+                recipientUserId: row.recipient_user_id,
+                kind: row.kind as NotificationKind,
+                payload: row.payload as NotificationPayload,
+            })),
+    )
 }
 
 /**
@@ -92,6 +104,7 @@ export async function runFanOut(
 ): Promise<FanOutResult> {
     // Loaded here, not with this module: the fan-out reads the app's jobs seam, which not every test of the suite loads.
     const { notifyAdmins, notifyMember } = await import('../server-lib/notify')
+    const written: string[] = []
     const failures: NotifyFailure[] = []
     const mail: EmailMessage[] = []
     const sms: SmsMessage[] = []
@@ -117,6 +130,7 @@ export async function runFanOut(
                 })
                 return t as unknown as (key: string, values?: Record<string, string>) => string
             },
+            wrote: (id) => void written.push(id),
             failed(failure) {
                 // An in-app failure is told twice, on its channel and as it leaves the fan-out.
                 const told = failures.some(
@@ -128,7 +142,6 @@ export async function runFanOut(
             },
         },
     }
-    const before = new Set((await bellRows(db)).map((row) => row.id))
     let thrown: { error: unknown } | undefined
     try {
         await produce({
@@ -147,14 +160,5 @@ export async function runFanOut(
         })
     }
     if (thrown) throw thrown.error
-    const notices = (await bellRows(db))
-        .filter((row) => !before.has(row.id))
-        .map((row) => ({
-            tenantId: row.tenant_id,
-            orgId: row.org_id,
-            recipientUserId: row.recipient_user_id,
-            kind: row.kind as NotificationKind,
-            payload: row.payload as NotificationPayload,
-        }))
-    return { notices, mail, sms }
+    return { notices: await bellRows(db, written), mail, sms }
 }

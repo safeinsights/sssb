@@ -84,7 +84,9 @@ export interface NotifyFailure {
 export interface NotifyHarness {
     /** In place of next-intl's `getTranslations({ locale })`, which needs a Next request. */
     translator(locale: Locale): Promise<(key: string, values?: Record<string, string>) => string>
-    /** Told of each failure the fan-out isolates; its answer to the caller is unchanged. */
+    /** Told of each row written for the bell, by id, as it is written. */
+    wrote(notificationId: string): void
+    /** Told of each failure the fan-out isolates or gets past; its answer to the caller is unchanged. */
     failed(failure: NotifyFailure): void
 }
 
@@ -103,7 +105,7 @@ const deferSeam = () =>
 /**
  * How this notice sends its deferred channels: after the response, where a failure is recorded and swallowed (./defer.ts),
  * or, under a test's harness, at once, where the harness is told of it. Asked before any channel is tried, so a server that
- * cannot load the seam delivers none of the notice and says so, never the bell's row alone.
+ * cannot load the seam delivers none of the notice and answers so, never the bell's row alone.
  */
 async function deferrer(
     deps: NotifyDeps,
@@ -238,13 +240,14 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
     // the deferred channels; it is thrown once they are handed off.
     if (channels.includes('in_app')) {
         try {
-            await insertNotification(deps.db, {
+            const row = await insertNotification(deps.db, {
                 tenantId: input.tenantId,
                 orgId: input.orgId,
                 recipientUserId: input.recipientUserId,
                 kind: input.kind,
                 payload: input.payload,
             })
+            deps.harness?.wrote(row.id)
             written.push('in_app')
         } catch (error) {
             inAppFailure = error ?? new Error('the in-app notification could not be written')

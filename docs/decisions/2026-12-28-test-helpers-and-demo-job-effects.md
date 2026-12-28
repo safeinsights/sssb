@@ -21,7 +21,7 @@ a job's effect in the static demo.
   and a link that is not an absolute URL, which it leaves out.
 - **A notice due to nobody is not a failure.** Excluding the actor is a thing to test, so it answers empty lists.
 - **The mail and the SMS are handed back, not written to `.data`**, and the bell's rows are read from the database, where
-  the bell reads them. The mail is in the default locale unless the test names one, since that is what a deployment sends.
+  the bell reads them, in the order they were written: two rows can share a millisecond. The mail is in the default locale unless the test names one, since that is what a deployment sends.
 
 **`erasePerson` (`@sssb/kit/testing`)**
 
