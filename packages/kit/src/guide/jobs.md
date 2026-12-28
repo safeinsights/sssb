@@ -40,7 +40,7 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
 
         // The team's day, YYYY-MM-DD: the world's clock, in the team's zone, else the deployment's, else UTC.
         const now = db.now?.() ?? new Date()
-        // `ctx.app` is `never`, and this line a type error, until src/app-config/server.ts exports `appContext` (below).
+        // `ctx.app` is `never`, and this line a type error, until src/app-config/server.ts exports `appContext = { timeZone }`.
         const timeZone = (await orgTimeZone(db, tenantId, orgId)) ?? ctx.app?.timeZone ?? 'UTC'
         const today = new Intl.DateTimeFormat('sv-SE', { timeZone }).format(now)
         // A `date` column compares with `today` as it is: .where('due_on', '<', today). A timestamptz compares with the
