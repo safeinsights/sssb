@@ -170,7 +170,7 @@ describe('listJobs', () => {
         const { submitJob, listJobs } = await import('./jobs')
         const { tenantId, orgId } = await ids('harbor', 'annex')
         const submit = async (requestedBy?: string) => {
-            const input = { tenantId, orgId, kind: 'export-dockets', payload: {}, requestedBy }
+            const input = { tenantId, orgId, kind: 'export-dockets', payload: {}, requestedBy: requestedBy ?? null }
             const { id } = await submitJob(fakeDb, stubJobs().port, input)
             await new Promise((r) => setTimeout(r, 5))
             return id
