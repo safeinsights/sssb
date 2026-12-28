@@ -78,9 +78,11 @@ Read this before adding or changing any route handler, page, layout, Server Acti
     another table's row) or read a workspace package, so a route test is the other half.
     `forgetSessionOrgFacts()` (`@sssb/kit/testing/session-org`) forgets every row the kit's lookups noted, as a fresh
     instance starts. Over the simulated database, make each kind of caller's request, forget, and make it again: a route
-    that leaned on an earlier request's facts answers 403 the second time. It forgets the kit's facts, not your modules'
-    state. After `vi.resetModules()`, import it again to reach the kit's new copy. It models none of Next's caches, and
-    it throws where no Vitest test file is running.
+    that leaned on an earlier request's facts answers 403 the second time, unless the kit read the session's team in that
+    request too. The auth port does under the identity provider's organizations, where only a stale id is then refused;
+    under a fixed org source, or with a stand-in for the auth port, nothing does. It forgets the kit's facts, not your
+    modules' state. After `vi.resetModules()`, import it again to reach the kit's new copy. It models none of Next's
+    caches, and it throws where no Vitest test file is running.
 
 - The check proves that a handler can reach `authorize(...)`, not that every path through it does, nor that it
   comes before the mutation. Call it before the mutation and before any `try` (except one whose `catch` always
