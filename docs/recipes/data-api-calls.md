@@ -20,7 +20,8 @@ role or standing is cached between requests.
   `apps/showcase/tests/contract/data-api-cost.test.ts`. `pnpm test:contract` runs such a file with your other contract
   tests.
 - In a deployment: turn on the request-timing line (SSSB's guide, topic `vendors-and-environment`). A request's Data
-  API calls are its `dbCalls` plus its `dbDescribeCalls`, and `dbWallMs` is the time any of them was in flight.
+  API calls are its `dbCalls` plus its `dbDescribeCalls`, and `dbWallMs` is the time any of them was in flight, or the
+  request waited for a describe another request was making.
 
 ## What a tenant read costs
 
