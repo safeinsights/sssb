@@ -6,11 +6,9 @@ import {
     isNotificationChannel,
     isNotificationKind,
 } from '../core/notifications'
-import type { Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
 import { family } from './family'
 import { toIso } from './jobs'
-import type { DB } from './schema'
 
 /**
  * The notifications DB layer. Every function goes through db.withTenant — RLS is the tenant
@@ -57,7 +55,8 @@ export async function insertNotification(
 /**
  * A recipient's recent notifications (newest-first, capped) PLUS their true unread count (counted over
  * ALL their rows, not just the returned page — the bell badge must not under-count when the list is
- * truncated). Two reads side by side, read-only: over the RDS Data API two calls and no transaction. Recipient-scoped: a user can never read
+ * truncated). ONE read-only statement, since the bell polls it: over the RDS Data API, one call. The count rides on each
+ * row, so no row means that they have no notification at all, and none unread. Recipient-scoped: a user can never read
  * another user's rows even within the same tenant.
  */
 export async function getNotificationsForRecipient(
@@ -67,34 +66,37 @@ export async function getNotificationsForRecipient(
     opts?: { limit?: number },
 ): Promise<{ items: NotificationView[]; unread: number }> {
     const limit = opts?.limit ?? 20
-    const feed = async (trx: Transaction<DB>) => {
-        const [rows, unreadRow] = await Promise.all([
+    const rows = await db.withTenant(
+        tenantId,
+        (trx) =>
             trx
                 .selectFrom('notifications')
                 .select(['id', 'kind', 'payload', 'read_at', 'created_at'])
+                .select((eb) =>
+                    eb
+                        .selectFrom('notifications')
+                        .select(eb.fn.countAll<string>().as('n'))
+                        .where('recipient_user_id', '=', recipientUserId)
+                        .where('read_at', 'is', null)
+                        .as('unread'),
+                )
                 .where('recipient_user_id', '=', recipientUserId)
                 .orderBy('created_at', 'desc')
-                .limit(limit)
+                // At least the one row that carries the count, for a caller that asks for no items.
+                .limit(Math.max(limit, 1))
                 .execute(),
-            trx
-                .selectFrom('notifications')
-                .select((eb) => eb.fn.countAll<string>().as('n'))
-                .where('recipient_user_id', '=', recipientUserId)
-                .where('read_at', 'is', null)
-                .executeTakeFirst(),
-        ])
-        return {
-            items: rows.map((r) => ({
-                id: r.id,
-                kind: r.kind as NotificationKind,
-                payload: r.payload as NotificationPayload,
-                readAt: r.read_at ? toIso(r.read_at) : null,
-                createdAt: toIso(r.created_at),
-            })),
-            unread: Number(unreadRow?.n ?? 0),
-        }
+        { readOnly: true },
+    )
+    return {
+        items: rows.slice(0, limit).map((r) => ({
+            id: r.id,
+            kind: r.kind as NotificationKind,
+            payload: r.payload as NotificationPayload,
+            readAt: r.read_at ? toIso(r.read_at) : null,
+            createdAt: toIso(r.created_at),
+        })),
+        unread: Number(rows[0]?.unread ?? 0),
     }
-    return db.withTenant(tenantId, feed, { readOnly: true })
 }
 
 /**
@@ -136,19 +138,22 @@ export async function readPrefRows(
     orgId: string,
     userId: string,
 ): Promise<NotificationPrefRow[]> {
-    return db.withTenant(tenantId, async (trx) => {
-        const rows = await trx
-            .selectFrom('notification_prefs')
-            .select(['kind', 'channel', 'enabled'])
-            .where('org_id', '=', orgId)
-            .where('user_id', '=', userId)
-            .execute()
-        return rows.flatMap((r) =>
-            isNotificationKind(r.kind) && isNotificationChannel(r.channel)
-                ? [{ kind: r.kind, channel: r.channel, enabled: r.enabled }]
-                : [],
-        )
-    })
+    const rows = await db.withTenant(
+        tenantId,
+        (trx) =>
+            trx
+                .selectFrom('notification_prefs')
+                .select(['kind', 'channel', 'enabled'])
+                .where('org_id', '=', orgId)
+                .where('user_id', '=', userId)
+                .execute(),
+        { readOnly: true },
+    )
+    return rows.flatMap((r) =>
+        isNotificationKind(r.kind) && isNotificationChannel(r.channel)
+            ? [{ kind: r.kind, channel: r.channel, enabled: r.enabled }]
+            : [],
+    )
 }
 
 /**

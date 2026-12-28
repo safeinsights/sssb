@@ -1,8 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, test } from 'vitest'
+import {
+    listAgreementsForTenant,
+    listUserAcceptanceRecords,
+    readAcceptancesForUser,
+    readAgreement,
+} from '../../db/agreements'
 import { recordAuditEventIn } from '../../db/audit'
 import { keysetPage } from '../../db/keyset'
-import { getNotificationsForRecipient } from '../../db/notifications'
+import { getNotificationsForRecipient, readPrefRows } from '../../db/notifications'
+import { orgTimeZone } from '../../db/org-time-zone'
+import { readDirectory } from '../../db/people-directory'
 import { sessionOrgOf, sessionTenantOf } from '../../db/session-scope'
 import type { AuthUser } from '../../ports/auth'
 import { emulatedDataApi, type DataApiCallKind, type DataApiCost } from '../../testing/contract'
@@ -137,12 +145,38 @@ const requests: Record<string, () => Promise<unknown>> = {
         const tenantId = (await sessionTenantOf(db, await signedIn()))!
         await getNotificationsForRecipient(db, tenantId, 'user_ana')
     },
+    // What a layout that asks for agreements reads before it shows any signed-in page.
+    'the agreements gate': async () => {
+        const tenantId = (await sessionTenantOf(db, await signedIn()))!
+        await Promise.all([listAgreementsForTenant(db, tenantId), readAcceptancesForUser(db, tenantId, 'user_ana')])
+    },
+    // What accepting one reads before it writes.
+    'the agreement a person accepts': async () => {
+        const org = (await sessionOrgOf(db, await signedIn()))!
+        await readAgreement(db, org.tenantId, randomUUID())
+    },
+    'the agreements a person accepted': async () => {
+        const tenantId = (await sessionTenantOf(db, await signedIn()))!
+        await listUserAcceptanceRecords(db, tenantId, 'user_ana')
+    },
+    'the notification preferences': async () => {
+        const org = (await sessionOrgOf(db, await signedIn()))!
+        await readPrefRows(db, org.tenantId, org.id, 'user_ana')
+    },
+    "the team's time zone": async () => {
+        const org = (await sessionOrgOf(db, await signedIn()))!
+        await orgTimeZone(db, org.tenantId, org.id)
+    },
+    'the names of people who left the team': async () => {
+        const org = (await sessionOrgOf(db, await signedIn()))!
+        await readDirectory(db, { tenantId: org.tenantId, orgId: org.id, providerOrgId: null }, ['user_ana', 'user_bo'])
+    },
     // Neither write looks the team up again: the binding read's row names it.
     'a first sighting': async () => {
         await signedIn()
         return firstSighting('provider')
     },
-    // No row is read with the session, so each write looks the tenant and the team up for itself.
+    // No row is read with the session, so each write looks the team up for itself, with its tenant in one read.
     'a first sighting under a fixed org source': () => firstSighting('fixed'),
     'the list, four at once': () => Promise.all([0, 1, 2, 3].map(() => requests['a list']!())),
 }
@@ -152,32 +186,37 @@ const cost = (chain: number, mostOpen: number, kinds: Partial<Record<DataApiCall
     return { calls: Object.values(byKind).reduce((sum, n) => sum + n, 0), mostOpen, chain, byKind }
 }
 
+/** The binding read, then one read-only read. */
+const ONE_READ = { cold: cost(3, 1, { work: 2, describe: 1 }), warm: cost(2, 1, { work: 2 }) }
+
 /**
  * The budgets. `work` is the statements the code asks for; `describe` is what the driver asks about them. Cold, that is
  * the driver's opening call (the binding read casts its parameters, so nothing is asked about it), then one for each new
- * statement in a transaction, whose scope is cast too. A read-only read asks nothing and opens no transaction: a page, and
- * the bell's two reads side by side.
+ * statement in a transaction that does not cast every parameter: the scope does, and so do a first sighting's writes. A read-only read asks nothing and opens no transaction.
  */
 const BUDGETS: Record<string, { cold: DataApiCost; warm: DataApiCost }> = {
-    'a list': {
-        cold: cost(3, 1, { work: 2, describe: 1 }),
-        warm: cost(2, 1, { work: 2 }),
-    },
+    'a list': ONE_READ,
     'a create': {
         cold: cost(9, 1, { begin: 1, scope: 1, commit: 1, work: 3, describe: 3 }),
         warm: cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 3 }),
     },
-    "the bell's feed": {
+    "the bell's feed": ONE_READ,
+    'the agreements gate': {
         cold: cost(3, 2, { work: 3, describe: 1 }),
         warm: cost(2, 2, { work: 3 }),
     },
+    'the agreement a person accepts': ONE_READ,
+    'the agreements a person accepted': ONE_READ,
+    'the notification preferences': ONE_READ,
+    "the team's time zone": ONE_READ,
+    'the names of people who left the team': ONE_READ,
     'a first sighting': {
-        cold: cost(7, 2, { begin: 2, scope: 2, commit: 2, work: 3, describe: 3 }),
+        cold: cost(6, 2, { begin: 2, scope: 2, commit: 2, work: 3, describe: 1 }),
         warm: cost(5, 2, { begin: 2, scope: 2, commit: 2, work: 3 }),
     },
     'a first sighting under a fixed org source': {
-        cold: cost(8, 2, { begin: 2, scope: 2, commit: 2, work: 6, describe: 3 }),
-        warm: cost(6, 2, { begin: 2, scope: 2, commit: 2, work: 6 }),
+        cold: cost(6, 2, { begin: 2, scope: 2, commit: 2, work: 4, describe: 1 }),
+        warm: cost(5, 2, { begin: 2, scope: 2, commit: 2, work: 4 }),
     },
     'the list, four at once': {
         cold: cost(3, 4, { work: 8, describe: 1 }),

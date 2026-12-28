@@ -2,8 +2,17 @@ import { randomUUID } from 'node:crypto'
 import { ExecuteStatementCommand } from '@aws-sdk/client-rds-data'
 import { CompiledQuery, Kysely, sql, type Transaction } from 'kysely'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
+import {
+    listAgreementsForTenant,
+    listUserAcceptanceRecords,
+    readAcceptancesForUser,
+    readAgreement,
+} from '../../db/agreements'
 import { migrateToLatest } from '../../db/migrate'
 import * as tenantReadMigration from '../../db/migrations/0048_tenant_read'
+import { getNotificationsForRecipient, readPrefRows } from '../../db/notifications'
+import { orgTimeZone } from '../../db/org-time-zone'
+import { readDirectory, readSightings } from '../../db/people-directory'
 import { proveRlsCoverage } from '../../db/rls-coverage'
 import type { DB } from '../../db/schema'
 import { tenantReadProblems } from '../../db/tenant-read-proofs'
@@ -271,6 +280,91 @@ describe.each(['pglite', 'pg', 'the Data API'] as const)('read-only tenant work 
             bounded: [5, 6],
             bounded_grid: [['a b'], [null]],
         })
+    })
+
+    // safeinsights/sssb#1265, safeinsights/sssb#1258: what the kit's own single reads answer, to the type, on every engine.
+    test('the kit’s single reads answer the same, and nothing of another tenant’s', async () => {
+        const { port, login, harbor, lakeside } = engines[name]
+        const person = 'user_reader'
+        const at = (second: number) => `2026-10-02T19:02:0${second}.123456Z`
+        const iso = (second: number) => `2026-10-02T19:02:0${second}.123Z`
+        const payload = { count: 2, note: HOSTILE, nested: { list: [1, 'two', null] } }
+        const ids = {} as Record<'harbor' | 'lakeside', string>
+        for (const [slug, { id: tenant_id, org: org_id }] of Object.entries({ harbor, lakeside })) {
+            const { id } = await login
+                .insertInto('agreements')
+                .values({ tenant_id, kind: 'tos', version: 3, title: slug, body_md: HOSTILE, gating: 'advisory' })
+                .returning('id')
+                .executeTakeFirstOrThrow()
+            ids[slug as 'harbor'] = id
+            const mine = { tenant_id, org_id, user_id: person }
+            await login
+                .insertInto('agreement_acceptances')
+                .values({ tenant_id, agreement_id: id, agreement_version: 2, user_id: person, accepted_at: at(1) })
+                .execute()
+            await login
+                .insertInto('notification_prefs')
+                .values({ ...mine, kind: 'job.completed', channel: 'email', enabled: false })
+                .execute()
+            await login
+                .insertInto('people_directory')
+                .values({ ...mine, name: slug, email: null, first_seen_at: at(1), last_seen_at: at(2) })
+                .execute()
+            await login
+                .updateTable('organizations')
+                .set({ time_zone: slug === 'harbor' ? 'America/Chicago' : 'Europe/Paris' })
+                .where('id', '=', org_id)
+                .execute()
+            const notice = (second: number, read_at: string | null, recipient_user_id = person) => ({
+                ...{ tenant_id, org_id, recipient_user_id, kind: 'job.completed', payload: JSON.stringify(payload) },
+                ...{ read_at, created_at: at(second) },
+            })
+            await login
+                .insertInto('notifications')
+                .values([notice(1, null), notice(2, at(5)), notice(3, null), notice(4, null, 'user_other')])
+                .execute()
+        }
+
+        const agreement = {
+            id: ids.harbor,
+            kind: 'tos',
+            version: 3,
+            title: 'harbor',
+            bodyMd: HOSTILE,
+            gating: 'advisory',
+        }
+        expect(await listAgreementsForTenant(port, harbor.id)).toEqual([agreement])
+        expect(await readAgreement(port, harbor.id, ids.harbor)).toEqual(agreement)
+        expect(await readAgreement(port, harbor.id, ids.lakeside)).toBeNull()
+        expect(await readAcceptancesForUser(port, harbor.id, person)).toEqual([
+            { agreementId: ids.harbor, version: 2, acceptedAt: iso(1) },
+        ])
+        expect(await listUserAcceptanceRecords(port, harbor.id, person)).toEqual([
+            { agreementId: ids.harbor, title: 'harbor', kind: 'tos', version: 2, acceptedAt: iso(1) },
+        ])
+        expect(await readPrefRows(port, harbor.id, harbor.org, person)).toEqual([
+            { kind: 'job.completed', channel: 'email', enabled: false },
+        ])
+        expect(await readPrefRows(port, harbor.id, lakeside.org, person)).toEqual([])
+        expect(await orgTimeZone(port, harbor.id, harbor.org)).toBe('America/Chicago')
+
+        const team = { tenantId: harbor.id, orgId: harbor.org, providerOrgId: null }
+        expect(await readDirectory(port, team, [person, 'user_unseen'])).toEqual(
+            new Map([[person, { id: person, name: 'harbor', email: null }]]),
+        )
+        expect(await readSightings(port, team, [person])).toEqual(new Map([[person, new Date(iso(2))]]))
+        expect(await readDirectory(port, { ...team, orgId: lakeside.org }, [person])).toEqual(new Map())
+
+        const item = (second: number, readAt: string | null) => ({
+            ...{ id: expect.any(String), kind: 'job.completed', payload, readAt, createdAt: iso(second) },
+        })
+        const bell = (limit?: number, who = person) =>
+            getNotificationsForRecipient(port, harbor.id, who, limit === undefined ? {} : { limit })
+        expect(await bell()).toEqual({ items: [item(3, null), item(2, iso(5)), item(1, null)], unread: 2 })
+        // The count is over every row, whatever the list holds: cut short, asked for nothing, or empty.
+        expect(await bell(1)).toEqual({ items: [item(3, null)], unread: 2 })
+        expect(await bell(0)).toEqual({ items: [], unread: 2 })
+        expect(await bell(20, 'user_nobody')).toEqual({ items: [], unread: 0 })
     })
 
     test.each(Object.keys(REFUSED))('refuses %s, and nothing is written', async (what) => {
