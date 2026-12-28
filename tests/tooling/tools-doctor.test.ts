@@ -37,6 +37,7 @@ import {
     workspacePackages,
 } from '../../packages/tools/src/commands/doctor-checks.js'
 import {
+    listTimeoutMs,
     projectsRunning,
     vitestDefaultConfig,
     vitestList,
@@ -577,6 +578,35 @@ describe('vitestList', () => {
     }, 20_000)
 })
 
+describe('vitestList, when Vitest itself exits 124', () => {
+    it('does not take its exit code for the limit', () => {
+        const dir = realpathSync(makeTestTmpDir('sssb-doctor-124-'))
+        pkg(dir, { name: 'exits', private: true })
+        pkg(path.join(dir, 'node_modules', 'vitest'), { name: 'vitest', version: '4.1.12', bin: { vitest: 'cli.js' } })
+        write(path.join(dir, 'node_modules', 'vitest', 'cli.js'), 'process.exit(124)\n')
+        const result = vitestList({ cwd: dir, config: null })
+        expect(result).toEqual({ ok: false, error: 'vitest list exited 124' })
+    }, 20_000)
+})
+
+describe('listTimeoutMs', () => {
+    it("takes SSSB_DOCTOR_VITEST_TIMEOUT over the caller's default, and the caller's default over 120 s", () => {
+        const before = process.env.SSSB_DOCTOR_VITEST_TIMEOUT
+        try {
+            delete process.env.SSSB_DOCTOR_VITEST_TIMEOUT
+            expect(listTimeoutMs()).toBe(120_000)
+            expect(listTimeoutMs(600)).toBe(600_000)
+            process.env.SSSB_DOCTOR_VITEST_TIMEOUT = '7'
+            expect(listTimeoutMs(600)).toBe(7_000)
+            process.env.SSSB_DOCTOR_VITEST_TIMEOUT = 'soon'
+            expect(listTimeoutMs(600)).toBe(600_000)
+        } finally {
+            if (before === undefined) delete process.env.SSSB_DOCTOR_VITEST_TIMEOUT
+            else process.env.SSSB_DOCTOR_VITEST_TIMEOUT = before
+        }
+    })
+})
+
 describe('in-repo mode', () => {
     const ws = realpathSync(makeTestTmpDir('sssb-doctor-in-repo-'))
     write(path.join(ws, 'pnpm-workspace.yaml'), "packages:\n  - 'apps/*'\n  - 'packages/*'\n  - '!packages/old'\n")
@@ -1024,7 +1054,7 @@ describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
             expect(code, out).toBe(0)
 
             // That run is only reported: when it reaches the app's tests/contract/ files (its second glob does, from
-            // apps/web), it does not join the contract configs, which doctor lists in full.
+            // apps/web), it does not join the contract configs, whose test names doctor lists.
             write(
                 path.join(ws, 'vitest.config.mjs'),
                 "export default { test: { include: ['apps/*/src/**/*.test.ts', 'tests/contract/**/*.test.ts'] } }\n",
@@ -1085,8 +1115,8 @@ describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
                 /^report +apps\/web: apps\/web\/vitest\.integration\.config\.ts runs 1 of its src\/ test files/m,
             )
             expect(code, out).toBe(0)
-            // Discovery is `vitest list --filesOnly`, which loads no globalSetup; only the main and contract configs are
-            // listed in full.
+            // Discovery is `vitest list --filesOnly`, which loads no globalSetup; only the main and contract configs
+            // have their test names listed.
             expect(existsSync(path.join(web, 'GLOBAL_SETUP_RAN'))).toBe(false)
         },
         E2E_TIMEOUT,
@@ -1320,6 +1350,117 @@ describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
             expect(code).toBe(1)
             // One limit, plus doctor's own work; not one per listing.
             expect(seconds).toBeLessThan(9)
+        },
+        E2E_TIMEOUT,
+    )
+
+    it(
+        'lists test names only from the files that can prove a check, so no other test file is collected (safeinsights/sssb#1303)',
+        async () => {
+            const ws = doctorWorkspace('sssb-doctor-e2e-narrowed-', 'packed', ['a'])
+            const app = path.join(ws, 'apps', 'a')
+            // A listing of test names imports every file it lists, so this file records whether one imported it.
+            const marker = path.join(ws, 'COLLECTED')
+            write(
+                path.join(app, 'src', 'thing.test.ts'),
+                "import { writeFileSync } from 'node:fs'\nimport { it } from 'vitest'\n" +
+                    `writeFileSync(${JSON.stringify(marker)}, '')\nit('an app test', () => {})\n`,
+            )
+            // A contract config that runs the unit files too, so the contract checks' listing is held to the same.
+            write(
+                path.join(app, 'vitest.ci.config.mjs'),
+                "export default { test: { include: ['src/**/*.test.ts', 'tests/contract/**/*.test.ts'] } }\n",
+            )
+            const { code, out } = await doctor(ws, 'apps/a')
+            expect(code, out).toBe(0)
+            expect(out).toMatch(/^ok +apps\/a: the conformance suite would run: all 3 tests listed/m)
+            expect(out).toMatch(
+                /^ok +apps\/a: the contract runner's checks would run: all 1 tests listed \(.*vitest\.ci\.config\.mjs/m,
+            )
+            expect(existsSync(marker), 'doctor collected a test file that holds no check').toBe(false)
+        },
+        E2E_TIMEOUT,
+    )
+
+    /**
+     * Swaps the workspace's Vitest for a stand-in that answers each listing of app `a` at once, but never finishes one
+     * `hangs` (a JavaScript expression over its argument list, `args`) picks.
+     */
+    function hangingVitest(ws: string, hangs: string) {
+        rmSync(path.join(ws, 'node_modules', 'vitest'))
+        const vitest = pkg(path.join(ws, 'node_modules', 'vitest'), {
+            name: 'vitest',
+            version: '4.1.12',
+            bin: { vitest: 'cli.js' },
+        })
+        write(
+            path.join(vitest, 'cli.js'),
+            `const args = process.argv.slice(2)
+if (${hangs}) setInterval(() => {}, 1000)
+else {
+    const out = args.find((arg) => arg.startsWith('--json=')).slice('--json='.length)
+    const config = args[args.indexOf('--config') + 1]
+    const contract = /contract|\\.ci\\./.test(require('node:path').basename(config))
+    const file = contract ? 'apps/a/tests/contract/rls.test.ts' : 'apps/a/src/sssb.conformance.test.ts'
+    const listed = [{ name: 'an app test', file: require('node:path').join(${JSON.stringify(ws)}, file), projectName: 'a' }]
+    require('node:fs').writeFileSync(out, JSON.stringify(listed))
+}
+`,
+        )
+    }
+
+    it.each([
+        ['the listing of test names', "!args.includes('--filesOnly')"],
+        ['finding which files the main config runs', "args.includes('--filesOnly')"],
+        [
+            'finding which files the contract config runs',
+            "args.includes('--filesOnly') && args.join(' ').includes('vitest.contract')",
+        ],
+    ])(
+        'says that %s timed out, and how to raise the limit, never that tests would not run',
+        async (_case, hangs) => {
+            const ws = doctorWorkspace('sssb-doctor-e2e-timed-out-', 'packed', ['a'])
+            hangingVitest(ws, hangs)
+            const { code, out } = await doctor(ws, 'apps/a', { SSSB_DOCTOR_VITEST_TIMEOUT: '5' })
+            expect(code, out).toBe(1)
+            for (const what of ['the conformance suite', "the contract runner's checks"]) {
+                expect(out).toContain(
+                    `apps/a: a \`vitest list\` did not finish within 5s, so doctor could not tell whether ${what} would run ` +
+                        '(SSSB_DOCTOR_VITEST_TIMEOUT sets the limit, in seconds)',
+                )
+            }
+            expect(out).not.toMatch(/tests would not run|not listed: |nothing runs its contract checks/)
+        },
+        E2E_TIMEOUT,
+    )
+
+    it(
+        'does not fail a second contract config for checks the timed-out one may run',
+        async () => {
+            const ws = doctorWorkspace('sssb-doctor-e2e-contract-timed-out-', 'packed', ['a'])
+            write(path.join(ws, 'vitest.ci.config.mjs'), 'export default {}\n')
+            hangingVitest(ws, "!args.includes('--filesOnly') && args.join(' ').includes('vitest.contract')")
+            const { code, out } = await doctor(ws, 'apps/a', { SSSB_DOCTOR_VITEST_TIMEOUT: '5' })
+            expect(code, out).toBe(1)
+            expect(out).toMatch(/so doctor could not tell whether the contract runner's checks would run/)
+            expect(out).toMatch(
+                /^report +apps\/a: vitest\.ci\.config\.mjs runs its tests\/contract\/ files but 1 of its 1 contract tests would not run$/m,
+            )
+            expect(out).not.toMatch(/^FAIL +apps\/a: the contract runner's checks would run: 1 of its/m)
+        },
+        E2E_TIMEOUT,
+    )
+
+    it(
+        "in-repo, does not say no Vitest project runs an app's files when the listing that would tell timed out",
+        async () => {
+            const ws = doctorWorkspace('sssb-doctor-e2e-in-repo-timed-out-', 'in-repo', ['a'])
+            hangingVitest(ws, "args.includes('--filesOnly')")
+            const { code, out } = await doctor(ws, 'apps/a', { SSSB_DOCTOR_VITEST_TIMEOUT: '5' })
+            expect(code, out).toBe(1)
+            expect(out).toMatch(/so doctor could not tell whether the conformance suite would run/)
+            expect(out).toMatch(/apps\/a \(its Vitest projects not checked: a `vitest list` ran out of time\)/)
+            expect(out).not.toMatch(/no Vitest project runs its files/)
         },
         E2E_TIMEOUT,
     )

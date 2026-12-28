@@ -89,6 +89,8 @@ import {
     runKey,
     seamAliases,
     vitestDefaultConfig,
+    listTimeoutMs,
+    TIMEOUT_ENV,
     vitestList,
     vitestRunsFor,
 } from './doctor-vitest.js'
@@ -100,7 +102,10 @@ const RUNNERS = /** @type {const} */ (['unit', 'contract'])
 /** @typedef {ReturnType<typeof discoverWorkspace>} Workspace */
 /** @typedef {import('./doctor-vitest.js').VitestRun} VitestRun */
 /** @typedef {import('./doctor-checks.js').SeamRoute} SeamRoute */
-/** @typedef {Map<string, ReturnType<typeof vitestList>>} VitestCache each `vitest list`, by cwd, config and selection */
+/**
+ * The `vitest list` calls of one doctor run: the limit on each, and what each returned, by cwd, config and selection.
+ * @typedef {{ timeoutMs: number, listed: Map<string, ReturnType<typeof vitestList>> }} VitestCache
+ */
 /** @typedef {{ run: VitestRun, projects: string[] }} Selected a Vitest run, and the projects in it to list (none: all) */
 /**
  * @typedef {object} Plan which runs hold an app to which checks (planFor)
@@ -113,6 +118,8 @@ const RUNNERS = /** @type {const} */ (['unit', 'contract'])
  *   not run it, even running none of those files
  * @property {Selected[]} contract every config that runs any of the app's `tests/contract/` files
  * @property {{ run: VitestRun, error: string }[]} unlisted other configs doctor could not list
+ * @property {string[]} timedOut the listings of this app that ran out of time, each with its run
+ * @property {boolean} mainTimedOut whether `mainErrors` is one that ran out of time
  * @property {string[]} nested the workspace packages inside the app, whose files are not the app's
  */
 
@@ -156,7 +163,8 @@ export async function run(args) {
 /**
  * One doctor run, from `dir`, holding the walk to reach every app in `named` (absolute directories). `sssb ci` calls it
  * with the apps it fans out over, so CI's doctor makes the same check as a bare `sssb doctor` at the root.
- * @param {{ dir: string, defaulted: boolean, named: string[] }} chosen
+ * `listSeconds` is the limit on one `vitest list` where SSSB_DOCTOR_VITEST_TIMEOUT sets none.
+ * @param {{ dir: string, defaulted: boolean, named: string[], listSeconds?: number }} chosen
  * @returns {Promise<number>}
  */
 export async function doctorFor(chosen) {
@@ -203,7 +211,7 @@ export async function doctorFor(chosen) {
     )
 
     /** @type {VitestCache} */
-    const cache = new Map()
+    const cache = { timeoutMs: listTimeoutMs(chosen.listSeconds), listed: new Map() }
     /** @type {Map<string, Plan>} */
     const plans = new Map()
     for (const app of apps) plans.set(app, planFor(root, app, nestedIn(workspace.packages, app), cache))
@@ -430,6 +438,8 @@ async function inRepoAliases(root, workspace, plans) {
             own: shown(own),
             tsconfig: tsconfigRoutes(appDir).map(show),
             projects,
+            // No main run because a listing ran out of time: its projects are unknown, not absent.
+            unlisted: plan.main === null && plan.timedOut.length > 0,
         })
     }
     const problems = aliasProblems(apps)
@@ -443,7 +453,12 @@ async function inRepoAliases(root, workspace, plans) {
         problems.length > 0
             ? "in-repo mode: an app's aliases send @sssb/app-config somewhere other than its own src/app-config"
             : `in-repo mode: each app's tsconfig and Vitest projects alias @sssb/app-config to its own src/app-config: ${apps
-                  .map((a) => `${a.app} (${a.projects.map((p) => `${p.config}:${p.project}`).join(', ')})`)
+                  .map((a) => {
+                      const checked = a.unlisted
+                          ? 'its Vitest projects not checked: a `vitest list` ran out of time'
+                          : a.projects.map((p) => `${p.config}:${p.project}`).join(', ')
+                      return `${a.app} (${checked})`
+                  })
                   .join('; ')}`,
         problems,
         others.length
@@ -544,19 +559,21 @@ const listName = (root, { run, projects }) =>
 /**
  * A `vitest list`, once per run and selection.
  * @param {VitestRun} run
- * @param {{ filesOnly?: boolean, projects?: readonly string[] }} options
+ * @param {{ filesOnly?: boolean, projects?: readonly string[], filters?: readonly string[] }} options
  * @param {VitestCache} cache
  */
 function listOnce(run, options, cache) {
-    const key = [run.cwd, run.config ?? '', options.filesOnly ? 'files' : 'tests', ...(options.projects ?? [])].join(
-        '\0',
-    )
+    const { filesOnly = false, projects = [], filters = [] } = options
+    const key = [run.cwd, run.config ?? '', filesOnly ? 'files' : 'tests', ...projects, '', ...filters].join('\0')
     // After one listing ran out of time, the rest are not waited on: each would likely hang the same way, and the
     // limit is per listing, so one app's configs could each spend it.
-    const listed = cache.get(key) ?? cache.get(STOPPED) ?? vitestList(run, options)
-    cache.set(key, listed)
-    if (!listed.ok && listed.timedOut && !cache.has(STOPPED)) {
-        cache.set(STOPPED, {
+    const listed =
+        cache.listed.get(key) ??
+        cache.listed.get(STOPPED) ??
+        vitestList(run, { ...options, timeoutMs: cache.timeoutMs })
+    cache.listed.set(key, listed)
+    if (!listed.ok && listed.timedOut && !cache.listed.has(STOPPED)) {
+        cache.listed.set(STOPPED, {
             ok: false,
             timedOut: true,
             error: `not listed, since an earlier listing ran out of time (${listed.error})`,
@@ -583,7 +600,8 @@ const STOPPED = '\0stopped'
  *     contract check (Vitest's defaults are no contract config);
  *   - every other config doctor cannot list: reported.
  *
- * Only the main run and the contract configs are then listed in full (conformance), which loads their globalSetup.
+ * Only the main run and the contract configs then have test names listed (conformance), of the files that can prove a
+ * check, which runs the globalSetup of the projects holding those files, and the root's.
  * @param {string} root
  * @param {string} app
  * @param {string[]} nested the workspace packages inside the app, whose files are not the app's
@@ -592,9 +610,23 @@ const STOPPED = '\0stopped'
  */
 function planFor(root, app, nested, cache) {
     /** @type {Plan} */
-    const plan = { main: null, tried: [], mainErrors: [], partial: [], contract: [], unlisted: [], nested }
+    const plan = {
+        main: null,
+        tried: [],
+        mainErrors: [],
+        partial: [],
+        contract: [],
+        unlisted: [],
+        timedOut: [],
+        mainTimedOut: false,
+        nested,
+    }
     const { bare, configs } = vitestRunsFor(root, app)
-    const filesOf = (/** @type {VitestRun} */ run) => listOnce(run, { filesOnly: true }, cache)
+    const filesOf = (/** @type {VitestRun} */ run) => {
+        const files = listOnce(run, { filesOnly: true }, cache)
+        if (!files.ok && files.timedOut) plan.timedOut.push(`${configName(root, run)}: ${files.error}`)
+        return files
+    }
     /** @param {import('./doctor-vitest.js').ListedFile[]} listed @param {'unit' | 'contract'} area */
     const inArea = (listed, area) => listed.filter((entry) => areaOf(entry.file, app, nested) === area)
     /** @param {import('./doctor-vitest.js').ListedFile[]} listed */
@@ -608,6 +640,7 @@ function planFor(root, app, nested, cache) {
         const files = filesOf(run)
         if (!files.ok) {
             plan.mainErrors.push(`${configName(root, run)}: ${files.error}`)
+            plan.mainTimedOut = files.timedOut === true
             break
         }
         const unit = inArea(files.listed, 'unit')
@@ -623,7 +656,7 @@ function planFor(root, app, nested, cache) {
     // scripts and a `pnpm -r` run it). Each is held to the unit area like any other config, and reported even when it
     // runs NONE of the app's src/ files: a config whose globs reach the app only from the root finds nothing there,
     // and passes when it sets `passWithNoTests`. One that is not also a config file run from its own directory (the
-    // root's config, run from the app) is only reported: it never joins the contract configs, which are listed in full.
+    // root's config, run from the app) is only reported: it never joins the contract configs, whose test names are listed.
     const untried = new Set(bare.filter((run) => !tried.has(runKey(run))).map(runKey))
     const isConfig = (/** @type {VitestRun} */ run) => configs.some((r) => runKey(r) === runKey(run))
     const suite = path.join(app, 'src', 'sssb.conformance.test.ts')
@@ -681,9 +714,28 @@ function conformance(root, app, runner, plans, cache) {
     const results = []
     /** @type {Map<string, string>} */
     const opted = new Map()
+    // Only these files can prove a check (ownTests), and listing the names in a file imports it, so no other is listed.
+    const filters = [
+        runner === 'unit'
+            ? path.join(app, 'src', 'sssb.conformance.test.ts')
+            : path.join(app, 'tests', 'contract') + path.sep,
+    ]
+    /**
+     * A listing doctor stopped learned nothing about any test, so it is said as that, never as tests that would not run.
+     * @param {string[]} lines
+     * @returns {Result}
+     */
+    const ranOutOfTime = (lines) => ({
+        status: 'FAIL',
+        title:
+            `${rel(app)}: a \`vitest list\` did not finish within ${cache.timeoutMs / 1000}s, so doctor could not tell ` +
+            `whether ${runner === 'unit' ? 'the conformance suite' : "the contract runner's checks"} would run ` +
+            `(${TIMEOUT_ENV} sets the limit, in seconds)`,
+        lines,
+    })
     /** @param {Selected} selected */
     const check = (selected) => {
-        const result = listOnce(selected.run, { projects: selected.projects }, cache)
+        const result = listOnce(selected.run, { projects: selected.projects, filters }, cache)
         const listed = result.ok ? ownTests(result.listed, app, runner, plan.nested) : []
         const outcome = missingTests(listed, registry, runner)
         if (result.ok) for (const { id, reason } of outcome.optedOut) opted.set(id, reason)
@@ -692,22 +744,30 @@ function conformance(root, app, runner, plans, cache) {
             selected,
             where: listName(root, selected),
             error: result.ok ? null : result.error,
+            timedOut: !result.ok && result.timedOut === true,
             passes: result.ok && outcome.missing.length === 0,
         }
     }
     /** @param {ReturnType<typeof check>} c @returns {Result} */
-    const failed = (c) => ({
-        status: 'FAIL',
-        title: `${label}: ${c.missing.length} of its ${c.expected} tests would not run (${c.where})`,
-        lines: [...(c.error === null ? [] : [`${c.where}: ${c.error}`]), ...c.missing.map((n) => `not listed: ${n}`)],
-    })
+    const failed = (c) =>
+        c.timedOut
+            ? ranOutOfTime([`${c.where}: ${c.error}`])
+            : {
+                  status: 'FAIL',
+                  title: `${label}: ${c.missing.length} of its ${c.expected} tests would not run (${c.where})`,
+                  lines: [
+                      ...(c.error === null ? [] : [`${c.where}: ${c.error}`]),
+                      ...c.missing.map((n) => `not listed: ${n}`),
+                  ],
+              }
     /** @param {ReturnType<typeof check>} c */
     const passed = (c) =>
         /** @type {Result} */ ({ status: 'ok', title: `${label}: all ${c.expected} tests listed (${c.where})` })
 
     if (runner === 'unit') {
         const mainName = plan.main ? configName(root, plan.main.run) : 'the config a bare `vitest` loads'
-        if (plan.mainErrors.length > 0)
+        if (plan.mainTimedOut) results.push(ranOutOfTime(plan.mainErrors))
+        else if (plan.mainErrors.length > 0)
             results.push({
                 status: 'FAIL',
                 title: `${label}: doctor cannot list the config a bare \`vitest\` would load for ${rel(app)}, so it cannot tell whether that config runs its tests`,
@@ -748,6 +808,9 @@ function conformance(root, app, runner, plans, cache) {
                     `it is not the config a bare \`vitest\` loads, so this is no failure, but if CI runs it, doctor has not checked it`,
                 lines: [error],
             })
+    } else if (plan.contract.length === 0 && plan.timedOut.length > 0) {
+        // A config doctor did not finish listing may be the one that runs them.
+        results.push(ranOutOfTime(plan.timedOut))
     } else if (plan.contract.length === 0) {
         results.push({
             status: 'FAIL',
@@ -758,10 +821,16 @@ function conformance(root, app, runner, plans, cache) {
     } else {
         const checked = plan.contract.map(check)
         const passing = checked.filter((c) => c.passes)
-        if (passing.length === 0) results.push(...checked.map(failed))
+        const late = checked.filter((c) => c.timedOut)
+        if (passing.length === 0 && late.length === 0) results.push(...checked.map(failed))
         else {
+            // With none passing, one doctor did not finish listing may be the one that runs them all: it fails as
+            // that, and the others are only reported.
+            if (passing.length === 0) results.push(ranOutOfTime(late.map((c) => `${c.where}: ${c.error}`)))
             const names = passing.map((c) => configName(root, c.selected.run)).join(', ')
-            for (const c of checked)
+            for (const c of checked) {
+                if (passing.length === 0 && c.timedOut) continue
+                const instead = names && `: if CI runs it instead of ${names}, `
                 results.push(
                     c.passes
                         ? passed(c)
@@ -770,12 +839,13 @@ function conformance(root, app, runner, plans, cache) {
                               title:
                                   `${rel(app)}: ${configName(root, c.selected.run)} runs its tests/contract/ files but ` +
                                   (c.error === null
-                                      ? `${c.missing.length} of its ${c.expected} contract tests would not run: ` +
-                                        `if CI runs it instead of ${names}, those checks do not run`
-                                      : `doctor cannot list its tests (${c.error}): if CI runs it instead of ` +
-                                        `${names}, doctor has not checked that the contract checks run`),
+                                      ? `${c.missing.length} of its ${c.expected} contract tests would not run` +
+                                        (instead && `${instead}those checks do not run`)
+                                      : `doctor cannot list its tests (${c.error})` +
+                                        (instead && `${instead}doctor has not checked that the contract checks run`)),
                           },
                 )
+            }
         }
     }
     for (const [id, reason] of opted)
