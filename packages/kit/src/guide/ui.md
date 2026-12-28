@@ -56,7 +56,7 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   check holds them to 4.5:1 on it. To ask the check's question outside a test (a tool that builds a brand), call
   `themeContrastFailures(theme, { themeFunctions, themeVariants })` from `@sssb/kit/theme-contrast` with the theme the
   app renders (`getTenantTheme`'s), since a brand's settings alone are judged without SSSB's: it answers the pairs that
-  fall short, and throws on a colour it cannot measure or a main button variant it cannot judge.
+  fall short, and throws on a palette or setting colour it cannot measure and a main button variant it cannot judge.
 - Your own overlays in the static demo (a toast region, a floating help button) go in `DemoShell`'s `overlays`, one
   node rendered inside its theme provider on every screen. Layers by z-index: Mantine's own at 100 to 400 (app, modal,
   popover, overlay); the Simulator (pill, panel, coachmark) and the demo badge at 1000; a running tour at 1100 to 1300.

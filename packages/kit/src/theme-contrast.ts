@@ -43,8 +43,9 @@ function bestOn(background: string): number {
  * the one the app renders, as `getTenantTheme` (`@sssb/kit/theme`) returns it: a bare override is judged over
  * Mantine's defaults alone, without the settings of SSSB's theme that make those pass.
  *
- * Throws, rather than passing, on a colour Mantine cannot measure, a main button variant it cannot read colours for,
- * and a variant the theme's `variantColorResolver` answers nothing for.
+ * Throws, rather than passing, on a palette or setting colour Mantine cannot measure, a main button variant it cannot
+ * read colours for, and a variant the theme's `variantColorResolver` answers nothing for. Any other variant whose answer
+ * is no colour (a gradient) is left out in that colour.
  */
 export function themeContrastFailures(
     theme: MantineThemeOverride,
