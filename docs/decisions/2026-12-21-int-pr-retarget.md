@@ -120,3 +120,10 @@ re-run. A re-run of a push run of the two fast-path jobs re-runs full jobs: a pu
 `tests/tooling/retarget-workflow.test.ts` holds the workflow's shape (the computed names, `edited` alone, no `if`, no
 concurrency group, the script's environment) and the script's verdicts; each was seen to fail with the shape broken (a
 fixed name, a `push` trigger, a concurrency group, an `if`, a script that passes a non-integration base).
+
+## Addendum, 2026-12-28
+
+Seen live on GitHub (safeinsights/sssb#1189): the newest check of a name does not decide. Only each workflow's latest run on a
+commit counts, so a title edit dropped this gate's failure. `2026-12-28-retarget-live-proof.md` records the rule and
+the gate as it now is; the computed job names, the event-only verdict, open question 2's answer and the second
+case's reasoning above are superseded.
