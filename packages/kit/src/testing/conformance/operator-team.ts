@@ -9,8 +9,7 @@ import type { CheckImpl } from './types'
 /**
  * `operator-team`: the team `staffOrgSlug` names is in the app's seed, with somebody in it (safeinsights/sssb#1335).
  * The operators are the people with standing in the team of that slug, so a slug that names no team, or a team nobody
- * holds a role in, is an app with no operators, and nothing else says so: the slug is only ever compared with the
- * session's. The seed is what the check can read of the app's teams (a deployment's are the identity provider's), and
+ * holds a role in, is an app with no operators, and no other gate says so. The seed is what the check can read of the app's teams (a deployment's are the identity provider's), and
  * it is the world the app is developed and tested in.
  *
  * ONE TEAM of the slug is judged, the one somebody can act in. The seeder makes no row for a team whose tenant the seed
