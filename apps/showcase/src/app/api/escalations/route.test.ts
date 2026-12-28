@@ -26,6 +26,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({
 }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({
+    orgBindingsForSlugs: async () => [],
     orgIdForSlug: h.orgIdForSlug,
     orgForId: h.orgForId,
     listOrgsInTenant: h.listOrgsInTenant,

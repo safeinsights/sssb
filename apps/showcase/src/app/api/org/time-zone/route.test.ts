@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({ auth: { requireUser: h.requireUser }, db: {} }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
-vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
+vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug, orgBindingsForSlugs: async () => [] }))
 vi.mock('@sssb/kit/db/org-time-zone', () => ({ orgTimeZone: h.orgTimeZone, setOrgTimeZone: h.setOrgTimeZone }))
 
 const ADMIN: AuthUser = {

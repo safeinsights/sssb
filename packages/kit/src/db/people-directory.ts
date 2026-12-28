@@ -59,10 +59,10 @@ export async function recordSighting(db: DbPort, sighting: Sighting, deadline: D
                     exists(
                         selectFrom('personal_data_requests')
                             .select('id')
-                            .where('tenant_id', '=', uuidValue(tenantId))
-                            .where('kind', '=', textValue('erase'))
-                            .where('state', 'in', [textValue('running'), textValue('settling')])
-                            .where('subject_user_id', '=', textValue(userId)),
+                            .where((eb) => eb('tenant_id', '=', uuidValue(eb, tenantId)))
+                            .where((eb) => eb('kind', '=', textValue(eb, 'erase')))
+                            .where((eb) => eb('state', 'in', [textValue(eb, 'running'), textValue(eb, 'settling')]))
+                            .where((eb) => eb('subject_user_id', '=', textValue(eb, userId))),
                     ),
                 ),
             )
@@ -79,8 +79,8 @@ export async function recordSighting(db: DbPort, sighting: Sighting, deadline: D
             .where((eb) =>
                 eb(
                     eb.fn('set_config', [
-                        textValue('idle_in_transaction_session_timeout'),
-                        textValue('10s'),
+                        textValue(eb, 'idle_in_transaction_session_timeout'),
+                        textValue(eb, '10s'),
                         eb.lit(true),
                     ]),
                     'is not',

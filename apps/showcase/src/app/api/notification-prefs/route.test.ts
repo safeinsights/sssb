@@ -11,7 +11,7 @@ const h = vi.hoisted(() => ({
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({ auth: { requireUser: h.requireUser }, db: {} }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
-vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
+vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug, orgBindingsForSlugs: async () => [] }))
 vi.mock('@sssb/kit/db/notifications', () => ({ readPrefRows: h.rows, setPref: h.setPref }))
 
 const person = (over: Partial<AuthUser>): AuthUser => ({

@@ -26,7 +26,7 @@ import { sessionHash, signInAudit } from '../sign-in-audit'
  *
  * The requests are the kit's own functions in the order a route runs them, over the fixture's tables: the auth port's
  * binding read, the session's team from it, then the route's work. They are a session's under the provider's
- * organizations, as a deployment has them.
+ * organizations, but for the two that name a fixed org source, where the port reads no org row.
  */
 const dataApi = emulatedDataApi({ database: 'sssb_data_api_budget' })
 const { db } = dataApi
@@ -119,14 +119,22 @@ async function signedIn(): Promise<AuthUser> {
     return user
 }
 
+/** The same under a fixed org source, where the port reads no org row, so none is kept. */
+const signedInUnderFixedSource = () =>
+    ({ id: 'user_ana', tenantSlug: team.tenantSlug, orgSlug: team.orgSlug }) as AuthUser
+
+async function list(user: AuthUser): Promise<void> {
+    const org = (await sessionOrgOf(db, user))!
+    const page = await keysetPage(db, { tenantId: org.tenantId, after: null, limit: 20 }, (trx) =>
+        trx.selectFrom('dockets').select(['id', 'label', 'status', 'created_at']).where('org_id', '=', org.id),
+    )
+    expect(page.rows.length).toBeGreaterThan(0)
+}
+
 const requests: Record<string, () => Promise<unknown>> = {
-    'a list': async () => {
-        const org = (await sessionOrgOf(db, await signedIn()))!
-        const page = await keysetPage(db, { tenantId: org.tenantId, after: null, limit: 20 }, (trx) =>
-            trx.selectFrom('dockets').select(['id', 'label', 'status', 'created_at']).where('org_id', '=', org.id),
-        )
-        expect(page.rows.length).toBeGreaterThan(0)
-    },
+    'a list': async () => list(await signedIn()),
+    // The port reads no team row, so the route's own lookup is the first read: the tenant and the team in one.
+    'a list under a fixed org source': () => list(signedInUnderFixedSource()),
     'a create': async () => {
         const org = (await sessionOrgOf(db, await signedIn()))!
         await db.withTenant(org.tenantId, async (trx) => {
@@ -186,7 +194,7 @@ const cost = (chain: number, mostOpen: number, kinds: Partial<Record<DataApiCall
     return { calls: Object.values(byKind).reduce((sum, n) => sum + n, 0), mostOpen, chain, byKind }
 }
 
-/** The binding read, then one read-only read. */
+/** The team's read (the port's binding read, or the lookup's under a fixed org source), then one read-only read. */
 const ONE_READ = { cold: cost(3, 1, { work: 2, describe: 1 }), warm: cost(2, 1, { work: 2 }) }
 
 /**
@@ -196,6 +204,7 @@ const ONE_READ = { cold: cost(3, 1, { work: 2, describe: 1 }), warm: cost(2, 1, 
  */
 const BUDGETS: Record<string, { cold: DataApiCost; warm: DataApiCost }> = {
     'a list': ONE_READ,
+    'a list under a fixed org source': ONE_READ,
     'a create': {
         cold: cost(9, 1, { begin: 1, scope: 1, commit: 1, work: 3, describe: 3 }),
         warm: cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 3 }),
