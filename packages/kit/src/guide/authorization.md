@@ -80,7 +80,7 @@ Read this before adding or changing any route handler, page, layout, Server Acti
     instance starts. Over the simulated database, make each kind of caller's request, forget, and make it again: a route
     that leaned on an earlier request's facts answers 403 the second time, unless the kit read the session's team in that
     request too. The auth port does under the identity provider's organizations, where only a stale id is then refused;
-    under a fixed org source, or with a stand-in for the auth port, nothing does. It forgets the kit's facts, not your
+    under a fixed org source, or with a stand-in for it, it does not. It forgets the kit's facts, not your
     modules' state. After `vi.resetModules()`, import it again to reach the kit's new copy. It models none of Next's
     caches, and it throws where no Vitest test file is running.
 

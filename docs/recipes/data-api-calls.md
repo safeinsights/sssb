@@ -59,8 +59,8 @@ new server it is 12 calls and a wait of 6, against 8 and 8. Merge them to make f
 
 `keysetPage` opens its own `withTenant`, as some other functions of SSSB's that take `db` do. Keep two blocks, too,
 where something else comes between them, such as a provider, a model or storage (the Data API ends a transaction left
-idle for three minutes), where one must commit whether or not the other does, where a failed statement is tried again,
-or where a job commits in batches.
+idle for three minutes), where `authorize` needs the row before the change, where one must commit whether or not the
+other does, where a failed statement is tried again, or where a job commits in batches.
 
 ## A list and its total
 
