@@ -105,7 +105,7 @@ export async function enqueueWebhookEventsIn(
             'SSSB: enqueueWebhookEventIn, like enqueueWebhookEventsIn, runs inside db.withTenant(), on the transaction it hands you',
         )
     }
-    const endpoints: { id: string; org_id: string; event_kinds: unknown }[] = []
+    const endpointsOf = new Map<string, { id: string; kinds: string[] }[]>()
     // Each team once, however its events spell it: named in two reads, it would be sent everything twice.
     const teams = [...new Map(inputs.map(({ orgId }) => [uuidKey(orgId), orgId])).values()]
     for (let from = 0; from < teams.length; from += TEAMS_PER_READ) {
@@ -114,12 +114,15 @@ export async function enqueueWebhookEventsIn(
             .select(['id', 'org_id', 'event_kinds'])
             .where('org_id', 'in', teams.slice(from, from + TEAMS_PER_READ))
             .where('enabled', '=', true)
-        endpoints.push(...(await read.execute()))
+        for (const { id, org_id, event_kinds } of await read.execute()) {
+            const team = uuidKey(org_id)
+            endpointsOf.set(team, [...(endpointsOf.get(team) ?? []), { id, kinds: event_kinds as string[] }])
+        }
     }
     const deliveries = inputs.flatMap(({ orgId, kind, payload }) =>
-        endpoints
-            .filter((e) => uuidKey(e.org_id) === uuidKey(orgId) && (e.event_kinds as string[]).includes(kind))
-            .map((e) => ({ endpointId: e.id, kind, payload })),
+        (endpointsOf.get(uuidKey(orgId)) ?? [])
+            .filter((endpoint) => endpoint.kinds.includes(kind))
+            .map((endpoint) => ({ endpointId: endpoint.id, kind, payload })),
     )
     for (const lot of insertLots(deliveries)) {
         await trx

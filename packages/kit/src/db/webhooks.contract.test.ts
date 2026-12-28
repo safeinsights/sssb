@@ -303,10 +303,11 @@ describe('outbound webhooks (contract, real Postgres)', () => {
         expect(wide, 'about 1.2 MB each on the wire').toHaveLength(3)
         for (const { request } of [...large, ...wide]) expect(request).toBeLessThan(4 * 1024 * 1024)
 
-        // More teams than one statement can name: the endpoints are read in parts, and the last part's team is found.
-        // Named in the first part too, in another spelling, it still gets each event once.
+        // More teams than one statement can name: the endpoints are read in parts, and annex, in the last, is found.
+        // depot is named at both ends, in two spellings, and still gets each of its two events once.
         const strangers = Array.from({ length: 2_700 }, () => filed(randomUUID(), 'stranger'))
-        const crowd = [filed(world.depot.toUpperCase(), 'first'), ...strangers, filed(world.depot, 'last')]
-        expect(await db.withTenant(world.harbor, (trx) => enqueueWebhookEventsIn(db, trx, crowd, NOW))).toBe(2)
+        const ends = [filed(world.annex, 'last'), filed(world.depot, 'last')]
+        const crowd = [filed(world.depot.toUpperCase(), 'first'), ...strangers, ...ends]
+        expect(await db.withTenant(world.harbor, (trx) => enqueueWebhookEventsIn(db, trx, crowd, NOW))).toBe(3)
     }, 240_000)
 })
