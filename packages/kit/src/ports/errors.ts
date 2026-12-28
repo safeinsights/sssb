@@ -116,8 +116,9 @@ export class LastAdminError extends PreconditionFailedError {
 
 /**
  * Why the database can't serve a call now. `resuming`: a paused cluster is starting. `throttled`: it refused the call
- * for load, as it may while a cluster resumes. `timed-out`: a statement ran past the transport's limit. `unavailable`:
- * the writer or the database service is not available.
+ * for load, as it may while a cluster resumes, or, on `pg`, every connection of the server's pool stayed in use for as
+ * long as a caller waits for one, so the call never reached the database. `timed-out`: a statement ran past the
+ * transport's limit. `unavailable`: the writer or the database service is not available.
  */
 export type DatabaseUnavailableReason = 'resuming' | 'throttled' | 'timed-out' | 'unavailable'
 
@@ -129,7 +130,8 @@ export type DatabaseUnavailableReason = 'resuming' | 'throttled' | 'timed-out' |
  * a statement as a `BadRequestException`. Route glue answers a 503 with `Retry-After: retryAfterSeconds`. It does not
  * say the work did not happen: treat a throttled or timed-out statement or commit as if it may have run. So a caller
  * repeats a read by itself, and a write only when a person, or an idempotent request, asks for it again. `cause` is
- * the vendor's error. Raised by the RDS Data API transport; `pg` has no equivalent today.
+ * the vendor's error, where there is one. Raised by the RDS Data API transport, and by `pg` for a full pool alone
+ * (`throttled`, safeinsights/sssb#1330): its other failures reach the caller as `pg`'s own errors.
  */
 export class DatabaseUnavailableError extends Error {
     readonly reason: DatabaseUnavailableReason

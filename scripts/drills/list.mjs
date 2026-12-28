@@ -108,6 +108,22 @@ export const DRILLS = [
         fails: 'a connection released with its transaction open is closed',
     },
     {
+        id: 'pg-pool-wait-limited',
+        file: 'packages/kit/src/adapters/real/pool-wait.ts',
+        take: 'reject(poolFull(pool.options.max, waitMs))',
+        leave: '',
+        ...unit('packages/kit/src/adapters/real/pool-wait.test.ts'),
+        fails: 'refuses a caller once every connection has been in use for the limit',
+    },
+    {
+        id: 'pg-pool-wait-spares-a-handshake',
+        file: 'packages/kit/src/adapters/real/pool-wait.ts',
+        take: 'if (use.inUse < pool.options.max) return lookIn(waitMs)',
+        leave: '',
+        ...unit('packages/kit/src/adapters/real/pool-wait.test.ts'),
+        fails: 'refuses nobody while a connection is being made',
+    },
+    {
         id: 'data-api-open-transaction-ended',
         file: 'packages/kit/src/adapters/real/rds-data-dialect.ts',
         take: 'if (!asConnection(connection).transactionId) return',
@@ -148,6 +164,14 @@ export const DRILLS = [
         leave: '',
         ...unit(`${DB}/session-scope.test.ts`),
         fails: 'from another database than the one its row was read from',
+    },
+    {
+        id: 'session-org-tenant-gone',
+        file: `${DB}/tenant-lookup.ts`,
+        take: 'else noteNoTenantForSlug(slug)',
+        leave: '',
+        ...unit(`${DB}/session-scope.test.ts`),
+        fails: 'once a lookup has found no tenant',
     },
     {
         id: 'session-org-write',
