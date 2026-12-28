@@ -21,6 +21,11 @@
 # and the scripts `build:demo-static`, `check:demo-size` and `e2e:demo-static`. A job
 # that finds nothing to run fails, never passes empty, and so does one that would leave an app out.
 #
+# `e2e-shards: <n>` (2 to 8) splits each app's browser tests (its `destructive` project aside, which stays one shard)
+# into n Playwright shards on runners of their own, named `e2e (<app>-<i>-of-<n>)`; an app's package.json may set its own
+# number, `"sssb": { "e2eShards": <n> }`. The shards run `playwright test` themselves, not the app's `test:e2e`. Left at
+# 1, each app's job and name are what they always were.
+#
 # `unit-shards: <n>` (2 to 8) splits the unit tests into n Vitest shards on runners of their own, merged by `unit-merge`
 # (one report, and one coverage report from the coverage run), and moves lint, typecheck and the checks into
 # `lint-typecheck`, a job beside them; `split-lint-typecheck: true` makes that move alone. Either way `all-checks` judges
@@ -86,6 +91,16 @@ on:
                     others a project of yours runs in (`chromium webkit`). `demo-static` installs `chromium` alone.
                 type: string
                 default: chromium
+            e2e-shards:
+                description: >-
+                    The number of Playwright shards to split each app's browser tests into, 1 to 8, each on a runner of
+                    its own with a world of its own (`e2e (<app>-<i>-of-<n>)`). A project named `destructive` stays a
+                    shard of its own, never split, and an app's package.json `sssb.e2eShards` overrides this for that
+                    app. Over 1, the shards run `playwright test` themselves rather than the app's `test:e2e`, and a shard
+                    left with no test fails. A project another depends on runs whole in every shard that has a test of a
+                    dependent, so split only suites whose dependencies are set-up projects. 1, the default, changes nothing.
+                type: number
+                default: 1
             unit-shards:
                 description: >-
                     The number of Vitest shards to split the unit tests into, 1 to 8. Over 1, each shard runs on a
@@ -294,14 +309,18 @@ jobs:
                   cache: pnpm
             # The CLI is all this job needs, and no install script has to run for it.
             - run: pnpm install --frozen-lockfile --ignore-scripts
+            # `E2E_SHARDS` is empty at 1, so the command is the one it always was. `format` keeps a 0, which the
+            # command refuses, from reading as empty.
             - id: matrix
-              run: pnpm exec sssb ci matrix --apps "$APPS"
+              run: pnpm exec sssb ci matrix --apps "$APPS" ${E2E_SHARDS:+--e2e-shards "$E2E_SHARDS"}
               env:
                   APPS: ${{ inputs.apps }}
+                  E2E_SHARDS: ${{ inputs.e2e-shards != 1 && format('{0}', inputs.e2e-shards) || '' }}
 
     # SHARDED, because parallelism is only safe where the worlds are separate: every Playwright worker in one shard
     # drives one server holding one `.data`, and separate runners have separate worlds. An app whose Playwright config
-    # declares a `destructive` project gets two shards (`e2eShards` in @sssb/tools' `ci.js` says how).
+    # declares a `destructive` project gets two shards, and `e2e-shards` splits its other projects further (`e2eShards`
+    # in @sssb/tools' `ci.js` says how).
     e2e:
         name: e2e (${{ matrix.shard.name }})
         needs: discover
@@ -351,11 +370,12 @@ jobs:
               if: ${{ !inputs.docs-only && steps.playwright-cache.outputs.cache-hit == 'true' }}
               env:
                   BROWSERS: ${{ inputs.e2e-browsers }}
-            - run: pnpm exec sssb ci e2e --app "$APP" ${PROJECT:+--project "$PROJECT"}
+            - run: pnpm exec sssb ci e2e --app "$APP" ${PROJECT:+--project "$PROJECT"} ${PART:+--shard "$PART"}
               if: ${{ !inputs.docs-only }}
               env:
                   APP: ${{ matrix.shard.app }}
                   PROJECT: ${{ matrix.shard.project }}
+                  PART: ${{ matrix.shard.part }}
                   NEXT_TELEMETRY_DISABLED: '1'
                   # Against a production build rather than `next dev`: CI is cold every time, and a build up front is
                   # far faster than compiling every route on demand. The framework's run mode fails closed unless
