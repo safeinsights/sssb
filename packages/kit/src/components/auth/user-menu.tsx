@@ -1,8 +1,9 @@
 'use client'
 
-import { Avatar, Menu, UnstyledButton, VisuallyHidden } from '@mantine/core'
+import { Avatar, Menu, UnstyledButton, useMantineTheme, VisuallyHidden } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
+import { avatarColors } from '../../theme-settings'
 import { touchTarget, type ControlSize } from '../control-size'
 import { useFrameControls } from '../frame-controls'
 import { ShieldIcon, SignOutIcon, UserIcon } from './auth-icons'
@@ -19,7 +20,8 @@ export interface MenuUser {
  * the user preview row (name + email), then the account actions with leading icons. The app's own entries (`items`)
  * come after Profile and Security and before Sign out; `size` `'touch'` gives the trigger and every row, the app's
  * included, a 44 px hit area. Either may come from the nearest `FrameControlsProvider`
- * (`@sssb/kit/components/frame-controls`) instead, the prop winning (safeinsights/sssb#604).
+ * (`@sssb/kit/components/frame-controls`) instead, the prop winning (safeinsights/sssb#604). The initials take the
+ * theme's `other.sssbAvatar` fill, else a near-black one.
  */
 export function UserMenu({
     user,
@@ -43,6 +45,7 @@ export function UserMenu({
 }) {
     const t = useTranslations('auth')
     const controls = useFrameControls()
+    const avatar = avatarColors(useMantineTheme())
     // `null` is a prop like any other: it wins, as an empty menu of the app's entries.
     const appItems = items !== undefined ? items : controls.userMenuItems
     const target = touchTarget(size ?? controls.size)
@@ -67,11 +70,7 @@ export function UserMenu({
                     style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', ...target }}
                 >
                     <VisuallyHidden>{t('userMenuLabel', { name: user.name.trim() || user.email })}</VisuallyHidden>
-                    <Avatar
-                        aria-hidden
-                        radius="xl"
-                        styles={{ placeholder: { color: '#fff', background: 'var(--mantine-color-dark-6)' } }}
-                    >
+                    <Avatar aria-hidden radius="xl" styles={{ placeholder: avatar }}>
                         {avatarInitials(user.name, user.email)}
                     </Avatar>
                 </UnstyledButton>
@@ -84,6 +83,7 @@ export function UserMenu({
                         title={user.name}
                         subtitle={user.email}
                         rounded
+                        avatar={avatar}
                     />
                 </Menu.Label>
                 <Menu.Divider />

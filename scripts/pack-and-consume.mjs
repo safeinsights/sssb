@@ -596,23 +596,18 @@ export async function GET(request: Request): Promise<Response> {
     )
 
     // A seam module that imports through the app's `@/` alias, as the showcase's jobs.ts does: the
-    // framework reaches the seam through pnpm's link, and the seam reaches the app through its alias.
+    // framework reaches the seam through pnpm's link (jobs.ts re-exports job-settings.ts), and the seam reaches the app
+    // through its alias.
     write(
         path.join(dir, 'src/domain/service-orgs.ts'),
         `/** The orgs a dedicated service actor serves. None in this app. */
 export const consoleServiceOrgs: readonly string[] = []
 `,
     )
-    const jobs = path.join(dir, 'src/app-config/jobs.ts')
     replaceOnce(
-        jobs,
-        "import { digestEmailHandler } from '@sssb/kit/jobs/digest-email'\n",
-        "import { digestEmailHandler } from '@sssb/kit/jobs/digest-email'\nimport { consoleServiceOrgs } from '@/domain/service-orgs'\n",
-    )
-    replaceOnce(
-        jobs,
+        path.join(dir, 'src/app-config/job-settings.ts'),
         'export const serviceManagedOrgSlugs: readonly string[] = []',
-        'export const serviceManagedOrgSlugs: readonly string[] = consoleServiceOrgs',
+        "import { consoleServiceOrgs } from '@/domain/service-orgs'\n\nexport const serviceManagedOrgSlugs: readonly string[] = consoleServiceOrgs",
     )
 
     // An e2e spec that imports @sssb/kit/testing/e2e and an app domain module (ADR-0014 part 7), so `sssb check-e2e`

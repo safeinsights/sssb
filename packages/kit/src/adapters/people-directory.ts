@@ -8,9 +8,8 @@ import type {
 } from '../core/people-directory'
 import { processState } from '../core/process-state'
 import { hasStanding } from '../core/roles'
-import { orgIdForSlug } from '../db/org-lookup'
+import { orgBySlugs } from '../db/org-by-slugs'
 import { readDirectory, readSightings, recordSighting } from '../db/people-directory'
-import { tenantIdForSlug } from '../db/tenant-lookup'
 import type { AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { type AuthOrgSource, type AuthPeopleDirectory, authSettings } from './auth-tenancy'
@@ -47,6 +46,12 @@ export interface SeenSession {
     user: AuthUser
     /** The team's org row, where the port read it (under the provider's organizations, bound); null under a fixed source. */
     org: { tenantId: string; orgId: string; providerOrgId: string | null } | null
+    /**
+     * The simulated world as the session's resolution began (`worldEpoch`, ./world-epoch.ts), so its org row is of that
+     * world or a later one: once the world has moved past it nothing is recorded. A deployment has one world.
+     * Left out (a test), the world of the moment.
+     */
+    world?: number
 }
 
 /**
@@ -183,11 +188,13 @@ interface SignInOptions {
     memory?: SightingMemory
 }
 
-/** The team's ids under a fixed org source, which the port reads no org row for, or null where either has none. */
+/**
+ * The team's ids under a fixed org source, which the port reads no org row for, or null where the tenant or the team has
+ * none: `sessionOrgOf`'s own read (../db/org-by-slugs.ts), one call, since a first sighting's two writes each wait for it.
+ */
 async function homeOrg(db: DbPort, user: AuthUser): Promise<SeenSession['org']> {
-    const tenantId = await tenantIdForSlug(db, user.tenantSlug)
-    const orgId = tenantId === null ? null : await orgIdForSlug(db, tenantId, user.orgSlug)
-    return tenantId === null || orgId === null ? null : { tenantId, orgId, providerOrgId: null }
+    const org = await orgBySlugs(db, user.tenantSlug, user.orgSlug)
+    return org && { tenantId: org.tenantId, orgId: org.id, providerOrgId: null }
 }
 
 /**
@@ -328,6 +335,7 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
                 memory.seenEpoch = worldEpoch()
                 forget()
             }
+            if (session.world !== undefined && session.world !== memory.seenEpoch) return
             const key = JSON.stringify([user.tenantSlug, user.orgSlug, user.id])
             const hash = sightingHash(hashKey, session)
             const at = now()

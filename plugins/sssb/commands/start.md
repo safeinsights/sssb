@@ -18,8 +18,9 @@ the workspace's `CLAUDE.md` and the app guide it imports first.
    you can `git restore`.
 2. **Take Items out** (its migrations, its entry in the personal-data inventory `src/app-config/personal-data.ts`, and
    the rest) from the app's directory: `pnpm exec sssb remove-items --drop-migrations --dry-run`, read what it
-   will change, then `pnpm exec sssb remove-items --drop-migrations`, and delete the local data (`.data`) it names. The static demo's composition root (`src/demo-static/app.tsx`) loses
-   Items with the rest.
+   will change, then `pnpm exec sssb remove-items --drop-migrations`, and delete the app's local data: the `.data` in
+   `apps/<app>/`, not the one at the workspace's root. The static demo's composition root (`src/demo-static/app.tsx`) loses
+   Items with the rest. The workspace's `README.md` still describes the Items list: take that paragraph out.
    `--drop-migrations` is right only for a database that never ran Items' migrations, which is true of a workspace just
    generated; without it the migrations and the table stay, registered.
 3. **Replace the seed world** in `src/seed/index.ts` with the product's own, rather than adding to it (every sign-in

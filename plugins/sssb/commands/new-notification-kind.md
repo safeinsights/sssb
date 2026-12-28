@@ -27,7 +27,8 @@ register:
 2. **Produce** it at the mutation choke point that causes it: call the framework's notify helper
    (`@sssb/kit/server-lib/notify`) after your route's write commits, handing it the server's notify dependencies,
    `await makeNotifyDeps()` (`@sssb/kit/server-lib/notify-deps`). Pick the recipient shape deliberately:
-   `notifyAdmins` for a team's managers, `notifyMember` for one named person (a person the request named, an assignee,
+   `notifyAdmins` for a team's managers, its admins and its staff (for the admins alone, hand it `members` filtered by
+   `role === 'admin'`), `notifyMember` for one named person (a person the request named, an assignee,
    checked first as the guide's `authorization` topic says: a member of the team with standing; exclude the actor, so acting on
    yourself is silent). The reference app produces
    `ticket.assigned` with `notifyMember` in `applyTicketChanges`
@@ -37,8 +38,11 @@ register:
    composes framework ∪ app) wherever the app shows preferences. The grid labels its row with the app catalog's
    `appNotifications.kind<Name>`, the kind in PascalCase (`ticket.assigned` is `kindTicketAssigned`): add it to both
    catalogs too. The `notification-copy` check fails a kind without it.
-4. **Test**: assert produce → fan-out (the reference app's
-   `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app-config/notifications.test.ts`). That test
+4. **Test**: assert produce → fan-out with `runFanOut` (`@sssb/kit/testing`), which runs the code that notifies over the
+   simulated database and hands back the bell's rows and the mail it made. A channel's failure, which the server only
+   logs, fails the test there. The guide's `notifications` topic says how to hand it to a route's code or a job's; the
+   reference app's test is
+   `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/domain/ticket-changes.test.ts`. That test
    is the server's proof. On `pnpm dev` the generated app's bell shows the kind's in-app notice: its frame glue
    (`src/app/[locale]/(protected)/frame-glue.tsx`) reads the feed from `src/app/api/notifications/` (SSSB's
    handlers, from `@sssb/kit/server-lib/notification-handlers`) and passes `bell` to `src/components/app-frame.tsx`. If the kind's notice leads somewhere, add its page to the

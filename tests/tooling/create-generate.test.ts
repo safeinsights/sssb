@@ -20,6 +20,7 @@ import { FIRST_APP_PORT, firstAppSlot, generate } from '../../packages/create/sr
 import { buildTemplate, filesUnder, fromStored, ROOT_FILES } from '../../packages/create/src/template.js'
 import { run as checkGitleaks } from '../../packages/tools/src/commands/check-gitleaks.js'
 import { planPins } from '../../packages/tools/src/commands/pin.js'
+import { secretScanFloorReport } from '../../packages/tools/src/commands/doctor-secret-scan.js'
 import { verifyGateProblems } from '../../scripts/pack-and-consume/checks.mjs'
 import { makeTestTmpDir } from '../support/tmp-dir'
 import { jobsWithoutTimeout } from '../support/workflow-timeouts'
@@ -648,6 +649,12 @@ describe('@sssb/create: the generated workspace', () => {
         // Each run of the step makes a checkout of its own: some fifteen runs, slow on a loaded machine.
     }, 120_000)
 
+    it('leaves `sssb doctor` nothing to report of the floor it writes (safeinsights/sssb#1184)', () => {
+        const file = '.github/workflows/checks.yml'
+        const results = secretScanFloorReport([{ file, text: read(ws, file) }], `^${VERSION}`)
+        expect(results.map((result) => result.status)).toEqual(['ok'])
+    })
+
     it("lets `sssb pin` raise the secret scan's floor it writes, and nothing else in the step", () => {
         // The floor's source of truth is the generator's own version (VERSION, asserted above), which every release
         // raises, so a release that adds a pass to check-gitleaks needs no second constant to remember. After an
@@ -941,6 +948,19 @@ describe('@sssb/create: the generated workspace', () => {
         )
         // Pack and consume's composition check, which also refuses a script that can pass with a gate not run.
         expect(verifyGateProblems(scripts).problems).toEqual([])
+    })
+
+    it('ends a green `pnpm verify` by naming every script it ran, one a line', () => {
+        const scripts: Record<string, string> = readJson(ws, 'package.json').scripts
+        const [run, summary] = scripts['verify']!.split(' && node -e ')
+        const ran = [...run!.matchAll(/'pnpm:([^']+)'|pnpm ([\w:-]+)/g)].map((m) => m[1] ?? m[2])
+        expect(ran.length).toBeGreaterThan(10)
+        // Through the shell, as pnpm runs the script: the `\\n`s reach Node as they are written.
+        const printed = execFileSync('sh', ['-c', `node -e ${summary!}`], { encoding: 'utf8' })
+        expect(printed.trimEnd().split('\n')).toEqual([
+            'verify passed, every script ran green:',
+            ...ran.map((name) => `  ${name}`),
+        ])
     })
 
     it("typechecks each app's infra/, as the starter's own typecheck does in SSSB's repository", () => {

@@ -4,12 +4,14 @@ import { orgBindingsForSlugs, orgNameForSlugs } from '../db/org-lookup'
 import { keepSessionOrg, orgWrites } from '../db/session-org'
 import type { DbPort } from '../ports/db'
 import type { OrgBinding, OrgRows } from './configured-auth'
+import { worldEpoch } from './world-epoch'
 
 /**
  * The binding reads of the request being rendered, by what they asked. Every signed-in page reads the person several
  * times (the root layout, a protected layout, the page), and each read checks the active org's binding: React's
  * `cache` gives each server render its own map, so they share one query. Outside a render (a route handler, a job)
- * every call gets a new map, so nothing is shared and nothing outlives a request. A failed read is forgotten.
+ * every call gets a new map, so nothing is shared and nothing outlives a request. A failed read is forgotten. A row
+ * is shared only within one simulated world (./world-epoch.ts): a reset during a render takes its ids with it.
  */
 const renderBindings = cache((): Map<string, Promise<OrgBinding[]>> => new Map())
 
@@ -29,7 +31,7 @@ export function orgRowsOf(db: DbPort): OrgRows {
         name: (tenantSlug, orgSlug) => orgNameForSlugs(db, tenantSlug, orgSlug),
         bindings(orgSlugs, tenantSlug) {
             const reads = renderBindings()
-            const key = JSON.stringify([tenantSlug ?? null, [...orgSlugs].sort()])
+            const key = JSON.stringify([worldEpoch(), tenantSlug ?? null, [...orgSlugs].sort()])
             const pending = reads.get(key)
             if (pending) return pending
             const asOf = orgWrites()

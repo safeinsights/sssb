@@ -4,6 +4,7 @@ import type { PersonalDataSubject } from '@sssb/kit/core/personal-data'
 import { orgIdForSlug } from '@sssb/kit/db/org-lookup'
 import { tenantIdForSlug } from '@sssb/kit/db/tenant-lookup'
 import type { StoragePort } from '@sssb/kit/ports/storage'
+import { erasePerson, expectPersonErased } from '@sssb/kit/testing'
 
 // Point all fake-adapter state at a throwaway dir BEFORE importing anything that touches pglite.
 const tmp = makeTestTmpDir('app-personal-data-')
@@ -198,4 +199,39 @@ describe("the desk's export hook (attachments)", () => {
         expect(bare.sections?.['attachments']).toHaveLength(2)
         expect(bare.files).toEqual([])
     })
+})
+
+// An inventory entry proved by hand, for what the seed holds no row of and the conformance suite's `personal-data` check
+// therefore cannot see: an escalation decided by someone who has since left.
+test('who decided an escalation becomes the evidence pseudonym when they are erased, and who raised it stays', async () => {
+    const { db, subject } = await setUp()
+    const { tenantId } = subject
+    const decider = { id: subject.userId, emails: subject.emails }
+    const { id } = await db
+        .getDb()
+        .insertInto('escalations')
+        .values({
+            tenant_id: tenantId,
+            requester_org_id: (await orgIdForSlug(db, tenantId, 'frontline'))!,
+            responder_org_id: (await orgIdForSlug(db, tenantId, 'platform'))!,
+            created_by_user_id: 'person-admin',
+            decided_by_user_id: decider.id,
+            subject: 'Badge printer',
+            body: '',
+            status: 'accepted',
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+    await expect(expectPersonErased(db, tenantId, decider)).rejects.toThrow('escalations.decided_by_user_id')
+
+    await erasePerson(db, tenantId, decider)
+
+    await expectPersonErased(db, tenantId, decider)
+    const row = await db
+        .getDb()
+        .selectFrom('escalations')
+        .select(['created_by_user_id', 'decided_by_user_id'])
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+    expect(row).toEqual({ created_by_user_id: 'person-admin', decided_by_user_id: expect.stringMatching(/^erased:/) })
 })

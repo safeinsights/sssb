@@ -97,7 +97,8 @@ describe('the standing upgrade section, in a plain release', () => {
         expect(section).toContain('If it refuses, make the two edits by hand')
         expect(section).toContain('never the tag `v0.2.0`')
         expect(blocks(section, 'sh')).toContain(
-            'claude plugin marketplace update sssb\nclaude plugin update sssb@sssb --scope project',
+            "claude plugin marketplace add 'safeinsights/sssb#<commit>' --scope project\n" +
+                'claude plugin marketplace update sssb\nclaude plugin update sssb@sssb --scope project',
         )
     })
 
@@ -211,7 +212,7 @@ describe('what the section tells an adopter to run exists', () => {
     it('`pnpm knip` and `pnpm verify` are scripts of the workspace the generator writes', () => {
         const files = readFileSync(path.join(ROOT, 'packages/create/src/files.js'), 'utf8')
         expect(files).toMatch(/^\s+knip: 'knip',$/m)
-        expect(files).toMatch(/pnpm:knip/)
+        expect(files).toMatch(/VERIFY_TOGETHER = \[[^\]]*'knip'/)
         expect(files).toMatch(/^\s+verify: /m)
     })
 })

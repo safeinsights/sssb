@@ -10,14 +10,16 @@ import type { NotificationChannel, NotificationCopy, NotificationEmailHtml } fro
  * it resolves an app kind's copy in the app's own catalog (@sssb/kit/core/notifications.ts,
  * APP_NOTIFICATION_NAMESPACE). Registering a kind therefore never means editing SSSB's catalog.
  *
- * TWO kinds, because the interesting question about a notification registry is whether a SECOND kind
+ * THREE kinds, because the interesting question about a notification registry is whether a further kind
  * composes — different audience, different trigger, same fan-out:
  * - `escalation.received` — a desk handed work to another team; addressed to the RECEIVING team's
- *   admins (the bell rises on the other team, the headline cross-team flow).
+ *   admins and staff (the bell rises on the other team, the headline cross-team flow).
  * - `ticket.assigned` — a ticket was handed to a specific person; addressed to THAT PERSON, not to a
- *   team's admins. It is the registry's proof that recipient selection is the caller's business.
+ *   team's managers. It is the registry's proof that recipient selection is the caller's business.
+ * - `tickets.closed` — the nightly sweep closed the team's idle tickets; addressed to the team's admins and staff by a
+ *   JOB (`src/jobs/close-idle-tickets.ts`), with no request and no person behind it.
  */
-export const appNotificationKinds = ['escalation.received', 'ticket.assigned'] as const
+export const appNotificationKinds = ['escalation.received', 'ticket.assigned', 'tickets.closed'] as const
 
 /**
  * Every channel, SMS included, so the simulated world shows SMS in the Simulator's Messages tab. An app that delivers SMS
@@ -31,6 +33,7 @@ export type AppNotificationKind = (typeof appNotificationKinds)[number]
 export interface AppNotificationPayloadMap {
     'escalation.received': { escalationId: string; subject: string; requesterOrgName: string }
     'ticket.assigned': { ticketId: string; ref: string; subject: string; assignedByName: string }
+    'tickets.closed': { count: number }
 }
 
 /** Copy mapping for the app kinds — same shape the framework's notificationCopy returns. */
@@ -57,6 +60,16 @@ export function appNotificationCopy(
                 smsKey: 'smsTicketAssigned',
                 subjectKey: 'subjectTicketAssigned',
                 values: { ref: p.ref, subject: p.subject, by: p.assignedByName },
+            }
+        }
+        case 'tickets.closed': {
+            const p = payload as AppNotificationPayloadMap['tickets.closed']
+            return {
+                titleKey: 'titleTicketsClosed',
+                bodyKey: 'bodyTicketsClosed',
+                smsKey: 'smsTicketsClosed',
+                subjectKey: 'subjectTicketsClosed',
+                values: { count: String(p.count) },
             }
         }
     }

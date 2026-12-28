@@ -190,12 +190,12 @@ export function appNotificationEmailHtml(
 
 /**
  * The FRAMEWORK's own notification kinds:
- * - `org.invited` — someone was invited to a team; addressed to the team's OTHER admins (the invitee
+ * - `org.invited` — someone was invited to a team; addressed to the team's OTHER admins and staff (the invitee
  *   has no account yet, so they can't hold an in-app row — see the decision log).
- * - `job.completed` — a user-facing job reached a terminal state; addressed to the team's admins
- *   (jobs carry no creator column — see the decision log). Payload `status` is completed | failed.
+ * - `job.completed` — a user-facing job reached a terminal state; addressed to the team's admins and
+ *   staff (jobs carry no creator column — see the decision log). Payload `status` is completed | failed.
  * - `personal-data.erasure-held` — a person's erasure is held before it runs (safeinsights/sssb#101); addressed, as
- *   the app's `notifyDuringHold` says, to the admins of each of the person's teams and the tenant's operators, or to
+ *   the app's `notifyDuringHold` says, to the admins and staff of each of the person's teams and the tenant's operators, or to
  *   the operators only. Its payload names the person by address only, which their erasure replaces.
  * - `personal-data.erasure-stuck` — a person's erasure keeps failing, or has waited a day for the replay after a backup
  *   restore (safeinsights/sssb#379); addressed to the tenant's operators, once per request. Its payload names the

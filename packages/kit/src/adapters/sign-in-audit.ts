@@ -196,6 +196,7 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
                 memory.seenEpoch = worldEpoch()
                 forget()
             }
+            if (session.world !== undefined && session.world !== memory.seenEpoch) return
             const hash = sessionHash(id)
             const key = JSON.stringify([user.tenantSlug, user.orgSlug, hash])
             if (settled.has(key) || now() < memory.pausedUntil) return

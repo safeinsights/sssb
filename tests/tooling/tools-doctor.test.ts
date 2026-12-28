@@ -37,12 +37,14 @@ import {
     workspacePackages,
 } from '../../packages/tools/src/commands/doctor-checks.js'
 import {
+    listTimeoutMs,
     projectsRunning,
     vitestDefaultConfig,
     vitestList,
     vitestRunsFor,
 } from '../../packages/tools/src/commands/doctor-vitest.js'
 import { kitDirOf } from '../../packages/tools/src/kit.js'
+import { portForRoot } from '../../packages/tools/src/ports.js'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
 /**
@@ -577,6 +579,35 @@ describe('vitestList', () => {
     }, 20_000)
 })
 
+describe('vitestList, when Vitest itself exits 124', () => {
+    it('does not take its exit code for the limit', () => {
+        const dir = realpathSync(makeTestTmpDir('sssb-doctor-124-'))
+        pkg(dir, { name: 'exits', private: true })
+        pkg(path.join(dir, 'node_modules', 'vitest'), { name: 'vitest', version: '4.1.12', bin: { vitest: 'cli.js' } })
+        write(path.join(dir, 'node_modules', 'vitest', 'cli.js'), 'process.exit(124)\n')
+        const result = vitestList({ cwd: dir, config: null })
+        expect(result).toEqual({ ok: false, error: 'vitest list exited 124' })
+    }, 20_000)
+})
+
+describe('listTimeoutMs', () => {
+    it("takes SSSB_DOCTOR_VITEST_TIMEOUT over the caller's default, and the caller's default over 120 s", () => {
+        const before = process.env.SSSB_DOCTOR_VITEST_TIMEOUT
+        try {
+            delete process.env.SSSB_DOCTOR_VITEST_TIMEOUT
+            expect(listTimeoutMs()).toBe(120_000)
+            expect(listTimeoutMs(600)).toBe(600_000)
+            process.env.SSSB_DOCTOR_VITEST_TIMEOUT = '7'
+            expect(listTimeoutMs(600)).toBe(7_000)
+            process.env.SSSB_DOCTOR_VITEST_TIMEOUT = 'soon'
+            expect(listTimeoutMs(600)).toBe(600_000)
+        } finally {
+            if (before === undefined) delete process.env.SSSB_DOCTOR_VITEST_TIMEOUT
+            else process.env.SSSB_DOCTOR_VITEST_TIMEOUT = before
+        }
+    })
+})
+
 describe('in-repo mode', () => {
     const ws = realpathSync(makeTestTmpDir('sssb-doctor-in-repo-'))
     write(path.join(ws, 'pnpm-workspace.yaml'), "packages:\n  - 'apps/*'\n  - 'packages/*'\n  - '!packages/old'\n")
@@ -903,6 +934,35 @@ describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
     )
 
     it(
+        'reports, without failing, a secret-scan floor behind the @sssb/tools range, in a packed workspace only (safeinsights/sssb#1184)',
+        async () => {
+            const scan = (ws: string) => {
+                const manifest = JSON.parse(readFileSync(path.join(ws, 'package.json'), 'utf8'))
+                manifest.devDependencies = { '@sssb/tools': '^0.3.1' }
+                json(path.join(ws, 'package.json'), manifest)
+                write(
+                    path.join(ws, '.github', 'workflows', 'checks.yml'),
+                    'jobs:\n    secret-scan:\n        steps:\n            - env:\n' +
+                        "                  SSSB_TOOLS_FLOOR: 0.2.0\n              run: 'sssb check-gitleaks'\n",
+                )
+            }
+            const packed = doctorWorkspace('sssb-doctor-e2e-floor-', 'packed', ['a'])
+            scan(packed)
+            const behind = await doctor(packed, 'apps/a')
+            expect(behind.out).toMatch(/^report +secret scan: SSSB_TOOLS_FLOOR is behind the @sssb\/tools range/m)
+            expect(behind.out).toContain('.github/workflows/checks.yml:5: SSSB_TOOLS_FLOOR is 0.2.0, below 0.3.1')
+            expect(behind.out).toContain('`pnpm exec sssb pin` raises it')
+            expect(behind.code).toBe(0)
+
+            const inRepo = doctorWorkspace('sssb-doctor-e2e-floor-in-repo-', 'in-repo', ['a'])
+            scan(inRepo)
+            const own = await doctor(inRepo, 'apps/a')
+            expect(own.out).not.toContain('SSSB_TOOLS_FLOOR')
+        },
+        E2E_TIMEOUT,
+    )
+
+    it(
         'passes a conforming workspace, reporting each opt-out with its reason, the scripts that narrow a vitest run, and the contract script',
         async () => {
             const ws = doctorWorkspace('sssb-doctor-e2e-ok-', 'in-repo')
@@ -995,7 +1055,7 @@ describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
             expect(code, out).toBe(0)
 
             // That run is only reported: when it reaches the app's tests/contract/ files (its second glob does, from
-            // apps/web), it does not join the contract configs, which doctor lists in full.
+            // apps/web), it does not join the contract configs, whose test names doctor lists.
             write(
                 path.join(ws, 'vitest.config.mjs'),
                 "export default { test: { include: ['apps/*/src/**/*.test.ts', 'tests/contract/**/*.test.ts'] } }\n",
@@ -1056,8 +1116,8 @@ describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
                 /^report +apps\/web: apps\/web\/vitest\.integration\.config\.ts runs 1 of its src\/ test files/m,
             )
             expect(code, out).toBe(0)
-            // Discovery is `vitest list --filesOnly`, which loads no globalSetup; only the main and contract configs are
-            // listed in full.
+            // Discovery is `vitest list --filesOnly`, which loads no globalSetup; only the main and contract configs
+            // have their test names listed.
             expect(existsSync(path.join(web, 'GLOBAL_SETUP_RAN'))).toBe(false)
         },
         E2E_TIMEOUT,
@@ -1295,6 +1355,117 @@ describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
         E2E_TIMEOUT,
     )
 
+    it(
+        'lists test names only from the files that can prove a check, so no other test file is collected (safeinsights/sssb#1303)',
+        async () => {
+            const ws = doctorWorkspace('sssb-doctor-e2e-narrowed-', 'packed', ['a'])
+            const app = path.join(ws, 'apps', 'a')
+            // A listing of test names imports every file it lists, so this file records whether one imported it.
+            const marker = path.join(ws, 'COLLECTED')
+            write(
+                path.join(app, 'src', 'thing.test.ts'),
+                "import { writeFileSync } from 'node:fs'\nimport { it } from 'vitest'\n" +
+                    `writeFileSync(${JSON.stringify(marker)}, '')\nit('an app test', () => {})\n`,
+            )
+            // A contract config that runs the unit files too, so the contract checks' listing is held to the same.
+            write(
+                path.join(app, 'vitest.ci.config.mjs'),
+                "export default { test: { include: ['src/**/*.test.ts', 'tests/contract/**/*.test.ts'] } }\n",
+            )
+            const { code, out } = await doctor(ws, 'apps/a')
+            expect(code, out).toBe(0)
+            expect(out).toMatch(/^ok +apps\/a: the conformance suite would run: all 3 tests listed/m)
+            expect(out).toMatch(
+                /^ok +apps\/a: the contract runner's checks would run: all 1 tests listed \(.*vitest\.ci\.config\.mjs/m,
+            )
+            expect(existsSync(marker), 'doctor collected a test file that holds no check').toBe(false)
+        },
+        E2E_TIMEOUT,
+    )
+
+    /**
+     * Swaps the workspace's Vitest for a stand-in that answers each listing of app `a` at once, but never finishes one
+     * `hangs` (a JavaScript expression over its argument list, `args`) picks.
+     */
+    function hangingVitest(ws: string, hangs: string) {
+        rmSync(path.join(ws, 'node_modules', 'vitest'))
+        const vitest = pkg(path.join(ws, 'node_modules', 'vitest'), {
+            name: 'vitest',
+            version: '4.1.12',
+            bin: { vitest: 'cli.js' },
+        })
+        write(
+            path.join(vitest, 'cli.js'),
+            `const args = process.argv.slice(2)
+if (${hangs}) setInterval(() => {}, 1000)
+else {
+    const out = args.find((arg) => arg.startsWith('--json=')).slice('--json='.length)
+    const config = args[args.indexOf('--config') + 1]
+    const contract = /contract|\\.ci\\./.test(require('node:path').basename(config))
+    const file = contract ? 'apps/a/tests/contract/rls.test.ts' : 'apps/a/src/sssb.conformance.test.ts'
+    const listed = [{ name: 'an app test', file: require('node:path').join(${JSON.stringify(ws)}, file), projectName: 'a' }]
+    require('node:fs').writeFileSync(out, JSON.stringify(listed))
+}
+`,
+        )
+    }
+
+    it.each([
+        ['the listing of test names', "!args.includes('--filesOnly')"],
+        ['finding which files the main config runs', "args.includes('--filesOnly')"],
+        [
+            'finding which files the contract config runs',
+            "args.includes('--filesOnly') && args.join(' ').includes('vitest.contract')",
+        ],
+    ])(
+        'says that %s timed out, and how to raise the limit, never that tests would not run',
+        async (_case, hangs) => {
+            const ws = doctorWorkspace('sssb-doctor-e2e-timed-out-', 'packed', ['a'])
+            hangingVitest(ws, hangs)
+            const { code, out } = await doctor(ws, 'apps/a', { SSSB_DOCTOR_VITEST_TIMEOUT: '5' })
+            expect(code, out).toBe(1)
+            for (const what of ['the conformance suite', "the contract runner's checks"]) {
+                expect(out).toContain(
+                    `apps/a: a \`vitest list\` did not finish within 5s, so doctor could not tell whether ${what} would run ` +
+                        '(SSSB_DOCTOR_VITEST_TIMEOUT sets the limit, in seconds)',
+                )
+            }
+            expect(out).not.toMatch(/tests would not run|not listed: |nothing runs its contract checks/)
+        },
+        E2E_TIMEOUT,
+    )
+
+    it(
+        'does not fail a second contract config for checks the timed-out one may run',
+        async () => {
+            const ws = doctorWorkspace('sssb-doctor-e2e-contract-timed-out-', 'packed', ['a'])
+            write(path.join(ws, 'vitest.ci.config.mjs'), 'export default {}\n')
+            hangingVitest(ws, "!args.includes('--filesOnly') && args.join(' ').includes('vitest.contract')")
+            const { code, out } = await doctor(ws, 'apps/a', { SSSB_DOCTOR_VITEST_TIMEOUT: '5' })
+            expect(code, out).toBe(1)
+            expect(out).toMatch(/so doctor could not tell whether the contract runner's checks would run/)
+            expect(out).toMatch(
+                /^report +apps\/a: vitest\.ci\.config\.mjs runs its tests\/contract\/ files but 1 of its 1 contract tests would not run$/m,
+            )
+            expect(out).not.toMatch(/^FAIL +apps\/a: the contract runner's checks would run: 1 of its/m)
+        },
+        E2E_TIMEOUT,
+    )
+
+    it(
+        "in-repo, does not say no Vitest project runs an app's files when the listing that would tell timed out",
+        async () => {
+            const ws = doctorWorkspace('sssb-doctor-e2e-in-repo-timed-out-', 'in-repo', ['a'])
+            hangingVitest(ws, "args.includes('--filesOnly')")
+            const { code, out } = await doctor(ws, 'apps/a', { SSSB_DOCTOR_VITEST_TIMEOUT: '5' })
+            expect(code, out).toBe(1)
+            expect(out).toMatch(/so doctor could not tell whether the conformance suite would run/)
+            expect(out).toMatch(/apps\/a \(its Vitest projects not checked: a `vitest list` ran out of time\)/)
+            expect(out).not.toMatch(/no Vitest project runs its files/)
+        },
+        E2E_TIMEOUT,
+    )
+
     /** Declares `port` as the app's slot in `ws/<dir>/package.json`. */
     function declarePort(ws: string, dir: string, port: unknown) {
         const file = path.join(ws, dir, 'package.json')
@@ -1319,8 +1490,8 @@ describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
             declarePort(ws, 'apps/b', { name: 'portal', default: 3710 })
             const distinct = await doctor(ws, 'apps/a')
             expect(distinct.out).toMatch(/^ok +port slots: no two apps bind one port$/m)
-            expect(distinct.out).toMatch(/apps\/a: slot "ledger", port 3700 in a main checkout/)
-            expect(distinct.out).toMatch(/apps\/b: slot "portal", port 3710 in a main checkout/)
+            expect(distinct.out).toMatch(/apps\/a: slot "ledger", port 3700, the slot's default in a main checkout/)
+            expect(distinct.out).toMatch(/apps\/b: slot "portal", port 3710, the slot's default in a main checkout/)
             expect(distinct.code, distinct.out).toBe(0)
 
             // A built-in beside a custom slot is fine too, and an app with no declaration is not checked.
@@ -1500,12 +1671,12 @@ describe('portSlotProblems', () => {
             c: 'starter',
             d: undefined,
         })
-        expect(portSlotProblems(ws, dirs)).toEqual({
+        expect(portSlotProblems(ws, dirs, {})).toEqual({
             problems: [],
             slots: [
-                'apps/a: slot "ledger", port 3700 in a main checkout',
-                'apps/b: slot "portal", port 3710 in a main checkout',
-                'apps/c: slot "starter", port 3100 in a main checkout',
+                'apps/a: slot "ledger", port 3700, the slot\'s default in a main checkout',
+                'apps/b: slot "portal", port 3710, the slot\'s default in a main checkout',
+                'apps/c: slot "starter", port 3100, the slot\'s default in a main checkout',
             ],
         })
     })
@@ -1524,7 +1695,24 @@ describe('portSlotProblems', () => {
         expect(problems[1]).toContain('apps/c and apps/d and apps/e declare the same port slot "starter"')
     })
 
-    it('reads a derived port in a worktree workspace as a main checkout’s default, never the derived one', () => {
+    it('says the port in use is the one <SLOT>_PORT sets, and that a value which is no port is not one', () => {
+        const { ws, dirs } = apps({ a: { name: 'ledger', default: 3700 }, b: 'starter' })
+        const { problems, slots } = portSlotProblems(ws, dirs, { LEDGER_PORT: '3710', STARTER_PORT: 'abc' })
+        expect(problems).toEqual([])
+        expect(slots).toEqual([
+            'apps/a: slot "ledger", port 3710, from LEDGER_PORT (3700 in a main checkout without it)',
+            'apps/b: slot "starter", STARTER_PORT must be a port number, got "abc"',
+        ])
+    })
+
+    it('says when a variable puts two apps on one port here, without failing', () => {
+        const { ws, dirs } = apps({ a: { name: 'ledger', default: 3700 }, b: { name: 'portal', default: 3710 } })
+        const { problems, slots } = portSlotProblems(ws, dirs, { LEDGER_PORT: '3710' })
+        expect(problems).toEqual([])
+        expect(slots.at(-1)).toBe('apps/a and apps/b both use port 3710 here, so their servers cannot run at once')
+    })
+
+    it('says a worktree workspace uses a derived port, and holds apps apart on their defaults there', () => {
         const { ws, dirs } = apps({ a: { name: 'ledger', default: 3700 } })
         const inWorktree = path.join(ws, '.claude', 'worktrees', 'x')
         const moved = pkg(path.join(inWorktree, 'apps', 'a'), {
@@ -1532,8 +1720,11 @@ describe('portSlotProblems', () => {
             sssb: { port: { name: 'ledger', default: 3700 } },
         })
         expect(dirs).toHaveLength(1)
-        expect(portSlotProblems(inWorktree, [moved]).slots).toEqual([
-            'apps/a: slot "ledger", port 3700 in a main checkout',
+        writeFileSync(path.join(inWorktree, 'pnpm-workspace.yaml'), 'packages:\n    - apps/*\n')
+        const derived = portForRoot(inWorktree, { name: 'ledger', default: 3700 }, {})
+        expect(derived).not.toBe(3700)
+        expect(portSlotProblems(inWorktree, [moved], {}).slots).toEqual([
+            `apps/a: slot "ledger", port ${derived}, derived for this linked worktree (3700 in a main checkout)`,
         ])
     })
 })

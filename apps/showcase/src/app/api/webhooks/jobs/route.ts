@@ -35,7 +35,7 @@ export const POST = withWebhookSecret(
 
             const outcome = await recordWebhookCompletion(db, { tenantId, jobId, status, resultKey, error })
             if (outcome === 'invalid-result-key') return invalid()
-            // Notification fan-out: notify the job's org admins on a REAL terminal transition (not an
+            // Notification fan-out: notify the job's org's admins and staff on a REAL terminal transition (not an
             // idempotent redelivery — that already notified). The seam filters to user-facing kinds and resolves
             // the org itself. After-commit, beside the status write.
             if (outcome === 'applied') {

@@ -17,7 +17,11 @@ vi.mock('@sssb/kit/adapters/index', () => ({
     db: {},
 }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
-vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug, orgNameForSlugs: async () => 'Frontline' }))
+vi.mock('@sssb/kit/db/org-lookup', () => ({
+    orgIdForSlug: h.orgIdForSlug,
+    orgBindingsForSlugs: async () => [],
+    orgNameForSlugs: async () => 'Frontline',
+}))
 vi.mock('@sssb/kit/server-lib/invite', () => ({ sendOrgInvite: h.sendOrgInvite }))
 
 const ADMIN: AuthUser = {

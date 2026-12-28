@@ -533,7 +533,7 @@ async function audit(
 }
 
 /**
- * Tells who the app's `notifyDuringHold` names that the person's erasure is held: under `team-admins`, the admins of
+ * Tells who the app's `notifyDuringHold` names that the person's erasure is held: under `team-admins`, the admins and staff of
  * every team of the tenant the person is an active member of, and the operators; under `operators`, the operators
  * only; under `none`, nobody. The operators are the active members of the tenant's operator org (`staffOrgSlug`) with
  * standing, who wield `manageAll` acting there (`abilityActorFromUser`). Neither the person nor `actorUserId` (whoever

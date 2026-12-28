@@ -106,11 +106,12 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
 ] as const
 
 /**
- * SSSB's writers of the system events on the trail, as the server's drains record them and the static demo's twins
- * record them too: a schedule that fired or was turned off (`../db/schedules.ts`), a webhook delivery that was delivered
- * or died (`../db/webhooks.ts`).
+ * The actor of a change a schedule's run makes, an app's job handler's included. SSSB records it on a schedule that fired
+ * or was turned off (`../db/schedules.ts`), on the server and in the static demo's twin. The audit list labels it, filters
+ * by it and finds it in a search, as it does no `system:` name an app makes up.
  */
 export const SCHEDULER_AUDIT_ACTOR = 'system:scheduler'
+/** SSSB's writer of a webhook delivery that was delivered or died (`../db/webhooks.ts`), and of the static demo's twin. */
 export const WEBHOOKS_AUDIT_ACTOR = 'system:webhooks'
 
 /** SSSB's own audit verbs (`recordAuditEventIn` and `recordAuditEvent` take these and the app's `AppAuditAction`). */

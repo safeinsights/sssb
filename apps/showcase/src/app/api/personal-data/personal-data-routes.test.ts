@@ -28,6 +28,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({
 }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: async () => 'tenant-northwind' }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({
+    orgBindingsForSlugs: async () => [],
     orgIdForSlug: async (_db: unknown, _tenantId: string, slug: string) =>
         ({ frontline: 'org-frontline', 'desk-ops': 'org-desk-ops' })[slug] ?? null,
 }))

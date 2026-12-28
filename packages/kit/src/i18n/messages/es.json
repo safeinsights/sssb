@@ -892,7 +892,7 @@
     "heldNotice": {
         "title": "{email} ha pedido que se borren sus datos",
         "willBeErased": "Sus datos se borrarán el {holdUntil}.",
-        "pauseHint": "Como administrador del equipo puedes pausar el borrado para entregar antes el trabajo de la persona. Después, un operador decide qué ocurre.",
+        "pauseHint": "Puedes pausar el borrado para que antes se entregue el trabajo de la persona. Después, un operador decide qué ocurre.",
         "reasonLabel": "Motivo de la pausa",
         "reasonPlaceholder": "Elige un motivo",
         "pause": "Pausar el borrado",

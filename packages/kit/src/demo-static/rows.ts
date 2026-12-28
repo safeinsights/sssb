@@ -49,7 +49,7 @@ export interface DemoInvite {
     orgSlug: string
 }
 
-/** Twin of a notifications row. Per-recipient + org scoped: a fan-out delivers one row per admin
+/** Twin of a notifications row. Per-recipient + org scoped: a fan-out delivers one row per manager
  *  recipient, and the header bell filters to the signed-in person. `readAt` flips on bell-open
  *  (mark-all-read). Notifications are just rows, so this is genuine parity. */
 export interface DemoNotification {

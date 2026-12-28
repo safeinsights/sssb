@@ -4,6 +4,7 @@ import { Alert, Anchor, Button, Stack, Text } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
 import type { AuthRefusal } from '../../ports/auth'
+import { useScreenParts } from '../parts'
 
 /**
  * The sign-in card's body for a person the identity provider has signed in but this app refuses
@@ -32,6 +33,7 @@ export function AccountRefused({
     securityHref?: string | undefined
 }) {
     const t = useTranslations('auth')
+    const parts = useScreenParts({})
     const [busy, setBusy] = useState(false)
     const [failed, setFailed] = useState(false)
 
@@ -77,7 +79,12 @@ export function AccountRefused({
                     {t('refusedSignOutError')}
                 </Alert>
             ) : null}
-            <Button onClick={() => void signOut()} loading={busy} data-testid="account-refused-signout">
+            <Button
+                onClick={() => void signOut()}
+                loading={busy}
+                data-testid="account-refused-signout"
+                {...parts.button('primary')}
+            >
                 {t('signOut')}
             </Button>
         </Stack>

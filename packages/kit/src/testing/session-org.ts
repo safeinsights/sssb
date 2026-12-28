@@ -14,6 +14,9 @@ import { forgetNotedRows, noteOrgRow, noteTenantRow } from '../db/session-org'
  *         noteSessionOrg({ tenantSlug: 'northwind', tenantId: 'tenant-northwind', orgSlug: 'frontline', orgId: 'org-frontline' })
  *     })
  *
+ * In the mock of `org-lookup`, answer `orgBindingsForSlugs: async () => []` beside `orgIdForSlug`: `sessionOrgOf` asks it
+ * first, and the two mocked lookups where it finds nothing.
+ *
  * Pass the same ids the mocks answer and the slugs the test's user carries. A test that runs the real lookups over a
  * database needs none of this. Never call it outside a test: it is a statement about a row that no database checked.
  */

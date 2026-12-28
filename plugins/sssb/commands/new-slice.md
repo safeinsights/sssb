@@ -42,25 +42,28 @@ House shape for a slice:
 4. **New table**: its interface in `AppTables` (`src/app-config/db/schema.ts`; the framework's `DB` type
    `extends AppTables`, so `import type { DB }` keeps working), and a migration numbered ≥1001 under
    `src/app-config/db/migrations/`, listed in `src/app-config/db/migrations/index.ts`. Copy the RLS pattern of
-   `src/app-config/db/migrations/1001_items.ts` (enable RLS + the tenant policy). Add the table's section to
+   `src/app-config/db/migrations/1001_items.ts` (`ENABLE` and `FORCE ROW LEVEL SECURITY`, both, and the tenant policy: without `FORCE` the table's owner skips the
+   policy; the `data` topic prints the whole migration). Add the table's section to
    `src/app-config/db/rls-proofs.ts`, using BOTH tenants its runner hands it (`alphaTenantId`, `demoTenantId`):
    isolated reads both ways and a cross-tenant INSERT rejected by `WITH CHECK`. Run it under BOTH `pnpm test:unit`
    and `pnpm test:contract` (the same proofs on real Postgres). A list that can grow pages through
-   `@sssb/kit/db/keyset`.
+   `@sssb/kit/db/keyset`, and its table gets the index that page reads, `(tenant_id, org_id, created_at desc, id desc)`,
+   in the same migration (the `data` topic).
    **Classify the table** in the personal-data inventory, `src/app-config/personal-data.ts`, in the same change: under
    `tables` if a column names a person (which columns match them, what each becomes on erasure, whether rows are kept,
    what goes in their copy, and `app_user`'s UPDATE on those columns or its DELETE), under `covers` if the inventory's
    `erase` hook takes care of it, else under `noPersonalData`. The conformance suite's `personal-data` check fails a
    table in none of the three; an `export` section needs `personalDataSections.<section>.title` and `.description` in
-   every catalog. The app guide's `personal-data` topic says how to write the entry.
+   every catalog. The app guide's `personal-data` topic says how to write the entry, and how a test of your own proves it
+   where the seed has no rows in the table (`erasePerson`, then `expectPersonErased`).
 5. **App vocabulary** registers through the matching seam module, never a framework union: job kinds and handlers
    in `src/app-config/jobs.ts`, notification kinds, payloads and copy in `src/app-config/notifications.ts`,
    outbound webhook event kinds in `src/app-config/webhooks.ts`, inbound-email handlers in
    `src/app-config/inbound-email.ts`, a Simulator tab or Snapshots flag in `src/app-config/simulator.ts`. The
    framework composes each as `framework ∪ app`.
 6. **Thin page + client glue** under `src/app/[locale]/` (the glue owns fetching and polling; the screen stays
-   router-agnostic). Ship the static-demo twin in `src/demo-static/app.tsx` too if the slice adds a Simulator or
-   demo-world surface: the `file://` build has no server, and the static demo keeps parity with `pnpm dev`.
+   router-agnostic). Ship its static-demo twin in `src/demo-static/app.tsx` too: its rows and card, or for a page of
+   its own `DemoShell`'s `appRoute`. The `file://` build has no server, and the static demo keeps parity with `pnpm dev`.
 7. **Tests**: a Playwright e2e for the user-visible flow (`tests/e2e/`, like `tests/e2e/items.spec.ts`).
 8. **Finish with `pnpm verify`** (and make sure `pnpm test:contract` ran when you touched a migration). Work on a
    branch; conventional commits; run `/sssb:pre-pr` before opening the PR.

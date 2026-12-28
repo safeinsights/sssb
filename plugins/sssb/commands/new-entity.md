@@ -25,8 +25,10 @@ generated it: its subject in `src/app-config/abilities.ts`, its table in
    verifier the app owns) must act on the entity, grant it in `appMachineAbilityRules` too, or every machine gets a 403. Cover the rules in a colocated test (create `src/app-config/abilities.test.ts` if the app has none).
 2. **Table**: its interface in `AppTables` (`src/app-config/db/schema.ts`); a migration numbered ≥1001 in
    `src/app-config/db/migrations/`, listed in `src/app-config/db/migrations/index.ts`; copy the RLS pattern of
-   `src/app-config/db/migrations/1001_items.ts` (enable RLS + the tenant policy; an app table may reference a
-   framework table, never the reverse). Then write the table's section in `src/app-config/db/rls-proofs.ts`, using
+   `src/app-config/db/migrations/1001_items.ts` (`ENABLE` and `FORCE ROW LEVEL SECURITY`, both, and the tenant policy:
+   without `FORCE` the table's owner skips the policy; the `data` topic prints the whole migration). An app table may
+   reference a framework table, never the reverse. A table a list pages through gets its index here too, on
+   `(tenant_id, org_id, created_at desc, id desc)` (the `data` topic). Then write the table's section in `src/app-config/db/rls-proofs.ts`, using
    BOTH tenants the proof runner hands that file (`alphaTenantId`, `demoTenantId`): reads isolated both ways under
    unfiltered selects, and a cross-tenant INSERT rejected by `WITH CHECK`. The coverage check only proves the table
    is protected; nothing else proves your proofs cross a tenant boundary
@@ -36,7 +38,8 @@ generated it: its subject in `src/app-config/abilities.ts`, its table in
    what goes in their copy, and `app_user`'s UPDATE on those columns or its DELETE), under `covers` if the inventory's
    `erase` hook takes care of it, else under `noPersonalData`. The conformance suite's `personal-data` check fails a
    table in none of the three; an `export` section needs `personalDataSections.<section>.title` and `.description` in
-   every catalog. The app guide's `personal-data` topic says how to write the entry.
+   every catalog. The app guide's `personal-data` topic says how to write the entry, and how a test of your own proves it
+   where the seed has no rows in the table (`erasePerson`, then `expectPersonErased`).
 3. **Data access**: create `src/domain/db/<entity>.ts`, and for the pure logic create `src/domain/<entity>.ts` (a
    generated app has `src/domain/db/items.ts` only, a paged list, which is the pattern for a list that grows; the reference app's
    escalations are the pair for the rest:

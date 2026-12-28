@@ -125,7 +125,12 @@
         "titleTicketAssigned": "{ref} es tuyo",
         "bodyTicketAssigned": "{by} te asignó {ref} — {subject}",
         "subjectTicketAssigned": "{ref} asignado a ti",
-        "smsTicketAssigned": "{by} te asignó {ref}: {subject}"
+        "smsTicketAssigned": "{by} te asignó {ref}: {subject}",
+        "kindTicketsClosed": "Tickets inactivos cerrados",
+        "titleTicketsClosed": "Tickets inactivos cerrados",
+        "bodyTicketsClosed": "Tickets en espera sin cambios durante 30 días, cerrados anoche: {count}",
+        "subjectTicketsClosed": "Tickets inactivos cerrados: {count}",
+        "smsTicketsClosed": "Tickets inactivos cerrados anoche: {count}"
     },
     "tours": {
         "ticketTitle": "Un ticket, de principio a fin",

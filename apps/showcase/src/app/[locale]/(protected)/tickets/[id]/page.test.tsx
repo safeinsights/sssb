@@ -21,7 +21,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({
     db: { marker: 'db' },
 }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
-vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
+vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug, orgBindingsForSlugs: async () => [] }))
 vi.mock('@/domain/db/tickets', () => ({ ticketForOrg: h.ticketForOrg }))
 vi.mock('next/navigation', () => ({
     redirect: (to: string) => {

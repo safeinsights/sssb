@@ -35,8 +35,8 @@ Read this before writing a query, a migration, a table, a database role or funct
 - Work that only reads may say so: `db.withTenant(tenantId, fn, { readOnly: true })`. On the RDS Data API each of its
   statements is then one HTTPS call, where a transaction adds three (a few kinds are read in a transaction all the same),
   so use it for a read on a person's path; `keysetPage` and the bell do. On every engine a statement that opens as
-  something other than a read, or a raw `select set_config(`, is refused before it is sent (`NotAReadError`), and the database
-  refuses any other write or row lock. Its statements stand alone, so start independent ones together with `Promise.all`,
+  something other than a read, or a raw `select set_config(`, is refused before it is sent, and the database
+  refuses any other write or row lock (each error's `code` is `25006`, which a test can match). Its statements stand alone, so start independent ones together with `Promise.all`,
   and count on nothing one leaves for the next: no setting, no advisory lock (lost as soon as it is taken), no shared
   `now()`. A read that is audited, that must see your own write or that holds a lock stays in an ordinary `withTenant`.
   Reads that must agree with each other go in one statement: in an ordinary `withTenant` too, each statement sees what has
@@ -50,6 +50,10 @@ Read this before writing a query, a migration, a table, a database role or funct
   `orderBy` column per route, never from the client. The page is read-only, so its `build` neither writes nor locks. `orderBy` is optional for a table with a `created_at` and required
   for one without (one whose time column has another name); when you pass it, type `build`'s parameter
   (`(trx: Transaction<DB>) => …`) so TypeScript reads the table before it checks the column.
+- A paged table needs an index on what the page reads: `(tenant_id, org_id, created_at desc, id desc)`, with the column
+  `orderBy` names, where it names one, in `created_at`'s place, and any column the list always filters by after `org_id`.
+  Create it with the table (the generated app's is in `1002_items_keyset_index.ts`; once you have removed it, read it in
+  SSSB's repository at your release). Without it every page scans the team's whole list, and no gate says so.
 - The keyset's order column is a NOT NULL `timestamptz` (`created_at` unless `orderBy` names another). A list in the
   order of a date of your own (a visit's day) keeps a `timestamptz` column for it, written with the date (its midnight
   UTC, say), and orders by that; ordering by `created_at` instead lists by when rows were written, not by that date.
@@ -62,6 +66,9 @@ Read this before writing a query, a migration, a table, a database role or funct
   are listed in `src/app-config/db/migrations/index.ts`. A new tenant table copies the RLS pattern of
   `src/app-config/db/migrations/1001_items.ts`, the generated app's first migration (once you have removed it, read it
   in SSSB's repository at your release), and its isolation proofs go in `src/app-config/db/rls-proofs.ts`.
+  It takes `ENABLE` and `FORCE ROW LEVEL SECURITY` both: without `FORCE` the policy does not hold for the table's owner,
+  which the server logs in as until `withTenant` switches to `app_user`, so a statement that ran outside that scope would
+  reach every tenant's rows. The whole migration is below.
   Grant `app_user` only the row privileges a route needs (SELECT, INSERT, UPDATE, DELETE), never `GRANT ALL`: TRUNCATE
   ignores row-level security, and the RLS coverage check fails it, TRIGGER, REFERENCES and MAINTAIN. It also holds
   each permissive policy's expressions to that migration's predicate,
@@ -69,6 +76,40 @@ Read this before writing a query, a migration, a table, a database role or funct
   that isolates another way (through a join) is named with its reason in `rlsPolicyExceptions`, exported from
   `src/app-config/db/rls-proofs.ts` (`RlsPolicyExceptions`, `@sssb/kit/db/rls-proofs`), and proved there. Never grant
   a partition to `app_user`: query its parent, whose policies apply.
+- The generated app's `1001_items.ts`, to copy for a new tenant table:
+
+    ```ts
+    import { Kysely, sql } from 'kysely'
+
+    export async function up(db: Kysely<any>): Promise<void> {
+        await db.schema
+            .createTable('items')
+            .addColumn('id', 'uuid', (col) => col.primaryKey().defaultTo(sql`gen_random_uuid()`))
+            .addColumn('tenant_id', 'uuid', (col) => col.notNull().references('tenants.id'))
+            .addColumn('org_id', 'uuid', (col) => col.notNull().references('organizations.id'))
+            .addColumn('title', 'text', (col) => col.notNull())
+            .addColumn('created_by_user_id', 'text', (col) => col.notNull())
+            .addColumn('created_at', 'timestamptz', (col) => col.notNull().defaultTo(sql`now()`))
+            .execute()
+
+        await sql`GRANT SELECT, INSERT, UPDATE ON items TO app_user`.execute(db)
+        await sql`ALTER TABLE items ENABLE ROW LEVEL SECURITY`.execute(db)
+        await sql`ALTER TABLE items FORCE ROW LEVEL SECURITY`.execute(db)
+        // NULLIF: unset tenant context must mean zero rows, never a cast error — a session that has
+        // ever SET LOCAL this GUC reports '' (not NULL) afterwards.
+        await sql`
+            CREATE POLICY tenant_isolation ON items
+            FOR ALL
+            USING (tenant_id = NULLIF(current_setting('app.current_tenant', true), '')::uuid)
+            WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant', true), '')::uuid)
+        `.execute(db)
+    }
+
+    export async function down(db: Kysely<any>): Promise<void> {
+        await db.schema.dropTable('items').execute()
+    }
+    ```
+
 - A `SECURITY DEFINER` function runs as its owner, past row-level security, and EXECUTE on a new function goes to
   PUBLIC. So a migration that defines one revokes it (`REVOKE EXECUTE ON FUNCTION public.note_change() FROM PUBLIC`;
   a trigger still fires), or the RLS coverage check fails it, whatever schema it is in and whatever role passes

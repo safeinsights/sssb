@@ -26,7 +26,21 @@ import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } fr
 import path from 'node:path'
 import { readJson, takeAppDir, UsageError, workspaceApps, workspaceRootOf } from '../app.js'
 import { kitDirOf, kitReleaseStampOf, kitVersionOf } from '../kit.js'
-import { githubRepositoryOf, isInRepoKit, sourceRepository, stampedCommit, WORKFLOW_USES } from './doctor-checks.js'
+import {
+    githubRepositoryOf,
+    isInRepoKit,
+    printable,
+    sourceRepository,
+    stampedCommit,
+    WORKFLOW_USES,
+} from './doctor-checks.js'
+import {
+    nameWord,
+    pluginUpdateCommands,
+    printsInCommand,
+    REFUSED_ADD_NOTE,
+    USER_SCOPE_NOTE,
+} from './plugin-commands.js'
 
 const SETTINGS = '.claude/settings.json'
 
@@ -88,20 +102,67 @@ const FLOOR_LINE = /^(\s*SSSB_TOOLS_FLOOR:[ \t]*['"]?)(\d{1,9}\.\d{1,9}\.\d{1,9}
 
 /**
  * A line that declares the floor as a key, which `FLOOR_LINE` may still fail to read (a flow map, a space before the
- * colon, a placeholder). The step's own script names the variable too (`$SSSB_TOOLS_FLOOR`, and its messages), and those
- * lines declare nothing: as `doctor-secret-scan.js` reads a name a script may set.
+ * colon, a placeholder). The step's own script names the variable too (`$SSSB_TOOLS_FLOOR`, its messages, `${...:?}`),
+ * and those lines declare nothing: a key starts its line (after a list's dash), or sits in a flow map that opens the
+ * line or its value.
  */
-const FLOOR_KEY = /(?<![$\w{])['"]?SSSB_TOOLS_FLOOR['"]?[ \t]*:/
+const FLOOR_KEY = /^\s*(?:-\s+)?(?:(?:[\w-]+:\s*)?\{(?:[^}]*,)?\s*)?['"]?SSSB_TOOLS_FLOOR['"]?[ \t]*:/
 
 /** What the floor is called in the run's output. */
 const FLOOR = "SSSB_TOOLS_FLOOR (the secret scan's @sssb/tools floor)"
+
+/**
+ * The root `package.json`'s `@sssb/tools` range as the generated secret-scan step reads it (`devDependencies`), or null
+ * for none or a manifest that cannot be read.
+ * @param {string} root
+ * @returns {string | null}
+ */
+export function toolsSpecOf(root) {
+    try {
+        const tools = readJson(path.join(root, 'package.json')).devDependencies?.['@sssb/tools']
+        return typeof tools === 'string' ? tools : null
+    } catch {
+        return null
+    }
+}
+
+/**
+ * The lower bound of a registry range (`^x.y.z`, `~x.y.z` or `x.y.z`), or null for any other spec. As the step reads it:
+ * each part at most nine digits. Written without leading zeros, as npm reads it.
+ * @param {string | null} toolsSpec
+ */
+export function lowerBoundOf(toolsSpec) {
+    const parts = /^[~^]?(\d{1,9})\.(\d{1,9})\.(\d{1,9})$/.exec(toolsSpec ?? '')
+    return parts ? parts.slice(1).map(Number).join('.') : null
+}
+
+/**
+ * Every line of a workflow that declares the floor: `floor` its version when the line is one `sssb pin` can edit, else
+ * null (`text` is the line, for a message).
+ * @param {string} text
+ * @returns {{ line: number, floor: string | null, text: string }[]}
+ */
+export function floorLines(text) {
+    /** @returns {{ line: number, floor: string | null, text: string }[]} */
+    const read = (/** @type {string} */ line, /** @type {number} */ index) => {
+        const match = FLOOR_LINE.exec(line)
+        if (match) return [{ line: index + 1, floor: /** @type {string} */ (match[2]), text: line.trim() }]
+        return FLOOR_KEY.test(line) && !/^\s*#/.test(line) ? [{ line: index + 1, floor: null, text: line.trim() }] : []
+    }
+    return text.split('\n').flatMap(read)
+}
+
+/** What a workflow that runs the check with no floor is told to do, by `sssb pin` and `sssb doctor`. */
+export const NO_FLOOR_ADVICE =
+    "replace that step with the one in SSSB's 0.40.0 release notes, its env and the script lines that read it (an env " +
+    'alone checks nothing), so a pull request cannot run the check from an older @sssb/tools'
 
 /**
  * -1, 0 or 1 as `a` is below, at or above `b`, both `x.y.z`.
  * @param {string} a
  * @param {string} b
  */
-function compareVersions(a, b) {
+export function compareVersions(a, b) {
     const [x, y] = [a, b].map((v) => v.split('.').map(Number))
     for (let i = 0; i < 3; i++) if (x?.[i] !== y?.[i]) return (x?.[i] ?? 0) < (y?.[i] ?? 0) ? -1 : 1
     return 0
@@ -116,9 +177,7 @@ function compareVersions(a, b) {
  *   each workflow that holds a floor
  */
 export function raiseFloors(workflows, toolsSpec) {
-    // As the step reads it: each part at most nine digits. Written without leading zeros, as npm reads it.
-    const parts = /^[~^]?(\d{1,9})\.(\d{1,9})\.(\d{1,9})$/.exec(toolsSpec ?? '')
-    const bound = parts ? parts.slice(1).map(Number).join('.') : null
+    const bound = lowerBoundOf(toolsSpec)
     /** @type {Map<string, string>} */
     const texts = new Map()
     /** @type {Map<string, Change[]>} */
@@ -129,27 +188,23 @@ export function raiseFloors(workflows, toolsSpec) {
     for (const { file, text } of workflows) {
         /** @type {Change[]} */
         const here = []
-        const lines = text.split('\n').map((line, index) => {
-            const match = FLOOR_LINE.exec(line)
-            if (!match) {
-                if (FLOOR_KEY.test(line) && !/^\s*#/.test(line)) {
-                    found = true
-                    notes.push(
-                        `${file}:${index + 1}: a ${FLOOR} line this command cannot edit (\`${line.trim()}\`): write it ` +
-                            '`SSSB_TOOLS_FLOOR: x.y.z` on a line of its own, or raise it by hand',
-                    )
-                }
-                return line
-            }
+        const lines = text.split('\n')
+        for (const { line: number, floor, text: written } of floorLines(text)) {
             found = true
-            const [, prefix = '', floor = '', rest = ''] = match
-            const where = `${file}:${index + 1}`
+            const where = `${file}:${number}`
+            if (floor === null) {
+                notes.push(
+                    `${where}: a ${FLOOR} line this command cannot edit (\`${printable(written)}\`): write it ` +
+                        '`SSSB_TOOLS_FLOOR: x.y.z` on a line of its own, or raise it by hand',
+                )
+                continue
+            }
             if (bound === null) {
                 notes.push(
                     `${where}: ${FLOOR} left at ${floor}: package.json's @sssb/tools (${toolsSpec ?? 'none'}) is not a ` +
                         'registry version (^x.y.z, ~x.y.z or x.y.z), so there is nothing to raise it to',
                 )
-                return line
+                continue
             }
             const order = compareVersions(bound, floor)
             if (order < 0) {
@@ -157,23 +212,20 @@ export function raiseFloors(workflows, toolsSpec) {
                     `${where}: ${FLOOR} left at ${floor}, above package.json's @sssb/tools (${toolsSpec}): a floor is never ` +
                         `lowered, and the secret scan refuses that range until it is ${floor} or later`,
                 )
-                return line
+                continue
             }
             // At the bound already, however it is written (`0.040.0` is `0.40.0`): reported as already there, unedited.
-            here.push({ file, line: index + 1, what: FLOOR, from: floor, to: order === 0 ? floor : bound, floor: true })
-            return order === 0 ? line : `${prefix}${bound}${rest}`
-        })
+            here.push({ file, line: number, what: FLOOR, from: floor, to: order === 0 ? floor : bound, floor: true })
+            if (order !== 0)
+                lines[number - 1] = /** @type {string} */ (lines[number - 1]).replace(FLOOR_LINE, `$1${bound}$3`)
+        }
         if (here.length > 0) {
             texts.set(file, lines.join('\n'))
             changes.set(file, here)
         }
     }
     if (!found && workflows.some(({ text }) => text.includes('check-gitleaks')))
-        notes.push(
-            `no ${FLOOR} in .github/workflows, though a workflow runs sssb check-gitleaks: replace that step with the ` +
-                "one in SSSB's 0.40.0 release notes, its env and the script lines that read it (an env alone checks " +
-                'nothing), so a pull request cannot run the check from an older @sssb/tools',
-        )
+        notes.push(`no ${FLOOR} in .github/workflows, though a workflow runs sssb check-gitleaks: ${NO_FLOOR_ADVICE}`)
     return { texts, changes, notes }
 }
 
@@ -415,6 +467,43 @@ function pinApp(args, cwd = process.cwd()) {
     return takeAppDir(args, cwd)
 }
 
+/**
+ * What each person runs once the marketplace's pin has moved: their install stays where it was until they do
+ * (safeinsights/sssb#1278).
+ * @param {string} settings `.claude/settings.json`, with the pins raised
+ * @param {string[]} marketplaces the names the pins were raised in
+ * @param {string} repository `owner/name`, lowercased
+ * @param {string} commit
+ * @returns {string[]}
+ */
+function pluginAdvice(settings, marketplaces, repository, commit) {
+    const parsed = JSON.parse(settings)
+    const enabled = Object.entries(parsed.enabledPlugins ?? {})
+        .filter(([, on]) => on === true || (Array.isArray(on) && on.length > 0))
+        .map(([key]) => key)
+    const commands = marketplaces.flatMap((marketplace) => {
+        // The settings as parsed keep the last of a name written twice, which may not be the one whose pin was raised.
+        const source = parsed.extraKnownMarketplaces?.[marketplace]?.source
+        if (sourceRepository(source) !== repository) return []
+        const own = enabled.filter((key) => key.endsWith(`@${marketplace}`))
+        const plugins = own.length > 0 ? own : [`<plugin>@${marketplace}`]
+        const [add = '', ...updates] = pluginUpdateCommands({ source, ref: commit, marketplace, plugins })
+        // A url that is not printed leaves its `add` to the person, and the updates carry none.
+        return printsInCommand(source, repository)
+            ? [add, ...updates]
+            : [`(\`claude plugin marketplace add\` the ${nameWord(marketplace)} marketplace at ${commit})`, ...updates]
+    })
+    if (commands.length === 0) return []
+    return [
+        'Then each person updates their installed plugin, from this workspace, and restarts Claude Code:',
+        ...commands.map((command) => `  ${command}`),
+        '`claude plugin marketplace add` moves the marketplace to that commit: without it the update can answer that the ' +
+            'old one is already the latest. Where `claude plugin list` shows an install at user scope, end its `plugin ' +
+            `update\` with \`--scope user\`: ${USER_SCOPE_NOTE}. ${REFUSED_ADD_NOTE}. \`pnpm exec sssb doctor\` says ` +
+            'if a plugin is still behind.',
+    ]
+}
+
 /** @param {string} file */
 const readIfThere = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null)
 
@@ -470,20 +559,13 @@ export async function run(args) {
 
     const settingsText = readIfThere(path.join(root, ...SETTINGS.split('/')))
     const workflows = workflowFiles(root)
-    // What the generated secret-scan step reads, as it reads it: the root's devDependencies.
-    let tools
-    try {
-        tools = readJson(path.join(root, 'package.json')).devDependencies?.['@sssb/tools']
-    } catch {
-        tools = null
-    }
     const plan = planPins({
         commit,
         version,
         repository,
         workflows,
         settings: settingsText === null ? null : { file: SETTINGS, text: settingsText },
-        toolsSpec: typeof tools === 'string' ? tools : null,
+        toolsSpec: toolsSpecOf(root),
     })
     if (plan.refusals.length > 0) {
         throw new UsageError(
@@ -546,12 +628,10 @@ export async function run(args) {
         )
     else {
         console.log(`Raised ${moved} pin(s) to ${commit}. Review the diff, then commit it with the package versions.`)
-        if (marketplaces.length > 0) {
-            console.log(
-                'Then each person updates their installed plugin and restarts Claude Code: ' +
-                    `\`claude plugin marketplace update ${marketplaces[0]}\`, then \`claude plugin update <plugin>@${marketplaces[0]} --scope project\``,
-            )
-        }
+        const raised = plan.files.find(({ file }) => file === SETTINGS)
+        if (raised !== undefined && marketplaces.length > 0)
+            for (const line of pluginAdvice(raised.text, [...new Set(marketplaces)], repository, commit))
+                console.log(line)
     }
     return 0
 }

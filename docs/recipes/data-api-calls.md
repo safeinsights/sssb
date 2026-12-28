@@ -65,9 +65,10 @@ const [newest, [count]] = await db.withTenant(
 )
 ```
 
-Those two are two calls, sent together, so the request waits for one. `keysetPage` and the bell's feed already read this
-way. Use it for a read a person waits for, in an app that may run on the Data API. On `pg` and in `pnpm dev` it is a
-read-only transaction, and saves nothing there.
+Those two are two calls, sent together, so the request waits for one. `keysetPage`, the bell's feed and SSSB's reads
+of agreements, notification preferences, a team's time zone and the people directory already read this way. Use it for a
+read a person waits for, in an app that may run on the Data API. On `pg` and in `pnpm dev` it is a read-only transaction,
+and saves nothing there.
 
 - **Its statements stand alone.** Nothing one sets, locks or writes is there for the next. A read that must see your own
   write, or hold a lock while something else is done, stays in an ordinary `withTenant`.
@@ -87,8 +88,9 @@ read-only transaction, and saves nothing there.
 Under the identity provider's organizations, the auth port reads the session's team on every request.
 `sessionOrgOf(db, user)` from `@sssb/kit/db/session-scope` answers from that row, and `sessionTenantOf` for the tenant
 alone; hand them the `user` the auth port returned, itself and not a copy. The generated app's
-`apps/starter/src/app/api/items/route.ts` does. Under a fixed org source the port reads no row, so they read as the two
-lookups do.
+`apps/starter/src/app/api/items/route.ts` does. Under a fixed org source the port reads no row, so each makes one read,
+`sessionOrgOf` of the tenant and the team together (safeinsights/sssb#1313). A list there is 2 calls on a warm server and
+3 on a new one, as under the provider's organizations, where the two lookups one after the other make it 3 and 4.
 
 ## One transaction, not one after another
 
@@ -105,8 +107,8 @@ other does, where a failed statement is tried again, or where a job commits in b
 
 ## A list and its total
 
-Give the page's query the total as a column. A second statement for the count would be one call more in read-only work,
-and four in an ordinary `withTenant`.
+Give the page's query the total as a column, as SSSB's bell does its unread count. A second statement for the count
+would be one call more in read-only work, and four in an ordinary `withTenant`.
 
 ```ts
 const page = await keysetPage(db, { tenantId: org.tenantId, after, limit }, (trx) =>
@@ -220,6 +222,3 @@ ordinary `withTenant`, never a read-only one.
 A first read sent beside the read of the caller's role, and thrown away if the role turns out otherwise, is not here: a
 safe form has to settle the abandoned read without letting the refusal depend on it, and no route has been shown to need
 it.
-
-The kit's bell feed still reads its list and its unread count as two statements, now two calls sent together
-(safeinsights/sssb#1258).

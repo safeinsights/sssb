@@ -37,7 +37,9 @@ describe('the job-schedules check', () => {
         const problems = seedOnlyScheduleProblems(seeded, {}, KINDS)
         expect(problems).toHaveLength(1)
         expect(problems[0]).toMatch(/'export-dockets' \(harbor\/depot, lakeside\/wharf\)/)
-        expect(problems[0]).toMatch(/teamSchedules in src\/app-config\/jobs\.ts/)
+        expect(problems[0]).toMatch(
+            /teamSchedules in the jobs seam \(src\/app-config\/jobs\.ts, or the job-settings\.ts/,
+        )
         expect(problems[0]).toMatch(/ensureTeamSchedule from @sssb\/kit\/db\/schedules/)
     })
 })

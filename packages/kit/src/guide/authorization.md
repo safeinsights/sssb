@@ -50,7 +50,8 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   where the tenant alone is needed. Pass the very `user` the auth port returned: the port has just read the session's
   team, and the two answer from that row with no database call, where `tenantIdForSlug` and then `orgIdForSlug`
   (`@sssb/kit/db/tenant-lookup`, `@sssb/kit/db/org-lookup`), as good otherwise, make one each. For a copy of the user,
-  under a fixed org source, or once the kit has written any team or tenant row since, they read as those do. Call the lookup on each request, before
+  under a fixed org source, or once the kit has written any team or tenant row since, each makes one read, `sessionOrgOf`
+  of the tenant and the team together. Call the lookup on each request, before
   `authorize`: the kit's reads note in the process which row the session's slugs name, and the id is checked against
   that. For a person with standing anything else is refused with a 403 when it runs: another org's slug or id, and an
   id, or a tenant id, read with a query of your own or taken from a lookup cached across requests (`unstable_cache`,
@@ -63,7 +64,9 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   act in another org a person switches to it, and a person who must be judged in an org their session is not in (a
   token bound to it) is built with `abilityActorFromCredential`, which reads their standing there. A unit test that
   mocks those lookups tells the kit which row the session's org is with `noteSessionOrg` from
-  `@sssb/kit/testing/session-org`, passing the ids the mocks answer; never call it outside a test.
+  `@sssb/kit/testing/session-org`, passing the ids the mocks answer; never call it outside a test. It also
+  mocks `orgBindingsForSlugs` (`@sssb/kit/db/org-lookup`), the read `sessionOrgOf` makes first, as `async () => []`:
+  finding nothing there, `sessionOrgOf` asks the mocked `tenantIdForSlug` and `orgIdForSlug`.
 - Two checks hold the rule above. The conformance suite's `org-id-sources` check reads each module of `src` and
   `config` (tests, `src/app-config/db/` and `src/demo-static/` aside) and fails three things:
     - a query of the app's own on `organizations` or `tenants`;
@@ -206,7 +209,10 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   where they have something to see.
 - In `appAbilityRules`, grant org-scoped access through the `sameOrg` you are handed, never by a role alone: `sameOrg` is
   false for a person without standing, and a rule that grants because a role is not some other role would grant
-  `none` too.
+  `none` too. A rule that turns on a role asks the role, `!actor.restricted` and `sameOrg`:
+  `canManageOrg(actor.role) && !actor.restricted && sameOrg(subject)` (`canManageOrg`, `@sssb/kit/core/roles`), under the
+  action the route authorizes. The actions are a closed set, so an act with no verb of its own that only a team's admins
+  and staff may do to a record (assigning it, say) is `manage` on its subject.
 - Under a fixed org source (`params.auth.orgSource` `'fixed'`) everyone has the role `none` or `restricted`, and both
   are restricted (`AuthUser.restricted` and the actor's `restricted`), so `restricted` cannot tell your own admins from
   anyone else. Grant your own people from your own data (a field on the subject, such as its publishers; your own table

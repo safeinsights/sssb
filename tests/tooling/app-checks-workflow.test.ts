@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
+import { fakeGhPr } from '../support/fake-gh-pr'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
 /**
@@ -624,8 +625,16 @@ describe('the integration fast path', () => {
         expect(steps[2]).toMatchObject({
             id: 'int',
             run: 'bash .github/scripts/int-pr.sh',
-            env: { EVENT_NAME: '${{ github.event_name }}', BASE_REF: '${{ github.base_ref }}' },
+            env: {
+                EVENT_NAME: '${{ github.event_name }}',
+                BASE_REF: '${{ github.base_ref }}',
+                PR_NUMBER: '${{ github.event.pull_request.number }}',
+                REPO: '${{ github.repository }}',
+                GH_TOKEN: '${{ github.token }}',
+            },
         })
+        // The script reads the pull request's current base (safeinsights/sssb#1180): a read, and nothing wider.
+        expect(checks.jobs[id]!.permissions).toEqual({ contents: 'read', 'pull-requests': 'read' })
         // No continue-on-error: a script that fails fails the job, red rather than fast.
         expect(steps[2]).not.toHaveProperty('continue-on-error')
         expect(steps[2]!.if).toBeUndefined()
@@ -668,12 +677,19 @@ describe('the integration fast path', () => {
     // The script itself, as the runner runs it. The answer the workflow reads is the one in $GITHUB_OUTPUT, so that is
     // the one judged, each case with a file of its own (never the runner's, when this suite runs in CI); what it prints
     // must say the same.
-    const decide = (env: Record<string, string>) => {
+    const decide = (env: Record<string, string>, current: string | null = env['BASE_REF'] ?? '') => {
         const output = path.join(makeTestTmpDir('sssb-int-pr-'), 'output')
         writeFileSync(output, '')
         const result = spawnSync('bash', [path.join(ROOT, '.github/scripts/int-pr.sh')], {
             // The runner's environment, with the script's inputs only as each case gives them.
-            env: { ...process.env, EVENT_NAME: '', BASE_REF: '', GITHUB_OUTPUT: output, ...env },
+            env: {
+                ...process.env,
+                ...fakeGhPr({ base: current }),
+                EVENT_NAME: '',
+                BASE_REF: '',
+                GITHUB_OUTPUT: output,
+                ...env,
+            },
             encoding: 'utf8',
         })
         expect(result.status, result.stderr).toBe(0)
@@ -697,6 +713,32 @@ describe('the integration fast path', () => {
         ['no base', ''],
     ])('does not take it on a pull request into %s', (_label, base) => {
         expect(decide({ EVENT_NAME: 'pull_request', BASE_REF: base })).toBe('false')
+    })
+
+    // A re-run reuses its event, so after a retarget the run's base is the OLD one (safeinsights/sssb#1180): the fast path
+    // is taken only where the pull request's base NOW is an integration branch too.
+    it.each([
+        ['retargeted at main', 'main'],
+        ['retargeted at a look-alike', 'int-a/b'],
+        ['unreadable: the API fails', null],
+        ['unreadable: the API answers nothing', ''],
+        ['unreadable: the API answers null', 'null'],
+    ])('does not take it on a run into an integration branch whose pull request is now %s', (_label, current) => {
+        expect(decide({ EVENT_NAME: 'pull_request', BASE_REF: 'int-p2-wave4' }, current)).toBe('false')
+    })
+
+    it('takes it on a run whose pull request moved between integration branches', () => {
+        expect(decide({ EVENT_NAME: 'pull_request', BASE_REF: 'int-a' }, 'int-b')).toBe('true')
+    })
+
+    // The read can only take the fast path away: a run that started with a base of `main` does its whole work even if the
+    // pull request has since moved into an integration branch.
+    it('does not take it on a run that started into main, whatever the base is now', () => {
+        expect(decide({ EVENT_NAME: 'pull_request', BASE_REF: 'main' }, 'int-p2-wave4')).toBe('false')
+    })
+
+    it.each(['', '7; true', 'x'])('does not take it with no pull request number to ask by: %j', (number) => {
+        expect(decide({ EVENT_NAME: 'pull_request', BASE_REF: 'int-x', PR_NUMBER: number })).toBe('false')
     })
 
     it.each(['push', 'workflow_dispatch', ''])('never takes it on a %s event, whatever the base', (event) => {

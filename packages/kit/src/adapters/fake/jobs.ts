@@ -61,7 +61,7 @@ const fakeJobNotifier: JobNotifier = {
 }
 
 /**
- * Notify the job's org admins that a user-facing job reached a terminal state. Best-effort:
+ * Notify the job's org's admins and staff that a user-facing job reached a terminal state. Best-effort:
  * a notification failure must never fail the job. The fan-out module is DYNAMICALLY imported so this
  * adapter never statically depends on @/server-lib/notify (which pulls @/adapters via defer/sms) — the
  * dispatchWebhook dynamic-import trick that keeps the fake off the @/adapters cycle. The seam filters
@@ -236,8 +236,8 @@ export interface PendingBuild {
  * tenants whose org is NOT a service-managed one (or has no org at all), oldest-first, joined to
  * tenant/org slugs. Deliberately reaches past the tenant RLS scope via the raw god-view handle —
  * same simulated-mode-only justification as listWorldJobs, beside which it lives. Excluding the
- * service-managed orgs keeps the two actors' pools disjoint (see serviceManagedOrgSlugs in
- * src/app-config/jobs.ts).
+ * service-managed orgs keeps the two actors' pools disjoint (see serviceManagedOrgSlugs, which the
+ * jobs seam exports).
  */
 export async function listPendingBuilds(): Promise<PendingBuild[]> {
     await fakeDb.ready()

@@ -22,7 +22,7 @@ export const jobHandlers: Record<string, JobHandler> = {
 }
 
 /**
- * Org slugs whose jobs are served by a dedicated service actor, excluded from the generic pending-build
- * pool. EMPTY: this app registers no actors, so no org is service-managed.
+ * The kinds' settings (schedules, notices, retries, service-managed orgs) are declared in ./job-settings.ts, which
+ * loads no handler. Declare them there, not here.
  */
-export const serviceManagedOrgSlugs: readonly string[] = []
+export * from './job-settings'

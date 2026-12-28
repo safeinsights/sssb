@@ -50,6 +50,19 @@ describe('the org rows, read for the configured auth port', () => {
         expect(lookups.calls).toBe(4)
     })
 
+    it('reads again in the same render once the simulated world has changed (safeinsights/sssb#1260)', async () => {
+        const { orgRowsOf } = await import('./org-rows')
+        const { leaveWorld } = await import('./world-epoch')
+        const rows = orgRowsOf({} as DbPort)
+        render.scope = new Map()
+        await rows.bindings(['depot'], 'harbor')
+        // A Simulator reset between two reads of one render: the first row's ids went with its world.
+        leaveWorld()
+        await rows.bindings(['depot'], 'harbor')
+        await rows.bindings(['depot'], 'harbor')
+        expect(lookups.calls).toBe(2)
+    })
+
     it('shares nothing outside a render, and forgets a failed read', async () => {
         const { orgRowsOf } = await import('./org-rows')
         const rows = orgRowsOf({} as DbPort)

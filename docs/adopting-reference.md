@@ -165,7 +165,8 @@ ends as the signal asked.
   after the scan; the step refuses a range whose lower bound is below its `SSSB_TOOLS_FLOOR`, the release that wrote it
   or the one `sssb pin` last raised it to,
   naming both, so a pull request cannot lower the range to a release whose check lacks a later pass and run its own
-  check from it; lowering the floor is an edit to the workflow, and `sssb pin` raises it), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
+  check from it; lowering the floor is an edit to the workflow, and `sssb pin` raises it; `sssb doctor` reports a
+  floor below the range's lower bound, and a `sssb check-gitleaks` run with none), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
   one value and one rule, fails a `.gitleaksignore`, and proves each entry with gitleaks: the value is skipped and a
   near-miss of it is reported. Each entry's value and rule needs a case in `.gitleaks-probe.json` (the generated
   `.gitleaks.toml`'s comment shows one); a workspace with no entries needs no file. The scan reads every changed line:
@@ -335,7 +336,7 @@ of the starter are still reachable by anyone who opens your app or your static d
 
 | What survives                                                | Where it lives                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Where it shows                                                                                 |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| The seed world: two tenants, three teams, 4 people           | `apps/<app>/src/seed/index.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | every sign-in picker (the app's, the static demo's, the Simulator's People tab); tenant themes |
+| The seed world: two tenants, three teams, 5 people           | `apps/<app>/src/seed/index.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | every sign-in picker (the app's, the static demo's, the Simulator's People tab); tenant themes |
 | The welcome subtitle                                         | `welcome.subtitle` in `apps/<app>/messages/en.json` + `es.json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | the app's root page AND the static demo's first screen — they share one component              |
 | The Items slice (`pnpm exec sssb remove-items` takes it out) | `apps/<app>/src/components/items-card.tsx`, `apps/<app>/src/app/api/items/route.ts`, `apps/<app>/src/domain/db/items.ts`, the dashboard route's `page.tsx` and `dashboard-glue.tsx` under `apps/<app>/src/app/`, the `Item` case in `apps/<app>/src/app-config/abilities.ts`, the `item.created` audit verb in `apps/<app>/src/app-config/audit.ts`, the table, migrations and RLS proofs under `apps/<app>/src/app-config/db/`, the `items` and `auditActions` namespaces in both catalogs and in `APP_NAMESPACES` (`apps/<app>/src/app-config/messages.ts`) | every signed-in person's dashboard                                                             |
 | The static demo's composition root                           | `apps/<app>/src/demo-static/app.tsx`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | the whole `file://` demo: it passes `nav={null}`, the starter's welcome screen and Items card  |
@@ -468,10 +469,14 @@ than `isolated`, pnpm's default (`pnp` or `hoisted`, from `pnpm-workspace.yaml`,
 or a `--config.node-linker` flag): every app needs its own `@sssb/kit` linked to its own seam, which `hoisted` cannot
 give, and under `pnp` scripts run under Plug'n'Play, where Vitest's listing never finishes; nothing else is checked
 until it is. It fails the same way while `.pnp.cjs` is left at the root, since `pnpm run` keeps loading it after the
-setting is gone: delete it and reinstall. Each `vitest list` doctor runs is stopped after 120 seconds, with every
-process it started (on macOS and Linux; on Windows only Vitest's own process; `SSSB_DOCTOR_VITEST_TIMEOUT`, in
-seconds, changes the limit), so a listing that never finishes is a problem doctor names rather than a hang; after one
-listing runs out of time, doctor does not wait on the rest. It also fails a second copy of
+setting is gone: delete it and reinstall. Test names are listed only from the files that can prove a check, your
+`apps/<app>/src/sssb.conformance.test.ts` and the files under `apps/<app>/tests/contract/`, so doctor imports no other
+test file (one that throws as it is collected is your test run's to report). Each `vitest list` doctor runs is stopped
+after 120 seconds, or 600 under `sssb ci`, which the workflow runs (its caller cannot set the variable below, since an
+`env` of yours does not reach a reusable workflow). It is stopped with every process it started (on macOS and Linux; on
+Windows only Vitest's own process), and `SSSB_DOCTOR_VITEST_TIMEOUT`, in seconds, sets the limit in either place. So a
+listing that never finishes is a problem doctor names rather than a hang: it says doctor could not tell, never that
+tests would not run, and after one listing runs out of time, doctor does not wait on the rest. It also fails a second copy of
 any peer `@sssb/kit` declares (React, Next,
 Kysely...), an importer of the framework anywhere in the workspace that does not run on its own seam or declares it as
 a `link:` (which the next `pnpm add <pkg>` for the app unlinks) or by a name that no workspace package, or several,
@@ -625,6 +630,7 @@ a lint fence enforces the direction. Each module there is the app-side half of o
 | `db/rls-proofs.ts`                            | tenant-isolation proofs for those tables                                                                                                                                                                                      | an empty async body                                 |
 | `personal-data.ts`                            | the personal-data policy, and every table classified: what erasure does to the tables that name a person (required)                                                                                                           | `tables: []`, `noPersonalData: [...]`, `covers: []` |
 | `jobs.ts`                                     | your background job kinds + handlers                                                                                                                                                                                          | `[] as const`, `{}`                                 |
+| `job-settings.ts`                             | what `jobs.ts` re-exports about those kinds: schedules, notices, retries; it loads no handler                                                                                                                                 | `serviceManagedOrgSlugs = []`                       |
 | `digest.ts`                                   | the rows the framework's scheduled digest summarizes                                                                                                                                                                          | `async () => []`                                    |
 | `actors.ts`                                   | your simulated counterparties for dev/demo                                                                                                                                                                                    | `actors = []`, `type ActorId = never`               |
 | `simulator.ts`                                | your extra Simulator tabs + feature flags                                                                                                                                                                                     | `flags = []`                                        |
@@ -1608,11 +1614,11 @@ exist, a changed or mistyped setting (a migrator of your own infra needs `AUTH_T
     - a token or email sender is judged as a session: the configured role, while the provider still has the account
       (a banned one has none).
 
-    So the org has no admins, and SSSB's notifications addressed to them (`notifyAdmins`) reach no one. Neither role may
+    So the org has no admins or staff, and SSSB's notifications addressed to them (`notifyAdmins`) reach no one. Neither role may
     submit a `Job` through SSSB's rules (creating one needs a member who is not restricted), so a job a person starts is
     one your own rules let them start: authorize it on a subject of your app's, and pass `submitJob` their id as
     `requestedBy`. Its end then goes to them, while they still have standing. A job no person submitted, a scheduled
-    run, has no one to tell, so set its kind's `jobNotify` to `'never'` (`apps/<app>/src/app-config/jobs.ts`) to skip the
+    run, has no one to tell, so set its kind's `jobNotify` to `'never'` (`apps/<app>/src/app-config/job-settings.ts`) to skip the
     lookup. The scheduled digest email goes to an org admin, or else the first member, so in a deployment it has no
     recipient. Address your own notifications to the people your app knows (`notifyMember` with a membership you
     build).
@@ -1680,8 +1686,9 @@ session's org slug, or the id the kit's latest read gave it: what `sessionOrgOf(
 (`@sssb/kit/db/session-scope`), or `orgIdForSlug` after `tenantIdForSlug`, on the request in hand. An id from a query
 of your own, or from a lookup cached across requests, is refused once it is stale, and where the process holds no such
 read, which under a fixed org source means every person on a fresh server instance (the guide's "Authorization" section).
-A route test that mocks `tenantIdForSlug` and `orgIdForSlug`, which `sessionOrgOf` falls back to, says which row they stand for with `noteSessionOrg` from
-`@sssb/kit/testing/session-org`.
+A route test that mocks `tenantIdForSlug` and `orgIdForSlug` says which row they stand for with `noteSessionOrg` from
+`@sssb/kit/testing/session-org`, and mocks `orgBindingsForSlugs` beside `orgIdForSlug` to answer `[]`: `sessionOrgOf` asks
+it first, and the two only where it finds nothing.
 
 **An identity-provider instance shared with another product admits all its users.** Everyone who can sign in to the
 instance is a signed-in person of your app. With a fixed org source, each of them is placed in your home org with the
@@ -1794,7 +1801,11 @@ handed, a `styles` function over SSSB's styles for that component rather than re
 check computes every pair above for the theme with no tenant and each seed tenant's, through the theme's variant
 resolver (the app's, where the `themeFunctions` it passes the conformance suite has one) and the CSS variables
 Mantine's provider and SSSB's write, plus every colour of each variant the suite's `themeVariants` names at 4.5:1, and
-fails the app naming each control below its minimum; SSSB's own test of its theme runs the same computation.
+fails the app naming each control below its minimum; SSSB's own test of its theme runs the same computation. The
+computation is also `themeContrastFailures` from `@sssb/kit/theme-contrast`, for a tool that builds a brand outside a
+test. An override may name two settings of SSSB's under `other`, both judged: `sssbMainButtonVariant`, the Mantine
+variant of SSSB's main buttons, and `sssbAvatar`, the fill behind the user menu's white initials (the guide's `ui`
+topic).
 
 ### The display time zone: `params.ui.timeZone`
 
@@ -2018,7 +2029,9 @@ in them. The steps say why each is there:
    `@sssb/eslint-plugin`) are not all at one version; `@sssb/cdk` and the infra's `@sssb/tools` are checked when
    `SssbApp` synthesizes, which refuses a version other than its own.
 3. **Refresh the app guide's copy**: `pnpm exec sssb guide` from the workspace root, then read the diff of
-   `.claude/sssb-guide.md`. Those are the rules every agent in your repository follows, and they change only through
+   `.claude/sssb-guide.md` and its topic files. Every file's first line is a stamp that changes each release
+   (`sssb guide --check` reads it in each), so `git diff -I'^<!-- sssb-guide sha256:'` shows only the text that changed,
+   and `git status` a new topic. Those are the rules every agent in your repository follows, and they change only through
    a diff of your own; `sssb doctor` fails until the copy is the installed kit's.
 4. **Raise both pins to the release commit**, the commit of SSSB's repository the release was cut from: `pnpm exec sssb pin`
    from the workspace root (after the install in step 2, which brings the kit it reads). Your CI's `sssb` job calls SSSB's
@@ -2037,8 +2050,23 @@ in them. The steps say why each is there:
    the lower bound of your root `package.json`'s `@sssb/tools` range, and never lowers it: the check then refuses any
    range below that. A workflow generated before the floor has none, and the command says so: the floor is 0.40.0's optional
    scaffold entry, which replaces the whole check step, its `env` and the script lines that read it, since an `env` alone
-   checks nothing (safeinsights/sssb#1114). Then each person updates their installed plugin: `claude plugin marketplace update sssb`, then
-   `claude plugin update sssb@sssb --scope project`, and restarts Claude Code (the update applies on restart).
+   checks nothing (safeinsights/sssb#1114). Then each person updates their installed plugin, from the workspace, and
+   restarts Claude Code (the update applies on restart). `<commit>` is the `ref` now in `.claude/settings.json`:
+
+    ```sh
+    claude plugin marketplace add 'safeinsights/sssb#<commit>' --scope project
+    claude plugin marketplace update sssb
+    claude plugin update sssb@sssb --scope project
+    ```
+
+    The first command moves the marketplace to that commit. Without it `claude plugin update` can answer that the old one
+    is already the latest, so run all three now if an earlier upgrade left your plugin behind. Where `claude plugin list`
+    shows the install at user scope, end the last command with `--scope user`: a user-scope install is one copy for every
+    workspace on this machine. Where `claude plugin marketplace add` is refused,
+    your user or managed settings declare that marketplace differently: change that entry, then run it again.
+    `pnpm exec sssb doctor` says if a plugin is still behind, and prints these
+    commands with the commit filled in.
+
 5. **Apply each required entry's "To adopt"**, and each optional one's you choose, section by section (an optional
    entry asks nothing of you: leaving it breaks nothing):
     - **Seam changes**: what your app must say or satisfy to build (next section). `pnpm typecheck` and `pnpm lint`

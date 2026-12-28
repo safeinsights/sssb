@@ -245,6 +245,34 @@ test('static shell: an audit event recorded after the world clock advanced is da
     await expect(auditList).not.toContainText(day(0))
 })
 
+test("static shell: the nightly sweep closes a ticket left waiting a month, on the trail as the scheduler's", async ({
+    page,
+}) => {
+    await page.goto(indexUrl)
+    await page.getByTestId('dashboard-link').click()
+    await page.getByTestId('person-person-admin').click()
+    const status = page.getByTestId('ticket-status-NW-1039')
+    await expect(status).toHaveValue(appMessage('en', 'tickets.statusPending'))
+
+    // Five weeks on the world's clock: the desk's schedule runs the sweep at each step, and the last finds the ticket idle.
+    await page.getByTestId('simulator-pill').click()
+    await page.getByTestId('simulator-tab-jobs').click()
+    for (let week = 1; week <= 5; week += 1) {
+        await page.getByTestId('simulator-clock-advance-week').click()
+        await expect(page.getByTestId('simulator-clock-offset')).toContainText(`+${week * 168}h`)
+    }
+    await expect(status).toHaveValue(appMessage('en', 'tickets.statusResolved'))
+
+    await page.getByTestId('simulator-tab-events').click()
+    const row = page
+        .getByTestId('audit-list')
+        .locator('[data-testid^="audit-toggle-"]')
+        .filter({ hasText: 'ticket.updated' })
+    await expect(row).toHaveCount(1)
+    await row.click()
+    await expect(page.getByTestId('audit-list')).toContainText('system:scheduler')
+})
+
 test('static shell: composing an inbound email to northwind.frontline+support opens a ticket + audit (twin parity)', async ({
     page,
 }) => {

@@ -16,10 +16,29 @@ import { yamlString } from './yaml.js'
  * which stops the others, so a second failure shows only once the first is fixed); the steps after the group stop at
  * the first red, since they would run against a tree known to be broken.
  */
-const VERIFY =
-    "concurrently --group 'pnpm:typecheck' 'pnpm:lint' 'pnpm:test:coverage' 'pnpm:knip' " +
-    "'pnpm:jscpd' 'pnpm:check:fences' 'pnpm:sssb:doctor' 'pnpm:check:e2e' 'pnpm:synth' && pnpm test:contract && " +
-    'pnpm test:e2e && pnpm build:demo-static && pnpm check:demo-size && pnpm e2e:demo-static'
+const VERIFY_TOGETHER = [
+    'typecheck',
+    'lint',
+    'test:coverage',
+    'knip',
+    'jscpd',
+    'check:fences',
+    'sssb:doctor',
+    'check:e2e',
+    'synth',
+]
+const VERIFY_IN_TURN = ['test:contract', 'test:e2e', 'build:demo-static', 'check:demo-size', 'e2e:demo-static']
+// A green run ends by naming every script it ran, so the end of a long log says what was checked (and what to run alone).
+// Not `echo`, which pack and consume's gate check refuses in `verify`.
+const VERIFY_PASSED = [
+    'verify passed, every script ran green:',
+    ...[...VERIFY_TOGETHER, ...VERIFY_IN_TURN].map((s) => `  ${s}`),
+]
+const VERIFY = [
+    `concurrently --group ${VERIFY_TOGETHER.map((script) => `'pnpm:${script}'`).join(' ')}`,
+    ...VERIFY_IN_TURN.map((script) => `pnpm ${script}`),
+    `node -e "console.log('${VERIFY_PASSED.join('\\n')}')"`,
+].join(' && ')
 
 /**
  * @typedef {{

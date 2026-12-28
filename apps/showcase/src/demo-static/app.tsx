@@ -46,10 +46,12 @@ import { useMailFrom } from '../components/mail-from'
 import { WelcomeScreen } from '../components/welcome-screen'
 import { staffOrgSlug } from '../app-config/abilities'
 import { actors, analyzerOrgSlug } from '../app-config/actors'
+import { jobNotify, teamSchedules } from '../app-config/job-settings'
 import { ticketAssignStatic } from '../app-config/presets/operations/ticket-assign/static'
 import { actorsHeldFlag, tabs as appSimulatorTabs } from '../app-config/simulator'
 import { type EscalationStatus, escalationMachine } from '../domain/escalations'
 import { TICKET_PAGE_SIZE, nextTicketRef, type TicketStatus } from '../domain/tickets'
+import { closeIdleDemoTickets } from './close-idle-tickets'
 import { applyDemoTicketChanges, type DemoTicket } from './ticket-changes'
 import { ticketOfTeam } from './ticket-lookup'
 
@@ -262,6 +264,11 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
     const world = useDemoWorld({
         secondFactor,
         inboundHandlers: { support: ticketFromEmail('open'), feedback: ticketFromEmail('resolved') },
+        // The nightly sweep's schedule and notices, as the server's, and what its handler does: the world runs the job, and
+        // this applies it to the desk's own tickets. Advance the clock past a month to see it close the waiting one.
+        teamSchedules,
+        jobNotify,
+        onJobCompleted: (job, effects) => closeIdleDemoTickets(job, demoTickets, setDemoTickets, effects),
         // Static halves of the app's demo-preset operation kinds — the twins of the server halves on
         // @sssb/app-config/preset-operations. Built from THIS render's rows, like the inbound twins above.
         presetOperations: {
@@ -547,6 +554,7 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
                                 orgSlug: activeOrgSlug,
                                 changes,
                                 actor: { id: person.id, name: world.name },
+                                at: new Date(Date.now() + world.clock.offsetMs).toISOString(),
                             },
                             {
                                 setTickets: setDemoTickets,
@@ -596,7 +604,7 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
                             requesterOrgId: activeOrgSlug,
                             responderOrgId: responderOrgSlug,
                         })
-                        // The escalation lands on the RECEIVING team — notify its admins.
+                        // The escalation lands on the RECEIVING team — notify its admins and staff.
                         world.notifyAdminsOf(responderOrgSlug, 'escalation.received', {
                             escalationId: id,
                             subject,

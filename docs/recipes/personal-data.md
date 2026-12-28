@@ -51,8 +51,8 @@ Four rules the routes keep, each with a test in the kit's `personal-data-handler
   (`@sssb/kit/server-lib/route-respond`) maps, for the kit's handlers and for an app's `respond.ts` that calls it;
   `PersonalDataExportUnavailableError` (storage `none`) is a 501, which the kit's `askForCopy` answers for every route that asks for a copy.
 
-A team admin pauses a held erasure of a member of their team, as that team (`by: 'team-admin'` and the admin's active
-org); the service checks the person is in it, and the route answers that refusal as a missing request too. The held
+A team's admin or staff pauses a held erasure of a member of their team, as that team (`by: 'team-admin'` for both, and
+their active org); the service checks the person is in it, and the route answers that refusal as a missing request too. The held
 notice's link (`NotificationBell`'s `hrefFor`) leads to the page that holds the pause.
 
 ## 2. The inventory's hook
@@ -96,8 +96,10 @@ and the hook answers `pending` until the teardown has finished (`docs/recipes/wo
 
 ## 3. What to check
 
-- `expectPersonErased` (`@sssb/kit/testing`) in the app's own test, over a person with rows in every table the inventory
-  lists: it names each column that still holds their id or an address.
+- `erasePerson`, then `expectPersonErased` (`@sssb/kit/testing`), in the app's own test, over a person with rows in every
+  table the inventory lists: the first runs a whole erasure, and the second names each column that still holds their id or
+  an address. The app guide's `personal-data` topic shows the pair; the hook above gets a fake of the outside tool as
+  `erasePerson`'s `{ app: { crm } }`.
 - The conformance suite's `personal-data` check: static (every table classified) and dynamic (each seed person erased
   on a throwaway database; the starter's seed holds no Items rows, so give it some).
 - The cutover rows `erasure-log-key` and `erasure-restore-drill` (`docs/cutover-checklist.md`): the key that keys the

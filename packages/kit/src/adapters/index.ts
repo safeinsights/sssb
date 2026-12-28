@@ -93,16 +93,29 @@ if (isSimulated && process.env.NODE_ENV === 'production' && !isDemoMode && !isE2
 // for a demo build or an e2e run and catastrophic anywhere else, and the two are indistinguishable from
 // inside the process — so say so loudly rather than starting quietly. Whoever is reading logs when this
 // turns out to be the wrong machine will see it.
+//
+// ONCE A BUILD, ONCE A SERVER (safeinsights/sssb#1272). `next build` loads this module in many worker processes,
+// so `@sssb/tools/next` says it in the build's main process and marks the environment its workers inherit with that
+// process's id. The mark silences this copy only in a build, and only in a child of the process it names, so one left in
+// the environment by anything else silences nothing: a server says it for itself.
 if (isSimulated && process.env.NODE_ENV === 'production') {
+    const saidByTheBuild =
+        process.env['NEXT_PHASE'] === 'phase-production-build' &&
+        process.env['SSSB_FAKE_ADAPTERS_SAID'] === String(process.ppid)
+    // Pages and route handlers each load a copy of this module in one server (../core/process-state).
+    const banner = processState('fake-adapters-banner:v1', () => ({ said: false }))
     const bypass = isDemoMode ? 'DEMO_MODE=1' : 'E2E_BUILD=1'
-    console.warn(
-        `\n${'!'.repeat(80)}\n` +
-            `FAKE ADAPTERS IN A PRODUCTION BUILD — bypass active: ${bypass}\n` +
-            `Sign-in is passwordless person switching; there is no real authentication.\n` +
-            `This is correct for a demo build or the e2e suite. If this is a real deployment,\n` +
-            `stop it now and set APP_MODE=real.\n` +
-            `${'!'.repeat(80)}\n`,
-    )
+    if (!saidByTheBuild && !banner.said) {
+        banner.said = true
+        console.warn(
+            `\n${'!'.repeat(80)}\n` +
+                `FAKE ADAPTERS IN A PRODUCTION BUILD — bypass active: ${bypass}\n` +
+                `Sign-in is passwordless person switching; there is no real authentication.\n` +
+                `This is correct for a demo build or the e2e suite. If this is a real deployment,\n` +
+                `stop it now and set APP_MODE=real.\n` +
+                `${'!'.repeat(80)}\n`,
+        )
+    }
 }
 
 const real =

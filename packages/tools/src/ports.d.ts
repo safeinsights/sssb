@@ -45,6 +45,16 @@ export declare function portForRoot(
 ): number
 
 /**
+ * What `sssb doctor` says of an app's slot: the port the checkout holding `appDir` uses for it under `env`, and why
+ * (`<SLOT>_PORT`, a linked worktree's derived port, or the slot's default).
+ */
+export declare function describePort(
+    appDir: string,
+    service: PortDeclaration,
+    env?: Record<string, string | undefined>,
+): { port: number; line: string }
+
+/**
  * The port THIS checkout (found from the working directory) should use for a service. With no argument, the service
  * the app around the working directory declares (the nearest package.json that declares a port, up to the checkout root): the app's own, from a Playwright config or a test run from the
  * app's directory.

@@ -46,6 +46,7 @@ vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: async () => 'ten
 vi.mock('@sssb/kit/db/org-lookup', async () => {
     const { staffOrgSlug } = await import('@/app-config/abilities')
     return {
+        orgBindingsForSlugs: async () => [],
         orgIdForSlug: async (_db: unknown, _tenantId: string, slug: string) =>
             ({ frontline: 'org-frontline', [staffOrgSlug]: 'org-staff' })[slug] ?? null,
     }

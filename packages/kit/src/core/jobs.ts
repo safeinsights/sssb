@@ -28,7 +28,7 @@ export function isJobKind(value: string): value is JobKind {
 }
 
 /**
- * When a job kind's terminal state notifies the team's admins: `always` (a completion and a failure, what every app
+ * When a job kind's terminal state notifies the team's admins and staff: `always` (a completion and a failure, what every app
  * kind did before the setting existed, so the default), `failure` (only a failure) or `never`. An app says it per
  * kind in the seam's optional `jobNotify` export (`@sssb/app-config/jobs`); the framework's own kinds never notify.
  */

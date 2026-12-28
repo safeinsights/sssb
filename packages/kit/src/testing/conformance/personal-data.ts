@@ -5,7 +5,6 @@ import { openPglite, PGliteDialect } from '../../adapters/fake/pglite-dialect'
 import type {
     AnyAppPersonalData,
     PersonalDataExportContribution,
-    PersonalDataHookContext,
     PersonEraseAction,
     PersonMatch,
 } from '../../core/personal-data'
@@ -19,10 +18,17 @@ import {
 } from '../../db/person-eraser'
 import type { PersonalDataRequest } from '../../db/personal-data'
 import type { DB } from '../../db/schema'
-import type { Account, Membership } from '../../ports/auth'
 import type { DbPort } from '../../ports/db'
-import type { StoragePort } from '../../ports/storage'
 import type { SeedPerson } from '../../seed/contracts'
+import {
+    directoryAuth,
+    type ErasureRun,
+    memoryStorage,
+    runErasure,
+    runsLine,
+    type StoredObject,
+    unfinished,
+} from '../erase-person'
 import { type ErasedAccount, expectPersonErased, personFinder, textColumns } from '../person-erased'
 import type { CheckImpl } from './types'
 
@@ -43,9 +49,8 @@ import type { CheckImpl } from './types'
  *
  * How: the database is migrated and seeded once (the framework's seeder and the app's `appSeedRows`, as `pnpm dev`
  * seeds its world), dumped, and each seed person is erased on a FRESH COPY of it (pglite loads a dump in well under a
- * second), so every erasure starts from the seed. Through the real request service (`@sssb/kit/server-lib/personal-data`):
- * `requestErasure` as an operator, then `runPersonalDataRequest` with its clock moved past the hold, the first pass, the
- * settle pass and any backoff, until the request is `done`. The auth port is a stand-in built from the seed (it finds
+ * second), so every erasure starts from the seed. Each goes through the real request service, by the run an app's own test
+ * erases a person with (`runErasure`, ../erase-person.ts, under `erasePerson`), until the request is `done`. The auth port is a stand-in built from the seed (it finds
  * each seed person in their tenant, and deletes nobody real); storage is an in-memory one holding what the seeder put.
  * Then, per person:
  *
@@ -72,10 +77,10 @@ import type { CheckImpl } from './types'
  * `account.json`; and never the framework's name.
  */
 
-/** The operator the check erases as. Not a seed person: the service takes an already-authorized actor. */
+/** The operator the check asks for each copy as. Not a seed person: the service takes an already-authorized actor. */
 const OPERATOR = 'sssb-conformance-operator'
 
-/** How many runs an erasure gets before the check gives up on it reaching `done`. */
+/** How many runs an export gets before the check gives up on it reaching `done`. */
 const MAX_RUNS = 12
 
 /** Where the app keeps its inventory, for the messages. */
@@ -153,7 +158,7 @@ interface Prepared {
     eraserProblems: string[]
     dump: Blob | File
     /** Objects the seeder stored, copied into each erasure's own storage. */
-    stored: Map<string, { body: Uint8Array; contentType: string }>
+    stored: Map<string, StoredObject>
     people: readonly SeedPerson[]
     tenants: Map<string, { id: string; orgId: string | null }>
 }
@@ -330,92 +335,15 @@ async function generatedEraserProblems(db: QueryExecutorProvider, entries: reado
     return problems
 }
 
-/** An in-memory storage port: what the seeder stores, and what an erase hook deletes. */
-function memoryStorage(objects: Map<string, { body: Uint8Array; contentType: string }>): StoragePort {
-    const unavailable = () => Promise.reject(new Error('the personal-data check stores objects in memory only'))
-    return {
-        async put(key, body, contentType) {
-            objects.set(key, { body: typeof body === 'string' ? new TextEncoder().encode(body) : body, contentType })
-        },
-        async get(key) {
-            return objects.get(key) ?? null
-        },
-        getSignedDownloadUrl: unavailable,
-        createUploadTarget: unavailable,
-        async list(prefix) {
-            return [...objects.keys()].filter((key) => key.startsWith(prefix)).sort()
-        },
-        async delete(keys) {
-            for (const key of keys) objects.delete(key)
-        },
-        async copy(from, to) {
-            const object = objects.get(from)
-            if (object) objects.set(to, object)
-        },
-        async head(key) {
-            const object = objects.get(key)
-            return object
-                ? {
-                      size: object.body.byteLength,
-                      contentType: object.contentType,
-                      etag: `"${key}"`,
-                      lastModified: new Date(0),
-                  }
-                : null
-        },
-    }
-}
-
-/**
- * The auth port's personal-data methods over the seed's people: each found in their own tenant only, by id or by
- * address; removing them from orgs and revoking invitations touches nothing (the seed is static); a deleted account is
- * found no more.
- */
-function seedAuth(people: readonly SeedPerson[]) {
-    const deleted = new Set<string>()
-    const live = (tenantSlug: string) =>
-        people.filter((person) => person.tenantSlug === tenantSlug && !deleted.has(person.id))
-    const account = (person: SeedPerson): Account => ({ id: person.id, name: person.name, emails: [person.email] })
-    return {
-        async findAccount(tenantSlug: string, lookup: { id: string } | { email: string }) {
-            const found = live(tenantSlug).find((person) =>
-                'id' in lookup ? person.id === lookup.id : person.email.toLowerCase() === lookup.email.toLowerCase(),
-            )
-            return found ? account(found) : null
-        },
-        async revokeInvites() {
-            return 0
-        },
-        async removeFromOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]) {
-            const person = live(tenantSlug).find((p) => p.id === userId)
-            return person ? person.memberships.filter((m) => orgSlugs.includes(m.orgSlug)).length : 0
-        },
-        async memberOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]) {
-            const person = live(tenantSlug).find((p) => p.id === userId)
-            return person ? orgSlugs.filter((slug) => person.memberships.some((m) => m.orgSlug === slug)) : []
-        },
-        async deleteAccount(tenantSlug: string, userId: string) {
-            if (!live(tenantSlug).some((p) => p.id === userId)) return 'absent' as const
-            deleted.add(userId)
-            return 'deleted' as const
-        },
-        async listMembers(orgSlug: string): Promise<Membership[]> {
-            return people
-                .filter((person) => !deleted.has(person.id))
-                .flatMap((person) =>
-                    person.memberships
-                        .filter((m) => m.orgSlug === orgSlug)
-                        .map((m) => ({
-                            id: person.id,
-                            name: person.name,
-                            email: person.email,
-                            role: m.role,
-                            status: 'active' as const,
-                        })),
-                )
-        },
-    }
-}
+/** The stand-in identity provider over the seed's people, each found in their own tenant only. */
+const seedAuth = (people: readonly SeedPerson[]) =>
+    directoryAuth(
+        people.map((person) => ({
+            account: { id: person.id, name: person.name, emails: [person.email] },
+            tenantSlug: person.tenantSlug,
+            memberships: person.memberships,
+        })),
+    )
 
 /**
  * The db port over a pglite: `withTenant` switches to `app_user`, so the grants and policies hold as in production. A
@@ -450,7 +378,7 @@ async function prepare(): Promise<Prepared> {
         const grantProblems = await grantProblemsOf(db, entries, columns)
         const eraserProblems = await generatedEraserProblems(db, entries)
 
-        const stored = new Map<string, { body: Uint8Array; contentType: string }>()
+        const stored = new Map<string, StoredObject>()
         await seedDb(db, { storage: memoryStorage(stored), email: { send: () => Promise.resolve() } })
         // Every seed person in their teams' directory, so each erasure below deletes rows there too.
         await seedPeopleDirectory(db)
@@ -710,61 +638,20 @@ function storageLeft(
 }
 
 /** One seed person's erasure, as the dynamic tests read it. */
-interface Erasure {
+interface Erasure extends ErasureRun {
     person: string
-    /** Each run's outcome, in order; the request's last state. */
-    runs: string[]
-    state: string | null
-    error: string | null
-    /**
-     * What the app's `precheck` or `erase` hook last threw, if it did: the run keeps only the step's code, and the message
-     * is what says why (a nested transaction's refusal, say).
-     */
-    hookError: string | null
     traces: string | null
     /** What the erasure left in storage (`storageLeft`). */
     storage: string[]
     changes: string[]
 }
 
-/** `inventory`, with its `precheck` and `erase` hooks recording what they throw in `erasure.hookError`, then rethrowing. */
-function recordingHooks(inventory: AnyAppPersonalData, erasure: Erasure): AnyAppPersonalData {
-    const recorded =
-        <T>(name: string, hook: (context: PersonalDataHookContext) => Promise<T>) =>
-        async (context: PersonalDataHookContext): Promise<T> => {
-            try {
-                // Called on the inventory, as the run calls it: a hook written as a method keeps its `this`.
-                return await hook.call(inventory, context)
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error)
-                erasure.hookError = `the ${name} hook threw: ${message.replace(/\s+/g, ' ').slice(0, 400)}`
-                throw error
-            }
-        }
-    return {
-        ...inventory,
-        ...(inventory.precheck && { precheck: recorded('precheck', inventory.precheck) }),
-        ...(inventory.erase && { erase: recorded('erase', inventory.erase) }),
-    }
-}
-
 async function eraseOne(prepared: Prepared, person: SeedPerson, app: AppContextSource): Promise<Erasure> {
-    const { requestErasure, runPersonalDataRequest } = await import('../../server-lib/personal-data')
-    const { getPersonalDataRequest } = await import('../../db/personal-data')
-    const erasure: Erasure = {
-        person: person.id,
-        runs: [],
-        state: null,
-        error: null,
-        hookError: null,
-        traces: null,
-        storage: [],
-        changes: [],
-    }
+    const nothing = { person: person.id, traces: null, storage: [], changes: [] }
     const tenant = prepared.tenants.get(person.tenantSlug)
     if (!tenant || tenant.orgId === null) {
-        erasure.error = `the seed put no tenant \`${person.tenantSlug}\` with an org in the database`
-        return erasure
+        const error = `the seed put no tenant \`${person.tenantSlug}\` with an org in the database`
+        return { ...nothing, runs: [], state: null, error, hookError: null, databaseError: null, pseudonym: null }
     }
     const account: ErasedAccount = { id: person.id, emails: [person.email] }
     const others = prepared.people
@@ -773,58 +660,30 @@ async function eraseOne(prepared: Prepared, person: SeedPerson, app: AppContextS
     const { client, db, dialect } = pglite(prepared.dump)
     try {
         const before = await snapshot(db)
-        const port = portOver(db, dialect)
         // This erasure's own store, kept to see what the erasure left in it.
         const store = new Map(prepared.stored)
-        // Nobody is notified: the check is about what the erasure leaves, not who hears of it.
-        const deps = {
+        const erasure = await runErasure(portOver(db, dialect), {
+            tenantId: tenant.id,
+            orgId: tenant.orgId,
+            personId: person.id,
             auth: seedAuth(prepared.people),
             storage: memoryStorage(store),
-            notify: null,
-            erasureLog: null,
-            inventory: recordingHooks(prepared.inventory, erasure),
+            inventory: prepared.inventory,
             ...app,
-        }
-        let now = new Date()
-        let pseudonym: string | null = null
-        try {
-            const { request } = await requestErasure(
-                { ...deps, db: port },
-                {
-                    tenantId: tenant.id,
-                    orgId: tenant.orgId,
-                    actor: { userId: OPERATOR },
-                    by: 'operator',
-                    subjectUserId: person.id,
-                    now,
-                },
-            )
-            pseudonym = request.pseudonym
-            let current = request
-            for (let run = 0; run < MAX_RUNS && current.state !== 'done'; run += 1) {
-                // The clock moves to the request's next run (the hold's end, the settle pass, a backoff), never waits.
-                const next = current.state === 'held' ? current.holdUntil : current.nextRunAt
-                now = new Date(Math.max(now.getTime(), next === null ? 0 : Date.parse(next)) + 1)
-                const outcome = await runPersonalDataRequest(port, tenant.id, request.id, deps, now)
-                erasure.runs.push('code' in outcome ? `${outcome.outcome} (${outcome.code})` : outcome.outcome)
-                const read = await getPersonalDataRequest(port, tenant.id, request.id)
-                if (!read) break
-                current = read
-            }
-            erasure.state = current.state
-        } catch (error) {
-            erasure.error = error instanceof Error ? error.message : String(error)
-            return erasure
-        }
-        try {
-            await expectPersonErased(db, tenant.id, account)
-        } catch (error) {
-            erasure.traces = error instanceof Error ? error.message : String(error)
-        }
+        })
+        if (erasure.error !== null) return { ...nothing, ...erasure }
+        const traces = await expectPersonErased(db, tenant.id, account).then(
+            () => null,
+            (error: unknown) => (error instanceof Error ? error.message : String(error)),
+        )
         const after = await snapshot(db)
-        erasure.storage = storageLeft(prepared.stored, store, before, after, account)
-        erasure.changes = unexpectedChanges(prepared, before, after, tenant.id, account, others, pseudonym)
-        return erasure
+        return {
+            ...erasure,
+            person: person.id,
+            traces,
+            storage: storageLeft(prepared.stored, store, before, after, account),
+            changes: unexpectedChanges(prepared, before, after, tenant.id, account, others, erasure.pseudonym),
+        }
     } finally {
         await db.destroy()
         await client.close()
@@ -904,16 +763,6 @@ const sameKeys = (row: Record<string, unknown>, columns: readonly string[]): boo
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
 /** `n rows name` / `1 row names`. */
 const rowsName = (count: number) => `${plural(count, 'row')} ${count === 1 ? 'names' : 'name'}`
-/** Runs for a message, a repeated outcome once with its count: `failed (export.read) ×12`. */
-function runsLine(runs: readonly string[]): string {
-    const groups: { run: string; count: number }[] = []
-    for (const run of runs) {
-        const last = groups.at(-1)
-        if (last?.run === run) last.count += 1
-        else groups.push({ run, count: 1 })
-    }
-    return groups.map(({ run, count }) => (count === 1 ? run : `${run} ×${count}`)).join(', ')
-}
 /** Ids for a message: the first few, and how many more. */
 const someIds = (ids: readonly string[]) =>
     ids.length <= 5 ? ids.join(', ') : `${ids.slice(0, 5).join(', ')} and ${ids.length - 5} more`
@@ -1430,12 +1279,7 @@ export const personalDataCheck: CheckImpl = (() => {
             'erasing each seed person through the request service, as an operator, ends done': async () => {
                 const problems = (await erasures())
                     .filter((erasure) => erasure.state !== 'done')
-                    .map(
-                        (erasure) =>
-                            `${erasure.person}: ${erasure.error ?? `ended ${erasure.state ?? 'nowhere'}`}` +
-                            (erasure.runs.length > 0 ? ` (runs: ${erasure.runs.join(', ')})` : '') +
-                            (erasure.hookError === null ? '' : `; ${erasure.hookError}`),
-                    )
+                    .map((erasure) => `${erasure.person}: ${unfinished(erasure)}`)
                 expect(problems, listed('erasures that did not end done', problems)).toEqual([])
             },
             "after each erasure no text or json column of the person's tenant, and no stored object, holds their id or any of their addresses, and the files of their deleted rows are gone":

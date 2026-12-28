@@ -36,7 +36,7 @@ const appJobHandlers: Record<AppJobKind, JobHandler> = {
 }
 
 /**
- * When each app kind's terminal state notifies the team's admins (`always` | `failure` | `never`). A kind this
+ * When each app kind's terminal state notifies the team's admins and staff (`always` | `failure` | `never`). A kind this
  * leaves out is `always`, which is what every kind did before this export existed, so `export-dockets` states nothing.
  * The export is optional: an app that never says is unchanged.
  */

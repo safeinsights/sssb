@@ -14,7 +14,7 @@ export async function tenantIdForSlug(db: DbPort, slug: string): Promise<string 
         .getDb()
         .selectFrom('tenants')
         .select('id')
-        .where('slug', '=', textValue(slug))
+        .where((eb) => eb('slug', '=', textValue(eb, slug)))
         .executeTakeFirst()
     if (row) noteTenantRow({ id: row.id, slug })
     return row?.id ?? null

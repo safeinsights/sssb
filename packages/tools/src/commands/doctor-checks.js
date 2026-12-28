@@ -6,7 +6,7 @@
 import { existsSync, globSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { readJson, UsageError, workspaceApps } from '../app.js'
-import { portForRoot, readPortDeclaration } from '../ports.js'
+import { describePort, portForRoot, readPortDeclaration } from '../ports.js'
 
 const KIT = '@sssb/kit'
 const SEAM = '@sssb/app-config'
@@ -789,20 +789,22 @@ export function aliasRoutes(entries, own) {
  * so every tsconfig `paths` key that is or starts with `@sssb/app-config` (every one of its targets), and every alias of
  * each Vitest project that runs the app's files and would match an `@sssb/app-config` specifier, must send the seam
  * into THAT app's own `src/app-config`.
- * @param {{ app: string, own: string, tsconfig: SeamRoute[], projects: { config: string, project: string, routes: SeamRoute[] }[] }[]} apps
- *   `own` and every `resolved` path are real paths shown the same way (relative to the workspace root)
+ * @param {{ app: string, own: string, tsconfig: SeamRoute[], projects: { config: string, project: string, routes: SeamRoute[] }[], unlisted?: boolean }[]} apps
+ *   `own` and every `resolved` path are real paths shown the same way (relative to the workspace root); `unlisted`:
+ *   which projects run the app's files is not known
  * @returns {string[]}
  */
 export function aliasProblems(apps) {
     /** @type {string[]} */
     const problems = []
-    for (const { app, own, tsconfig, projects } of apps) {
+    for (const { app, own, tsconfig, projects, unlisted } of apps) {
         const inside = (/** @type {SeamRoute} */ route) =>
             route.resolved.every((target) => target === own || target.startsWith(own + path.sep))
         if (tsconfig.length === 0) problems.push(`${app}: its tsconfig maps no ${SEAM} path`)
         for (const route of tsconfig.filter((r) => !inside(r)))
             problems.push(`${app}: its tsconfig sends ${route.find} to ${route.to}, not its own ${own}`)
-        if (projects.length === 0) problems.push(`${app}: no Vitest project runs its files, so none aliases its seam`)
+        if (projects.length === 0 && !unlisted)
+            problems.push(`${app}: no Vitest project runs its files, so none aliases its seam`)
         for (const { config, project, routes } of projects) {
             const name = project === '' ? 'the root project' : `project ${project}`
             if (routes.length === 0) problems.push(`${app}: Vitest ${name} (${config}) has no ${SEAM} alias`)
@@ -1097,9 +1099,10 @@ export function cutoverReport(rows, checklist) {
  * name, so the default is the one that can still collide). An app with no declaration is not checked.
  * @param {string} root the workspace root, for the names the problems give
  * @param {readonly string[]} apps the apps' directories (absolute)
+ * @param {Record<string, string | undefined>} [env] the shell's variables, where `<SLOT>_PORT` overrides a slot's port
  * @returns {{ problems: string[], slots: string[] }} the problems, and one line per declaring app for the check's notes
  */
-export function portSlotProblems(root, apps) {
+export function portSlotProblems(root, apps, env = process.env) {
     /** @type {string[]} */
     const problems = []
     /** @type {string[]} */
@@ -1108,6 +1111,8 @@ export function portSlotProblems(root, apps) {
     const byName = new Map()
     /** @type {Map<number, { app: string, name: string }[]>} */
     const byDefault = new Map()
+    /** @type {Map<number, { app: string, name: string }[]>} by the port in use here */
+    const inUse = new Map()
     for (const app of apps) {
         const where = path.relative(root, app) || '(the workspace root)'
         let declared
@@ -1119,9 +1124,18 @@ export function portSlotProblems(root, apps) {
         }
         if (declared === undefined) continue
         const name = typeof declared === 'string' ? declared : declared.name
-        // A main checkout's port (the filesystem root is no worktree), whatever this workspace's own path is.
+        // A main checkout's port (the filesystem root is no worktree), whatever this workspace's own path is: two apps
+        // are held apart on their defaults. The line says the port THIS checkout and shell use, and why.
         const fallback = portForRoot(path.sep, declared, {})
-        slots.push(`${where}: slot "${name}", port ${fallback} in a main checkout`)
+        try {
+            const { port, line } = describePort(app, declared, env)
+            slots.push(`${where}: slot "${name}", ${line}`)
+            inUse.set(port, [...(inUse.get(port) ?? []), { app: where, name }])
+        } catch (error) {
+            slots.push(
+                `${where}: slot "${name}", ${error instanceof Error ? error.message.replace(/^ports: /, '') : error}`,
+            )
+        }
         byName.set(name, [...(byName.get(name) ?? []), where])
         byDefault.set(fallback, [...(byDefault.get(fallback) ?? []), { app: where, name }])
     }
@@ -1139,6 +1153,18 @@ export function portSlotProblems(root, apps) {
         problems.push(
             `${holders.map(({ app }) => app).join(' and ')} declare port slots (${distinct.map((n) => `"${n}"`).join(', ')}) ` +
                 `with one default, ${port}, so in a main checkout they bind one port: give each its own default`,
+        )
+    }
+    // Distinct slots on one port here (a `<SLOT>_PORT`, or two derived ports): the shell's or the checkout's doing, so it
+    // is said and not failed. One slot, or one default, on two apps is a problem above.
+    for (const [port, holders] of inUse) {
+        const names = new Set(holders.map(({ name }) => name))
+        const defaults = new Set(
+            holders.map(({ name }) => [...byDefault].find(([, a]) => a.some((h) => h.name === name))?.[0]),
+        )
+        if (names.size < 2 || defaults.size < 2) continue
+        slots.push(
+            `${holders.map(({ app }) => app).join(' and ')} both use port ${port} here, so their servers cannot run at once`,
         )
     }
     return { problems, slots }
@@ -1249,6 +1275,13 @@ export function knipGaps(root, apps, packages) {
     }
     return { file, missing, generator }
 }
+
+/**
+ * A value from the workspace's files or the machine's records as printed: no control or format character reaches the
+ * terminal.
+ * @param {string} value
+ */
+export const printable = (value) => value.replace(/[\p{Cc}\p{Cf}]/gu, '?')
 
 /** A full commit SHA, the only pin that cannot move. */
 const COMMIT = /^[0-9a-f]{40}$/

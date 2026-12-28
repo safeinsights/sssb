@@ -28,7 +28,6 @@ import { NotificationEmail } from '../email/templates/notification-email'
 import type { AuthPort, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import type { EmailPort } from '../ports/email'
-import { deferAfterResponse } from './defer'
 import type { SmsChannel } from './sms'
 
 /**
@@ -64,6 +63,75 @@ export interface NotifyDeps {
      * (`DISPLAY_TIME_ZONE`), applies. `browser` names no zone outside a browser, so it is passed over the same way.
      */
     resolveTimeZone?: ((userId: string) => string | undefined) | undefined
+    /**
+     * SSSB's own: what `runFanOut` (`@sssb/kit/testing`) sets, and a server never does. A test has no request to
+     * translate or defer in, and has to hear of the failures a server swallows.
+     */
+    harness?: NotifyHarness | undefined
+}
+
+/** One fan-out failure, as a test hears of it: which channel, of what notice, to whom, and why. */
+export interface NotifyFailure {
+    /** Null for what stopped the whole notice (its preferences could not be read, its copy threw), and for an in-app
+     *  failure's second telling, with the same `cause`, as it leaves the fan-out. */
+    channel: NotificationChannel | null
+    kind: NotificationKind
+    recipientUserId: string
+    cause: unknown
+}
+
+/** What a test stands in for (`NotifyDeps.harness`). */
+export interface NotifyHarness {
+    /** In place of next-intl's `getTranslations({ locale })`, which needs a Next request. */
+    translator(locale: Locale): Promise<(key: string, values?: Record<string, string>) => string>
+    /** Told of each row written for the bell, by id, as it is written. */
+    wrote(notificationId: string): void
+    /** Told of each failure the fan-out isolates or gets past; its answer to the caller is unchanged. */
+    failed(failure: NotifyFailure): void
+}
+
+/**
+ * The defer seam (./defer.ts), loaded once, with the first notice, and never with this module: it imports the adapter
+ * registry, which `server-only` keeps out of a test. One load for recipients told side by side; one that fails is tried
+ * again.
+ */
+let deferLoad: Promise<typeof import('./defer')> | undefined
+const deferSeam = () =>
+    (deferLoad ??= import('./defer').catch((error: unknown) => {
+        deferLoad = undefined
+        throw error
+    }))
+
+/**
+ * How this notice sends its deferred channels: after the response, where a failure is recorded and swallowed (./defer.ts),
+ * or, under a test's harness, at once, where the harness is told of it. Asked before any channel is tried, so a server that
+ * cannot load the seam delivers none of the notice and answers so, never the bell's row alone.
+ */
+async function deferrer(
+    deps: NotifyDeps,
+    input: NotifyInput,
+): Promise<(channel: 'email' | 'sms', work: () => Promise<void>) => Promise<void>> {
+    if (!deps.harness) {
+        const { deferAfterResponse } = await deferSeam()
+        return (channel, work) => deferAfterResponse(`notify-${channel}:${input.kind}`, work)
+    }
+    return async (channel, work) => {
+        try {
+            await work()
+        } catch (cause) {
+            tellHarness(deps, input, channel, cause)
+        }
+    }
+}
+
+/** Tells a test's harness, where there is one, of a failure the fan-out isolates. */
+function tellHarness(
+    { harness }: NotifyDeps,
+    { kind, recipientUserId }: Pick<NotifyInput, 'kind' | 'recipientUserId'>,
+    channel: NotifyFailure['channel'],
+    cause: unknown,
+): void {
+    harness?.failed({ channel, kind, recipientUserId, cause })
 }
 
 /**
@@ -157,6 +225,7 @@ interface Fanned {
  * `notifyMember` turn the throw into "not reached".
  */
 async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
+    const sendDeferred = await deferrer(deps, input)
     const prefs = await readPrefRows(deps.db, input.tenantId, input.orgId, input.recipientUserId)
     // Email to a recipient with no address (a member list's account known by a phone or a username) cannot be tried, so
     // it is not due: a member whose own preferences leave only that channel counts as reached, as one who turned the
@@ -171,16 +240,18 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
     // the deferred channels; it is thrown once they are handed off.
     if (channels.includes('in_app')) {
         try {
-            await insertNotification(deps.db, {
+            const row = await insertNotification(deps.db, {
                 tenantId: input.tenantId,
                 orgId: input.orgId,
                 recipientUserId: input.recipientUserId,
                 kind: input.kind,
                 payload: input.payload,
             })
+            deps.harness?.wrote(row.id)
             written.push('in_app')
         } catch (error) {
             inAppFailure = error ?? new Error('the in-app notification could not be written')
+            tellHarness(deps, input, 'in_app', inAppFailure)
         }
     }
 
@@ -199,15 +270,17 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
         ))
     }
 
+    // Root translator, not a namespace-scoped one: an APP kind's copy lives in the app's own
+    // catalog, so the namespace comes from the copy itself (core/notifications.ts).
+    const translator = async () => deps.harness?.translator(locale) ?? getTranslations({ locale })
+
     // email — deferred (a slow provider must not add request latency); deferAfterResponse isolates
     // failures. Skipped when the recipient has no address to send to.
     if (channels.includes('email') && input.recipientEmail) {
         const to = input.recipientEmail
         const actionUrl = input.actionUrl
-        await deferAfterResponse(`notify-email:${input.kind}`, async () => {
-            // Root translator, not a namespace-scoped one: an APP kind's copy lives in the app's own
-            // catalog, so the namespace comes from the copy itself (core/notifications.ts).
-            const t = await getTranslations({ locale })
+        await sendDeferred('email', async () => {
+            const t = await translator()
             const copy = await copyForRecipient()
             const ns = copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE
             const labels = {
@@ -221,17 +294,28 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
                 copy,
                 actionUrl,
                 (key, values) => t(key, values),
-                () => warnRefusedActionUrl(input.kind),
+                () => {
+                    warnRefusedActionUrl(input.kind)
+                    // Never the URL itself, here as in the warning.
+                    tellHarness(
+                        deps,
+                        input,
+                        'email',
+                        new Error('its actionUrl is not an absolute http(s) URL, so it has no link'),
+                    )
+                },
             )
             // The app's template, if it registers one (`notificationEmailHtml`), makes the HTML part from escaped copy;
             // SSSB's template still makes the plain-text part, from the same copy.
             const html = appNotificationEmailHtml(
                 { kind: input.kind, locale, labels, ...(action && { action }) },
-                (error) =>
+                (error) => {
                     // One line, and only the start of the template's own message: it may quote the copy it was given.
                     console.warn(
                         `SSSB notificationEmailHtml failed for "${input.kind}", sent SSSB's template instead: ${(error instanceof Error ? `${error.name}: ${error.message}` : String(error)).replace(/\s+/g, ' ').slice(0, 200)}`,
-                    ),
+                    )
+                    tellHarness(deps, input, 'email', error)
+                },
             )
             await sendTemplate(deps.email, {
                 to,
@@ -247,8 +331,8 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
     // Deferred + isolated like email.
     if (channels.includes('sms')) {
         const to = input.recipientName ?? input.recipientEmail ?? input.recipientUserId
-        await deferAfterResponse(`notify-sms:${input.kind}`, async () => {
-            const t = await getTranslations({ locale })
+        await sendDeferred('sms', async () => {
+            const t = await translator()
             const copy = await copyForRecipient()
             const ns = copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE
             await deps.sms({
@@ -264,7 +348,10 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
     return { enabled: channels, written }
 }
 
-/** What `notifyAdmins` is handed: the org's member list (the auth port's `listMembers`) and the notice. */
+/**
+ * What `notifyAdmins` is handed: the org's member list (the auth port's `listMembers`), of whom its admins and staff are
+ * told, and the notice.
+ */
 export interface NotifyAdminsInput {
     members: Membership[]
     tenantId: string
@@ -272,7 +359,7 @@ export interface NotifyAdminsInput {
     kind: NotificationKind
     payload: NotificationPayload
     excludeUserId?: string
-    /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`), the same for every admin. */
+    /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`), the same for every recipient. */
     actionUrl?: string | undefined
 }
 
@@ -290,13 +377,12 @@ export interface NotifyMemberInput {
 }
 
 /**
- * Fan a notification out to every ADMIN of an org (the recipient decision for org.invited / job.completed
- * and the app's own admin-addressed kinds — see the decision log). `members` is the auth port's
- * listMembers result for
- * the org; admins are its ACTIVE, org-managing members (canManageOrg). `excludeUserId` drops the actor
- * so an inviter isn't told about their own invite. Each admin is notified independently — one bad
- * recipient never stalls the rest (the fan-out already isolates per channel). Returns how many admins were reached,
- * as `notifyMember` counts one.
+ * Fan a notification out to every admin AND staff member of an org, everyone who manages it: for its admins alone, pass
+ * `members` filtered by `role === 'admin'`. (The recipient decision for org.invited / job.completed and the app's own
+ * manager-addressed kinds — see the decision log.) `members` is the auth port's listMembers result for the org; those
+ * told are its ACTIVE members whose role manages it (canManageOrg). `excludeUserId` drops the actor so an inviter isn't
+ * told about their own invite. Each recipient is notified independently — one bad one never stalls the rest (the fan-out
+ * already isolates per channel). Returns how many were reached, as `notifyMember` counts one.
  */
 export async function notifyAdmins(deps: NotifyDeps, input: NotifyAdminsInput): Promise<number> {
     const admins = input.members.filter(
@@ -317,6 +403,9 @@ export async function notifyAdmins(deps: NotifyDeps, input: NotifyAdminsInput): 
                 kind: input.kind,
                 payload: input.payload,
                 ...(input.actionUrl !== undefined && { actionUrl: input.actionUrl }),
+            }).catch((cause: unknown) => {
+                tellHarness(deps, { kind: input.kind, recipientUserId: admin.id }, null, cause)
+                throw cause
             }),
         ),
     )
@@ -356,8 +445,9 @@ export async function notifyMember(deps: NotifyDeps, input: NotifyMemberInput): 
             ...(input.actionUrl !== undefined && { actionUrl: input.actionUrl }),
         })
         return reached(fanned)
-    } catch {
+    } catch (cause) {
         // Same posture as notifyAdmins: the notification layer is never load-bearing for the request.
+        tellHarness(deps, input, null, cause)
         return false
     }
 }
@@ -385,11 +475,11 @@ function notifyModeFor(kind: string): JobNotify {
 }
 
 /**
- * Notify a job's org admins that a user-facing job reached a terminal state; when the org has no active admin to
+ * Notify a job's org's admins and staff that a user-facing job reached a terminal state; when the org has neither to
  * tell, the person who submitted the job (`requested_by`), while the auth port still lists them in the org (`getMember`
  * is not null), whatever their role: under a fixed org source every requester is `none`.
- * An org without admins is what a fixed org source makes (everyone in one org with one role, and an empty members
- * list), and an org whose admins have all left. A job no person submitted (a scheduled run) then reaches no one, so a
+ * An org without either is what a fixed org source makes (everyone in one org with one role, and an empty members
+ * list), and an org whose managers have all left. A job no person submitted (a scheduled run) then reaches no one, so a
  * routine kind there says `jobNotify` `never` to skip the lookup. Resolves the job's
  * kind + org itself from (tenantId, jobId) so both terminal sites — the fake in-process executor and
  * the real completion webhook — call it with the same three facts. A no-op for internal job kinds, a

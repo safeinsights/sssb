@@ -3,7 +3,7 @@
 // make: on the workspace's GitHub repository, that `sssb / all-checks` is a required check on the default branch, that
 // private vulnerability reporting is on, and, for a private repository in an organization, that the organization's
 // Actions policy lets it call SSSB's reusable workflow; and on this machine, that the Claude Code plugin the workspace
-// enables is installed. Never a failure, never a write, never a prompt:
+// enables is installed, at the commit its marketplace is pinned at. Never a failure, never a write, never a prompt:
 //
 //   - GitHub is read with `gh api --method GET <path>` and nothing else (`ghGet`), with a short timeout, stdin closed
 //     and prompts off. A `gh` that is missing, signed out, offline, or refused for a setting yields "not checked" with
@@ -18,7 +18,14 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { githubRepositoryOf } from './doctor-checks.js'
+import { githubRepositoryOf, printable, sourceRepository } from './doctor-checks.js'
+import {
+    nameWord,
+    pluginUpdateCommands,
+    printsInCommand,
+    REFUSED_ADD_NOTE,
+    USER_SCOPE_NOTE,
+} from './plugin-commands.js'
 
 /** The check an adopter requires: SSSB's reusable workflow, called by a job named `sssb`, ends in `all-checks`. */
 export const REQUIRED_CHECK = 'sssb / all-checks'
@@ -416,22 +423,131 @@ const real = (dir) => {
     }
 }
 
+/** @param {string} text @returns {any} the JSON, or null for a text that is none */
+function jsonOrNull(text) {
+    try {
+        return JSON.parse(text)
+    } catch {
+        return null
+    }
+}
+
+/** A full commit SHA: what a pin must be for a commit to be compared with it. */
+const COMMIT = /^[0-9a-f]{40}$/i
+
 /**
- * THE PLUGIN THE WORKSPACE ENABLES IS INSTALLED. Enabling is the workspace's (`enabledPlugins` in its shared
- * `.claude/settings.json`) and installing is the person's, once per clone (`claude plugin install <plugin> --scope
- * project`), so a workspace can enable a plugin nobody has. Claude Code records each install in
+ * The commit an install record says a plugin was copied from: its `gitCommitSha`, else its `version` where that is a
+ * commit's first 12 characters or more (what Claude Code writes where the plugin's manifest names no version), lower
+ * cased. Null: the record does not say (a manifest's own version number, or `unknown`). Digits alone are taken for a
+ * version number, a date's say, rather than a commit's. A SHA and a commit-shaped version that disagree say nothing.
+ * @param {any} entry
+ * @returns {string | null}
+ */
+function installedCommit(entry) {
+    const { gitCommitSha, version } = entry
+    const named =
+        typeof version === 'string' && /^(?=\d*[a-f])[0-9a-f]{12,40}$/i.test(version) ? version.toLowerCase() : null
+    if (typeof gitCommitSha !== 'string' || !COMMIT.test(gitCommitSha)) return named
+    const sha = gitCommitSha.toLowerCase()
+    return named === null || sha.startsWith(named) ? sha : null
+}
+
+/**
+ * One installed plugin's line, and whether it is at the commit the settings pin its marketplace at (safeinsights/sssb#1200).
+ * Only a marketplace the settings declare from SSSB's `repository` is compared: its plugins are directories of the
+ * marketplace's own repository, so the commit installed is the marketplace's. `state`: `stale` another commit, `unknown`
+ * the record does not say which; `ok` otherwise, which includes a marketplace with nothing to compare (no ref, one that
+ * is no full SHA, a directory, another repository's), and one this machine has registered from a local directory, whose
+ * plugins are read in place whatever the record says.
+ * @param {{ key: string, entry: any, settings: any, file: string, repository: string | null, known: any }} input
+ *   `known`: this machine's `known_marketplaces.json`, parsed, or null
+ * @returns {{ state: 'ok' | 'stale' | 'unknown', lines: string[] }}
+ */
+function installedLines({ key, entry, settings, file, repository, known }) {
+    const version = typeof entry.version === 'string' && entry.version ? ` (${entry.version})` : ''
+    const line = `${printable(key)}: installed${printable(version)}, scope ${entry.scope}`
+    const marketplace = key.slice(key.lastIndexOf('@') + 1)
+    const source = settings?.extraKnownMarketplaces?.[marketplace]?.source
+    if (repository === null || sourceRepository(source) !== repository) return { state: 'ok', lines: [line] }
+    // Every workspace's README and CLAUDE.md ask for `--scope project`.
+    const scope = entry.scope === 'user' ? ` (this workspace asks for --scope project: ${USER_SCOPE_NOTE})` : ''
+    const ref = typeof source.ref === 'string' ? source.ref : null
+    const registered = known?.[marketplace]?.source?.source
+    if (registered === 'directory' || registered === 'file')
+        return {
+            state: 'ok',
+            lines: [`${line} (not compared: this machine has its marketplace from a local directory)${scope}`],
+        }
+    if (!printsInCommand(source, repository))
+        return {
+            state: 'ok',
+            lines: [`${line} (not compared: ${file} names SSSB's repository by a url doctor does not read)${scope}`],
+        }
+    if (ref === null)
+        return { state: 'ok', lines: [`${line} (not compared: ${file} pins no commit for its marketplace)${scope}`] }
+    if (!COMMIT.test(ref))
+        return {
+            state: 'ok',
+            lines: [
+                `${line} (not compared: ${file} pins \`${printable(ref)}\`, which is not a full commit SHA)${scope}`,
+            ],
+        }
+    const commit = installedCommit(entry)
+    if (commit === null)
+        return {
+            state: 'unknown',
+            lines: [
+                `${line}: its record does not say which commit it is, so it cannot be compared with the one ${file} ` +
+                    `pins, ${ref}${scope}`,
+            ],
+        }
+    if (ref.toLowerCase().startsWith(commit)) return { state: 'ok', lines: [`${line}, at the pinned commit${scope}`] }
+    return {
+        state: 'stale',
+        lines: [
+            `${line}, at ${commit}, not ${ref}, which ${file} pins${scope}`,
+            ...pluginUpdateCommands({ source, ref, marketplace, plugins: [key], scope: entry.scope }),
+            'then restart Claude Code',
+            REFUSED_ADD_NOTE,
+        ],
+    }
+}
+
+/**
+ * THE PLUGIN THE WORKSPACE ENABLES IS INSTALLED, AT THE COMMIT IT PINS. Enabling is the workspace's (`enabledPlugins`
+ * in its shared `.claude/settings.json`) and installing is the person's, once per clone (`claude plugin install
+ * <plugin> --scope project`), so a workspace can enable a plugin nobody has, and an upgrade that moves the marketplace's
+ * `ref` leaves each person's install where it was. Claude Code records each install in
  * `<config dir>/plugins/installed_plugins.json`, under `plugins["<plugin>@<marketplace>"]`, a list of entries with a
- * `scope` (a user-scope entry is the one shape seen on a real machine, version 2 of the record). That a project or
- * local entry names its project in `projectPath` is ASSUMED, not seen: installed for this workspace when an entry is a
- * user-scope (or managed) one, or one whose `projectPath` is this very directory.
+ * `scope`, a `version`, a `gitCommitSha` and, for a project or local one, the project's `projectPath` (version 2 of the
+ * record, as 2.1.354 writes it): installed for this workspace when an entry is a user-scope (or managed) one, or one
+ * whose `projectPath` is this very directory. Of those, the FIRST is judged, being the one a session loads (watched
+ * with 2.1.354's non-interactive runs, a user-scope and a project-scope install recorded in either order; its docs do
+ * not say).
  * @param {{
  *   settings: { file: string, text: string } | null,
  *   installed: { file: string, text: string } | null,
  *   root: string,
- * }} input `installed`: the install record, null when this machine has none
+ *   repository?: string | null,
+ *   known?: { file: string, text: string } | null,
+ * }} input `installed`: the install record, null when this machine has none; `repository`: SSSB's `owner/name`,
+ *   lowercased, whose marketplace's commit an install is compared with (left out: nothing is compared); `known`: this
+ *   machine's `known_marketplaces.json`
  * @returns {Report | null} null: the workspace enables no plugin, so there is nothing to report
  */
-export function pluginReport({ settings, installed, root }) {
+export function pluginReport(input) {
+    const report = judgePlugin(input)
+    if (report === null) return null
+    const { status, title, lines } = report
+    return { status, title: printable(title), ...(lines === undefined ? {} : { lines: lines.map(printable) }) }
+}
+
+/**
+ * `pluginReport`, before what it prints is cleaned.
+ * @param {Parameters<typeof pluginReport>[0]} input
+ * @returns {Report | null}
+ */
+function judgePlugin({ settings, installed, root, repository = null, known = null }) {
     const what = 'claude plugin'
     if (settings === null) return null
     /** @type {unknown} */
@@ -447,7 +563,7 @@ export function pluginReport({ settings, installed, root }) {
         .map(([key]) => key)
     if (enabled.length === 0) return null
     const names = enabled.join(', ')
-    const install = enabled.map((key) => `claude plugin install ${key} --scope project`)
+    const install = enabled.map((key) => `claude plugin install ${nameWord(key)} --scope project`)
     if (installed === null)
         return {
             status: 'report',
@@ -470,6 +586,12 @@ export function pluginReport({ settings, installed, root }) {
     const missing = []
     /** @type {string[]} */
     const lines = []
+    /** @type {string[]} */
+    const stale = []
+    /** @type {string[]} */
+    const unknown = []
+    // What the machine has registered only spares a comparison, so one that cannot be read spares none.
+    const registered = known === null ? null : jsonOrNull(known.text)
     for (const key of enabled) {
         // An older record keeps one entry, not a list, for a plugin: a user-level install.
         const recorded = plugins[key]
@@ -485,9 +607,17 @@ export function pluginReport({ settings, installed, root }) {
                 (typeof entry?.projectPath === 'string' && real(entry.projectPath) === here),
         )
         if (mine.length > 0) {
-            lines.push(
-                `${key}: installed${typeof mine[0].version === 'string' && mine[0].version ? ` (${mine[0].version})` : ''}, scope ${mine[0].scope}`,
-            )
+            const judged = installedLines({
+                key,
+                entry: mine[0],
+                settings: parsed,
+                file: settings.file,
+                repository,
+                known: registered,
+            })
+            lines.push(...judged.lines)
+            if (judged.state === 'stale') stale.push(key)
+            if (judged.state === 'unknown') unknown.push(key)
             continue
         }
         missing.push(key)
@@ -497,19 +627,34 @@ export function pluginReport({ settings, installed, root }) {
         lines.push(
             `${key}: not installed for this workspace` +
                 (elsewhere.length > 0 ? ` (installed only for ${elsewhere.join(', ')})` : '') +
-                `: claude plugin install ${key} --scope project`,
+                `: claude plugin install ${nameWord(key)} --scope project`,
         )
     }
-    return missing.length === 0
-        ? { status: 'ok', title: `${what}: ${names} ${enabled.length === 1 ? 'is' : 'are'} installed`, lines }
-        : {
-              status: 'report',
-              title:
-                  `${what}: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} enabled by ${settings.file} but not ` +
-                  'installed (reported, not failed: enabling installs nothing, so run the command once per clone, after ' +
-                  'trusting the folder; ignore it when nobody here uses Claude Code)',
-              lines,
-          }
+    if (missing.length > 0)
+        return {
+            status: 'report',
+            title:
+                `${what}: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} enabled by ${settings.file} but not ` +
+                'installed (reported, not failed: enabling installs nothing, so run the command once per clone, after ' +
+                'trusting the folder; ignore it when nobody here uses Claude Code)',
+            lines,
+        }
+    if (stale.length > 0)
+        return {
+            status: 'report',
+            title:
+                `${what}: ${stale.join(', ')} ${stale.length === 1 ? 'is' : 'are'} not at the commit ${settings.file} ` +
+                'pins the marketplace at (reported, not failed: until it is updated, the commands you run are another ' +
+                "commit's; the install is yours, not the workspace's)",
+            lines,
+        }
+    if (unknown.length > 0)
+        return {
+            status: 'report',
+            title: `${what}: not checked: the install record does not say which commit of ${unknown.join(', ')} is installed`,
+            lines,
+        }
+    return { status: 'ok', title: `${what}: ${names} ${enabled.length === 1 ? 'is' : 'are'} installed`, lines }
 }
 
 /**
@@ -557,10 +702,14 @@ export function settingsReports({ root, env = process.env, gh = ghGet(env), work
             const settingsText = read(path.join(root, '.claude', 'settings.json'))
             const installedFile = path.join(claudeConfigDir(env), 'plugins', 'installed_plugins.json')
             const installedText = read(installedFile)
+            const knownFile = path.join(claudeConfigDir(env), 'plugins', 'known_marketplaces.json')
+            const knownText = read(knownFile)
             const plugin = pluginReport({
                 settings: settingsText === null ? null : { file: '.claude/settings.json', text: settingsText },
                 installed: installedText === null ? null : { file: installedFile, text: installedText },
                 root,
+                repository: kitRepository,
+                known: knownText === null ? null : { file: knownFile, text: knownText },
             })
             return plugin === null ? [] : [plugin]
         }),

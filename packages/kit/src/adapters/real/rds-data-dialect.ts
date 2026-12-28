@@ -49,6 +49,7 @@ import {
 import { measureDatabaseCall, type DatabaseCallKind } from '../../observability/request-timing-probe'
 import { baseTypeNames } from '../../db/describe-sql'
 import { DatabaseUnavailableError } from '../../ports/errors'
+import { warnOpenTransaction } from './open-transaction'
 import { statedTypes } from './rds-data-casts'
 import { RESUME_BUDGET_MS, ResumeWait, unavailable, unavailableReason, wasCancelledUnrun } from './rds-data-resume'
 
@@ -424,7 +425,22 @@ class RdsDataDriver implements Driver {
         return new RdsDataConnection(this)
     }
 
-    async releaseConnection(): Promise<void> {}
+    /**
+     * Rolls back a transaction still open when its connection comes back (./open-transaction.ts says how one is): left
+     * alone, it would hold its locks for the three idle minutes. A commit that was answered and every rollback sent, failed
+     * or not, have cleared the id by now, so none of them costs a call here. It never throws: Kysely releases in a
+     * `finally`, where an error would replace the work's own.
+     */
+    async releaseConnection(connection: DatabaseConnection): Promise<void> {
+        if (!asConnection(connection).transactionId) return
+        try {
+            await this.rollbackTransaction(connection)
+            warnOpenTransaction('the transaction was rolled back')
+        } catch (error) {
+            const why = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+            warnOpenTransaction(`its rollback was sent, and failed (${why})`)
+        }
+    }
 
     async beginTransaction(connection: DatabaseConnection, settings: TransactionSettings): Promise<void> {
         const conn = asConnection(connection)

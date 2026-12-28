@@ -46,3 +46,8 @@ first on `pg` too):
 
 The speculative first read beside the role read is left out: a safe form has to settle the abandoned read without
 letting the refusal depend on it, and no route has been shown to need it.
+
+## Addendum, 2026-12-28
+
+The bell's feed is now one statement (safeinsights/sssb#1258,
+`docs/decisions/2026-12-27-single-reads-in-one-call.md`).

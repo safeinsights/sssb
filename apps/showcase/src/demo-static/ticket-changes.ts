@@ -15,6 +15,8 @@ export interface DemoTicket {
     status: TicketStatus
     assigneeUserId: string | null
     createdAt: string
+    /** When it last changed, on the world's clock; absent on a ticket nobody has changed since it was opened. */
+    updatedAt?: string
 }
 
 /** Where a ticket edit's side effects go — the composition root's own setter, plus an audit recorder and
@@ -44,10 +46,12 @@ export function applyDemoTicketChanges(
         orgSlug: string
         changes: { status?: TicketStatus; assigneeUserId?: string | null }
         actor: { id: string; name: string }
+        /** The world's time; real time unless given, which is what a preset, replayed on a fresh world, starts from. */
+        at?: string
     },
     effects: DemoTicketEffects,
 ): DemoTicket | null {
-    const { ticketId, orgSlug, changes, actor } = edit
+    const { ticketId, orgSlug, changes, actor, at = new Date().toISOString() } = edit
     const target = tickets.find((t) => t.id === ticketId && t.orgSlug === orgSlug)
     if (!target) return null
     if (changes.status && !ticketMachine.canTransition(target.status, changes.status)) return null
@@ -56,6 +60,7 @@ export function applyDemoTicketChanges(
         ...ticket,
         status: changes.status ?? ticket.status,
         assigneeUserId: changes.assigneeUserId !== undefined ? changes.assigneeUserId : ticket.assigneeUserId,
+        updatedAt: at,
     })
     effects.setTickets((prev) => prev.map((t) => (t.id === target.id ? apply(t) : t)))
 

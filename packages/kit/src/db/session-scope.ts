@@ -1,13 +1,16 @@
 import type { AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
-import { orgIdForSlug, type OrgIdentity } from './org-lookup'
+import { orgBySlugs } from './org-by-slugs'
+import type { OrgIdentity } from './org-lookup'
 import { keptSessionOrg } from './session-org'
 import { tenantIdForSlug } from './tenant-lookup'
 
 /**
  * The tenant and team of a signed-in person's session, as ids (safeinsights/sssb#1232). The auth port has already read
  * the session's team row, to check it against the identity provider's organization, so for the `AuthUser` it returned
- * these answer from that row, with no database call. Otherwise they read, as `tenantIdForSlug` and `orgIdForSlug` do.
+ * these answer from that row, with no database call. Otherwise each makes one read: the tenant's row, joined to the
+ * team's for `sessionOrgOf` (safeinsights/sssb#1313). Where that finds nothing, `sessionOrgOf` asks `tenantIdForSlug` and
+ * `orgIdForSlug` too, which note for `authorize` what is missing.
  *
  * Pass the user object the auth port returned, itself: a copy (`{ ...user }`) has no row kept for it, and is read. So
  * is a person under a fixed org source, for whom the port reads no row; one whose team has no row; and any call after
@@ -33,10 +36,7 @@ export async function sessionOrgOf(db: DbPort, user: AuthUser): Promise<OrgIdent
     if (user.orgSlug === '') return null
     const row = await keptRow(db, user)
     if (row) return row as OrgIdentity
-    const { orgSlug } = user
-    const tenantId = await tenantIdForSlug(db, user.tenantSlug)
-    const id = tenantId === null ? null : await orgIdForSlug(db, tenantId, orgSlug)
-    return tenantId === null || id === null ? null : ({ id, slug: orgSlug, tenantId } as OrgIdentity)
+    return orgBySlugs(db, user.tenantSlug, user.orgSlug)
 }
 
 /** The session's tenant id, for what is the person's across their teams; null when the tenant has no row. */

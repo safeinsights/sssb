@@ -40,7 +40,8 @@ on private vulnerability reporting, and, for a private repository in an organiza
 `pnpm sssb:doctor` checks the install, and reports whether `sssb / all-checks` is required, vulnerability reporting is
 on and the reusable workflow is allowed, once `origin` is on GitHub and `gh` is signed in. SSSB's commands for Claude
 Code (`/sssb:new-entity` and the rest) need Claude Code 2.1.324 or later: after trusting the folder, each person runs
-`claude plugin install sssb@sssb --scope project` once per clone. Without Claude Code, each command is a file of plain
+`claude plugin install sssb@sssb --scope project` once per clone (`pnpm sssb:doctor` also says when an installed
+plugin is not at the commit your settings pin, and how to move it). Without Claude Code, each command is a file of plain
 instructions in SSSB's `plugins/sssb/commands/`.
 
 ## 3. Take out the starter's content
@@ -62,7 +63,7 @@ instructions in SSSB's `plugins/sssb/commands/`.
   may manage everything in its tenant, and never in another. Your routes decide what that reaches: one that filters by the active team, as Items'
   does, shows staff their own team's rows.
 
-Your app still shows the starter's world: two tenants, three teams (one of them the operator team), four people, and an Items list on the dashboard.
+Your app still shows the starter's world: two tenants, three teams (one of them the operator team), five people, and an Items list on the dashboard.
 Read the Items slice first (the reference, "The starter's content is still wired into your UI", lists its files), and
 keep its migration `1001_items.ts` and its keyset index `1002_items_keyset_index.ts` open: they are the pattern for your
 first table. Then take Items out in one step, from `apps/<app>`:
@@ -70,7 +71,7 @@ first table. Then take Items out in one step, from `apps/<app>`:
 ```sh
 pnpm exec sssb remove-items --drop-migrations --dry-run   # says what it will change
 pnpm exec sssb remove-items --drop-migrations
-rm -rf .data                                              # the local database still holds the Items migrations
+rm -rf .data                                              # the app's, not the root's: its database holds the Items migrations
 ```
 
 `--drop-migrations` is right only for a database that never ran Items' migrations, which is true of a workspace you just
@@ -153,11 +154,11 @@ open with "Upgrading to this release", which gives steps 2 to 6 below as command
    to apply by hand" entry that touches how packages install, or the install keeps the old release. `sssb doctor` fails
    on packages out of step.
 3. **`pnpm exec sssb guide`** refreshes `.claude/sssb-guide.md` and its topic files beside it, the rules your agents
-   follow, so their change reaches your diff.
+   follow, so their change reaches your diff. Each file's stamp changes every release;
+   `git diff -I'^<!-- sssb-guide sha256:'` shows only the text that did.
 4. **`pnpm exec sssb pin`** raises your CI workflow's pin and your plugin's to the release's commit, and the secret
-   scan's `@sssb/tools` floor to your range. Then each person
-   runs `claude plugin marketplace update sssb` and `claude plugin update sssb@sssb --scope project`, and restarts
-   Claude Code.
+   scan's `@sssb/tools` floor to your range. Then, for each person,
+   `pnpm exec sssb doctor` prints the commands that update their installed plugin; they run them and restart Claude Code.
 5. **Apply each required entry's "To adopt"**, and each optional one's you choose (an optional entry asks nothing of
    you: leaving it breaks nothing), delete what each applied entry's "Now deletable" names, then run `pnpm knip`.
 6. **`pnpm exec sssb doctor`, then `pnpm verify`**, then push.
