@@ -41,3 +41,8 @@ backlog is nearly gone. That was so before, for a loop of single calls. The guid
 safeinsights/sssb#1349 has the design.
 
 `recordAuditEventsIn` splits nothing, so on the Data API a list of more than 233 rows fails (safeinsights/sssb#1350).
+
+**Later the same day** (safeinsights/sssb#1349 and safeinsights/sssb#1350,
+`docs/decisions/2026-12-28-deliveries-by-endpoint-in-turn.md`): a tick now takes a tenant's endpoints in turn, so an
+event for another endpoint no longer waits behind a backlog, and the guide says that instead. `recordAuditEventsIn` now
+writes one insert for each 200 rows, so a long list no longer fails on the Data API.
