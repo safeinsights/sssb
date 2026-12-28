@@ -31,13 +31,15 @@ const union = (list, add) => [...new Set([...(list ?? []), ...add])]
 
 /**
  * Says, once, that a `next build` is serving fake adapters (`DEMO_MODE=1` or `E2E_BUILD=1`), and marks the environment
- * so the framework's registry stays quiet in the build's workers, which would each say it again (safeinsights/sssb#1272).
- * The words are the registry's (`@sssb/kit`'s adapters/index.ts), which says them in every server, and in a build this
- * did not speak for: nothing here can silence a warning that was not printed. A test holds the two copies to each other.
+ * with this process's id, so the framework's registry stays quiet in the build's workers, its children, which would each
+ * say it again (safeinsights/sssb#1272). The words are the registry's (`@sssb/kit`'s adapters/index.ts), which says them
+ * everywhere else, in every server too. A test holds the two copies to each other.
  */
 function sayFakeAdaptersOnce() {
     const building = process.argv[2] === 'build' && /[\\/]next(\.js)?$/.test(process.argv[1] ?? '')
-    if (!building || process.env.SSSB_FAKE_ADAPTERS_SAID === '1' || process.env.APP_MODE === 'real') return
+    // Only this process's own mark says it has spoken: another's, inherited or set by hand, is overwritten.
+    const mine = String(process.pid)
+    if (!building || process.env.SSSB_FAKE_ADAPTERS_SAID === mine || process.env.APP_MODE === 'real') return
     const bypass = process.env.DEMO_MODE === '1' ? 'DEMO_MODE=1' : process.env.E2E_BUILD === '1' ? 'E2E_BUILD=1' : null
     if (bypass === null) return
     console.warn(
@@ -48,7 +50,7 @@ function sayFakeAdaptersOnce() {
             `stop it now and set APP_MODE=real.\n` +
             `${'!'.repeat(80)}\n`,
     )
-    process.env.SSSB_FAKE_ADAPTERS_SAID = '1'
+    process.env.SSSB_FAKE_ADAPTERS_SAID = mine
 }
 
 /** @type {import('./next.d.ts').withSssb} */

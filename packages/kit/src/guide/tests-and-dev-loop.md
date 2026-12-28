@@ -20,9 +20,10 @@ Read this before writing tests, running the app in development, or ticking sched
   pragma to say why. A page's or a layout's test runs in happy-dom as before. To run both of an app's projects by name,
   `vitest run --project <app> --project <app>-routes`; `--project <app>` alone leaves the route tests out. A route test
   that does need a DOM takes `// @vitest-environment happy-dom`, which a pragma still decides over the project. A
-  `// @vitest-environment node` line on a test that is not a route test (`src/proxy.test.ts`) is still needed. Where two
-  apps' project names would collide, rename one in the root Vitest config:
-  `workspaceAppProjects({ root, options: (appDir) => (appDir.endsWith('tools/web') ? { name: 'tools-web' } : {}) })`.
+  `// @vitest-environment node` line on a test that is not a route test (`src/proxy.test.ts`) is still needed. Two apps
+  that share a directory name are told apart already (`apps-web`, `tools-web`), but an app `web` beside one named
+  `web-routes` collides: rename one in the root Vitest config,
+  `workspaceAppProjects({ root, options: (appDir) => (appDir.endsWith('web-routes') ? { name: 'web-routes-app' } : {}) })`.
 - A spec that opens a menu or a panel right after a navigation presses again until it is open: before React hydrates
   the page, a press reaches no handler, and `next dev` compiles a page on its first visit. Press only while it is closed
   (`aria-expanded` is not `true`), since a press on an opening menu closes it. The generated app's `openUserMenu`

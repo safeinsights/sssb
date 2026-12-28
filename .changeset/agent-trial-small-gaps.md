@@ -14,7 +14,8 @@
 
 - A `next build` with `DEMO_MODE=1` or `E2E_BUILD=1` says once that it serves fake adapters, where it said so in every
   build worker (14 times in one build of the starter), and a server says it once, where pages and route handlers could
-  each say it. It takes the app's Next config to go through `withSssb`; without it, the build repeats it as before.
+  each say it. For the build to say it once, the app's Next config goes through
+  `withSssb`; without it, the build repeats it as before.
 - `sssb remove-items` names the app's `.data` from the workspace root, and the paragraph of the workspace's `README.md`
   that still describes the Items list.
 - `sssb doctor`'s port-slot line says the port this checkout and shell use, and why: `<SLOT>_PORT`, a linked worktree's
@@ -25,7 +26,8 @@
 - `/sssb:new-route` covers a one-record page, `/sssb:new-slice` asks for the static demo's twin of every screen, and
   `/sssb:upgrade` reads the guide's diff without the files where only the stamp moved.
 - About 0.40.0's "Route tests run in Node": a `// @vitest-environment node` line on a test that is not a route test
-  (`src/proxy.test.ts`) stays. A project is renamed through `options`, a function of the app's directory:
-  `workspaceAppProjects({ root, options: (appDir) => (appDir.endsWith('tools/web') ? { name: 'tools-web' } : {}) })`.
+  (`src/proxy.test.ts`) stays. The names that collide are an app `web`'s and an app `web-routes`'s; one is renamed through
+  `options`, a function of the app's directory:
+  `workspaceAppProjects({ root, options: (appDir) => (appDir.endsWith('web-routes') ? { name: 'web-routes-app' } : {}) })`.
   To check that the change took, run `pnpm exec sssb doctor`: it lists the contract runner under one project (`<app>`)
   and the conformance suite under two (`<app>-routes`, `<app>`).

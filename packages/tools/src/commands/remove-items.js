@@ -148,6 +148,11 @@ export async function run(args) {
         return 0
     }
 
+    // Named from the workspace's root: a workspace also has a `.data` of its own there, which is not the app's. Both are
+    // asked before the first write, so a README that cannot be read cannot leave the app changed and nothing said.
+    const root = workspaceAbove(appDir)
+    const readmeSaysItems = namesItems(path.join(root, 'README.md'))
+
     let written = 0
     try {
         for (const [file, action] of actions) {
@@ -171,15 +176,16 @@ export async function run(args) {
     // tsconfig includes it. `next typegen`, which `pnpm typecheck` runs, rewrites only `.next/types`, so after the route
     // is gone a leftover validator fails typecheck on a module that no longer exists. It is generated, ignored by git, and
     // written again by the next `pnpm dev`.
-    rmSync(path.join(appDir, '.next/dev/types'), { recursive: true, force: true })
-    // Named from the workspace's root: a workspace also has a `.data` of its own there, which is not the app's.
-    const root = workspaceAbove(appDir)
+    let leftover = null
+    try {
+        rmSync(path.join(appDir, '.next/dev/types'), { recursive: true, force: true })
+    } catch {
+        leftover = path.join(where, '.next/dev/types')
+    }
     const data =
         root === appDir
             ? `${path.join(where, '.data')}`
             : `${path.relative(root, path.join(appDir, '.data'))} from the workspace root (not a \`.data\` at the root itself)`
-    const readme = path.join(root, 'README.md')
-    const readmeSaysItems = existsSync(readme) && readFileSync(readme, 'utf8').includes(README_ITEMS_OPENING)
     console.log(
         [
             `sssb remove-items: took the Items slice out of ${where}.`,
@@ -204,6 +210,9 @@ export async function run(args) {
                       '',
                   ]
                 : []),
+            ...(leftover === null
+                ? []
+                : [`Delete ${leftover} (a dev server's generated types, which name the route).`, '']),
             'Then run `pnpm verify`.',
         ].join('\n'),
     )
@@ -211,8 +220,19 @@ export async function run(args) {
 }
 
 /**
- * The workspace `appDir` is in, or `appDir` itself where it is in none: asked after the files are written, so it
- * must not throw.
+ * Whether the README still has the generator's paragraph about Items; false for one that is not there or not readable.
+ * @param {string} readme
+ */
+function namesItems(readme) {
+    try {
+        return readFileSync(readme, 'utf8').includes(README_ITEMS_OPENING)
+    } catch {
+        return false
+    }
+}
+
+/**
+ * The workspace `appDir` is in, or `appDir` itself where it is in none.
  * @param {string} appDir
  */
 function workspaceAbove(appDir) {

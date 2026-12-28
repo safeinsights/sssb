@@ -52,7 +52,7 @@ export declare function describePort(
     appDir: string,
     service: PortDeclaration,
     env?: Record<string, string | undefined>,
-): string
+): { port: number; line: string }
 
 /**
  * The port THIS checkout (found from the working directory) should use for a service. With no argument, the service

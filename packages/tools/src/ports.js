@@ -234,9 +234,12 @@ export function describePort(appDir, service, env = process.env) {
     const variable = specFor(service).env
     const root = findCheckoutRoot(appDir)
     const port = portForRoot(root, service, env)
-    if (env[variable]) return `port ${port}, from ${variable} (${main} in a main checkout without it)`
-    if (port !== main) return `port ${port}, derived for this linked worktree (${main} in a main checkout)`
-    return `port ${port}, the slot's default in a main checkout`
+    const why = env[variable]
+        ? `from ${variable} (${main} in a main checkout without it)`
+        : port !== main
+          ? `derived for this linked worktree (${main} in a main checkout)`
+          : "the slot's default in a main checkout"
+    return { port, line: `port ${port}, ${why}` }
 }
 
 // The `gitdir:` line `git worktree add` writes into a linked worktree's `.git` file: a directory under the main

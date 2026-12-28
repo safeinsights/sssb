@@ -1109,6 +1109,8 @@ export function portSlotProblems(root, apps, env = process.env) {
     const byName = new Map()
     /** @type {Map<number, { app: string, name: string }[]>} */
     const byDefault = new Map()
+    /** @type {Map<number, { app: string, name: string }[]>} by the port in use here */
+    const inUse = new Map()
     for (const app of apps) {
         const where = path.relative(root, app) || '(the workspace root)'
         let declared
@@ -1124,7 +1126,9 @@ export function portSlotProblems(root, apps, env = process.env) {
         // are held apart on their defaults. The line says the port THIS checkout and shell use, and why.
         const fallback = portForRoot(path.sep, declared, {})
         try {
-            slots.push(`${where}: slot "${name}", ${describePort(app, declared, env)}`)
+            const { port, line } = describePort(app, declared, env)
+            slots.push(`${where}: slot "${name}", ${line}`)
+            inUse.set(port, [...(inUse.get(port) ?? []), { app: where, name }])
         } catch (error) {
             slots.push(
                 `${where}: slot "${name}", ${error instanceof Error ? error.message.replace(/^ports: /, '') : error}`,
@@ -1147,6 +1151,18 @@ export function portSlotProblems(root, apps, env = process.env) {
         problems.push(
             `${holders.map(({ app }) => app).join(' and ')} declare port slots (${distinct.map((n) => `"${n}"`).join(', ')}) ` +
                 `with one default, ${port}, so in a main checkout they bind one port: give each its own default`,
+        )
+    }
+    // Distinct slots on one port here (a `<SLOT>_PORT`, or two derived ports): the shell's or the checkout's doing, so it
+    // is said and not failed. One slot, or one default, on two apps is a problem above.
+    for (const [port, holders] of inUse) {
+        const names = new Set(holders.map(({ name }) => name))
+        const defaults = new Set(
+            holders.map(({ name }) => [...byDefault].find(([, a]) => a.some((h) => h.name === name))?.[0]),
+        )
+        if (names.size < 2 || defaults.size < 2) continue
+        slots.push(
+            `${holders.map(({ app }) => app).join(' and ')} both use port ${port} here, so their servers cannot run at once`,
         )
     }
     return { problems, slots }

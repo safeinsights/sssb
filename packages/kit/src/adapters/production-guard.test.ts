@@ -49,10 +49,10 @@ describe('the production fail-closed guard', () => {
         expect(adaptersIndex).toContain('console.warn(')
     })
 
-    it('keeps quiet only in a `next build` whose main process has already said it', () => {
+    it('keeps quiet only in a worker of a `next build` whose main process has already said it', () => {
         // A server must say it for itself: the preset's mark silences the build's workers, nothing that runs after.
-        expect(adaptersIndex).toContain(
-            "process.env['NEXT_PHASE'] === 'phase-production-build' && process.env['SSSB_FAKE_ADAPTERS_SAID'] === '1'",
+        expect(adaptersIndex).toMatch(
+            /process\.env\['NEXT_PHASE'\] === 'phase-production-build' &&\s+process\.env\['SSSB_FAKE_ADAPTERS_SAID'\] === String\(process\.ppid\)/,
         )
         expect(adaptersIndex).toContain('if (!saidByTheBuild && !banner.said) {')
     })

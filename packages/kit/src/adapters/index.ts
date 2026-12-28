@@ -95,11 +95,13 @@ if (isSimulated && process.env.NODE_ENV === 'production' && !isDemoMode && !isE2
 // turns out to be the wrong machine will see it.
 //
 // ONCE A BUILD, ONCE A SERVER (safeinsights/sssb#1272). `next build` loads this module in a dozen or more worker processes,
-// so `@sssb/tools/next` says it in the build's main process and marks the environment its workers inherit. Only during
-// the build does the mark silence this copy, and only the preset that printed sets it: a server says it for itself.
+// so `@sssb/tools/next` says it in the build's main process and marks the environment its workers inherit with that
+// process's id. The mark silences this copy only in a build, and only in a child of the process it names, so one left in
+// the environment by anything else silences nothing: a server says it for itself.
 if (isSimulated && process.env.NODE_ENV === 'production') {
     const saidByTheBuild =
-        process.env['NEXT_PHASE'] === 'phase-production-build' && process.env['SSSB_FAKE_ADAPTERS_SAID'] === '1'
+        process.env['NEXT_PHASE'] === 'phase-production-build' &&
+        process.env['SSSB_FAKE_ADAPTERS_SAID'] === String(process.ppid)
     // Pages and route handlers each load a copy of this module in one server (../core/process-state).
     const banner = processState('fake-adapters-banner:v1', () => ({ said: false }))
     const bypass = isDemoMode ? 'DEMO_MODE=1' : 'E2E_BUILD=1'

@@ -50,10 +50,10 @@ Read this before writing a query, a migration, a table, a database role or funct
   `orderBy` column per route, never from the client. The page is read-only, so its `build` neither writes nor locks. `orderBy` is optional for a table with a `created_at` and required
   for one without (one whose time column has another name); when you pass it, type `build`'s parameter
   (`(trx: Transaction<DB>) => …`) so TypeScript reads the table before it checks the column.
-- A paged table needs an index on what the page reads: `(tenant_id, org_id, created_at desc, id desc)`, the order column
-  in `created_at`'s place where `orderBy` names another, plus any column the list always filters by ahead of it. Create
-  it with the table (`1002_items_keyset_index.ts` adds the generated app's). Without it every page scans the team's whole
-  list, and no gate says so.
+- A paged table needs an index on what the page reads: `(tenant_id, org_id, created_at desc, id desc)`, with the column
+  `orderBy` names, where it names one, in `created_at`'s place, and any column the list always filters by after `org_id`.
+  Create it with the table (the generated app's is in `1002_items_keyset_index.ts`; once you have removed it, read it in
+  SSSB's repository at your release). Without it every page scans the team's whole list, and no gate says so.
 - The keyset's order column is a NOT NULL `timestamptz` (`created_at` unless `orderBy` names another). A list in the
   order of a date of your own (a visit's day) keeps a `timestamptz` column for it, written with the date (its midnight
   UTC, say), and orders by that; ordering by `created_at` instead lists by when rows were written, not by that date.

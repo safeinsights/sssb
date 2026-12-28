@@ -13,6 +13,12 @@ was checked. The starter's `tests/people.ts` says that `teamAdmin` has the local
 inviter's locale, and the team spec follows it to `/en/`), and `src/seed/people.test.ts` fails, naming the person, when
 it has another.
 
-**To adopt.** For the list, add one more step at the end of your root `package.json`'s `verify`, naming the scripts yours
-runs: `&& node -e "console.log('verify passed:\\n  typecheck\\n  lint')"`. For the locale, add to
-`apps/<app>/src/seed/people.test.ts` a test that the person `seedPeople.teamAdmin` names has `locale: 'en'`.
+**To adopt.** For the list, append to your root `package.json`'s `verify` string, as written here (already escaped for
+JSON), naming the scripts yours runs:
+
+```json
+ && node -e \"console.log('verify passed:\\n  typecheck\\n  lint')\"
+```
+
+For the locale, add to `apps/<app>/src/seed/people.test.ts` a test that the person `seedPeople.teamAdmin` names has
+`locale: 'en'`.

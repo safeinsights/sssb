@@ -45,7 +45,18 @@ describe('the fake-adapters warning in a build', () => {
         const warned = configFor('build', { E2E_BUILD: '1' })
         expect(warned).toHaveLength(1)
         expect(warned[0]).toContain('FAKE ADAPTERS IN A PRODUCTION BUILD — bypass active: E2E_BUILD=1')
-        expect(process.env['SSSB_FAKE_ADAPTERS_SAID']).toBe('1')
+        expect(process.env['SSSB_FAKE_ADAPTERS_SAID']).toBe(String(process.pid))
+    })
+
+    // One inherited from an image, an env file or an outer build would otherwise silence the whole build.
+    it('is said over a mark another process left in the environment', () => {
+        const warned = configFor('build', { E2E_BUILD: '1', SSSB_FAKE_ADAPTERS_SAID: '1' })
+        expect(warned).toHaveLength(1)
+        expect(process.env['SSSB_FAKE_ADAPTERS_SAID']).toBe(String(process.pid))
+    })
+
+    it('is said once by a process that loads its config twice', () => {
+        expect(configFor('build', { E2E_BUILD: '1', SSSB_FAKE_ADAPTERS_SAID: String(process.pid) })).toEqual([])
     })
 
     // Each of these leaves no mark, so the registry says it wherever it loads.

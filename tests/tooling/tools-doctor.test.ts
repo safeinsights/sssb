@@ -1564,6 +1564,13 @@ describe('portSlotProblems', () => {
         ])
     })
 
+    it('says when a variable puts two apps on one port here, without failing', () => {
+        const { ws, dirs } = apps({ a: { name: 'ledger', default: 3700 }, b: { name: 'portal', default: 3710 } })
+        const { problems, slots } = portSlotProblems(ws, dirs, { LEDGER_PORT: '3710' })
+        expect(problems).toEqual([])
+        expect(slots.at(-1)).toBe('apps/a and apps/b both use port 3710 here, so their servers cannot run at once')
+    })
+
     it('says a worktree workspace uses a derived port, and holds apps apart on their defaults there', () => {
         const { ws, dirs } = apps({ a: { name: 'ledger', default: 3700 } })
         const inWorktree = path.join(ws, '.claude', 'worktrees', 'x')
