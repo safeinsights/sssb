@@ -98,9 +98,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
 
         authorize(user, orgId, 'delete', { type: 'Ticket', orgId })
 
-        const ticket = await ticketForOrg(db, tenantId, orgId, id)
-        if (!ticket) return Response.json({ error: 'not found' }, { status: 404 })
-
+        // Scoped to the team, so a missing ticket and another team's are both 0 rows: no read of it first.
         const removed = await deleteTicket(db, tenantId, orgId, id, (trx) =>
             // The audit event OUTLIVES the row — which is the whole reason the audit log is its own table.
             // Recorded in the transaction that deletes it, so the two happen together or not at all.

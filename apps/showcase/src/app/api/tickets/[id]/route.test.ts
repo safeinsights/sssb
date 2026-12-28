@@ -285,10 +285,12 @@ describe('DELETE /api/tickets/[id]', () => {
     })
 
     test("404 for a missing ticket, or another team's", async () => {
-        h.ticketForOrg.mockResolvedValue(null)
+        h.deleteTicket.mockResolvedValue(0)
 
         expect((await del()).status).toBe(404)
-        expect(h.deleteTicket).not.toHaveBeenCalled()
+        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
+        // The delete is scoped to the team and says so itself: a read of the ticket first is a transaction more.
+        expect(h.ticketForOrg).not.toHaveBeenCalled()
     })
 
     test('403 when a restricted member tries to delete one', async () => {
@@ -296,13 +298,6 @@ describe('DELETE /api/tickets/[id]', () => {
 
         expect((await del()).status).toBe(403)
         expect(h.deleteTicket).not.toHaveBeenCalled()
-        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
-    })
-
-    test('404 when the row is already gone by the time the delete lands', async () => {
-        h.deleteTicket.mockResolvedValue(0)
-
-        expect((await del()).status).toBe(404)
         expect(h.recordAuditEventIn).not.toHaveBeenCalled()
     })
 })
