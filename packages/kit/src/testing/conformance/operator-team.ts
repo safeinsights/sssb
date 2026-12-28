@@ -96,7 +96,7 @@ export function operatorTeamProblem(slug: string, world: SeedTeams & { singleTen
     }
     if (world.singleTenant !== null && tenant !== world.singleTenant) {
         return (
-            `The team '${slug}', which ${SLUG_FILE} names, is the tenant '${tenant}''s in ${SEED}, but ` +
+            `The team '${slug}', which ${SLUG_FILE} names, is in the tenant '${tenant}' in ${SEED}, but ` +
             `config/params.ts serves the tenant '${world.singleTenant}' alone (auth.tenancy 'single'), so nobody can ` +
             `act in it and the app has no operators. Put the operators' team in '${world.singleTenant}', listed ` +
             `before any other tenant's team of that slug. ${OPT_OUT}`
