@@ -517,14 +517,19 @@ describe('what is sent again, and what never is', () => {
     })
 
     it('a one-call tenant read is not sent again after a BadRequestException, whose words can quote its values', async () => {
-        const h = harness(() => named('BadRequestException', RESUMING))
+        const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const h = harness((_call, nth) => (nth === 1 ? named('BadRequestException', RESUMING) : undefined))
         const read = tenantReads(h.db as unknown as Kysely<DB>, unasked, 'harbor')
             .selectFrom('jobs')
             .select('id')
-        const done = outcome(read.execute())
+        const done = read.execute()
         await vi.advanceTimersByTimeAsync(60_000)
-        expect((await done).error).toMatchObject({ name: 'DatabaseUnavailableError', reason: 'resuming' })
+        // It is made in a transaction, whose begin would wait out a real resume.
+        expect(await done).toEqual([])
         expect(h.calls.filter((call) => call.sql?.includes('public.sssb_tenant_read('))).toHaveLength(1)
+        expect(h.at('begin')).toHaveLength(1)
+        expect(warned).toHaveBeenCalledTimes(1)
+        warned.mockRestore()
     })
 
     it('a describe inside a transaction that is throttled is not sent again', async () => {

@@ -309,14 +309,14 @@ function mayCall(signature: string): string {
 const DESCRIBE = 'SELECT public.sssb_describe(CAST(:kp1 AS text)) AS types'
 const HAS_DESCRIBER = mayCall('public.sssb_describe(text)')
 const NOT_CALLABLE =
-    /function public\.sssb_describe\(text\) does not exist|permission denied for (?:function sssb_describe|schema public)/
+    /function public\.sssb_describe\(text\) does not exist|permission denied for (?:function sssb_describe|schema public(?![\w$-]))|schema "public" does not exist/
 
 /** A read of one tenant in one call (migration 0048), and what a database answers that has none, or not for this login. */
 const TENANT_READ =
     'SELECT head, cells FROM public.sssb_tenant_read(CAST(:kp1 AS text), CAST(:kp2 AS text), CAST(:kp3 AS jsonb))'
 const HAS_TENANT_READ = mayCall('public.sssb_tenant_read(text, text, jsonb)')
 const NO_TENANT_READ =
-    /function public\.sssb_tenant_read\(text, text, jsonb\) does not exist|permission denied for (?:function sssb_tenant_read|schema public)/
+    /function public\.sssb_tenant_read\(text, text, jsonb\) does not exist|permission denied for (?:function sssb_tenant_read|schema public(?![\w$-]))|schema "public" does not exist/
 
 /**
  * The most its parameters may come to: their JSON's length, times their number. Each is read out of the whole of it, so this
@@ -352,9 +352,10 @@ interface DatabaseMemory {
     readonly asking: Map<string, Promise<unknown>>
     /**
      * Whether `public.sssb_describe` is there to call, as last seen by the login outside a transaction, and by whatever role
-     * a transaction had switched to. Two answers, since the role may lack a grant the login needs none of.
+     * a transaction had switched to. Two answers, since the role may lack a grant the login needs none of. `refusedInside`:
+     * a role of a transaction's was once refused it, so no other role's answer will do for one again.
      */
-    readonly describer: { outside?: DescriberSeen; inside?: DescriberSeen }
+    readonly describer: { outside?: DescriberSeen; inside?: DescriberSeen; refusedInside?: boolean }
     /** When `public.sssb_tenant_read` was last found missing, or not this login's to call. */
     noTenantReadAt?: number
     /** When the database last answered a call. */
@@ -610,6 +611,15 @@ class RdsDataDriver implements Driver {
             const parameters = [tenantId, compiled.sql, values].map((value, i) => toSqlParameter(i + 1, value))
             return { rows: tenantReadRows(await this.statement(TENANT_READ, undefined, parameters, 'read')) }
         } catch (error) {
+            // Not sent again (`mayResend`), since its words may be a value's. A transaction's begin holds no value: it waits out
+            // a resume that is one, and the read then says what else was wrong.
+            if (
+                error instanceof DatabaseUnavailableError &&
+                error.cause instanceof Error &&
+                error.cause.name === 'BadRequestException'
+            ) {
+                return { failed: error }
+            }
             // The database's own answers, and the Data API's to a result it will not carry, which may be this one's size: its
             // columns are JSON. One that was cut short for its time would only take it again.
             const answered =
@@ -725,8 +735,10 @@ class RdsDataDriver implements Driver {
         // The function refuses a semicolon (its migration says why).
         if (text.includes(';')) return this.inferredTypes(sql, transactionId)
         // A call to one that is not there would abort the transaction, so it is made only once it has been seen. The login's
-        // answer will do until a transaction has had one of its own.
-        const seen = this.memory.describer.inside ? this.describerSeen('inside') : this.describerSeen('outside')
+        // answer will do until a transaction has had one of its own. Once a role was refused, each is asked about: the next
+        // may be another role, and a role's refusal would come back whenever another's answer had taken its place.
+        const { describer } = this.memory
+        const seen = describer.refusedInside ? undefined : this.describerSeen(describer.inside ? 'inside' : 'outside')
         const present = seen ?? (await this.askForDescriber(transactionId))
         return present ? this.describeInOneCall(text, transactionId) : this.inferredTypes(sql, transactionId)
     }
@@ -773,6 +785,7 @@ class RdsDataDriver implements Driver {
         } catch (error) {
             if (error instanceof Error && NOT_CALLABLE.test(error.message)) {
                 describer[where] = { present: false, at: Date.now() }
+                if (transactionId) describer.refusedInside = true
             }
             throw error
         }

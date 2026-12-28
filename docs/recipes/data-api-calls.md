@@ -78,7 +78,7 @@ read-only transaction, and saves nothing there.
   even in a literal (`string_agg(name, '; ')`: pass the separator as a parameter), an `EXPLAIN`, a great many parameters
   (more than about 500 ids, fewer if they are long), and all of them on a database whose migrations have not run, or for
   a login that may not execute the function. So keep to what a transaction takes: a `char(n)` column, which the Data API
-  refuses there, passes in one call and then fails in these cases. Cast it to `text`.
+  is taken to refuse there (SSSB's emulator does), passes in one call and then fails in these cases. Cast it to `text`.
 - **A read that fails in the database costs both**, unless it was cancelled or timed out: the call, then a transaction,
   whose answer or error you get.
 

@@ -157,7 +157,31 @@ describe('a role that may not call the function', () => {
             await readTenant(asLogin.db)
             expect(await asRole(asLogin.db, 2)).toMatch(/permission denied for schema public/)
             expect(await asRole(asLogin.db, 3)).toBe('ran')
+            // Nor later, whatever a role that may call it was answered in between.
+            for (const n of [4, 6, 8]) {
+                vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 6 * 60_000 })
+                await asLogin.port.withTenant(NOBODY, (trx) =>
+                    sql`select ${sql.lit(n)} where ${'a'} = 'a'`.execute(trx),
+                )
+                expect(await asRole(asLogin.db, n + 1)).toBe('ran')
+            }
+            // Another schema's name that begins with this one's is not this one.
+            const archive = driver()
+            await sql`create schema public_archive`.execute(superuser)
+            await readTenant(archive.db)
+            expect(
+                await reasonOf(
+                    archive.port.withTenant(NOBODY, (trx) =>
+                        sql`select * from public_archive.gone where ${'a'} = 'a'`.execute(trx),
+                    ),
+                ),
+            ).toMatch(/permission denied for schema public_archive/)
+            const from = archive.sent.length
+            await archive.port.withTenant(NOBODY, (trx) => sql`select 10 where ${'a'} = 'a'`.execute(trx))
+            expect(inOneCall(archive.sent.slice(from))).toHaveLength(1)
         } finally {
+            vi.useRealTimers()
+            await sql`drop schema if exists public_archive`.execute(superuser)
             await sql`grant usage on schema public to public`.execute(superuser)
             await sql`drop role ${sql.id(role)}`.execute(superuser)
         }

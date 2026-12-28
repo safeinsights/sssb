@@ -17,8 +17,7 @@ across a reset (`mintServiceToken`) names the new world's team. In a test, `clos
 (`@sssb/kit/adapters/fake/db`) now also retires every handle `getDb()` handed out before it: a query on one is refused
 with an error that says so, where it used to reach the closed database, and `getDb()` hands out a new one. The reset's
 own request now takes the time the next one used to (about 0.7 s where measured), so a spec that gives it a short timeout
-may need a longer one. `appSeedRows` must use the `db` it is handed, as it is asked to: a query of its own through
-`getDb()` now waits for the world it is seeding, forever. Nothing changes in a deployment: its database has no reset.
+may need a longer one. Nothing changes in a deployment: its database has no reset.
 
 **Now deletable.** In your e2e specs, a `connection: close` header on a Simulator reset, a retry around the first
 request after one, or a wait after a reset before the next database call, where it is there only for these.

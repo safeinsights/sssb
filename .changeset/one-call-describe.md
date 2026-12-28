@@ -13,8 +13,8 @@ Migration `0047_describe_statement` adds `public.sssb_describe(text)`, which ans
 three inside a transaction and five outside. A statement that casts every parameter, each time it is used, to a common
 built-in type written as one word (`$1::uuid`, `cast($1 as uuid)`; `text`, `int`, `bigint`, `bool`, `numeric`, `date`,
 `timestamptz` and `jsonb` too) is not asked about, and SSSB's tenant scope and its team lookups now do that. On a server that
-has just started, a create with its audit row makes 9 calls where 0.40.3 made 32: 11 fewer from this change, and 12 from
-`sessionOrgOf` (its own entry). The same statement sent several times at once outside a transaction is asked about once,
+has just started, a create with its audit row makes 9 calls where 0.40.3 made 32, or 11 in a route that keeps the two
+older team lookups (`sessionOrgOf` has its own entry). The same statement sent several times at once outside a transaction is asked about once,
 and the answers are kept once per server process, however many copies of SSSB's modules the build holds. A transaction
 that changes the schema, or its own `search_path`, no longer uses types remembered from before. The `pg` transport and
 the simulated database behave as before.
