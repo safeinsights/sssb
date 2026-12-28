@@ -5,16 +5,20 @@
 ## The lookups load no Kysely (safeinsights/sssb#1315)
 
 `packages/kit/src/db/typed-value.ts` built its casts from `expressionBuilder()`, imported from Kysely. A static demo
-bundles the app's abilities seam, so a seam that looks a tenant up carried Kysely with it. Measured on a build of the
-starter's demo, with a `secondFactorRequiredFor` that calls `tenantIdForSlug`:
+bundles the app's abilities seam, so a seam that looks a tenant up carried Kysely with it. Measured on builds of the
+starter's demo:
 
-| The starter's demo          |       Before |        After |
-| --------------------------- | -----------: | -----------: |
-| As it is                    | BASE_B bytes | BASE_A bytes |
-| With the lookup in its seam | SEAM_B bytes | SEAM_A bytes |
+| The starter's demo                                         |          Before |           After |
+| ---------------------------------------------------------- | --------------: | --------------: |
+| As it is, with no lookup in its seam                       | 1,043,609 bytes | 1,043,609 bytes |
+| With an exported function that calls `tenantIdForSlug`     | 1,081,852 bytes | 1,043,609 bytes |
+| With `tenantIdForSlug` kept in the demo, whatever calls it | 1,082,128 bytes | 1,043,888 bytes |
+
+In the second row nothing in the demo calls the function, so the bundler now drops it with its lookup. Before, it could
+not drop the call at the top of `typed-value.ts`.
 
 - **The cast is made from the builder Kysely hands the query's own callback**, `where((eb) => …)`. The module takes types
-  alone. A builder made on first use would still have been bundled, since the demo can reach it.
+  alone. A builder made on first use would still be bundled wherever the demo keeps a lookup.
 - **The statements are the same text**, compared for every lookup and for the three writes that use the casts, so the
   Data API's calls are the same: the casts stay, and nothing is described that was not.
 - **`tests/tooling/static-demo-bundle.test.ts` holds it**, for `tenant-lookup`, `org-lookup` and `session-scope`.
