@@ -1027,7 +1027,11 @@ process.exit(run.status ?? 1)
             ['playwright test', false],
             ['SUITE=full playwright test', true],
             ['NEXT_TELEMETRY_DISABLED=1 playwright test', false],
-            ['playwright test && playwright test -c other.config.cjs', true],
+            ['pnpm exec playwright test', false],
+            // One run of the default config, however it is written: nothing to refuse.
+            ["playwright test --grep 'a|1|2' 2>&1", true],
+            ["sh -c 'playwright test'", true],
+            ['playwright test -c playwright.config.cjs', true],
             ['playwright test --workers=1', true],
         ])(
             'warns that splitting leaves `test:e2e` out when it is %j: %s',
@@ -1046,6 +1050,20 @@ process.exit(run.status ?? 1)
             },
             120_000,
         )
+
+        // Its other tests would never run, in jobs that pass.
+        it.each([
+            ['playwright test && playwright test -c other.config.cjs', 'runs a config of its own (other.config.cjs)'],
+            ['playwright test --config=other.config.cjs', 'runs a config of its own (other.config.cjs)'],
+            ['playwright test -cother.config.cjs', 'runs a config of its own (other.config.cjs)'],
+            ['playwright test && node check.mjs', 'is several commands'],
+        ])('refuses to split an app whose `test:e2e` is %j', (script, why) => {
+            const root = workspace('ci-shards-refused')
+            app(root, 'apps/alpha', { name: 'alpha', scripts: { 'test:e2e': script } })
+            const run = sssb(root, ['ci', 'e2e', '--app', 'apps/alpha', '--shard', '1/2'])
+            expect(run.status).toBe(1)
+            expect(run.stderr).toContain(`(${script}) ${why}`)
+        })
 
         it.each(['pretest:e2e', 'posttest:e2e'])(
             'warns that splitting leaves out a `%s` hook',

@@ -11,7 +11,7 @@
 
 **What changed.** `PickerPerson` (`@sssb/kit/components/auth/people-picker`) takes an optional `teamName`, shown between
 the role and the tenant. The static demo and the starter's sign-in page pass it where a person's tenant has more than
-one team, so that two admins of one tenant's different teams no longer read the same. An app that overrides the
+one team, so that two admins of one tenant's different teams no longer read the same; on a phone the row grows for it. An app that overrides the
 `auth.personMeta` message overrides `auth.personMetaTeam` too.
 
 **To adopt.** In your sign-in page (`src/app/[locale]/signin/page.tsx`), give each person

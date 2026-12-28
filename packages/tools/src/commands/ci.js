@@ -54,6 +54,7 @@ import {
     workspaceApps,
     workspaceRootOf,
 } from '../app.js'
+import { shellSegments } from './doctor-checks.js'
 
 const PLAYWRIGHT_CONFIGS = [
     'playwright.config.ts',
@@ -341,17 +342,50 @@ function runShard(appDir, flags, shard) {
     return sh(appDir, ['pnpm', 'exec', 'playwright', 'test', ...flags, at, '--forbid-only'])
 }
 
+/** The configs a bare `playwright test` finds by itself. */
+const DEFAULT_CONFIG = /^(\.\/)?playwright\.config\.[cm]?[jt]s$/
+
+/**
+ * The config a command hands Playwright, or null: `-c x`, `-cx`, `--config x` or `--config=x` after the word
+ * `playwright`, since a `-c` before it is another program's (`sh -c`, `dotenv -c`).
+ * @param {string[]} words
+ */
+function namedConfig(words) {
+    const at = words.findIndex((word) => /(^|\/)playwright$/.test(word))
+    for (let i = at + 1; at >= 0 && i < words.length; i++) {
+        const match = /^(?:--config(?:=|$)|-c=?)(.*)$/.exec(words[i] ?? '')
+        if (match) return match[1] || (words[i + 1] ?? '')
+    }
+    return null
+}
+
 /**
  * A split app that has no `destructive` project runs Playwright itself where it ran `test:e2e`, so anything else the
- * script does is left out, and so are its `pretest:e2e` and `posttest:e2e`, which `pnpm run` runs around it. Says so (a
- * GitHub Actions annotation on CI) unless the script is a bare `playwright test`, the telemetry switch aside, which the
- * workflow sets itself: any other variable may change which tests there are.
+ * script does is left out, and so are its `pretest:e2e` and `posttest:e2e`, which `pnpm run` runs around it. A script of
+ * several commands, or one with a config of its own, is refused: the shards would leave its other tests out and pass. Anything
+ * else that is left out is said (a GitHub Actions annotation on CI), but for the telemetry switch, which the workflow
+ * sets itself: any other variable may change which tests there are.
  * @param {string} appDir
  */
-function warnScriptLeftOut(appDir) {
+function judgeScriptLeftOut(appDir) {
     const scripts = readJson(path.join(appDir, 'package.json')).scripts ?? {}
     const script = scripts['test:e2e']
-    const bare = /^(NEXT_TELEMETRY_DISABLED=\S*\s+)*playwright test$/
+    if (typeof script === 'string') {
+        // A redirection's `&` (`2>&1`, `&> log`) separates no commands.
+        const commands = shellSegments(script.replace(/\d*>&[\d-]|&>>?/g, ' '))
+        const config = commands.map(namedConfig).find((value) => value !== null && !DEFAULT_CONFIG.test(value))
+        if (commands.length > 1 || config !== undefined) {
+            throw new UsageError(
+                `sssb ci e2e: ${appDir}'s \`test:e2e\` (${script}) ` +
+                    (config === undefined ? 'is several commands' : `runs a config of its own (${config})`) +
+                    ', and a shard runs `playwright test` alone, so what else the script does would be left out of a green ' +
+                    'job. Make it one `playwright test` over the default config: another suite can be a project of it, ' +
+                    "set-up goes in the config's `webServer` or `globalSetup`, and another check in a job of your own. Or do " +
+                    'not split this app (`"sssb": { "e2eShards": 1 }` in its package.json)',
+            )
+        }
+    }
+    const bare = /^(NEXT_TELEMETRY_DISABLED=\S*\s+)*((pnpm exec|npx)\s+)?playwright test$/
     const left = [
         ...(typeof script === 'string' && !bare.test(script.trim()) ? [`\`test:e2e\` (${script})`] : []),
         ...['pretest:e2e', 'posttest:e2e'].filter((name) => scripts[name] !== undefined).map((name) => `\`${name}\``),
@@ -677,7 +711,7 @@ export async function run(args) {
         }
         // The app's own script, unless the run is split: `--shard` on a script of several commands would reach only one.
         if (project === undefined && shard !== undefined) {
-            warnScriptLeftOut(appDir)
+            judgeScriptLeftOut(appDir)
             return runShard(appDir, [], shard)
         }
         if (project === undefined) return sh(appDir, ['pnpm', 'run', 'test:e2e'])

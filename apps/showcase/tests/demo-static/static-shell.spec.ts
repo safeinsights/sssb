@@ -583,3 +583,15 @@ for (const preset of presets) {
         await expect(notices.filter({ hasText: simulatorNotice('en', 'noticePresetFailed', title) })).toHaveCount(0)
     })
 }
+
+// A person's role, team and tenant take two lines on a phone, and once took the room their name is written in.
+test('the sign-in picker shows every name whole at phone width', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(indexUrl)
+    await page.getByTestId('dashboard-link').click()
+    const names = page.locator('[data-testid^="person-"] .mantine-Button-label')
+    await expect(names.first()).toBeVisible()
+    expect(
+        await names.evaluateAll((all) => all.filter((n) => n.scrollWidth > n.clientWidth).map((n) => n.textContent)),
+    ).toEqual([])
+})
