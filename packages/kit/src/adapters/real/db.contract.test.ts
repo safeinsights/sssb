@@ -2,7 +2,7 @@ import { type Kysely, type KyselyPlugin, RawNode, sql } from 'kysely'
 import { afterAll, beforeAll, describe, expect, onTestFinished, test, vi } from 'vitest'
 import { CONTRACT_SSL, startContractServer, type ContractServer } from './contract-postgres'
 import { randomUUID } from 'node:crypto'
-import { migrateToLatest } from '../../db/migrate'
+import { migrateRegistryToLatest, migrateToLatest } from '../../db/migrate'
 import { up as grantAppUser } from '../../db/migrations/0015_app_user_grant'
 import { runWithTenant } from '../../db/with-tenant'
 import { appRoles } from '../../db/app-roles'
@@ -440,8 +440,8 @@ describe('SSSB fixture seam on real Postgres, through the real adapter (contract
                     superuser,
                     maintenanceDatabase,
                     connect,
-                    migrate: async (ownerDb) => {
-                        await migrateToLatest(ownerDb)
+                    migrate: async (ownerDb, registry) => {
+                        await migrateRegistryToLatest(ownerDb, registry)
                         owner = (await sql<{ me: string }>`SELECT current_user AS me`.execute(ownerDb)).rows[0]!.me
                         await after(ownerDb, owner, admin)
                     },

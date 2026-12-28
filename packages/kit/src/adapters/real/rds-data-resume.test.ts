@@ -9,9 +9,10 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { CommittedTransactionError, Kysely, sql } from 'kysely'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { runWithTenant, transactionKeepingWorkError } from '../../db/with-tenant'
+import { runWithTenant } from '../../db/with-tenant'
 import type { DB } from '../../db/schema'
 import { DatabaseUnavailableError, ForbiddenError } from '../../ports/errors'
+import { migrateInOneTransaction } from './db-data-api'
 import { RdsDataDialect, type RdsDataCommand } from './rds-data-dialect'
 import { tenantReads } from './rds-data-tenant-read'
 import { PROBE_ABORT_MS, RESUME_BUDGET_MS, unavailableReason } from './rds-data-resume'
@@ -911,14 +912,12 @@ describe('a rollback that fails after the work threw', () => {
     it("keeps a migration's error as well: the Data API transport runs its migrations through the same helper", async () => {
         const h = failingRollback(throttled)
         const migration = new Error('relation "x" already exists')
-        const done = outcome(
-            transactionKeepingWorkError(h.db as unknown as Kysely<DB>, () => Promise.reject(migration)),
-        )
+        const done = outcome(migrateInOneTransaction(h.db as unknown as Kysely<DB>, () => Promise.reject(migration)))
         await vi.advanceTimersByTimeAsync(60_000)
         expect((await done).error).toBe(migration)
-        // And the transport does run them through it: its source says so.
-        expect(await readFile(path.join(__dirname, 'db-data-api.ts'), 'utf8')).toMatch(
-            /transactionKeepingWorkError\(db,[\s\S]*migrateToLatest\(trx\)/,
+        // And the port's own migrations go through it: its source says so.
+        expect(await readFile(path.join(__dirname, 'db-data-api.ts'), 'utf8')).toContain(
+            'migrateToLatest: () => migrateInOneTransaction(db, migrateToLatest),',
         )
     })
 

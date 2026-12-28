@@ -115,6 +115,22 @@ export type RlsPolicyExceptions = Readonly<Record<string, Readonly<Record<string
  */
 export type RlsDefinerExceptions = Readonly<Record<string, string>>
 
+/**
+ * The app's migrations that the owner pass lets past its check for statements row-level security filters
+ * (`./migration-row-security.ts`, safeinsights/sssb#1334): an OPTIONAL export of the app's
+ * `@sssb/app-config/db/rls-proofs` module, beside `appRlsProofs`, keyed by the migration's name, each with the reason:
+ *
+ *     export const rlsMigrationExceptions: RlsMigrationExceptions = {
+ *         '1007_visit_totals': 'sets each tenant in turn, so the policies show it that tenant\'s rows',
+ *         '1009_visit_updated_at': 'ran on the deployment and changed no row; 1012_visit_updated_at_repair fills them in',
+ *     }
+ *
+ * For a migration that has already run on a deployment, which is never edited, or one that is right with the policies
+ * applied. A new backfill lifts FORCE around its statement instead. The exception covers the migration's `down` too, and
+ * a name that is not one of the app's migrations fails.
+ */
+export type RlsMigrationExceptions = Readonly<Record<string, string>>
+
 export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     const { db, appDb, dbPort, expect, alphaTenantId, demoTenantId, alphaOrgId, demoOrgId } = context
     // ---- jobs + job_status_changes: tenant isolation, plus an append-only history ----
