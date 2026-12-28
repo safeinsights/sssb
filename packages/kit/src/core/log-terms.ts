@@ -88,21 +88,31 @@ export function recordLine(name: RecordLineName, fields: Readonly<Record<string,
  *   `dbAcquireMs` the waits for a pooled `pg` connection. `dbWallMs` is the time any of them was in flight, or the
  *   request waited for a describe another request was making, which is a call of that one's and in no count here. It is
  *   less than their sum when calls overlap, and may be more after such a wait.
- * - `idp*`: the identity provider (Clerk); `storage*`: S3; `other*`: every other outbound HTTP call. The Data API's own
- *   HTTPS calls are the `db*` buckets', never `other*`'s.
+ * - `idp*`: the identity provider (Clerk); `storage*`: S3 and CloudFront KeyValueStore's data API; `other*`: every other
+ *   outbound HTTP call. The Data API's own HTTPS calls are the `db*` buckets', never `other*`'s.
+ * - `totalMs`: from the request's arrival until its answer was handed over, `end()` called and the socket holding
+ *   nothing of it. Not until the client has read it, and no time a server spends frozen afterwards.
+ * - `rsc`: the request asked for a page's data (an RSC request: a click inside the app, a refresh or a prefetch), not
+ *   its document. `prefetch`: an RSC request that Next's router marked as made ahead of a click. A click is `rsc` and
+ *   not `prefetch`, a load of a page neither. A `<Link prefetch={true}>`'s full prefetch carries no mark, so it reads as
+ *   a click.
  * - `appMs`: `totalMs` less the time any of those calls was in flight.
- * - `cold`: a request Next routed that started before any other routed request's response had closed: the first routed
+ * - `cold`: a request Next routed that started before any other routed request had been answered: the first routed
  *   requests a fresh server process answers. A request routed nowhere is never cold, so a readiness check of `/`,
  *   which the proxy redirects, neither is nor ends the cold start. `aborted`: the connection closed before the response
  *   finished.
  *
- * A call still in flight when the response ends is counted up to then; one that starts after it is counted nowhere.
+ * A call still in flight when the line is written is counted up to then; one that starts after it is counted nowhere.
+ * `v` changes when a field is removed or comes to mean something else; a new field leaves it as it is, so read the fields
+ * by name.
  */
 export interface RequestTimingLine {
     readonly sssb: typeof REQUEST_TIMING_MARKER
     readonly v: 1
     readonly route: string | null
     readonly method: string
+    readonly rsc: boolean
+    readonly prefetch: boolean
     readonly status: number
     readonly cold: boolean
     readonly aborted: boolean
@@ -132,6 +142,8 @@ export const REQUEST_TIMING_FIELDS = [
     'v',
     'route',
     'method',
+    'rsc',
+    'prefetch',
     'status',
     'cold',
     'aborted',
