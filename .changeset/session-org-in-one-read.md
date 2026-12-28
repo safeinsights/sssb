@@ -27,3 +27,6 @@ spreads the real module, or a test that mocks `tenant-lookup` alone, runs the re
 fails (`db.ready is not a function`), and over the simulated one the id of the seed's own team comes back, where it has
 one, in place of your mock's. In the generated app, `src/app/api/items/route.test.ts` and
 `src/app/api/personal-data/personal-data-routes.test.ts` each need `orgBindingsForSlugs` in their mock.
+
+A test of yours that counts a route's calls (`emulatedDataApi`) with a stand-in for the auth port finds one fewer: lower its
+number.

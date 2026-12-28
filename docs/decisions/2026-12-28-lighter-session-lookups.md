@@ -33,7 +33,8 @@ not drop the call at the top of `typed-value.ts`.
 Where no row was kept for the user, `sessionOrgOf` now makes the joined read a first sighting's home org makes
 (safeinsights/sssb#1256). Both call one function, `orgBySlugs` (`packages/kit/src/db/org-by-slugs.ts`), internal to
 the kit. A list under a fixed org source is 3 calls on a new server, not 4, and 2 on a warm one, not 3, which
-`data-api-budget.contract.test.ts` holds. This closes what `2026-12-27-session-org-from-binding-read.md` left.
+`data-api-budget.contract.test.ts` holds. The showcase's own count of its ticket queue, whose stand-in for the auth port
+reads no team row either, fell by the same call. This closes what `2026-12-27-session-org-from-binding-read.md` left.
 
 - **`authorize` rests on what the lookups note, so the notes are held to be the same.** A test runs the two lookups and
   `sessionOrgOf` on each path and compares what the noting functions were told: the tenant and its team, a team two
