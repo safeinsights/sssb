@@ -394,7 +394,8 @@ the starter survives.
 
 Your app carries the two things a workspace without SSSB's showcase still needs: the **RLS contract suite** (`apps/<app>/tests/contract/rls-contract.test.ts`, one call of `contractSuite` from
 `@sssb/kit/testing/contract`, which runs SSSB's composed proof suite on real Postgres, in a database of the app's own,
-by a non-superuser owner as Aurora's master user is (twice: on a fresh server, and where `app_user` already exists),
+by a non-superuser owner as Aurora's master user is (twice: on a fresh server, and where `app_user` already exists;
+it fails a migration's statement that row-level security would keep from every row on a deployment),
 by a superuser, and over the RDS Data API transport through its emulator: the anti-drift gate CI depends on; a check is
 left out only by a named `optOut`, as in the conformance suite) and **`apps/<app>/config/params.ts`**. Run locally, the
 suite starts its own Postgres with `embedded-postgres`, which the starter carries as a devDependency (an optional peer

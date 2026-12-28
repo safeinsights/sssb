@@ -110,6 +110,28 @@ Read this before writing a query, a migration, a table, a database role or funct
     }
     ```
 
+- A migration's own `UPDATE`, `DELETE` or `SELECT` on a table that already has `FORCE` reaches no row on a deployment,
+  and reports no error: `FORCE` holds the table's owner, which is who migrates there, and a migration has no tenant. So
+  lift it around the statement. The whole migration is one transaction, and the lift locks the table, so nobody reads it
+  unprotected:
+
+    ```ts
+    await sql`ALTER TABLE items ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now()`.execute(db)
+    await sql`ALTER TABLE items NO FORCE ROW LEVEL SECURITY`.execute(db)
+    await sql`UPDATE items SET updated_at = created_at`.execute(db)
+    await sql`ALTER TABLE items FORCE ROW LEVEL SECURITY`.execute(db)
+    ```
+
+    A foreign key added to a column that already holds values is the same: Postgres reads the rows as the owner, finds
+    none, and marks the key valid over rows that break it (or, from a table without `FORCE`, refuses good ones). Lift
+    `FORCE` on both tables around it. Adding a column (with a default, or with a reference, but not both), a `NOT NULL`, a
+    `CHECK` or an index needs no lift. `pnpm dev` and the unit tests migrate as a superuser, which reaches every row, so only the contract
+    tests' owner pass fails such a statement, in an `up` or a `down`, on empty tables too, naming the migration and the
+    table. It cannot see one the migration does not reach on an empty database, such as the body of a loop over the
+    tenants. A migration that has run on a deployment is never edited: if it is right, since it sets each tenant itself,
+    or a later migration repairs the rows it missed, name it with that reason in `rlsMigrationExceptions` beside
+    `rlsPolicyExceptions` (`RlsMigrationExceptions`, `@sssb/kit/db/rls-proofs`).
+
 - A `SECURITY DEFINER` function runs as its owner, past row-level security, and EXECUTE on a new function goes to
   PUBLIC. So a migration that defines one revokes it (`REVOKE EXECUTE ON FUNCTION public.note_change() FROM PUBLIC`;
   a trigger still fires), or the RLS coverage check fails it, whatever schema it is in and whatever role passes
