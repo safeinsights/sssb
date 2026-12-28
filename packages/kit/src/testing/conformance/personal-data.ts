@@ -651,7 +651,7 @@ async function eraseOne(prepared: Prepared, person: SeedPerson, app: AppContextS
     const tenant = prepared.tenants.get(person.tenantSlug)
     if (!tenant || tenant.orgId === null) {
         const error = `the seed put no tenant \`${person.tenantSlug}\` with an org in the database`
-        return { ...nothing, runs: [], state: null, error, hookError: null, pseudonym: null }
+        return { ...nothing, runs: [], state: null, error, hookError: null, databaseError: null, pseudonym: null }
     }
     const account: ErasedAccount = { id: person.id, emails: [person.email] }
     const others = prepared.people

@@ -17,7 +17,7 @@ Read this before writing tests, running the app in development, or ticking sched
     const tmp = makeTestTmpDir('app-items-') // @sssb/tools/testing/tmp-dir
     let db: DbPort // @sssb/kit/ports/db
     beforeAll(async () => {
-        process.env.APP_DATA_DIR = tmp // before the adapter is imported, or the test writes the app's own .data
+        process.env.APP_DATA_DIR = tmp // before the database is first used, or the test opens the app's own .data
         db = (await import('@sssb/kit/adapters/fake/db')).fakeDb
         await db.ready() // migrated and seeded
     }, 60_000)

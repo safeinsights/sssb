@@ -153,8 +153,27 @@ export interface ErasureRun {
      * is what says why (a nested transaction's refusal, say).
      */
     hookError: string | null
+    /** What the database last refused, if it did: a missing grant, say, of which the run keeps only the step's code. */
+    databaseError: string | null
     pseudonym: string | null
 }
+
+/** An error's message on one line, cut short: for a failure's own line. */
+const oneLine = (error: unknown): string =>
+    (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 400)
+
+/** `db`, recording in `erasure.databaseError` what a transaction of it threw, then rethrowing. */
+const recordingDb = (db: DbPort, erasure: ErasureRun): DbPort => ({
+    ...db,
+    withTenant: async (tenantId, fn, work) => {
+        try {
+            return await db.withTenant(tenantId, fn, work)
+        } catch (error) {
+            erasure.databaseError = oneLine(error)
+            throw error
+        }
+    },
+})
 
 /** `inventory`, with its `precheck` and `erase` hooks recording what they throw in `erasure.hookError`, then rethrowing. */
 function recordingHooks(inventory: AnyAppPersonalData, erasure: ErasureRun): AnyAppPersonalData {
@@ -165,8 +184,7 @@ function recordingHooks(inventory: AnyAppPersonalData, erasure: ErasureRun): Any
                 // Called on the inventory, as the run calls it: a hook written as a method keeps its `this`.
                 return await hook.call(inventory, context)
             } catch (error) {
-                const message = error instanceof Error ? error.message : String(error)
-                erasure.hookError = `the ${name} hook threw: ${message.replace(/\s+/g, ' ').slice(0, 400)}`
+                erasure.hookError = `the ${name} hook threw: ${oneLine(error)}`
                 throw error
             }
         }
@@ -178,11 +196,19 @@ function recordingHooks(inventory: AnyAppPersonalData, erasure: ErasureRun): Any
 }
 
 /** The erasure itself: the request, then its runs with the clock moved to each. It never throws: {@link ErasureRun} says. */
-export async function runErasure(db: DbPort, parts: ErasureParts): Promise<ErasureRun> {
+export async function runErasure(port: DbPort, parts: ErasureParts): Promise<ErasureRun> {
     const { requestErasure, runPersonalDataRequest } = await import('../server-lib/personal-data')
     const { getPersonalDataRequest } = await import('../db/personal-data')
     const { tenantId, orgId, personId, auth, storage, inventory, appContext } = parts
-    const erasure: ErasureRun = { runs: [], state: null, error: null, hookError: null, pseudonym: null }
+    const erasure: ErasureRun = {
+        runs: [],
+        state: null,
+        error: null,
+        hookError: null,
+        databaseError: null,
+        pseudonym: null,
+    }
+    const db = recordingDb(port, erasure)
     const deps = {
         auth,
         storage,
@@ -233,7 +259,12 @@ export function runsLine(runs: readonly string[]): string {
 export const unfinished = (erasure: ErasureRun): string =>
     (erasure.error === null ? `ended ${erasure.state ?? 'nowhere'}` : `failed: ${erasure.error}`) +
     (erasure.runs.length > 0 ? ` (runs: ${runsLine(erasure.runs)})` : '') +
-    (erasure.hookError === null ? '' : `; ${erasure.hookError}`)
+    // A hook's own failure may be the database's too, said once.
+    (erasure.hookError !== null
+        ? `; ${erasure.hookError}`
+        : erasure.databaseError !== null
+          ? `; the database last said: ${erasure.databaseError}`
+          : '')
 
 /** What the app's own erasure hooks are handed. */
 export interface ErasePersonOptions {

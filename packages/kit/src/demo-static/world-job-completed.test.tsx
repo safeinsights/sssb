@@ -15,6 +15,21 @@ import { useDemoWorld } from './world'
  * nightly `sweep-dockets` has run.
  */
 
+/** An admin in the other tenant of a team that has `depot`'s slug too. */
+const TWIN = vi.hoisted(() => ({
+    id: 'fixture-twin',
+    name: 'Tess Twin',
+    email: 'tess.twin@example.test',
+    locale: 'en',
+    tenantSlug: 'lakeside',
+    memberships: [{ orgSlug: 'depot', role: 'admin' }],
+    restricted: false,
+}))
+vi.mock('@sssb/app-config/seed', async (importOriginal) => {
+    const seed = await importOriginal<typeof import('@sssb/app-config/seed')>()
+    return { ...seed, people: [...seed.people, TWIN] }
+})
+
 const DAY_MS = 86_400_000
 const NOW = new Date('2026-12-20T12:00:00Z')
 
@@ -149,6 +164,19 @@ describe("useDemoWorld's onJobCompleted", () => {
         expect(app.calls[0]!.lateBefore).toEqual([])
         expect(app.calls[1]!.lateBefore).toEqual(['d-depot'])
         expect(app.calls[2]!.lateBefore).toEqual(['d-depot', 'd-annex'])
+    })
+
+    it("tells the managers of the team in the job's own tenant, not those of another tenant's team of that slug", async () => {
+        const app = await renderApp({
+            jobNotify: { 'export-dockets': 'never' },
+            onJobCompleted: ({ jobId, kind, orgSlug }, { notifyAdminsOf }) =>
+                notifyAdminsOf(orgSlug!, 'job.completed', { jobId, jobKind: kind, status: 'completed' }),
+        })
+        act(() => app.world.startJob('export-dockets'))
+        expect(app.world.notifications.map((notice) => notice.recipientPersonId).sort()).toEqual([
+            'fixture-hand',
+            'fixture-lead',
+        ])
     })
 
     it('says who started a job a person did, and waits for one that is held', async () => {

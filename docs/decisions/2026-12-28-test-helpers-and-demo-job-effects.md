@@ -30,6 +30,8 @@ a job's effect in the static demo.
   and the comparison of every row before and after.
 - **`expectPersonErased` takes the database port as well as the owner's handle**, so the pair takes the same three
   arguments. The port's `getDb()` is the owner's handle.
+- **An erasure that does not finish says why**: the last thing a hook threw, else the last thing the database refused. The
+  request keeps only the failing step's code, which does not name a missing grant.
 - **It does not complain when nothing named the person.** Rows of SSSB's may name them (the people directory), so finding
   some would prove nothing about the table under test. The docs say to insert the row first.
 
@@ -47,9 +49,10 @@ a job's effect in the static demo.
   and the next calls come. Failing the job instead would make this world decide what a handler's failure is, which
   `jobOutcome` already says.
 - **The callback is handed `logAudit`, `notifyAdminsOf` and `notifyMemberOf`.** Written as `world.logAudit(…)`, inside the
-  very call that makes `world`, it passes the compiler and fails React's lint rules, which then give up on the component.
+  very call that makes `world`, it passes the compiler and fails React's lint rules. Its `notifyAdminsOf` keeps to the
+  job's tenant, since two tenants may each have a team of one slug.
 - **`logAudit`'s fourth argument names the actor and the team together.** A scheduled job's team is seldom the one on
   screen, so an actor alone would have filed the change in the wrong team's trail. The callback's own `logAudit` requires it.
 
-Demo bundles, before and after: the starter 1,042,829 to 1,043,548 bytes (budget 1,070,000), the showcase, which gained the
-sweep's effect too, 1,238,406 to 1,239,779 (budget 1,260,000). Neither budget moved.
+Demo bundles, before and after: the starter 1,042,829 to 1,043,662 bytes (budget 1,070,000), the showcase, which gained the
+sweep's effect too, 1,238,406 to 1,239,925 (budget 1,260,000). Neither budget moved.

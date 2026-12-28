@@ -1,3 +1,4 @@
+import { sql } from 'kysely'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AnyAppPersonalData, PersonalDataHookContext } from '../core/personal-data'
 import type { DbPort } from '../ports/db'
@@ -114,6 +115,18 @@ describe('erasePerson, then expectPersonErased', () => {
         await expect(erasePerson(db, tenantId, { id: 'fixture-stuck', emails: [] })).rejects.toThrow(
             /^erasePerson: the erasure of fixture-stuck ended \w+ \(runs: .*\); the erase hook threw: the CRM is away$/,
         )
+    })
+
+    it('throws with what the database refused when an entry cannot be carried out', async () => {
+        await openDockets()
+        await sql`REVOKE UPDATE ON dockets FROM app_user`.execute(db.getDb())
+        try {
+            await expect(erasePerson(db, tenantId, person)).rejects.toThrow(
+                /\(runs: failed \(.*\) ×12\); the database last said: permission denied for table dockets$/,
+            )
+        } finally {
+            await sql`GRANT UPDATE ON dockets TO app_user`.execute(db.getDb())
+        }
     })
 
     it("throws with the precheck's reason when the app says not yet", async () => {

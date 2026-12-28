@@ -210,9 +210,10 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
     ```
 
     `at` is the world's time, which the Simulator's clock moves; `requestedBy` is who started the job, or null for a
-    schedule's, so a job a person started records them. An advance over several of a schedule's slots makes one job, and
-    one call. Each call reads the rows as the one before left them, and a reset or a preset's load drops those still to
-    come.
+    schedule's, so a job a person started records them. An advance over several of a schedule's slots makes one job,
+    and one call. Each call reads the rows as the one before left them, and a reset or a preset's load drops those
+    still to come. To test it, keep the rows and the `useDemoWorld` call in a hook of your own, render that, call
+    `world.clock.advance(ms)` in an `act`, and read the rows after it.
 
 - Under the in-process jobs runner (`ports.jobs` `'in-process'`), a job that a schedule spawns or a retry starts runs
   inside the scheduled tick, in the server's function, before the tick's later work. The tick's windows are set by the

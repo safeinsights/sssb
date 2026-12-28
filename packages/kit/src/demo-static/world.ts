@@ -562,7 +562,14 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             requestedBy: job.requestedBy ?? null,
             at: new Date(Date.now() + clockOffsetMs).toISOString(),
         }
-        callIsolated(() => onJobCompleted(ended, { logAudit: logAuditBy, notifyAdminsOf, notifyMemberOf }))
+        callIsolated(() =>
+            onJobCompleted(ended, {
+                logAudit: logAuditBy,
+                notifyAdminsOf: (orgSlug, kind, payload, excludePersonId, options) =>
+                    notifyAdminsOf(orgSlug, kind, payload, excludePersonId, options, job.tenantSlug),
+                notifyMemberOf,
+            }),
+        )
     })
 
     const erasedIds = new Set(erasedPeople.map((erased) => erased.personId))
@@ -863,9 +870,12 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         payload: NotificationPayload,
         excludePersonId?: string,
         options?: NotifyOptions,
+        tenantSlug?: string,
     ) {
         for (const p of allPeople) {
             if (p.id === excludePersonId) continue
+            // Another tenant's team may have the slug too.
+            if (tenantSlug !== undefined && p.tenantSlug !== tenantSlug) continue
             if (!p.memberships.some((m) => m.orgSlug === orgSlug)) continue
             if (!canManageOrg(roleInOrg(p, orgSlug))) continue
             notifyPerson(p, orgSlug, kind, payload, options)
