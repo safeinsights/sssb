@@ -8,7 +8,15 @@ import { type SecondFactor, type SecondFactorKind, SecondFactorStep } from './se
 /** On a phone a role, a team and a tenant take two lines: the row grows for them, and they never cut the name short. */
 const PERSON_ROW = {
     root: { height: 'auto', minHeight: 'var(--button-height)', paddingBlock: 4 },
-    label: { flexShrink: 0, maxWidth: '60%', whiteSpace: 'normal', textAlign: 'left', lineHeight: 1.4 },
+    label: {
+        flexShrink: 0,
+        maxWidth: '60%',
+        whiteSpace: 'normal',
+        textAlign: 'left',
+        lineHeight: 1.4,
+        overflowWrap: 'anywhere',
+    },
+    section: { minWidth: 0, overflowWrap: 'anywhere' },
 } as const
 
 export interface PickerPerson {

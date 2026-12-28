@@ -19,8 +19,8 @@ and their names are unchanged. The app guide names the input.
 
 **To adopt.** Set `e2e-shards` where you call the workflow, and `sssb / all-checks` stays the one check to require. A job
 renamed by the split, such as `e2e (web)` to `e2e (web-1-of-4)`, must not be required by name. The shards run
-`playwright test` themselves rather than your `test:e2e` script, so one of several commands, or that names a config,
-fails when split (an app with a `destructive` project aside), and a project that another depends on runs whole in
-every shard that needs it (`docs/adopting-reference.md` in SSSB's repository).
+`playwright test` themselves rather than your `test:e2e` script. So in an app with no `destructive` project, a script of
+several commands, or one that runs a config of its own, fails when split. A project that another depends on runs whole
+in every shard that needs it (`docs/adopting-reference.md` in SSSB's repository).
 
 **Now deletable.** A workflow of your own that runs a large browser suite over several runners beside SSSB's.

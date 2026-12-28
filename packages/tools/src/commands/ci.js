@@ -342,10 +342,27 @@ function runShard(appDir, flags, shard) {
     return sh(appDir, ['pnpm', 'exec', 'playwright', 'test', ...flags, at, '--forbid-only'])
 }
 
+/** The configs a bare `playwright test` finds by itself. */
+const DEFAULT_CONFIG = /^(\.\/)?playwright\.config\.[cm]?[jt]s$/
+
+/**
+ * The config a command hands Playwright, or null: `-c x`, `-cx`, `--config x` or `--config=x` after the word
+ * `playwright`, since a `-c` before it is another program's (`sh -c`, `dotenv -c`).
+ * @param {string[]} words
+ */
+function namedConfig(words) {
+    const at = words.findIndex((word) => /(^|\/)playwright$/.test(word))
+    for (let i = at + 1; at >= 0 && i < words.length; i++) {
+        const match = /^(?:--config(?:=|$)|-c=?)(.*)$/.exec(words[i] ?? '')
+        if (match) return match[1] || (words[i + 1] ?? '')
+    }
+    return null
+}
+
 /**
  * A split app that has no `destructive` project runs Playwright itself where it ran `test:e2e`, so anything else the
  * script does is left out, and so are its `pretest:e2e` and `posttest:e2e`, which `pnpm run` runs around it. A script of
- * several commands, or one that names a config, is refused: the shards would leave its other tests out and pass. Anything
+ * several commands, or one with a config of its own, is refused: the shards would leave its other tests out and pass. Anything
  * else that is left out is said (a GitHub Actions annotation on CI), but for the telemetry switch, which the workflow
  * sets itself: any other variable may change which tests there are.
  * @param {string} appDir
@@ -354,14 +371,17 @@ function judgeScriptLeftOut(appDir) {
     const scripts = readJson(path.join(appDir, 'package.json')).scripts ?? {}
     const script = scripts['test:e2e']
     if (typeof script === 'string') {
-        const commands = shellSegments(script)
-        const named = commands.some((words) => words.some((word) => /^(-c|--config)(=|$)/.test(word)))
-        if (commands.length > 1 || named) {
+        // A redirection's `&` (`2>&1`, `&> log`) separates no commands.
+        const commands = shellSegments(script.replace(/\d*>&[\d-]|&>>?/g, ' '))
+        const config = commands.map(namedConfig).find((value) => value !== null && !DEFAULT_CONFIG.test(value))
+        if (commands.length > 1 || config !== undefined) {
             throw new UsageError(
-                `sssb ci e2e: ${appDir}'s \`test:e2e\` (${script}) ${named ? 'names a config' : 'is several commands'}, and a ` +
-                    'shard runs `playwright test` alone, so what else the script runs would be left out of a green job. Make it ' +
-                    'one `playwright test` over one config (projects can hold the rest) and run anything else in a step of your ' +
-                    'own, or do not split this app (`"sssb": { "e2eShards": 1 }` in its package.json)',
+                `sssb ci e2e: ${appDir}'s \`test:e2e\` (${script}) ` +
+                    (config === undefined ? 'is several commands' : `runs a config of its own (${config})`) +
+                    ', and a shard runs `playwright test` alone, so what else the script does would be left out of a green ' +
+                    'job. Make it one `playwright test` over the default config: another suite can be a project of it, ' +
+                    "set-up goes in the config's `webServer` or `globalSetup`, and another check in a job of your own. Or do " +
+                    'not split this app (`"sssb": { "e2eShards": 1 }` in its package.json)',
             )
         }
     }

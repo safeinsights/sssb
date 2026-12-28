@@ -161,8 +161,8 @@ ends as the signal asked.
   that would run it fails. What changes when you split: the shards run `playwright test` themselves, so whatever else
   your `test:e2e` script does is not run (every project a bare `playwright test` runs is), nor are its `pretest:e2e`
   and `posttest:e2e`: for an app with no `destructive` project the job warns when there is more than a bare
-  `playwright test`, and fails when the script is several commands or names a config, whose tests a green split would
-  leave out; a committed `.only` fails; each shard is listed before it runs, which runs no `globalSetup`, so no
+  `playwright test`, and fails when the script is several commands or runs a config of its own, since a green split
+  could leave tests out (a script that only calls another, `pnpm run e2e:all`, gets the warning); a committed `.only` fails; each shard is listed before it runs, which runs no `globalSetup`, so no
   spec may read, as it loads, what that writes; a project another project depends on runs
   whole in every shard that has a test of a dependent, which is right for a set-up project and repeats a suite named as
   a dependency only to order it; Playwright splits by spec file (by test with `fullyParallel`), so specs that lean on
