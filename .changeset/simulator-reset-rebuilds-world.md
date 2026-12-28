@@ -15,8 +15,9 @@ one of them runs, through `getDb()` or `withTenant`, and then runs it on the new
 reset could otherwise query a world whose tables did not exist yet and answer 500 (`42P01`). A service token minted
 across a reset (`mintServiceToken`) names the new world's team. In a test, `closeFakeDb()`
 (`@sssb/kit/adapters/fake/db`) now also retires every handle `getDb()` handed out before it: a query on one is refused
-with an error that says so, where it used to reach the closed database, and `getDb()` hands out a new one. Nothing
-changes in a deployment: its database has no reset.
+with an error that says so, where it used to reach the closed database, and `getDb()` hands out a new one. The reset's
+own request now takes the time the next one used to (about 0.7 s where measured), so a spec that gives it a short timeout
+may need a longer one. Nothing changes in a deployment: its database has no reset.
 
 **Now deletable.** In your e2e specs, a `connection: close` header on a Simulator reset, a retry around the first
 request after one, or a wait after a reset before the next database call, where it is there only for these.

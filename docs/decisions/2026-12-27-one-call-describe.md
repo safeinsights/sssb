@@ -14,6 +14,9 @@ budget test on the contract suite's emulator, before this change and after it:
 | A session's first sighting   |          26 |       12 |                9 |
 | The list, four at once       |          64 |       25 |               20 |
 
+The one-call read of the same day (`2026-12-27-one-call-tenant-read.md`) lowers the three reads again: a list to 3 and 2, the
+bell's feed to 4 and 3, four lists at once to 9 and 8.
+
 "Before" is after safeinsights/sssb#1232, so it is lower than the counts in the issues. No AWS timing was taken here. An
 adopter's sandbox on the Data API, on 0.40.3, gives the scale (safeinsights/sssb#1230): a call takes 32 ms on a warm server,
 and 45 ms while types are looked up. A screen's data there is 12 to 22 calls warm (422 to 768 ms), and a first request on a
@@ -33,7 +36,9 @@ new or idle server 58 to 82 calls (1.8 to 3.2 s).
   migration works, in the three calls, and looks again five minutes later. The migration grants EXECUTE to `app_user` by
   name, so revoking PUBLIC's changes nothing for `withTenant`. The cost that is left is a failed transaction, on a server that has used the function and
   then cannot: when the database loses it (a migration taken back), and when a transaction switches to a role that may not
-  call it, though the login may. After it the driver uses the three calls, and asks again, as that role, five minutes later.
+  call it, though the login may. Once a role in a
+  transaction has been refused, the driver asks the catalog before each new statement in one, whichever role it has, so
+  only the first is lost.
 - **The SQL that names the types is written once** (`packages/kit/src/db/describe-sql.ts`), for the three calls, this function
   and the one-call read to come (safeinsights/sssb#1233). It is frozen once released, since an applied migration holds it. Every function, type
   and operator in it is `pg_catalog`'s by name, because it runs under the caller's `search_path`.

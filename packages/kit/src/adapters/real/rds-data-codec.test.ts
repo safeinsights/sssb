@@ -381,7 +381,12 @@ describe('decodeText: a value from its type’s output text, as decodeField has 
         ['f', 'boolean', false],
         ['{"a":[1]}', 'jsonb', { a: [1] }],
         ['\\x00ff', 'bytea', Buffer.from([0, 255])],
+        ['\\x', 'bytea', Buffer.from([])],
+        // `bytea_output = 'escape'`: a zero byte, 255, an `a` and a backslash.
+        ['\\000\\377a\\\\', 'bytea', Buffer.from([0, 255, 97, 92])],
         ['2026-10-03', 'date', '2026-10-03'],
+        ['1879-12-31 17:00:04-06:59:56', 'timestamp with time zone', new Date('1880-01-01T00:00:00Z')],
+        ['1880-01-01 05:21:10+05:21:10', 'timestamp with time zone', new Date('1880-01-01T00:00:00Z')],
         ['2026-11-16 23:04:05.678+00', 'timestamp with time zone', new Date('2026-11-16T23:04:05.678Z')],
         ['2026-11-16 23:04:05', 'timestamp without time zone', new Date(2026, 10, 16, 23, 4, 5)],
         ['x', 'character varying', 'x'],

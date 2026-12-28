@@ -469,7 +469,7 @@ describe('what is sent again, and what never is', () => {
     })
 
     const DESCRIBE = 'SELECT public.sssb_describe(CAST(:kp1 AS text)) AS types'
-    const OPENING = `SELECT has_function_privilege(to_regprocedure('public.sssb_describe(text)'), 'EXECUTE') IS TRUE AS present`
+    const OPENING = `SELECT CASE WHEN has_schema_privilege(to_regnamespace('public'), 'USAGE') THEN has_function_privilege(to_regprocedure('public.sssb_describe(text)'), 'EXECUTE') END IS TRUE AS present`
     /** Fails the first call that sends `text`. */
     const failFirst = (text: string, error: () => Error) => {
         let failed = false
@@ -493,18 +493,20 @@ describe('what is sent again, and what never is', () => {
         expect(h.sent('insert into t values ((CAST(:kp1 AS text)))')).toBe(1)
     })
 
+    /** What `tenantReads` takes for its type alone. */
+    const unasked = new RdsDataDialect({
+        client: { send: () => Promise.reject(new Error('never asked')) },
+        resourceArn: 'r',
+        secretArn: 's',
+        database: 'd',
+    })
+
     it.each([
         ['a throttle', throttled],
         ['a resume', resuming],
     ])('a one-call tenant read is sent again after %s: it writes nothing', async (_label, error) => {
         const h = harness((_call, nth) => (nth === 1 ? error() : undefined))
-        const dialect = new RdsDataDialect({
-            client: { send: () => Promise.reject(new Error('never asked')) },
-            resourceArn: 'r',
-            secretArn: 's',
-            database: 'd',
-        })
-        const read = tenantReads(h.db as unknown as Kysely<DB>, dialect, 'harbor')
+        const read = tenantReads(h.db as unknown as Kysely<DB>, unasked, 'harbor')
             .selectFrom('jobs')
             .select('id')
         const done = read.execute()
@@ -512,6 +514,22 @@ describe('what is sent again, and what never is', () => {
         expect(await done).toEqual([])
         expect(h.calls.filter((call) => call.sql?.includes('public.sssb_tenant_read('))).toHaveLength(2)
         expect(h.at('begin')).toEqual([])
+    })
+
+    it('a one-call tenant read is not sent again after a BadRequestException, whose words can quote its values', async () => {
+        const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const h = harness((_call, nth) => (nth === 1 ? named('BadRequestException', RESUMING) : undefined))
+        const read = tenantReads(h.db as unknown as Kysely<DB>, unasked, 'harbor')
+            .selectFrom('jobs')
+            .select('id')
+        const done = read.execute()
+        await vi.advanceTimersByTimeAsync(60_000)
+        // It is made in a transaction, whose begin would wait out a real resume.
+        expect(await done).toEqual([])
+        expect(h.calls.filter((call) => call.sql?.includes('public.sssb_tenant_read('))).toHaveLength(1)
+        expect(h.at('begin')).toHaveLength(1)
+        expect(warned).toHaveBeenCalledTimes(1)
+        warned.mockRestore()
     })
 
     it('a describe inside a transaction that is throttled is not sent again', async () => {

@@ -7,9 +7,10 @@ import type { DB } from './schema'
  * would take a `SET LOCAL` or a savepoint, the RDS Data API's would not, and code that passed under `pnpm dev` would fail
  * only when deployed.
  *
- * It names the mistake; it is not the guard. The database is, which refuses a write however it is made
- * (`transaction_read_only`): a function that writes, a `WITH` that inserts, a statement that opens with a comment, or one
- * that reaches the driver already compiled (`CompiledQuery`), which no plugin sees.
+ * It names the mistake; it is not the guard. The database is (`transaction_read_only`), which refuses a function that writes, a
+ * `WITH` that inserts, a statement that opens with a comment, or one that reaches the driver already compiled
+ * (`CompiledQuery`), which no plugin sees. Neither withstands a hostile text: `pg` runs every statement of one with no
+ * parameters, so a `commit` in it ends the read-only transaction, and what follows writes as the login.
  */
 
 /** Thrown for a statement that is not a read. Its `code` is the one Postgres gives a write in a read-only transaction. */
@@ -24,24 +25,25 @@ export class NotAReadError extends Error {
 
 const READS: ReadonlySet<string> = new Set(['select', 'with', 'values', 'table', 'explain', 'show'])
 
-/** The keyword a raw statement opens with, where its text says so; undefined when it opens with anything else. */
-function openingKeyword(node: RootOperationNode): string | undefined {
-    if (node.kind !== 'RawNode') return undefined
+/** The text a raw statement opens with; empty when it opens with something that has none. */
+function openingText(node: RootOperationNode): string {
+    if (node.kind !== 'RawNode') return ''
     const text = node.sqlFragments[0] ?? ''
-    if (text.trim() !== '') return /^[\s(]*([a-z]+)/i.exec(text)?.[1]?.toLowerCase()
+    if (text.trim() !== '') return text
     // `sql`${first} …``: the statement opens with what is put in.
     const first = node.parameters[0]
-    return first?.kind === 'RawNode' ? openingKeyword(first as RootOperationNode) : undefined
+    return first?.kind === 'RawNode' ? openingText(first as RootOperationNode) : ''
 }
 
 const plugin: KyselyPlugin = {
     transformQuery({ node }) {
         if (node.kind === 'SelectQueryNode') return node
         if (node.kind !== 'RawNode') throw new NotAReadError(`a ${node.kind.replace(/(?:Query)?Node$/, '')}`)
-        const keyword = openingKeyword(node)
+        const text = openingText(node)
+        const keyword = /^[\s(]*([a-z]+)/i.exec(text)?.[1]?.toLowerCase()
         if (keyword !== undefined && !READS.has(keyword)) throw new NotAReadError(`\`${keyword.toUpperCase()}\``)
         // A `SET LOCAL` by another name: a policy that reads it would find it on one engine and not on another.
-        if (/^\s*select\s+(?:pg_catalog\.)?set_config\s*\(/i.test(node.sqlFragments[0] ?? '')) {
+        if (/^[\s(]*select\s+(?:all\s+)?(?:pg_catalog\.)?set_config\s*\(/i.test(text)) {
             throw new NotAReadError('`set_config`, which no later statement of it would see')
         }
         return node

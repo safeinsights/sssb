@@ -1,13 +1,14 @@
 ---
 '@sssb/kit': minor
 '@sssb/create': minor
+'@sssb/tools': minor
 ---
 
 ### A route can take the session's team and tenant ids without reading them again
 
 **Kind.** scaffold
 
-**Action.** optional
+**Action.** required
 
 **What changed.** The auth port reads the session's team, with its tenant, on every request, and a route then read both
 again with `tenantIdForSlug` and `orgIdForSlug`. `sessionOrgOf(db, user)`, from the new `@sssb/kit/db/session-scope`,
@@ -18,7 +19,9 @@ unchanged. The items route's 404 now says `unknown org` for a tenant with no row
 kit's for `authorize`: under the identity provider's organizations, the session's own org id passes on a fresh server
 instance however your app came by it, and a stale one is refused on the next request.
 
-**To adopt.** In each route or page that reads both for the signed-in person, pass the `user` the auth port returned,
+**To adopt.** Required only of an app whose route test mocks `orgIdentityForSlug` and not `orgIdForSlug` for
+`requirePersonCaller`, which now calls the second: mock `orgIdForSlug` instead. A route test that mocks `tenantIdForSlug` and
+`orgIdForSlug` needs no change. The rest is optional. In each route or page that reads both for the signed-in person, pass the `user` the auth port returned,
 itself and not a copy:
 
 ```ts
@@ -31,7 +34,10 @@ authorize(user, org.id, 'read', { type: 'Item', orgId: org.id })
 // then db.withTenant(org.tenantId, …)
 ```
 
-A route test that mocks `tenantIdForSlug` and `orgIdForSlug` needs no change. One that mocks `orgIdentityForSlug` alone for
-`requirePersonCaller` mocks `orgIdForSlug` instead.
+If your app still has the generated Items example and you mean to run `sssb remove-items`, make this change to
+`src/app/api/items/route.ts` as the generated app has it first, or run the command before you upgrade: the new command
+expects it, and otherwise refuses, naming the file.
 
-**Now deletable.** A helper of your own that resolves the session's tenant and team ids with the two lookups.
+**Now deletable.** A helper of your own that resolves the session's tenant and team ids with the two lookups, passes them
+along to save reading them again, or keeps them for the request. Keep one that resolves a team for a token, a job or an
+inbound email.

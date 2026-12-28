@@ -73,6 +73,8 @@ describe('read-only tenant work', () => {
         ['CALL', sql`call something()`],
         ['set_config', sql`select set_config('app.mark', ${'x'}, true)`],
         ['set_config', sql`  SELECT pg_catalog.set_config ('app.mark', 'x', true) as s`],
+        ['set_config', sql`${sql.raw("select set_config('app.mark', 'x', true)")}`],
+        ['set_config', sql`(select all set_config('app.mark', 'x', true))`],
         ['DELETE', sql`${sql.raw('delete from jobs')} where ${sql.ref('id')} = 'x'`],
     ])('refuses a raw %s, by name and with the code Postgres gives one', async (keyword, statement) => {
         const refusal = await sent(statement).catch((error: unknown) => error)

@@ -297,18 +297,26 @@ const MAY_HAVE_PAUSED_MS = 5 * 60 * 1000
 /** How long a call waits for another's answer to the same question before it asks for itself. */
 const SHARED_WAIT_MS = 5000
 
+/**
+ * Asks whether the current role may call a function of `public`'s: answered, never refused, for one that is not there and for a
+ * role with no USAGE on the schema, which `to_regprocedure` refuses to look in.
+ */
+function mayCall(signature: string): string {
+    return `SELECT CASE WHEN has_schema_privilege(to_regnamespace('public'), 'USAGE') THEN has_function_privilege(to_regprocedure('${signature}'), 'EXECUTE') END IS TRUE AS present`
+}
+
 /** The one-call describe (migration 0047), whether the database has it and lets this role call it, and its answer when not. */
 const DESCRIBE = 'SELECT public.sssb_describe(CAST(:kp1 AS text)) AS types'
-const HAS_DESCRIBER = `SELECT has_function_privilege(to_regprocedure('public.sssb_describe(text)'), 'EXECUTE') IS TRUE AS present`
+const HAS_DESCRIBER = mayCall('public.sssb_describe(text)')
 const NOT_CALLABLE =
-    /function public\.sssb_describe\(text\) does not exist|permission denied for function sssb_describe/
+    /function public\.sssb_describe\(text\) does not exist|permission denied for (?:function sssb_describe|schema public(?![\w$-]))|schema "public" does not exist/
 
 /** A read of one tenant in one call (migration 0048), and what a database answers that has none, or not for this login. */
 const TENANT_READ =
     'SELECT head, cells FROM public.sssb_tenant_read(CAST(:kp1 AS text), CAST(:kp2 AS text), CAST(:kp3 AS jsonb))'
-const HAS_TENANT_READ = `SELECT has_function_privilege(to_regprocedure('public.sssb_tenant_read(text, text, jsonb)'), 'EXECUTE') IS TRUE AS present`
+const HAS_TENANT_READ = mayCall('public.sssb_tenant_read(text, text, jsonb)')
 const NO_TENANT_READ =
-    /function public\.sssb_tenant_read\(text, text, jsonb\) does not exist|permission denied for function sssb_tenant_read/
+    /function public\.sssb_tenant_read\(text, text, jsonb\) does not exist|permission denied for (?:function sssb_tenant_read|schema public(?![\w$-]))|schema "public" does not exist/
 
 /**
  * The most its parameters may come to: their JSON's length, times their number. Each is read out of the whole of it, so this
@@ -344,9 +352,10 @@ interface DatabaseMemory {
     readonly asking: Map<string, Promise<unknown>>
     /**
      * Whether `public.sssb_describe` is there to call, as last seen by the login outside a transaction, and by whatever role
-     * a transaction had switched to. Two answers, since the role may lack a grant the login needs none of.
+     * a transaction had switched to. Two answers, since the role may lack a grant the login needs none of. `refusedInside`:
+     * a role of a transaction's was once refused it, so no other role's answer will do for one again.
      */
-    readonly describer: { outside?: DescriberSeen; inside?: DescriberSeen }
+    readonly describer: { outside?: DescriberSeen; inside?: DescriberSeen; refusedInside?: boolean }
     /** When `public.sssb_tenant_read` was last found missing, or not this login's to call. */
     noTenantReadAt?: number
     /** When the database last answered a call. */
@@ -602,6 +611,15 @@ class RdsDataDriver implements Driver {
             const parameters = [tenantId, compiled.sql, values].map((value, i) => toSqlParameter(i + 1, value))
             return { rows: tenantReadRows(await this.statement(TENANT_READ, undefined, parameters, 'read')) }
         } catch (error) {
+            // Not sent again (`mayResend`), since its words may be a value's. A transaction's begin holds no value: it waits out
+            // a resume that is one, and the read then says what else was wrong.
+            if (
+                error instanceof DatabaseUnavailableError &&
+                error.cause instanceof Error &&
+                error.cause.name === 'BadRequestException'
+            ) {
+                return { failed: error }
+            }
             // The database's own answers, and the Data API's to a result it will not carry, which may be this one's size: its
             // columns are JSON. One that was cut short for its time would only take it again.
             const answered =
@@ -717,8 +735,10 @@ class RdsDataDriver implements Driver {
         // The function refuses a semicolon (its migration says why).
         if (text.includes(';')) return this.inferredTypes(sql, transactionId)
         // A call to one that is not there would abort the transaction, so it is made only once it has been seen. The login's
-        // answer will do until a transaction has had one of its own.
-        const seen = this.memory.describer.inside ? this.describerSeen('inside') : this.describerSeen('outside')
+        // answer will do until a transaction has had one of its own. Once a role was refused, each is asked about: the next
+        // may be another role, and a role's refusal would come back whenever another's answer had taken its place.
+        const { describer } = this.memory
+        const seen = describer.refusedInside ? undefined : this.describerSeen(describer.inside ? 'inside' : 'outside')
         const present = seen ?? (await this.askForDescriber(transactionId))
         return present ? this.describeInOneCall(text, transactionId) : this.inferredTypes(sql, transactionId)
     }
@@ -765,6 +785,7 @@ class RdsDataDriver implements Driver {
         } catch (error) {
             if (error instanceof Error && NOT_CALLABLE.test(error.message)) {
                 describer[where] = { present: false, at: Date.now() }
+                if (transactionId) describer.refusedInside = true
             }
             throw error
         }
@@ -874,7 +895,8 @@ class RdsDataDriver implements Driver {
      *   pages do not say that a throttled statement did not run, so a throttled one is not sent again.
      * - A describe outside a transaction after anything a BeginTransaction is sent again after: it reads the catalog, runs
      *   nothing of the statement it asks about, and writes nothing. So is a tenant's read (`readTenant`), which the
-     *   database lets write nothing.
+     *   database lets write nothing, but not after a `BadRequestException`: that one is known by its words, and a read's
+     *   can quote a request's value.
      * - In a transaction, only until a statement has succeeded in it. After that the session existed, and a pause has
      *   ended it and the work in it: there is no transaction left to go on with.
      * - A rollback after a throttle (safeinsights/sssb#358). Sending a rollback twice changes nothing: if the first one
@@ -887,6 +909,7 @@ class RdsDataDriver implements Driver {
      */
     private mayResend(command: RdsDataCommand, error: unknown, kind: CallKind): boolean {
         const writesNothing = kind === 'read' || (kind === 'describe' && transactionIdOf(command) === undefined)
+        if (kind === 'read' && error instanceof Error && error.name === 'BadRequestException') return false
         if (command instanceof BeginTransactionCommand || writesNothing) {
             const reason = unavailableReason(error)
             return reason === 'resuming' || reason === 'throttled'

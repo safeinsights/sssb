@@ -22,7 +22,8 @@ block apart; an independent review of the first wording found that a rule readin
 ## The bell feed
 
 Yes, one statement is worth a call: the feed makes 6 calls warm (9 on a new server) and would make 5 (7), and the bell
-polls every 30 seconds in each open tab. Nothing is built here. It is safeinsights/sssb#1258.
+polls every 30 seconds in each open tab. Nothing is built here. It is safeinsights/sssb#1258. (With the one-call read of
+the same day, `2026-12-27-one-call-tenant-read.md`, the feed makes 3, or 4 on a new server.)
 
 ## The audited-read rule
 

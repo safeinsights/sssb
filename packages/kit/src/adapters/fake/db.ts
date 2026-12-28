@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { PGlite } from '@electric-sql/pglite'
 import { Kysely, type Transaction } from 'kysely'
 import { migrateToLatest } from '../../db/migrate'
@@ -57,6 +58,9 @@ export function installWorldClock(): void {
     setWorldClock(worldInstant)
 }
 
+/** Whether the calling code is a world's seeder, whose own queries every other query waits for. */
+const seeding = new AsyncLocalStorage<true>()
+
 function instance() {
     installWorldClock()
     if (!globalStore.__appFakeDb) {
@@ -76,7 +80,11 @@ function instance() {
             // The fakes whatever the app declares (./declared.ts): a seed is the simulated world's own fixture, which a
             // deployment never runs, and a world that failed to boot over it would serve nothing at all. What it
             // stores under storage `none` is out of the app's reach, since the registry hands out the absent port.
-            .then(() => exemptFromDemoWorldBound(() => seedDb(db, { storage: fakeStorage, email: fakeEmail })))
+            .then(() =>
+                seeding.run(true, () =>
+                    exemptFromDemoWorldBound(() => seedDb(db, { storage: fakeStorage, email: fakeEmail })),
+                ),
+            )
         globalStore.__appFakeDb = { db, ready, client }
     }
     return globalStore.__appFakeDb
@@ -193,7 +201,9 @@ export const fakeDb: DbPort = {
     // pglite is a Postgres transport: the family's isolation and the family's tenant scope.
     isolation: family.isolation,
     getDb() {
-        return world().db
+        // The app's seeder is handed this handle, and one that asks for it here gets the same: the shared one would wait for
+        // the world to be ready, which it is once the seeder has finished.
+        return seeding.getStore() ? instance().db : world().db
     },
     async ready() {
         await readyWorld()
