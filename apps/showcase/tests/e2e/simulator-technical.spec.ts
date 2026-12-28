@@ -108,3 +108,21 @@ test('a request addressed to a name other than localhost or an IP address is ref
     }
     expect((await request.get('/api/simulator/summary')).status()).toBe(200)
 })
+
+// safeinsights/sssb#1342: behind SssbApp's distribution a DELETE with a body has been seen to fail before the app, so the
+// simulated server refuses one too. The browser's own DELETE without a body reaches the route, which answers for itself.
+test('a DELETE with a body is refused, and one without a body reaches its route', async ({ page }) => {
+    await signInAs(page, 'person-admin')
+    const send = (init: RequestInit) =>
+        page.evaluate(async (options) => {
+            const response = await fetch('/api/tickets/no-such-ticket', { ...options, method: 'DELETE' })
+            return { status: response.status, body: (await response.json()) as { error: string } }
+        }, init)
+    const json = { 'content-type': 'application/json' }
+    expect(await send({ headers: json, body: '{"reason":"done"}' })).toMatchObject({
+        status: 400,
+        body: { error: 'delete-with-body' },
+    })
+    expect(await send({ headers: json })).toEqual({ status: 404, body: { error: 'not found' } })
+    expect(await send({})).toEqual({ status: 404, body: { error: 'not found' } })
+})
