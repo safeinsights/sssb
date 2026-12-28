@@ -1,5 +1,24 @@
 # @sssb/create
 
+## 0.42.0
+
+### Minor Changes
+
+- The static demo can apply a job's effect
+- Test helpers for a notification's fan-out and a person's erasure
+
+### Patch Changes
+
+- The docs say that `notifyAdmins` tells staff too
+- Small fixes to the build warning, `remove-items`, `doctor`, the guide and the plugin's commands
+- A green verify ends by naming what it ran, and the tests say whose locale they need
+- The jobs seam's settings have a module of their own
+- The guide has a complete nightly sweep to copy
+- The printed plugin update commands now move the plugin after the pin moves
+- The generated seed has a person with the role `staff`
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.42.0/docs/releases/v0.42.0.md
+
 ## 0.41.1
 
 No changes in this release.

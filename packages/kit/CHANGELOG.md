@@ -1,5 +1,34 @@
 # @sssb/kit
 
+## 0.42.0
+
+### Minor Changes
+
+- The static demo can apply a job's effect
+- `kysely` 0.29.10 or later: older ones can run a query after its transaction rolled back
+- A unit test that mocks SSSB's tenant or org lookup must also mock `orgBindingsForSlugs`
+- Test helpers for a notification's fan-out and a person's erasure
+- The `theme-contrast` check now judges the user menu's initials
+- SSSB's main buttons and user menu initials can take an app's brand
+
+### Patch Changes
+
+- The docs say that `notifyAdmins` tells staff too
+- Small fixes to the build warning, `remove-items`, `doctor`, the guide and the plugin's commands
+- The Data API emulator reads an array with explicit bounds
+- The Data API ends a transaction that was left open
+- Fewer RDS Data API calls for the agreements gate, the bell and other single reads
+- The jobs seam's settings have a module of their own
+- A jobs route that checks its kind with `isJobKind` alone lets a person start every kind
+- A static demo whose abilities seam looks a tenant or team up carries no Kysely
+- The guide has a complete nightly sweep to copy
+- One connection pool per server under `DATABASE_TRANSPORT=pg`
+- On `pg`, a connection left in an open transaction no longer goes to another request
+- Check that the server's database role cannot bypass row-level security
+- A Simulator reset or restore no longer loses a record to what the server remembered
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.42.0/docs/releases/v0.42.0.md
+
 ## 0.41.1
 
 ### Patch Changes

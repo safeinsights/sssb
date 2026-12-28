@@ -1,5 +1,16 @@
 # @sssb/tools
 
+## 0.42.0
+
+### Patch Changes
+
+- Small fixes to the build warning, `remove-items`, `doctor`, the guide and the plugin's commands
+- `sssb doctor` no longer fails a passing app because its test listing was slow
+- `sssb doctor` reports a plugin at another commit, and a secret-scan floor behind the range
+- The printed plugin update commands now move the plugin after the pin moves
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.42.0/docs/releases/v0.42.0.md
+
 ## 0.41.1
 
 No changes in this release.
