@@ -2051,8 +2051,9 @@ in them. The steps say why each is there:
     The first command moves the marketplace to that commit. Without it `claude plugin update` can answer that the old one
     is already the latest, so run all three now if an earlier upgrade left your plugin behind. Where `claude plugin list`
     shows the install at user scope, end the last command with `--scope user`: a user-scope install is one copy for every
-    workspace on this machine. The `add` is refused where your user or managed settings declare the `sssb` marketplace
-    differently: change that entry first. `pnpm exec sssb doctor` says if a plugin is still behind, and prints these
+    workspace on this machine. Where `claude plugin marketplace add` is refused,
+    your user or managed settings declare that marketplace differently: change that entry, then run it again.
+    `pnpm exec sssb doctor` says if a plugin is still behind, and prints these
     commands with the commit filled in.
 
 5. **Apply each required entry's "To adopt"**, and each optional one's you choose, section by section (an optional

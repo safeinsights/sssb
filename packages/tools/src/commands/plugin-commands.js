@@ -7,6 +7,11 @@ import { printable } from './doctor-checks.js'
 /** What is said of a user-scope install wherever these commands are given. */
 export const USER_SCOPE_NOTE = 'a user-scope install is one copy for every workspace on this machine'
 
+/** What is said of the `add` that Claude Code refuses, wherever these commands are given. */
+export const REFUSED_ADD_NOTE =
+    'Where `claude plugin marketplace add` is refused, your user or managed settings declare that marketplace ' +
+    'differently: change that entry, then run it again'
+
 /** One POSIX shell word, for a command someone copies. */
 const shellWord = (/** @type {string} */ value) => `'${printable(value).replaceAll("'", "'\\''")}'`
 

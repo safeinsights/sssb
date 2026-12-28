@@ -19,7 +19,13 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { githubRepositoryOf, printable, sourceRepository } from './doctor-checks.js'
-import { nameWord, pluginUpdateCommands, printsInCommand, USER_SCOPE_NOTE } from './plugin-commands.js'
+import {
+    nameWord,
+    pluginUpdateCommands,
+    printsInCommand,
+    REFUSED_ADD_NOTE,
+    USER_SCOPE_NOTE,
+} from './plugin-commands.js'
 
 /** The check an adopter requires: SSSB's reusable workflow, called by a job named `sssb`, ends in `all-checks`. */
 export const REQUIRED_CHECK = 'sssb / all-checks'
@@ -502,6 +508,7 @@ function installedLines({ key, entry, settings, file, repository, known }) {
             `${line}, at ${commit}, not ${ref}, which ${file} pins${scope}`,
             ...pluginUpdateCommands({ source, ref, marketplace, plugins: [key], scope: entry.scope }),
             'then restart Claude Code',
+            REFUSED_ADD_NOTE,
         ],
     }
 }

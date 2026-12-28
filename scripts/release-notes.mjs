@@ -170,6 +170,8 @@ export function upgradeSection({ version, sha, repo = RELEASE_REPOSITORY }) {
         '',
         'Where `claude plugin list` shows the install at user scope, end the last command with `--scope user`: a user-scope',
         'install is one copy for every workspace on this machine. `pnpm exec sssb doctor` says if a plugin is still behind.',
+        'Where `claude plugin marketplace add` is refused, your user or managed settings declare that marketplace differently:',
+        'change that entry, then run it again.',
         '',
         '**4. Apply the entries below, then drop what they left unused.** Do each "To adopt" of an entry marked "Action:',
         'required", and of each one marked "Action: optional" that you choose: an optional entry asks nothing of you, and',

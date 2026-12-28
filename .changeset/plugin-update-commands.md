@@ -25,4 +25,5 @@ claude plugin update sssb@sssb --scope project
 ```
 
 Where `claude plugin list` shows the install at user scope, end the last command with `--scope user`: a user-scope
-install is one copy for every workspace on this machine.
+install is one copy for every workspace on this machine. Where `claude plugin marketplace add` is refused, your user or
+managed settings declare that marketplace differently: change that entry, then run it again.

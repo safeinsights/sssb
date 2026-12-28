@@ -22,3 +22,12 @@ module. `docs/adopting.md`, which is kept short, sends the person to `sssb docto
 **A user-scope install cannot be read from the workspace**, so `pin` and the prose say to look in `claude plugin list`
 and end the last command with `--scope user`, in doctor's words for it. Doctor reads the record and prints the scope it
 found.
+
+**A `git` source whose url lacks `.git` is rewritten by the `add`** (watched: Claude Code appends it and reformats the
+settings file, where with `.git` the file is left alone). Nothing narrows what is printed for it: the source is the same
+one, the change shows in the person's diff, and a generated workspace declares a `github` source. The `ssh` and scp forms
+were not tried.
+
+**`claude plugin install` takes the marketplace as it is held too** (watched), so a first install on a machine holding an
+older commit installs that one. Doctor then reports it and prints these commands; the install instructions are unchanged
+(safeinsights/sssb#1278's follow-up).

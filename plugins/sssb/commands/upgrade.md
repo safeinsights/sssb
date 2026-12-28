@@ -54,7 +54,8 @@ each one changed. This command is the release you are on; where it and the new r
     ```
 
     Where `claude plugin list` shows the install at user scope, end the last command with `--scope user`: a user-scope
-    install is one copy for every workspace on this machine.
+    install is one copy for every workspace on this machine. Where `claude plugin marketplace add` is refused, your user
+    or managed settings declare that marketplace differently: change that entry, then run it again.
 
 6. **Apply each required entry's To adopt**, and the optional ones the person chose, in the order the notes give, and
    delete what each Now deletable names. Then `pnpm knip`, which finds what the upgrade left unused.

@@ -141,6 +141,7 @@ describe('sssb pin: raising both pins', () => {
         )
         expect(out.stdout).toContain('a user-scope install is one copy for every workspace on this machine')
         expect(out.stdout).toContain('`--scope user`')
+        expect(out.stdout).toContain('Where `claude plugin marketplace add` is refused')
         // Nothing else in either file moves: the other workflow's `uses:`, the formatting, the inline array. The
         // comment that names the version moves with the pin, so it does not name the release the pin has left.
         expect(read(ws, WORKFLOW_FILE)).toBe(
@@ -236,6 +237,22 @@ describe('sssb pin: raising both pins', () => {
         expect(JSON.parse(read(inline.ws, SETTINGS_FILE))).toEqual({
             extraKnownMarketplaces: { sssb: { source: { source: 'github', repo: 'safeinsights/sssb', ref: NEW } } },
         })
+    })
+
+    // A bad merge's shape: `raiseMarketplacePins` edits each property, and the JSON the advice reads keeps the last one.
+    it.each([
+        ['null', 'null'],
+        ['empty', '{}'],
+        ['another repository’s', '{"source":{"source":"github","repo":"other/x"}}'],
+    ])('does not crash, or name another repository, where the marketplace’s last key is %s', (name, last) => {
+        const mine = `{"source":{"source":"github","repo":"safeinsights/sssb","ref":"${OLD}"}}`
+        const { ws } = workspace(`twice-${name.slice(0, 5)}`, {
+            settings: `{"extraKnownMarketplaces":{"sssb":${mine},"sssb":${last}},"enabledPlugins":null}`,
+        })
+        const out = sssb(ws, ['pin'])
+        expect(out.status).toBe(0)
+        expect(out.stdout).not.toContain('claude plugin marketplace add')
+        expect(out.stdout).not.toContain('other/x')
     })
 
     it('raises a marketplace declared as a git source, and every one from SSSB’s repository, and no other', () => {

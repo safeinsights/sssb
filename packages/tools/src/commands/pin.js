@@ -34,7 +34,13 @@ import {
     stampedCommit,
     WORKFLOW_USES,
 } from './doctor-checks.js'
-import { pluginUpdateCommands, printsInCommand, USER_SCOPE_NOTE } from './plugin-commands.js'
+import {
+    nameWord,
+    pluginUpdateCommands,
+    printsInCommand,
+    REFUSED_ADD_NOTE,
+    USER_SCOPE_NOTE,
+} from './plugin-commands.js'
 
 const SETTINGS = '.claude/settings.json'
 
@@ -476,19 +482,25 @@ function pluginAdvice(settings, marketplaces, repository, commit) {
         .filter(([, on]) => on === true || (Array.isArray(on) && on.length > 0))
         .map(([key]) => key)
     const commands = marketplaces.flatMap((marketplace) => {
-        const source = parsed.extraKnownMarketplaces[marketplace].source
-        if (!printsInCommand(source, repository))
-            return [`add the ${marketplace} marketplace again, from its source, at ${commit}, then update its plugin`]
+        // The settings as parsed keep the last of a name written twice, which may not be the one whose pin was raised.
+        const source = parsed.extraKnownMarketplaces?.[marketplace]?.source
+        if (sourceRepository(source) !== repository) return []
         const own = enabled.filter((key) => key.endsWith(`@${marketplace}`))
         const plugins = own.length > 0 ? own : [`<plugin>@${marketplace}`]
-        return pluginUpdateCommands({ source, ref: commit, marketplace, plugins })
+        const [add = '', ...updates] = pluginUpdateCommands({ source, ref: commit, marketplace, plugins })
+        // A url that is not printed leaves its `add` to the person, and the updates carry none.
+        return printsInCommand(source, repository)
+            ? [add, ...updates]
+            : [`(\`claude plugin marketplace add\` the ${nameWord(marketplace)} marketplace at ${commit})`, ...updates]
     })
+    if (commands.length === 0) return []
     return [
         'Then each person updates their installed plugin, from this workspace, and restarts Claude Code:',
         ...commands.map((command) => `  ${command}`),
-        'The first command moves the marketplace to the new commit: without it the update can answer that the old one is ' +
-            'already the latest. Where `claude plugin list` shows the install at user scope, end the last command with ' +
-            `\`--scope user\`: ${USER_SCOPE_NOTE}. \`pnpm exec sssb doctor\` says if a plugin is still behind.`,
+        '`claude plugin marketplace add` moves the marketplace to that commit: without it the update can answer that the ' +
+            'old one is already the latest. Where `claude plugin list` shows an install at user scope, end its `plugin ' +
+            `update\` with \`--scope user\`: ${USER_SCOPE_NOTE}. ${REFUSED_ADD_NOTE}. \`pnpm exec sssb doctor\` says ` +
+            'if a plugin is still behind.',
     ]
 }
 
