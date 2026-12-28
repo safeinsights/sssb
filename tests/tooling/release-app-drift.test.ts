@@ -125,7 +125,12 @@ const REDIRECT_TARGETS = new Set(['$GITHUB_STEP_SUMMARY', '/dev/null', '&1', '&2
 // stops the job, token and all, if a step hangs. No step changed: every use of the token, and the push, are as they were.
 // Re-reviewed 2026-12-25: the one change is `actions/setup-node`'s pin, v7.1.0 to v7.2.0 (its commit is the one the
 // upstream tag names). It runs before the token is minted. Every use of the token, and the push, are as they were.
-const PUSH_JOB_SHA256 = '36b76f4cef9a6f69b66f94fe93086d61bef08d90abc167fb88e8f9e0047be74e'
+// Re-reviewed 2026-12-28 (safeinsights/sssb#1289): the one change is the mint action's own pin, v3.4.0 to v3.5.0 (its
+// commit is the one the upstream tag names, and its built files were read against its source). 3.5.0 adds a fallback to
+// GitHub's OIDC, for a job with an empty `private-key` and `id-token: write`: this job passes the key and holds
+// `contents: read` alone. Masking and the revocation at the job's end are unchanged. Every use of the token, and the
+// push, are as they were.
+const PUSH_JOB_SHA256 = 'ef96abb7e72a0bbb0e1153392d1373da40b2fddff3196915d0a4e27dbc0a0e06'
 
 /** Variables the token step may assign, as release.yml does: the commit, the scratch repository, the header. */
 const ALLOWED_ASSIGNMENTS = new Set(['sha', 'pusher', 'auth'])
