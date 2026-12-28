@@ -1,0 +1,15 @@
+---
+'@sssb/kit': patch
+---
+
+### Fewer RDS Data API calls for the agreements gate, the bell and other single reads
+
+**Kind.** none
+
+**Action.** none
+
+**What changed.** On the RDS Data API, SSSB's agreements reads, notification preferences, a team's time zone
+(`orgTimeZone`) and the people directory's names each take one call where they took four. The bell's feed reads its list
+and its unread count in one statement, one call fewer a poll. A session's first request in a team makes two calls fewer
+on a server that has just started, and under a fixed org source four fewer there and two fewer afterwards. What each
+returns is unchanged, and on the `pg` transport nothing changes but the bell's one query in place of two.
