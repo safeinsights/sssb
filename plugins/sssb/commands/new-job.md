@@ -46,18 +46,17 @@ are the framework's). You register the app side, and never edit a framework unio
     (`/sssb:new-notification-kind`).
 
     **A sweep a schedule starts** (over a team's records, telling its admins and staff) has no `requestedBy`, so the
-    snippet above would return early. Copy the one the guide's `jobs` topic prints instead, whole: the handler
-    `closeIdleTicketsHandler`, with what to keep of it below it: the
-    team's day (never `Date.now()`), the batches with their audit rows, `SCHEDULER_AUDIT_ACTOR` as the actor, and who is
-    told. The reference app runs it:
+    snippet above would return early. Copy the handler the guide's `jobs` topic prints instead, whole,
+    `closeIdleTicketsHandler`, and keep what the topic says of it: the team's day (never `Date.now()`), the batches with
+    their audit rows, `SCHEDULER_AUDIT_ACTOR` as the actor, and who is told. The reference app runs it:
     `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/jobs/close-idle-tickets.ts`.
 
 2. **Register** in `src/app-config/jobs.ts`: add the kind to `appJobKinds` and the handler to `appJobHandlers`. The
    framework composes `framework ∪ app` for `isJobKind` and the handler map.
    Every kind notifies its team's admins and staff when it ends, completed or failed. A routine or frequent kind, and one
-   whose handler tells them itself (they would get two notices a run), says otherwise in
-   the optional `jobNotify` export of the same file (`'failure'` or `'never'`; the guide's jobs rule has the shape).
-3. **Submit path** (a kind only a schedule starts has none: go to step 4): a route creates the job with `submitJob` (`@sssb/kit/db/jobs`) over the jobs port, after
+   whose handler tells them itself (they would get two notices a run), says otherwise in the optional `jobNotify` export of the same file (`'failure'` or `'never'`; the guide's jobs rule has the shape).
+3. **Submit path** (a kind only a schedule starts has none: go to step 4): a route creates the job with `submitJob`
+   (`@sssb/kit/db/jobs`) over the jobs port, after
    `authorize(user, orgId, 'create', { type: 'Job', orgId })`, passing `requestedBy: user.id` (and, for a handler
    that tells the person who asked, `payload: { requestedBy: user.id }`): when the team has no
    admin or staff to tell, the job's end reaches the person who started it. Under a fixed org source (`params.auth.orgSource`)
