@@ -4,7 +4,7 @@
  * actor is judged in must be that org, never one the request names. `authorize` is synchronous and the session carries
  * the org's slug, not its row id, so it cannot look the id up itself; instead the kit's own lookups
  * (`tenantIdForSlug`, `orgIdForSlug`, `orgIdentityForSlug`, `orgIdentityForId`, and `orgBindingsForSlugs`, which the
- * auth port reads the session's team with) note here every row they read, and {@link isSessionOrg} accepts an id only
+ * auth port reads the session's team with and a first sighting its home org) note here every row they read, and {@link isSessionOrg} accepts an id only
  * when the row it names is the session's active org in the session's tenant.
  *
  * INTERNAL: no `exports` entry of `@sssb/kit` reaches this module. Outside the kit a row is noted only through

@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { simulatedProviderOrgId } from '../core/org-binding'
 import { PEOPLE_DIRECTORY_MAX_IDS, type PeopleDirectoryRule } from '../core/people-directory'
 import { orgIdForSlug } from '../db/org-lookup'
+import { forgetNotedRows, isSessionOrg } from '../db/session-org'
 import { tenantIdForSlug } from '../db/tenant-lookup'
 import type { AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
@@ -194,6 +195,25 @@ describe('who the sign-in strategy records', () => {
             { org_id: ids.depot, user_id: 'fixture-crew', provider_org_id: null, name: 'Cy Rigger' },
         ])
         expect(asked[0]).toEqual({ userId: 'fixture-crew', tenantSlug: 'harbor', orgSlug: 'depot', role: 'none' })
+    })
+
+    it('under a fixed org source: its lookup notes the home org for `authorize`, and a home org that is gone', async () => {
+        const session: SeenSession = { user: { ...PERSON, role: 'none' }, org: null }
+        forgetNotedRows()
+        expect(isSessionOrg(PERSON, ids.depot)).toBe(false)
+        await fixed(() => true).seen!(session)
+        expect(isSessionOrg(PERSON, ids.depot)).toBe(true)
+
+        const renameTo = (slug: string) =>
+            db.getDb().updateTable('organizations').set({ slug }).where('id', '=', ids.depot).execute()
+        await renameTo('depot-was')
+        try {
+            await fixed(() => true).seen!(session)
+            expect(isSessionOrg(PERSON, ids.depot)).toBe(false)
+        } finally {
+            await renameTo('depot')
+        }
+        expect(await rows()).toHaveLength(1)
     })
 
     it('off: records nothing and names nobody', async () => {

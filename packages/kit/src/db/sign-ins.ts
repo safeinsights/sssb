@@ -2,6 +2,7 @@ import type { ExpressionBuilder, Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
 import { family } from './family'
 import type { DB } from './schema'
+import { textValue, uuidValue } from './typed-value'
 
 /**
  * The sign-in rows of the audit trail (safeinsights/sssb#959, safeinsights/sssb#108), each written inside `withTenant`
@@ -55,7 +56,7 @@ export type SessionSignInOutcome = 'written' | 'exists' | 'erasing' | 'late'
  * ahead of it, so a write held up, as by a server function frozen mid-write, never lands late). Only when the insert
  * wrote nothing, a second read in the same transaction tells the three apart; `late` is the one a caller may try again. The same statement sets
  * `idle_in_transaction_session_timeout` for its own transaction, so one left open after it is ended within seconds, as
- * the people directory's sightings are (./people-directory.ts).
+ * the people directory's sightings are (./people-directory.ts). Every parameter of it is cast, as theirs are.
  */
 export async function recordSessionSignIn(
     db: DbPort,
@@ -121,10 +122,10 @@ function noErasureUnderWay(tenantId: string, userId: string) {
 function erasuresUnderWay(selectFrom: ExpressionBuilder<DB, never>['selectFrom'], tenantId: string, userId: string) {
     return selectFrom('personal_data_requests')
         .select('id')
-        .where('tenant_id', '=', tenantId)
-        .where('kind', '=', 'erase')
-        .where('state', 'in', ['running', 'settling'])
-        .where('subject_user_id', '=', userId)
+        .where('tenant_id', '=', uuidValue(tenantId))
+        .where('kind', '=', textValue('erase'))
+        .where('state', 'in', [textValue('running'), textValue('settling')])
+        .where('subject_user_id', '=', textValue(userId))
 }
 
 /**
@@ -159,7 +160,7 @@ function fewerFailedInWindow(tenantId: string, orgId: string, since: string, cap
  */
 function endsIdleTransaction(eb: ExpressionBuilder<DB, never>) {
     return eb(
-        eb.fn('set_config', [eb.val('idle_in_transaction_session_timeout'), eb.val('10s'), eb.lit(true)]),
+        eb.fn('set_config', [textValue('idle_in_transaction_session_timeout'), textValue('10s'), eb.lit(true)]),
         'is not',
         null,
     )
