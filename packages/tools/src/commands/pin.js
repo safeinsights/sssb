@@ -26,7 +26,14 @@ import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } fr
 import path from 'node:path'
 import { readJson, takeAppDir, UsageError, workspaceApps, workspaceRootOf } from '../app.js'
 import { kitDirOf, kitReleaseStampOf, kitVersionOf } from '../kit.js'
-import { githubRepositoryOf, isInRepoKit, sourceRepository, stampedCommit, WORKFLOW_USES } from './doctor-checks.js'
+import {
+    githubRepositoryOf,
+    isInRepoKit,
+    printable,
+    sourceRepository,
+    stampedCommit,
+    WORKFLOW_USES,
+} from './doctor-checks.js'
 
 const SETTINGS = '.claude/settings.json'
 
@@ -88,11 +95,11 @@ const FLOOR_LINE = /^(\s*SSSB_TOOLS_FLOOR:[ \t]*['"]?)(\d{1,9}\.\d{1,9}\.\d{1,9}
 
 /**
  * A line that declares the floor as a key, which `FLOOR_LINE` may still fail to read (a flow map, a space before the
- * colon, a placeholder). The step's own script names the variable too (`$SSSB_TOOLS_FLOOR`, and its messages), and those
- * lines declare nothing: a key starts its line (after a list's dash) or follows a flow map's `{` or `,`, so a script
- * line that prints the name is none.
+ * colon, a placeholder). The step's own script names the variable too (`$SSSB_TOOLS_FLOOR`, its messages, `${...:?}`),
+ * and those lines declare nothing: a key starts its line (after a list's dash), or sits in a flow map that opens the
+ * line or its value.
  */
-const FLOOR_KEY = /(?:^\s*(?:-\s+)?|[{,]\s*)['"]?SSSB_TOOLS_FLOOR['"]?[ \t]*:/
+const FLOOR_KEY = /^\s*(?:-\s+)?(?:(?:[\w-]+:\s*)?\{(?:[^}]*,)?\s*)?['"]?SSSB_TOOLS_FLOOR['"]?[ \t]*:/
 
 /** What the floor is called in the run's output. */
 const FLOOR = "SSSB_TOOLS_FLOOR (the secret scan's @sssb/tools floor)"
@@ -180,7 +187,7 @@ export function raiseFloors(workflows, toolsSpec) {
             const where = `${file}:${number}`
             if (floor === null) {
                 notes.push(
-                    `${where}: a ${FLOOR} line this command cannot edit (\`${written}\`): write it ` +
+                    `${where}: a ${FLOOR} line this command cannot edit (\`${printable(written)}\`): write it ` +
                         '`SSSB_TOOLS_FLOOR: x.y.z` on a line of its own, or raise it by hand',
                 )
                 continue

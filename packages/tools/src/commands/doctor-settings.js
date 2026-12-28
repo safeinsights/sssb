@@ -18,7 +18,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { githubRepositoryOf, sourceRepository } from './doctor-checks.js'
+import { githubRepositoryOf, printable, sourceRepository } from './doctor-checks.js'
 
 /** The check an adopter requires: SSSB's reusable workflow, called by a job named `sssb`, ends in `all-checks`. */
 export const REQUIRED_CHECK = 'sssb / all-checks'
@@ -445,9 +445,6 @@ function installedCommit(entry) {
     return named === null || sha.startsWith(named) ? sha : null
 }
 
-/** A value from the settings or the record as printed: no control or format character reaches the terminal. */
-const printable = (/** @type {string} */ value) => value.replace(/[\p{Cc}\p{Cf}]/gu, '?')
-
 /** One POSIX shell word, for a command someone copies. */
 const shellWord = (/** @type {string} */ value) => `'${printable(value).replaceAll("'", "'\\''")}'`
 
@@ -476,14 +473,17 @@ function updateCommands(key, marketplace, source, ref, scope) {
 }
 
 /**
- * Whether a marketplace `source` is SSSB's repository. A `git` url must name github.com as its host, since it is printed
- * in a command: `sourceRepository` alone reads the name off the end of any url.
- * @param {any} source
+ * Whether the command doctor prints may carry a marketplace's `source`: a `github` one, or a `git` one whose whole url
+ * is SSSB's repository at github.com. `sourceRepository` alone reads the name off the end of any url, and a url may
+ * carry a token.
+ * @param {any} source a source `sourceRepository` takes for `repository`
  * @param {string} repository `owner/name`, lowercased
  */
-const isSssbSource = (source, repository) =>
-    sourceRepository(source) === repository &&
-    (source.source !== 'git' || /^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[/:]/i.test(source.url))
+function printsInCommand(source, repository) {
+    if (source.source !== 'git') return true
+    const url = /^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[/:]([^/\s:@?#]+\/[^/\s:@?#]+?)(?:\.git)?\/?$/i
+    return url.exec(source.url)?.[1]?.toLowerCase() === repository
+}
 
 /**
  * One installed plugin's line, and whether it is at the commit the settings pin its marketplace at (safeinsights/sssb#1200).
@@ -501,7 +501,7 @@ function installedLines({ key, entry, settings, file, repository, known }) {
     const line = `${printable(key)}: installed${printable(version)}, scope ${entry.scope}`
     const marketplace = key.slice(key.lastIndexOf('@') + 1)
     const source = settings?.extraKnownMarketplaces?.[marketplace]?.source
-    if (repository === null || !isSssbSource(source, repository)) return { state: 'ok', lines: [line] }
+    if (repository === null || sourceRepository(source) !== repository) return { state: 'ok', lines: [line] }
     // Every workspace's README and CLAUDE.md ask for `--scope project`.
     const scope =
         entry.scope === 'user'
@@ -514,6 +514,11 @@ function installedLines({ key, entry, settings, file, repository, known }) {
         return {
             state: 'ok',
             lines: [`${line} (not compared: this machine has its marketplace from a local directory)${scope}`],
+        }
+    if (!printsInCommand(source, repository))
+        return {
+            state: 'ok',
+            lines: [`${line} (not compared: ${file} names SSSB's repository by a url doctor does not read)${scope}`],
         }
     if (ref === null)
         return { state: 'ok', lines: [`${line} (not compared: ${file} pins no commit for its marketplace)${scope}`] }
@@ -529,7 +534,8 @@ function installedLines({ key, entry, settings, file, repository, known }) {
         return {
             state: 'unknown',
             lines: [
-                `${line}: its record names no commit, so it cannot be compared with the one ${file} pins, ${ref}${scope}`,
+                `${line}: its record does not say which commit it is, so it cannot be compared with the one ${file} ` +
+                    `pins, ${ref}${scope}`,
             ],
         }
     if (ref.toLowerCase().startsWith(commit)) return { state: 'ok', lines: [`${line}, at the pinned commit${scope}`] }

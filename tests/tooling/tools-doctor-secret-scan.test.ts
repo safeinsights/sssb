@@ -427,6 +427,48 @@ describe('secretScanFloorReport', () => {
         expect(result.text).not.toContain('\u001b')
     })
 
+    /** The step with its script's first line, the one that reads the floor, replaced. */
+    const scripted = (line: string, floor = 'SSSB_TOOLS_FLOOR: 0.3.1') => {
+        const workflow = floored(floor)
+        workflow.text = workflow.text.replace('[ -n "$SSSB_TOOLS_FLOOR" ]', () => line)
+        return workflow
+    }
+
+    it.each([
+        ['a default expansion', 'floor="${SSSB_TOOLS_FLOOR:?not set}"'],
+        ['an expression', 'floor="${{ env.SSSB_TOOLS_FLOOR }}"'],
+        ['node’s environment', 'node -e "process.exit(!process.env.SSSB_TOOLS_FLOOR)"'],
+        ['a message that names it after a comma', 'echo "range $spec, SSSB_TOOLS_FLOOR: $SSSB_TOOLS_FLOOR"'],
+    ])('takes %s in a script for a read of the floor, and for no floor line', (_, line) => {
+        expect(judged([scripted(line)], '^0.3.1').status).toBe('ok')
+    })
+
+    it.each([
+        ['through $GITHUB_ENV', 'echo "SSSB_TOOLS_FLOOR=0.1.0" >> "$GITHUB_ENV"'],
+        ['after `then`', 'if true; then SSSB_TOOLS_FLOOR=0.1.0; fi'],
+        ['by expansion', ': "${SSSB_TOOLS_FLOOR:=0.1.0}"'],
+    ])('cannot tell where a script assigns the floor %s', (_, line) => {
+        const result = judged([scripted(line)], '^0.3.1')
+        expect(result.status).toBe('report')
+        expect(result.title).toContain('not checked')
+    })
+
+    it('claims nothing about a script file named for the check, and reads `--no-scan` a command at a time', () => {
+        const runs = (run: string) => ({
+            file: FILE,
+            text: `jobs:\n    scan:\n        steps:\n            - run: ${JSON.stringify(run)}\n`,
+        })
+        for (const run of ['bash .github/scripts/check-gitleaks.sh', 'pnpm exec sssb check-gitleaks \\\n  --no-scan'])
+            expect(secretScanFloorReport([runs(run)], '^0.3.1'), run).toEqual([])
+        const both = judged([runs('sssb check-gitleaks --no-scan && sssb check-gitleaks ./gitleaks')], '^0.3.1')
+        expect(both.text).toContain('with no SSSB_TOOLS_FLOOR')
+    })
+
+    it('lets no format character of a floor line reach the terminal', () => {
+        const result = judged([floored('SSSB_TOOLS_FLOOR: \u202e0.1.0')], '^0.3.1')
+        expect(result.text).not.toContain('\u202e')
+    })
+
     it('says nothing where nothing runs the check, a comment included', () => {
         expect(
             secretScanFloorReport([{ file: FILE, text: '# we run sssb check-gitleaks elsewhere\n' }], '^0.3.1'),

@@ -783,6 +783,17 @@ describe('pluginReport: the installed commit against the marketplace’s pin', (
             expect(text(report), url).not.toContain('claude plugin marketplace')
             expect(report.status, url).toBe('ok')
         }
+        for (const url of [
+            'https://github.com:x@evil.example/github.com/safeinsights/sssb',
+            'https://github.com/evil/github.com/safeinsights/sssb',
+            'https://github.com/evil/x?github.com/safeinsights/sssb',
+            'https://token@github.com/safeinsights/sssb.git',
+        ]) {
+            const report = judge([at(OLD)], settings({ source: 'git', url, ref: PIN }))
+            expect(text(report), url).not.toContain('claude plugin marketplace')
+            expect(text(report), url).not.toContain(url)
+            expect(text(report), url).toContain('(not compared:')
+        }
         for (const url of ['git@github.com:safeinsights/sssb.git', 'ssh://git@github.com/safeinsights/sssb'])
             expect(judge([at(OLD)], settings({ source: 'git', url, ref: PIN })).status, url).toBe('report')
     })
@@ -791,6 +802,7 @@ describe('pluginReport: the installed commit against the marketplace’s pin', (
         const report = judge([at(PIN, { version: OLD.slice(0, 12) })])
         expect(report.status).toBe('report')
         expect(report.title).toContain('not checked')
+        expect(text(report)).toContain('does not say which commit')
     })
 
     it('lets no control or format character of the settings or the record reach the terminal', () => {

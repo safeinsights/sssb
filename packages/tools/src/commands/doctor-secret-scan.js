@@ -14,6 +14,7 @@
 // checked; an `if:` anywhere else is not followed. A YAML parser rather than a line reader: a misread here would call a
 // gap closed.
 import { parse } from 'yaml'
+import { printable } from './doctor-checks.js'
 import { compareVersions, floorLines, lowerBoundOf, NO_FLOOR_ADVICE } from './pin.js'
 
 /** The variable the secret scan's range script reads, and the script's name. */
@@ -29,8 +30,8 @@ const isMap = (value) => typeof value === 'object' && value !== null && !Array.i
 /** A script's own use of the variable other than reading it (`$PUSH_BRANCHES`): a name it may set. */
 const NAMED_IN_SCRIPT = /(?<![$\w{])PUSH_BRANCHES\b/
 
-/** A name as printed: a workflow's control characters must not reach the terminal. */
-const shown = (/** @type {string[]} */ names) => names.join(', ').replace(/\p{Cc}/gu, '?')
+/** Names as printed. */
+const shown = (/** @type {string[]} */ names) => printable(names.join(', '))
 
 /**
  * The workflow's push trigger, as GitHub reads `on`: `absent` (no push runs it), `called` (none of its own, but
@@ -218,17 +219,28 @@ export function secretScanBranchReport(workflows) {
     return []
 }
 
-/** The floor, read by a script, and set by one. */
-const READS_FLOOR = /\$\{?SSSB_TOOLS_FLOOR\b/
-const SETS_FLOOR = /(?:^\s*|[;&|]\s*|\bexport\s+)SSSB_TOOLS_FLOOR=/
+/**
+ * The floor in a script: named at all, taken for a read of it (a shell's `$…`, a workflow expression, a program's
+ * environment), unless the line assigns it (`=`, through `$GITHUB_ENV` included, or `${…:=…}`), after which doctor
+ * cannot say what the script compares with.
+ */
+const NAMES_FLOOR = /(?<!\w)SSSB_TOOLS_FLOOR(?!\w)/
+const ASSIGNS_FLOOR = /(?<![$\w.{])SSSB_TOOLS_FLOOR=(?!=)|\$\{SSSB_TOOLS_FLOOR:?=/
 
 /** A script's lines, its comments left out. */
 const scriptLines = (/** @type {unknown} */ run) =>
     typeof run === 'string' ? run.split('\n').filter((line) => !line.trimStart().startsWith('#')) : []
 
-/** Whether a script runs the check's scan: `--no-scan` judges the config's shape alone. */
+/**
+ * Whether a script runs the check's scan: a command that names `check-gitleaks` as a word (a script file of that name
+ * may run anything) without `--no-scan`, which judges the config's shape alone.
+ */
 const runsCheck = (/** @type {unknown} */ run) =>
-    scriptLines(run).some((line) => line.includes('check-gitleaks') && !line.includes('--no-scan'))
+    scriptLines(run)
+        .join('\n')
+        .replace(/\\\n/g, ' ')
+        .split(/\n|&&|\|\||[;|]/)
+        .some((command) => /(?<![\w./-])check-gitleaks(?![\w./-])/.test(command) && !command.includes('--no-scan'))
 
 /** @param {unknown} env */
 const setsFloor = (env) => isMap(env) && 'SSSB_TOOLS_FLOOR' in env
@@ -258,9 +270,9 @@ function unboundJobs(text) {
         const inJob = everywhere || setsFloor(job['env'])
         const bound = steps.some(
             (step) =>
-                (inJob || setsFloor(step['env'])) && scriptLines(step['run']).some((line) => READS_FLOOR.test(line)),
+                (inJob || setsFloor(step['env'])) && scriptLines(step['run']).some((line) => NAMES_FLOOR.test(line)),
         )
-        if (steps.some((step) => scriptLines(step['run']).some((line) => SETS_FLOOR.test(line))))
+        if (steps.some((step) => scriptLines(step['run']).some((line) => ASSIGNS_FLOOR.test(line))))
             return [{ job: id, why: 'assigned' }]
         if (bound) return []
         const declared = inJob || steps.some((step) => setsFloor(step['env']))
@@ -338,7 +350,7 @@ export function secretScanFloorReport(workflows, toolsSpec) {
                     'secret scan: ' +
                     (behind
                         ? 'SSSB_TOOLS_FLOOR is behind the @sssb/tools range'
-                        : 'no SSSB_TOOLS_FLOOR that doctor can read holds the @sssb/tools range') +
+                        : 'the secret scan is not held to the @sssb/tools range') +
                     ' (reported, not failed: a pull request can lower @sssb/tools to a release whose sssb ' +
                     "check-gitleaks lacks a later pass; the workflow is this workspace's own)",
                 lines: [...problems, ...unread.map((line) => `not checked: ${line}`)],

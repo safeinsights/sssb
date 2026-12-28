@@ -1250,6 +1250,13 @@ export function knipGaps(root, apps, packages) {
     return { file, missing, generator }
 }
 
+/**
+ * A value from the workspace's files or the machine's records as printed: no control or format character reaches the
+ * terminal.
+ * @param {string} value
+ */
+export const printable = (value) => value.replace(/[\p{Cc}\p{Cf}]/gu, '?')
+
 /** A full commit SHA, the only pin that cannot move. */
 const COMMIT = /^[0-9a-f]{40}$/
 
