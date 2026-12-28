@@ -44,7 +44,9 @@
 // marketplace at (`.github/workflows/*.yml`, `.claude/settings.json`), against the release commit the installed
 // @sssb/kit stamps into its package (`dist/release.json`), naming both commits where they differ; a secret scan whose
 // `PUSH_BRANCHES` does not repeat the workflow's `on.push.branches`, so a branch could go unscanned with every pull
-// request green (doctor-secret-scan.js, safeinsights/sssb#1128); and the adopter's own
+// request green (doctor-secret-scan.js, safeinsights/sssb#1128); outside SSSB's own repository, a secret scan's
+// `SSSB_TOOLS_FLOOR` below the lower bound of the root's `@sssb/tools` range, a floor line `sssb pin` cannot edit, or a
+// `sssb check-gitleaks` run with no floor (doctor-secret-scan.js, safeinsights/sssb#1184); and the adopter's own
 // settings (doctor-settings.js): on the workspace's GitHub repository, read-only through `gh`, whether `sssb /
 // all-checks` is a required check on the default branch, private vulnerability reporting is on, and, for a private
 // repository in an organization, its Actions policy lets it call SSSB's reusable workflow, and whether the plugin
@@ -79,7 +81,8 @@ import {
     versionProblems,
     vitestInvocations,
 } from './doctor-checks.js'
-import { secretScanBranchReport } from './doctor-secret-scan.js'
+import { secretScanBranchReport, secretScanFloorReport } from './doctor-secret-scan.js'
+import { toolsSpecOf } from './pin.js'
 import { settingsReports } from './doctor-settings.js'
 import {
     projectsRunning,
@@ -223,6 +226,8 @@ export async function doctorFor(chosen) {
         ...(await guides(root, apps, inRepo)),
         pins(root, kitDir, version, inRepo),
         ...secretScanBranchReport(workflowFiles(root)),
+        // In-repo @sssb/tools is the workspace's own source, so there is no range a floor could sit behind.
+        ...(inRepo ? [] : secretScanFloorReport(workflowFiles(root), toolsSpecOf(root))),
         dedupeAdvice(root, inRepo),
         cutover(root, appDir),
         ...apps.flatMap((app) => exportAvailability(root, app)),

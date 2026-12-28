@@ -649,6 +649,231 @@ describe('pluginReport: is the plugin the workspace enables installed', () => {
     })
 })
 
+/**
+ * The installed plugin against the commit the workspace pins its marketplace at (safeinsights/sssb#1200). The record's
+ * shape is Claude Code 2.1.354's: `gitCommitSha` is the full commit, and `version` its first 12 characters where the
+ * plugin's manifest names no version of its own.
+ */
+describe('pluginReport: the installed commit against the marketplace’s pin', () => {
+    const root = makeTestTmpDir('sssb-plugin-pin-')
+    const PIN = 'c2954983a5f9' + '1'.repeat(28)
+    const OLD = 'd0d3296ef8a4' + '2'.repeat(28)
+    const SOURCE = { source: 'github', repo: 'safeinsights/sssb' }
+
+    const settings = (source: Record<string, unknown> = { ...SOURCE, ref: PIN }) => ({
+        file: '.claude/settings.json',
+        text: JSON.stringify({
+            extraKnownMarketplaces: { sssb: { source } },
+            enabledPlugins: { 'sssb@sssb': true },
+        }),
+    })
+    const at = (sha: string, over: Record<string, unknown> = {}) => ({
+        scope: 'project',
+        projectPath: root,
+        version: sha.slice(0, 12),
+        gitCommitSha: sha,
+        ...over,
+    })
+    const judge = (
+        entries: Record<string, unknown>[],
+        given = settings(),
+        repository: string | null = 'safeinsights/sssb',
+        registered: Record<string, unknown> | null = null,
+    ) =>
+        pluginReport({
+            settings: given,
+            installed: {
+                file: '/home/x/installed_plugins.json',
+                text: JSON.stringify({ version: 2, plugins: { 'sssb@sssb': entries } }),
+            },
+            root,
+            repository,
+            known:
+                registered === null
+                    ? null
+                    : { file: '/home/x/known_marketplaces.json', text: JSON.stringify(registered) },
+        })!
+    const text = (report: { title: string; lines?: string[] }) => [report.title, ...(report.lines ?? [])].join('\n')
+
+    it('is ok for the pinned commit, by the full SHA or by the version’s prefix of it', () => {
+        for (const entry of [at(PIN), at(PIN, { gitCommitSha: undefined })]) {
+            const report = judge([entry])
+            expect(report.status).toBe('ok')
+            expect(report.lines).toEqual([`sssb@sssb: installed (c2954983a5f9), scope project, at the pinned commit`])
+        }
+    })
+
+    it('reports another commit, naming both and the commands that move it', () => {
+        const report = judge([at(OLD)])
+        expect(report.status).toBe('report')
+        expect(report.title).toMatch(/^claude plugin: sssb@sssb is not at the commit .*\(reported, not failed:/)
+        expect(report.lines).toEqual([
+            `sssb@sssb: installed (d0d3296ef8a4), scope project, at ${OLD}, not ${PIN}, which .claude/settings.json pins`,
+            `claude plugin marketplace add 'safeinsights/sssb#${PIN}' --scope project`,
+            'claude plugin marketplace update sssb',
+            'claude plugin update sssb@sssb --scope project',
+            'then restart Claude Code',
+        ])
+    })
+
+    it('compares the SHA, not a manifest’s own version number', () => {
+        expect(judge([at(PIN, { version: '0.10.1' })]).status).toBe('ok')
+        expect(judge([at(OLD, { version: '0.10.1' })]).status).toBe('report')
+        expect(text(judge([at(OLD, { version: '0.10.1' })]))).toContain(`at ${OLD}, not ${PIN}`)
+    })
+
+    it.each([
+        ['a version number and no SHA', { version: '0.2.0' }],
+        ['`unknown`, a directory that is no git checkout', { version: 'unknown' }],
+        ['neither a version nor a SHA', { version: undefined }],
+        ['a SHA cut short and no version', { version: undefined, gitCommitSha: 'd0d3' }],
+        ['a version of digits alone, a date’s say', { version: '202612271200' }],
+    ])('says it cannot tell for %s: not another commit, and not ok', (_, over) => {
+        const report = judge([at(PIN, { gitCommitSha: undefined, ...over })])
+        expect(report.status).toBe('report')
+        expect(report.title).toContain('not checked: the install record does not say which commit')
+        expect(text(report)).not.toContain('which .claude/settings.json pins')
+        expect(text(report)).toContain('cannot be compared')
+        expect(text(report)).not.toContain('claude plugin update')
+    })
+
+    it.each([
+        ['a branch', 'main', 'pins `main`, which is not a full commit SHA'],
+        ['a tag', 'v0.41.0', 'pins `v0.41.0`, which is not a full commit SHA'],
+        ['an abbreviated SHA', 'c2954983', 'pins `c2954983`, which is not a full commit SHA'],
+    ])('does not call it another commit where the pin is %s', (_, ref, said) => {
+        const report = judge([at(OLD)], settings({ ...SOURCE, ref }))
+        expect(report.status).toBe('ok')
+        expect(text(report)).toContain(said)
+        expect(text(report)).not.toContain('at the pinned commit')
+    })
+
+    it('does not compare with a marketplace that pins no ref, a local directory’s, or another repository’s', () => {
+        const none = judge([at(OLD)], settings(SOURCE))
+        expect(none.status).toBe('ok')
+        expect(text(none)).toContain('pins no commit')
+        for (const report of [
+            judge([at(OLD)], settings({ source: 'directory', path: '.' })),
+            judge([at(OLD)], settings({ source: 'github', repo: 'someone/else', ref: PIN })),
+            judge([at(OLD)], settings(), null),
+        ]) {
+            expect(report.status).toBe('ok')
+            expect(report.lines).toEqual(['sssb@sssb: installed (d0d3296ef8a4), scope project'])
+        }
+    })
+
+    it('does not compare where the marketplace registered on the machine is a local directory’s', () => {
+        const registered = (source: string) => ({ sssb: { source: { source, path: '/src/sssb' } } })
+        for (const source of ['directory', 'file']) {
+            const report = judge([at(OLD)], settings(), 'safeinsights/sssb', registered(source))
+            expect(report.status).toBe('ok')
+            expect(text(report)).toContain('a local directory')
+            expect(text(report)).not.toContain('claude plugin update')
+        }
+        const github = judge([at(OLD)], settings(), 'safeinsights/sssb', { sssb: { source: SOURCE } })
+        expect(github.status).toBe('report')
+    })
+
+    it('takes a `git` source for SSSB’s only at github.com itself, so no other host’s url reaches a command', () => {
+        for (const url of [
+            'https://evil.example/github.com/safeinsights/sssb',
+            'https://notgithub.com/safeinsights/sssb.git',
+        ]) {
+            const report = judge([at(OLD)], settings({ source: 'git', url, ref: PIN }))
+            expect(text(report), url).not.toContain('claude plugin marketplace')
+            expect(report.status, url).toBe('ok')
+        }
+        for (const url of [
+            'https://github.com:x@evil.example/github.com/safeinsights/sssb',
+            'https://github.com/evil/github.com/safeinsights/sssb',
+            'https://github.com/evil/x?github.com/safeinsights/sssb',
+            'https://token@github.com/safeinsights/sssb.git',
+        ]) {
+            const report = judge([at(OLD)], settings({ source: 'git', url, ref: PIN }))
+            expect(text(report), url).not.toContain('claude plugin marketplace')
+            expect(text(report), url).not.toContain(url)
+            expect(text(report), url).toContain('(not compared:')
+        }
+        for (const url of ['git@github.com:safeinsights/sssb.git', 'ssh://git@github.com/safeinsights/sssb'])
+            expect(judge([at(OLD)], settings({ source: 'git', url, ref: PIN })).status, url).toBe('report')
+    })
+
+    it('cannot tell where the record’s SHA and its commit-shaped version disagree', () => {
+        const report = judge([at(PIN, { version: OLD.slice(0, 12) })])
+        expect(report.status).toBe('report')
+        expect(report.title).toContain('not checked')
+        expect(text(report)).toContain('does not say which commit')
+    })
+
+    it('lets no control or format character of the settings or the record reach the terminal', () => {
+        const report = judge([at(OLD, { scope: 'user\u001b[2K', version: 'v\u202e1' })])
+        expect(text(report)).not.toContain('\u001b')
+        expect(text(report)).not.toContain('\u202e')
+    })
+
+    it('quotes a plugin or marketplace name the shell would read as more than a name', () => {
+        const given = {
+            file: '.claude/settings.json',
+            text: JSON.stringify({
+                extraKnownMarketplaces: { 'x; touch p': { source: { ...SOURCE, ref: PIN } } },
+                enabledPlugins: { 'sssb@x; touch p': true },
+            }),
+        }
+        const report = pluginReport({
+            settings: given,
+            installed: {
+                file: 'installed_plugins.json',
+                text: JSON.stringify({ version: 2, plugins: { 'sssb@x; touch p': [at(OLD)] } }),
+            },
+            root,
+            repository: 'safeinsights/sssb',
+        })!
+        expect(report.lines).toContain("claude plugin marketplace update 'x; touch p'")
+        expect(report.lines).toContain("claude plugin update 'sssb@x; touch p' --scope project")
+    })
+
+    it('reads a `git` source’s url, and adds that source back, so the settings stay as they are', () => {
+        const url = 'https://github.com/safeinsights/sssb.git'
+        const report = judge([at(OLD)], settings({ source: 'git', url, ref: PIN }))
+        expect(report.lines).toContain(`claude plugin marketplace add '${url}#${PIN}' --scope project`)
+    })
+
+    it('says a user-scope install is every workspace’s, where the workspace asks for --scope project', () => {
+        const user = judge([at(PIN, { scope: 'user', projectPath: undefined })])
+        expect(user.status).toBe('ok')
+        expect(user.lines).toEqual([
+            'sssb@sssb: installed (c2954983a5f9), scope user, at the pinned commit (this workspace asks for --scope ' +
+                'project: a user-scope install is one copy for every workspace on this machine)',
+        ])
+        const stale = judge([at(OLD, { scope: 'user', projectPath: undefined })])
+        expect(stale.lines).toContain('claude plugin update sssb@sssb --scope user')
+    })
+
+    it('judges the first install that applies here, which is the one Claude Code loads', () => {
+        const user = at(OLD, { scope: 'user', projectPath: undefined })
+        const stale = judge([user, at(PIN)])
+        expect(stale.status).toBe('report')
+        expect(stale.lines).toContain('claude plugin update sssb@sssb --scope user')
+        expect(judge([at(PIN), user]).status).toBe('ok')
+        // Another folder's install is not this one's, wherever it sits in the list.
+        expect(judge([at(OLD, { projectPath: '/elsewhere' }), at(PIN)]).status).toBe('ok')
+    })
+
+    it('keeps the missing-install report, with the other plugin’s mismatch in its lines', () => {
+        const given = {
+            file: '.claude/settings.json',
+            text: JSON.stringify({
+                extraKnownMarketplaces: { sssb: { source: { ...SOURCE, ref: PIN } } },
+                enabledPlugins: { 'sssb@sssb': true, 'two@m': true },
+            }),
+        }
+        const report = judge([at(OLD)], given)
+        expect(report.status).toBe('report')
+        expect(report.title).toContain('two@m is enabled by .claude/settings.json but not installed')
+        expect(text(report)).toContain(`which .claude/settings.json pins`)
+    })
+})
+
 describe('claudeConfigDir', () => {
     it('is CLAUDE_CONFIG_DIR, else ~/.claude', () => {
         expect(claudeConfigDir({ CLAUDE_CONFIG_DIR: '/c' })).toBe('/c')

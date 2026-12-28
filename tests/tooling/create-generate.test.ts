@@ -20,6 +20,7 @@ import { FIRST_APP_PORT, firstAppSlot, generate } from '../../packages/create/sr
 import { buildTemplate, filesUnder, fromStored, ROOT_FILES } from '../../packages/create/src/template.js'
 import { run as checkGitleaks } from '../../packages/tools/src/commands/check-gitleaks.js'
 import { planPins } from '../../packages/tools/src/commands/pin.js'
+import { secretScanFloorReport } from '../../packages/tools/src/commands/doctor-secret-scan.js'
 import { verifyGateProblems } from '../../scripts/pack-and-consume/checks.mjs'
 import { makeTestTmpDir } from '../support/tmp-dir'
 import { jobsWithoutTimeout } from '../support/workflow-timeouts'
@@ -647,6 +648,12 @@ describe('@sssb/create: the generated workspace', () => {
         expect(await checkGitleaks(['--no-scan', '--root', ws], { log: (line) => lines.push(line) })).toBe(0)
         // Each run of the step makes a checkout of its own: some fifteen runs, slow on a loaded machine.
     }, 120_000)
+
+    it('leaves `sssb doctor` nothing to report of the floor it writes (safeinsights/sssb#1184)', () => {
+        const file = '.github/workflows/checks.yml'
+        const results = secretScanFloorReport([{ file, text: read(ws, file) }], `^${VERSION}`)
+        expect(results.map((result) => result.status)).toEqual(['ok'])
+    })
 
     it("lets `sssb pin` raise the secret scan's floor it writes, and nothing else in the step", () => {
         // The floor's source of truth is the generator's own version (VERSION, asserted above), which every release
