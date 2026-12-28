@@ -1,5 +1,9 @@
 // @ts-check
-// `sssb doctor`'s check of the secret scan's two branch lists (safeinsights/sssb#1128). The `secret-scan` job's step
+// `sssb doctor`'s checks of the generated secret scan: its two branch lists (safeinsights/sssb#1128) and its floor, the
+// lowest `@sssb/tools` it runs `sssb check-gitleaks` from (safeinsights/sssb#1184; `secretScanFloorReport`, which reads
+// the floor and the root's range with `sssb pin`'s own readers).
+//
+// THE BRANCH LISTS. The `secret-scan` job's step
 // takes `PUSH_BRANCHES`, a copy of the workflow's `on.push.branches`, and a pull request's scan passes when the default
 // branch is one of the COPY's names. A branch named there and not in the trigger is a branch whose pushes go unscanned
 // with every pull request green. Reported, never failed, as the pins are: the workflow is the workspace's own file.
@@ -10,6 +14,7 @@
 // checked; an `if:` anywhere else is not followed. A YAML parser rather than a line reader: a misread here would call a
 // gap closed.
 import { parse } from 'yaml'
+import { compareVersions, floorLines, lowerBoundOf, NO_FLOOR_ADVICE } from './pin.js'
 
 /** The variable the secret scan's range script reads, and the script's name. */
 const VARIABLE = 'PUSH_BRANCHES'
@@ -208,6 +213,87 @@ export function secretScanBranchReport(workflows) {
                 status: 'ok',
                 title: `secret scan: ${VARIABLE} agrees with the push trigger (${agreed.join(', ')})`,
                 lines: [],
+            },
+        ]
+    return []
+}
+
+/** A line of the workflow that runs the check, comments aside. */
+const runsCheck = (/** @type {string} */ text) =>
+    text.split('\n').some((line) => !line.trimStart().startsWith('#') && line.includes('check-gitleaks'))
+
+/**
+ * The secret scan's floor against the root `package.json`'s `@sssb/tools` range. A floor below the range's lower bound
+ * lets a pull request lower the range to the floor, to a release whose check lacks a later pass, and nothing else says
+ * so. Reported: a floor behind the range, a floor line `sssb pin` cannot edit, and a workflow that runs the check with
+ * no floor. A range that is no registry version is "not checked", never `ok`. None for a workspace with neither a floor
+ * nor the check.
+ * @param {readonly { file: string, text: string }[]} workflows
+ * @param {string | null} toolsSpec the root `package.json`'s `@sssb/tools` (`toolsSpecOf`)
+ * @returns {Report[]}
+ */
+export function secretScanFloorReport(workflows, toolsSpec) {
+    const bound = lowerBoundOf(toolsSpec)
+    const range = `package.json's @sssb/tools (${toolsSpec ?? 'none'})`
+    /** @type {string[]} */
+    const problems = []
+    /** @type {string[]} */
+    const unread = []
+    /** @type {string[]} */
+    const agreed = []
+    let behind = false
+    for (const { file, text } of workflows) {
+        const floors = floorLines(text)
+        if (floors.length === 0) {
+            if (runsCheck(text))
+                problems.push(`${file} runs sssb check-gitleaks with no SSSB_TOOLS_FLOOR: ${NO_FLOOR_ADVICE}`)
+            continue
+        }
+        for (const { line, floor, text: written } of floors) {
+            const at = `${file}:${line}`
+            if (floor === null) {
+                problems.push(
+                    `${at}: a SSSB_TOOLS_FLOOR line \`sssb pin\` cannot edit (\`${shown([written])}\`): write it ` +
+                        `\`SSSB_TOOLS_FLOOR: ${bound ?? 'x.y.z'}\` on a line of its own, under \`env:\`, keeping a ` +
+                        'higher version it holds',
+                )
+            } else if (bound === null) {
+                unread.push(`${at}: ${range} is not a registry version (^x.y.z, ~x.y.z or x.y.z)`)
+            } else if (compareVersions(floor, bound) < 0) {
+                behind = true
+                problems.push(
+                    `${at}: SSSB_TOOLS_FLOOR is ${floor}, below ${bound}, the lower bound of ${range}: ` +
+                        '`pnpm exec sssb pin` raises it (where it refuses, write the version by hand)',
+                )
+            } else agreed.push(`${at}: ${floor}`)
+        }
+    }
+    if (problems.length > 0)
+        return [
+            {
+                status: 'report',
+                title:
+                    'secret scan: ' +
+                    (behind ? 'SSSB_TOOLS_FLOOR is behind the @sssb/tools range' : 'no floor doctor can read') +
+                    ' (reported, not failed: a pull request can lower @sssb/tools to a release whose sssb ' +
+                    "check-gitleaks lacks a later pass; the workflow is this workspace's own)",
+                lines: [...problems, ...unread.map((line) => `not checked: ${line}`)],
+            },
+        ]
+    if (unread.length > 0)
+        return [
+            {
+                status: 'report',
+                title: 'secret scan: not checked: doctor cannot compare SSSB_TOOLS_FLOOR with the @sssb/tools range',
+                lines: unread,
+            },
+        ]
+    if (agreed.length > 0)
+        return [
+            {
+                status: 'ok',
+                title: `secret scan: SSSB_TOOLS_FLOOR is not below ${range}'s lower bound, ${bound}`,
+                lines: agreed,
             },
         ]
     return []

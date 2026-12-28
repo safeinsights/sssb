@@ -903,6 +903,35 @@ describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
     )
 
     it(
+        'reports, without failing, a secret-scan floor behind the @sssb/tools range, in a packed workspace only (safeinsights/sssb#1184)',
+        async () => {
+            const scan = (ws: string) => {
+                const manifest = JSON.parse(readFileSync(path.join(ws, 'package.json'), 'utf8'))
+                manifest.devDependencies = { '@sssb/tools': '^0.3.1' }
+                json(path.join(ws, 'package.json'), manifest)
+                write(
+                    path.join(ws, '.github', 'workflows', 'checks.yml'),
+                    'jobs:\n    secret-scan:\n        steps:\n            - env:\n' +
+                        "                  SSSB_TOOLS_FLOOR: 0.2.0\n              run: 'sssb check-gitleaks'\n",
+                )
+            }
+            const packed = doctorWorkspace('sssb-doctor-e2e-floor-', 'packed', ['a'])
+            scan(packed)
+            const behind = await doctor(packed, 'apps/a')
+            expect(behind.out).toMatch(/^report +secret scan: SSSB_TOOLS_FLOOR is behind the @sssb\/tools range/m)
+            expect(behind.out).toContain('.github/workflows/checks.yml:5: SSSB_TOOLS_FLOOR is 0.2.0, below 0.3.1')
+            expect(behind.out).toContain('`pnpm exec sssb pin` raises it')
+            expect(behind.code).toBe(0)
+
+            const inRepo = doctorWorkspace('sssb-doctor-e2e-floor-in-repo-', 'in-repo', ['a'])
+            scan(inRepo)
+            const own = await doctor(inRepo, 'apps/a')
+            expect(own.out).not.toContain('SSSB_TOOLS_FLOOR')
+        },
+        E2E_TIMEOUT,
+    )
+
+    it(
         'passes a conforming workspace, reporting each opt-out with its reason, the scripts that narrow a vitest run, and the contract script',
         async () => {
             const ws = doctorWorkspace('sssb-doctor-e2e-ok-', 'in-repo')

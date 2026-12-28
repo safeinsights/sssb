@@ -97,11 +97,57 @@ const FLOOR_KEY = /(?<![$\w{])['"]?SSSB_TOOLS_FLOOR['"]?[ \t]*:/
 const FLOOR = "SSSB_TOOLS_FLOOR (the secret scan's @sssb/tools floor)"
 
 /**
+ * The root `package.json`'s `@sssb/tools` range as the generated secret-scan step reads it (`devDependencies`), or null
+ * for none or a manifest that cannot be read.
+ * @param {string} root
+ * @returns {string | null}
+ */
+export function toolsSpecOf(root) {
+    try {
+        const tools = readJson(path.join(root, 'package.json')).devDependencies?.['@sssb/tools']
+        return typeof tools === 'string' ? tools : null
+    } catch {
+        return null
+    }
+}
+
+/**
+ * The lower bound of a registry range (`^x.y.z`, `~x.y.z` or `x.y.z`), or null for any other spec. As the step reads it:
+ * each part at most nine digits. Written without leading zeros, as npm reads it.
+ * @param {string | null} toolsSpec
+ */
+export function lowerBoundOf(toolsSpec) {
+    const parts = /^[~^]?(\d{1,9})\.(\d{1,9})\.(\d{1,9})$/.exec(toolsSpec ?? '')
+    return parts ? parts.slice(1).map(Number).join('.') : null
+}
+
+/**
+ * Every line of a workflow that declares the floor: `floor` its version when the line is one `sssb pin` can edit, else
+ * null (`text` is the line, for a message).
+ * @param {string} text
+ * @returns {{ line: number, floor: string | null, text: string }[]}
+ */
+export function floorLines(text) {
+    /** @returns {{ line: number, floor: string | null, text: string }[]} */
+    const read = (/** @type {string} */ line, /** @type {number} */ index) => {
+        const match = FLOOR_LINE.exec(line)
+        if (match) return [{ line: index + 1, floor: /** @type {string} */ (match[2]), text: line.trim() }]
+        return FLOOR_KEY.test(line) && !/^\s*#/.test(line) ? [{ line: index + 1, floor: null, text: line.trim() }] : []
+    }
+    return text.split('\n').flatMap(read)
+}
+
+/** What a workflow that runs the check with no floor is told to do, by `sssb pin` and `sssb doctor`. */
+export const NO_FLOOR_ADVICE =
+    "replace that step with the one in SSSB's 0.40.0 release notes, its env and the script lines that read it (an env " +
+    'alone checks nothing), so a pull request cannot run the check from an older @sssb/tools'
+
+/**
  * -1, 0 or 1 as `a` is below, at or above `b`, both `x.y.z`.
  * @param {string} a
  * @param {string} b
  */
-function compareVersions(a, b) {
+export function compareVersions(a, b) {
     const [x, y] = [a, b].map((v) => v.split('.').map(Number))
     for (let i = 0; i < 3; i++) if (x?.[i] !== y?.[i]) return (x?.[i] ?? 0) < (y?.[i] ?? 0) ? -1 : 1
     return 0
@@ -116,9 +162,7 @@ function compareVersions(a, b) {
  *   each workflow that holds a floor
  */
 export function raiseFloors(workflows, toolsSpec) {
-    // As the step reads it: each part at most nine digits. Written without leading zeros, as npm reads it.
-    const parts = /^[~^]?(\d{1,9})\.(\d{1,9})\.(\d{1,9})$/.exec(toolsSpec ?? '')
-    const bound = parts ? parts.slice(1).map(Number).join('.') : null
+    const bound = lowerBoundOf(toolsSpec)
     /** @type {Map<string, string>} */
     const texts = new Map()
     /** @type {Map<string, Change[]>} */
@@ -129,27 +173,23 @@ export function raiseFloors(workflows, toolsSpec) {
     for (const { file, text } of workflows) {
         /** @type {Change[]} */
         const here = []
-        const lines = text.split('\n').map((line, index) => {
-            const match = FLOOR_LINE.exec(line)
-            if (!match) {
-                if (FLOOR_KEY.test(line) && !/^\s*#/.test(line)) {
-                    found = true
-                    notes.push(
-                        `${file}:${index + 1}: a ${FLOOR} line this command cannot edit (\`${line.trim()}\`): write it ` +
-                            '`SSSB_TOOLS_FLOOR: x.y.z` on a line of its own, or raise it by hand',
-                    )
-                }
-                return line
-            }
+        const lines = text.split('\n')
+        for (const { line: number, floor, text: written } of floorLines(text)) {
             found = true
-            const [, prefix = '', floor = '', rest = ''] = match
-            const where = `${file}:${index + 1}`
+            const where = `${file}:${number}`
+            if (floor === null) {
+                notes.push(
+                    `${where}: a ${FLOOR} line this command cannot edit (\`${written}\`): write it ` +
+                        '`SSSB_TOOLS_FLOOR: x.y.z` on a line of its own, or raise it by hand',
+                )
+                continue
+            }
             if (bound === null) {
                 notes.push(
                     `${where}: ${FLOOR} left at ${floor}: package.json's @sssb/tools (${toolsSpec ?? 'none'}) is not a ` +
                         'registry version (^x.y.z, ~x.y.z or x.y.z), so there is nothing to raise it to',
                 )
-                return line
+                continue
             }
             const order = compareVersions(bound, floor)
             if (order < 0) {
@@ -157,23 +197,20 @@ export function raiseFloors(workflows, toolsSpec) {
                     `${where}: ${FLOOR} left at ${floor}, above package.json's @sssb/tools (${toolsSpec}): a floor is never ` +
                         `lowered, and the secret scan refuses that range until it is ${floor} or later`,
                 )
-                return line
+                continue
             }
             // At the bound already, however it is written (`0.040.0` is `0.40.0`): reported as already there, unedited.
-            here.push({ file, line: index + 1, what: FLOOR, from: floor, to: order === 0 ? floor : bound, floor: true })
-            return order === 0 ? line : `${prefix}${bound}${rest}`
-        })
+            here.push({ file, line: number, what: FLOOR, from: floor, to: order === 0 ? floor : bound, floor: true })
+            if (order !== 0)
+                lines[number - 1] = /** @type {string} */ (lines[number - 1]).replace(FLOOR_LINE, `$1${bound}$3`)
+        }
         if (here.length > 0) {
             texts.set(file, lines.join('\n'))
             changes.set(file, here)
         }
     }
     if (!found && workflows.some(({ text }) => text.includes('check-gitleaks')))
-        notes.push(
-            `no ${FLOOR} in .github/workflows, though a workflow runs sssb check-gitleaks: replace that step with the ` +
-                "one in SSSB's 0.40.0 release notes, its env and the script lines that read it (an env alone checks " +
-                'nothing), so a pull request cannot run the check from an older @sssb/tools',
-        )
+        notes.push(`no ${FLOOR} in .github/workflows, though a workflow runs sssb check-gitleaks: ${NO_FLOOR_ADVICE}`)
     return { texts, changes, notes }
 }
 
@@ -470,20 +507,13 @@ export async function run(args) {
 
     const settingsText = readIfThere(path.join(root, ...SETTINGS.split('/')))
     const workflows = workflowFiles(root)
-    // What the generated secret-scan step reads, as it reads it: the root's devDependencies.
-    let tools
-    try {
-        tools = readJson(path.join(root, 'package.json')).devDependencies?.['@sssb/tools']
-    } catch {
-        tools = null
-    }
     const plan = planPins({
         commit,
         version,
         repository,
         workflows,
         settings: settingsText === null ? null : { file: SETTINGS, text: settingsText },
-        toolsSpec: typeof tools === 'string' ? tools : null,
+        toolsSpec: toolsSpecOf(root),
     })
     if (plan.refusals.length > 0) {
         throw new UsageError(

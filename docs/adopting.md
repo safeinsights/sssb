@@ -40,7 +40,8 @@ on private vulnerability reporting, and, for a private repository in an organiza
 `pnpm sssb:doctor` checks the install, and reports whether `sssb / all-checks` is required, vulnerability reporting is
 on and the reusable workflow is allowed, once `origin` is on GitHub and `gh` is signed in. SSSB's commands for Claude
 Code (`/sssb:new-entity` and the rest) need Claude Code 2.1.324 or later: after trusting the folder, each person runs
-`claude plugin install sssb@sssb --scope project` once per clone. Without Claude Code, each command is a file of plain
+`claude plugin install sssb@sssb --scope project` once per clone (`pnpm sssb:doctor` also says when an installed
+plugin is not at the commit your settings pin, and how to move it). Without Claude Code, each command is a file of plain
 instructions in SSSB's `plugins/sssb/commands/`.
 
 ## 3. Take out the starter's content

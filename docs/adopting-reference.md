@@ -165,7 +165,8 @@ ends as the signal asked.
   after the scan; the step refuses a range whose lower bound is below its `SSSB_TOOLS_FLOOR`, the release that wrote it
   or the one `sssb pin` last raised it to,
   naming both, so a pull request cannot lower the range to a release whose check lacks a later pass and run its own
-  check from it; lowering the floor is an edit to the workflow, and `sssb pin` raises it), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
+  check from it; lowering the floor is an edit to the workflow, and `sssb pin` raises it; `sssb doctor` reports a
+  floor below the range's lower bound, and a `sssb check-gitleaks` run with none), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
   one value and one rule, fails a `.gitleaksignore`, and proves each entry with gitleaks: the value is skipped and a
   near-miss of it is reported. Each entry's value and rule needs a case in `.gitleaks-probe.json` (the generated
   `.gitleaks.toml`'s comment shows one); a workspace with no entries needs no file. The scan reads every changed line:
@@ -2038,7 +2039,9 @@ in them. The steps say why each is there:
    range below that. A workflow generated before the floor has none, and the command says so: the floor is 0.40.0's optional
    scaffold entry, which replaces the whole check step, its `env` and the script lines that read it, since an `env` alone
    checks nothing (safeinsights/sssb#1114). Then each person updates their installed plugin: `claude plugin marketplace update sssb`, then
-   `claude plugin update sssb@sssb --scope project`, and restarts Claude Code (the update applies on restart).
+   `claude plugin update sssb@sssb --scope project`, and restarts Claude Code (the update applies on restart). Where
+   the update answers that the old commit is already the latest, Claude Code still holds the marketplace at it:
+   `pnpm exec sssb doctor` prints the command that moves it (safeinsights/sssb#1200).
 5. **Apply each required entry's "To adopt"**, and each optional one's you choose, section by section (an optional
    entry asks nothing of you: leaving it breaks nothing):
     - **Seam changes**: what your app must say or satisfy to build (next section). `pnpm typecheck` and `pnpm lint`
