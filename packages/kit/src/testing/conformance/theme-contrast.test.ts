@@ -184,6 +184,25 @@ describe("the theme-contrast check, with SSSB's own theme settings", () => {
         expect(() => themeContrastFailures(theme, gradient)).toThrow(/cannot measure/)
     })
 
+    it('judges it in the colour the theme gives a Button by default', () => {
+        // White on the colour the button is given: pale where that is yellow.3, dark enough in the primary.
+        const own: VariantColorsResolver = (input) =>
+            input.variant === 'cta'
+                ? {
+                      background: `var(--mantine-color-${input.color.replace('.', '-')}${input.color.includes('.') ? '' : '-filled'})`,
+                      hover: '#000000',
+                      color: '#ffffff',
+                      border: 'none',
+                  }
+                : defaultVariantColorsResolver(input)
+        const theme = named({ sssbMainButtonVariant: 'cta' })
+        expect(failing(theme, { themeFunctions: { variantColorResolver: own } })).toEqual([])
+        for (const defaultProps of [{ color: 'yellow.3' }, () => ({ color: 'yellow.3' })]) {
+            const yellow = { ...theme, components: { ...theme.components, Button: { defaultProps } } }
+            expect(failing(yellow, { themeFunctions: { variantColorResolver: own } })).toContain('main button (cta)')
+        }
+    })
+
     it("judges a variant of Mantine's own, and nothing where none is named", () => {
         expect(failing(named({ sssbMainButtonVariant: 'light' }))).toEqual([])
         expect(failing(getTenantTheme())).toEqual([])
@@ -198,7 +217,10 @@ describe("the theme-contrast check, with SSSB's own theme settings", () => {
         }
     })
 
-    it('refuses a fill Mantine cannot measure', () => {
-        expect(() => themeContrastFailures(named({ sssbAvatar: 'tomato' }))).toThrow(/Not a colour Mantine can measure/)
+    it('refuses a fill it cannot measure, naming the setting', () => {
+        expect(() => themeContrastFailures(named({ sssbAvatar: 'tomato' }))).toThrow(
+            /sssbAvatar: Not a colour Mantine can measure/,
+        )
+        expect(() => themeContrastFailures(named({ sssbAvatar: 'grape.10' }))).toThrow(/^other\.sssbAvatar: /)
     })
 })

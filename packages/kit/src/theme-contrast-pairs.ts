@@ -86,8 +86,13 @@ function providerVariables(theme: MantineTheme, more: boolean): Record<string, s
  * one, as Mantine's button paints it. An answer without a text, a background or a hover is refused by name: Mantine
  * would paint nothing there. Null for one the check cannot measure.
  */
-function variantColors(theme: MantineTheme, color: string, variant: string) {
-    const colors = theme.variantColorResolver({ color, theme, variant })
+function variantColors(theme: MantineTheme, color: string, variant: string, autoContrast?: boolean) {
+    const colors = theme.variantColorResolver({
+        color,
+        theme,
+        variant,
+        ...(autoContrast === undefined ? {} : { autoContrast }),
+    })
     for (const part of ['color', 'background', 'hover'] as const) {
         if (typeof colors[part] !== 'string') {
             throw new Error(
@@ -195,9 +200,17 @@ export function appVariantPairs(theme: MantineTheme, variants: readonly string[]
     return pairs
 }
 
+/** The colour settings the theme gives every `Button` by default, which one with none of its own takes. */
+function buttonDefaults(theme: MantineTheme): { color?: string; autoContrast?: boolean } {
+    const declared: unknown = theme.components['Button']?.defaultProps
+    const props: unknown = typeof declared === 'function' ? declared(theme) : declared
+    return (props ?? {}) as { color?: string; autoContrast?: boolean }
+}
+
 /**
  * SSSB's main buttons, where the theme names their variant (`other.sssbMainButtonVariant`): the resolver's answer in the
- * primary colour, the one those buttons take. The variant has to be one the check can judge, so an app that names one
+ * colour those buttons take (the primary, or the theme's default `color` for `Button`). The variant has to be one the
+ * check can judge, so an app that names one
  * gets a verdict on it rather than silence: a resolver that answers nothing for it, or a fill no colour can be read from
  * (a gradient, `currentColor`), is an error.
  */
@@ -207,7 +220,8 @@ export function mainButtonPairs(theme: MantineTheme): ContrastPair[] {
     const named = `other.sssbMainButtonVariant "${variant}"`
     let colors: ReturnType<typeof variantColors>
     try {
-        colors = variantColors(theme, theme.primaryColor, variant)
+        const { color = theme.primaryColor, autoContrast } = buttonDefaults(theme)
+        colors = variantColors(theme, color, variant, autoContrast)
     } catch (error) {
         const why = (error as Error).message
         throw new Error(
@@ -230,6 +244,11 @@ export function mainButtonPairs(theme: MantineTheme): ContrastPair[] {
 /** The initials in the user menu on their fill (`other.sssbAvatar`, or SSSB's near-black), as a filled control. */
 export function avatarPairs(theme: MantineTheme): ContrastPair[] {
     const resolve = resolverOf(providerVariables(theme, false), 'var(--mantine-color-body)')
-    const { color, background } = avatarColors(theme)
-    return [{ control: 'user menu initials', text: resolve(color), background: resolve(background) }]
+    try {
+        const { color, background } = avatarColors(theme)
+        return [{ control: 'user menu initials', text: resolve(color), background: resolve(background) }]
+    } catch (error) {
+        // A shade Mantine has none of (`grape.10`) or a value it cannot measure: say which setting holds it.
+        throw new Error(`other.sssbAvatar: ${(error as Error).message}`, { cause: error })
+    }
 }

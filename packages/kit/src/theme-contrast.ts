@@ -18,7 +18,7 @@ import { AA_TEXT, AAA_TEXT, contrastRatio } from './theme-text'
  * reads no seed, seam or server code.
  */
 
-export type { ContrastFailure, ContrastPair } from './theme-contrast-pairs'
+export type { ContrastFailure } from './theme-contrast-pairs'
 
 /** The app's theme functions and variants, as the conformance suite takes them (`conformanceSuite`'s options). */
 export interface ThemeContrastOptions {
