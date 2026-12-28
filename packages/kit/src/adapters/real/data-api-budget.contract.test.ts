@@ -166,7 +166,7 @@ const requests: Record<string, () => Promise<unknown>> = {
         await signedIn()
         return firstSighting('provider')
     },
-    // No row is read with the session, so each write looks the tenant and the team up for itself.
+    // No row is read with the session, so each write looks the team up for itself, with its tenant in one read.
     'a first sighting under a fixed org source': () => firstSighting('fixed'),
     'the list, four at once': () => Promise.all([0, 1, 2, 3].map(() => requests['a list']!())),
 }
@@ -182,7 +182,7 @@ const ONE_READ = { cold: cost(3, 1, { work: 2, describe: 1 }), warm: cost(2, 1, 
 /**
  * The budgets. `work` is the statements the code asks for; `describe` is what the driver asks about them. Cold, that is
  * the driver's opening call (the binding read casts its parameters, so nothing is asked about it), then one for each new
- * statement in a transaction, whose scope is cast too. A read-only read asks nothing and opens no transaction.
+ * statement in a transaction that does not cast every parameter: the scope does, and so do a first sighting's writes. A read-only read asks nothing and opens no transaction.
  */
 const BUDGETS: Record<string, { cold: DataApiCost; warm: DataApiCost }> = {
     'a list': ONE_READ,
@@ -200,12 +200,12 @@ const BUDGETS: Record<string, { cold: DataApiCost; warm: DataApiCost }> = {
     "the team's time zone": ONE_READ,
     'the names of people who left the team': ONE_READ,
     'a first sighting': {
-        cold: cost(7, 2, { begin: 2, scope: 2, commit: 2, work: 3, describe: 3 }),
+        cold: cost(6, 2, { begin: 2, scope: 2, commit: 2, work: 3, describe: 1 }),
         warm: cost(5, 2, { begin: 2, scope: 2, commit: 2, work: 3 }),
     },
     'a first sighting under a fixed org source': {
-        cold: cost(8, 2, { begin: 2, scope: 2, commit: 2, work: 6, describe: 3 }),
-        warm: cost(6, 2, { begin: 2, scope: 2, commit: 2, work: 6 }),
+        cold: cost(6, 2, { begin: 2, scope: 2, commit: 2, work: 4, describe: 1 }),
+        warm: cost(5, 2, { begin: 2, scope: 2, commit: 2, work: 4 }),
     },
     'the list, four at once': {
         cold: cost(3, 4, { work: 8, describe: 1 }),
@@ -225,7 +225,6 @@ describe('what a request costs on the RDS Data API', () => {
         await checked(cold.result)
         const warm = await dataApi.measure(run)
         await checked(warm.result)
-        console.log('COUNT', name, cold.cost.calls, cold.cost.chain, warm.cost.calls, warm.cost.chain)
         expect(cold.cost, `${name}, cold:\n${cold.statements.join('\n')}`).toEqual(BUDGETS[name]!.cold)
         expect(warm.cost, `${name}, warm:\n${warm.statements.join('\n')}`).toEqual(BUDGETS[name]!.warm)
     })

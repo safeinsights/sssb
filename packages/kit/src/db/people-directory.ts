@@ -1,6 +1,7 @@
 import { type DirectoryEntry, type DirectoryScope, PEOPLE_DIRECTORY_MAX_IDS } from '../core/people-directory'
 import { personIds } from '../core/person-ids'
 import type { DbPort } from '../ports/db'
+import { textValue, uuidValue } from './typed-value'
 
 /**
  * The people directory's reads and writes (`people_directory`, migration 0028, safeinsights/sssb#474), each inside
@@ -38,6 +39,8 @@ export interface Sighting {
  *
  * The same statement sets `idle_in_transaction_session_timeout` for its own transaction, so a transaction left open
  * after it (the function frozen before its commit) is ended by the server within seconds, well before any settle pass.
+ *
+ * Every parameter is cast, so that the RDS Data API driver need not ask their types on a new server, while a request waits.
  */
 export async function recordSighting(db: DbPort, sighting: Sighting, deadline: Date): Promise<boolean> {
     const { tenantId, orgId, userId } = sighting
@@ -56,10 +59,10 @@ export async function recordSighting(db: DbPort, sighting: Sighting, deadline: D
                     exists(
                         selectFrom('personal_data_requests')
                             .select('id')
-                            .where('tenant_id', '=', tenantId)
-                            .where('kind', '=', 'erase')
-                            .where('state', 'in', ['running', 'settling'])
-                            .where('subject_user_id', '=', userId),
+                            .where('tenant_id', '=', uuidValue(tenantId))
+                            .where('kind', '=', textValue('erase'))
+                            .where('state', 'in', [textValue('running'), textValue('settling')])
+                            .where('subject_user_id', '=', textValue(userId)),
                     ),
                 ),
             )
@@ -75,7 +78,11 @@ export async function recordSighting(db: DbPort, sighting: Sighting, deadline: D
             )
             .where((eb) =>
                 eb(
-                    eb.fn('set_config', [eb.val('idle_in_transaction_session_timeout'), eb.val('10s'), eb.lit(true)]),
+                    eb.fn('set_config', [
+                        textValue('idle_in_transaction_session_timeout'),
+                        textValue('10s'),
+                        eb.lit(true),
+                    ]),
                     'is not',
                     null,
                 ),

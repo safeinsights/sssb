@@ -8,7 +8,7 @@ import type {
 } from '../core/people-directory'
 import { processState } from '../core/process-state'
 import { hasStanding } from '../core/roles'
-import { orgIdForSlug } from '../db/org-lookup'
+import { orgBindingsForSlugs, orgIdForSlug } from '../db/org-lookup'
 import { readDirectory, readSightings, recordSighting } from '../db/people-directory'
 import { tenantIdForSlug } from '../db/tenant-lookup'
 import type { AuthUser } from '../ports/auth'
@@ -183,8 +183,14 @@ interface SignInOptions {
     memory?: SightingMemory
 }
 
-/** The team's ids under a fixed org source, which the port reads no org row for, or null where either has none. */
+/**
+ * The team's ids under a fixed org source, which the port reads no org row for, or null where the tenant or the team has
+ * none. One joined read, since a first sighting's two writes each wait for it, and it notes the rows as the two lookups do
+ * (../db/session-org.ts). Only they can note that the tenant has no such team, so they are asked where it finds nothing.
+ */
 async function homeOrg(db: DbPort, user: AuthUser): Promise<SeenSession['org']> {
+    const [row] = await orgBindingsForSlugs(db, [user.orgSlug], user.tenantSlug)
+    if (row) return { tenantId: row.tenantId, orgId: row.id, providerOrgId: null }
     const tenantId = await tenantIdForSlug(db, user.tenantSlug)
     const orgId = tenantId === null ? null : await orgIdForSlug(db, tenantId, user.orgSlug)
     return tenantId === null || orgId === null ? null : { tenantId, orgId, providerOrgId: null }
