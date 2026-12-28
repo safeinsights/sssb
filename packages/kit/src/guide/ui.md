@@ -115,7 +115,8 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   only the defaults of Mantine's Card stylesheet for your `card` class to replace, and buttons take their look from
   your Mantine theme. Parts reach the six screens' own cards and buttons, not the sections they hold from elsewhere (the
   profile's notification, agreement and personal-data sections, the team screen's webhook endpoints card, the security
-  screen's set-up, confirm-identity and backup-code steps), which keep Mantine's look. Each screen takes the same keys
+  screen's set-up, confirm-identity and backup-code steps): no part reaches them, though their main buttons still take
+  `sssbMainButtonVariant`. Each screen takes the same keys
   as props, a prop winning. The `button` and `primaryButton` parts also reach the main button of the sign-in form, its
   second-factor step, accepting an invitation and a refused sign-in, wherever a `ScreenLayout` wraps them (those pages
   are outside your frame, so wrap them too). Where your page heads a screen itself, pass the screen `headingId`, your heading's id, and give that heading
