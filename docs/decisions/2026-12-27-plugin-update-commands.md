@@ -15,9 +15,9 @@ not do it. The `add` form works either way, so nothing waits on the answer.
 printed sequence is one that was run as it stands.
 
 **One source where a package can have one.** `pin` and `doctor` print from
-`packages/tools/src/commands/plugin-commands.js`. The release notes' script is copied alone into the release job, with
-nothing to import from, and the other two are prose, so `tests/tooling/plugin-commands.test.ts` holds each to that
-module. `docs/adopting.md`, which is kept short, sends the person to `sssb doctor`.
+`packages/tools/src/commands/plugin-commands.js`. The release notes' script is copied into a release job that has no
+`node_modules`, so it imports nothing from the packages, and the reference and `/sssb:upgrade` are prose:
+`tests/tooling/plugin-commands.test.ts` holds each of the three to that module. `docs/adopting.md`, which is kept short, sends the person to `sssb doctor`.
 
 **A user-scope install cannot be read from the workspace**, so `pin` and the prose say to look in `claude plugin list`
 and end the last command with `--scope user`, in doctor's words for it. Doctor reads the record and prints the scope it
@@ -30,4 +30,4 @@ were not tried.
 
 **`claude plugin install` takes the marketplace as it is held too** (watched), so a first install on a machine holding an
 older commit installs that one. Doctor then reports it and prints these commands; the install instructions are unchanged
-(safeinsights/sssb#1278's follow-up).
+(safeinsights/sssb#1292).
