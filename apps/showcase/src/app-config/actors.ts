@@ -31,7 +31,7 @@ export function isActorId(value: string): value is ActorId {
 /**
  * The one team the bundle-analyzer serves. The partner-desk's pending-build pool is DEFINED as
  * "every non-terminal job whose org is not a service-managed one" (see serviceManagedOrgSlugs in
- * src/app-config/jobs.ts), keeping the two actors' pools disjoint — no fighting over the same job, and
+ * src/app-config/job-settings.ts), keeping the two actors' pools disjoint — no fighting over the same job, and
  * the 409-tolerance in each tick stays a robustness net rather than load-bearing.
  */
 export const analyzerOrgSlug = 'frontline'

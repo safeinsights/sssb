@@ -2,7 +2,6 @@ import type { JobHandler } from '@sssb/kit/ports/jobs'
 import { digestEmailHandler } from '@sssb/kit/jobs/digest-email'
 import { analyzeBundleHandler } from '@/jobs/analyze-bundle'
 import { exportTicketsHandler } from '@/jobs/export-tickets'
-import { analyzerOrgSlug } from './actors'
 
 /**
  * The APP's job registrations (the seam side of packages/kit/src/core/jobs.ts, ADR-0012). Kinds compose like
@@ -36,8 +35,7 @@ export const jobHandlers: Record<string, JobHandler> = {
 }
 
 /**
- * Org slugs whose jobs are served by a dedicated service actor (the bundle-analyzer), so the
- * partner-desk's pending-build pool EXCLUDES them — keeping the two actors' pools disjoint. The
- * jobs adapter's listPendingBuilds filters against this list (simulated-mode-only world view).
+ * The kinds' settings (schedules, notices, retries, service-managed orgs) are declared in ./job-settings.ts, which
+ * loads no handler. Declare them there, not here.
  */
-export const serviceManagedOrgSlugs: readonly string[] = [analyzerOrgSlug]
+export * from './job-settings'
